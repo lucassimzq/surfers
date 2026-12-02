@@ -1,0 +1,184 @@
+# Checks every pull request and every push to main. The one check to require on main is "CI ok": it passes only when
+# every job below passed or was skipped, so the jobs that only run for some folders never block a merge.
+# The same checks run on your Mac with `make check` (app and relay), `make app` and `make ios-test`.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request stops the run for the old one. Runs on main always finish (releases wait on them).
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22'
+
+# Mac jobs run on GitHub's Intel Macs: its Apple-chip Macs often had no free machine (jobs dropped after 15 minutes
+# with "capacity constraints"). The repository variable MAC_RUNNER (like macos-latest) switches them back.
+
+jobs:
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    # paths-filter reads a pull request's file list through the API.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      shell: ${{ steps.f.outputs.shell }}
+      ios: ${{ steps.f.outputs.ios }}
+      image: ${{ steps.f.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            shell:
+              - 'app/src-tauri/**'
+              - 'scripts/fetch-node.sh'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+            ios:
+              - 'ios/**'
+              - '.github/workflows/ci.yml'
+            image:
+              - 'scripts/Dockerfile.node'
+              - 'scripts/install-node.sh'
+              - 'app/src/node/**'
+              - 'app/src/server/**'
+              - 'app/src/shared/**'
+              - 'app/package-lock.json'
+              - '.github/workflows/ci.yml'
+
+  # macOS, because some tests use the Keychain, Mac privacy rules and notifications.
+  app:
+    name: App (typecheck, tests, build)
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # Tests make throwaway repos and commits.
+      - run: git config --global user.name "Surfers CI" && git config --global user.email "ci@users.noreply.github.com" && git config --global init.defaultBranch main
+      - run: npm ci --no-audit --no-fund
+        working-directory: app
+      - run: npm run typecheck
+        working-directory: app
+      - run: npm test
+        working-directory: app
+      - run: npm run build
+        working-directory: app
+
+  relay:
+    name: Relay (typecheck, tests, bundle)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      # Bundles the Worker without deploying, so a build that Cloudflare would refuse fails here instead.
+      - run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/relay-bundle"
+
+  shell:
+    name: Mac shell (clippy, app bundle)
+    needs: changes
+    if: needs.changes.outputs.shell == 'true'
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - run: cargo clippy --release --locked
+        working-directory: app/src-tauri
+      # The everyday ad-hoc signed build, with make's own checks (Node in the helper app, Claude Code left out).
+      - run: make app
+
+  ios:
+    name: iPhone (build; tests report only)
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # The newest Xcode on the runner. The tests want the newest iOS runtime (see ios/Makefile).
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+      - run: brew install xcodegen
+      # The app has to build. The tests only report for now: the layout and smoothness ones are tuned to iOS 27 (Xcode 27.1
+      # on your Mac) and GitHub's Macs have older Xcode, so they fail there. Make them required once runners have Xcode 27.
+      - run: make -C ios build
+      - id: tests
+        continue-on-error: true
+        run: make -C ios test TEST_FLAGS="-quiet -resultBundlePath $RUNNER_TEMP/ios-tests.xcresult"
+      # -quiet hides which tests failed, so list them from the results, and keep the bundle to open in Xcode.
+      - name: Failed tests
+        if: steps.tests.outcome == 'failure'
+        run: |
+          echo "::warning::Some iPhone tests failed on GitHub's older Xcode (report only, not blocking). The list is in this step's log."
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ios-tests.xcresult" --compact | jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Failed") | "\(.name): \([.children[]? | select(.nodeType == "Failure Message") | .name] | join(" | "))"' || true
+      - uses: actions/upload-artifact@v4
+        if: steps.tests.outcome == 'failure'
+        with:
+          name: ios-tests.xcresult
+          path: ${{ runner.temp }}/ios-tests.xcresult
+          retention-days: 7
+
+  image:
+    name: Sandbox image (builds)
+    needs: changes
+    if: needs.changes.outputs.image == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: scripts/Dockerfile.node
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  ok:
+    name: CI ok
+    needs: [changes, app, relay, shell, ios, image]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job passed or was skipped
+        run: |
+          echo '${{ toJSON(needs) }}' | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          ! echo '${{ toJSON(needs) }}' | jq -e 'to_entries | map(.value.result) | any(. == "failure" or . == "cancelled")' >/dev/null

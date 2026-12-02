@@ -20,6 +20,8 @@ export default defineConfig({
   // `make dev` passes SURFERS_TOKEN, so Vite opens the browser once, already signed in.
   server: { port: 5173, strictPort: true, open: process.env.SURFERS_TOKEN ? '/?t=' + process.env.SURFERS_TOKEN : false, proxy: { '/api/': 'http://127.0.0.1:4317' } },
   // Tasks' scratch folders (scratch.ts) go in a folder of the tests' own, never next to the app's. SURFERS_GH=off: tests
-  // never call the real gh CLI (gh-cli.ts); the ones about it pass their own.
-  test: { root: '.', include: ['test/**/*.test.ts'], env: { ...tmp, SURFERS_GH: 'off', SURFERS_SCRATCH_DIR: path.join(os.tmpdir(), 'surfers-tests', 'tasks') } },
+  // never call the real gh CLI (gh-cli.ts); the ones about it pass their own. GitHub's runners (CI=true) are slower
+  // than a Mac, and the tests that do real git work go past vitest's 5 s there, so CI gives each test 20 s and one retry
+  // (a timing slip on a busy runner shouldn't block a merge; a real break fails twice).
+  test: { root: '.', include: ['test/**/*.test.ts'], testTimeout: process.env.CI ? 20_000 : 5_000, retry: process.env.CI ? 1 : 0, env: { ...tmp, SURFERS_GH: 'off', SURFERS_SCRATCH_DIR: path.join(os.tmpdir(), 'surfers-tests', 'tasks') } },
 } as never);

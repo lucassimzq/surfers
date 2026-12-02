@@ -8,6 +8,7 @@
 //   node update-key.mjs export               Print the private key, to back it up in a password manager
 //   node update-key.mjs import <backup>      Put a backed-up key in this Mac's Keychain
 //
+// The release workflow on GitHub reads the same backup from SURFERS_UPDATE_KEY (a secret) instead of the Keychain.
 // Lose the key and installed apps can't update any more (they'd need a new download), so back it up once.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -18,6 +19,14 @@ const SERVICE = 'Surfers update key';
 const ACCOUNT = 'surfers';
 
 function readKey() {
+  // The release workflow on GitHub has no Keychain: it passes the backup (the output of export) in SURFERS_UPDATE_KEY.
+  if (process.env.SURFERS_UPDATE_KEY) {
+    try {
+      return parseKey(process.env.SURFERS_UPDATE_KEY.trim());
+    } catch {
+      fail('SURFERS_UPDATE_KEY is set but is not an update key backup (the output of: node update-key.mjs export).');
+    }
+  }
   let raw;
   try {
     raw = execFileSync('security', ['find-generic-password', '-s', SERVICE, '-a', ACCOUNT, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();

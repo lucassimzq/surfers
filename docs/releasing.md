@@ -1,0 +1,80 @@
+# Checks and releases
+
+## On every pull request
+
+`.github/workflows/ci.yml` runs on every pull request and every push to main:
+
+| Job | Runs on | When | What |
+| --- | --- | --- | --- |
+| App | macOS | always | `npm ci`, typecheck, tests, build in `app/` |
+| Relay | Linux | always | typecheck, tests, and a dry-run bundle of the Worker |
+| Mac shell | macOS | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then `make app` with its bundle checks |
+| iPhone | macOS | `ios/**` | `make -C ios test` on the newest Xcode and simulator |
+| Sandbox image | Linux | Dockerfile, server code | `docker build` of `scripts/Dockerfile.node`, no push |
+| **CI ok** | Linux | always | passes when every job above passed or was skipped |
+
+Require only **CI ok** on main (see setup below), so the folder-only jobs never block a merge when they're skipped.
+On your Mac the same checks are `make check`, `make app` and `make ios-test`.
+
+## Putting out a release
+
+1. Ask an agent for "release 0.2.0", or run `make version VERSION=0.2.0` yourself. That sets the version in the
+   Mac app, `app/package.json`, Cargo and the iPhone app. Open a pull request named **Release v0.2.0** and merge it
+   once CI is green.
+2. CI runs again on main. When it passes, **Release** (`.github/workflows/release.yml`) sees that the merge changed
+   the version (ordinary merges never release) and that it has no tag yet, and waits for you: GitHub shows **Review deployments** on the run and sends you a notice. Approve it.
+3. It builds the universal app (Apple chips and Intel), signs it with the Developer ID, notarizes and staples it,
+   signs the update archive, tags `v0.2.0` and makes a **draft** release with the `.dmg`, the `.app.tar.gz`,
+   `latest.json` and `SHA256SUMS.txt`. Notes come from the merged pull requests.
+4. Open the draft, read the notes, press **Publish**. Installed apps see it within 6 hours (or at once with Check
+   now), the download link serves the new `.dmg`, and **Sandbox image** pushes `surfers-node` `:0.2.0` and `:latest`.
+
+A failed run can be retried from Actions, Release, Run workflow. A release that's out can't be taken back from
+installed apps: fix it with the next version (0.2.1). Turn a bad release back into a draft so new downloads skip it.
+
+`make release VERSION=0.2.0` still works from your Mac with the Keychain's keys, if GitHub is ever not an option.
+
+Relay changes deploy on their own: `.github/workflows/deploy-relay.yml` runs the relay tests, the D1 migrations and
+`wrangler deploy` when a change to `relay/` lands on main. Migrations go first, so keep them additive.
+
+## One-time setup (the owner)
+
+### Secrets for releases
+
+Settings, Environments, New environment **release**. Turn on **Required reviewers** (yourself) and limit it to the
+`main` branch. Add these environment secrets:
+
+| Secret | Where it comes from |
+| --- | --- |
+| `MAC_CERT_P12` | Keychain Access, My Certificates, *Developer ID Application: …*, Export as .p12 with a password. Then `base64 -i cert.p12 \| pbcopy` and paste. |
+| `MAC_CERT_PASSWORD` | The password you gave the .p12 |
+| `ASC_KEY_P8` | App Store Connect, Users and Access, Integrations, Team Keys, new key with the **Developer** role. Paste the whole `.p8` file. |
+| `ASC_KEY_ID` | That key's Key ID |
+| `ASC_ISSUER_ID` | The Issuer ID on the same page |
+| `UPDATE_KEY` | `node app/src-tauri/scripts/update-key.mjs export` on your Mac |
+
+The Developer ID also signs another project, so keep these only in the environment (not repository secrets),
+where they need your approval and never reach pull requests or forks.
+
+### Relay deploys
+
+Environment **relay** (no reviewers needed) with `CLOUDFLARE_API_TOKEN` (Cloudflare, My Profile, API Tokens,
+template *Edit Cloudflare Workers*, plus D1 Edit) and `CLOUDFLARE_ACCOUNT_ID`. Without them the workflow only warns.
+
+### Sandbox image
+
+The image goes to `ghcr.io/heysurfers/node`, which remote sandboxes pull. Pushing to the heysurfers organization
+needs a classic token with `write:packages` as the repository secret `GHCR_TOKEN`. To keep it under your own
+account instead, set the repository variable `SANDBOX_IMAGE` (like `ghcr.io/lucassimzq/surfers-node`) and change
+the image in `app/src/server/remote-sandboxes.ts` to match; then no token is needed.
+
+### Protect main
+
+Settings, Rules, Rulesets, New branch ruleset for `main`: require a pull request, require the status check
+**CI ok**, block force pushes and deletions.
+
+### Minutes
+
+Actions minutes are free on public repos, macOS included. While the repo is private, macOS minutes count ten times
+against the plan's monthly allowance (2,000 on Free), so one app job is about 60 of them. The folder filters keep
+most pull requests to the App and Relay jobs.

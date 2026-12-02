@@ -1,0 +1,47 @@
+# Puts the relay live on Cloudflare when a change to relay/ lands on main, the same as `make relay-deploy`:
+# tests first, then D1 migrations, then the Worker. Migrations run before the new code, so keep them additive
+# (old Macs and phones keep talking to the relay). Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets
+# in the relay environment (docs/releasing.md); without them this only says so and stops.
+name: Deploy relay
+
+on:
+  push:
+    branches: [main]
+    paths: ['relay/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-relay
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: relay
+    defaults:
+      run:
+        working-directory: relay
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck && npm test
+      - name: Deploy
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN isn't set, so the relay wasn't deployed. Run make relay-deploy, or add the secret (docs/releasing.md)."
+            exit 0
+          fi
+          npx wrangler d1 migrations apply DB --remote
+          npx wrangler deploy

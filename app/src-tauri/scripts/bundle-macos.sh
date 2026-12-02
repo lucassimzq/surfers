@@ -34,7 +34,8 @@ PLIST
 # The old Chromium (CEF) build left Frameworks behind; it's cleared, then holds only the Node helper.
 rm -rf "$APP/Contents/Frameworks"
 # Node lives in a hidden helper app so the dev servers and CLIs agents run never show in the Dock.
-scripts/node-helper.sh "$APP" "$(ls binaries/node-* | head -1)" "$ID.helper" >/dev/null
+# BUNDLE_NODE (from make) picks the binary: this Mac's chip, or both joined for UNIVERSAL=1.
+scripts/node-helper.sh "$APP" "${BUNDLE_NODE:-$(ls binaries/node-* | head -1)}" "$ID.helper" >/dev/null
 rm -rf "$APP/Contents/Resources/sidecar"
 ditto ../.sidecar "$APP/Contents/Resources/sidecar"
 # Ad-hoc signature, so Apple Silicon runs it. Not for distribution: no Developer ID, no notarization.

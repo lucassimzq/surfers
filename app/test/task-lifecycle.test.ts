@@ -93,7 +93,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  // A git command the app started can still be writing objects for a moment after close (ENOTEMPTY on slow runners).
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 /** A project on a repo with a GitHub remote (pushes go to a bare repo), or with no remote at all. */
