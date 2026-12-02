@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import {
-  APP_AVATAR,
   AVATAR_ACCESSORIES,
   AVATAR_IDS,
   accessoryOf,
@@ -11,6 +10,7 @@ import {
 } from '../shared/avatars';
 import type { Project } from '../shared/types';
 import { CatSvg } from './cat-svg';
+import { LOGO_TILT, LOGO_VIEWBOX, logoPath } from '../shared/logo';
 
 type Props = {
   id: AvatarId;
@@ -59,9 +59,22 @@ export function CaptainAvatar({ size = 28 }: { size?: number }) {
   return <Avatar id="captain" accessory="sailor-cap" size={size} />;
 }
 
-/** The app's own face. */
+/** The Surfers logo: the cat's head in solid ink (black in light mode, white in dark) with the eyes cut out. */
+export function LogoMark({ size = 36, className }: { size?: number; className?: string }) {
+  return (
+    <svg className={className ? `logo-mark ${className}` : 'logo-mark'} width={size} height={size} viewBox={LOGO_VIEWBOX} aria-hidden="true">
+      <path transform={LOGO_TILT} fill="currentColor" fillRule="evenodd" d={logoPath(size <= 32)} />
+    </svg>
+  );
+}
+
+/** The app's own face (tips, sign-in, the paddle while starting): the logo. */
 export function AppAvatar({ size = 36 }: { size?: number }) {
-  return <Avatar id={APP_AVATAR} size={size} />;
+  return (
+    <span className="avatar app-avatar" style={{ width: size, height: size }}>
+      <LogoMark size={size} />
+    </span>
+  );
 }
 
 /** A project's or bot's face. Lists pass running (projectRunning: its lead or any of its tasks is working) for the green dot. */

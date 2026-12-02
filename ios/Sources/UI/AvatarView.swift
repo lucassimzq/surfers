@@ -48,11 +48,11 @@ struct RunningDot: View {
     }
 }
 
-/// The app's own face (British Shorthair in the backwards coral cap), for tips and empty screens.
+/// The app's own face, for tips, sign-in and empty screens: the Surfers logo (LogoMark).
 struct AppAvatar: View {
     var size: CGFloat = 36
     var body: some View {
-        AvatarView(id: Avatars.appFace, size: size)
+        LogoMark(size: size)
     }
 }
 

@@ -1367,6 +1367,8 @@ button.set-li:hover { background: var(--hover); }
 /* Floating standard SVG surfer cats (no background or border), plus organic staggered eye blinking. */
 .avatar { flex: none; display: block; position: relative; border-radius: 50%; }
 .avatar-art { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; user-select: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06); }
+.app-avatar { color: var(--ink); border-radius: 0; }
+.logo-mark { display: block; flex: none; user-select: none; }
 .avatar-svg { display: block; width: 100%; height: 100%; overflow: visible; user-select: none; }
 .cat-eye { transform-box: fill-box; transform-origin: 50% 54%; }
 .cat-eye.b1 { animation: cat-blink var(--bd, 5.4s) ease-in-out var(--bdelay, 0s) infinite; }
