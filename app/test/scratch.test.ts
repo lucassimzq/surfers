@@ -227,9 +227,11 @@ describe('a task and its scratch folder', { timeout: 20_000 }, () => {
   it('asks with the clear card for a temp folder it made, and the old one for anything else', async () => {
     await start();
     const p = await app.orch.createProject({ name: 'Research' });
-    const made = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-own-')));
+    // Made by the task, so after it started: a folder from before the task is never its own.
+    let made = '';
     const answers: Permission[] = [];
     engine.script = async (req) => {
+      made = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-own-')));
       answers.push(await req.canUseTool('Bash', { command: `rm -rf ${made}` }));
       answers.push(await req.canUseTool('Bash', { command: 'rm -rf /tmp/*' }));
       return undefined;

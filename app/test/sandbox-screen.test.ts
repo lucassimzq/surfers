@@ -72,7 +72,11 @@ describe('the keep-up script', () => {
   it('starts websockify last when it stopped too', async () => {
     running();
     const r = await runScript();
-    expect(r.log.map((l) => l.split(' ')[0]).filter((w) => w !== 'pkill' && w !== 'find').slice(-2)).toEqual(['x11vnc', 'websockify']);
+    // The desktop starts in the background and may log late, so only the screen server's place is fixed: before websockify, which is last.
+    const order = r.log.map((l) => l.split(' ')[0]).filter((w) => w !== 'pkill' && w !== 'find');
+    expect(order.at(-1)).toBe('websockify');
+    expect(order.indexOf('x11vnc')).toBeGreaterThan(-1);
+    expect(order.indexOf('x11vnc')).toBeLessThan(order.indexOf('websockify'));
   });
 
   it('does nothing when everything runs', async () => {

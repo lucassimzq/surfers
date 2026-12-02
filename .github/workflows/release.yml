@@ -67,7 +67,7 @@ jobs:
     name: Build, sign, notarize, draft
     needs: check
     if: needs.check.outputs.release == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 90
     # The secrets live in this environment, set to wait for your approval (docs/releasing.md).
     environment: release

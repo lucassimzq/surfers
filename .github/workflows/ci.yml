@@ -20,6 +20,9 @@ concurrency:
 env:
   NODE_VERSION: '22'
 
+# Mac jobs run on GitHub's Intel Macs: its Apple-chip Macs often had no free machine (jobs dropped after 15 minutes
+# with "capacity constraints"). The repository variable MAC_RUNNER (like macos-latest) switches them back.
+
 jobs:
   changes:
     name: What changed
@@ -58,7 +61,7 @@ jobs:
   # macOS, because some tests use the Keychain, Mac privacy rules and notifications.
   app:
     name: App (typecheck, tests, build)
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -102,7 +105,7 @@ jobs:
     name: Mac shell (clippy, app bundle)
     needs: changes
     if: needs.changes.outputs.shell == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -126,7 +129,7 @@ jobs:
     name: iPhone (tests)
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-latest
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
