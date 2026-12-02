@@ -3,7 +3,7 @@
  *
  * - Needs you: a task asks to run a command or use a tool, asks a question or opens a form, a lead or bot opens a
  *   form, or any of them ends a reply with a `> [!CHOOSE]` card.
- * - Ready: a task becomes Ready (and you haven't opened it since).
+ * - Ready: a task becomes Ready (and you haven't opened it since), once its turn has ended and its last reply is in.
  * - Resolved: a task is merged or closed, or a lead or bot finished a reply you haven't seen (not one answering a
  *   request a task passed on, unless it ends in a choice card).
  *
@@ -98,6 +98,9 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     }
     const routine = t.routineId ? routines.get(t.routineId) : undefined;
     const quietRoutine = t.quiet === true || routine?.notify === 'needs_only';
+    // Ready and Resolved wait for the turn to end: an agent often calls finish and then writes its last reply, and the
+    // ping should come after that reply, not before it.
+    if (t.busy) continue;
     if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
     const done = doneAt.get(t.id);
     if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });

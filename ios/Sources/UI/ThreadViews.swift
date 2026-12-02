@@ -173,7 +173,7 @@ struct ThreadScreen: View, Equatable {
                         Speaker(bot: nil, group: group) { GroupQuestion(thread: th, question: q) }
                     }
                     if th.coordBusy == true {
-                        LiveLine(bot: nil, group: group, label: "\(group.name) is working out who does what")
+                        LiveLine(bot: nil, group: group, label: "Picking who answers")
                     }
                     ForEach(look.working, id: \.self) { id in
                         WorkingBot(taskId: id, group: group, computerNames: computerNames, tick: tick)

@@ -1,4 +1,4 @@
-import type { Group, Message, Project, Task, TaskStatus, Thread } from './types.js';
+import type { Group, Message, Project, PullRequest, Task, TaskStatus, Thread } from './types.js';
 
 /** How many bot-to-bot steps a thread takes before it asks you to keep going, and how many more each yes allows. */
 export const STEP_LIMIT = 8;
@@ -13,6 +13,23 @@ export function membersOf(g: Pick<Group, 'members'>, projects: Project[]): Proje
 /** The tasks bots run for a thread, oldest first. */
 export function threadTasks(th: Pick<Thread, 'id'>, tasks: Task[]): Task[] {
   return tasks.filter((t) => t.threadId === th.id).sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/**
+ * The pull requests that go under a bot's latest reply in a thread: open ones (or not opened yet), and ones that
+ * changed, like a merge, since your last message before that reply. A pull request merged rounds ago belongs to that
+ * old work, so it isn't brought back under every new reply. The thread's PR pill still lists them all.
+ */
+export function replyPrs(prs: PullRequest[], msgs: Pick<Message, 'id' | 'role' | 'at'>[], replyId: string): PullRequest[] {
+  const at = msgs.findIndex((m) => m.id === replyId);
+  let since = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    if (msgs[i].role === 'user') {
+      since = msgs[i].at;
+      break;
+    }
+  }
+  return prs.filter((r) => r.state === 'open' || r.state === 'untracked' || (r.state === 'merged' && r.updatedAt >= since));
 }
 
 /**
@@ -51,6 +68,10 @@ export const ALL_NAME = 'all';
 const ALL_WORD = /^(?:all|everyone)(?![a-z0-9])/;
 /** What the bots are told when you write @all, so they don't all pile in. */
 export const ALL_NOTE = 'This went to every bot in the group with @all. If it has nothing for you, reply in one short line (like "Nothing from me") and stop.';
+
+/** Told to each bot when the group hands your message to several of them (no @mention): each answers for itself. */
+export const sharedNote = (names: string[]) =>
+  `The group handed this to ${names.join(', ')}; each of you answers it yourself, in your own words (a greeting gets your own greeting). If it has nothing for you, reply in one short line (like "Nothing from me") and stop.`;
 
 /** True when you wrote "@all" or "@everyone" for every bot (a bot really called "All…" is just that bot). */
 export function mentionsAll(text: string, bots: Pick<Project, 'id' | 'name'>[]): boolean {

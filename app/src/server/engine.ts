@@ -367,21 +367,21 @@ export class FakeEngine implements Engine {
       await tool('propose_memory_files').run({ files: fakeSort(req.prompt) });
       return { sessionId };
     }
-    // A group's coordinator: plans one step per bot (each after the one before), passes the owner's words on, sums up.
+    // A group's router: it never speaks. A greeting goes to every bot, a follow-up to the first bot, a new request
+    // becomes one step per bot (each after the one before).
     if (req.tools.some((t) => t.name === 'make_plan')) {
       const bots = [...req.system.matchAll(/^- ([^:\n]+): /gm)].map((m) => m[1]);
-      if (/^\[all done\]/.test(req.prompt)) {
-        await wait(400);
-        await say(req, `**Done.** ${req.prompt.split('\n').length - 1} step(s) finished. This is the fake engine, so the work is made up.`);
-      } else if (/^\[owner\]/.test(req.prompt) && bots.length) {
-        await tool('tell_bot').run({ bot: bots[0], text: req.prompt.replace(/^\[owner\]\s*/, '') });
-        await say(req, `Passed it to ${bots[0]}.`);
-      } else if (bots.length) {
-        const ask = req.prompt.replace(/^\[new request\]\s*/, '').split(/[.\n]/)[0].slice(0, 60);
+      const words = req.prompt.replace(/^\[(new request|owner)\]\s*/, '').replace(/\n\n\(Crew already on this thread:[\s\S]*$/, '');
+      if (!bots.length || /\bnobody\b/i.test(words)) return { sessionId };
+      if (/\b(hi|hello|everyone)\b/i.test(words)) {
+        await tool('tell_bots').run({ bots: ['all'], text: words });
+      } else if (/^\[owner\]/.test(req.prompt)) {
+        await tool('tell_bots').run({ bots: [bots[0]], text: words });
+      } else {
+        const ask = words.split(/[.\n]/)[0].slice(0, 60);
         const steps = bots.slice(0, 3).map((b, i) => ({ bot: b, step: i === 0 ? cap(ask) : `Follow up on step ${i}`, ...(i ? { after: [i] } : {}) }));
         req.onStep('Planned the steps', 'mcp__surfers__make_plan');
         await tool('make_plan').run({ steps });
-        await say(req, `${steps.length} step${steps.length === 1 ? '' : 's'}, one bot each.`);
       }
       return { sessionId };
     }

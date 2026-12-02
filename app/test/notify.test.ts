@@ -51,6 +51,14 @@ describe('what needs a notification', () => {
     expect(things.some((t) => t.taskId === 't6')).toBe(false);
   });
 
+  it('holds Ready and Resolved until the turn ends, so the ping comes after the last reply', () => {
+    const ready = { status: 'ready' as const, readyAt: 50, seenAt: 5, summary: 'Added it.' };
+    // finish was called, but the agent is still writing its closing words.
+    expect(thingsOf(snap({ tasks: [task('t1', { ...ready, busy: true })] }), new Map())).toEqual([]);
+    expect(thingsOf(snap({ tasks: [task('t1', { status: 'done', busy: true, line: 'Merged.' })] }), new Map([['t1', 50]]))).toEqual([]);
+    expect(thingsOf(snap({ tasks: [task('t1', { ...ready, busy: false })] }), new Map())).toEqual([expect.objectContaining({ kind: 'ready', key: 'ready:t1:50' })]);
+  });
+
   it('counts a finished lead reply you have not seen as Done, but not while it works or once you answered a choice', () => {
     const reply = msg({ text: '## Plan\n\n**Three stops added** to the route.' });
     let things = thingsOf(snap({ messages: [reply] }), new Map());
