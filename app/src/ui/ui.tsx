@@ -66,6 +66,7 @@ const PATHS: Record<string, ReactNode> = {
   pip: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><rect x="7.5" y="7" width="4.5" height="4" rx="1" fill="currentColor" stroke="none" /></>,
   dock: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M9.5 2.5v11" /></>,
   down: <path d="M8 3.5v9M4 8.5l4 4 4-4" />,
+  info: <><circle cx="8" cy="8" r="5.5" /><path d="M8 7.2v3.6" /><circle cx="8" cy="5.1" r=".7" fill="currentColor" stroke="none" /></>,
   video: <><rect x="2" y="4" width="8.5" height="8" rx="1.5" /><path d="M10.5 6.8l3.5-2v6.4l-3.5-2z" /></>,
 };
 

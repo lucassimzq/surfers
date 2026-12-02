@@ -15,7 +15,7 @@ export const DONE_CLOSE_MS = 4000;
  * Without the dot it opens Settings, as always. Decided 2026-11-22 (decisions.md, "How the owner learns about
  * Claude Code updates").
  */
-export function SettingsGear({ ctx, onSettings }: { ctx: Ctx; onSettings: () => void }) {
+export function ClaudeGear({ ctx, onSettings }: { ctx: Ctx; onSettings: () => void }) {
   const cc = ctx.snap.claudeCode;
   const dot = claudeUpdateDot(cc);
   // When the card opened (0: closed). Results from before it opened aren't its business.

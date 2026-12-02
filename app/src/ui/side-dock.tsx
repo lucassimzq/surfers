@@ -6,7 +6,7 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { Avatar } from './avatar';
 import { AgentMark, connectAgent, useAgents } from './agents';
-import { SettingsGear } from './claude-update';
+import { SettingsGear } from './app-update';
 import { useEscape } from './escape';
 import { GroupFace } from './groups';
 import { usePresence } from './motion';

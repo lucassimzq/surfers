@@ -9,6 +9,7 @@ import { AccountsSection } from './dialogs';
 import { ImageMakersSettings } from './image-makers';
 import { ComputersSettings } from './computers';
 import { RoutinesSettings } from './routines';
+import { AboutSettings } from './app-update';
 import { CopiesStorage } from './copy-ui';
 import { Glide } from './motion';
 import { confirmFirst, copyText, onMenu, toast } from './menu';
@@ -16,9 +17,9 @@ import { AgentMark } from './agents';
 import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
 import { Foam } from './surf';
 
-export type SettingsSection = 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer';
+export type SettingsSection = 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
-type NavTab = 'models' | 'mcp' | 'computers' | 'accounts' | 'storage';
+type NavTab = 'models' | 'mcp' | 'computers' | 'accounts' | 'storage' | 'about';
 
 const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
   { id: 'models', label: 'AI & Usage', icon: <Icon name="layers" size={16} /> },
@@ -26,9 +27,10 @@ const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
   { id: 'computers', label: 'Computers', icon: <Icon name="screen" size={16} /> },
   { id: 'accounts', label: 'Account', icon: <Icon name="person" size={16} /> },
   { id: 'storage', label: 'Storage & Data', icon: <Icon name="folder" size={16} /> },
+  { id: 'about', label: 'About', icon: <Icon name="info" size={16} /> },
 ];
 
-/** Maps any legacy or deep-linked SettingsSection onto one of the 5 calm top-level tabs. */
+/** Maps any legacy or deep-linked SettingsSection onto one of the top-level tabs. */
 function navOf(s: SettingsSection): NavTab {
   if (s === 'routines') return 'computers';
   if (s === 'devices') return 'accounts';
@@ -108,6 +110,11 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
                   <CopiesStorage ctx={ctx} />
                 </>
               )}
+            </Page>
+          )}
+          {activeTab === 'about' && (
+            <Page title="About" intro="Your version of Surfers and how it updates.">
+              <AboutSettings ctx={ctx} />
             </Page>
           )}
           <button className="iconbtn set-close" aria-label="Close settings" onClick={onClose}>
