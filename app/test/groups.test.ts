@@ -6,10 +6,12 @@ import { startApp } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { Readable } from 'node:stream';
+import { execFileSync } from 'node:child_process';
 import { threadUnread, mentionsIn, mentionsAll, ALL_ID, ALL_NOTE, fixMentions, stepMessage, usingComputer, COMPUTER_LIVE_MS, threadLayout, threadNext, filledNext, threadStatus, threadTitle, STEP_LIMIT, MORE_STEPS, replyPrs } from '../src/shared/groups';
 import type { Message, Task } from '../src/shared/types';
 import { mentionPattern, splitMentions } from '../src/ui/mention-marks';
 import { sideIds } from '../src/shared/order';
+import { thingsOf } from '../src/server/notify';
 
 /* Groups: one thread per message you post; @mentions go straight to bots, the rest to the silent router, which picks who answers. */
 
@@ -368,6 +370,45 @@ describe('groups', { timeout: 30_000 }, () => {
     await settle();
     expect(saw).toBe(true);
     expect(readyFirst).toBe(false);
+  });
+
+  it('names each step the app takes after a reply, as a live line, before Ready', async () => {
+    const dir = path.join(tmp, 'site');
+    fs.mkdirSync(dir);
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
+    git('init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'README.md'), '# r\n');
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
+    const dev = await app.orch.createProject({ name: 'Surfers dev', job: 'Build', folders: [dir] } as never);
+    const pm = await app.orch.createProject({ name: 'Surfers PM', job: 'Plan' });
+    const g = app.orch.createGroup({ name: 'Team', members: [dev.id, pm.id] });
+    engine.script = async (req) => {
+      if (req.role !== 'task') return undefined;
+      req.onText('All done here.');
+      return { sessionId: 's1' };
+    };
+    const th = app.orch.postInGroup(g.id, '@Surfers dev quick one');
+    const seen: string[] = [];
+    let replyBeforeSteps = false;
+    const changed = app.store.changed.bind(app.store);
+    app.store.changed = (hint) => {
+      const t = app.store.data.tasks.find((x) => x.threadId === th.id);
+      if (t?.appStep && seen.at(-1) !== t.appStep) {
+        if (!seen.length) replyBeforeSteps = app.store.data.messages.some((m) => m.threadId === th.id && m.botId === dev.id);
+        seen.push(t.appStep);
+        // While the app works for it, the thread still says Working and nothing pings.
+        expect(threadStatus(th, app.store.data.tasks)).toBe('working');
+        expect(thingsOf(app.store.data, new Map()).filter((x) => x.taskId === t.id && x.kind !== 'needs')).toEqual([]);
+      }
+      changed(hint);
+    };
+    await settle();
+    expect(replyBeforeSteps).toBe(true);
+    expect(seen).toEqual(expect.arrayContaining(['Wrapping up', 'Saving the work', 'Marking it ready']));
+    const t = app.store.data.tasks.find((x) => x.threadId === th.id)!;
+    expect(t.appStep).toBeUndefined();
+    expect(['ready', 'done']).toContain(t.status);
   });
 
   it('shows a merged pull request only under the reply of the round it changed in', () => {

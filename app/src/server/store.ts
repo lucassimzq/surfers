@@ -70,7 +70,9 @@ export class Store {
     for (const t of this.data.tasks) {
       t.busy = false;
       delete t.liveHealth;
+      delete t.appStep;
     }
+    for (const r of this.data.prs) delete r.checking;
     delete this.data.jobs;
     // Results (saved lists and items) were replaced by Apps; old lists, items and "Saved 10 to Jobs" cards go.
     const old = this.data as Snapshot & { lists?: unknown; items?: unknown };

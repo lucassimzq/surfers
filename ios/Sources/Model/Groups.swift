@@ -38,7 +38,7 @@ enum Groups {
         let mine = tasks(th, all)
         let plan = th.plan ?? []
         if th.question != nil || mine.contains(where: { $0.status == "needs" }) { return "needs" }
-        if th.coordBusy == true || mine.contains(where: { $0.status == "working" || $0.busy }) { return "working" }
+        if th.coordBusy == true || mine.contains(where: { $0.status == "working" || $0.busy || $0.appStep != nil }) { return "working" }
         if plan.contains(where: { $0.state != "done" }) && th.stopped != true { return "working" }
         if mine.contains(where: { $0.status == "ready" }) { return "ready" }
         if mine.isEmpty && plan.isEmpty && th.summarized != true { return th.coordSessionId != nil ? "done" : "working" }

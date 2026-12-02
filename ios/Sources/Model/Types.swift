@@ -255,6 +255,8 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     var base: String?
     /// GitHub's mergeable_state, from the Mac. Missing for Bitbucket and from older Macs.
     var mergeable: Mergeable?
+    /// The Mac is asking the host about it right now: a spinner and "Checking…".
+    var checking: Bool?
 
     /// Whether GitHub would merge it now. Values this app doesn't know read as unknown.
     enum Mergeable: String, Decodable, Hashable {
@@ -289,6 +291,7 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     /// Same words as the Mac's PR list, but for a pushed branch with no pull request made yet: "Not opened yet"
     /// read as if the pull request were made and closed (P24).
     var statusWord: String {
+        if checking == true { return "Checking…" }
         switch stage {
         case "untracked": return "PR not created yet"
         case "merged": return "Merged"
@@ -373,6 +376,9 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     /// "working", "needs", "ready" or "done".
     let status: String
     let busy: Bool
+    /// What the Mac itself is doing for this task right now ("Saving the work", "Checking pull request #12"), shown as
+    /// a live line so no step happens silently. Missing from older Macs.
+    @Lenient var appStep: String? = nil
     /// Live health of the running task turn: active, retrying, slow, or stalled.
     @Lenient var liveHealth: RunHealth?
     var line: String

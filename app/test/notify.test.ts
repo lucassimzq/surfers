@@ -56,6 +56,8 @@ describe('what needs a notification', () => {
     // finish was called, but the agent is still writing its closing words.
     expect(thingsOf(snap({ tasks: [task('t1', { ...ready, busy: true })] }), new Map())).toEqual([]);
     expect(thingsOf(snap({ tasks: [task('t1', { status: 'done', busy: true, line: 'Merged.' })] }), new Map([['t1', 50]]))).toEqual([]);
+    // The turn is over but the app is still checking its pull request.
+    expect(thingsOf(snap({ tasks: [task('t1', { ...ready, busy: false, appStep: 'Checking pull request #4' })] }), new Map())).toEqual([]);
     expect(thingsOf(snap({ tasks: [task('t1', { ...ready, busy: false })] }), new Map())).toEqual([expect.objectContaining({ kind: 'ready', key: 'ready:t1:50' })]);
   });
 

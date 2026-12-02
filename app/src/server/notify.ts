@@ -100,7 +100,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     const quietRoutine = t.quiet === true || routine?.notify === 'needs_only';
     // Ready and Resolved wait for the turn to end: an agent often calls finish and then writes its last reply, and the
     // ping should come after that reply, not before it.
-    if (t.busy) continue;
+    if (t.busy || t.appStep) continue;
     if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
     const done = doneAt.get(t.id);
     if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });

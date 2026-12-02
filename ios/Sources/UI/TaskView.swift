@@ -56,7 +56,8 @@ struct TaskView: View {
             look: nil,
             chat: "t:" + id,
             quoteKey: "t:" + id,
-            working: task.busy && task.question == nil && !(ends?.runAtEnd ?? false) ? "Thinking" : nil,
+            // The Mac's own step (saving, checking its pull request) shows even after the turn ended.
+            working: task.appStep.map { $0 + "…" } ?? (task.busy && task.question == nil && !(ends?.runAtEnd ?? false) ? "Thinking" : nil),
             health: task.question == nil ? task.liveHealth : nil,
             agentId: task.agent ?? "claude",
             onRetryStalled: { Task { @MainActor in await store.retry(task: task) } },

@@ -101,7 +101,8 @@ struct ThreadLook: Equatable, Sendable {
         let next = Groups.next(th, messages: shown, tasks: tasks, bots: members + bots)
         let place = ThreadPlace(items: layout.items, tasks: tasks, layout: layout, prs: prs, next: next, hidden: openForms)
         let progress = Groups.progress(th, tasks)
-        let working = tasks.filter { $0.status == "working" }
+        // Working, or its turn is over and the Mac is still at work for it (saving, checking its pull request).
+        let working = tasks.filter { $0.status == "working" || $0.appStep != nil }
         return ThreadLook(
             thread: th,
             group: group,

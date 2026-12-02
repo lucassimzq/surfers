@@ -434,6 +434,11 @@ export interface Task {
   effort: Effort;
   status: TaskStatus;
   busy: boolean;
+  /**
+   * What the app itself is doing for this task right now, after or around the agent's turn ("Saving the work",
+   * "Checking pull request #12"). Shown as a live line with moving dots, so no step happens silently. Cleared when done.
+   */
+  appStep?: string;
   /** Live health of the running task turn: active, retrying a transient error, slow, or stalled. */
   liveHealth?: RunHealth;
   line: string;
@@ -977,6 +982,8 @@ export interface PullRequest {
   /** Whether it can merge, from GitHub's mergeable_state. Not set for Bitbucket, or once it isn't open. */
   mergeable?: 'clean' | 'conflicts' | 'blocked' | 'unknown';
   updatedAt: number;
+  /** The app is asking the host about it right now: its card shows a spinner and "Checking…". */
+  checking?: boolean;
 }
 
 export interface Note {

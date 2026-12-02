@@ -1702,7 +1702,7 @@ export class Orchestrator {
         t.updatedAt = Date.now();
       } else {
         const summary = plainSummary(last?.text || '');
-        if (!this.saidDone(t) && (await this.onlyAnswered(t))) this.backToReady(t, this.askedAfterReady.get(t.id));
+        if (!this.saidDone(t) && (await this.wrapUp(t, () => this.onlyAnswered(t)))) this.backToReady(t, this.askedAfterReady.get(t.id));
         else if (!workflowDone(t.workflow)) {
           // It stopped partway through your workflow: you decide whether it goes on or skips the step.
           const s = liveStep(t.workflow)!;
@@ -1721,7 +1721,7 @@ export class Orchestrator {
       this.lookBefore.delete(t.id);
       this.askedAfterReady.delete(t.id);
     }
-    await this.refreshOverlaps(t).catch(() => undefined);
+    await this.wrapUp(t, () => this.refreshOverlaps(t).catch(() => undefined));
     // The plan moves on now that the status has settled (its reply went up above).
     if (t.threadId && !halted) this.settleThread(t.threadId);
     this.store.changed();
@@ -1883,7 +1883,12 @@ export class Orchestrator {
    * missing). Repos without one: merged into your folder like Merge here. later runs that local part, and
    * closing the task, after the task's own turn, because it removes the copy the task works in.
    */
-  private async mergeTask(t: Task, method: MergeMethod, later: boolean): Promise<string> {
+  private mergeTask(t: Task, method: MergeMethod, later: boolean): Promise<string> {
+    const live = this.prsOf(t).filter((r) => r.state === 'open' && r.number);
+    return this.appStep(t, live.length === 1 ? `Merging pull request #${live[0].number}` : 'Merging', () => this.mergeTaskInner(t, method, later));
+  }
+
+  private async mergeTaskInner(t: Task, method: MergeMethod, later: boolean): Promise<string> {
     if (t.status === 'done') return 'That task is already done.';
     if (t.worktrees.some((w) => w.inPlace)) return "This task works straight in the owner's folder, so merge there with git or gh.";
     const p = this.store.project(t.projectId);
@@ -2239,21 +2244,55 @@ export class Orchestrator {
    * you: it made files in its folder, you sent changes since it last finished, or you reopened it after it was
    * Resolved. Then it is Ready until you say done.
    */
+  /**
+   * Runs part of the app's own work for a task with a live line naming it ("Saving the work…"), so no step happens
+   * silently. Nested steps show the innermost and put the outer one back after.
+   */
+  private async appStep<T>(t: Task, words: string, work: () => Promise<T>): Promise<T> {
+    const was = t.appStep;
+    t.appStep = words;
+    this.store.changed();
+    try {
+      return await work();
+    } finally {
+      if (was) t.appStep = was;
+      else delete t.appStep;
+      this.store.changed();
+    }
+  }
+
+  /** The app's last looks after a turn (git), shown as "Wrapping up" for a task with repo copies. */
+  private wrapUp<T>(t: Task, work: () => Promise<T>): Promise<T> {
+    return t.worktrees.some((w) => !w.inPlace && !w.removed && !w.merged) ? this.appStep(t, 'Wrapping up', work) : work();
+  }
+
   private async markReady(t: Task, summary: string, notes: (string | { text?: string; path?: string })[], incomplete?: string, nothingToMerge = false, steps?: unknown, quiet = false, resolve = false) {
     // When it finished before: the owner's messages since then are change notes on that work.
     const before = t.readyAt;
     let files = 0;
     const changed: { w: Worktree; files: ReviewFile[] }[] = [];
-    for (const w of t.worktrees) {
-      await saveWork(w, t.title, () => this.whoOf(t.projectId));
-      const list = await changedFiles(w).catch(() => []);
-      files += list.length;
-      if (list.length) changed.push({ w, files: list });
-    }
-    await this.linkPrs(t).catch(() => undefined);
-    // The agent may have pushed to, or merged, its pull request itself (git push, gh pr merge): ask the host now, so
-    // what follows (Done, the next steps) goes by what is really there.
-    await pool(this.prsOf(t).filter((r) => r.state === 'open' && r.number), IN_FLIGHT, (r) => this.checkPr(r, false).catch(() => undefined));
+    // Each part of settling shows as the task's live line, so you see what the app does before it says Ready.
+    const repos = t.worktrees.some((w) => !w.inPlace && !w.removed);
+    const step = <T,>(words: string, work: () => Promise<T>) => (repos ? this.appStep(t, words, work) : work());
+    await step('Saving the work', async () => {
+      for (const w of t.worktrees) {
+        await saveWork(w, t.title, () => this.whoOf(t.projectId));
+        const list = await changedFiles(w).catch(() => []);
+        files += list.length;
+        if (list.length) changed.push({ w, files: list });
+      }
+    });
+    const folders = this.store.project(t.projectId).folders;
+    const hosted = t.worktrees.some((w) => (folders.find((f) => f.path === w.folderPath)?.host || 'none') !== 'none');
+    const livePrs = () => this.prsOf(t).filter((r) => r.state === 'open' && r.number);
+    const checkHost = async () => {
+      await this.linkPrs(t).catch(() => undefined);
+      // The agent may have pushed to, or merged, its pull request itself (git push, gh pr merge): ask the host now, so
+      // what follows (Done, the next steps) goes by what is really there.
+      await pool(livePrs(), IN_FLIGHT, (r) => this.checkPr(r, false, true).catch(() => undefined));
+    };
+    if (hosted || livePrs().length) await step(livePrs().length === 1 ? `Checking pull request #${livePrs()[0].number}` : 'Checking pull requests', checkHost);
+    else await checkHost();
     t.summary = summary.trim();
     const hasPr = this.prsOf(t).some((r) => r.state !== 'closed');
     // Something to look at, not a change: the agent says so, and all it did in your repos was add new files.
@@ -2266,7 +2305,7 @@ export class Orchestrator {
       files = 0;
     }
     t.hasChanges = files > 0 || hasPr;
-    const left = outputs ? { prs: [], repos: [] } : await this.unmerged(t);
+    const left = outputs ? { prs: [], repos: [] } : await step(t.status === 'ready' || t.status === 'done' ? 'Wrapping up' : 'Marking it ready', () => this.unmerged(t));
     const toMerge = left.prs.length > 0 || left.repos.length > 0;
     const made = writtenFiles(t);
     // Nothing to merge, but not finished for the owner either: files it made for them to look at or keep, or work
@@ -3001,6 +3040,11 @@ export class Orchestrator {
 
   async merge(taskId: string): Promise<void> {
     const t = this.store.task(taskId);
+    return this.appStep(t, 'Merging into ' + (t.worktrees[0]?.baseBranch || 'main'), () => this.mergeLocal(taskId));
+  }
+
+  private async mergeLocal(taskId: string): Promise<void> {
+    const t = this.store.task(taskId);
     const p = this.store.project(t.projectId);
     if (t.worktrees.some((w) => w.inPlace)) throw new HttpError(409, 'This task worked straight in your folder, so its changes are already there.');
     let aside = false;
@@ -3035,6 +3079,11 @@ export class Orchestrator {
    * nothing changes and the task is asked to merge them itself and sort out the clashing files.
    */
   async updateFromBase(taskId: string): Promise<{ updated: string[]; clashes: string[] }> {
+    const t = this.store.task(taskId);
+    return this.appStep(t, 'Bringing in changes from ' + (t.worktrees[0]?.baseBranch || 'main'), () => this.updateFromBaseInner(taskId));
+  }
+
+  private async updateFromBaseInner(taskId: string): Promise<{ updated: string[]; clashes: string[] }> {
     const t = this.store.task(taskId);
     if (this.running(t)) throw new HttpError(409, 'This task is still working. Wait for it, or stop it first.');
     const updated: string[] = [];
@@ -3150,6 +3199,11 @@ export class Orchestrator {
    * gets its latest work pushed to it instead, and comes back under already.
    */
   async openPrs(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
+    const t = this.store.task(taskId);
+    return this.appStep(t, this.prsOf(t).some((r) => r.state === 'open') ? 'Pushing to the pull request' : 'Opening a pull request', () => this.openPrsInner(taskId, quietLocal));
+  }
+
+  private async openPrsInner(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
     const t = this.store.task(taskId);
     const p = this.store.project(t.projectId);
     const made: PullRequest[] = [];
@@ -3502,7 +3556,7 @@ export class Orchestrator {
       if (h && h.until > now) return false;
       return force || dueAt(pr, this.prChecked.get(pr.id), h) <= now;
     });
-    await pool(due, IN_FLIGHT, (pr) => this.checkPr(pr));
+    await pool(due, IN_FLIGHT, (pr) => this.checkPr(pr, true, force));
     await this.settleReady();
   }
 
@@ -3528,7 +3582,23 @@ export class Orchestrator {
   }
 
   /** settle: tasks tracking it are made Done (or their steps pruned) when it changed. markReady does that itself. */
-  private async checkPr(pr: PullRequest, settle = true): Promise<void> {
+  /**
+   * shown: someone is waiting on this check (you asked to check now, the app just pushed or merged, or a task is
+   * settling), so its card shows a spinner and "Checking…" meanwhile. The timer's quiet checks don't.
+   */
+  private async checkPr(pr: PullRequest, settle = true, shown = false): Promise<void> {
+    if (!shown) return this.checkPrInner(pr, settle);
+    pr.checking = true;
+    this.store.changed();
+    try {
+      await this.checkPrInner(pr, settle);
+    } finally {
+      delete pr.checking;
+      this.store.changed();
+    }
+  }
+
+  private async checkPrInner(pr: PullRequest, settle: boolean): Promise<void> {
     const p = this.data.projects.find((x) => x.id === pr.projectId);
     const folder = p?.folders.find((f) => f.name === pr.folderName);
     if (!p || !folder) return;

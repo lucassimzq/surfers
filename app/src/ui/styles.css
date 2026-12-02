@@ -2064,6 +2064,12 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 /* Status dot and words (prTone in shared/pr-status.ts): green ready to merge, amber checks running or waiting for review,
    red a failed check or conflicts, purple merged (as on GitHub), grey closed, not opened yet or draft.
    Amber is its own token, never signal: yellow only means needs you. Green, amber and purple are only ever dots, icons and words. */
+.pr-spin { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.6px solid var(--edge); border-top-color: var(--work); animation: run-spin .8s linear infinite; }
+.pr-w.checking { color: var(--ink3); }
+/* What the app itself is doing for a task (Task.appStep): the step's words shimmer while it runs. */
+.app-step { background: linear-gradient(90deg, var(--ink3) 0%, var(--ink) 50%, var(--ink3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: app-step 1.6s linear infinite; }
+@keyframes app-step { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .app-step { animation: none; color: var(--ink3); background: none; } .pr-spin { animation-duration: 2s; } }
 .pr-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); }
 .pr-dot.ready { background: var(--add); }
 .pr-dot.wait { background: var(--wait); }

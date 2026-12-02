@@ -39,7 +39,7 @@ export function replyPrs(prs: PullRequest[], msgs: Pick<Message, 'id' | 'role' |
 export function threadStatus(th: Thread, tasks: Task[]): TaskStatus {
   const mine = threadTasks(th, tasks);
   if (th.question || mine.some((t) => t.status === 'needs')) return 'needs';
-  if (th.coordBusy || mine.some((t) => t.status === 'working' || t.busy)) return 'working';
+  if (th.coordBusy || mine.some((t) => t.status === 'working' || t.busy || t.appStep)) return 'working';
   if (th.plan?.some((i) => i.state !== 'done') && !th.stopped) return 'working';
   if (mine.some((t) => t.status === 'ready')) return 'ready';
   if (!mine.length && !th.plan?.length && !th.summarized) return th.coordSessionId ? 'done' : 'working';

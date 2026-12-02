@@ -8,7 +8,7 @@ import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { UsageTag } from './usage';
 import { api } from './api';
-import { Chip, Composer, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
+import { AppStepLine, Chip, Composer, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyText, onMenu, openMenu, toast, type MenuItem } from './menu';
@@ -991,6 +991,8 @@ export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: b
           <QuestionBody ctx={ctx} task={task} />
         ) : stepLine(task) ? (
           <span className="card-line wf-card-line"><StepBars t={task} /><span className="card-live" title={stepLine(task)}>{stepLine(task)}</span></span>
+        ) : task.appStep ? (
+          <span className="card-line"><AppStepLine step={task.appStep} /></span>
         ) : task.line ? (
           // What it is doing now changes every few seconds: one line, so the card keeps its height and the chat stays still.
           <span className={'card-line' + (task.status === 'working' ? ' card-live' : '')} title={replyText(task.line)}>{replyText(task.line)}</span>
@@ -1022,13 +1024,13 @@ export function TaskThread({ ctx, task, titled }: { ctx: Ctx; task: Task; titled
   };
   const openIt = () => ctx.openTask(task.id);
   const openComputer = onPc ? () => ctx.openTask(task.id, { computer: true }) : undefined;
-  const live = task.status === 'working' ? stepLine(task) || replyText(task.line) : '';
+  const live = task.appStep ? task.appStep + '…' : task.status === 'working' ? stepLine(task) || replyText(task.line) : '';
   return (
     <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
       {titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
       <div className="g-post-stat" onClick={openIt}>
         <span className="g-stat"><Chip status={task.status} /></span>
-        {live && task.status === 'working' && <span className="g-post-ask bthread-live" title={live}>{live}</span>}
+        {live && (task.status === 'working' || task.appStep) && <span className={'g-post-ask bthread-live' + (task.appStep ? ' app-step' : '')} title={live}>{live}</span>}
         <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
       </div>
       {task.status === 'needs' && task.question && !open && <div className="bthread-ask"><QuestionBody ctx={ctx} task={task} /></div>}
@@ -1388,7 +1390,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 project={project}
                 agent={t.agent || 'claude'}
                 health={t.liveHealth}
-                label={liveLabel(writing, prog.live) ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : 'Thinking')}
+                label={t.appStep ? t.appStep + '…' : liveLabel(writing, prog.live) ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : 'Thinking')}
                 note={(!!prog.live || !!writingNote) && !writing.on}
                 growing={!!writingNote && !writing.on}
                 onRetry={() => void ctx.run(() => api('POST', `/api/tasks/${t.id}/retry`))}
@@ -1398,6 +1400,8 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 })}
               />
             )}
+            {/* The turn is over but the app is still at work for it (saving, checking its pull request): say so. */}
+            {t.appStep && !live && <div className="reply app-step-row"><AppStepLine step={t.appStep} /></div>}
             {project?.computer && usingComputer(t) && onComputer && <ComputerCard bot={project} onOpen={onComputer} />}
             </StillFaces>
           </div>

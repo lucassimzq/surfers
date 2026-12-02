@@ -22,7 +22,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, RepliesLine, SplitGutter, YOU_NAME, YouFace, countsOf, panelStyle, useComputerExpiry, usePanelWidth, type Counts } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -1276,7 +1276,8 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   const prs = threadPrs(ctx, tasks);
   const names = tagNames(members);
   const asking = tasks.filter((t) => t.status === 'needs' && t.question && t.question.kind !== 'form');
-  const working = tasks.filter((t) => t.status === 'working');
+  // Working, or the turn is over and the app is still at work for it (saving, checking its pull request).
+  const working = tasks.filter((t) => t.status === 'working' || t.appStep);
   const status = threadStatus(th, ctx.snap.tasks);
   const msgs = withPending(lay.items, usePendingSends('thread:' + th.id, ctx.snap).pending, group.id, { groupId: group.id, threadId: th.id });
   // What the group is writing in this thread, word by word (M06), until the thread shows the message it became.
@@ -1439,7 +1440,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
               <div key={'w-' + t.id} className="g-msg g-live" role="status">
                 <span className="g-who">{b && <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} />}</span>
                 <div className="g-body">
-                  <span className="g-live-line"><WorkDots />{b?.name || 'A crew member'}: {replyText(t.line || 'Working')}</span>
+                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <span className="g-live-line"><WorkDots />{b?.name || 'A crew member'}: {replyText(t.line || 'Working')}</span>}
                   {b?.computer && usingComputer(t) && <ComputerCard bot={b} onOpen={() => onComputer(b.id)} />}
                 </div>
               </div>
