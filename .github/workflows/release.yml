@@ -47,6 +47,12 @@ jobs:
           V=$(node scripts/set-version.mjs)
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          # From CI on main, only a merge that changed the version releases (the "Release v…" pull request).
+          PREV=$(git show HEAD~1:app/src-tauri/tauri.conf.json 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' 2>/dev/null || true)
+          if [ -n "$RUN_SHA" ] && [ "$PREV" = "$V" ]; then
+            echo "The version is still $V: an ordinary merge, nothing to release." >> "$GITHUB_STEP_SUMMARY"
+            echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
             echo "v$V is out already. Nothing to release: bump it with make version VERSION=<next> in a pull request." >> "$GITHUB_STEP_SUMMARY"
             echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
