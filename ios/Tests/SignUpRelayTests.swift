@@ -1,0 +1,117 @@
+import CryptoKit
+import XCTest
+@testable import Surfers
+
+/// The whole sign-up against a relay running on this Mac (`make relay-dev` in the Mac repo, with
+/// `--var DEVICE_APPROVAL:1` for the approval part). Skipped when no relay answers on 127.0.0.1:8787.
+@MainActor
+final class SignUpRelayTests: XCTestCase {
+    private let base = "http://127.0.0.1:8787"
+    private var savedURL: String?
+
+    override func setUp() async throws {
+        var r = URLRequest(url: URL(string: base + "/")!)
+        r.timeoutInterval = 2
+        guard let (data, _) = try? await URLSession.shared.data(for: r),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (j["signIn"] as? [String])?.contains("email") == true else { throw XCTSkip("No relay on \(base)") }
+        savedURL = UserDefaults.standard.string(forKey: "relayURL")
+        UserDefaults.standard.set(base, forKey: "relayURL")
+    }
+
+    override func tearDown() async throws {
+        if let savedURL { UserDefaults.standard.set(savedURL, forKey: "relayURL") } else { UserDefaults.standard.removeObject(forKey: "relayURL") }
+    }
+
+    /// A second device, by hand: signs in with the same email and a key of its own.
+    private func otherDevice(_ email: String) async throws -> (status: String, token: String, key: String) {
+        let code = try await call("POST", "/v1/auth/email/start", ["email": email])["testCode"] as? String
+        let key = B64URL.encode(Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation)
+        let got = try await call("POST", "/v1/auth/email/verify", ["email": email, "code": try XCTUnwrap(code), "device": ["name": "Test Mac", "kind": "mac", "publicKey": key, "model": "Mac mini"]])
+        return (got["status"] as? String ?? "", got["token"] as? String ?? "", key)
+    }
+
+    private func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, token: String? = nil) async throws -> [String: Any] {
+        var r = URLRequest(url: URL(string: base + path)!)
+        r.httpMethod = method
+        if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, _) = try await URLSession.shared.data(for: r)
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    func testEmailSignUpThenAllowAMac() async throws {
+        let relay = RelayLink()
+        if relay.signedIn { await relay.signOut() }
+        let email = "phone\(Int(Date().timeIntervalSince1970 * 1000))@example.com"
+
+        // Email code: a wrong one says how many tries are left, the right one signs in.
+        let sent = try await relay.sendCode(to: email)
+        let code = try XCTUnwrap(sent, "the test relay sends the code back")
+        do {
+            try await relay.verify(email: email, code: code == "000000" ? "111111" : "000000")
+            XCTFail("a wrong code signed in")
+        } catch let e as RelayCodeError {
+            XCTAssertFalse(e.expired)
+            XCTAssertTrue(e.message.contains("tries left"), e.message)
+        }
+        try await relay.verify(email: email, code: code)
+        XCTAssertTrue(relay.signedIn)
+        XCTAssertEqual(relay.standing, .approved, "the first device on an account is in at once")
+        XCTAssertEqual(relay.account?.methods, ["email"])
+        XCTAssertNil(relay.mac, "no Mac yet: Now set up your Mac")
+        await relay.sendCounts()
+
+        // A Mac signs in with the same email and waits; this iPhone sees it asking, with the same number.
+        let mac = try await otherDevice(email)
+        guard mac.status == "waiting_for_approval" else {
+            try await relay.deleteAccount()
+            throw XCTSkip("This relay doesn't ask to allow new devices (run it with --var DEVICE_APPROVAL:1)")
+        }
+        await relay.refreshDevices()
+        let asking = try XCTUnwrap(relay.asking.first)
+        XCTAssertEqual(asking.model, "Mac mini")
+        XCTAssertEqual(asking.number, RelayLink.pairNumber(mac.key), "the relay's number matches the one worked out here")
+        XCTAssertNil(relay.mac, "a Mac that is still waiting isn't talked to")
+
+        try await relay.answer(asking, allow: true)
+        XCTAssertTrue(relay.asking.isEmpty)
+        XCTAssertEqual(relay.mac?.id, asking.id)
+        let macMe = try await call("GET", "/v1/me", token: mac.token)
+        XCTAssertEqual(macMe["status"] as? String, "approved")
+
+        try await relay.deleteAccount()
+        XCTAssertFalse(relay.signedIn)
+    }
+
+    /// This iPhone joins an account that already has a Mac: it waits, then is refused, and Try again signs out.
+    func testWaitingThenRefused() async throws {
+        let email = "mac\(Int(Date().timeIntervalSince1970 * 1000))@example.com"
+        let mac = try await otherDevice(email)
+        XCTAssertEqual(mac.status, "signed_in")
+        let relay = RelayLink()
+        if relay.signedIn { await relay.signOut() }
+        let sent = try await relay.sendCode(to: email)
+        let code = try XCTUnwrap(sent)
+        try await relay.verify(email: email, code: code)
+        guard relay.standing == .waiting else {
+            try await relay.deleteAccount()
+            throw XCTSkip("This relay doesn't ask to allow new devices (run it with --var DEVICE_APPROVAL:1)")
+        }
+        let me = try XCTUnwrap(relay.deviceId)
+        let macView = try await call("GET", "/v1/me", token: mac.token)
+        let mine = try XCTUnwrap((macView["devices"] as? [[String: Any]])?.first { $0["id"] as? String == me })
+        XCTAssertEqual(mine["number"] as? String, relay.number, "the Mac sees the number shown on the waiting screen")
+
+        _ = try await call("POST", "/v1/devices/\(me)/deny", token: mac.token)
+        await relay.refreshDevices()
+        XCTAssertEqual(relay.standing, .denied)
+        await relay.signOut()
+        XCTAssertFalse(relay.signedIn)
+        XCTAssertEqual(relay.standing, .approved)
+        _ = try await call("DELETE", "/v1/account", token: mac.token)
+    }
+}

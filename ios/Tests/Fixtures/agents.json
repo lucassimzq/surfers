@@ -1,0 +1,190 @@
+{
+    "default": "codex",
+    "agents": [
+        {
+            "id": "claude",
+            "key": false,
+            "models": [
+                {
+                    "id": "claude-opus-5-5",
+                    "label": "Opus 5.5",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "defaultEffort": "medium"
+                },
+                {
+                    "id": "claude-sonnet-5-5",
+                    "label": "Sonnet 5.5",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "defaultEffort": "medium"
+                },
+                {
+                    "id": "claude-haiku-5-5",
+                    "label": "Haiku 5.5",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "defaultEffort": "medium"
+                },
+                {
+                    "id": "claude-fable-5-2",
+                    "label": "Fable 5.2",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "defaultEffort": "medium"
+                }
+            ],
+            "modelsFrom": "built-in",
+            "installed": true,
+            "plan": false,
+            "ready": false,
+            "line": "Needs a Claude API key, in Accounts",
+            "tone": "need",
+            "canPlan": true,
+            "canKey": true
+        },
+        {
+            "id": "codex",
+            "key": true,
+            "models": [
+                {
+                    "id": "gpt-6.2-sol",
+                    "label": "GPT-6.2 Sol",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max",
+                        "ultra"
+                    ],
+                    "defaultEffort": "low"
+                },
+                {
+                    "id": "gpt-6.2-astra",
+                    "label": "GPT-6.2 Astra",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max",
+                        "ultra"
+                    ],
+                    "defaultEffort": "low"
+                },
+                {
+                    "id": "gpt-6-luna",
+                    "label": "GPT-6 Luna",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "defaultEffort": "medium"
+                },
+                {
+                    "id": "gpt-5.5",
+                    "label": "GPT-5.5",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh"
+                    ],
+                    "defaultEffort": "medium"
+                }
+            ],
+            "modelsFrom": "built-in",
+            "installed": true,
+            "plan": false,
+            "ready": true,
+            "line": "OpenAI API key \u00b7 billed per use",
+            "tone": "ok",
+            "canPlan": true,
+            "canKey": true
+        },
+        {
+            "id": "grok",
+            "key": false,
+            "models": [
+                {
+                    "id": "grok-4.6",
+                    "label": "Grok 4.6",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh"
+                    ],
+                    "defaultEffort": "medium"
+                },
+                {
+                    "id": "grok-4.5",
+                    "label": "Grok 4.5",
+                    "efforts": [
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh"
+                    ],
+                    "defaultEffort": "medium"
+                }
+            ],
+            "modelsFrom": "built-in",
+            "installed": false,
+            "plan": false,
+            "ready": false,
+            "line": "Not installed on this Mac",
+            "tone": "",
+            "canPlan": true,
+            "canKey": true
+        },
+        {
+            "id": "gemini",
+            "key": false,
+            "models": [
+                {
+                    "id": "gemini-3.1-pro-preview",
+                    "label": "Gemini 3.1 Pro",
+                    "efforts": []
+                },
+                {
+                    "id": "gemini-3.5-flash",
+                    "label": "Gemini 3.5 Flash",
+                    "efforts": []
+                }
+            ],
+            "modelsFrom": "built-in",
+            "installed": true,
+            "plan": false,
+            "ready": false,
+            "line": "Needs a Gemini API key",
+            "tone": "need",
+            "canPlan": false,
+            "canKey": true
+        }
+    ]
+}

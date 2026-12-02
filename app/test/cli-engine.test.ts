@@ -1,0 +1,314 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { z } from 'zod';
+import { CliEngine, claudeCodeStatus, claudeCodeUpdate, claudeControl, claudeEnv, cliArgs, compareVersions, friendlyError, isShellScriptWithoutShebang, parseInstall, updateClaudeCode } from '../src/server/cli-engine';
+import { TurnToolServer } from '../src/server/turn-tools';
+import type { TurnRequest } from '../src/server/engine';
+
+const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.mjs');
+
+function request(over: Partial<TurnRequest> = {}): TurnRequest & { texts: string[]; asked: string[]; saved: string[] } {
+  const texts: string[] = [];
+  const asked: string[] = [];
+  const saved: string[] = [];
+  return {
+    role: 'task',
+    prompt: 'hello',
+    cwd: __dirname,
+    extraDirs: [],
+    model: 'claude-opus-5-5',
+    effort: 'medium',
+    system: 'Be brief.',
+    tools: [{ name: 'remember', description: 'Save a note', shape: { text: z.string() }, run: async (a) => (saved.push(a.text), 'Saved.') }],
+    canUseTool: async (name) => (asked.push(name), { allow: false, message: 'No thanks.' }),
+    onText: (t) => texts.push(t),
+    onStep: () => undefined,
+    signal: new AbortController().signal,
+    texts,
+    asked,
+    saved,
+    ...over,
+  };
+}
+
+describe('cliArgs', () => {
+  it('runs Claude Code headless with the app as its tools and permission prompt, and no API key flags', () => {
+    const a = cliArgs(request({ sessionId: 's1', extraDirs: ['/a', '/b'], disallowedTools: ['WebFetch'] }), { mcpServers: {} });
+    const after = (f: string) => a[a.indexOf(f) + 1];
+    expect(after('--output-format')).toBe('stream-json');
+    expect(after('--permission-prompt-tool')).toBe('mcp__surfers__approve');
+    expect(after('--setting-sources')).toBe('project');
+    expect(after('--resume')).toBe('s1');
+    expect(after('--allowedTools')).toBe('mcp__surfers__remember');
+    expect(after('--disallowedTools')).toBe('WebFetch');
+    expect(a.filter((x) => x === '--add-dir')).toHaveLength(2);
+    expect(a).toContain('--strict-mcp-config');
+    expect(a.join(' ')).not.toMatch(/api.?key|bare|oauth|token/i);
+  });
+
+  it('adds the pre-check hook only when asked', () => {
+    const plain = JSON.parse(cliArgs(request(), {}).at(-1)!);
+    expect(plain).toEqual({ showThinkingSummaries: true });
+    const a = cliArgs(request({ permissionMode: 'auto' }), {}, { url: 'http://127.0.0.1:1/surfers-tools/x/pre-check', headers: { 'x-surfers-tools': 's' } });
+    expect(a[a.indexOf('--permission-mode') + 1]).toBe('auto');
+    expect(JSON.parse(a.at(-1)!).hooks.PreToolUse[0].hooks[0]).toMatchObject({ type: 'http', url: 'http://127.0.0.1:1/surfers-tools/x/pre-check' });
+  });
+});
+
+describe('claudeEnv', () => {
+  it('drops anything that would bill an API key instead of your plan', () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
+    process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9';
+    const env = claudeEnv();
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_BASE_URL;
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(Number(env.MCP_TOOL_TIMEOUT)).toBeGreaterThan(60 * 60 * 1000);
+  });
+});
+
+describe('friendlyError', () => {
+  it('points to sign-in when Claude Code is signed out', () => {
+    expect(friendlyError('Not logged in · Please run /login')).toMatch(/isn't signed in/);
+    expect(friendlyError('something else broke')).toBe('something else broke');
+  });
+});
+
+describe('CliEngine with a stand-in claude', () => {
+  const tt = new TurnToolServer();
+  const srv = http.createServer((req, res) => {
+    if (!tt.handle(req, res, new URL(req.url!, 'http://x').pathname)) res.writeHead(404).end();
+  });
+  beforeAll(async () => {
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    tt.base = `http://127.0.0.1:${(srv.address() as any).port}`;
+  });
+  afterAll(() => srv.close());
+  const engine = new CliEngine(tt, async () => FAKE);
+
+  it("serves the app's tools, asks the app for permission, and never passes an API key", async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
+    const req = request({ prompt: 'remember this', env: { TMPDIR: '/scratch/t1', TMP: '/scratch/t1', TEMP: '/scratch/t1' } });
+    const res = await engine.run(req);
+    delete process.env.ANTHROPIC_API_KEY;
+    expect(res).toEqual({ sessionId: 'fake-session-1' });
+    const seen = JSON.parse(req.texts[0]);
+    expect(seen.tools).toEqual(['remember', 'approve']);
+    expect(seen.saved).toBe('Saved.');
+    expect(req.saved).toEqual(['remember this']);
+    expect(req.asked).toEqual(['Bash']);
+    expect(seen.verdict).toEqual({ behavior: 'deny', message: 'No thanks.' });
+    expect(seen.apiKey).toBe(false);
+    // The task's scratch folder reaches Claude Code, so its commands put temporary files there.
+    expect(seen.tmp).toEqual(['/scratch/t1', '/scratch/t1', '/scratch/t1']);
+    expect(tt.size).toBe(0);
+  });
+
+  it('logs where the first seconds of a turn went (M15)', async () => {
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => void lines.push(a.join(' '));
+    try {
+      await engine.run(request());
+    } finally {
+      console.log = log;
+    }
+    expect(lines.find((l) => l.startsWith('Turn timing: cli '))).toMatch(/spawned \d+ ms/);
+  });
+
+  it('resumes the session it was given', async () => {
+    const res = await engine.run(request({ sessionId: 'earlier' }));
+    expect(res.sessionId).toBe('earlier');
+  });
+
+  it("starts a new session from the app's recap when Claude Code no longer has the earlier one", async () => {
+    const req = request({ sessionId: 'lost-session', fallback: '[Recap of the earlier session]\n\n', prompt: 'remember the rest' });
+    const res = await engine.run(req);
+    expect(res).toEqual({ sessionId: 'fake-session-1' });
+    expect(req.saved).toEqual(['[Recap of the earlier session]\n\nremember the rest']);
+  });
+
+  it('says to sign in when Claude Code is signed out', async () => {
+    process.env.FAKE_SIGNED_OUT = '1';
+    const res = await engine.run(request());
+    delete process.env.FAKE_SIGNED_OUT;
+    expect(res.error).toMatch(/isn't signed in/);
+  });
+
+  it("passes on limit events and leaves Claude Code's limit notice out of the chat", async () => {
+    process.env.FAKE_LIMIT = '1';
+    const infos: any[] = [];
+    const req = request({ onRateLimit: (i) => infos.push(i) });
+    const res = await engine.run(req);
+    delete process.env.FAKE_LIMIT;
+    expect(infos[0]).toMatchObject({ status: 'rejected', rateLimitType: 'five_hour' });
+    expect(req.texts).toEqual([]);
+    expect(res.error).toBeTruthy();
+  });
+
+  it("says so when Claude Code isn't installed", async () => {
+    const res = await new CliEngine(tt, async () => undefined).run(request());
+    expect(res.error).toMatch(/isn't installed/);
+  });
+
+  it('refuses tool calls without the per-launch secret', async () => {
+    const t = tt.open({ tools: [], canUseTool: async () => ({ allow: true }), server: 'surfers' });
+    const r = await fetch(t.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    t.close();
+    expect(r.status).toBe(401);
+  });
+});
+
+describe('claudeCodeStatus', () => {
+  it('reports version and sign-in from claude itself', async () => {
+    expect(await claudeCodeStatus(async () => FAKE)).toEqual({ path: FAKE, version: '9.9.9', signedIn: true });
+    expect(await claudeCodeStatus(async () => undefined)).toEqual({ signedIn: false });
+  });
+});
+
+describe('Claude Code updates', () => {
+  it('compares versions by number', () => {
+    expect(compareVersions('2.1.330', '2.1.327')).toBeGreaterThan(0);
+    expect(compareVersions('2.1.9', '2.1.10')).toBeLessThan(0);
+    expect(compareVersions('2.1.0', '2.1')).toBe(0);
+  });
+
+  it('tells how Claude Code was installed', () => {
+    expect(parseInstall('Running: native (2.1.327)\nAuto-update channel: latest', '/Users/x/.local/share/claude/versions/2.1.327')).toEqual({ install: 'native', channel: 'latest' });
+    expect(parseInstall('Running: npm-global (2.1.1)\nAuto-update channel: stable', '/usr/local/lib/node_modules/x')).toEqual({ install: 'npm', channel: 'stable' });
+    expect(parseInstall('', '/opt/homebrew/Caskroom/claude-code@latest/2.1.3/claude')).toEqual({ install: 'homebrew', channel: 'latest', cask: 'claude-code@latest' });
+    expect(parseInstall('', '/opt/homebrew/Caskroom/claude-code/2.1.3/claude')).toMatchObject({ install: 'homebrew', channel: 'stable' });
+    expect(parseInstall('something else', '/somewhere/claude')).toMatchObject({ install: 'unknown' });
+  });
+
+  it('offers the newest version on your channel', async () => {
+    const fetchFn = (async () => new Response(JSON.stringify({ latest: '10.0.0', stable: '9.9.10' }))) as typeof fetch;
+    const u = await claudeCodeUpdate({ find: async () => FAKE, fetchFn, fresh: true });
+    expect(u).toEqual({ current: '9.9.9', latest: '9.9.10', channel: 'stable', install: 'native', available: true, canUpdate: true });
+  });
+
+  it("offers a Homebrew install the cask's version, not npm's newer one", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-cask-'));
+    const bin = path.join(dir, 'Caskroom', 'claude-code', '2.1.330', 'claude');
+    fs.mkdirSync(path.dirname(bin), { recursive: true });
+    fs.writeFileSync(bin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.330 (Claude Code)"; fi\n', { mode: 0o755 });
+    const seen: string[] = [];
+    const fetchFn = (async (u: string) => {
+      seen.push(String(u));
+      return new Response(JSON.stringify(String(u).includes('formulae.brew.sh') ? { version: '2.1.330' } : { stable: '2.1.331', latest: '2.1.334' }));
+    }) as unknown as typeof fetch;
+    const u = await claudeCodeUpdate({ find: async () => bin, fetchFn, fresh: true });
+    expect(seen[0]).toBe('https://formulae.brew.sh/api/cask/claude-code.json');
+    expect(u).toMatchObject({ current: '2.1.330', latest: '2.1.330', install: 'homebrew', channel: 'stable', available: false });
+    // Homebrew's API down: npm's tag is the fallback.
+    const down = (async (u: string) => (String(u).includes('formulae.brew.sh') ? new Response('', { status: 500 }) : new Response(JSON.stringify({ stable: '2.1.331' })))) as unknown as typeof fetch;
+    expect(await claudeCodeUpdate({ find: async () => bin, fetchFn: down, fresh: true })).toMatchObject({ latest: '2.1.331', available: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("doesn't call it updated when the version didn't change", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-same-'));
+    const bin = path.join(dir, 'claude');
+    fs.writeFileSync(bin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.330 (Claude Code)"; elif [ "$1" = "doctor" ]; then echo "Running: native (2.1.330)"; fi\nexit 0\n', { mode: 0o755 });
+    const res = await updateClaudeCode(async () => bin, { retryDelayMs: 0 });
+    expect(res.version).toBeUndefined();
+    expect(res.error).toMatch(/Still on 2\.1\.330/);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("says so when the check can't reach the registry", async () => {
+    const fetchFn = (async () => new Response('', { status: 503 })) as typeof fetch;
+    const u = await claudeCodeUpdate({ find: async () => FAKE, fetchFn, fresh: true });
+    expect(u.available).toBe(false);
+    expect(u.error).toMatch(/503/);
+  });
+});
+
+describe('ENOEXEC resilience after Claude Code update', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-enoexec-'));
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('does not throw on a broken/empty binary (ENOEXEC) and returns a clear broken status', async () => {
+    const broken = path.join(dir, 'claude-empty');
+    fs.writeFileSync(broken, '', { mode: 0o755 });
+    const st = await claudeCodeStatus(async () => broken, { retryDelayMs: 0 });
+    expect(st.signedIn).toBe(false);
+    expect(st.broken).toBe(true);
+    expect(st.path).toBe(broken);
+    expect(st.error).toMatch(/couldn't start/i);
+    expect(st.error).not.toMatch(/ENOEXEC/);
+  });
+
+  it('runs a shell script shim that is missing a #! shebang via /bin/sh', async () => {
+    const shim = path.join(dir, 'claude-shim');
+    fs.writeFileSync(
+      shim,
+      'if [ "$1" = "--version" ]; then echo "2.9.0 (Claude Code)"; elif [ "$1" = "auth" ]; then echo \'{"loggedIn":true}\'; fi\n',
+      { mode: 0o755 },
+    );
+    expect(isShellScriptWithoutShebang(shim)).toBe(true);
+    const st = await claudeCodeStatus(async () => shim, { retryDelayMs: 0 });
+    expect(st).toEqual({ path: shim, version: '2.9.0', signedIn: true });
+  });
+
+  it('retries with a fresh path when a transient ENOEXEC happens mid-update', async () => {
+    const broken = path.join(dir, 'claude-mid-update');
+    fs.writeFileSync(broken, Buffer.from([0x00, 0x01, 0x02, 0x03]), { mode: 0o755 });
+    let calls = 0;
+    const find = async () => (++calls === 1 ? broken : FAKE);
+    const st = await claudeCodeStatus(find, { retryDelayMs: 1 });
+    expect(st).toEqual({ path: FAKE, version: '9.9.9', signedIn: true });
+  });
+
+  it('resolves the claude binary path fresh after updateClaudeCode runs', async () => {
+    const oldBin = path.join(dir, 'claude-old');
+    const newBin = path.join(dir, 'claude-new');
+    let updated = false;
+    fs.writeFileSync(
+      oldBin,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.0 (Claude Code)";
+elif [ "$1" = "doctor" ]; then echo "Running: native (2.1.0)";
+elif [ "$1" = "update" ]; then
+  # Simulate the old binary being truncated/replaced while a new path takes over.
+  : > "${oldBin}"
+  exit 0
+fi
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      newBin,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.2.0 (Claude Code)"; fi
+`,
+      { mode: 0o755 },
+    );
+    let findCalls = 0;
+    const find = async () => {
+      findCalls++;
+      if (findCalls === 1) return oldBin;
+      updated = true;
+      return newBin;
+    };
+    const res = await updateClaudeCode(find, { retryDelayMs: 0 });
+    expect(updated).toBe(true);
+    expect(res).toEqual({ version: '2.2.0' });
+  });
+
+  it('returns a clear error instead of raw ENOEXEC from CliEngine and claudeControl without leaking turn tools', async () => {
+    const broken = path.join(dir, 'claude-corrupt');
+    fs.writeFileSync(broken, Buffer.from([0x00, 0xde, 0xad, 0xbe, 0xef]), { mode: 0o755 });
+    const tt = new TurnToolServer();
+    tt.base = 'http://127.0.0.1:1';
+    const res = await new CliEngine(tt, async () => broken).run(request());
+    expect(res.error).toMatch(/couldn't start/i);
+    expect(res.error).not.toMatch(/ENOEXEC/);
+    expect(tt.size).toBe(0);
+    await expect(claudeControl(broken, path.join(dir, 'ctrl'), { subtype: 'initialize' })).rejects.toThrow(/couldn't start/i);
+  });
+});

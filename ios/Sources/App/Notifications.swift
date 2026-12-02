@@ -1,0 +1,174 @@
+import UIKit
+import UserNotifications
+
+/// Push notifications from the Mac, sealed end to end and sent through the relay once this iPhone has registered its
+/// token with PUT /v1/push (AppStore.sendPushToken). What they carry and what each button does: Model/Push.swift.
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// Made here, not in the App, so a notification that opens the app cold has a store to act on.
+    let store = AppStore()
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories(Self.categories)
+        return true
+    }
+
+    /// The buttons on each kind. Allow, Deny and Merge work without opening the app. Allow and Merge need the phone
+    /// unlocked (owner's call, 2026-11-30): anyone holding a locked phone could otherwise let a command run. Deny doesn't.
+    static let categories: Set<UNNotificationCategory> = {
+        let open = UNNotificationAction(identifier: Push.Action.open, title: "Open", options: [.foreground])
+        let allow = UNNotificationAction(identifier: Push.Action.allow, title: "Allow", options: [.authenticationRequired])
+        let deny = UNNotificationAction(identifier: Push.Action.deny, title: "Deny", options: [.destructive])
+        let review = UNNotificationAction(identifier: Push.Action.review, title: "Review", options: [.foreground])
+        let merge = UNNotificationAction(identifier: Push.Action.merge, title: "Merge", options: [.authenticationRequired])
+        return [
+            UNNotificationCategory(identifier: Push.Category.needsPermission, actions: [allow, deny, open], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Push.Category.needs, actions: [open], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Push.Category.ready, actions: [review, merge], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Push.Category.done, actions: [], intentIdentifiers: []),
+            // No buttons: allowing a device means checking its number in the app first.
+            UNNotificationCategory(identifier: Push.Category.allowDevice, actions: [], intentIdentifiers: []),
+        ]
+    }()
+
+    /// Asks once for alerts, badges and sounds (iOS shows the question only the first time), then registers for
+    /// pushes. Called when Home first shows and whenever the app becomes active while signed in, so turning
+    /// notifications on later in iOS Settings registers right away.
+    static func start() async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined:
+            let granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            if granted { UIApplication.shared.registerForRemoteNotifications() }
+        case .authorized, .provisional, .ephemeral:
+            UIApplication.shared.registerForRemoteNotifications()
+        default:
+            break
+        }
+    }
+
+    /// Where notifications stand, for Settings.
+    enum Standing { case notAsked, on, off }
+
+    static func standing() async -> Standing {
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .notDetermined: .notAsked
+        case .authorized, .provisional, .ephemeral: .on
+        default: .off
+        }
+    }
+
+    // MARK: The token
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        store.pushTokenChanged(Push.hex(deviceToken))
+    }
+
+    /// Usually the simulator, or a build signed without the Push Notifications capability. Nothing to do: no token, no pushes.
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+
+    // MARK: Silent clear pushes
+
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        let creds = PushSecrets.load()
+        guard let clear = Push.openClear(userInfo, key: creds?.key, peers: creds?.peers) else { return completionHandler(.noData) }
+        Task { @MainActor in
+            await Self.apply(clear)
+            completionHandler(.newData)
+        }
+    }
+
+    /// Takes away the notifications the Mac names (answered or seen there) and sets the badge.
+    static func apply(_ clear: Push.Clear) async {
+        let center = UNUserNotificationCenter.current()
+        let ids = Set(clear.ids)
+        let creds = PushSecrets.load()
+        let delivered = await center.deliveredNotifications()
+        let gone = delivered.filter { n in
+            ids.contains(n.request.identifier)
+                || Push.resolvePayload(n.request.content.userInfo, key: creds?.key, peers: creds?.peers).map { ids.contains($0.id) } == true
+        }
+        center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
+        if let badge = clear.badge { try? await center.setBadgeCount(badge) }
+    }
+
+    // MARK: Showing and acting
+
+    /// In the app: no banner for the chat or task you're looking at, a banner for anything else.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let userInfo = notification.request.content.userInfo
+        // The app asks by itself while it's open ("Allow a new Mac?"), so no banner on top of it.
+        if Push.allowDevice(userInfo) != nil { return completionHandler([.list]) }
+        let creds = PushSecrets.load()
+        let payload = Push.resolvePayload(userInfo, key: creds?.key, peers: creds?.peers)
+        Task { @MainActor in
+            if let payload, Push.isOnScreen(payload, screen: self.store.onScreen) {
+                completionHandler([.badge])
+            } else {
+                completionHandler([.banner, .list, .sound, .badge])
+            }
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        let userInfo = response.notification.request.content.userInfo
+        let action = response.actionIdentifier
+        if let device = Push.allowDevice(userInfo) {
+            Task { @MainActor in
+                if action != UNNotificationDismissActionIdentifier { self.store.review(device: device) }
+                completionHandler()
+            }
+            return
+        }
+        let creds = PushSecrets.load()
+        let payload = Push.resolvePayload(userInfo, key: creds?.key, peers: creds?.peers)
+        Task { @MainActor in
+            guard let payload else { return completionHandler() }
+            // Answering and merging can outlast the moment iOS gives a button; ask for more time.
+            let more = MoreTime()
+            await self.store.perform(Push.route(payload, action: action), from: payload)
+            completionHandler()
+            more.end()
+        }
+    }
+
+    /// A notification of the phone's own, for a button that didn't work. Tapping it opens the same screen.
+    static func tell(_ title: String, _ body: String, about payload: Push.Payload) {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.threadIdentifier = payload.projectId
+        var part: [String: Any] = ["kind": payload.kind, "projectId": payload.projectId, "id": payload.id + "-failed"]
+        if let t = payload.taskId { part["taskId"] = t }
+        c.userInfo = [Push.key: part]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: payload.id + "-failed", content: c, trigger: nil))
+    }
+
+    /// Signed out: nothing from that Mac should stay on the lock screen.
+    static func clearAll() {
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.setBadgeCount(0)
+    }
+}
+
+/// Extra time in the background, ended when the work is done or iOS says time is up.
+@MainActor
+private final class MoreTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}

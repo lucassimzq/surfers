@@ -1,0 +1,11 @@
+# Made by `make dev` from project.yml
+Surfers.xcodeproj
+Support/Info.plist
+Support/NotifyExtension-Info.plist
+build/
+DerivedData/
+.DS_Store
+xcuserdata/
+*.xcuserstate
+# Your signing team id, for make phone
+.team

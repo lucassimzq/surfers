@@ -1,0 +1,273 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { Notifier, chooseQuestion, groupBody, noteAction, thingsOf, AWAY_CHECK_MS, type NotifySinks } from '../src/server/notify';
+import { awayFromMac, idleSeconds, screenLocked } from '../src/server/away';
+import type { PushNote } from '../src/server/phone-push';
+import type { Message, Project, Snapshot, Task } from '../src/shared/types';
+import { startApp } from '../src/server/main';
+import { FakeEngine } from '../src/server/engine';
+import { FileSecrets } from '../src/server/secrets';
+
+const project = (id: string, o: Partial<Project> = {}): Project => ({ id, name: id === 'p1' ? 'Route planner' : 'Job bot', face: {} as any, folders: [], model: 'm', effort: 'medium' as any, leadBusy: false, pending: [], createdAt: 1, lastActivity: 1, lastLine: '', seenAt: 1, ...o });
+const task = (id: string, o: Partial<Task> = {}): Task => ({ id, projectId: 'p1', title: 'Task ' + id, brief: '', model: 'm', effort: 'medium' as any, status: 'working', busy: true, line: '', steps: [], branch: '', dir: '', folders: [], worktrees: [], allowShell: false, createdAt: 1, updatedAt: 1, seenAt: 1, ...o });
+let at = 10;
+const msg = (o: Partial<Message>): Message => ({ id: 'm' + at, projectId: 'p1', role: 'assistant', text: '', at: at++, ...o });
+const snap = (o: Partial<Snapshot> = {}): Snapshot => ({ projects: [project('p1'), project('p2')], tasks: [], messages: [], prs: [], notes: [], ...o });
+
+const permission = (id = 'q1') => ({ id, kind: 'permission' as const, text: 'Run this command?', options: ['Allow', 'Deny'], detail: 'npm publish --tag next' });
+
+describe('what needs a notification', () => {
+  it('reads permission prompts, questions, forms, choice cards, Ready and Done from the state', () => {
+    const form = msg({ id: 'f1', role: 'form', form: { status: 'open', spec: { title: 'About the trip', sections: [] } } });
+    const leadForm = msg({ id: 'f2', projectId: 'p2', role: 'form', form: { status: 'open', spec: { title: 'Which cities?', sections: [] } } });
+    const choose = msg({ id: 'c1', text: 'Three ways.\n\n> [!CHOOSE] Which way should I go?\n> - A · Drag only\n> - B · Button' });
+    const data = snap({
+      tasks: [
+        task('t1', { status: 'needs', busy: false, question: permission() }),
+        task('t2', { status: 'needs', busy: false, question: { id: 'q2', kind: 'question', text: 'Use the staging database?', options: ['Yes', 'No'] } }),
+        task('t3', { status: 'needs', busy: false, question: { id: 'q3', kind: 'form', text: 'Asked you 3 questions.', options: [], formId: 'f1' } }),
+        task('t4', { status: 'ready', busy: false, readyAt: 50, seenAt: 5, summary: 'Added the stop list.', worktrees: [{ folderName: 'app' } as any], hasChanges: true }),
+        // Nothing to merge, kept Ready for its files: Open, no Merge button.
+        task('t7', { status: 'ready', busy: false, readyAt: 50, seenAt: 5, summary: 'Updated the landing page.', worktrees: [{ folderName: 'app' } as any], hasChanges: false }),
+        task('t5', { status: 'done', busy: false, line: 'Merged on github.' }),
+        task('t6', { status: 'ready', busy: false, readyAt: 50, seenAt: 60, summary: 'Seen already' }),
+      ],
+      messages: [form, leadForm, choose],
+    });
+    const things = thingsOf(data, new Map([['t5', 40]]));
+    const by = (k: string) => things.find((t) => t.key === k)!;
+    expect(by('needs:t1:q1')).toMatchObject({ kind: 'needs', category: 'NEEDS_PERMISSION', title: 'Task t1', body: 'Needs you: npm publish --tag next', taskId: 't1', askId: 'q1', projectId: 'p1' });
+    expect(by('needs:t2:q2')).toMatchObject({ category: 'NEEDS', body: 'Needs you: Use the staging database?', askId: 'q2' });
+    expect(by('needs:t3:q3').body).toBe('Needs you: About the trip');
+    expect(by('needs:form:f2')).toMatchObject({ category: 'NEEDS', title: 'Job bot', body: 'Needs you: Which cities?', askId: 'f2', projectId: 'p2' });
+    expect(by('needs:choose:c1')).toMatchObject({ category: 'NEEDS', title: 'Route planner', body: 'Needs you: Which way should I go?' });
+    expect(by('ready:t4:50')).toMatchObject({ kind: 'ready', category: 'READY', body: 'Ready: Added the stop list.' });
+    expect(by('ready:t7:50')).toMatchObject({ kind: 'ready', category: 'NEEDS', body: 'Ready: Updated the landing page.' });
+    expect(by('done:t5')).toMatchObject({ kind: 'done', category: 'DONE', body: 'Resolved: Merged on github.' });
+    // A Ready task you already opened is not news.
+    expect(things.some((t) => t.taskId === 't6')).toBe(false);
+  });
+
+  it('counts a finished lead reply you have not seen as Done, but not while it works or once you answered a choice', () => {
+    const reply = msg({ text: '## Plan\n\n**Three stops added** to the route.' });
+    let things = thingsOf(snap({ messages: [reply] }), new Map());
+    expect(things).toEqual([expect.objectContaining({ key: `done:reply:${reply.id}`, body: 'Resolved: Plan' })]);
+    expect(thingsOf(snap({ projects: [project('p1', { leadBusy: true })], messages: [reply] }), new Map())).toEqual([]);
+    expect(thingsOf(snap({ projects: [project('p1', { seenAt: reply.at + 1 })], messages: [reply] }), new Map())).toEqual([]);
+    const choose = msg({ text: '> [!CHOOSE]\n> - A\n> - B' });
+    things = thingsOf(snap({ messages: [choose, msg({ role: 'user', text: 'A' })] }), new Map());
+    expect(things.filter((t) => t.kind === 'needs')).toEqual([]);
+    expect(chooseQuestion(choose.text)).toBe('Which one?');
+    expect(chooseQuestion('No card here')).toBeNull();
+  });
+
+  it('words a group of things from one project', () => {
+    expect(groupBody([{ kind: 'ready', taskId: 'a' }, { kind: 'ready', taskId: 'b' }, { kind: 'ready', taskId: 'c' }])).toBe('3 tasks are ready');
+    expect(groupBody([{ kind: 'needs', taskId: 'a' }, { kind: 'needs' }])).toBe('2 things need you');
+    expect(groupBody([{ kind: 'needs' }, { kind: 'needs' }, { kind: 'ready', taskId: 'a' }])).toBe('2 need you, 1 is ready');
+  });
+});
+
+/** A notifier with every outlet recorded. */
+function harness(o: { away?: boolean; ready?: boolean } = {}) {
+  const shown: PushNote[] = [];
+  const hidden: string[][] = [];
+  const badges: number[] = [];
+  const alerts: [PushNote, number][] = [];
+  const clears: [string[], number][] = [];
+  const state = { away: o.away ?? false };
+  const sinks: NotifySinks = {
+    show: (n) => shown.push(n),
+    hide: (ids) => hidden.push(ids),
+    badge: (n) => badges.push(n),
+    away: async () => state.away,
+    push: {
+      ready: async () => o.ready ?? true,
+      alert: async (n, b) => (alerts.push([n, b]), 1),
+      clear: async (ids, b) => (clears.push([ids, b]), 1),
+    },
+  };
+  return { n: new Notifier(sinks, 2000), shown, hidden, badges, alerts, clears, state };
+}
+
+describe('notifying', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('learns what is already there at start, then notifies new things once, and takes them back when answered', async () => {
+    const h = harness();
+    h.n.check(snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('old') })] }));
+    const asking = snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('old') }), task('t1', { status: 'needs', busy: false, question: permission() })] });
+    h.n.check(asking);
+    h.n.check(asking);
+    expect(h.shown).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([{ id: 'needs:t1:q1', kind: 'needs', category: 'NEEDS_PERMISSION', projectId: 'p1', taskId: 't1', askId: 'q1', title: 'Task t1', body: 'Needs you: npm publish --tag next' }]);
+    expect(h.badges).toEqual([1, 2]);
+    // Answered (anywhere): it goes from the Mac. The phone never got it, so nothing to clear there.
+    h.n.check(snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('old') }), task('t1')] }));
+    expect(h.hidden).toEqual([['needs:t1:q1']]);
+    expect(h.clears).toEqual([]);
+    expect(h.badges).toEqual([1, 2, 1]);
+  });
+
+  it('shows nothing for the chat you are looking at', async () => {
+    const h = harness();
+    h.n.check(snap());
+    h.n.viewing = { projectId: 'p1', taskId: 't1' };
+    h.n.check(snap({ tasks: [task('t1', { status: 'needs', busy: false, question: permission() })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([]);
+    // Looking at the lead chat doesn't hide its tasks.
+    h.n.viewing = { projectId: 'p1' };
+    h.n.check(snap({ tasks: [task('t1', { status: 'needs', busy: false, question: permission() }), task('t2', { status: 'ready', busy: false, readyAt: 9, seenAt: 1, summary: 'Done it' })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown.map((s) => s.id)).toEqual(['ready:t2:9']);
+    // Nor is the lead's own reply shown while you look at it.
+    h.n.check(snap({ tasks: [task('t1', { status: 'needs', busy: false, question: permission() }), task('t2', { status: 'ready', busy: false, readyAt: 9, seenAt: 1, summary: 'Done it' })], messages: [msg({ text: 'Here you go' })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toHaveLength(1);
+  });
+
+  it('groups things from one project that arrive together, without buttons', async () => {
+    const h = harness();
+    h.n.check(snap());
+    const ready = (id: string) => task(id, { status: 'ready', busy: false, readyAt: 20, seenAt: 1, summary: 'ok' });
+    h.n.check(snap({ tasks: [ready('a')] }));
+    await vi.advanceTimersByTimeAsync(500);
+    h.n.check(snap({ tasks: [ready('a'), ready('b'), ready('c'), task('x', { projectId: 'p2', status: 'ready', busy: false, readyAt: 20, seenAt: 1, summary: 'Bot task', worktrees: [{ folderName: 'app' } as any], hasChanges: true })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toHaveLength(2);
+    const group = h.shown.find((s) => s.projectId === 'p1')!;
+    expect(group).toMatchObject({ kind: 'ready', category: 'DONE', title: 'Route planner', body: '3 tasks are ready' });
+    expect(group.taskId).toBeUndefined();
+    expect(h.shown.find((s) => s.projectId === 'p2')).toMatchObject({ id: 'ready:x:20', category: 'READY', body: 'Ready: Bot task' });
+    // The group goes once all three were opened, not before.
+    h.n.check(snap({ tasks: [ready('b'), ready('c'), { ...ready('a'), seenAt: 30 }] }));
+    expect(h.hidden).toEqual([['ready:x:20']]);
+    h.n.check(snap({ tasks: [{ ...ready('a'), seenAt: 30 }, { ...ready('b'), seenAt: 30 }, { ...ready('c'), seenAt: 30 }] }));
+    expect(h.hidden[1]).toEqual([group.id]);
+  });
+
+  it('says Done when a task you had going is merged or marked done, until you open it', async () => {
+    const h = harness();
+    h.n.check(snap({ tasks: [task('t1', { status: 'ready', busy: false, readyAt: 5, seenAt: 9 })] }));
+    h.n.check(snap({ tasks: [task('t1', { status: 'done', busy: false, line: 'Merged here.', seenAt: 9 })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([expect.objectContaining({ id: 'done:t1', kind: 'done', category: 'DONE', body: 'Resolved: Merged here.' })]);
+    h.n.check(snap({ tasks: [task('t1', { status: 'done', busy: false, line: 'Merged here.', seenAt: Date.now() + 1 })] }));
+    expect(h.hidden).toEqual([['done:t1']]);
+  });
+
+  it('pushes to the phone only while you are away, and clears it there once answered', async () => {
+    const h = harness({ away: false });
+    h.n.check(snap());
+    const asking = snap({ tasks: [task('t1', { status: 'needs', busy: false, question: permission() })] });
+    h.n.check(asking);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toHaveLength(1);
+    expect(h.alerts).toEqual([]);
+    // Still at the Mac a minute later: nothing.
+    await vi.advanceTimersByTimeAsync(AWAY_CHECK_MS);
+    expect(h.alerts).toEqual([]);
+    // You walked away and the question is still open: the phone gets it, with the needs-you count as its badge.
+    h.state.away = true;
+    await vi.advanceTimersByTimeAsync(AWAY_CHECK_MS);
+    expect(h.alerts).toEqual([[h.shown[0], 1]]);
+    await vi.advanceTimersByTimeAsync(AWAY_CHECK_MS * 3);
+    expect(h.alerts).toHaveLength(1);
+    // Answered on the Mac: a silent push takes it off the phone.
+    h.n.check(snap({ tasks: [task('t1')] }));
+    expect(h.clears).toEqual([[['needs:t1:q1'], 0]]);
+  });
+
+  it('pushes at once when you are already away, and never without a key and a phone', async () => {
+    const away = harness({ away: true });
+    away.n.check(snap());
+    away.n.check(snap({ tasks: [task('t1', { status: 'ready', busy: false, readyAt: 9, seenAt: 1, summary: 'ok' })] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(away.alerts.map(([n]) => n.id)).toEqual(['ready:t1:9']);
+    const none = harness({ away: true, ready: false });
+    none.n.check(snap());
+    none.n.check(snap({ tasks: [task('t1', { status: 'ready', busy: false, readyAt: 9, seenAt: 1, summary: 'ok' })] }));
+    await vi.advanceTimersByTimeAsync(2000 + AWAY_CHECK_MS);
+    expect(none.shown).toHaveLength(1);
+    expect(none.alerts).toEqual([]);
+  });
+});
+
+describe('notification buttons', () => {
+  it('answers Allow and Deny, merges, and opens the chat', async () => {
+    const calls: string[] = [];
+    const to = {
+      answer: (t: string, q: string, a: string) => void calls.push(`answer ${t} ${q} ${a}`),
+      merge: async (t: string) => void calls.push(`merge ${t}`),
+      open: (p: string, t?: string) => void calls.push(`open ${p} ${t ?? ''}`.trim()),
+    };
+    await noteAction({ id: 'n', action: 'allow', projectId: 'p1', taskId: 't1', askId: 'q1' }, to);
+    await noteAction({ id: 'n', action: 'deny', projectId: 'p1', taskId: 't1', askId: 'q1' }, to);
+    await noteAction({ id: 'n', action: 'merge', projectId: 'p1', taskId: 't1' }, to);
+    await noteAction({ id: 'n', action: 'review', projectId: 'p1', taskId: 't1' }, to);
+    await noteAction({ id: 'n', action: 'open', projectId: 'p2' }, to);
+    expect(calls).toEqual(['answer t1 q1 Allow', 'answer t1 q1 Deny', 'merge t1', 'open p1 t1', 'open p2']);
+    // Already answered on the phone: nothing breaks.
+    await expect(noteAction({ id: 'n', action: 'allow', taskId: 't1', askId: 'q1' }, { ...to, answer: () => { throw new Error('That question was already answered'); } })).resolves.toBeUndefined();
+  });
+});
+
+describe('away from the Mac', () => {
+  it('reads idle time and the lock from ioreg', async () => {
+    expect(idleSeconds('    | |     "HIDIdleTime" = 301000000000\n')).toBeCloseTo(301);
+    expect(idleSeconds('nothing')).toBeNull();
+    expect(screenLocked('"IOConsoleUsers" = ({"CGSSessionScreenIsLocked"=Yes,"kCGSSessionOnConsoleKey"=Yes})')).toBe(true);
+    expect(screenLocked('"IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes})')).toBe(false);
+    const ioreg = (hid: string, root: string) => async (_c: string, args: string[]) => (args.includes('IOHIDSystem') ? hid : root);
+    expect(await awayFromMac(ioreg('"HIDIdleTime" = 30000000000', ''), 'darwin')).toBe(false);
+    expect(await awayFromMac(ioreg('"HIDIdleTime" = 300000000000', ''), 'darwin')).toBe(true);
+    expect(await awayFromMac(ioreg('"HIDIdleTime" = 1000000000', '"CGSSessionScreenIsLocked"=Yes'), 'darwin')).toBe(true);
+    expect(await awayFromMac(ioreg('', ''), 'linux')).toBe(false);
+  });
+});
+
+describe('the app', () => {
+  let tmp: string;
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  it('notifies a finished reply and a Ready task, and puts the needs-you count on the badge', { timeout: 20_000 }, async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-notify-'));
+    const shown: PushNote[] = [];
+    const badges: number[] = [];
+    const app = await startApp({ dataDir: tmp, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(tmp), token: 'tok', noMcpCheck: true, notify: { show: (n) => shown.push(n), badge: (n) => badges.push(n) }, notifyGroupMs: 50, away: async () => false, relayUrl: 'http://127.0.0.1:9' });
+    const api = async (method: string, p: string, body?: unknown) => {
+      const r = await fetch(`http://127.0.0.1:${app.port}${p}`, { method, headers: { 'x-surfers-token': 'tok', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return r.json();
+    };
+    try {
+      // A repo, so the task has something to merge and stops at Ready.
+      const repo = path.join(tmp, 'repo');
+      fs.mkdirSync(repo);
+      const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: repo });
+      g('init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(repo, 'README.md'), '# r\n');
+      g('add', '.');
+      g('commit', '-q', '-m', 'init');
+      const p = await api('POST', '/api/projects', { name: 'KL', folders: [repo] });
+      await api('POST', `/api/projects/${p.id}/seen`);
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'design a feature' });
+      await app.orch.idle();
+      for (let i = 0; i < 50 && shown.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+      const s = await api('GET', '/api/state');
+      expect(shown.map((n) => n.kind).sort()).toEqual(['done', 'ready']);
+      expect(shown.find((n) => n.kind === 'ready')).toMatchObject({ category: 'READY', taskId: s.tasks[0].id, title: s.tasks[0].title });
+      expect(badges.every((b) => b === 0)).toBe(true);
+      // Looking at that task in a focused window, a new one for it isn't shown; the viewing call is local only.
+      expect(await api('POST', '/api/viewing', { looking: true, projectId: p.id, taskId: s.tasks[0].id })).toEqual({ ok: true });
+      expect(app.notifier.viewing).toEqual({ projectId: p.id, taskId: s.tasks[0].id });
+    } finally {
+      await app.close();
+    }
+  });
+});

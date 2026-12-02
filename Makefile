@@ -1,0 +1,267 @@
+# Commands for Surfers. Run `make` to list them.
+# The Mac app is the main way to run it: `make app-dev` pulls, builds and reopens it in one go.
+# Needs Node 22+ and git. The Mac app also needs Rust and Xcode tools, and sandboxes need Docker (see app/README.md).
+
+APP := app
+NPM := npm --prefix $(APP)
+SIDECAR := $(APP)/.sidecar
+# One token for the whole dev run, so the page keeps working when the server reloads.
+# `=` (not `:=`) so Node only runs when `make dev` needs it.
+DEV_TOKEN = $(shell node -e "process.stdout.write(require('crypto').randomBytes(24).toString('hex'))")
+
+# The Mac app (Tauri 2). Node is downloaded from nodejs.org and shipped inside the app.
+NODE_VERSION := 22.23.5
+MAC_ARCH := $(shell uname -m)
+NODE_ARCH := $(if $(filter arm64,$(MAC_ARCH)),arm64,x64)
+TRIPLE := $(if $(filter arm64,$(MAC_ARCH)),aarch64-apple-darwin,x86_64-apple-darwin)
+NODE_BIN := $(APP)/src-tauri/binaries/node-$(TRIPLE)
+APP_BUNDLE := $(APP)/src-tauri/target/release/Surfers.app
+APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').version")
+DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(MAC_ARCH).dmg
+
+.DEFAULT_GOAL := help
+.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key help app-dev app dmg app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e artifact-window-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
+	install build typecheck test sidecar mac-tools
+
+help:
+	@awk 'BEGIN {FS = ":.*## "} \
+		/^##@ / {printf "\n%s\n", substr($$0, 5)} \
+		/^[a-z0-9-]+:.*## / {printf "  make %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@echo ""
+
+##@ Mac app
+
+# Pull first, then hand over to a fresh make, so a Makefile change that came with the pull is used.
+# Stops instead of building when GitHub has changes this code is missing and they can't be pulled in cleanly.
+app-dev: mac-tools ## Pull latest, install, build the app, quit the old one, open the new one
+	@sh scripts/pull-latest.sh; pulled=$$?; \
+	if [ $$pulled -eq 2 ]; then exit 2; fi; \
+	$(MAKE) --no-print-directory app app-open || exit $$?; \
+	if [ $$pulled -ne 0 ]; then echo ""; echo "!! Note: this build is from your local code, not the latest. The reason is printed near the top."; fi; \
+	branch=$$(git symbolic-ref --short -q HEAD); \
+	if [ -n "$$branch" ] && [ "$$branch" != main ]; then echo ""; echo "!! Note: this build is from branch $$branch, not main."; fi
+
+app: mac-tools sidecar $(NODE_BIN) ## Build the app only (no pull, no open)
+	$(APP)/src-tauri/scripts/build.sh release
+	@test -x "$(APP_BUNDLE)/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
+	@test -z "$$(find "$(APP_BUNDLE)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
+	@echo "Built: $(APP_BUNDLE)"
+
+dmg: app ## Build the app and pack it in a .dmg to copy to another Mac (unsigned, this Mac's chip only)
+	@rm -rf "$(APP)/src-tauri/target/dmg" "$(DMG)"
+	@mkdir -p "$(APP)/src-tauri/target/dmg"
+	ditto "$(APP_BUNDLE)" "$(APP)/src-tauri/target/dmg/Surfers.app"
+	ln -s /Applications "$(APP)/src-tauri/target/dmg/Applications"
+	hdiutil create -volname "Surfers" -srcfolder "$(APP)/src-tauri/target/dmg" -ov -format UDZO "$(DMG)" >/dev/null
+	@rm -rf "$(APP)/src-tauri/target/dmg"
+	@echo "Built: $(DMG)"
+
+app-open: mac-tools ## Quit the running app and open the one you built
+	@test -d "$(APP_BUNDLE)" || { echo "No app built yet. Run: make app-dev"; exit 1; }
+	@sh scripts/app-quit.sh
+	open "$(APP_BUNDLE)"
+	@echo "Opened Surfers. Server log: ~/Library/Logs/com.heysurfers.mac/sidecar.log"
+
+app-debug: mac-tools build ## Debug build in this terminal, with the server's output shown here
+	OUT="$$($(APP)/src-tauri/scripts/build.sh debug)" && EXE="$$(echo "$$OUT" | tail -1)" && test -n "$$EXE" && sh scripts/app-quit.sh && "$$EXE"
+
+##@ Browser version (no Mac app)
+
+start: build ## Build, run, and open it in your browser
+	cd $(APP) && SURFERS_OPEN=1 npm start
+
+demo: build ## Same, on the fake engine (no API key, no agent calls)
+	cd $(APP) && SURFERS_ENGINE=fake SURFERS_OPEN=1 npm start
+
+dev: install ## Hot reload while coding the UI or server (browser on 5173)
+	cd $(APP) && SURFERS_DEV_TOOLS=1 SURFERS_TOKEN=$(DEV_TOKEN) SURFERS_UI_URL=http://localhost:5173 npm run dev
+
+##@ Relay server (accounts and devices, replaces Tailscale; see relay/README.md)
+
+relay-dev: relay/node_modules/.installed relay/.dev.vars ## Run the relay on this computer (localhost:8787) with a test sign-in
+	cd relay && npx wrangler d1 migrations apply DB --local && npx wrangler dev --ip 127.0.0.1 --port 8787
+
+relay-e2e: build ## Mac and a stand-in iPhone through the relay running from `make relay-dev` (needs Playwright)
+	cd $(APP) && node test/relay-e2e.mjs
+
+relay-check: relay/node_modules/.installed ## Typecheck and test the relay
+	cd relay && npm run typecheck && npm test
+
+relay-deploy: relay/node_modules/.installed ## Put the relay live on Cloudflare (first time: see relay/README.md)
+	cd relay && npx wrangler d1 migrations apply DB --remote && npx wrangler deploy
+
+# zsh leaves a ~ after P= unexpanded, so expand a leading ~ here
+P8_PATH := $(patsubst ~/%,$(HOME)/%,$(P8))
+PUSH_KEY_USAGE := Usage: make relay-push-key P8=path/to/AuthKey_<KeyID>.p8 TEAM_ID=<Team ID> [KEY_ID=<Key ID>]
+
+relay-push-key: relay/node_modules/.installed ## Give the live relay the app's APNs key, once: make relay-push-key P8="$HOME/Downloads/AuthKey_ABC123DEFG.p8" TEAM_ID=XYZ987WVUT
+	@test -n "$(P8)" || { echo "$(PUSH_KEY_USAGE)"; exit 1; }
+	@case "$(P8)$(TEAM_ID)" in *"<"*|*">"*) echo "Replace the <...> placeholders with the real values (the .p8 file's path and your Team ID)."; exit 1;; esac
+	@test -f "$(P8_PATH)" || { echo "Can't find the key file: $(P8_PATH)"; echo "$(PUSH_KEY_USAGE)"; exit 1; }
+	@test -n "$(TEAM_ID)" || { echo "TEAM_ID is missing (Apple Developer, Membership)"; exit 1; }
+	@KID="$(KEY_ID)"; [ -n "$$KID" ] || KID=$$(basename "$(P8_PATH)" | sed -n 's/^AuthKey_\([A-Z0-9]*\)\.p8$$/\1/p'); \
+	test -n "$$KID" || { echo "KEY_ID is missing and the file name doesn't say it"; exit 1; }; \
+	cd relay && npx wrangler secret put APNS_KEY < "$(P8_PATH)" && printf %s "$$KID" | npx wrangler secret put APNS_KEY_ID && printf %s "$(TEAM_ID)" | npx wrangler secret put APNS_TEAM_ID
+
+relay/node_modules/.installed: relay/package-lock.json
+	cd relay && npm ci --no-audit --no-fund
+	@touch $@
+
+relay/.dev.vars:
+	printf 'ALLOW_TEST_SIGN_IN=1\nADMIN_PASSWORD=admin\n' > $@
+
+##@ Checks
+
+check: typecheck test relay-check ## Typecheck and tests (app and relay), run before pushing
+
+local-models-e2e: build ## Image models on this Mac on the fake engine: browse, install, pick for a project, image in chat (needs Playwright)
+	cd $(APP) && node test/local-models-e2e.mjs
+
+devices-e2e: build ## Sandboxes end to end: real Docker, screen, agents using it (needs Docker, Playwright)
+	cd $(APP) && node test/computers-e2e.mjs
+
+offline-e2e: build ## Sandboxes stay listed as Offline when Docker or OrbStack is closed, with a stand-in docker (needs Playwright, no Docker)
+	cd $(APP) && node test/sandbox-offline-e2e.mjs
+
+screen-e2e: build ## A sandbox screen that dies: the pane stops retrying, Restart screen, Restart sandbox, in a test container of its own; BROWSER=chrome, IMAGE= (needs Docker, Playwright)
+	cd $(APP) && node test/sandbox-screen-e2e.mjs
+
+scroll-e2e: ## Sandbox scrolling and find-text on a real Chromium, no Docker (needs Xvfb, openbox, xdotool, scrot, Playwright)
+	cd $(APP) && npx tsx test/scroll-e2e.ts
+
+page-items-e2e: ## Sandbox read-page, click and fill by number, and waiting for pages, on a real Chrome via DevTools (no Docker or X; CHROME=path)
+	cd $(APP) && npx tsx test/page-items-e2e.ts
+
+chat-pin-e2e: build ## The chat stays at the newest line while replies stream in, unless you scroll away, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/chat-pin-e2e.mjs
+
+group-squeeze-e2e: build ## A group's feed stays at the newest post when a thread panel opens or the window narrows, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/group-squeeze-e2e.mjs
+
+chat-send-e2e: build ## Sending from the end of a chat never moves it up, every way of sending, lead and task, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/chat-send-e2e.mjs
+
+window-e2e: build ## Small window behaviours: dialogs open while accounts are slow and failed accounts are asked again, typing goes to the box of the column you clicked, a queued message shows once; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/window-e2e.mjs
+
+live-reply-e2e: build ## Replies word by word on the fake engine: first words long before the end, the saved message takes the live bubble's place (same text, once, no jump), Stop mid-reply, two chats, a window opened mid-reply, a task chat, a long text folding before a tool call moves the chat 0 px; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/live-reply-e2e.mjs
+
+review-e2e: build ## Review fixes of the speed sweep on a made-up long chat: a screen file that fails, rows that redraw, windowing, scroll bar, typing focus, group feeds; WebKit, BROWSER=chrome for Chrome; parts by name: make review-e2e PARTS="lazy rows" (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/review-e2e.mjs $(PARTS)
+
+long-chat-scroll-e2e: build ## A 420-message chat scrolls exactly with the wheel past its newest part, up and down, and keeps your place, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/long-chat-scroll-e2e.mjs
+
+chat-jump-e2e: build ## Jumps to old messages in a long chat land on them: ⌘K results, ⌘F, and Find in this chat from ⌘K, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/chat-jump-e2e.mjs
+
+speed-e2e: build ## How fast a made-up 520-message chat feels: opening it, animations left running, idle frames, typing, typing while changes arrive; loose budgets, SPEED_STRICT=0 only prints; WebKit (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/speed-e2e.mjs
+
+chat-scroll-e2e: build ## The chat keeps your place while you read further up and tasks report back, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/chat-scroll-e2e.mjs
+
+panel-perf-e2e: build ## The side panel slides in and out without dropped or skipped frames over a long chat, in WebKit; BROWSER=chrome for Chrome, TRACE=1 for every frame (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/panel-perf-e2e.mjs
+
+choices-e2e: build ## Decision buttons and the Artifacts pill on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && node test/choices-e2e.mjs
+
+artifact-window-e2e: build ## The floating artifact window (move, fold, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && node test/artifact-window-e2e.mjs
+
+find-e2e: build ## ⌘F find bar in the chat and in an HTML artifact on the fake engine, screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && node test/find-e2e.mjs
+
+thread-artifact-split-e2e: build ## Group and crew task threads promote to the left pane beside a split artifact on the fake engine, screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && node test/thread-artifact-split-e2e.mjs
+
+progress-e2e: build ## Progress notes fold away on the fake engine: never a bubble mid-turn, the live line, "Worked for … · 5 updates", lead and task, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/progress-e2e.mjs
+
+lifecycle-e2e: build ## Automatic Done, Fixed and left, the Next card and reopening on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && node test/lifecycle-e2e.mjs
+
+
+tooltips-e2e: build ## Fails if a tooltip is drawn behind the chat or anything else (needs Playwright)
+	cd $(APP) && node test/tooltips-e2e.mjs
+
+upload-e2e: ## Sandbox file uploads into web forms on a real Chromium, no Docker (Linux; needs Xvfb, openbox, xdotool, scrot, Playwright)
+	cd $(APP) && npx tsx test/upload-e2e.ts
+
+drop-e2e: build ## Files dropped anywhere in the window attach to the message box, never open in place of the app; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && node test/drop-e2e.mjs
+
+usage-e2e: build ## Usage in Details on the fake engine: no row before a turn, the lead's cost and page, the open task's, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-e2e.mjs
+
+connect-e2e: build ## The Connect sheet on the fake engine: above Settings and New project, busy the moment Sign in is clicked, waiting, connected (closes by itself), errors with Try again, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/connect-e2e.mjs
+
+##@ Timing
+
+turn-timing: build ## How long Claude turns take to start: spawned, ready, first reply, from the Mac app's log (LOG= another log file)
+	cd $(APP) && node dist/server/turn-timing.js $(LOG)
+
+
+##@ iPhone app (ios/, its own Makefile: `make -C ios` lists everything)
+
+ios-test: ## Run the iPhone app's tests on a simulator (SIM_ID=<udid> to pick one)
+	$(MAKE) -C ios test
+
+phone: ## Build, install and open the iPhone app on your iPhone (TEAM=<id> or ios/.team)
+	$(MAKE) -C ios phone
+
+##@ Other
+
+icons: install ## Redraw the Mac app icon in app/src-tauri/icons (the app's surfer cat on a beach sky, app/scripts/app-icon.ts) (needs Playwright)
+	cd $(APP) && npx tsx scripts/app-icon.ts mac src-tauri/icons
+
+clean: ## Remove build output and installed packages
+	rm -rf $(APP)/dist $(APP)/node_modules $(SIDECAR) $(APP)/src-tauri/target relay/node_modules relay/.wrangler
+
+# Steps the commands above run for you. They still work on their own.
+
+# Reinstall only when package-lock.json changes.
+$(APP)/node_modules/.installed: $(APP)/package-lock.json
+	@command -v node >/dev/null || { echo "Node is not installed. Get Node 22 or newer from nodejs.org"; exit 1; }
+	cd $(APP) && npm ci
+	@touch $@
+
+install: $(APP)/node_modules/.installed
+
+# Builds from source get developer mode (Settings, Developer). A public release build would leave build.json out.
+build: install
+	$(NPM) run build
+	echo '{"devTools":true}' > $(APP)/dist/build.json
+
+typecheck: install
+	$(NPM) run typecheck
+
+test: install
+	$(NPM) test
+
+# The server as it ships inside the app: built files plus production packages only.
+# The packages are reinstalled only when package-lock.json changes; the built files are copied every time.
+sidecar: build $(SIDECAR)/node_modules/.installed
+	find $(SIDECAR) -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
+	cp -R $(APP)/dist/. $(SIDECAR)/
+	cp $(APP)/package.json $(APP)/package-lock.json $(SIDECAR)/
+	# Claude Code (300 MB) is left out: the app uses yours, or downloads it when you connect Claude with a key.
+	rm -rf $(SIDECAR)/node_modules/@anthropic-ai/claude-agent-sdk-*/
+
+$(SIDECAR)/node_modules/.installed: $(APP)/package-lock.json
+	rm -rf $(SIDECAR)
+	mkdir -p $(SIDECAR)
+	cp $(APP)/package.json $(APP)/package-lock.json $(SIDECAR)/
+	cd $(SIDECAR) && npm ci --omit=dev --no-bin-links --ignore-scripts --no-audit --no-fund
+	@touch $@
+
+$(NODE_BIN):
+	sh scripts/fetch-node.sh $(NODE_VERSION) $(NODE_ARCH) $@
+
+mac-tools:
+	@[ "$$(uname)" = Darwin ] || { echo "The Mac app builds on macOS only. Use make start elsewhere."; exit 1; }
+	@xcode-select -p >/dev/null 2>&1 || { echo "Xcode command line tools are missing. Run: xcode-select --install"; exit 1; }
+	@command -v cargo >/dev/null || { echo "Rust is missing. Install it from https://rustup.rs, then open a new terminal"; exit 1; }

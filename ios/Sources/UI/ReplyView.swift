@@ -1,0 +1,232 @@
+import SwiftUI
+
+/// An agent reply as bubbles on the left, like on the Mac: split into a few short bubbles (ReplyFormat.bubbles),
+/// with the answer line, quiet section labels, list labels, warning box, "Not checked" marks and next-step buttons.
+/// Long-press a bubble to copy just that part, the whole reply, or quote it in the message box.
+@MainActor
+struct ReplyText: View {
+    @Environment(AppStore.self) private var store
+    let text: String
+    /// When the reply was sent (ms since 1970). Tapping a bubble toggles this quiet timestamp underneath.
+    var at: Double? = nil
+    /// Sends a follow-up the agent offered. Only the latest reply gets one; without it the buttons are hidden.
+    var onNext: ((String) -> Void)?
+    /// Sends the option tapped on this reply's choice card. Left out, the card only shows what was offered.
+    var onPick: ((String) -> Void)? = nil
+    /// The message box's draft, for Quote in reply.
+    var quoteKey: String?
+    /// Outside a chat (a review summary): the same blocks without bubbles.
+    var flat = false
+    /// In a bot's chat: Move to a thread, which starts a thread on the message of yours this reply answered.
+    var onThread: (() -> Void)? = nil
+    @State private var showTime = false
+    /// In a group: the bots' names, for the orange @mention tags. Empty everywhere else.
+    @Environment(\.mentionNames) private var mentionNames
+    /// In a feed, replies read as plain text under the bot's name; warnings and wide blocks keep their box.
+    @Environment(\.feed) private var feed
+
+    var body: some View {
+        if flat {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(ReplyCache.shared.blocks(text).enumerated()), id: \.offset) { index, block in
+                    view(block, first: index == 0)
+                }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            bubbles
+        }
+    }
+
+    @ViewBuilder
+    private var bubbles: some View {
+        let grouped = ReplyCache.shared.bubbles(text)
+        let count = grouped.bubbles.count
+        // The bubbles of one reply sit close, so a turn reads as one; turns are further apart (MessageList).
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(grouped.bubbles.enumerated()), id: \.offset) { index, bubble in
+                bubbleView(bubble, top: index == 0, bottom: index == count - 1)
+                    .onTapGesture {
+                        guard at != nil else { return }
+                        withAnimation(.snappy(duration: 0.18)) { showTime.toggle() }
+                    }
+            }
+            if showTime, let at {
+                Text(Stamp.message(at))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(Theme.ink3)
+                    .padding(.leading, 4)
+                    .padding(.top, 2)
+                    .transition(.opacity)
+            }
+            if let choose = grouped.choose {
+                chooseCard(choose.question, choose.choices, onPick: onPick).padding(.top, 6)
+            }
+            if let onNext, !grouped.next.isEmpty {
+                nextSteps(grouped.next, onNext: onNext).padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func bubbleView(_ bubble: ReplyBubble, top: Bool, bottom: Bool) -> some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+        let plain = feed && bubble.kind != .wide && bubble.kind != .warn
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(bubble.blocks.enumerated()), id: \.offset) { index, block in
+                view(block, first: index == 0)
+            }
+        }
+        .textSelection(.enabled)
+        .padding(.horizontal, plain ? 0 : bubble.kind == .wide ? 6 : 15)
+        .padding(.vertical, plain ? 2 : bubble.kind == .wide ? 6 : 11)
+        .frame(maxWidth: bubble.kind == .wide ? CGFloat.infinity : nil, alignment: .leading)
+        .background(bubble.kind == .warn ? Theme.del.opacity(0.10) : .clear, in: shape)
+        .background(plain ? Color.clear : Theme.raised, in: shape)
+        .contentShape(.contextMenuPreview, shape)
+        .contextMenu {
+            Button("Copy this part", systemImage: "doc.on.doc") { store.copy(ReplyFormat.plain(bubble)) }
+            Button("Copy whole reply", systemImage: "doc.on.doc.fill") { store.copy(ReplyFormat.plain(text)) }
+            if let quoteKey {
+                Button("Quote in reply", systemImage: "quote.opening") { store.quote(ReplyFormat.plain(bubble), into: quoteKey) }
+            }
+            if let onThread {
+                Button("Move to a thread", systemImage: "bubble.left.and.text.bubble.right", action: onThread)
+            }
+        }
+        // Short bubbles hug their text; leave room on the right so replies read as the agent's side.
+        .padding(.trailing, bubble.kind == .wide || plain ? 0 : 28)
+    }
+
+    /// A decision: the question and an option per row. Tappable on the latest reply (onPick); older ones just show it.
+    private func chooseCard(_ question: String, _ choices: [ReplyChoice], onPick: ((String) -> Void)?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(inl(question)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+            ForEach(Array(choices.enumerated()), id: \.offset) { _, c in
+                Button { onPick?(c.text) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(inl(c.name)).font(.subheadline.weight(.semibold))
+                                if c.recommended { Text("Recommended").font(.caption2.weight(.medium)).foregroundStyle(Theme.ink2) }
+                            }
+                            if let line = c.line { Text(inl(line)).font(.footnote).foregroundStyle(Theme.ink2) }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay { if c.recommended { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.edge) } }
+                }
+                .buttonStyle(.plain)
+                .disabled(onPick == nil)
+                .accessibilityHint(onPick == nil ? "" : "Sends this option")
+            }
+        }
+        // An older card (answered, or the bot said more since) only shows what was offered: quiet, so it doesn't look tappable.
+        .opacity(onPick == nil ? 0.55 : 1)
+        .padding(.trailing, 28)
+    }
+
+    private func nextSteps(_ steps: [String], onNext: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(steps, id: \.self) { step in
+                Button { onNext(step) } label: {
+                    Text(step)
+                        .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(Theme.raised, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func view(_ block: ReplyBlock, first: Bool) -> some View {
+        switch block {
+        case let .answer(s):
+            Text(inl(s))
+                .font(.headline)
+        case let .heading(s):
+            // Always first in its bubble: a small label.
+            Text(inl(s)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
+        case let .label(s):
+            Text(inl(s)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
+                .padding(.top, first ? 0 : 4)
+        case let .paragraph(s):
+            Text(inl(s)).lineSpacing(3)
+        case let .bullets(items):
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•").foregroundStyle(Theme.ink3)
+                        Text(inl(item)).lineSpacing(3)
+                    }
+                }
+            }
+        case let .numbered(start, items):
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(items.enumerated()), id: \.offset) { k, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(start + k).").monospacedDigit().foregroundStyle(Theme.ink3)
+                        Text(inl(item)).lineSpacing(3)
+                    }
+                }
+            }
+        case let .warning(title, body):
+            // Its own bubble, tinted with del, never yellow: yellow means "needs you".
+            VStack(alignment: .leading, spacing: 4) {
+                Label(title, systemImage: "exclamationmark.triangle")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.del)
+                if !body.isEmpty { Text(inl(body)).lineSpacing(3) }
+            }
+        case let .quote(s):
+            HStack(alignment: .top, spacing: 10) {
+                Rectangle().fill(Theme.line).frame(width: 3)
+                Text(inl(s)).foregroundStyle(Theme.ink2).lineSpacing(3)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        case let .code(s):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(s).font(.system(.footnote, design: .monospaced)).padding(12)
+            }
+            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        case let .table(s):
+            // Laid out as a grid, as the file viewer does, not as its pipes.
+            MarkdownTable(rows: DocumentText.tableRows(s))
+        case .next:
+            // Shown under the last bubble instead (nextSteps).
+            EmptyView()
+        case let .choose(question, choices):
+            // Outside a chat (flat): shown, not tappable. In a chat it sits under the last bubble (chooseCard).
+            chooseCard(question, choices, onPick: nil)
+        }
+    }
+
+    /// Inline Markdown, with @mentions tagged in a group (cached).
+    private func inl(_ text: String) -> AttributedString {
+        ReplyCache.shared.inline(text, mentionNames: mentionNames)
+    }
+
+    /// Inline Markdown (bold, italics, code, links; bare addresses become links, PR links get short names), plus :unchecked[claim] as a dotted underline and a "Not checked" tag.
+    static func inline(_ text: String) -> AttributedString {
+        ReplyCache.shared.inline(text)
+    }
+}
+
+extension AppStore {
+    /// Quote in reply: adds the text to the message box's draft as a "> " block, after anything already typed.
+    func quote(_ text: String, into key: String) {
+        let quoted = text.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n"
+        let draft = drafts[key] ?? ""
+        drafts[key] = draft.isEmpty ? quoted : draft + "\n\n" + quoted
+    }
+}

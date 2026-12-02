@@ -1,0 +1,479 @@
+{
+    "projects": [
+        {
+            "id": "p_96b3ad47bdba",
+            "kind": "project",
+            "name": "API Platform",
+            "face": "k",
+            "avatar": "lightbulb",
+            "folders": [
+                {
+                    "path": "/tmp/claude-0/repo2",
+                    "name": "repo2",
+                    "isGit": true,
+                    "host": "none"
+                }
+            ],
+            "agent": "claude",
+            "model": "claude-opus-5-5",
+            "effort": "medium",
+            "commands": "auto",
+            "leadBusy": false,
+            "pending": [],
+            "createdAt": 1795146951907,
+            "lastActivity": 1795146970458,
+            "lastLine": "I can't take screenshots: make dev stops with EADDRINUSE, address already in use :::3000. Close whatever uses port 3000 ",
+            "seenAt": 1795146978180,
+            "mcp": [],
+            "workflow": "wf_50ef2f7a2df2",
+            "leadStep": "",
+            "leadSessionId": "7cb88f81-3750-49b3-8cbc-fdcc07394b71",
+            "leadSessionAgent": "claude"
+        }
+    ],
+    "tasks": [
+        {
+            "id": "t_731ff68a368f",
+            "projectId": "p_96b3ad47bdba",
+            "title": "Add a dark mode switch to the settings page",
+            "brief": "Add a dark mode switch to the settings page",
+            "agent": "claude",
+            "model": "claude-opus-5-5",
+            "effort": "medium",
+            "status": "ready",
+            "busy": false,
+            "line": "1 file changed. Made the fake change in 1 repo(s).",
+            "steps": [
+                "Wrote FAKE_CHANGE.md in repo2",
+                "Finished Start from the latest main",
+                "Finished Work on it",
+                "Took 2 screenshots",
+                "Finished Check it running",
+                "Ran make test",
+                "Finished Run the tests",
+                "Finished Commit and open a pull request"
+            ],
+            "branch": "feature/dark-mode-switch-settings-page",
+            "dir": "/tmp/claude-0/aodata2/worktrees/p_96b3ad47bdba/t_731ff68a368f",
+            "folders": [
+                "/tmp/claude-0/repo2"
+            ],
+            "worktrees": [
+                {
+                    "folderPath": "/tmp/claude-0/repo2",
+                    "folderName": "repo2",
+                    "path": "/tmp/claude-0/repo2/.ao/worktrees/feature-dark-mode-switch-settings-page",
+                    "baseBranch": "main",
+                    "baseCommit": "ac4f2590516341fcc3a2812c489072dbf5a9dc5d",
+                    "merged": false,
+                    "branch": "feature/dark-mode-switch-settings-page",
+                    "changed": [
+                        "FAKE_CHANGE.md"
+                    ]
+                }
+            ],
+            "allowShell": false,
+            "createdAt": 1795146952073,
+            "seenAt": 1795146984003,
+            "updatedAt": 1795146955989,
+            "workflow": {
+                "id": "wf_50ef2f7a2df2",
+                "name": "Ship a change",
+                "steps": [
+                    {
+                        "id": "ws_74d05862e564",
+                        "title": "Start from the latest main",
+                        "text": "Check out main, pull, and make a worktree for the task.",
+                        "state": "done",
+                        "startedAt": 1795146952073,
+                        "endedAt": 1795146953060
+                    },
+                    {
+                        "id": "ws_d329bd946d84",
+                        "title": "Work on it",
+                        "text": "Make the change the task asks for.",
+                        "state": "done",
+                        "startedAt": 1795146953060,
+                        "endedAt": 1795146953761
+                    },
+                    {
+                        "id": "ws_65e473a9a044",
+                        "title": "Check it running",
+                        "text": "Start it with make dev, open what changed, and try it like a user would. Proof: screenshots.",
+                        "state": "done",
+                        "startedAt": 1795146953761,
+                        "shots": [
+                            ".proof/ws_65e473a9a044-mwog5b04-1.png",
+                            ".proof/ws_65e473a9a044-mwog5b04-2.png"
+                        ],
+                        "endedAt": 1795146954484
+                    },
+                    {
+                        "id": "ws_f517ef0af5dd",
+                        "title": "Run the tests",
+                        "text": "Run make test. All tests must pass; fix what fails and run them again.",
+                        "state": "done",
+                        "startedAt": 1795146954484,
+                        "note": "This is the fake engine, so this is made up: ran make test, it passed.",
+                        "endedAt": 1795146955186
+                    },
+                    {
+                        "id": "ws_4d7148a19c74",
+                        "title": "Commit and open a pull request",
+                        "text": "Put the screenshots in the description. Proof: a link, like the pull request.",
+                        "state": "done",
+                        "startedAt": 1795146955186,
+                        "link": "https://example.com/fake/pull/1",
+                        "linkChecked": false,
+                        "endedAt": 1795146955886
+                    }
+                ]
+            },
+            "setup": [
+                {
+                    "folderName": "repo2",
+                    "copied": []
+                }
+            ],
+            "summary": "Made the fake change in 1 repo(s).",
+            "hasChanges": true,
+            "readyAt": 1795146955989,
+            "report": {
+                "files": [
+                    {
+                        "path": "screen-3-2.png",
+                        "size": 806
+                    },
+                    {
+                        "path": "screen-3-1.png",
+                        "size": 804
+                    }
+                ],
+                "notes": 1
+            },
+            "sessionId": "cabd9ee0-db85-448f-b74b-1f6daf3c7ab4",
+            "sessionAgent": "claude"
+        },
+        {
+            "id": "t_f555d8acb9cc",
+            "projectId": "p_96b3ad47bdba",
+            "title": "Fix the header spacing, get stuck",
+            "brief": "Fix the header spacing, get stuck",
+            "agent": "claude",
+            "model": "claude-opus-5-5",
+            "effort": "medium",
+            "status": "needs",
+            "busy": true,
+            "line": "I can't take screenshots: make dev stops with EADDRINUSE, address already in use :::3000. Close whatever uses port 3000 and I'll try again, or skip this step.",
+            "steps": [
+                "Wrote FAKE_CHANGE.md in repo2",
+                "Finished Start from the latest main",
+                "Finished Work on it",
+                "Tried to start the app for screenshots"
+            ],
+            "branch": "fix/header-spacing-get-stuck",
+            "dir": "/tmp/claude-0/aodata2/worktrees/p_96b3ad47bdba/t_f555d8acb9cc",
+            "folders": [
+                "/tmp/claude-0/repo2"
+            ],
+            "worktrees": [
+                {
+                    "folderPath": "/tmp/claude-0/repo2",
+                    "folderName": "repo2",
+                    "path": "/tmp/claude-0/repo2/.ao/worktrees/fix-header-spacing-get-stuck",
+                    "baseBranch": "main",
+                    "baseCommit": "ac4f2590516341fcc3a2812c489072dbf5a9dc5d",
+                    "merged": false,
+                    "branch": "fix/header-spacing-get-stuck"
+                }
+            ],
+            "allowShell": false,
+            "createdAt": 1795146968175,
+            "seenAt": 1795146968175,
+            "updatedAt": 1795146970458,
+            "workflow": {
+                "id": "wf_50ef2f7a2df2",
+                "name": "Ship a change",
+                "steps": [
+                    {
+                        "id": "ws_74d05862e564",
+                        "title": "Start from the latest main",
+                        "text": "Check out main, pull, and make a worktree for the task.",
+                        "state": "done",
+                        "startedAt": 1795146968175,
+                        "endedAt": 1795146969156
+                    },
+                    {
+                        "id": "ws_d329bd946d84",
+                        "title": "Work on it",
+                        "text": "Make the change the task asks for.",
+                        "state": "done",
+                        "startedAt": 1795146969156,
+                        "endedAt": 1795146969857
+                    },
+                    {
+                        "id": "ws_65e473a9a044",
+                        "title": "Check it running",
+                        "text": "Start it with make dev, open what changed, and try it like a user would. Proof: screenshots.",
+                        "state": "live",
+                        "startedAt": 1795146969857
+                    },
+                    {
+                        "id": "ws_f517ef0af5dd",
+                        "title": "Run the tests",
+                        "text": "Run make test. All tests must pass; fix what fails and run them again.",
+                        "state": "todo"
+                    },
+                    {
+                        "id": "ws_4d7148a19c74",
+                        "title": "Commit and open a pull request",
+                        "text": "Put the screenshots in the description. Proof: a link, like the pull request.",
+                        "state": "todo"
+                    }
+                ]
+            },
+            "setup": [
+                {
+                    "folderName": "repo2",
+                    "copied": []
+                }
+            ],
+            "question": {
+                "kind": "question",
+                "step": true,
+                "text": "I can't take screenshots: make dev stops with EADDRINUSE, address already in use :::3000. Close whatever uses port 3000 and I'll try again, or skip this step.",
+                "options": [
+                    "Try again",
+                    "Skip this step"
+                ],
+                "id": "q_02f8e26807b8"
+            }
+        }
+    ],
+    "messages": [
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "user",
+            "text": "Add a dark mode switch to the settings page",
+            "id": "m_a59fdd0b0549",
+            "at": 1795146951936
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "card",
+            "text": "",
+            "cardTaskId": "t_731ff68a368f",
+            "id": "m_02b43c8a0fe6",
+            "at": 1795146952073
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "assistant",
+            "text": "That changes code, so I started a task for it.",
+            "id": "m_d9743abaa6f6",
+            "at": 1795146952111
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "taskId": "t_731ff68a368f",
+            "role": "run",
+            "text": "",
+            "run": {
+                "phases": [
+                    {
+                        "title": "Reading the brief",
+                        "state": "done",
+                        "steps": [],
+                        "startedAt": 1795146952236,
+                        "endedAt": 1795146952237,
+                        "thinking": "This is the fake engine. It plans three phases, writes one file per repo, then finishes."
+                    },
+                    {
+                        "title": "Making the change",
+                        "state": "done",
+                        "steps": [
+                            "Wrote FAKE_CHANGE.md in repo2"
+                        ],
+                        "startedAt": 1795146952237,
+                        "endedAt": 1795146952358
+                    },
+                    {
+                        "title": "Checking the result",
+                        "state": "done",
+                        "steps": [
+                            "Finished Start from the latest main",
+                            "Finished Work on it",
+                            "Took 2 screenshots",
+                            "Finished Check it running",
+                            "Ran make test",
+                            "Finished Run the tests",
+                            "Finished Commit and open a pull request"
+                        ],
+                        "startedAt": 1795146952358,
+                        "endedAt": 1795146956007
+                    }
+                ],
+                "live": false,
+                "startedAt": 1795146952114,
+                "endedAt": 1795146956007
+            },
+            "id": "m_f522bc3a23f4",
+            "at": 1795146952114
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "taskId": "t_731ff68a368f",
+            "role": "assistant",
+            "text": "Done. It is ready for review.",
+            "id": "m_3fead116cb64",
+            "at": 1795146956007
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "user",
+            "text": "Fix the header spacing, get stuck",
+            "id": "m_db8b91d3bb84",
+            "at": 1795146959950
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "assistant",
+            "text": "This is the fake engine, so here is a placeholder answer. I can see 1 folder(s), starting with repo2.",
+            "id": "m_590ae346b7a0",
+            "at": 1795146960073
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "user",
+            "text": "Fix the header spacing, get stuck",
+            "id": "m_5acaa6299f9c",
+            "at": 1795146968046
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "card",
+            "text": "",
+            "cardTaskId": "t_f555d8acb9cc",
+            "id": "m_100a9201525a",
+            "at": 1795146968175
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "role": "assistant",
+            "text": "That changes code, so I started a task for it.",
+            "id": "m_8da4c219c27a",
+            "at": 1795146968211
+        },
+        {
+            "projectId": "p_96b3ad47bdba",
+            "taskId": "t_f555d8acb9cc",
+            "role": "run",
+            "text": "",
+            "run": {
+                "phases": [
+                    {
+                        "title": "Reading the brief",
+                        "state": "done",
+                        "steps": [],
+                        "startedAt": 1795146968334,
+                        "endedAt": 1795146968334,
+                        "thinking": "This is the fake engine. It plans three phases, writes one file per repo, then finishes."
+                    },
+                    {
+                        "title": "Making the change",
+                        "state": "done",
+                        "steps": [
+                            "Wrote FAKE_CHANGE.md in repo2"
+                        ],
+                        "startedAt": 1795146968334,
+                        "endedAt": 1795146968455
+                    },
+                    {
+                        "title": "Checking the result",
+                        "state": "live",
+                        "steps": [
+                            "Finished Start from the latest main",
+                            "Finished Work on it",
+                            "Tried to start the app for screenshots"
+                        ],
+                        "startedAt": 1795146968455
+                    }
+                ],
+                "live": true,
+                "startedAt": 1795146968213
+            },
+            "id": "m_e543e294b88b",
+            "at": 1795146968213
+        }
+    ],
+    "prs": [],
+    "notes": [
+        {
+            "id": "n_3f9b986296ee",
+            "projectId": "p_96b3ad47bdba",
+            "text": "Fake engine runs leave a FAKE_CHANGE.md file.",
+            "source": "From Add a dark mode switch to the settings page, 20 Nov",
+            "status": "new",
+            "at": 1795146956007
+        }
+    ],
+    "mcpServers": [],
+    "workflows": [
+        {
+            "id": "wf_50ef2f7a2df2",
+            "name": "Ship a change",
+            "steps": [
+                {
+                    "id": "ws_74d05862e564",
+                    "title": "Start from the latest main",
+                    "text": "Check out main, pull, and make a worktree for the task."
+                },
+                {
+                    "id": "ws_d329bd946d84",
+                    "title": "Work on it",
+                    "text": "Make the change the task asks for."
+                },
+                {
+                    "id": "ws_65e473a9a044",
+                    "title": "Check it running",
+                    "text": "Start it with make dev, open what changed, and try it like a user would. Proof: screenshots."
+                },
+                {
+                    "id": "ws_f517ef0af5dd",
+                    "title": "Run the tests",
+                    "text": "Run make test. All tests must pass; fix what fails and run them again."
+                },
+                {
+                    "id": "ws_4d7148a19c74",
+                    "title": "Commit and open a pull request",
+                    "text": "Put the screenshots in the description. Proof: a link, like the pull request."
+                }
+            ],
+            "createdAt": 1795146951875,
+            "updatedAt": 1795146951875
+        },
+        {
+            "id": "wf_e1d3858ed657",
+            "name": "Fix a bug",
+            "steps": [
+                {
+                    "id": "ws_4aaf1e17a606",
+                    "title": "Reproduce it"
+                },
+                {
+                    "id": "ws_dd3b412fcc14",
+                    "title": "Write a failing test"
+                },
+                {
+                    "id": "ws_ca1571c3c364",
+                    "title": "Fix it"
+                }
+            ],
+            "createdAt": 1795146951883,
+            "updatedAt": 1795146951883
+        }
+    ],
+    "settings": {
+        "defaultWorkflow": "wf_50ef2f7a2df2"
+    }
+}

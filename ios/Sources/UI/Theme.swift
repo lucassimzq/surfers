@@ -1,0 +1,356 @@
+import SwiftUI
+import UIKit
+
+/// The app's colours, the same tokens as the Mac app (design/tokens.json there). Light first, dark follows the phone.
+/// Yellow only ever means "needs you". Finished work you haven't seen gets a neutral ink badge.
+enum Theme {
+    static let bg = pair(0xFAFAF9, 0x16171A)
+    static let raised = pair(0xEFEFEC, 0x212327)
+    static let hover = pair(0xE2E2DE, 0x2B2E33)
+    static let line = pair(0xE6E6E2, 0x26282C)
+    /// The 1px edge around a task card; `line` is too faint on the chat ground.
+    static let edge = pair(0xD6D6D1, 0x3A3D43)
+    static let ink = pair(0x141518, 0xF2F3F5)
+    static let ink2 = pair(0x50545C, 0xA9ADB6)
+    static let ink3 = pair(0x666A73, 0x8A8F99)
+    static let onInk = pair(0xFFFFFF, 0x141518)
+    static let work = pair(0x2F5BFF, 0x8FA8FF)
+    /// Apps: the tag and pill icon colour, and the tag's ground.
+    static let app = pair(0x0B6A5D, 0x5ED6BC)
+    static let appSoft = pair(0xDDF2EC, 0x173A33)
+    /// The welcome motto's initials and wave: the penguin's beak orange (the Mac's --motto).
+    static let motto = pair(0xC2501A, 0xFF8A4F)
+    static let signal = pair(0xFFD60A, 0xFFD60A)
+    static let sigSoft = pair(0xFFF4C2, 0x3A3211)
+    static let sigInk = pair(0x5C4600, 0xFFE27A)
+    static let add = pair(0x17753A, 0x5FD38D)
+    static let del = pair(0xB42318, 0xFF8B82)
+    /// Pull requests only: amber for checks running or waiting for review (yellow stays Needs you), with darker words,
+    /// and GitHub's purple for merged.
+    static let wait = pair(0xE8930C, 0xF5A623)
+    static let waitInk = pair(0x8A4B00, 0xFFC266)
+    static let merge = pair(0x8250DF, 0xA371F7)
+
+    /// A pull request tone's colour (PullRequest.tone): the dot and icon one, or with words the readable one.
+    static func pr(_ tone: String?, words: Bool = false) -> Color {
+        switch tone {
+        case "ready": return add
+        case "wait": return words ? waitInk : wait
+        case "fail": return del
+        case "merged": return merge
+        default: return words ? ink2 : ink3
+        }
+    }
+
+    /// Review's six syntax colours, for code in the file viewer. The Mac names them kw, str, num, fn, type, com.
+    static func syntax(_ kind: String?) -> Color? {
+        switch kind {
+        case "kw": return pair(0x6A2FC2, 0xC4A2FF)
+        case "str": return pair(0x8F3E0C, 0xFFAE80)
+        case "num", "fn": return pair(0x2448D6, 0x8FA8FF)
+        case "type": return pair(0x0B6A5D, 0x5ED6BC)
+        case "com": return pair(0x575B63, 0x9AA0AA)
+        default: return nil
+        }
+    }
+
+    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+    }
+}
+
+extension UIColor {
+    convenience init(hex: UInt32) {
+        self.init(
+            red: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+}
+
+extension Color {
+    init(hex: UInt32) { self.init(UIColor(hex: hex)) }
+}
+
+// MARK: - Small shared pieces
+
+/// The ink button, and its quiet grey sibling.
+struct InkButton: ButtonStyle {
+    var quiet = false
+    var wide = false
+    /// For the one button on a screen that removes something.
+    var danger = false
+    /// For labels written by an agent, like answer choices: wrap onto more lines, left-aligned, instead of being cut to one.
+    var wrap = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(wrap ? nil : 1)
+            .multilineTextAlignment(wrap ? .leading : .center)
+            .fixedSize(horizontal: false, vertical: wrap)
+            .padding(.horizontal, 14)
+            .padding(.vertical, wrap ? 10 : 0)
+            .frame(maxWidth: wide ? .infinity : nil, minHeight: 40, alignment: wrap ? .leading : .center)
+            .background(quiet ? Theme.hover : Theme.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(danger ? Theme.del : quiet ? Theme.ink : Theme.onInk)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// How long a row stays pressed after the finger lifts: long enough to see over the push that follows.
+enum PressLook {
+    static let hold: Duration = .milliseconds(350)
+}
+
+/// A row on the screen's ground (projects, bots, search results): a grey block behind it while pressed.
+/// It comes on at once and stays a moment after the finger lifts, so a tap always shows, even when the next
+/// screen takes a moment.
+struct RowPress: ButtonStyle {
+    var radius: CGFloat = 16
+    func makeBody(configuration: Configuration) -> some View { Pressed(configuration: configuration, radius: radius, card: false) }
+}
+
+/// A card that already has its own fill (task cards, count chips, result rows): a light ink veil while pressed.
+/// A small Liquid Glass capsule button, like the Board and Results pills over the message box. On iOS 26 the glass
+/// is interactive (it lights up from the touch point), and the pill swells a little while pressed; earlier iOS gets a
+/// thin blur with the same swell.
+struct GlassPillPress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { GlassPill(configuration: configuration) }
+}
+
+private struct GlassPill: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    var body: some View {
+        let on = configuration.isPressed && !calm
+        Group {
+            if #available(iOS 26, *) {
+                configuration.label
+                    .contentShape(Capsule())
+                    .glassEffect(.regular.interactive(), in: Capsule())
+            } else {
+                configuration.label
+                    .contentShape(Capsule())
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay { Capsule().strokeBorder(Theme.line) }
+                    .overlay { Capsule().fill(Theme.ink.opacity(configuration.isPressed ? 0.08 : 0)).allowsHitTesting(false) }
+            }
+        }
+        .scaleEffect(on ? 1.08 : 1)
+        .animation(.spring(duration: 0.28, bounce: 0.45), value: on)
+    }
+}
+
+struct CardPress: ButtonStyle {
+    var radius: CGFloat = 16
+    func makeBody(configuration: Configuration) -> some View { Pressed(configuration: configuration, radius: radius, card: true) }
+}
+
+private struct Pressed: View {
+    let configuration: ButtonStyleConfiguration
+    let radius: CGFloat
+    let card: Bool
+    /// Still drawn pressed for a moment after the finger lifted.
+    @State private var held = false
+    @State private var lifts = 0
+
+    var body: some View {
+        let on = configuration.isPressed || held
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        configuration.label
+            .background { if !card { shape.fill(on ? Theme.hover : .clear) } }
+            .overlay { if card { shape.fill(Theme.ink.opacity(on ? 0.08 : 0)).allowsHitTesting(false) } }
+            .contentShape(shape)
+            // On at once, off with a short fade.
+            .animation(on ? nil : .easeOut(duration: 0.2), value: on)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                guard !pressed else { return }
+                held = true
+                lifts += 1
+            }
+            .task(id: lifts) {
+                guard held else { return }
+                try? await Task.sleep(for: PressLook.hold)
+                held = false
+            }
+    }
+}
+
+/// The status word on a task.
+struct StatusChip: View {
+    let status: String
+    /// A group post's status (the Mac's .g-stat): a filled pill in the status's own colour so it reads at a glance.
+    /// Green Resolved with a check, blue Working, solid yellow Needs you, ink Ready.
+    var filled = false
+
+    var body: some View {
+        if filled {
+            HStack(spacing: 5) {
+                if status == "done" { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                Text(Words.status(status))
+                if status == "working" { WorkDots() }
+            }
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 10)
+            .frame(height: 22)
+            .foregroundStyle(status == "needs" ? Color(red: 0.106, green: 0.078, blue: 0.024) : status == "working" ? Theme.work : status == "done" ? Theme.add : Theme.onInk)
+            .background(status == "needs" ? Theme.signal : status == "working" ? Theme.work.opacity(0.16) : status == "done" ? Theme.add.opacity(0.16) : Theme.ink, in: Capsule())
+            .fixedSize()
+        } else {
+            HStack(spacing: 5) {
+                Text(Words.status(status))
+                if status == "working" { WorkDots() }
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .foregroundStyle(status == "needs" ? Theme.sigInk : status == "working" ? Theme.work : status == "done" ? Theme.ink2 : Theme.ink)
+            .background(status == "needs" ? Theme.sigSoft : status == "done" ? Color.clear : Theme.hover, in: Capsule())
+            .overlay { if status == "done" { Capsule().strokeBorder(Theme.line) } }
+            .fixedSize()
+        }
+    }
+}
+
+/// The three dots after "Working" that ripple while it runs, like the Mac: each rises 3pt and goes from .45 to full
+/// opacity and back, 1.2s ease-in-out, .15s after the one before. A fixed 18x7 box with offset and opacity only,
+/// so nothing around it moves. One TimelineView, which stops when the view is off screen. Still with Reduce Motion.
+struct WorkDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(0..<3, id: \.self) { i in
+                    let up = reduceMotion ? 0 : Self.lift(t - Double(i) * 0.15)
+                    Circle()
+                        .fill(Theme.work)
+                        .frame(width: 4, height: 4)
+                        .offset(y: -3 * up)
+                        .opacity(reduceMotion ? 1 : 0.45 + 0.55 * up)
+                }
+            }
+            .frame(width: 18, height: 7, alignment: .bottom)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// 0 at rest, 1 at the top: up over the first 30% of the 1.2s cycle, down by 60%, then rest.
+    static func lift(_ t: Double) -> Double {
+        let p = (t / 1.2).truncatingRemainder(dividingBy: 1)
+        let x = (p < 0 ? p + 1 : p) / 0.3
+        guard x < 2 else { return 0 }
+        let s = x < 1 ? x : 2 - x
+        return s * s * (3 - 2 * s)
+    }
+}
+
+/// The yellow "needs you" dot. 8pt: saturated yellow only ever as a small dot.
+struct NeedsDot: View {
+    var body: some View {
+        Circle().fill(Theme.signal).frame(width: 8, height: 8).accessibilityLabel("Needs you")
+    }
+}
+
+/// A task's status as one small icon, the same everywhere: the rippling dots for Working, the yellow dot for
+/// Needs you, an ink ring for Ready and a green check for Resolved. Its word is its accessibility label.
+/// A fixed 18x12 box, so rows line up whichever it shows.
+struct StatusIcon: View {
+    let status: String
+
+    var body: some View {
+        let kind = StatusKind(status)
+        Group {
+            switch kind {
+            case .working: WorkDots()
+            case .needs: Circle().fill(Theme.signal).frame(width: 8, height: 8)
+            case .ready: Circle().strokeBorder(Theme.ink, lineWidth: 2).frame(width: 9, height: 9)
+            case .resolved: Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.add)
+            case nil: Circle().strokeBorder(Theme.ink3, lineWidth: 1.5).frame(width: 8, height: 8)
+            }
+        }
+        .frame(width: 18, height: 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Words.status(status))
+    }
+}
+
+/// The ink count of finished work you haven't seen.
+struct UnreadBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption2.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(Theme.onInk)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Theme.ink, in: Capsule())
+            .accessibilityLabel("\(count) new")
+    }
+}
+
+
+extension View {
+    /// A screen's own background. It reaches every edge, the keyboard's too, so nothing black shows
+    /// beside the keyboard's rounded top corners or down the sides of the screen.
+    func screenBackground() -> some View {
+        background { Theme.bg.ignoresSafeArea() }
+    }
+
+    /// Content scrolling under the top bar is hidden behind it, not read through it (iOS 26's soft edge left text
+    /// legible behind the clock and the titles). Earlier iOS draws its own bar background.
+    @ViewBuilder func solidTopEdge() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            self
+        }
+    }
+
+    /// Behind a chat's dock (pills, queue tray, message box): the page colour down to the bottom edge, fading in a
+    /// little above the top, so the chat doesn't show through the gaps between and under its parts.
+    func dockBackdrop() -> some View {
+        background(alignment: .top) {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                Theme.bg
+            }
+            .padding(.top, -18)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Our own chip background for something in a toolbar. On iOS 26 the toolbar already wraps each item in a glass
+/// capsule, so drawing ours too showed a pill inside a pill. There the glass is the chip; older iOS keeps ours.
+private struct ToolbarChip<S: Shape>: ViewModifier {
+    let shape: S
+    let horizontal: CGFloat
+    let vertical: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+        } else {
+            content
+                .padding(.horizontal, horizontal)
+                .padding(.vertical, vertical)
+                .background(Theme.raised, in: shape)
+        }
+    }
+}
+
+extension View {
+    func toolbarChip<S: Shape>(_ shape: S, horizontal: CGFloat, vertical: CGFloat) -> some View {
+        modifier(ToolbarChip(shape: shape, horizontal: horizontal, vertical: vertical))
+    }
+}

@@ -1,0 +1,1963 @@
+import SwiftUI
+
+/// A chat: your messages, replies, task cards, and what the agent did in each turn.
+///
+/// Drawn from the chat's look (ChatLook), laid out off the main thread by the index: nil while it is first worked out.
+@MainActor
+struct MessageList: View {
+    @Environment(AppStore.self) private var store
+    let look: ChatLook?
+    /// The chat's key ("t:<task>", "p:<bot>"): set, the list reads the chat's look itself (AppStore.chatLook), so only
+    /// the list draws again when its rows change, not the screen around it.
+    var chat: String? = nil
+    /// The message box's draft key, so Quote in reply on a bubble lands there.
+    var quoteKey: String?
+    /// The agent is at work and nothing at the bottom of the chat shows it yet: what it is doing, like "Thinking".
+    var working: String?
+    /// Live health of the running turn (retrying, slow, stalled).
+    var health: RunHealth? = nil
+    var agentId: String = "claude"
+    var onRetryStalled: (() -> Void)? = nil
+    var onSwitchStalled: ((String) -> Void)? = nil
+    /// The agent is at work: the newest progress note of the running turn shows as the working line.
+    var busy = false
+    /// Continue on a "the app was closed" note, when it is the last thing in the chat.
+    var onContinue: (() -> Void)?
+    /// Sends a follow-up the agent offered on its latest reply.
+    var onNext: ((String) -> Void)?
+    /// Sends the option tapped on the chat's open choice card (ChoiceCards.open). Left out, it goes the way onNext does.
+    var onPick: ((String) -> Void)? = nil
+    /// Shown after the last message, like a finished task's report.
+    var footer: AnyView?
+    /// Shown before the first message, like a task's workflow steps.
+    var header: AnyView?
+    /// Shown just above the agent's latest reply (after the header when there is none), like a task's "Fixed and left" list.
+    var aboveLatestReply: AnyView?
+    /// Shown just under the agent's latest reply (at the end when there is none), like a task's Next card.
+    var belowLatestReply: AnyView?
+    /// The bot this chat is with: set, the chat is a feed, with a face and a name over the first of each sender's
+    /// messages in a row (Feed.heads), everyone on the left.
+    var speaker: BotFace? = nil
+    /// The message Search opened this chat at, marked for a moment.
+    @State private var found: String?
+    /// Whether the end of the chat is in view. Only then do new messages keep it in view (or when you sent one),
+    /// so reading further up isn't pulled down while tasks report back.
+    @State private var atEnd = true
+    /// Scrolled far enough up to show the centred jump-to-latest button.
+    @State private var away = false
+    /// Incremented when the user taps the jump-to-latest button.
+    @State private var jumpTrigger = 0
+    /// The first message drawn. Older ones come in a page at a time once the chat is open (ChatWindow).
+    @State private var firstShown: String?
+    /// Holds the chat at its end while it first lays out. Kept after that, the initial-offset anchor went back to the
+    /// end whenever the chat grew, like a page of older messages coming in. Off at once when Search opened it.
+    @State private var opening = true
+    /// A page of older messages is going in above (KeepPlace holds what you read in place).
+    @State private var growingUp = false
+    @State private var older = OlderEdge()
+    /// The top of what's drawn is within a screen or so: the next older page goes in once the chat is still.
+    @State private var nearTop = false
+    /// No finger on the chat and no glide.
+    @State private var idle = true
+    /// False on the very first frame of a longer chat so NavigationStack slides in immediately while
+    /// layout and reply formatting pre-warm off the main thread in parallel.
+    @State private var ready = false
+
+    var body: some View {
+        let look = chat.map { store.chatLook($0) } ?? self.look
+        if let look, ready || look.rows.count <= 2 {
+            chatBody(look)
+        } else {
+            ScrollView {
+                Color.clear.frame(height: 1)
+            }
+            .overlay {
+                ProgressView()
+                    .controlSize(.regular)
+                    .tint(Theme.ink3)
+            }
+            // Again once the look is in, to read the first page's replies off the main thread before it draws.
+            .task(id: look == nil) {
+                guard let rows = look?.rows else { return }
+                let focusId = store.focusMessage
+                let startId: String? = await Task.detached(priority: .userInitiated) {
+                    guard !rows.isEmpty else { return nil }
+                    var first = ChatWindow.split(rows)
+                    if let focusId, let at = rows.firstIndex(where: { $0.id == focusId }), at < first {
+                        first = max(0, at - 3)
+                    }
+                    ReplyCache.shared.prewarm(rows[first..<rows.count])
+                    return rows[first].id
+                }.value
+                if firstShown == nil { firstShown = startId }
+                ready = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func chatBody(_ look: ChatLook) -> some View {
+        // Artifacts sit after their turn's last reply, drawn once per title (ChatTurns). Stored order is unchanged.
+        // Progress notes don't draw as bubbles: they fold into their turn's worked row (ProgressNotes).
+        let messages = look.rows
+        let live = look.live
+        let lastReply = look.lastReply
+        let first = Self.first(firstShown, in: messages)
+        ScrollViewReader { proxy in
+            ScrollView {
+                // Room between messages, so the chat reads like a calm conversation rather than a log.
+                // Every drawn row is a plain stack row with its real height. A lazy stack opened quickly but guessed the
+                // height of rows it hadn't drawn: on a real 300-message chat the guess was 4 times too tall, so rows drew
+                // over each other while it corrected and the chat jumped to the middle. Drawing every reply at once took
+                // 4 s, so only the latest page is drawn when the chat opens, and the next older page joins above it when
+                // you scroll near its top, as chat apps do. Loading them all in the background kept the scroll bar
+                // shrinking and flickering while you read.
+                VStack(alignment: .leading, spacing: 22) {
+                    Color.clear.frame(height: 1)
+                        .onGeometryChange(for: Bool.self) {
+                            $0.frame(in: .scrollView).minY > -ChatWindow.ahead * ($0.bounds(of: .scrollView)?.height ?? 0)
+                        } action: { nearTop = $0 }
+                    if first > 0 { OlderDots() } else if let header { header }
+                    if lastReply == nil, let aboveLatestReply { aboveLatestReply }
+                    ForEach(messages[first...], id: \.id) { m in row(look, m) }
+                    if lastReply == nil, let belowLatestReply { belowLatestReply }
+                    if let chat { SendingRows(key: chat, style: speaker != nil ? .feed : .chat) }
+                    if let label = live ?? working ?? (health != nil && health?.phase != "active" ? "Working" : nil) {
+                        WorkingLine(label: label, health: health, agentId: agentId, onRetry: onRetryStalled, onSwitch: onSwitchStalled)
+                    }
+                    if let footer { footer }
+                    // On iOS 17 (no ScrollGeometry), fall back to measuring the end marker.
+                    // On iOS 18+, KeepPlace measures the exact gap above the bottom safeAreaInset (pills + composer).
+                    Color.clear.frame(height: 1).id("end")
+                        .onGeometryChange(for: Bool.self) {
+                            if #available(iOS 18.0, *) { return true }
+                            return ChatFollow.atEnd(endY: $0.frame(in: .scrollView).minY, height: $0.bounds(of: .scrollView)?.height ?? 0)
+                        } action: { val in
+                            if #unavailable(iOS 18.0) {
+                                atEnd = val
+                                away = !val
+                            }
+                        }
+                }
+                .padding(.horizontal, speaker == nil ? 20 : 16)
+                .padding(.vertical, 16)
+            }
+            .environment(\.feed, speaker != nil)
+            .modifier(ChatAnchor(
+                atEnd: atEnd,
+                opening: opening,
+                growingUp: growingUp,
+                idle: idle,
+                jumpTrigger: jumpTrigger,
+                scrolling: { idle = !$0 },
+                onPosition: { isEnd, isAway in
+                    if atEnd != isEnd { atEnd = isEnd }
+                    if away != isAway { away = isAway }
+                }
+            ))
+            .overlay(alignment: .bottom) {
+                if away {
+                    JumpDownButton {
+                        if #available(iOS 18.0, *) {
+                            jumpTrigger += 1
+                        } else {
+                            withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                        }
+                    }
+                    .padding(.bottom, 22) // Clear of the dock's fade.
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: away)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: messages.last?.id) {
+                guard ChatFollow.follows(atEnd: atEnd, newest: messages.last?.role) else { return }
+                // Just after opening, the Mac's fresh copy of the chat lands on top of the one kept on the phone: a
+                // glide then looked like the chat sliding up by itself, so it goes straight to the end.
+                if CACurrentMediaTime() - older.opened < ChatWindow.settle {
+                    proxy.scrollTo("end", anchor: .bottom)
+                } else {
+                    withAnimation(.snappy) { proxy.scrollTo("end", anchor: .bottom) }
+                }
+            }
+            // Open at the latest message, as the Mac does.
+            .onAppear {
+                if firstShown == nil, !messages.isEmpty { firstShown = messages[ChatWindow.split(messages)].id }
+                // Opened from Search: to the message picked, marked for a moment. Otherwise to the latest.
+                if let id = store.focusMessage, let at = messages.firstIndex(where: { $0.id == id }) {
+                    store.focusMessage = nil
+                    found = id
+                    opening = false
+                    // Drawn from a little above it, so it can sit in the middle of the screen.
+                    if at < Self.first(firstShown, in: messages) { firstShown = messages[max(0, at - 3)].id }
+                    proxy.scrollTo(id, anchor: .center)
+                    Task { @MainActor in
+                        proxy.scrollTo(id, anchor: .center)
+                        try? await Task.sleep(for: .seconds(2))
+                        withAnimation(.easeOut(duration: 0.6)) { found = nil }
+                    }
+                    return
+                }
+                if #unavailable(iOS 18.0) {
+                    // Once more after the first layout, when long replies have their real height.
+                    proxy.scrollTo("end", anchor: .bottom)
+                    Task { @MainActor in proxy.scrollTo("end", anchor: .bottom) }
+                }
+            }
+            .task {
+                try? await Task.sleep(for: .seconds(0.4))
+                opening = false
+            }
+            // Only once your finger is off: keeping your place moves the scroll position, which stopped a glide.
+            .onChange(of: nearTop && idle && !opening) { _, go in
+                if go { Task { await loadOlder() } }
+            }
+        }
+    }
+
+    /// Kept out of SwiftUI's state, so it doesn't redraw the chat.
+    private final class OlderEdge {
+        var loading = false
+        let opened = CACurrentMediaTime()
+    }
+
+    private static func first(_ id: String?, in messages: [Message]) -> Int {
+        guard !messages.isEmpty else { return 0 }
+        return id.flatMap { id in messages.firstIndex { $0.id == id } } ?? ChatWindow.split(messages)
+    }
+
+    /// Adds the next older page above the drawn part, and another while the top is still close.
+    private func loadOlder() async {
+        guard !older.loading else { return }
+        older.loading = true
+        defer { older.loading = false }
+        while nearTop, idle, !Task.isCancelled {
+            guard let messages = (chat.map { store.chatLook($0) } ?? look)?.rows else { return }
+            let first = Self.first(firstShown, in: messages)
+            guard first > 0 else { return }
+            let next = ChatWindow.split(messages, end: first, chars: ChatWindow.pageful)
+            // Its replies read off the main thread before the page goes in: read as it went in, a page froze the
+            // scroll for up to 158 ms.
+            let page = messages[next..<first]
+            await Task.detached(priority: .userInitiated) { ReplyCache.shared.prewarm(page) }.value
+            guard nearTop, idle, !Task.isCancelled else { return }
+            // Marked a frame before the page goes in, so KeepPlace sees it go in.
+            growingUp = true
+            try? await Task.sleep(for: .milliseconds(16))
+            firstShown = messages[next].id
+            try? await Task.sleep(for: .milliseconds(80))
+            growingUp = false
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ rows: ChatLook, _ m: Message) -> some View {
+        if rows.stamps.contains(m.id) {
+            Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
+        }
+        if m.id == rows.lastReply, let aboveLatestReply { aboveLatestReply }
+        if let speaker, rows.heads.contains(m.id) {
+            if Feed.sender(m) == .you {
+                FeedHead(name: youName, at: m.at, timeOnly: true) { YouFace() }.padding(.bottom, -14)
+            } else {
+                FeedHead(name: speaker.name, at: m.at, timeOnly: true) { AvatarView(id: speaker.avatarId, accessory: speaker.accessoryId, size: 28) }.padding(.bottom, -14)
+            }
+        }
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id)))
+            .equatable()
+            .padding(.leading, speaker != nil && Feed.sender(m) != nil ? FeedHead<EmptyView>.indent : 0)
+            .background {
+                // Neutral, since yellow means "needs you".
+                if found == m.id {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.ink3, lineWidth: 2).padding(-6)
+                }
+            }
+            .id(m.id)
+        // The Next card goes under the reply and the artifacts it made.
+        if m.id == rows.underReply, let belowLatestReply { belowLatestReply }
+    }
+}
+
+extension MessageList {
+    /// A chat laid out here, from its messages as stored: for previews and tests. Screens pass the index's look.
+    init(messages: [Message], working: String? = nil, busy: Bool = false) {
+        Redraws.note("ChatLayoutOnMain")
+        self.init(look: ChatLook.make(messages, busy: busy), working: working, busy: busy)
+    }
+}
+
+/// Pages of a chat: the latest page is drawn when it opens, older ones a page at a time as you scroll up to them.
+/// A real long reply takes about 36 ms to draw, so a page is kept to a couple of screens.
+enum ChatWindow {
+    /// At least this many messages in a page.
+    static let least = 4
+    /// More are added while they are short (task cards, one-line answers), so a page fills a couple of screens.
+    static let most = 16
+    static let screenful = 3000
+    /// An older page: a couple of screens. Bigger pages froze the chat for up to 350 ms as they went in.
+    static let pageful = 3000
+    /// How many screens from the top of what's drawn the next page goes in, so you rarely reach the edge.
+    static let ahead: CGFloat = 1.5
+    /// Seconds after opening when new messages are the chat catching up, not someone replying.
+    static let settle = 2.0
+
+    /// The index of the first message of the page that ends just before `end` (the end of the chat by default).
+    static func split(_ messages: [Message], end: Int? = nil, chars screenful: Int = screenful) -> Int {
+        let end = min(end ?? messages.count, messages.count)
+        guard end > 0 else { return 0 }
+        var start = max(0, end - least)
+        var chars = messages[start..<end].reduce(0) { $0 + $1.text.count }
+        while start > 0, end - start < most, chars < screenful {
+            start -= 1
+            chars += messages[start].text.count
+        }
+        return start
+    }
+}
+
+/// When a chat follows its newest message, as on the Mac: while you are at the end, or when you sent it.
+/// Scrolled up to read, replies, task cards and steps that arrive at the end leave you where you are.
+enum ChatFollow {
+    /// The end is in view, give or take a little, like the Mac's 32 px.
+    static func atEnd(endY: CGFloat, height: CGFloat) -> Bool { endY <= height + 40 }
+
+    /// Distance from the true bottom (clearing bottom safeAreaInset) at which the jump-down button shows/hides.
+    static func isAway(gap: CGFloat, was: Bool) -> Bool {
+        was ? gap > 120 : gap > 240
+    }
+
+    static func follows(atEnd: Bool, newest role: String?) -> Bool { atEnd || role == "user" }
+}
+
+/// Centred floating Liquid Glass button above the pills and composer when scrolled up; tapping jumps to the latest message.
+struct JumpDownButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 38, height: 38)
+                .jumpGlass()
+        }
+        .buttonStyle(.plain)
+        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        .accessibilityLabel("Jump to latest message")
+    }
+}
+
+private extension View {
+    @ViewBuilder func jumpGlass() -> some View {
+        if #available(iOS 26, *) {
+            // Not .interactive(): over the chat it took the touch, and the button's action never ran.
+            contentShape(Circle()).glassEffect(.regular, in: Circle())
+        } else {
+            background(.ultraThinMaterial, in: Circle())
+                .overlay { Circle().stroke(Theme.edge, lineWidth: 1) }
+        }
+    }
+}
+
+/// Opens a chat at the end. After that, a change in size keeps the end in view only while you are there; scrolled up,
+/// the top stays put, so what you read doesn't move as messages arrive below it.
+/// A page of older messages going in above moves the chat down by its height, so what you read stays put.
+struct ChatAnchor: ViewModifier {
+    let atEnd: Bool
+    /// Not when Search opened the chat at an older message.
+    let opening: Bool
+    /// A page of older messages is going in above.
+    var growingUp = false
+    /// No finger on the chat and no glide.
+    var idle = true
+    /// Incremented to smoothly jump to the latest message.
+    var jumpTrigger = 0
+    /// Whether a finger is on the chat or it is still gliding.
+    var scrolling: (Bool) -> Void = { _ in }
+    /// Reports (atEnd, away) from ScrollGeometry so the bottom safeAreaInset (pills + composer) is accounted for.
+    var onPosition: (Bool, Bool) -> Void = { _, _ in }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .defaultScrollAnchor(opening ? .bottom : nil, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(atEnd && !growingUp ? .bottom : .top, for: .sizeChanges)
+                .modifier(KeepPlace(opening: opening, atEnd: atEnd, growingUp: growingUp, idle: idle, jumpTrigger: jumpTrigger, onPosition: onPosition))
+                .onScrollPhaseChange { _, phase in scrolling(phase != .idle) }
+        } else {
+            // iOS 17 has one anchor for all three.
+            content.defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+/// Moves the chat down by what a page of older messages added above, while it goes in. Also keeps initial open and
+/// safe-area inset growth aligned cleanly above the floating Board/PRs pills and Composer, and drives the jump-down button.
+@available(iOS 18.0, *)
+private struct KeepPlace: ViewModifier {
+    let opening: Bool
+    let atEnd: Bool
+    let growingUp: Bool
+    let idle: Bool
+    let jumpTrigger: Int
+    let onPosition: (Bool, Bool) -> Void
+    @State private var position = ScrollPosition()
+    @State private var lastAway = false
+    /// The latest geometry, kept out of SwiftUI's state so scrolling doesn't redraw the chat. The jump button needs it.
+    @State private var last = LastPlace()
+
+    private final class LastPlace {
+        var place = ChatPlace(y: 0, height: 0)
+        /// Scrolled away from the end while the chat was still opening: the opening snap stops, so it can't pull
+        /// you back down (scrolling up in the first moments jumped back to the latest message).
+        var left = false
+    }
+
+    /// To the end, resting above the pills and composer. By offset: scrollTo(edge: .bottom) ignored the bottom
+    /// safe-area inset on iOS 26 (the end opened under the composer), and did nothing when the position already said
+    /// .bottom, as it did after the chat opened (the jump button was dead).
+    private func toEnd(_ place: ChatPlace, animated: Bool) {
+        if animated {
+            // Scrolling by finger doesn't change the position, so the same target again would be no change at all:
+            // cleared first, then set on the next turn.
+            position = ScrollPosition()
+            Task { @MainActor in withAnimation(.snappy) { position.scrollTo(y: last.place.maxY) } }
+        } else {
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) { position.scrollTo(y: place.maxY) }
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: ChatPlace.self) {
+                ChatPlace(offset: $0.contentOffset.y, insetTop: $0.contentInsets.top, height: $0.contentSize.height, container: $0.containerSize.height)
+            } action: { old, new in
+                last.place = new
+                if let y = ChatPlace.kept(old: old, new: new, growingUp: growingUp) {
+                    // At once: an animated move fought the finger and landed short.
+                    var now = Transaction()
+                    now.disablesAnimations = true
+                    withTransaction(now) { position.scrollTo(y: y) }
+                    return
+                }
+                // On initial open (or when the bottom safeAreaInset settles after first layout), snap cleanly above the pills + composer.
+                // Only for the layout settling (heights, insets), never for a scroll: same size, a new place is you.
+                if opening, !growingUp, !last.left, old.height > 0, new.size == old.size, abs(new.y - old.y) > 0.5, new.gap > 1 {
+                    last.left = true
+                }
+                if opening, !growingUp, !last.left, new.gap > 1 {
+                    toEnd(new, animated: false)
+                    lastAway = false
+                    onPosition(true, false)
+                    return
+                }
+                // While parked at the end, if the bottom dock grows (pills/queue tray/multiline composer), keep the last reply above it.
+                if atEnd, !growingUp, idle, old.visibleHeight > 0, new.visibleHeight < old.visibleHeight - 0.5, new.gap > 1 {
+                    toEnd(new, animated: false)
+                    lastAway = false
+                    onPosition(true, false)
+                    return
+                }
+                // Content growing at the bottom or gliding downward toward the new end while already atEnd
+                // isn't the user scrolling up: keep atEnd = true so follow animations and subsequent arrivals stay pinned.
+                if atEnd, !growingUp, new.height > old.height + 0.5 || new.y > old.y + 0.5 {
+                    return
+                }
+                let isEnd = new.gap <= 40
+                let isAway = isEnd ? false : ChatFollow.isAway(gap: new.gap, was: lastAway)
+                lastAway = isAway
+                onPosition(isEnd, isAway)
+            }
+            .onChange(of: jumpTrigger) {
+                lastAway = false
+                onPosition(true, false)
+                toEnd(last.place, animated: true)
+            }
+    }
+}
+
+/// Where a chat is scrolled to and how tall it is. y counts from the top of the content, as ScrollPosition does;
+/// the scroll geometry's offset counts from under the navigation bar.
+struct ChatPlace: Equatable {
+    var y: CGFloat
+    var height: CGFloat
+    /// Visible height between the top and bottom safe-area insets (above the floating pills and composer).
+    var visibleHeight: CGFloat = 0
+
+    /// From a ScrollGeometry's numbers. The container is the height between the insets; the visible rect is the whole
+    /// scroll view, under the bar and the dock too, which put the end of the chat under the composer.
+    init(offset: CGFloat, insetTop: CGFloat, height: CGFloat, container: CGFloat) {
+        self.init(y: offset + insetTop, height: height, visibleHeight: container)
+        self.insetTop = insetTop
+    }
+
+    /// Only so the bar and dock arriving count as a change. On iOS 26 they came in a frame after a geometry with the
+    /// same y and height had been measured and thrown away, so the action never saw the chat end up under the dock.
+    var insetTop: CGFloat = 0
+
+    init(y: CGFloat, height: CGFloat, visibleHeight: CGFloat = 0) {
+        self.y = y
+        self.height = height
+        self.visibleHeight = visibleHeight
+    }
+
+    /// Everything but where it's scrolled to: the same size at a new y means the chat was scrolled, not laid out.
+    var size: [CGFloat] { [height, visibleHeight, insetTop] }
+
+    /// Content y when the bottom of the chat sits cleanly at the top of the bottom safe-area inset.
+    var maxY: CGFloat { max(0, height - visibleHeight) }
+    /// How many points of content sit below the bottom of the visible safe area (0 at the true bottom).
+    var gap: CGFloat { max(0, maxY - y) }
+
+    /// The offset that keeps what was in view in place when a page went in above. Not at the end, where the bottom
+    /// anchor already moves the chat. Added to where the finger has it now, since a page often goes in mid-scroll.
+    static func kept(old: ChatPlace, new: ChatPlace, growingUp: Bool) -> CGFloat? {
+        let grown = new.height - old.height
+        guard growingUp, grown > 0.5 else { return nil }
+        return new.y + grown
+    }
+}
+
+@MainActor
+/// A row that redraws only when what it shows changed. Without it every reply redrew its markdown whenever the chat
+/// did (a page of older messages going in, a new message, the end coming into view): about 100 ms a time on a long
+/// chat, felt as a stutter. The actions are compared by whether there is one; they do the same thing each time.
+struct SameRow: View, Equatable {
+    let row: MessageRow
+    var body: some View { row }
+    nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
+        MainActor.assumeIsolated {
+            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread
+                && (a.row.onNext == nil) == (b.row.onNext == nil)
+                && (a.row.onPick == nil) == (b.row.onPick == nil)
+                && (a.row.onContinue == nil) == (b.row.onContinue == nil)
+        }
+    }
+}
+
+struct MessageRow: View {
+    @Environment(AppStore.self) private var store
+    let message: Message
+    /// For a run: the progress notes of its turn, folded into its worked row.
+    var notes: [Message] = []
+    var onNext: ((String) -> Void)?
+    var onPick: ((String) -> Void)? = nil
+    var onContinue: (() -> Void)?
+    var quoteKey: String?
+    /// Offers Reply in thread or Move to a thread (BotThreads.threadable), worked out by the chat for every row at once.
+    var canThread = false
+    /// In a group: the bots' names, for the orange @mention tags.
+    @Environment(\.mentionNames) private var mentionNames
+    /// In a feed, your messages read from the left as plain text, under your face and name.
+    @Environment(\.feed) private var feed
+    @Environment(\.openRoute) var openRoute
+
+    var body: some View {
+        let _ = Redraws.note("MessageRow")
+        switch message.role {
+        case "user":
+            let files = message.attachments ?? []
+            let snippets = files.filter(Paste.isSnippet)
+            let others = files.filter { !Paste.isSnippet($0) }
+            VStack(alignment: feed ? .leading : .trailing, spacing: 6) {
+                ForEach(snippets, id: \.id) { file in
+                    SnippetCard(projectId: message.projectId, file: file)
+                }
+                if !message.text.isEmpty {
+                    Text(mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames))
+                        .textSelection(.enabled)
+                        .padding(.horizontal, feed ? 0 : 15)
+                        .padding(.vertical, feed ? 0 : 10)
+                        .foregroundStyle(feed ? Theme.ink : Theme.onInk)
+                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        // Same as the Mac's Copy and Quote on your own messages.
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") { store.copy(message.text) }
+                            if let quoteKey {
+                                Button("Quote in reply", systemImage: "quote.opening") { store.quote(message.text, into: quoteKey) }
+                            }
+                            if let onThread = threadAction {
+                                Button("Reply in thread", systemImage: "bubble.left.and.text.bubble.right", action: onThread)
+                            }
+                        }
+                }
+                ForEach(others, id: \.id) { file in
+                    Label(file.name, systemImage: file.mime?.hasPrefix("video/") == true ? "video" : "paperclip")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.ink2)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 5) {
+                    if message.waiting == true { WaitingLine() }
+                    // In a feed the time is in the head over it.
+                    if !feed {
+                        Text(Stamp.message(message.at))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(Theme.ink3)
+                    }
+                    DeliveryTicks(read: message.waiting != true && message.delivery != "queued")
+                }
+                .padding(.trailing, feed ? 0 : 4)
+                if inBotChat { ThreadsUnder(message: message) }
+            }
+            .frame(maxWidth: .infinity, alignment: feed ? .leading : .trailing)
+            .padding(.leading, feed ? 0 : 44)
+        case "assistant":
+            ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+        case "card":
+            if let id = message.cardTaskId, let task = store.task(id) {
+                TaskCard(task: task)
+                if let tip = tipFor(task, in: store) { TaskTip(id: tip, task: task) }
+            }
+        case "run":
+            if let run = message.run { RunBlock(run: run, notes: notes) }
+        case "memory":
+            if message.memory != nil { MemoryLine(message: message) }
+        case "data":
+            if message.dataChange != nil { DataLine(message: message) }
+        case "artifact":
+            ArtifactCard(message: message, version: store.index.artifactVersion(of: message))
+        case "form":
+            FormChatCard(message: message, closed: message.taskId.flatMap { store.task($0) }?.status == "done")
+        case "access":
+            AccessCard(message: message)
+        case "talk":
+            if let talk = message.talk { CrewTalkCard(talk: talk, at: message.at) }
+        default:
+            if let block = message.blocked {
+                BlockCard(message: message, block: block)
+            } else if HairlineNote.shows(message) {
+                HairlineNote(text: message.text)
+            } else if let onContinue {
+                HStack(spacing: 12) {
+                    Text(message.text).font(.footnote).foregroundStyle(Theme.ink2)
+                    Button("Continue", action: onContinue)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+            } else {
+                Text(message.text).font(.footnote).foregroundStyle(Theme.ink2)
+            }
+        }
+    }
+}
+
+extension MessageRow {
+    /// A message in a bot's own chat (not a task's, not a group's).
+    var inBotChat: Bool { message.taskId == nil && (message.groupId ?? "").isEmpty }
+
+    /// Reply in thread (your message) or Move to a thread (a reply), while that message of yours has no thread yet.
+    /// The new thread opens once the Mac started it.
+    /// Not read from the chat here: a row that read it drew again on every change to the chat.
+    var threadAction: (() -> Void)? {
+        guard canThread, inBotChat, message.role == "user" || message.role == "assistant" else { return nil }
+        let id = message.id
+        return { [store, openRoute] in
+            Task { if let t = await store.threadFrom(messageId: id) { openRoute(.task(t)) } }
+        }
+    }
+}
+
+/// Work the bot started for one message of yours, hanging under it like a group post (the Mac's TaskThread): a filled
+/// status pill with what it's doing or asking, count pills, and "3 replies". A tap opens the task.
+@MainActor
+struct ThreadsUnder: View {
+    @Environment(AppStore.self) private var store
+    let message: Message
+
+    var body: some View {
+        let ids = store.index.chat("p:" + message.projectId).threadsUnder[message.id] ?? []
+        let tasks = ids.compactMap { store.task($0) }
+        if !tasks.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(tasks) { t in BotThreadRow(task: t, titled: tasks.count > 1) }
+            }
+            .padding(.top, 4)
+        }
+    }
+}
+
+@MainActor
+struct BotThreadRow: View {
+    @Environment(AppStore.self) private var store
+    let task: AgentTask
+    var titled = false
+
+    var body: some View {
+        let slice = store.index.task(task.id)
+        let made = slice.made
+        let counts = WorkCounts.of(task: task, made: made, prs: slice.prs)
+        let bot = store.project(task.projectId)
+        let live = task.status == "working" ? (task.workflow?.line ?? ReplyWords.line(task.line)) : ""
+        VStack(alignment: .leading, spacing: 8) {
+            NavigationLink(value: Route.task(task.id)) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if titled {
+                        Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                    }
+                    HStack(spacing: 8) {
+                        StatusChip(status: task.status, filled: true)
+                        if !live.isEmpty { Text(live).font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1) }
+                    }
+                    CountPills(counts: counts)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if task.status == "needs", task.question != nil {
+                QuestionBody(task: task)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            OverlapLine(task: task)
+            NavigationLink(value: Route.task(task.id)) {
+                RepliesLine(bots: bot.map { [$0] } ?? [], replies: made.replies, lastAt: made.lastReplyAt, fresh: Unread.task(task) ? 1 : 0)
+            }
+            .buttonStyle(.plain)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Thread: \(task.title). \(Words.status(task.status)). \(made.replies) \(made.replies == 1 ? "reply" : "replies")")
+    }
+}
+
+/// A task in a chat, like a thread in a team chat (the Mac's TaskCard): its title and status, what it's doing, its
+/// question if it has one, small count pills for what it made, and "3 replies". A tap opens it.
+@MainActor
+struct TaskCard: View {
+    @Environment(AppStore.self) private var store
+    let task: AgentTask
+
+    private var done: Bool { task.status == "done" }
+
+    var body: some View {
+        let _ = Redraws.note("TaskCard")
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let slice = store.index.task(task.id)
+        let made = slice.made
+        let counts = WorkCounts.of(task: task, made: made, prs: slice.prs)
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
+                NavigationLink(value: Route.task(task.id)) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(task.title).font(.callout.weight(.semibold)).multilineTextAlignment(.leading)
+                                .foregroundStyle(done ? Theme.ink2 : Theme.ink)
+                            Spacer(minLength: 4)
+                            StatusChip(status: task.status)
+                        }
+                        if let step = task.workflow?.line {
+                            Text(step).font(.caption.weight(.medium)).foregroundStyle(Theme.ink3).lineLimit(1)
+                        }
+                        if !(task.status == "needs" && task.question != nil), !task.line.isEmpty {
+                            // What it is doing now changes every few seconds: one line, so the card keeps its height
+                            // and the chat stays still, as on the Mac.
+                            Text(ReplyWords.line(task.line)).font(.subheadline).foregroundStyle(Theme.ink2).multilineTextAlignment(.leading)
+                                .lineLimit(task.status == "working" ? 1 : 2)
+                        }
+                        CountPills(counts: counts)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                // Square veil: the card's own shape clips it.
+                .buttonStyle(CardPress(radius: 0))
+                if showsFooter {
+                    VStack(alignment: .leading, spacing: 10) {
+                        OverlapLine(task: task)
+                        if task.status == "needs", task.question != nil { QuestionBody(task: task) }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(done ? Color.clear : Theme.raised, in: shape)
+            .clipShape(shape)
+            .overlay { if done { shape.strokeBorder(Theme.line) } }
+            NavigationLink(value: Route.task(task.id)) {
+                RepliesLine(replies: made.replies, lastAt: made.lastReplyAt, fresh: Unread.task(task) ? 1 : 0)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var hasOverlap: Bool { !(task.overlaps ?? []).isEmpty && !done }
+
+    /// The overlap warning or the question sit under the body.
+    private var showsFooter: Bool {
+        (task.status == "needs" && task.question != nil) || hasOverlap
+    }
+}
+
+/// What the agent did during one turn: its phases, each one line. Tap a phase for its steps.
+/// When the turn ends the block folds into "Worked for 4m 12s · 9 updates": unfolded, its progress notes show
+/// in order among the phases, on a quiet rule.
+@MainActor
+struct RunBlock: View {
+    let run: Run
+    /// The turn's progress notes, oldest first.
+    var notes: [Message] = []
+    @State private var open: Set<Int> = []
+    @State private var unfolded = false
+
+    private var title: String {
+        var t = "\(run.cut == nil ? "Worked for" : "Stopped after") \(Words.duration(ms: (run.endedAt ?? run.startedAt) - run.startedAt))"
+        if !notes.isEmpty { t += " · " + ProgressNotes.count(notes.count) }
+        return t
+    }
+
+    var body: some View {
+        if !run.phases.isEmpty || (!run.live && !notes.isEmpty) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !run.live {
+                    Button {
+                        withAnimation(.snappy) { unfolded.toggle() }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                                .rotationEffect(.degrees(unfolded ? 90 : 0))
+                            Text(title)
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(Theme.ink3)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(unfolded ? "Hides what it did" : "Shows what it did")
+                }
+                // While the turn runs, its notes stay out: the newest is the working line at the end of the chat.
+                if run.live || unfolded {
+                    if run.live || notes.isEmpty {
+                        phases
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(ProgressNotes.timeline(phases: run.phases, notes: notes).enumerated()), id: \.offset) { _, entry in
+                                switch entry {
+                                case let .phase(i): phaseRow(i)
+                                case let .note(m): NoteLine(message: m)
+                                }
+                            }
+                        }
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Theme.line).frame(width: 1).padding(.vertical, 2)
+                        }
+                        .padding(.leading, 2)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var phases: some View {
+        ForEach(run.phases.indices, id: \.self) { i in phaseRow(i) }
+    }
+
+    private func phaseRow(_ i: Int) -> some View {
+        PhaseRow(phase: run.phases[i], open: open.contains(i)) {
+            withAnimation(.snappy) {
+                if open.contains(i) { open.remove(i) } else { open.insert(i) }
+            }
+        }
+    }
+}
+
+/// A progress note in an unfolded worked row: small and quiet, with its time.
+private struct NoteLine: View {
+    let message: Message
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(Date(timeIntervalSince1970: message.at / 1000).formatted(date: .omitted, time: .shortened))
+                .font(.caption2.monospacedDigit())
+            Text(ReplyWords.line(message.text))
+                .font(.footnote)
+                .multilineTextAlignment(.leading)
+                .textSelection(.enabled)
+        }
+        .foregroundStyle(Theme.ink3)
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor
+private struct PhaseRow: View {
+    let phase: RunPhase
+    let open: Bool
+    let toggle: () -> Void
+
+    private var hasBody: Bool { !phase.steps.isEmpty || !(phase.thinking ?? "").isEmpty }
+
+    /// Groups the app makes are named in the past tense; while live they read as now.
+    private var title: String {
+        guard phase.auto == true, phase.state == "live" else { return phase.title }
+        switch phase.title {
+        case "Looked around": return "Looking around"
+        case "Edited files": return "Editing files"
+        case "Ran commands": return "Running commands"
+        case "Used git": return "Using git"
+        case "Searched the web": return "Searching the web"
+        case "Used the sandbox": return "Using the sandbox"
+        case "Used tools": return "Using tools"
+        case "Used helpers": return "Using helpers"
+        case "Made images": return "Making images"
+        default: return phase.title
+        }
+    }
+
+    private var meta: String {
+        guard phase.state == "done" else { return "" }
+        var parts: [String] = []
+        if !phase.steps.isEmpty { parts.append(phase.steps.count == 1 ? "1 step" : "\(phase.steps.count) steps") }
+        if let a = phase.startedAt, let b = phase.endedAt { parts.append(Words.duration(ms: b - a)) }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: toggle) {
+                HStack(spacing: 9) {
+                    Group {
+                        switch phase.state {
+                        case "live": ProgressView().controlSize(.small)
+                        case "done": Image(systemName: "checkmark.circle")
+                        default: Image(systemName: "circle.dashed")
+                        }
+                    }
+                    .frame(width: 18)
+                    Text(title).multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
+                    Text(meta).font(.footnote).foregroundStyle(Theme.ink3).lineLimit(1)
+                    if hasBody {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.ink3)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(phase.state == "todo" ? Theme.ink3 : phase.state == "live" ? Theme.ink : Theme.ink2)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasBody)
+            if open && hasBody {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let thinking = phase.thinking, !thinking.isEmpty {
+                        Text(thinking).font(.footnote).foregroundStyle(Theme.ink2)
+                    }
+                    ForEach(Array(phase.steps.enumerated()), id: \.offset) { _, step in
+                        Label(step, systemImage: Self.icon(step))
+                            .font(.footnote)
+                            .foregroundStyle(Theme.ink2)
+                    }
+                }
+                .padding(.leading, 27)
+                .padding(.bottom, 6)
+            }
+        }
+    }
+
+    /// An icon for a step, from how its line starts.
+    static func icon(_ step: String) -> String {
+        if step.hasPrefix("Edited") || step.hasPrefix("Wrote") { return "pencil" }
+        if step.hasPrefix("Ran git") || step.hasPrefix("Ran gh") { return "arrow.triangle.branch" }
+        if step.hasPrefix("Ran") { return "terminal" }
+        if step.hasPrefix("Searched") || step.hasPrefix("Looked for") { return "magnifyingglass" }
+        if step.hasPrefix("Read") { return "doc" }
+        if step.contains("sandbox") { return "display" }
+        return "checkmark"
+    }
+}
+
+/// An agent at work, at the bottom of its chat: dots, what it is doing now, and live retrying/slow/stalled health.
+@MainActor
+struct WorkingLine: View {
+    @Environment(AppStore.self) private var store
+    let label: String
+    var health: RunHealth? = nil
+    var agentId: String = "claude"
+    var onRetry: (() -> Void)? = nil
+    var onSwitch: ((String) -> Void)? = nil
+
+    private func healthText(now: Date) -> String {
+        guard let h = health, h.phase != "active" else { return label }
+        let ai = Words.agent(agentId)
+        let ms = now.timeIntervalSince1970 * 1000
+        if h.phase == "retrying" {
+            let left = h.retryAt.map { max(1, Int(ceil(($0 - ms) / 1000))) }
+            let count = (h.attempt != nil && h.maxAttempts != nil) ? " (\(h.attempt!) of \(h.maxAttempts!))" : ""
+            return "\(ai) is busy · retrying\(left.map { " in \($0)s" } ?? "")\(count)"
+        }
+        let elapsed = max(1, Int((ms - (h.lastEventAt ?? h.since)) / 1000))
+        let dur = elapsed < 60 ? "\(elapsed)s" : "\(elapsed / 60)m" + (elapsed % 60 > 0 ? " \(elapsed % 60)s" : "")
+        if h.phase == "stalled" { return "No response from \(ai) for \(dur)" }
+        return "Waiting on \(ai) · \(dur)"
+    }
+
+    var body: some View {
+        let special = health != nil && health?.phase != "active"
+        TimelineView(.periodic(from: .now, by: special ? 1 : 60)) { ctx in
+            let shown = healthText(now: ctx.date)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    TypingDots()
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Theme.raised, in: Capsule())
+                    ZStack(alignment: .leading) {
+                        Text(shown)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .id(special ? (health?.phase ?? "") : shown)
+                            .transition(.opacity)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .animation(.easeInOut(duration: 0.3), value: shown)
+                }
+                if health?.phase == "stalled" {
+                    let alt = store.readyAgents.first { $0 != agentId }
+                    HStack(spacing: 8) {
+                        if let onRetry {
+                            Button("Retry", action: onRetry)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Theme.raised, in: Capsule())
+                        }
+                        if let alt, let onSwitch {
+                            Button("Switch to \(Words.agent(alt))") { onSwitch(alt) }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Theme.ink2)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Theme.raised, in: Capsule())
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(shown)
+        }
+    }
+}
+
+/// At the top of a chat while older messages are still to come: the next page goes in once your finger lifts.
+/// The same dots bubble as an agent at work, centred.
+struct OlderDots: View {
+    var body: some View {
+        TypingDots()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Theme.raised, in: Capsule())
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading earlier messages")
+    }
+}
+
+struct TypingDots: View {
+    @State private var on = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Theme.ink3)
+                    .frame(width: 7, height: 7)
+                    // Only the fade repeats: applied to the whole dot, the endless animation also caught where the
+                    // row was laid out, so the dots drifted away from their bubble.
+                    .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.15)) { $0.opacity(on ? 1 : 0.3) }
+            }
+        }
+        .padding(.vertical, 6)
+        .onAppear { on = true }
+        .accessibilityLabel("Thinking")
+    }
+}
+
+@MainActor
+private enum SnippetCache {
+    static var texts: [String: String] = [:]
+}
+
+/// A sent pasted-text .txt attachment: compact collapsible snippet card showing the first lines with a fade.
+@MainActor
+private struct SnippetCard: View {
+    @Environment(AppStore.self) private var store
+    let projectId: String
+    let file: Attachment
+    @State private var open = false
+    @State private var text: String? = nil
+    @State private var loading = false
+    @State private var failed = false
+    @State private var copied = false
+
+    private var cacheKey: String { "\(projectId)/\(file.id)" }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let lines = text.map(Paste.snippetLines)
+        let preview = text.map { open ? $0 : $0.split(separator: "\n", omittingEmptySubsequences: false).prefix(4).joined(separator: "\n") }
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { open.toggle() }
+                if open && text == nil { Task { await load() } }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(lines.map { "Pasted text · \($0) lines" } ?? "Pasted text")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text("TXT · \(FileLabel.size(file.size ?? 0))\(open ? "" : " · tap to expand")")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.ink3)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Theme.ink3)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if let preview, !preview.isEmpty {
+                Group {
+                    if open {
+                        ScrollView {
+                            Text(preview)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(Theme.ink2)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 240)
+                    } else {
+                        Text(preview)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .mask {
+                                LinearGradient(stops: [
+                                    .init(color: .black, location: 0),
+                                    .init(color: .black, location: 0.55),
+                                    .init(color: .clear, location: 1),
+                                ], startPoint: .top, endPoint: .bottom)
+                            }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            } else if open && loading {
+                ProgressView().controlSize(.small).padding(.horizontal, 12).padding(.bottom, 10)
+            } else if open && failed {
+                Text("Couldn't load snippet.").font(.caption).foregroundStyle(Theme.ink3).padding(.horizontal, 12).padding(.bottom, 10)
+            }
+
+            if open, let text {
+                HStack(spacing: 8) {
+                    Button(copied ? "Copied" : "Copy") {
+                        UIPasteboard.general.string = text
+                        copied = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.4))
+                            copied = false
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(copied ? Theme.add : Theme.ink2)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Theme.hover, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            }
+        }
+        .frame(maxWidth: 300, alignment: .leading)
+        .background(Theme.raised, in: shape)
+        .overlay(shape.strokeBorder(Theme.edge, lineWidth: 1))
+        .task(id: cacheKey) {
+            if let cached = SnippetCache.texts[cacheKey] {
+                text = cached
+            } else if (file.size ?? 0) <= 256 * 1024 {
+                await load()
+            }
+        }
+    }
+
+    private func load() async {
+        guard !loading, text == nil, let api = store.api else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let url = try await api.download(project: projectId, file: file)
+            let s = try String(contentsOf: url, encoding: .utf8)
+            SnippetCache.texts[cacheKey] = s
+            text = s
+            failed = false
+        } catch {
+            failed = true
+        }
+    }
+}
+
+/// WhatsApp-style single tick (sent/queued, ink3) vs double tick (read by agent, work blue).
+struct DeliveryTicks: View {
+    let read: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 10, weight: .semibold))
+            if read {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .offset(x: 4.5)
+            }
+        }
+        .padding(.trailing, read ? 4.5 : 0)
+        .foregroundStyle(read ? Theme.work : Theme.ink3)
+        .accessibilityLabel(read ? "Read by agent" : "Sent, not read yet")
+    }
+}
+
+/// Queued prompts waiting behind a live turn (or paused/scheduled/offline outbox). Hidden when empty.
+@MainActor
+struct QueueTray: View {
+    @Environment(AppStore.self) private var store
+    let projectId: String
+    var taskId: String? = nil
+    var busy = false
+    /// While typing: only the counts, one line each, so the chat keeps its room on a small phone.
+    var collapsed = false
+    @State private var editing: QueuedPrompt?
+    @State private var editingOutbox: OfflineOutboxItem?
+    @State private var editDraft = ""
+
+    private func tagOf(_ q: QueuedPrompt) -> String? {
+        if q.kind == "scheduled", let at = q.runAt {
+            let d = Date(timeIntervalSince1970: at / 1000)
+            return "At " + d.formatted(date: Calendar.current.isDateInToday(d) ? .omitted : .abbreviated, time: .shortened)
+        }
+        if q.kind == "after_task", let depId = q.afterTaskId {
+            let t = store.task(depId)
+            return "After " + (t?.title ?? "task")
+        }
+        if q.paused == true || q.kind == "paused" { return "Paused" }
+        return nil
+    }
+
+    var body: some View {
+        let items = store.queued(projectId: projectId, taskId: taskId)
+        let offline = store.outboxItems(projectId: projectId, taskId: taskId)
+        if !items.isEmpty || !offline.isEmpty {
+            let paused = items.contains { $0.paused == true || $0.kind == "paused" }
+            VStack(alignment: .leading, spacing: 6) {
+                if !offline.isEmpty {
+                    HStack {
+                        Text("Waiting for \(store.macName) to wake · \(offline.count)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.ink2)
+                        Spacer(minLength: 8)
+                    }
+                    if !collapsed { ForEach(offline) { item in
+                        HStack(spacing: 8) {
+                            Image(systemName: "clock")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Theme.ink3)
+                            Text(item.text)
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                editingOutbox = item
+                                editDraft = item.text
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .frame(width: 26, height: 26)
+                            }
+                            .accessibilityLabel("Edit offline message")
+                            Button {
+                                store.cancelOutbox(item.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.ink3)
+                                    .frame(width: 26, height: 26)
+                            }
+                            .accessibilityLabel("Remove offline message")
+                        }
+                    } }
+                }
+                if !items.isEmpty {
+                    HStack {
+                        let scheduled = items.filter { $0.kind == "scheduled" || $0.kind == "after_task" }.count
+                        let title = paused
+                            ? "Paused · \(items.count) queued"
+                            : scheduled == items.count
+                            ? (scheduled == 1 ? "Scheduled" : "\(scheduled) scheduled")
+                            : items.count == 1 ? "Queued next" : "\(items.count) queued next"
+                        Text(title)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.ink2)
+                        Spacer(minLength: 8)
+                        if paused {
+                            Button("Resume queue") {
+                                Task { @MainActor in await store.resumeQueue(projectId: projectId, taskId: taskId) }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.ink)
+                        }
+                    }
+                    if !collapsed { ForEach(items) { q in
+                        HStack(spacing: 8) {
+                            Image(systemName: q.kind == "scheduled" || q.kind == "after_task" ? "clock" : "checkmark")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Theme.ink3)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(q.text.isEmpty ? (q.attachments?.map(\.name).joined(separator: ", ") ?? "") : q.text)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
+                                if let tag = tagOf(q) {
+                                    Text(tag)
+                                        .font(.caption2)
+                                        .foregroundStyle(Theme.ink3)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Button(q.kind == "scheduled" || q.kind == "after_task" ? "Run now" : "Send now") {
+                                Task { @MainActor in await store.sendQueuedNow(q.id) }
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Theme.hover, in: Capsule())
+                            Button {
+                                editing = q
+                                editDraft = q.text
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .frame(width: 26, height: 26)
+                            }
+                            .accessibilityLabel("Edit queued message")
+                            Button {
+                                Task { @MainActor in await store.cancelQueued(q.id) }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.ink3)
+                                    .frame(width: 26, height: 26)
+                            }
+                            .accessibilityLabel("Remove queued message")
+                        }
+                    } }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line) }
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .sheet(item: $editing) { q in
+                NavigationStack {
+                    Form {
+                        TextField("Message", text: $editDraft, axis: .vertical)
+                            .lineLimit(3...8)
+                    }
+                    .navigationTitle("Edit queued message")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") {
+                                let t = editDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !t.isEmpty else { return }
+                                let id = q.id
+                                editing = nil
+                                Task { @MainActor in await store.editQueued(id, text: t) }
+                            }
+                            .disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                }
+                .presentationDetents([.medium])
+            }
+            .sheet(item: $editingOutbox) { item in
+                NavigationStack {
+                    Form {
+                        TextField("Message", text: $editDraft, axis: .vertical)
+                            .lineLimit(3...8)
+                    }
+                    .navigationTitle("Edit offline message")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editingOutbox = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") {
+                                store.editOutbox(item.id, text: editDraft)
+                                editingOutbox = nil
+                            }
+                            .disabled(editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                }
+                .presentationDetents([.medium])
+            }
+        }
+    }
+}
+
+/// Sheet for scheduling a message to run later (preset times, custom date, after an open task, or paused).
+@MainActor
+private struct RunLaterSheet: View {
+    @Environment(AppStore.self) private var store
+    let projectId: String?
+    let except: String?
+    let onPick: (_ kind: String, _ runAt: Double?, _ afterTaskId: String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var customDate = Date().addingTimeInterval(3600)
+
+    private var tomorrowNine: Date {
+        let cal = Calendar.current
+        let next = cal.date(byAdding: .day, value: 1, to: Date()) ?? Date().addingTimeInterval(86_400)
+        return cal.date(bySettingHour: 9, minute: 0, second: 0, of: next) ?? next
+    }
+
+    private var openTasks: [AgentTask] {
+        guard let projectId else { return [] }
+        return store.index.project(projectId).ownTasks.filter { $0.id != except && $0.status != "done" && $0.status != "ready" }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("At a time") {
+                    Button("In 30 minutes") {
+                        onPick("scheduled", Date().addingTimeInterval(30 * 60).timeIntervalSince1970 * 1000, nil)
+                        dismiss()
+                    }
+                    Button("In 1 hour") {
+                        onPick("scheduled", Date().addingTimeInterval(60 * 60).timeIntervalSince1970 * 1000, nil)
+                        dismiss()
+                    }
+                    Button("Tomorrow morning · 9:00 AM") {
+                        onPick("scheduled", tomorrowNine.timeIntervalSince1970 * 1000, nil)
+                        dismiss()
+                    }
+                    DatePicker("Custom", selection: $customDate, in: Date().addingTimeInterval(60)..., displayedComponents: [.date, .hourAndMinute])
+                    Button("Schedule custom time") {
+                        onPick("scheduled", customDate.timeIntervalSince1970 * 1000, nil)
+                        dismiss()
+                    }
+                }
+                if !openTasks.isEmpty {
+                    Section("After a task finishes") {
+                        ForEach(openTasks.prefix(5)) { t in
+                            Button("After \u{201C}\(t.title)\u{201D}") {
+                                onPick("after_task", nil, t.id)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Button("Save for later (paused)") {
+                        onPick("paused", nil, nil)
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Run later")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// The message box at the bottom of a chat. Keeps what you typed and attached per chat until it is sent.
+/// One line: "+" (photos or files, as on the Mac), the text, Send (or Stop while busy and empty).
+/// The model lives in the task’s ⋯ menu and the project’s settings. No plan usage here (it is in the chat’s ⋯ menu and Settings): even near the limit,
+/// "91% · resets …" took half the box (Lucas, 2026-11-22).
+@MainActor
+/// Kept still while bots work: `.equatable()` where a chat uses it. It is rebuilt with new actions on every step of
+/// the chat's bot, and without this the whole message box drew again each time. The actions are compared by whether
+/// there is one: they do the same thing each time, for the same chat.
+extension Composer: Equatable {
+    nonisolated static func == (a: Composer, b: Composer) -> Bool {
+        a.placeholder == b.placeholder && a.draftKey == b.draftKey && a.projectId == b.projectId && a.busy == b.busy
+            && (a.onStop == nil) == (b.onStop == nil) && (a.onSendNow == nil) == (b.onSendNow == nil) && (a.onSchedule == nil) == (b.onSchedule == nil)
+            && a.runLaterAfter == b.runLaterAfter && a.runLaterExcept == b.runLaterExcept
+            && Self.shown(a.mentions) == Self.shown(b.mentions) && a.mentionModels == b.mentionModels
+    }
+
+    /// What the box shows of the bots you can @tag: names and faces. Not the whole bot, which changes on every step its
+    /// lead takes, so the box drew again whenever any crew member worked.
+    private nonisolated static func shown(_ bots: [Project]) -> [BotFace] {
+        bots.map(BotFace.init)
+    }
+}
+
+/// The message box of a bot's or a task's own chat, where the other crew members can be @tagged. The crew is read
+/// here, not by the chat's screen: the list changes on every step of every crew member's lead, and read by the screen
+/// it drew the whole chat again each time. The box itself draws again only when a name or face changes (Composer ==).
+@MainActor
+struct CrewComposer: View {
+    @Environment(AppStore.self) private var store
+    /// The bot whose chat it is, left out. Nil: nobody to @tag.
+    let except: String?
+    let composer: Composer
+
+    var body: some View {
+        var box = composer
+        if let except { box.mentions = store.projects.filter { $0.id != except } }
+        return box.equatable()
+    }
+}
+
+struct Composer: View {
+    @Environment(AppStore.self) private var store
+    let placeholder: String
+    /// Which chat this is, so its draft is its own.
+    let draftKey: String
+    /// Where attached files go. Nil: no "+".
+    var projectId: String? = nil
+    /// Agent is running: empty box shows Stop; typed text queues next (long-press Send offers Send now / Run later).
+    var busy = false
+    var onStop: (() async -> Void)? = nil
+    var onSendNow: ((String, [Attachment]) async -> Bool)? = nil
+    var onSchedule: ((String, [Attachment], String, Double?, String?) async -> Bool)? = nil
+    /// Run later can wait for one of this bot's open tasks. Read only in the Run later sheet: read by the chat, every
+    /// step of a sibling task drew the chat again.
+    var runLaterAfter: String? = nil
+    /// The task whose chat this is, left out of that list.
+    var runLaterExcept: String? = nil
+    /// A group's bots: typing "@" and part of a name shows them in a list over the box. Empty: no suggestions.
+    var mentions: [Project] = []
+    /// The model each of those bots is on, by bot id: shown in the list, and in the tags over the box once your message
+    /// names one (where a tap picks another for this message).
+    var mentionModels: [String: ModelStamp] = [:]
+    /// Returns whether the message went out. The text and files stay if it didn't.
+    let send: (String, [Attachment]) async -> Bool
+    @State private var sending = false
+    @State private var showRunLater = false
+    @State private var caret = 0
+    @State private var moveCaret: Int?
+
+    /// Sends what's in the box. It leaves the box at once and shows in the chat as on its way (AppStore.beginSending);
+    /// if it doesn't go, the words and files come back into the box.
+    private func fire(_ out: String, _ attached: [Attachment], _ files: [PendingFile], interrupt: Bool) {
+        let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
+        let taken = files.filter { sent.contains($0.id) }
+        let shown = store.beginSending(out, files: attached, in: draftKey)
+        // On disk before the box lets go of it, so a kill mid-send doesn't lose it (P08).
+        let held = store.hold(out, in: draftKey)
+        store.drafts[draftKey] = nil
+        // Only what goes out. A file that failed stays, so you see it didn't.
+        store.draftFiles[draftKey]?.removeAll { sent.contains($0.id) }
+        if store.draftFiles[draftKey]?.isEmpty == true { store.draftFiles[draftKey] = nil }
+        sending = true
+        Task { @MainActor in
+            let ok = interrupt && onSendNow != nil ? await onSendNow!(out, attached) : await send(out, attached)
+            store.release(held)
+            sending = false
+            if ok {
+                store.modelTaps[draftKey] = nil
+                if let shown { await store.sent(shown) }
+            } else {
+                if let shown { store.notSent(shown) }
+                let now = store.drafts[draftKey] ?? ""
+                store.drafts[draftKey] = now.isEmpty ? out : out + "\n" + now
+                if !taken.isEmpty { store.draftFiles[draftKey, default: []].insert(contentsOf: taken, at: 0) }
+            }
+        }
+    }
+
+    var body: some View {
+        let text = Binding(get: { store.drafts[draftKey] ?? "" }, set: { store.drafts[draftKey] = $0 })
+        let files = store.draftFiles[draftKey] ?? []
+        let attached = files.compactMap(\.attachment)
+        let uploading = files.contains(where: \.uploading)
+        let typed = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let ready = (typed || !attached.isEmpty) && !uploading && !sending
+        let showStop = busy && onStop != nil && !typed && attached.isEmpty && !uploading && !sending
+        VStack(spacing: 6) {
+            if !mentions.isEmpty && !mentionModels.isEmpty {
+                ModelTagsRow(text: text.wrappedValue, bots: mentions, defaults: mentionModels, draftKey: draftKey)
+            }
+            composerBox(text: text, files: files, attached: attached, uploading: uploading, ready: ready, showStop: showStop)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .overlay(alignment: .topLeading) {
+            if !mentions.isEmpty, let q = Groups.mentionQuery(text.wrappedValue, caret: caret) {
+                let hits = Groups.suggest(q.query, bots: mentions)
+                let everyone = Groups.suggestsAll(q.query, bots: mentions)
+                let fill = { (name: String) in
+                    let filled = Groups.fillMention(text.wrappedValue, start: q.start, caret: caret, name: name)
+                    moveCaret = filled.caret
+                    caret = filled.caret
+                    store.drafts[draftKey] = filled.text
+                }
+                if !hits.isEmpty || everyone {
+                    MentionSuggestions(bots: hits, models: mentionModels, everyone: everyone, pickEveryone: { fill(Groups.allName) }, pick: { fill($0.name) }, allCount: mentions.count)
+                    .padding(.horizontal, 12)
+                    // Floats just over the box, over the chat.
+                    .alignmentGuide(.top) { $0[.bottom] }
+                    .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private func composerBox(text: Binding<String>, files: [PendingFile], attached: [Attachment], uploading: Bool, ready: Bool, showStop: Bool) -> some View {
+        VStack(spacing: 0) {
+            PendingFilesRow(draftKey: draftKey)
+            HStack(alignment: .bottom, spacing: 0) {
+                if let projectId { AttachButton(draftKey: draftKey, projectId: projectId) }
+                ComposerText(
+                    placeholder: placeholder,
+                    text: text,
+                    onFiles: projectId.map { project in
+                        { picked in store.attach(picked, to: draftKey, project: project) }
+                    },
+                    onLongText: projectId.map { project in
+                        { pasted in store.attach([Pick.pastedText(pasted)], to: draftKey, project: project) }
+                    },
+                    caret: mentions.isEmpty ? nil : $caret,
+                    moveCaret: mentions.isEmpty ? nil : $moveCaret,
+                    mentionNames: Groups.tagNames(mentions.map(\.name))
+                )
+                .overlay(alignment: .topLeading) {
+                    if text.wrappedValue.isEmpty {
+                        Text(placeholder)
+                            .foregroundStyle(Color(uiColor: .placeholderText))
+                            .lineLimit(1)
+                            .padding(.top, ComposerText.inset)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.leading, projectId == nil ? 16 : 2)
+                if showStop {
+                    Button {
+                        Task { @MainActor in await onStop?() }
+                    } label: {
+                        RoundIcon(systemName: "stop.fill", fill: Theme.ink, tint: Theme.onInk)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop")
+                } else {
+                    Button {
+                        let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        fire(out, attached, files, interrupt: false)
+                    } label: {
+                        RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                    .contextMenu {
+                        if busy, ready, onSendNow != nil {
+                            Button("Send now (interrupt)", systemImage: "bolt.fill") {
+                                let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                fire(out, attached, files, interrupt: true)
+                            }
+                        }
+                        if ready, onSchedule != nil, store.reach == .live {
+                            Button("Run later…", systemImage: "clock") {
+                                showRunLater = true
+                            }
+                        }
+                    }
+                    .sheet(isPresented: $showRunLater) {
+                        RunLaterSheet(projectId: runLaterAfter, except: runLaterExcept) { kind, runAt, afterTaskId in
+                            let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
+                            sending = true
+                            Task { @MainActor in
+                                if await onSchedule?(out, attached, kind, runAt, afterTaskId) == true {
+                                    store.drafts[draftKey] = nil
+                                    store.draftFiles[draftKey]?.removeAll { sent.contains($0.id) }
+                                    if store.draftFiles[draftKey]?.isEmpty == true { store.draftFiles[draftKey] = nil }
+                                }
+                                sending = false
+                            }
+                        }
+                    }
+                    .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy ? "Queue next" : "Send")
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .composerGlass()
+    }
+}
+
+/// A round button's face in the message box: a 32pt circle, centred in a 44pt square that all takes the tap,
+/// so a thumb that lands near the circle still hits it. "+" and Send share it, so they are the same size.
+struct RoundIcon: View {
+    let systemName: String
+    var fill: Color = Theme.hover
+    var tint: Color = Theme.ink
+    static let face: CGFloat = 32
+    static let target: CGFloat = 44
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(tint)
+            .frame(width: Self.face, height: Self.face)
+            .background(fill, in: Circle())
+            .frame(width: Self.target, height: Self.target)
+            .contentShape(Rectangle())
+    }
+}
+
+private extension View {
+    /// Liquid Glass on iOS 26 and later: the chat shows through as it scrolls under the box.
+    /// Not interactive glass: that kind lights up and bulges under every touch, so the whole box blinked when you
+    /// pressed "+" and it took the touch before the menu could. Earlier iPhones get a thin blur.
+    @ViewBuilder func composerGlass() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        if #available(iOS 26, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            background(.ultraThinMaterial, in: shape)
+                .overlay { shape.stroke(Theme.line) }
+        }
+    }
+}
+
+/// The one-time tip under the first finished task, or the first command question. Same words as the Mac.
+@MainActor
+struct TaskTip: View {
+    @Environment(AppStore.self) private var store
+    let id: String
+    let task: AgentTask
+
+    var body: some View {
+        if id == "first-task" {
+            // Point at the task's own thread, as on the Mac.
+            let inThread = task.reviewsInThread
+            TipCard(id: id, title: "Your first task is done.", text: inThread ? "There's nothing to merge. Open shows what it made. Write to it any time to pick it up again." : "It worked on its own copy, so your files haven't changed. Ask it to open a pull request or merge, or tap one of its next steps.", action: AnyView(
+                NavigationLink(value: Route.task(task.id)) { Text("Open") }
+                    .buttonStyle(InkButton())
+                    .simultaneousGesture(TapGesture().onEnded { store.seenTip(id) })
+            ))
+        } else {
+            let project = store.project(task.projectId)
+            let name = project?.name ?? "the crew member"
+            if (project?.commands ?? Words.defaultCommands) == "all" {
+                TipCard(id: id, title: "Agents ask only before commands that can't be undone,", text: "like a force push. Everything else runs on its own. You can change this in \(name)'s settings.")
+            } else {
+                TipCard(id: id, title: "Agents ask before commands that change things.", text: "This works the same whichever AI runs \(name). Always allow skips this question next time.")
+            }
+        }
+    }
+}
+
+/// The time line between chat messages, as on the Mac: above the first message, and above any message
+/// an hour or more after the one before. "Today 2:41 PM", "Yesterday 9:10 AM", "Tuesday 9:10 AM", "18 Nov, 9:10 AM".
+enum Stamp {
+    static func before(_ messages: [Message], _ index: Int) -> String? {
+        if index > 0 && messages[index].at - messages[index - 1].at < 3_600_000 { return nil }
+        return label(Date(timeIntervalSince1970: messages[index].at / 1000))
+    }
+
+    static func label(_ d: Date, now: Date = Date()) -> String {
+        let cal = Calendar.current
+        let time = d.formatted(date: .omitted, time: .shortened)
+        if cal.isDate(d, inSameDayAs: now) { return "Today " + time }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(d, inSameDayAs: y) { return "Yesterday " + time }
+        if now.timeIntervalSince(d) < 6 * 86_400 { return d.formatted(.dateTime.weekday(.wide)) + " " + time }
+        return d.formatted(.dateTime.day().month(.abbreviated)) + ", " + time
+    }
+
+    /// The time alone ("8:48 PM"), under a stamp that already gave the day.
+    static func time(_ at: Double) -> String {
+        Date(timeIntervalSince1970: at / 1000).formatted(date: .omitted, time: .shortened)
+    }
+
+    /// Compact timestamp on one message: time only today ("8:41 AM"), date and time when older ("23 Nov, 8:41 PM").
+    static func message(_ at: Double, now: Date = Date()) -> String {
+        let d = Date(timeIntervalSince1970: at / 1000)
+        let time = d.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDate(d, inSameDayAs: now) { return time }
+        return d.formatted(.dateTime.day().month(.abbreviated)) + ", " + time
+    }
+}
+
+/// "Saved to memory: …" where an agent saved, changed or removed a note, with Edit and Undo. Same as the Mac.
+@MainActor
+struct MemoryLine: View {
+    @Environment(AppStore.self) private var store
+    let message: Message
+    @State private var editing: Note?
+
+    var body: some View {
+        if let c = message.memory {
+            let note = store.live.notes.first { $0.id == c.noteId }
+            let head = c.undone == true
+                ? (c.kind == "saved" ? "Undone, not in memory" : c.kind == "updated" ? "Undone, memory says" : "Undone, back in memory")
+                : (c.kind == "saved" ? "Saved to memory" : c.kind == "updated" ? "Updated memory" : "Removed from memory")
+            let words = c.undone == true && c.kind == "updated" ? (c.was ?? c.text) : c.text
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "bookmark").font(.caption).foregroundStyle(Theme.ink3)
+                    (Text(head + ": ").foregroundStyle(Theme.ink2) + Text(words).fontWeight(c.undone == true ? .regular : .semibold).foregroundStyle(c.undone == true ? Theme.ink2 : Theme.ink))
+                        .font(.footnote)
+                }
+                if c.undone != true {
+                    HStack(spacing: 14) {
+                        if c.kind != "removed", let note { Button("Edit") { editing = note } }
+                        if c.kind != "updated" || note != nil {
+                            Button("Undo") { Task { @MainActor in await store.undoMemory(message) } }
+                        }
+                    }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Theme.ink2)
+                    .buttonStyle(.plain)
+                    .padding(.leading, 20)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .sheet(item: $editing) { note in NoteEditSheet(note: note) }
+        }
+    }
+}
+
+/// "Updated expenses: +1 row · Ramen ($14.50) [Undo]" when an agent writes to the live store. Same as the Mac.
+@MainActor
+struct DataLine: View {
+    @Environment(AppStore.self) private var store
+    let message: Message
+
+    var body: some View {
+        if let c = message.dataChange {
+            let undone = c.undone == true
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "square.stack.3d.up").font(.caption).foregroundStyle(Theme.ink3)
+                    (Text((undone ? "Undone " : "Updated ") + c.collection + ": ").foregroundStyle(Theme.ink2)
+                        + Text(c.summary).fontWeight(undone ? .regular : .semibold).foregroundStyle(undone ? Theme.ink2 : Theme.ink))
+                        .font(.footnote)
+                }
+                if !undone {
+                    Button("Undo") { Task { @MainActor in await store.undoData(message) } }
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.ink2)
+                        .buttonStyle(.plain)
+                        .padding(.leading, 20)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Whether the keyboard is up, for docks that give the chat its room back while you type.
+struct KeyboardUp: ViewModifier {
+    @Binding var up: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                withAnimation(.snappy(duration: 0.2)) { up = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                withAnimation(.snappy(duration: 0.2)) { up = false }
+            }
+    }
+}
+
+/// Your messages on their way to the Mac (AppStore.sending), at the end of their chat, drawn as they will be once
+/// the Mac has them, with one tick.
+@MainActor
+struct SendingRows: View {
+    enum Style { case chat, feed, thread, post }
+    @Environment(AppStore.self) private var store
+    let key: String
+    let style: Style
+
+    var body: some View {
+        ForEach(store.sending(in: key)) { s in
+            let m = s.message
+            switch style {
+            case .chat:
+                MessageRow(message: m)
+            case .feed:
+                // The same 8 pt under the head as a sent message gets in the chat (22 pt between rows, less 14). With
+                // no spacing here, the head's -14 drew the name and time over the message's first line.
+                VStack(alignment: .leading, spacing: 8) {
+                    FeedHead(name: youName, at: m.at, timeOnly: true) { YouFace() }
+                    MessageRow(message: m).padding(.leading, FeedHead<EmptyView>.indent)
+                }
+            case .thread:
+                HStack(alignment: .top, spacing: 8) {
+                    YouFace()
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            Text(youName).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
+                            Text(Stamp.message(m.at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3)
+                        }
+                        MessageRow(message: m)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            case .post:
+                VStack(alignment: .leading, spacing: 6) {
+                    FeedHead(name: youName, at: m.at) { YouFace() }
+                    HStack(alignment: .lastTextBaseline, spacing: 6) {
+                        Text(m.text).font(.callout).foregroundStyle(Theme.ink).lineLimit(6).multilineTextAlignment(.leading)
+                        DeliveryTicks(read: false)
+                    }
+                    .padding(.leading, FeedHead<EmptyView>.indent)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+e2e-shots/
+overflow-shots/
+tooltip-shots/
+sandbox-shots/
+*.log
+.sidecar/
+sandbox-offline-shots/
+sandbox-screen-shots/

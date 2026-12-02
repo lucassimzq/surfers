@@ -1,0 +1,28 @@
+[package]
+name = "surfers"
+version = "0.1.0"
+description = "Surfers, the Mac window around the local sidecar"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# custom-protocol: serve the bundled loading page from the app itself (there is no dev server).
+tauri = { version = "2", features = ["custom-protocol"] }
+serde_json = "1"
+# The window opens where you left it, at the size you left it (saved on quit and when it closes).
+tauri-plugin-window-state = "2"
+
+# The Mac's notifications with buttons (src/notify.rs): Tauri's notification plugin has no actions on desktop.
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSSet", "NSString"] }
+objc2-user-notifications = "0.3"
+block2 = "0.6"
+
+[profile.release]
+strip = true

@@ -1,0 +1,77 @@
+import UIKit
+import XCTest
+@testable import Surfers
+
+/// Signing up: the 2-digit number, devices asking to join, the approval push and the Settings account line.
+/// Contract: docs/relay-api.md in the Mac repo.
+@MainActor
+final class SignUpTests: XCTestCase {
+    /// The same numbers the relay works out (pairNumber in relay/src), checked with Node's SHA-256.
+    func testPairNumberMatchesTheRelay() {
+        XCTAssertEqual(RelayLink.pairNumber("AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"), "77")
+        XCTAssertEqual(RelayLink.pairNumber("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "16")
+        XCTAssertEqual(RelayLink.pairNumber("not base64 !"), "--")
+    }
+
+    func testReadsDeviceStates() throws {
+        let json = #"""
+        [{"id":"d_1","name":"Mac","kind":"mac","publicKey":"k","createdAt":1,"lastSeenAt":2,"push":false,"state":"approved","model":"MacBook Pro","appVersion":"0.1.0","osVersion":"macOS 26.1","place":"Austin, US"},
+         {"id":"d_2","name":"New Mac","kind":"mac","publicKey":"k","createdAt":1,"lastSeenAt":null,"push":false,"state":"waiting","model":"Mac mini","place":null,"number":"42"},
+         {"id":"d_3","name":"Old relay","kind":"iphone","publicKey":"k","createdAt":1}]
+        """#
+        let ds = try JSONDecoder().decode([RelayDevice].self, from: Data(json.utf8))
+        XCTAssertEqual(ds.map(\.approved), [true, false, true], "a relay from before approval sends no state: approved")
+        XCTAssertEqual(ds.map(\.waiting), [false, true, false])
+        XCTAssertEqual(ds[0].place, "Austin, US")
+        XCTAssertEqual(ds[1].number, "42")
+        XCTAssertEqual(ds[1].kindName, "Mac")
+        XCTAssertEqual(ds[2].kindName, "iPhone")
+    }
+
+    func testReadsTheAccountWithItsWaysIn() throws {
+        let a = try JSONDecoder().decode(RelayAccount.self, from: Data(#"{"id":"a","email":"you@example.com","name":"Alex","createdAt":5,"methods":["apple","email"]}"#.utf8))
+        XCTAssertEqual(SettingsSheet.accountLine(a), "you@example.com · Apple, Email")
+        let old = try JSONDecoder().decode(RelayAccount.self, from: Data(#"{"id":"a","email":"you@example.com","name":null}"#.utf8))
+        XCTAssertEqual(SettingsSheet.accountLine(old), "", "the email is already the name")
+    }
+
+    func testJoinLine() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var d = RelayDevice(id: "d", name: "Mac", kind: "mac", publicKey: "k", createdAt: (1_000_000 - 30) * 1000, lastSeenAt: nil, push: nil)
+        d.model = "MacBook Pro"
+        d.place = "Singapore, SG"
+        XCTAssertEqual(ApproveSheet.joinLine(d, now: now), "MacBook Pro · Singapore, SG · just now")
+        d.place = nil
+        XCTAssertEqual(ApproveSheet.joinLine(d, now: now), "MacBook Pro · just now")
+    }
+
+    /// The relay's own plain alert when a device asks to join (approvalPayload in relay/src/push.ts).
+    func testReadsTheApprovalPush() throws {
+        let json = #"{"aps":{"alert":{"title":"Allow this Mac?","body":"“Mac” wants to join your Surfers account. Check the number is 42."},"sound":"default","category":"ALLOW_DEVICE"},"ao":{"allow":"d_9"}}"#
+        let info = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(Push.allowDevice(info), "d_9")
+        XCTAssertNil(Push.Payload(info), "not one of the Mac's")
+        XCTAssertNil(Push.allowDevice(["ao": ["kind": "needs", "projectId": "p", "id": "n"]]))
+    }
+
+    func testTheApprovalCategoryHasNoButtons() throws {
+        let c = try XCTUnwrap(AppDelegate.categories.first { $0.identifier == Push.Category.allowDevice })
+        XCTAssertTrue(c.actions.isEmpty, "allowing means checking the number in the app")
+    }
+
+    func testCountsWhatTheDocsSay() {
+        let c = RelayLink.counts
+        XCTAssertTrue(c["osVersion"]?.hasPrefix("iOS ") == true)
+        XCTAssertFalse(c["model"]?.isEmpty ?? true)
+        XCTAssertEqual(Set(c.keys).subtracting(["appVersion", "osVersion", "model"]), [])
+    }
+
+    func testAppleNonceIsHashedAsHex() {
+        XCTAssertEqual(SignInView.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        XCTAssertGreaterThanOrEqual(SignInView.randomNonce().count, 16)
+    }
+
+    func testPacificoIsBundled() {
+        XCTAssertNotNil(UIFont(name: "Pacifico-Regular", size: 20), "UIAppFonts in project.yml")
+    }
+}

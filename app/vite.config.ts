@@ -1,0 +1,25 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import os from 'node:os';
+import path from 'node:path';
+
+// An agent's shell has TMPDIR set to its task's scratch folder (scratch.ts). Tests that make their own temp folders
+// must not land inside that (the app would treat them as another task's scratch), so they use the system's /tmp then.
+const inScratch = /[\\/](surfers|agent-orchestrator)[\\/]tasks[\\/]/.test(os.tmpdir());
+const tmp = inScratch ? { TMPDIR: '/tmp' } : {};
+if (inScratch) process.env.TMPDIR = '/tmp';
+// An agent's shell also carries the app's commit identity (GIT_AUTHOR_*, GIT_COMMITTER_*) and Claude Code's compaction
+// window. Tests check that the app picks these itself, so they run as on a plain shell.
+for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW']) delete process.env[k];
+
+// The UI is served by the sidecar in production. In dev, Vite proxies /api to it.
+export default defineConfig({
+  root: 'src/ui',
+  plugins: [react()],
+  build: { outDir: '../../dist/ui', emptyOutDir: true },
+  // `make dev` passes SURFERS_TOKEN, so Vite opens the browser once, already signed in.
+  server: { port: 5173, strictPort: true, open: process.env.SURFERS_TOKEN ? '/?t=' + process.env.SURFERS_TOKEN : false, proxy: { '/api/': 'http://127.0.0.1:4317' } },
+  // Tasks' scratch folders (scratch.ts) go in a folder of the tests' own, never next to the app's. SURFERS_GH=off: tests
+  // never call the real gh CLI (gh-cli.ts); the ones about it pass their own.
+  test: { root: '.', include: ['test/**/*.test.ts'], env: { ...tmp, SURFERS_GH: 'off', SURFERS_SCRATCH_DIR: path.join(os.tmpdir(), 'surfers-tests', 'tasks') } },
+} as never);

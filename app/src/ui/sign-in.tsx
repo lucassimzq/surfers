@@ -1,0 +1,498 @@
+/**
+ * Signing in to Surfers: the welcome with the motto, Apple, Google and email codes, waiting for another device of yours
+ * to allow this Mac, and the dialog that allows a new device here. The account and devices live on the relay
+ * (app/src/server/relay-link.ts); Settings, Accounts and Devices show them (devices-settings.tsx).
+ *
+ * A Mac that isn't signed in opens on the welcome. "Use offline" under the buttons opens the app without an account:
+ * everything on this Mac works, only the iPhone (relay, pairing, notifications) needs one. It stays that way after a
+ * restart, with no nagging; Settings, Accounts signs in any time. The app never signs you out by itself.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { RelayDeviceView, RelayMethod, RelayView } from '../shared/types';
+import { api } from './api';
+import { AppAvatar } from './avatar';
+import { useEscape } from './escape';
+import { toast } from './menu';
+import { reduced } from './motion';
+import { Icon, when } from './ui';
+
+/** Your account as the server sees it, fresh on every "relay" event and every 30 s ("last seen" has no event). */
+export function useRelay() {
+  const [v, setV] = useState<RelayView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(
+    () =>
+      api<RelayView>('GET', '/api/relay').then(
+        (r) => (setV(r), setError(null)),
+        (e) => setError((e as Error).message || "Couldn't load account status"),
+      ),
+    [],
+  );
+  useEffect(() => {
+    void refresh();
+    window.addEventListener('surfers-relay', refresh);
+    const t = window.setInterval(refresh, 30_000);
+    return () => {
+      window.removeEventListener('surfers-relay', refresh);
+      clearInterval(t);
+    };
+  }, [refresh]);
+  return [v, setV, error, refresh] as const;
+}
+
+/** The whole window is the welcome (or waiting, or refused) until this Mac is signed in and allowed. */
+export function gated(v: RelayView | null): boolean {
+  if (!v) return false;
+  return !!v.waiting || !!v.refused || (!!v.required && !v.signedIn && !v.skipped);
+}
+
+/** Opens the sign-in sheet from anywhere (the bar, Settings, Accounts). */
+export function openSignIn() {
+  window.dispatchEvent(new CustomEvent('surfers-sign-in'));
+}
+/** Opens the allow dialog for one device asking to join (Review in Settings, Devices). */
+export function reviewDevice(id: string) {
+  window.dispatchEvent(new CustomEvent('surfers-review-device', { detail: id }));
+}
+
+export const METHOD_NAME: Record<RelayMethod, string> = { apple: 'Apple', google: 'Google', email: 'Email' };
+const KIND_NAME = { iphone: 'iPhone', mac: 'Mac', computer: 'computer' } as const;
+
+/** What Surfers counts, word for word on the welcome, in Settings and on the iPhone. */
+export function CountsList() {
+  return (
+    <ul className="au-counts">
+      <li>That you signed up, and the days you use Surfers</li>
+      <li>Your devices, with their app and system versions</li>
+      <li>Which AIs you connect, by name only</li>
+      <li>Never your chats, files, prompts or projects</li>
+    </ul>
+  );
+}
+
+/* ───────────── The motto ───────────── */
+
+const WORDS = ['Smart', 'Utility', 'Robots', 'For', 'Everyday', 'Routine', 'Solutions'];
+
+/**
+ * The penguin bobs on a wave; under "Welcome to", the motto rises in word by word, folds down to its initials and
+ * becomes "Surfers" in Pacifico. Plays once each time the welcome opens; with Reduce Motion it starts finished.
+ * Screen readers hear the whole motto.
+ */
+export function Motto() {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [still] = useState(reduced);
+  const [step, setStep] = useState<'' | 'go' | 'fold' | 'big'>(still ? 'big' : '');
+  useLayoutEffect(() => {
+    if (still || !ref.current) return;
+    // Each tail folds from its own width, so the words close up evenly.
+    ref.current.querySelectorAll<HTMLElement>('.tail').forEach((t, i) => {
+      t.style.setProperty('--w', t.scrollWidth + 2 + 'px');
+      t.style.transitionDelay = i * 0.04 + 's';
+    });
+    const f = requestAnimationFrame(() => setStep('go'));
+    const a = window.setTimeout(() => setStep('fold'), 1500);
+    const b = window.setTimeout(() => setStep('big'), 2050);
+    return () => (cancelAnimationFrame(f), clearTimeout(a), clearTimeout(b));
+  }, [still]);
+  const cls = step === 'big' ? 'go fold big' : step === 'fold' ? 'go fold' : step;
+  return (
+    <>
+      <div className={'mt-surf' + (still ? ' mt-done' : '')}>
+        <span className="mt-av"><AppAvatar size={88} /></span>
+        <div className="mt-wave" aria-hidden="true">
+          <svg viewBox="0 0 300 12"><path d="M0 6 Q12.5 0 25 6 T50 6 T75 6 T100 6 T125 6 T150 6 T175 6 T200 6 T225 6 T250 6 T275 6 T300 6" /></svg>
+        </div>
+      </div>
+      <div className={'mt-head' + (still ? ' mt-done' : '')}>
+        <h1>Welcome to</h1>
+        <p ref={ref} className={'mt ' + cls} role="heading" aria-level={1} aria-label="Surfers: Smart Utility Robots For Everyday Routine Solutions" data-motto={step || 'start'}>
+          {WORDS.map((w, i) => (
+            <span key={w} className="w" style={{ ['--i' as string]: i }} aria-hidden="true">
+              <b>{w[0]}</b>
+              <span className="tail">{w.slice(1)}</span>
+            </span>
+          ))}
+        </p>
+      </div>
+    </>
+  );
+}
+
+/* ───────────── The steps ───────────── */
+
+const APPLE = (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.220-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" />
+  </svg>
+);
+const GOOGLE = (
+  <svg viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+);
+const MAIL = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <path d="m4 7 8 6 8-6" />
+  </svg>
+);
+
+type Set = (v: RelayView) => void;
+
+/** One call to the server's /api/relay routes: the new view, or the error in words for the screen to show. */
+function useSend(setV: Set) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = useCallback(
+    async (method: string, path: string, body?: unknown) => {
+      setBusy(true);
+      setError('');
+      try {
+        const v = await api<RelayView>(method, path, body);
+        setV(v);
+        return true;
+      } catch (e) {
+        setError((e as Error).message || 'Something went wrong. Try again.');
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setV],
+  );
+  return { send, error, setError, busy };
+}
+
+/**
+ * The sign-in steps, the same on the full-window welcome and in the sheet: the buttons, then the browser wait or the
+ * email and its code. Which one shows follows the server (a sign-in in the browser, a code sent), so a reload lands
+ * on the same step.
+ */
+function SignInSteps({ v, setV, sheet }: { v: RelayView; setV: Set; sheet: boolean }) {
+  const { send, error, setError, busy } = useSend(setV);
+  const [typing, setTyping] = useState(false);
+  const [address, setAddress] = useState(v.account?.email || '');
+  const offline = v.reachable === false;
+  const offers = v.offers?.length ? v.offers : (['apple', 'google', 'email'] as RelayMethod[]);
+  const back = (run: () => void) => (
+    <button className="iconbtn au-back" aria-label="Back" onClick={run}>
+      <Icon name="back" size={16} />
+    </button>
+  );
+  const err = error && <p className="au-err" role="alert">{error}</p>;
+
+  if (v.signingIn) {
+    const name = METHOD_NAME[v.signingIn.method || 'google'];
+    return (
+      <div className="au-step" data-sign-in="browser">
+        <AppAvatar size={sheet ? 72 : 88} />
+        <h1>Finish in your browser</h1>
+        <p className="muted au-lede">Pick your {name} account in the window that just opened.</p>
+        <div className="row" style={{ justifyContent: 'center' }}>
+          <span className="dv-spin" aria-hidden="true" />
+          <button className="btn small quiet" onClick={() => void send('POST', '/api/relay/sign-in/reopen')}>Open it again</button>
+          <button className="btn small quiet" onClick={() => void send('POST', '/api/relay/sign-in/cancel')}>Cancel</button>
+        </div>
+        {err}
+      </div>
+    );
+  }
+
+  if (v.email) {
+    const email = v.email;
+    return (
+      <div className="au-step" data-sign-in="code">
+        {back(() => void send('POST', '/api/relay/email/cancel').then(() => setTyping(true)))}
+        <h1>Check your email</h1>
+        <p className="muted au-lede">Enter the code we sent to <b>{email.address}</b>.</p>
+        <CodeBoxes
+          key={email.address}
+          disabled={busy}
+          onCode={async (code) => {
+            const ok = await send('POST', '/api/relay/email/verify', { code });
+            return ok;
+          }}
+          onTyping={() => setError('')}
+        />
+        {err}
+        {email.testCode && <p className="au-fine" data-test-code={email.testCode}>Test relay code: {email.testCode}</p>}
+        <p className="au-fine">
+          The code works for 10 minutes.{' '}
+          <button className="linkbtn inline" disabled={busy} onClick={() => void send('POST', '/api/relay/email', { email: email.address }).then((ok) => ok && toast('Sent a new code'))}>Send again</button>
+          {' · '}
+          <button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/email/cancel').then(() => setTyping(true))}>Use a different email</button>
+        </p>
+      </div>
+    );
+  }
+
+  if (typing) {
+    const submit = (e: FormEvent) => {
+      e.preventDefault();
+      if (address.trim()) void send('POST', '/api/relay/email', { email: address });
+    };
+    return (
+      <div className="au-step" data-sign-in="email">
+        {back(() => (setTyping(false), setError('')))}
+        <h1>Continue with email</h1>
+        <p className="muted au-lede">We'll email you a 6-digit code. No password.</p>
+        <form className="au-col" onSubmit={submit}>
+          <label className="sr" htmlFor="au-email">Email</label>
+          <input id="au-email" className="au-field" type="email" autoFocus autoComplete="email" placeholder="you@example.com" value={address} onChange={(e) => setAddress(e.target.value)} />
+          <button className="au-btn ink" disabled={busy || offline || !address.trim()}>Send code</button>
+        </form>
+        {err}
+      </div>
+    );
+  }
+
+  return (
+    <div className="au-step" data-sign-in="welcome">
+      {sheet ? (
+        <>
+          <AppAvatar size={72} />
+          <h1>Sign in to Surfers</h1>
+        </>
+      ) : (
+        <Motto />
+      )}
+      <p className="muted au-lede">Sign in to get started. Use the same account on your iPhone.</p>
+      {offline && <div className="au-off" role="status"><Icon name="warn" size={15} />You're offline, so you can't sign in yet.</div>}
+      <div className="au-col">
+        {offers.includes('apple') && (
+          <button className="au-btn apple" disabled={offline || busy} onClick={() => void send('POST', '/api/relay/sign-in', { method: 'apple' })}>{APPLE}Continue with Apple</button>
+        )}
+        {offers.includes('google') && (
+          <button className="au-btn google" disabled={offline || busy} onClick={() => void send('POST', '/api/relay/sign-in', { method: 'google' })} data-google-sign-in>{GOOGLE}Continue with Google</button>
+        )}
+        {offers.includes('email') && (
+          <button className="au-btn mail" disabled={offline || busy} onClick={() => (setTyping(true), setError(''))}>{MAIL}Continue with email</button>
+        )}
+      </div>
+      {err}
+      {v.problem && !error && <p className="au-err" role="alert">{v.problem}</p>}
+      {!sheet && (
+        <p className="au-fine" data-use-offline>
+          <button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/skip')}>Use offline</button> · Everything works on this Mac. Sign in later in Settings to add your iPhone.
+        </p>
+      )}
+      {!offline && <p className="au-fine">Surfers counts sign-ups, the days you use it, your devices and app versions, and which AIs you connect. Never your chats, files or prompts.</p>}
+    </div>
+  );
+}
+
+/** Six boxes for the email code. Typing (or pasting) the 6th digit sends it, with no button to press. */
+function CodeBoxes({ onCode, onTyping, disabled }: { onCode: (code: string) => Promise<boolean>; onTyping: () => void; disabled: boolean }) {
+  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const boxes = useRef<(HTMLInputElement | null)[]>([]);
+  const sent = useRef('');
+  useEffect(() => boxes.current[0]?.focus(), []);
+  const fill = (from: number, text: string) => {
+    const got = text.replace(/\D/g, '').slice(0, 6 - from).split('');
+    if (!got.length) return;
+    const next = [...digits];
+    got.forEach((d, i) => (next[from + i] = d));
+    setDigits(next);
+    onTyping();
+    boxes.current[Math.min(from + got.length, 5)]?.focus();
+    const code = next.join('');
+    if (code.length === 6 && code !== sent.current) {
+      sent.current = code;
+      void onCode(code).then((ok) => {
+        if (ok) return;
+        // Wrong or ran out: start again from the first box.
+        sent.current = '';
+        setDigits(['', '', '', '', '', '']);
+        boxes.current[0]?.focus();
+      });
+    }
+  };
+  return (
+    <div className="au-code" role="group" aria-label="6-digit code">
+      {digits.map((d, i) => (
+        <input
+          key={i}
+          ref={(el) => (boxes.current[i] = el)}
+          inputMode="numeric"
+          autoComplete={i === 0 ? 'one-time-code' : 'off'}
+          aria-label={`Digit ${i + 1}`}
+          maxLength={6}
+          value={d}
+          disabled={disabled}
+          onChange={(e) => {
+            const t = e.target.value;
+            if (!t) {
+              const next = [...digits];
+              next[i] = '';
+              setDigits(next);
+              return;
+            }
+            fill(i, t.length > 1 && d ? t.replace(d, '') || t : t);
+          }}
+          onPaste={(e) => (e.preventDefault(), fill(i, e.clipboardData.getData('text')))}
+          onKeyDown={(e) => {
+            if (e.key === 'Backspace' && !d && i > 0) {
+              e.preventDefault();
+              const next = [...digits];
+              next[i - 1] = '';
+              setDigits(next);
+              boxes.current[i - 1]?.focus();
+            } else if (e.key === 'ArrowLeft' && i > 0) boxes.current[i - 1]?.focus();
+            else if (e.key === 'ArrowRight' && i < 5) boxes.current[i + 1]?.focus();
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/* ───────────── The full window ───────────── */
+
+/** The window before you're in: the welcome and its steps, or waiting for your iPhone, or refused. */
+export function SignInScreen({ v, setV }: { v: RelayView; setV: Set }) {
+  const { send, error } = useSend(setV);
+  let inner: ReactNode;
+  if (v.waiting) {
+    inner = (
+      <div className="au-step" data-sign-in="waiting">
+        <AppAvatar size={72} />
+        <h1>Allow this Mac on your other device</h1>
+        <p className="muted au-lede">Open Surfers on your iPhone or another Mac you use. Check it shows this number, then click Allow.</p>
+        <div className="au-match" aria-label={`Number ${v.waiting.number.split('').join(' ')}`}>{v.waiting.number}</div>
+        <div className="au-wait"><span className="dv-spin" aria-hidden="true" />Waiting for your other device…</div>
+        {error && <p className="au-err" role="alert">{error}</p>}
+        <p className="au-fine">
+          Not nearby? The request waits there for 30 minutes.{' '}
+          <button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/start-over')}>Use a different account</button>
+        </p>
+      </div>
+    );
+  } else if (v.refused) {
+    inner = (
+      <div className="au-step" data-sign-in="refused">
+        <AppAvatar size={72} />
+        <h1>This Mac wasn't allowed</h1>
+        <p className="muted au-lede">{v.refused === 'expired' ? 'Nobody answered in 30 minutes. Try again when your other device is nearby.' : 'Your other device said no. If that was a mistake, try again.'}</p>
+        <div className="au-col">
+          <button className="au-btn ink" onClick={() => void send('POST', '/api/relay/start-over')}>Try again</button>
+        </div>
+        {error && <p className="au-err" role="alert">{error}</p>}
+      </div>
+    );
+  } else inner = <SignInSteps v={v} setV={setV} sheet={false} />;
+  return (
+    <div className="au-screen" data-tauri-drag-region>
+      <main className="au-main">{inner}</main>
+    </div>
+  );
+}
+
+/** The sign-in steps in a sheet over the app (from Settings, Accounts). Closes itself once you're in. */
+export function SignInSheet({ v, setV, onClose }: { v: RelayView; setV: Set; onClose: () => void }) {
+  useEscape(true, onClose);
+  useEffect(() => {
+    if (v.signedIn) {
+      onClose();
+      toast('Signed in to Surfers');
+    }
+  }, [v.signedIn, onClose]);
+  return (
+    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog au-sheet" role="dialog" aria-modal="true" aria-label="Sign in to Surfers">
+        <SignInSteps v={v} setV={setV} sheet />
+        <button className="iconbtn set-close" aria-label="Close" onClick={onClose}>
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ───────────── Allowing a new device ───────────── */
+
+/** "Singapore · iPhone Air · just now": what you know about a device asking to join. */
+export function joinLine(d: RelayDeviceView) {
+  const ago = d.createdAt && Date.now() - d.createdAt > 90_000 ? when(d.createdAt) : 'just now';
+  return [d.model, d.place, ago].filter(Boolean).join(' · ');
+}
+
+/**
+ * "Allow a new iPhone?": opens by itself when a device asks to join your account, once per device and launch (Review
+ * in Settings, Devices opens it again). The number is worked out on this Mac from the device's own key.
+ */
+export function ApproveHost({ v, setV }: { v: RelayView | null; setV: Set }) {
+  const seen = useRef(new Set<string>());
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const asking = v?.signedIn ? v.devices.filter((d) => d.waiting && !d.me) : [];
+  const askingIds = asking.map((d) => d.id).join(',');
+  useEffect(() => {
+    if (open) return;
+    const next = asking.find((d) => !seen.current.has(d.id));
+    if (next) {
+      seen.current.add(next.id);
+      setOpen(next.id);
+      setError('');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askingIds, open]);
+  useEffect(() => {
+    const review = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      seen.current.add(id);
+      setError('');
+      setOpen(id);
+    };
+    window.addEventListener('surfers-review-device', review);
+    return () => window.removeEventListener('surfers-review-device', review);
+  }, []);
+  const d = open ? asking.find((x) => x.id === open) : undefined;
+  // Answered somewhere else (the iPhone, or it gave up): the dialog goes.
+  useEffect(() => {
+    if (open && v && !d) setOpen(null);
+  }, [open, v, d]);
+  useEscape(!!d, () => setOpen(null));
+  if (!d) return null;
+  const kind = KIND_NAME[d.kind];
+  const answer = async (allow: boolean) => {
+    setBusy(true);
+    setError('');
+    try {
+      setV(await api<RelayView>('POST', `/api/relay/devices/${d.id}/${allow ? 'allow' : 'deny'}`));
+      setOpen(null);
+      toast(allow ? `Allowed ${d.name}` : `Didn't allow ${d.name}`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}>
+      <div className="dialog confirm au-approve" role="alertdialog" aria-modal="true" aria-label={`Allow a new ${kind}?`}>
+        <h1>Allow a new {kind}?</h1>
+        <p className="muted">Someone just signed in to your Surfers account. Only allow it if it's you.</p>
+        <div className="au-who">
+          <span className="dv-icon" aria-hidden="true"><Icon name={d.kind === 'iphone' ? 'phone' : 'laptop'} size={18} /></span>
+          <span className="frow-name dv-text"><b>{d.name}</b><span>{joinLine(d)}</span></span>
+        </div>
+        {d.number && (
+          <div className="au-num">
+            <span className="au-match">{d.number}</span>
+            <span className="muted">Check your {kind} shows the same number.</span>
+          </div>
+        )}
+        {error && <p className="confirm-err" role="alert">{error}</p>}
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn quiet" disabled={busy} onClick={() => void answer(false)}>Don't allow</button>
+          <button className="btn" disabled={busy} autoFocus onClick={() => void answer(true)}>Allow</button>
+        </div>
+      </div>
+    </div>
+  );
+}

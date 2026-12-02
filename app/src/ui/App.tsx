@@ -1,0 +1,1265 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { AccountsView, Group, Project, Snapshot, Task } from '../shared/types';
+import { agentLabel } from '../shared/types';
+import { replyText } from '../shared/reply-text';
+import { projectRunning } from '../shared/task-meta';
+import { showInSidebar } from '../shared/active-chats';
+import { api, followState, subscribe, token } from './api';
+import { openQuestionKeys, settleAnswers } from './pending-answer';
+import { escapeTaken } from './escape';
+import { Icon, StatusIcon, when } from './ui';
+import { ProjectAvatar } from './avatar';
+import { Board, Chat, TaskPanel, deleteTask, editNext, taskMenu } from './views';
+import { DiffViewerHost } from './diff-viewer';
+import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
+import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
+import { GroupMain, GroupRow } from './groups';
+import { ConnectHost } from './agents';
+import { SideDock } from './side-dock';
+import { Palette, flashMessage } from './palette';
+import { FindBar } from './find';
+import type { SettingsSection } from './settings';
+import { ComputerPane } from './pane';
+import { Head, SidePanel, panelTabs, type PanelTab } from './frame';
+import { closeArtifact, openArtifact, useOpenArtifact, useOpenArtifactId } from './artifact-window';
+import { AppIcon } from './artifact';
+import { botApps, type BotApp } from '../shared/apps';
+import { D, EASE, reduced, useExiting, usePresence } from './motion';
+import { LatestList } from './latest-list';
+import { latestFirst } from '../shared/order';
+import { recall, remember } from './storage';
+import { PaddleOut } from './surf';
+import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
+import { leadUnread, projectUnread, taskUnread } from '../shared/unread';
+import { threadStatus, usingComputer } from '../shared/groups';
+import { useComputerExpiry } from './threads';
+import { leadMessages } from './msg-index';
+import { keepSnap } from './snap-now';
+import { settleSends } from './pending-send';
+import { focusOpenBox } from './box-focus';
+import { lazyScreen, preloadScreens } from './lazy-screen';
+import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
+
+// Rare screens in their own files, fetched just after the first paint (lazy-screen.tsx, M16).
+const Memory = lazyScreen(() => import('./memory').then((m) => m.Memory));
+const Settings = lazyScreen(() => import('./settings').then((m) => m.Settings));
+const Inspector = lazyScreen(() => import('./inspector').then((m) => m.Inspector));
+const SkillsView = lazyScreen(() => import('./skills').then((m) => m.SkillsView));
+
+export type View = 'chat' | 'board' | 'memory' | 'skills' | 'settings';
+
+export interface Ctx {
+  snap: Snapshot;
+  acc: AccountsView;
+  run: (fn: () => Promise<unknown>) => Promise<boolean>;
+  refreshAcc: () => Promise<void>;
+  openTask: (id: string | null, opts?: { computer?: boolean }) => void;
+  /** Show the project's sandbox in the side panel's Computer tab. An open task stays open. */
+  openBrowser: () => void;
+  /** Opens a link from a reply in the project's sandbox, or in your own browser. From a task's reply, the task stays open. */
+  openLink: (projectId: string, url: string, where?: 'here' | 'external', fromTask?: boolean) => void;
+  /** Opens Settings, at a section if given. */
+  openSettings: (section?: SettingsSection) => void;
+  /** Shows the project's Memory, with one note open to edit when given. */
+  openMemory: (editNoteId?: string) => void;
+  /** The open project's settings (its AI, model and effort, folders…), in the side panel's Details. */
+  openProjectSettings: () => void;
+  /** Back to the chat, for example after "Ask about this" filled in the message box. */
+  openChat: () => void;
+  /** Developer mode: the raw requests of one recorded turn. */
+  openInspector: (projectId: string, rec: string) => void;
+  taskId: string | null;
+}
+
+/** Every function on Ctx, for the window's stable copy of it. */
+const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector'] as const satisfies readonly (keyof Ctx)[];
+
+/**
+ * Accounts until /api/accounts answers (it waits on the Keychain and a GitHub call). The window draws as soon as the
+ * state is there; what reads these shows nothing extra meanwhile (no Images row, no developer tools). Dialogs open at
+ * once with these and fill in when the answer comes; one that fails is asked again (see the effect before accNow).
+ */
+const ACC_PENDING: AccountsView = {
+  github: { set: false, gh: false },
+  openai: { via: 'none', chatgpt: false, key: false, codex: { state: 'missing' } },
+  imageMakers: { makers: [] },
+  bitbucket: { set: false },
+  claude: { set: false, via: 'claude-code' },
+  canPickFolder: false,
+  engine: 'sdk',
+  inApp: false,
+  devTools: false,
+  images: false,
+};
+
+const OPENED_KEY = 'surfers-opened';
+function openedOnMac(): Record<string, string> {
+  try {
+    const v = JSON.parse(recall(OPENED_KEY) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+export function App() {
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [acc, setAcc] = useState<AccountsView | null>(null);
+  const [pid, setPid] = useState<string | null>(recall('surfers-project'));
+  // A group open in the sheet instead of a bot, and the thread open in it (null: its list of threads).
+  const [gid, setGid] = useState<string | null>(recall('surfers-group'));
+  // The thread open in each group and the task open in each bot, so coming back to one opens it as you left it.
+  const opened = useRef<Record<string, string>>(openedOnMac());
+  const [threadId, setThreadId] = useState<string | null>(() => (gid && opened.current[gid]) || null);
+  // What fills the sheet besides the chat: the full Board or Memory, opened from the side panel.
+  const [view, setView] = useState<Exclude<View, 'settings'>>('chat');
+  const [taskId, setTaskId] = useState<string | null>(() => (!gid && pid && opened.current[pid]) || null);
+  // Task panel showing its crew's computer screen (holds the taskId it was opened for, mirroring GroupMain).
+  const [taskComputerFor, setTaskComputerFor] = useState<string | null>(null);
+  // The sandbox lives in the side panel's Computer tab; Open large shows it in the chat's place.
+  const [browser, setBrowser] = useState(false);
+  // The side panel: open or closed and its tab, kept for the window rather than per chat.
+  const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: (recall('surfers-panel-tab') as PanelTab | null) || 'details' }));
+  // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
+  const [groupPanelOpen, setGroupPanelOpen] = useState(false);
+  const openArt = useOpenArtifact();
+  const artMode = openArt?.mode ?? null;
+  useEffect(() => {
+    if (artMode === 'split') {
+      setPanel((p) => (p.open ? { ...p, open: false } : p));
+      setGroupPanelOpen(false);
+    }
+  }, [artMode]);
+  useEffect(() => {
+    remember('surfers-panel', panel.open ? 'open' : 'closed');
+    remember('surfers-panel-tab', panel.tab);
+  }, [panel]);
+  // A memory file picked in the panel, for Memory to open; and the one it has open, for the panel to mark.
+  const [memWant, setMemWant] = useState<{ id: string; n: number } | undefined>(undefined);
+  const [memOpen, setMemOpen] = useState('');
+  // A skill picked in the panel, for SkillsView to open.
+  const [skillWant, setSkillWant] = useState<{ id: string; n: number } | undefined>(undefined);
+  const [skillOpen, setSkillOpen] = useState('');
+  const [modal, setModal] = useState<null | 'newbot' | 'newgroup' | 'groupsettings' | 'deletegroup' | 'settings' | 'inspect'>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Group | null>(null);
+  const [inspecting, setInspecting] = useState<{ projectId: string; rec: string } | null>(null);
+  const [setSec, setSetSec] = useState<SettingsSection>('models');
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [down, setDown] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // Your Surfers account: the welcome covers the window until this Mac is signed in (sign-in.tsx).
+  const [relayView, setRelayView, relayError] = useRelay();
+  const [signSheet, setSignSheet] = useState(false);
+  const closeSignSheet = useCallback(() => setSignSheet(false), []);
+  useEffect(() => {
+    // Over Settings when opened from Accounts, so you land back where you were once you're in.
+    const open = () => setSignSheet(true);
+    window.addEventListener('surfers-sign-in', open);
+    return () => window.removeEventListener('surfers-sign-in', open);
+  }, []);
+  const toastId = useRef(0);
+
+  // Toasts stack (at most three), leave on their own after a while, and fade out before they go.
+  // They live in a ref too, so leaving can run a toast's `gone` exactly once (an Undo toast commits then).
+  const list = useRef<Toast[]>([]);
+  const timers = useRef(new Map<number, number>());
+  const sync = () => setToasts([...list.current]);
+  const dismiss = useCallback((id?: number, only?: (t: Toast) => boolean) => {
+    const hit = list.current.filter((t) => !t.leaving && (id === undefined || t.id === id) && (!only || only(t)));
+    if (!hit.length) return;
+    const ids = new Set(hit.map((t) => t.id));
+    list.current = list.current.map((t) => (ids.has(t.id) ? { ...t, leaving: true } : t));
+    sync();
+    for (const t of hit) {
+      window.clearTimeout(timers.current.get(t.id));
+      timers.current.delete(t.id);
+      t.gone?.();
+    }
+    window.setTimeout(() => {
+      list.current = list.current.filter((t) => !ids.has(t.id));
+      sync();
+    }, 140);
+  }, []);
+  const arm = useCallback((id: number, ms: number) => {
+    window.clearTimeout(timers.current.get(id));
+    timers.current.set(id, window.setTimeout(() => dismiss(id), ms));
+  }, [dismiss]);
+  const pause = useCallback((id: number) => window.clearTimeout(timers.current.get(id)), []);
+  const showToast = useCallback((text: string, o: ToastOpts = {}) => {
+    const id = ++toastId.current;
+    // The same message again replaces the old one, unless either can be undone.
+    for (const t of list.current) if (!t.leaving && t.text === text && !t.undo && !o.undo) dismiss(t.id);
+    list.current = [...list.current, { id, text, ...o }];
+    const live = list.current.filter((t) => !t.leaving);
+    for (const t of live.slice(0, Math.max(0, live.length - 3))) dismiss(t.id);
+    sync();
+    arm(id, 6000);
+    return id;
+  }, [dismiss, arm]);
+  useEffect(() => setToaster({ show: showToast, close: (id) => dismiss(id) }), [showToast, dismiss]);
+  // Leaving the app settles every Undo toast still showing.
+  useEffect(() => {
+    const away = () => dismiss();
+    window.addEventListener('pagehide', away);
+    return () => window.removeEventListener('pagehide', away);
+  }, [dismiss]);
+
+  // Only what changed comes from the server, and whatever didn't change keeps its object (api.ts followState, M01).
+  const toastRef = useRef(showToast);
+  toastRef.current = showToast;
+  const feed = useMemo(() => {
+    let first = true;
+    return followState(
+      (next) => {
+        if (first) (first = false), preloadScreens();
+        settleAnswers(openQuestionKeys(next));
+        keepSnap(next);
+        setSnap(next);
+      },
+      (e) => toastRef.current(e.message, { error: true }),
+    );
+  }, []);
+  // Started here and stopped in the cleanup, so it starts again when React runs the effect again (StrictMode in dev).
+  useEffect(() => {
+    feed.start();
+    return () => feed.stop();
+  }, [feed]);
+  const refresh = feed.now;
+  const refreshAcc = useCallback(async () => setAcc(await api<AccountsView>('GET', '/api/accounts')), []);
+
+  useEffect(() => {
+    if (!token) return;
+    // A slow or failed answer is asked again later (the effect below), not a page error.
+    refreshAcc().catch(() => {});
+    // Every "changed" (and the stream's first message, when it opens or opens again) asks for what changed since
+    // the window's cursor; a burst while a request is out is one more request. Coming back to the window checks too,
+    // in case a message was missed while it slept. The window doesn't wait for accounts.
+    const look = () => document.visibilityState === 'visible' && feed.poke();
+    document.addEventListener('visibilitychange', look);
+    const stop = subscribe(feed.poke, setDown);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, [feed, refreshAcc]);
+
+  // In the Mac window, links meant for a new tab open in the default browser instead.
+  const inApp = !!acc?.inApp;
+  useEffect(() => {
+    if (!inApp) return;
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.('a[target="_blank"]') as HTMLAnchorElement | null;
+      if (!a || !a.href) return;
+      e.preventDefault();
+      api('POST', '/api/open', { url: a.href }).catch(() => {});
+    };
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
+  }, [inApp]);
+
+  const run = useCallback(async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      dismiss(undefined, (t) => !!t.error);
+      return true;
+    } catch (e) {
+      showToast((e as Error).message, { error: true });
+      return false;
+    }
+  }, [dismiss, showToast]);
+
+  const projects = snap?.projects || [];
+  const groups = snap?.groups || [];
+  // Whether a crew member has a row: its own chat read from the message index, not the whole list per crew member.
+  const inSidebar = (p: Project, open: string | null | undefined) => !!snap && showInSidebar(p, { groups: snap.groups, tasks: snap.tasks, messages: leadMessages(snap.messages, p.id) }, open);
+  const visibleDefault = snap ? projects.filter((p) => inSidebar(p, null)) : projects;
+  const group = gid ? groups.find((g) => g.id === gid) || null : null;
+  const project = projects.find((p) => p.id === pid) || visibleDefault[0] || (!groups.length ? projects[0] : null) || null;
+  useEffect(() => {
+    if (!snap) return;
+    // If no group is open and no direct chat is visible/selected, land on the first group rather than a hidden group-only crew member.
+    if (!group && !project && groups.length > 0) {
+      setGid(groups[0].id);
+      remember('surfers-group', groups[0].id);
+      return;
+    }
+    if (project && project.id !== pid) setPid(project.id);
+  }, [snap, group, project, pid, groups]);
+
+  // Without a thread, a group opens the thread you had open in it last.
+  const pickGroup = (g: Group, th?: string | null) => {
+    setGid(g.id);
+    remember('surfers-group', g.id);
+    setThreadId(th === undefined ? opened.current[g.id] || null : th);
+    setGroupPanelOpen(false);
+    setTaskId(null);
+    setTaskComputerFor(null);
+    setView('chat');
+    setBrowser(false);
+  };
+  const pick = (p: Project, atTaskId?: string | null) => {
+    if (p.id !== pid) setNewSince(null);
+    setGid(null);
+    remember('surfers-group', '');
+    setGroupPanelOpen(false);
+    setPid(p.id);
+    remember('surfers-project', p.id);
+    // The task you had open in this bot opens again on the right, unless a specific task (or null) was requested.
+    setTaskId(atTaskId === undefined ? opened.current[p.id] || null : atTaskId);
+    setTaskComputerFor(null);
+    setView('chat');
+    setBrowser(false);
+    setMemWant(undefined);
+  };
+  const toggleGroupPanel = () => {
+    setGroupPanelOpen((open) => {
+      if (!open) {
+        setThreadId(null);
+        if (artMode === 'split') closeArtifact();
+      }
+      return !open;
+    });
+  };
+  const closeGroupPanel = () => {
+    setGroupPanelOpen(false);
+    document.querySelector<HTMLElement>('.head-pill')?.focus({ preventScroll: true });
+  };
+  // What's open where, kept as you go (and on this Mac, for the next launch).
+  useEffect(() => {
+    const at = gid || pid;
+    if (!at) return;
+    const open = gid ? threadId : taskId;
+    if ((opened.current[at] || null) === open) return;
+    if (open) opened.current[at] = open;
+    else delete opened.current[at];
+    remember(OPENED_KEY, JSON.stringify(opened.current));
+  }, [gid, pid, threadId, taskId]);
+  // The panel opens at a tab; the same tab again closes it. The sandbox can't show twice, so its tab takes it back from large.
+  const showPanel = (tab: PanelTab) => {
+    if (tab === 'computer') setBrowser(false);
+    // One panel on the right at a time: the side panel takes the open task's place.
+    setTaskId(null);
+    setTaskComputerFor(null);
+    if (artMode === 'split') closeArtifact();
+    setPanel({ open: true, tab });
+  };
+  const togglePanel = (tab: PanelTab) => (panel.open && panel.tab === tab ? setPanel({ open: false, tab }) : showPanel(tab));
+  const closePanel = () => {
+    setPanel((p) => ({ ...p, open: false }));
+    // Focus goes back to the pill that opens it.
+    document.querySelector<HTMLElement>('.head-pill')?.focus({ preventScroll: true });
+  };
+
+  const [palette, setPalette] = useState(false);
+  // Closing a dialog, Settings or search puts focus back where it was (normally the message box), not on the page.
+  // The last place focused outside any dialog, kept as you go: by the time an overlay's effect runs, its own field has focus.
+  const overlay = !!modal || palette;
+  const lastFocus = useRef<HTMLElement | null>(null);
+  const focusBefore = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const on = (e: FocusEvent) => {
+      const t = e.target;
+      if (t instanceof HTMLElement && !t.closest('[role=dialog], .backdrop')) lastFocus.current = t;
+    };
+    document.addEventListener('focusin', on);
+    return () => document.removeEventListener('focusin', on);
+  }, []);
+  useEffect(() => {
+    if (overlay) {
+      focusBefore.current = lastFocus.current;
+      return;
+    }
+    const el = focusBefore.current;
+    focusBefore.current = null;
+    if (!el) return;
+    // After the overlay's leave animation lets go of focus.
+    const t = window.setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a !== document.body) return;
+      // Back to the message box when you came from the sidebar (New crew member, Settings) or the place is gone
+      // (a jump with ⌘K opened another chat); anywhere else, back where you were.
+      if (el.isConnected && !el.closest('.side')) el.focus({ preventScroll: true });
+      else if (!focusOpenBox() && el.isConnected) el.focus({ preventScroll: true });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [overlay]);
+  // ⌘F find on the page is FindBar's own (find.tsx). ⌘K search, ⌘N new project, ⌘, settings, ⌘I details, ⌘1-⌘5 panel tabs in visual order, ⌘[ back to the lead or the chat.
+  // Esc closes the task, the large sandbox or a view in the chat's place (topmost overlays handle Esc first via useEscape).
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  // ⌥⌘↑ / ⌥⌘↓ the chat above or below in the sidebar, ⌥⌘N the next thing that needs you (set once the sidebar is drawn).
+  const nav = useRef<{ step: (by: number) => void; needs: () => void } | null>(null);
+  keys.current = (e: KeyboardEvent) => {
+    const typing = !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]');
+    if (e.metaKey && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
+      e.preventDefault();
+      nav.current?.step(e.key === 'ArrowUp' ? -1 : 1);
+    } else if (e.metaKey && e.altKey && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
+      e.preventDefault();
+      nav.current?.needs();
+    } else if (e.metaKey && e.key.toLowerCase() === 'i') {
+      if (!modal && group) toggleGroupPanel();
+      else if (!modal && project) togglePanel('details');
+    } else if (e.metaKey && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
+      const tab = panelTabs()[Number(e.key) - 1];
+      if (!tab) return;
+      e.preventDefault();
+      togglePanel(tab);
+    } else if (e.metaKey && e.key === '[' && !modal && gid && threadId) {
+      e.preventDefault();
+      closeArtifact();
+      setThreadId(null);
+    } else if (e.metaKey && e.key === '[' && !modal && (taskId || browser || view !== 'chat')) {
+      e.preventDefault();
+      if (taskId) (closeArtifact(), setTaskId(null));
+      else ctxRef.current?.openChat();
+    } else if (e.key === 'Escape' && !escapeTaken(e) && !modal && typing && !palette && (taskId || (gid && threadId))) {
+      // In the task's or thread's message box the first Esc leaves the box; the next one closes the panel. An empty
+      // message box (it takes the keyboard by itself when the panel opens) closes the panel at once.
+      const field = (e.target as HTMLElement).closest<HTMLElement>('input, textarea, select, [contenteditable="true"]');
+      if (!field?.closest('.g-panel') || field.closest('[data-floating], [role=dialog]')) return;
+      if (field.closest('.composer') && !field.textContent?.trim()) {
+        field.blur();
+        if (gid && threadId) setThreadId(null);
+        else if (taskId) setTaskId(null);
+      } else field.blur();
+    } else if (e.key === 'Escape' && !escapeTaken(e) && !modal && !typing && !palette) {
+      if (gid && threadId) setThreadId(null);
+      else if (taskId) setTaskId(null);
+      else if (browser) setBrowser(false);
+      else if (view !== 'chat') setView('chat');
+    }
+  };
+  const ctxRef = useRef<Ctx | null>(null);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key === 'k') {
+        e.preventDefault();
+        setPalette((o) => !o);
+      } else if (e.metaKey && !e.altKey && e.key === 'n') {
+        e.preventDefault();
+        setModal('newbot');
+      } else if (e.metaKey && e.key === ',') {
+        e.preventDefault();
+        setModal('settings');
+      } else keys.current(e);
+    };
+    // ⌘I toggles Details from anywhere, the message box too: caught before the box's own ⌘I (italic) sees it.
+    const details = (e: KeyboardEvent) => {
+      if (!(e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      keys.current(e);
+    };
+    window.addEventListener('keydown', key);
+    window.addEventListener('keydown', details, true);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('keydown', details, true);
+    };
+  }, []);
+
+  // Live computer use in the open individual crew: powers the header chip (same as GroupHead).
+  const projectTasks = useMemo(() => (project && snap ? snap.tasks.filter((t) => t.projectId === project.id && !t.threadId && t.status !== 'done') : []), [project, snap]);
+  const pcTick = useComputerExpiry(projectTasks);
+  const livePcTask = useMemo(() => (project?.computer ? projectTasks.find((t) => usingComputer(t)) : undefined), [project, projectTasks, pcTick]);
+
+  // Gently focus the active composer when switching chats or opening a thread/task (never stealing from modals, panels, or rename).
+  const focusKey = group ? `g:${group.id}:${threadId || ''}` : project ? `p:${project.id}:${taskId || ''}` : '';
+  const lastFocusKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastFocusKey.current === null) {
+      lastFocusKey.current = focusKey;
+      return;
+    }
+    if (lastFocusKey.current === focusKey) return;
+    lastFocusKey.current = focusKey;
+    if (!focusKey || modal || palette || panel.open || groupPanelOpen || renaming || browser || view !== 'chat') return;
+    const frame = requestAnimationFrame(() => {
+      const target =
+        (threadId || taskId ? document.querySelector<HTMLElement>('.g-panel .composer .rich') : null) ||
+        document.querySelector<HTMLElement>('.main .composer .rich');
+      if (target && !document.activeElement?.closest('[role=dialog], .backdrop, input, textarea')) {
+        target.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusKey, modal, palette, panel.open, groupPanelOpen, renaming, browser, view, threadId, taskId]);
+
+  // Unread badges. You are "looking" at the open chat while the window is in front and the chat is on screen.
+  const looking = useLooking();
+  // An open task sits next to the chat, unless an artifact promotes the task into the left pane.
+  const focusTask = !browser && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
+  const taskPromoted = !!focusTask && artMode === 'split' && openArt?.chat === 'task:' + focusTask;
+  const leadArtOpen = !!project && !group && artMode === 'split' && openArt?.chat === 'lead:' + project.id;
+  useEffect(() => {
+    if (taskPromoted) setTaskComputerFor(null);
+  }, [taskPromoted]);
+  const chatShown = view === 'chat' && !browser && !taskPromoted;
+  const leadNew = project && snap ? leadUnread(project, leadMessages(snap.messages, project.id)) : 0;
+  // The "N new" line marks where unread replies start. It is set when you arrive at a chat, not for replies that come in while you watch.
+  const [newSince, setNewSince] = useState<{ pid: string; at: number } | null>(null);
+  const arrived = useRef('');
+  useEffect(() => {
+    if (!project || !looking || !chatShown) {
+      arrived.current = '';
+      return;
+    }
+    if (arrived.current !== project.id) {
+      arrived.current = project.id;
+      setNewSince(leadNew ? { pid: project.id, at: project.seenAt ?? 0 } : (n) => (n?.pid === project.id ? n : null));
+    }
+    if (leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
+  }, [project, looking, chatShown, leadNew]);
+  // An open task counts as seen.
+  useEffect(() => {
+    if (!snap || !looking || !taskId) return;
+    const t = snap.tasks.find((x) => x.id === taskId);
+    if (t && taskUnread(t)) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
+  }, [snap, looking, taskId]);
+  // Coming back to the window checks open pull requests now (one may have merged meanwhile), at most every 15 seconds.
+  const prsChecked = useRef(0);
+  useEffect(() => {
+    if (!looking || Date.now() - prsChecked.current < 15_000) return;
+    prsChecked.current = Date.now();
+    void api('POST', '/api/prs/refresh').catch(() => {});
+  }, [looking]);
+
+  // Dialogs, Settings and the side panel stay a moment after closing so they can animate out.
+  const [shownModal, modalClosing] = usePresence(modal, D.d1);
+  const [panelShown] = usePresence(panel.open, D.d3);
+  // Notifications skip the chat you're looking at, so the server hears which one that is.
+  const viewingChat = looking && !modal && (focusTask || (chatShown && pid)) ? `${pid}:${focusTask || ''}` : '';
+  useEffect(() => {
+    const [projectId, task] = viewingChat.split(':');
+    void api('POST', '/api/viewing', { looking: !!viewingChat, projectId: projectId || null, taskId: task || null }).catch(() => {});
+    // Told again after a reconnect: a restarted server starts out knowing nothing.
+  }, [viewingChat, down]);
+  // A click on a notification (or its Open or Review button): the app's shell brings the window up, the server says which chat.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const { projectId, taskId: task } = (e as CustomEvent<{ projectId: string; taskId?: string }>).detail;
+      // A notification about a bot's work for a group thread opens that thread.
+      const th = task ? snap?.threads?.find((x) => x.id === snap.tasks.find((t) => t.id === task)?.threadId) : undefined;
+      const g = th ? snap?.groups?.find((x) => x.id === th.groupId) : undefined;
+      if (th && g) {
+        setModal(null);
+        pickGroup(g, th.id);
+        return;
+      }
+      if (!snap?.projects.some((p) => p.id === projectId)) return;
+      if (projectId !== pid) setNewSince(null);
+      setPid(projectId);
+      remember('surfers-project', projectId);
+      setModal(null);
+      setView('chat');
+      setBrowser(false);
+      setTaskId(task && snap.tasks.some((t) => t.id === task) ? task : null);
+    };
+    window.addEventListener('surfers-open', open);
+    return () => window.removeEventListener('surfers-open', open);
+  }, [snap, pid]);
+  // What the window hands down keeps one identity while only the window's own state changes (the side panel opening,
+  // a dialog), so the chats, which are memoised, don't render all their messages again. Its actions call the newest ones.
+  // Messages you sent that this snapshot has now leave the store, after the chat drew the saved copies in their place.
+  useEffect(() => {
+    if (snap) settleSends(snap);
+  }, [snap]);
+  // Accounts that haven't answered are asked again, a little later each time; and again when the server says they
+  // changed (a GitHub sign-in finished elsewhere).
+  useEffect(() => {
+    if (!token || acc) return;
+    let wait = 6000;
+    let t = 0;
+    const again = () => {
+      t = window.setTimeout(() => void refreshAcc().catch(() => ((wait = Math.min(wait * 2, 60_000)), again())), wait);
+    };
+    again();
+    return () => clearTimeout(t);
+  }, [acc, refreshAcc]);
+  useEffect(() => {
+    const on = () => void refreshAcc().catch(() => {});
+    window.addEventListener('surfers-accounts', on);
+    return () => window.removeEventListener('surfers-accounts', on);
+  }, [refreshAcc]);
+  const accNow = acc || ACC_PENDING;
+  const stableCtx = useMemo(() => {
+    if (!snap) return null;
+    const call = (k: keyof Ctx) => (...a: unknown[]) => (ctxRef.current![k] as (...x: unknown[]) => unknown)(...a);
+    const actions = Object.fromEntries(CTX_ACTIONS.map((k) => [k, call(k)])) as Pick<Ctx, (typeof CTX_ACTIONS)[number]>;
+    return { ...actions, snap, acc: accNow, taskId } satisfies Ctx;
+  }, [snap, accNow, taskId]);
+  // The open chat and task each keep their Ctx while nothing they show changed (scoped-ctx.ts): a crew member working
+  // elsewhere doesn't draw them again.
+  const scopePid = gid ? '' : project?.id || '';
+  const chatCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => leadScope(s, scopePid), [scopePid]));
+  const scopeTask = taskId || '';
+  const taskCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => taskScope(s, scopeTask), [scopeTask]));
+
+  if (!token) {
+    return (
+      <div className="welcome" style={{ height: '100%' }}>
+        <h1>Open the link from the app</h1>
+        <p className="muted">For safety this page needs the link Surfers printed when it started. It ends with ?t= and a code.</p>
+      </div>
+    );
+  }
+  // Waits for the state and this Mac's account status (local and quick, and it decides whether the welcome covers the
+  // window), not for accounts.
+  if (!snap || (!relayView && !relayError)) return <div className="welcome" style={{ height: '100%', maxWidth: 'none' }}><PaddleOut /></div>;
+  if (relayView && gated(relayView)) return <SignInScreen v={relayView} setV={setRelayView} />;
+
+  const ctx: Ctx = {
+    snap,
+    acc: accNow,
+    run,
+    refreshAcc,
+    openTask: (id, opts) => {
+      setView('chat');
+      setBrowser(false);
+      // A bot's work for a group thread stays hidden: opening it opens its thread instead.
+      const t = id ? snap.tasks.find((x) => x.id === id) : undefined;
+      const th = t?.threadId ? snap.threads?.find((x) => x.id === t.threadId) : undefined;
+      const g = th ? groups.find((x) => x.id === th.groupId) : undefined;
+      if (th && g) return pickGroup(g, th.id);
+      if (t && (gid || t.projectId !== pid)) {
+        setGid(null);
+        remember('surfers-group', '');
+        setPid(t.projectId);
+        remember('surfers-project', t.projectId);
+      }
+      // The task opens on the right, where the side panel was.
+      if (id) setPanel((p) => (p.open ? { ...p, open: false } : p));
+      setTaskId(id);
+      setTaskComputerFor(id && opts?.computer ? id : null);
+    },
+    openBrowser: () => {
+      if (!browser) showPanel('computer');
+    },
+    openLink: (projectId, url, where = 'here', fromTask = false) =>
+      void run(async () => {
+        if (where === 'external') {
+          await api('POST', '/api/open-external', { url });
+          return;
+        }
+        if (!fromTask) setTaskId(null);
+        ctx.openBrowser();
+        await api('POST', `/api/projects/${projectId}/computer/open`, { url });
+      }),
+    openSettings: (s) => {
+      if (s) setSetSec(s);
+      setModal('settings');
+    },
+    openMemory: (editNoteId) => {
+      setTaskId(null);
+      setBrowser(false);
+      setView('memory');
+      if (typeof editNoteId === 'string') editNext.id = editNoteId;
+    },
+    openChat: () => {
+      setView('chat');
+      setBrowser(false);
+    },
+    openProjectSettings: () => showPanel('details'),
+    openInspector: (projectId, rec) => {
+      setInspecting({ projectId, rec });
+      setModal('inspect');
+    },
+    taskId,
+  };
+  ctxRef.current = ctx;
+  // A task waiting on you, or a form the lead or bot asked that you haven't sent.
+  const needs = (p: Project) =>
+    snap.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) ||
+    leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked));
+  // A message waiting for an AI says so in the sidebar, in place of the last line.
+  const blockedLine = (p: Project) => {
+    const b = leadMessages(snap.messages, p.id).find((m) => m.blocked)?.blocked;
+    return b ? (b.why === 'off' ? 'Connect an AI' : `${agentLabel(b.agent)} hit its usage limit`) : '';
+  };
+  // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
+  // A bot's work for a group thread stays hidden: it shows in the thread.
+  const subs = (p: Project) => snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId).sort((a, b) => a.createdAt - b.createdAt);
+
+  // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
+  const busy = (p: Project) => projectRunning(p, snap.tasks);
+  const del = (p: Project) =>
+    confirmFirst({
+      title: `Delete “${p.name}”?`,
+      body: p.folders.some((f) => f.isGit) ? (
+        <>Its chats, tasks and memory are deleted, with the working folders its tasks made. <b>Your folders and git branches stay.</b></>
+      ) : (
+        <>Its chat, tasks, Apps and memory are deleted. <b>Your folders stay.</b></>
+      ),
+      action: 'Delete',
+      done: `Deleted ${p.name}`,
+      run: async () => {
+        await api('DELETE', `/api/projects/${p.id}`);
+        if (pid === p.id) {
+          setTaskId(null);
+          setBrowser(false);
+        }
+        await refresh();
+      },
+    });
+  const hideProject = (p: Project) => {
+    const wasOpen = !group && project?.id === p.id;
+    void run(() => api('PATCH', `/api/projects/${p.id}`, { hiddenFromSidebar: true }));
+    if (wasOpen) {
+      const nextGroup = groups[0];
+      const nextProj = projects.find((x) => x.id !== p.id && inSidebar(x, null));
+      if (nextGroup) pickGroup(nextGroup);
+      else if (nextProj) pick(nextProj);
+      else {
+        setPid(null);
+        remember('surfers-project', '');
+      }
+    }
+    withUndo(`Hid ${p.name} from sidebar`, {
+      undo: () => {
+        void run(() => api('PATCH', `/api/projects/${p.id}`, { hiddenFromSidebar: false }));
+        if (wasOpen) pick(p);
+      },
+    });
+  };
+
+  const projectMenu = (p: Project, isOpen: boolean): MenuItem[] => {
+    const show: MenuItem[] =
+      p.folders.length === 1
+        ? [{ label: 'Show in Finder', run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, {})) }]
+        : p.folders.length > 1
+          ? [{ head: 'Show in Finder' }, ...p.folders.map((f) => ({ label: f.name, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, { folder: f.path })) }))]
+          : [];
+    return [
+      ...(!isOpen ? [{ label: 'Open', run: () => pick(p) }, '-' as const] : []),
+      { label: 'Rename…', run: () => setRenaming(p.id) },
+      { label: 'Crew member settings…', key: '⌘I', run: () => (pick(p), showPanel('details')) },
+      ...(show.length ? ['-' as const, ...show] : []),
+      '-',
+      { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)) },
+      { label: 'Hide from sidebar', run: () => hideProject(p) },
+      '-',
+      { label: 'Delete crew member…', key: '⌘⌫', danger: true, run: () => del(p) },
+    ];
+  };
+  const delKey = (fn: () => void) => (e: React.KeyboardEvent) => {
+    if (e.metaKey && e.key === 'Backspace') {
+      e.preventDefault();
+      fn();
+    }
+  };
+
+  const subRow = (t: Task, leaving = false) => (
+    <button
+      key={t.id}
+      className={'srow' + (leaving ? ' leaving' : '')}
+      aria-current={taskId === t.id ? 'page' : undefined}
+      onClick={() => ctx.openTask(t.id)}
+      onContextMenu={onMenu(() => taskMenu(ctx, t))}
+      onKeyDown={delKey(() => deleteTask(ctx, t))}
+      tabIndex={leaving ? -1 : undefined}
+    >
+      <span className="srow-name">{t.title}</span>
+      <StatusIcon status={t.status} />
+      {taskUnread(t) && taskId !== t.id && <Badge n={1} />}
+    </button>
+  );
+
+  const openDeleteGroup = (g: Group) => {
+    setDeleteTarget(g);
+    setModal('deletegroup');
+  };
+
+  const groupMenu = (g: Group, isOpen: boolean): MenuItem[] => [
+    ...(!isOpen ? [{ label: 'Open', run: () => pickGroup(g) }] : []),
+    {
+      label: 'Group details…',
+      key: '⌘I',
+      run: () => {
+        if (gid !== g.id) pickGroup(g, null);
+        else setThreadId(null);
+        setGroupPanelOpen(true);
+      },
+    },
+    '-',
+    {
+      label: 'Delete group…',
+      danger: true,
+      run: () => openDeleteGroup(g),
+    },
+  ];
+
+  const row = (p: Project) => {
+    const open = !group && project?.id === p.id;
+    return (
+      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(snap.messages, p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
+        {head(p, open)}
+      </ProjectRow>
+    );
+  };
+  // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
+  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : projectUnread(p, { messages: leadMessages(snap.messages, p.id), tasks: snap.tasks }));
+  const head = (p: Project, open: boolean) => {
+    const fresh = rowNew(p, open);
+    // While you rename it, the row is not a button, so typing a space doesn't open it.
+    const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
+    return (
+      <>
+        <RowTag
+          className={'prow' + (fresh ? ' has-new' : '')}
+          aria-current={open ? 'page' : undefined}
+          {...(renaming === p.id ? {} : { onClick: () => pick(p), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
+        >
+          <ProjectAvatar project={p} size={40} running={busy(p)} />
+          <span className="prow-main">
+            <span className="prow-top">
+              {renaming === p.id ? (
+                <RenameField
+                  name={p.name}
+                  onDone={(name) => {
+                    setRenaming(null);
+                    if (name && name !== p.name) void run(() => api('PATCH', `/api/projects/${p.id}`, { name }));
+                  }}
+                />
+              ) : (
+                <span className="prow-name">{p.name}</span>
+              )}
+              <span className="prow-when">{when(p.lastActivity)}</span>
+            </span>
+            <span className="prow-line">
+              <span>{blockedLine(p) || replyText(p.lastLine)}</span>
+              {fresh > 0 && <Badge n={fresh} />}
+              {needs(p) && <span className="dot" aria-label="Needs you" />}
+            </span>
+          </span>
+        </RowTag>
+      </>
+    );
+  };
+
+  // Active Chats sidebar (Model 1): all groups + active direct chats (hides 0-DM group-only crew and tucked-away DMs).
+  const openDirectId = !group ? project?.id : null;
+  const visibleProjects = projects.filter((p) => inSidebar(p, openDirectId));
+  const hiddenCrew = projects.filter((p) => !visibleProjects.includes(p));
+  const sideItems = latestFirst<Project | Group>(groups, visibleProjects).map((x) => ({
+    id: x.id,
+    p: visibleProjects.find((y) => y.id === x.id),
+    g: groups.find((y) => y.id === x.id),
+  }));
+  const openItem = (x: (typeof sideItems)[number]) => (x.g ? pickGroup(x.g) : x.p ? pick(x.p) : undefined);
+  nav.current = {
+    step: (by) => {
+      if (!sideItems.length) return;
+      const at = sideItems.findIndex((x) => x.id === (group ? group.id : project?.id));
+      const next = sideItems[at < 0 ? 0 : (at + by + sideItems.length) % sideItems.length];
+      if (next) openItem(next);
+    },
+    needs: () => {
+      // Everything waiting on you, in sidebar order: a crew member's question or form in its chat, its tasks that ask,
+      // and group threads that ask. Goes to the one after where you are, round to the first.
+      const spots: { key: string; go: () => void }[] = [];
+      for (const x of sideItems) {
+        if (x.p) {
+          const p = x.p;
+          if (leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked)) spots.push({ key: p.id, go: () => pick(p) });
+          for (const t of snap.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
+        } else if (x.g) {
+          const g = x.g;
+          for (const th of snap.threads || []) if (th.groupId === g.id && threadStatus(th, snap.tasks) === 'needs') spots.push({ key: g.id + ':' + th.id, go: () => pickGroup(g, th.id) });
+        }
+      }
+      if (!spots.length) return void showToast('Nothing needs you');
+      const here = group ? group.id + ':' + (threadId || '') : (project?.id || '') + (taskId ? ':' + taskId : '');
+      const at = spots.findIndex((s) => s.key === here);
+      spots[(at + 1) % spots.length].go();
+    },
+  };
+  const sideRow = (x: (typeof sideItems)[number]) =>
+    x.g ? (
+      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
+    ) : x.p ? (
+      row(x.p)
+    ) : null;
+  const sections = (
+    <div className="psec">
+      {sideItems.length > 0 ? (
+        <LatestList items={sideItems} row={sideRow} />
+      ) : projects.length > 0 ? (
+        <p className="side-empty">No active chats in your sidebar. Click + or press ⌘K to start a group or message any crew member.</p>
+      ) : (
+        <p className="side-empty">Add a crew member or create a group to get started.</p>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="app">
+      <nav className="side" aria-label="Active chats">
+        {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
+        <div className="side-bar" data-tauri-drag-region="deep">
+          <button className="iconbtn" aria-label="Search" data-tip="Search  ⌘K" onClick={() => setPalette(true)}>
+            <Icon name="search" />
+          </button>
+          <button
+            className="iconbtn"
+            aria-label="New"
+            data-tip="New group, crew member, or direct chat"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              const dmItems: MenuItem[] = hiddenCrew.length
+                ? [
+                    '-',
+                    { head: 'Message crew' },
+                    ...hiddenCrew.slice(0, 8).map((p) => ({
+                      label: p.name,
+                      run: () => pick(p),
+                    })),
+                  ]
+                : [];
+              openMenu(
+                r.left,
+                r.bottom + 6,
+                [
+                  { label: 'New group', run: () => setModal('newgroup') },
+                  { label: 'New crew member', key: '⌘N', run: () => setModal('newbot') },
+                  ...dmItems,
+                ],
+                e.currentTarget,
+              );
+            }}
+          >
+            <Icon name="plus" />
+          </button>
+        </div>
+        <div className="side-scroll">{sections}</div>
+        <SideDock
+          ctx={ctx}
+          down={down}
+          onSettings={() => setModal('settings')}
+          onOpenGroup={(g, th) => pickGroup(g, th)}
+          onOpenProject={(p, tId) => pick(p, tId)}
+        />
+      </nav>
+
+      {group ? (
+        <GroupMain
+          ctx={ctx}
+          group={group}
+          threadId={threadId}
+          panelOpen={groupPanelOpen}
+          onTogglePanel={toggleGroupPanel}
+          onClosePanel={closeGroupPanel}
+          onThread={(id) => (id && setGroupPanelOpen(false), setThreadId(id))}
+          onDirectMessage={(p) => pick(p)}
+          onDeleteGroup={() => openDeleteGroup(group)}
+          onDeleteCrew={(p) => del(p)}
+          onMemoryFile={(p, id) => {
+            pick(p);
+            setMemWant((w) => ({ id, n: (w?.n || 0) + 1 }));
+            setView('memory');
+          }}
+          menu={() => groupMenu(group, true)}
+        />
+      ) : !project ? (
+        <main className="main">
+          <div className="welcome">
+            <Motto />
+            <p className="muted">You're the captain. Start a group or add a crew member and tell them what you need: write code, keep the books, find a job, post on social media.</p>
+            <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
+              <button className="btn" onClick={() => setModal('newgroup')}>New group</button>
+              <button className="btn quiet" onClick={() => setModal('newbot')}>New crew member</button>
+            </div>
+          </div>
+        </main>
+      ) : (
+        <>
+          <main className={'main' + (taskPromoted ? ' g-main-away' : '')} aria-hidden={taskPromoted || undefined}>
+            <Head
+              ctx={ctx}
+              project={project}
+              task={null}
+              where={browser ? 'Computer' : view === 'chat' ? undefined : view.charAt(0).toUpperCase() + view.slice(1)}
+              leadNew={leadNew}
+              panelOpen={panel.open}
+              onPill={() => (panel.open ? closePanel() : showPanel('details'))}
+              onBack={browser || view !== 'chat' ? ctx.openChat : undefined}
+              menu={() => projectMenu(project, true)}
+              live={!browser && livePcTask ? { bot: project, onOpen: () => ctx.openTask(livePcTask.id, { computer: true }) } : undefined}
+            />
+            {browser ? (
+              <section className="col" aria-label="Sandbox">
+                <ComputerPane ctx={ctx} project={project} large onLarge={() => showPanel('computer')} onClose={() => setBrowser(false)} />
+              </section>
+            ) : (
+              <section className="col" aria-label={view === 'chat' ? 'Chat' : view}>
+                {view === 'chat' && <Chat ctx={chatCtx!} project={project} newSince={newSince?.pid === project.id ? newSince.at : undefined} />}
+                {view === 'board' && <Board ctx={ctx} project={project} />}
+                {view === 'memory' && <Memory ctx={ctx} project={project} want={memWant} onCurrent={setMemOpen} />}
+                {view === 'skills' && <SkillsView ctx={ctx} project={project} want={skillWant} onCurrent={setSkillOpen} />}
+              </section>
+            )}
+          </main>
+          {focusTask && !leadArtOpen && (
+            <TaskPanel
+              key={focusTask}
+              ctx={ctx}
+              stable={taskCtx!}
+              taskId={focusTask}
+              computer={taskComputerFor === focusTask}
+              promoted={taskPromoted}
+              onComputer={(on) => (on && closeArtifact(), setTaskComputerFor(on ? focusTask : null))}
+              onLargeComputer={() => (setTaskComputerFor(null), setBrowser(true))}
+              onClose={() => (closeArtifact(), setTaskComputerFor(null), setTaskId(null))}
+            />
+          )}
+          <div id="artifact-split-slot" className="aw-split-slot" />
+          <SidePanel
+            ctx={ctx}
+            project={project}
+            open={panel.open}
+            shown={panel.open || panelShown}
+            tab={panel.tab}
+            onTab={(tab) => showPanel(tab)}
+            onClose={closePanel}
+            onFullBoard={() => (setTaskId(null), setBrowser(false), setView('board'), setPanel((p) => ({ ...p, open: false })))}
+            onMemoryFile={(id) => {
+              setMemWant((w) => ({ id, n: (w?.n || 0) + 1 }));
+              ctx.openMemory();
+            }}
+            memoryCurrent={view === 'memory' && !browser ? memOpen : undefined}
+            onSkill={(id) => {
+              setSkillWant((w) => ({ id, n: (w?.n || 0) + 1 }));
+              setTaskId(null);
+              setBrowser(false);
+              setView('skills');
+            }}
+            skillCurrent={view === 'skills' && !browser ? skillOpen : undefined}
+            onLargeComputer={() => (setBrowser(true), setPanel((p) => ({ ...p, open: false })))}
+            onDelete={() => del(project)}
+          />
+        </>
+      )}
+
+      {shownModal === 'newbot' && (
+        <NewBot
+          ctx={ctx}
+          closing={modalClosing}
+          onClose={() => setModal(null)}
+          onCreated={(p) => {
+            setModal(null);
+            void refresh().then(() => pick(p));
+          }}
+        />
+      )}
+      {(shownModal === 'newgroup' || (shownModal === 'groupsettings' && group)) && (
+        <NewGroup
+          ctx={ctx}
+          group={shownModal === 'groupsettings' ? group || undefined : undefined}
+          closing={modalClosing}
+          onClose={() => setModal(null)}
+          onSaved={(g) => {
+            setModal(null);
+            void refresh().then(() => pickGroup(g, shownModal === 'groupsettings' ? threadId : null));
+          }}
+        />
+      )}
+      {shownModal === 'deletegroup' && deleteTarget && (
+        <DeleteGroupDialog
+          ctx={ctx}
+          group={deleteTarget}
+          closing={modalClosing}
+          onClose={() => setModal(null)}
+          onDeleted={() => {
+            const deletedId = deleteTarget.id;
+            setModal(null);
+            setDeleteTarget(null);
+            setGroupPanelOpen(false);
+            if (gid === deletedId) {
+              setGid(null);
+              remember('surfers-group', '');
+              setThreadId(null);
+            }
+            void refresh();
+          }}
+        />
+      )}
+      {shownModal === 'inspect' && inspecting && <Inspector projectId={inspecting.projectId} rec={inspecting.rec} closing={modalClosing} onClose={() => setModal(null)} />}
+      {shownModal === 'settings' && <Settings ctx={ctx} closing={modalClosing} section={setSec} onSection={setSetSec} onClose={() => setModal(null)} />}
+      <ConnectHost ctx={ctx} />
+      <FindBar />
+      {palette && (
+        <Palette
+          ctx={ctx}
+          project={group ? null : project}
+          onClose={() => setPalette(false)}
+          onNew={(k) => (setPalette(false), setModal(k))}
+          onNav={(k) => (k === 'needs' ? nav.current?.needs() : nav.current?.step(k === 'prev' ? -1 : 1))}
+          onView={(v) => (setPalette(false), v === 'chat' ? ctx.openChat() : showPanel(v))}
+          onOpen={(p, at) => {
+            setPalette(false);
+            pick(p, at?.taskId);
+            if (at?.messageId) flashMessage(at.messageId);
+            requestAnimationFrame(() => focusOpenBox());
+          }}
+          onOpenGroup={(g) => {
+            setPalette(false);
+            pickGroup(g);
+          }}
+        />
+      )}
+      <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => arm(id, 3000)} />
+      {signSheet && relayView && <SignInSheet v={relayView} setV={setRelayView} onClose={closeSignSheet} />}
+      <ApproveHost v={relayView} setV={setRelayView} />
+      <DiffViewerHost ctx={ctx} />
+      <MenuHost />
+    </div>
+  );
+}
+
+interface Toast extends ToastOpts {
+  id: number;
+  text: string;
+  leaving?: boolean;
+}
+
+/** Toasts at the bottom. A new one rises in under the others, and the rest slide to make room. */
+function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismiss: (id: number) => void; onPause: (id: number) => void; onResume: (id: number) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const tops = useRef(new Map<number, number>());
+  useLayoutEffect(() => {
+    const next = new Map<number, number>();
+    box.current?.querySelectorAll<HTMLElement>('[data-toast]').forEach((el) => {
+      const id = Number(el.dataset.toast);
+      const top = el.offsetTop;
+      next.set(id, top);
+      const was = tops.current.get(id);
+      if (was !== undefined && was !== top && !reduced()) el.animate([{ translate: `0 ${was - top}px` }, { translate: '0 0' }], { duration: D.d3, easing: EASE.out });
+    });
+    tops.current = next;
+  });
+  if (!list.length) return null;
+  return (
+    <div className="toasts" ref={box}>
+      {list.map((t) => (
+        <div
+          key={t.id}
+          data-toast={t.id}
+          className={'toast' + (t.leaving ? ' leaving' : '')}
+          role="status"
+          onClick={() => onDismiss(t.id)}
+          onMouseEnter={() => onPause(t.id)}
+          onMouseLeave={() => !t.leaving && onResume(t.id)}
+        >
+          <span>{t.text}</span>
+          {t.undo && (
+            <button
+              type="button"
+              className="toast-undo"
+              title="Undo  ⌘Z"
+              onClick={(e) => {
+                e.stopPropagation();
+                t.undo!();
+                onDismiss(t.id);
+              }}
+            >
+              Undo
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A project or bot in the sidebar, with its sub sessions opening and closing under it. */
+/** Apps a bot's open row shows before "N more". */
+const SIDE_APPS = 3;
+
+function ProjectRow({ label, kids, subRow, apps, onApp, children }: {
+  label: string;
+  kids: Task[];
+  subRow: (t: Task, leaving?: boolean) => JSX.Element;
+  /** The open bot's Apps, newest first; a row opens it in the bot's chat. */
+  apps: BotApp[];
+  onApp: (a: BotApp) => void;
+  children: React.ReactNode;
+}) {
+  const rows = useExiting(kids, (t) => t.id);
+  const [all, setAll] = useState(false);
+  const openId = useOpenArtifactId();
+  const shown = all ? apps : apps.slice(0, SIDE_APPS);
+  return (
+    <div className="pgroup">
+      {children}
+      {rows.length > 0 && <div className="subs" aria-label={label}>{rows.map((r) => subRow(r.item, r.leaving))}</div>}
+      {apps.length > 0 && (
+        <div className="subs" aria-label="Apps">
+          {shown.map((a) => (
+            <button key={a.m.text} className="srow app-row" aria-current={openId === a.m.id ? 'page' : undefined} onClick={() => onApp(a)}>
+              <AppIcon title={a.m.text} icon={a.icon} size={20} />
+              <span className="srow-name">{a.m.text}</span>
+            </button>
+          ))}
+          {apps.length > shown.length && (
+            <button className="srow app-row faint" onClick={() => setAll(true)}>
+              <span className="srow-name">{apps.length - shown.length} more Apps</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Rename in place, like Finder: Return keeps the new name, Esc puts the old one back. */
+function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+  const [v, setV] = useState(name);
+  const done = useRef(false);
+  const finish = (keep: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(keep ? v.trim() : null);
+  };
+  return (
+    <input
+      className="rename"
+      aria-label="Name"
+      value={v}
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') finish(true);
+        if (e.key === 'Escape') finish(false);
+      }}
+    />
+  );
+}
+
+/** The unread count on a row. Neutral ink, because yellow only means "needs you". */
+function Badge({ n }: { n: number }) {
+  return (
+    <span key={n} className="nb" aria-label={n === 1 ? '1 new' : n + ' new'}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
+/** True while the window is in front and visible, so what is on screen counts as seen. */
+function useLooking() {
+  const get = () => document.visibilityState === 'visible' && document.hasFocus();
+  const [on, setOn] = useState(get);
+  useEffect(() => {
+    const update = () => setOn(get());
+    window.addEventListener('focus', update);
+    window.addEventListener('blur', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.removeEventListener('focus', update);
+      window.removeEventListener('blur', update);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
+  return on;
+}

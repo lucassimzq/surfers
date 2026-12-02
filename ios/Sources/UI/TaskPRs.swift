@@ -1,0 +1,211 @@
+import SwiftUI
+
+// A task's pull requests, as on the Mac: a PRs pill over the message box opens a sheet
+// (one tappable row per PR: title, status, short name, branch). There is no Review screen and no fixed Ready buttons:
+// the Mac decides when a task is done, the agent suggests next steps, and Open pull request, Merge here and Update from
+// main wait in the task's … menu (RepoPlan).
+
+extension AppStore {
+    /// This task's pull requests, open ones first, then merged. Closed ones are left out.
+    func prs(of taskId: String) -> [PullRequest] {
+        index.task(taskId).prs
+    }
+}
+
+/// Green ready to merge, amber checks running or waiting for review, red a failed check or conflicts,
+/// purple merged, grey closed, draft or not opened yet.
+struct PrDot: View {
+    let pr: PullRequest
+    var body: some View {
+        Circle()
+            .fill(Theme.pr(pr.tone))
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Over the task's message box, like the Mac's PRs pill. Shows once the task has a pull request.
+struct PrsPill: View {
+    @Environment(AppStore.self) private var store
+    let task: AgentTask
+    @State private var open = false
+
+    var body: some View {
+        let prs = store.prs(of: task.id)
+        let live = prs.filter(\.isOpen)
+        let fails = live.filter { $0.tone == "fail" }.count
+        let ready = live.filter(\.isReady).count
+        let tone = PullRequest.pillTone(prs)
+        if !prs.isEmpty {
+            HStack {
+                Button { open = true } label: {
+                    HStack(spacing: 6) {
+                        // Coloured from all the PRs: red, else amber, else green, else purple (all merged).
+                        Image(systemName: tone == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                            .foregroundStyle(tone == nil ? Theme.ink2 : Theme.pr(tone))
+                            .accessibilityHidden(true)
+                        Text("PRs").foregroundStyle(Theme.ink2)
+                        Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
+                        if fails > 0 {
+                            Text("· \(fails) failing").fontWeight(.semibold).foregroundStyle(Theme.del)
+                        } else if ready > 0 {
+                            Text("· \(ready) ready").fontWeight(.semibold).foregroundStyle(Theme.add)
+                        }
+                    }
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(Theme.raised, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .sheet(isPresented: $open) { PrsSheet(taskId: task.id).onAppear { store.refreshPRs() } }
+        }
+    }
+}
+
+/// The list the pill opens: one tappable row per pull request, merged ones below a line.
+struct PrsSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let taskId: String
+    /// A group thread's: every pull request of its bots' hidden tasks.
+    var threadId: String? = nil
+
+    init(taskId: String) { self.taskId = taskId }
+    init(threadId: String) {
+        taskId = ""
+        self.threadId = threadId
+    }
+
+    var body: some View {
+        let prs = threadId.map { store.index.thread($0).prs } ?? store.prs(of: taskId)
+        let open = prs.filter(\.isOpen)
+        let done = prs.filter { !$0.isOpen }
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(open) { row($0) }
+                    if !open.isEmpty && !done.isEmpty { Theme.line.frame(height: 1).padding(.vertical, 6) }
+                    ForEach(done) { row($0) }
+                }
+                .padding(16)
+            }
+            .screenBackground()
+            .navigationTitle("Pull requests")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .tint(Theme.ink)
+        // "Link copied" over the sheet: the one on the screen underneath is hidden by it.
+        .notices()
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    /// One row per pull request: title, status with its short name ("slowjar #214"), branch.
+    /// Tap opens it in the browser; press and hold to copy the link or branch name.
+    private func row(_ pr: PullRequest) -> some View {
+        let url = URL(string: pr.url).flatMap { $0.scheme == "https" ? $0 : nil }
+        return Button { if let url { openURL(url) } } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: pr.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                    .font(.subheadline)
+                    .foregroundStyle(pr.state == "merged" ? Theme.merge : pr.isOpen ? Theme.ink2 : Theme.ink3)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(pr.title ?? pr.label)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(pr.isOpen ? Theme.ink : Theme.ink3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        PrDot(pr: pr)
+                        Text(pr.statusWord)
+                            .fontWeight(pr.tone == "quiet" ? .medium : .semibold)
+                            .foregroundStyle(Theme.pr(pr.tone, words: true))
+                        Text("· " + pr.label).fontWeight(.regular).foregroundStyle(Theme.ink3)
+                    }
+                    .font(.footnote.weight(.medium))
+                    if let branch = pr.branch {
+                        Text(branch).font(.caption.monospaced()).foregroundStyle(Theme.ink3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(url == nil)
+        .contextMenu {
+            if let url {
+                Button(pr.state == "untracked" ? "Create pull request in browser" : "Open in browser", systemImage: "safari") { openURL(url) }
+                Button("Copy link", systemImage: "link") { store.copy(pr.url, said: "Link copied") }
+            }
+            if let branch = pr.branch {
+                Button("Copy branch name", systemImage: "doc.on.doc") { store.copy(branch, said: "Branch name copied") }
+            }
+        }
+    }
+}
+
+// MARK: - Repo actions
+
+/// What can be done with a finished task's branches, with the Mac's rules: open a pull request, merge here, update from
+/// main. There are no fixed buttons for these any more; they sit quietly in the task's … menu, and the agent offers the
+/// fitting one as a next step.
+struct RepoPlan {
+    let review: ReviewView?
+    let prs: [PullRequest]
+
+    /// Repos with changes that are not merged yet.
+    var pending: [ReviewRepo] { review?.repos.filter { !$0.merged && !$0.files.isEmpty } ?? [] }
+
+    /// A pull request can be opened when a pending repo lives on a git host and has no open one yet. The same rule as the Mac.
+    var canOpenPr: Bool {
+        pending.contains { repo in
+            let host = repo.host ?? "none"
+            return host != "none" && host != "other" && !prs.contains { $0.folderName == repo.folderName && $0.isOpen }
+        }
+    }
+
+    /// Pending repos that have a branch to merge. A task that worked straight in your folder has none.
+    var mergeable: [ReviewRepo] { pending.filter { $0.inPlace != true } }
+
+    /// Your folder is on the base branch with files you haven't committed, so Merge here is refused. The same rule as the Mac.
+    var dirty: [ReviewRepo] { mergeable.filter { $0.yourBranch == $0.baseBranch && ($0.yourChanges ?? 0) > 0 } }
+
+    /// Pending repos whose base branch moved on since the task started.
+    var behind: [ReviewRepo] { mergeable.filter { ($0.behind ?? 0) > 0 } }
+
+    var showsPr: Bool { canOpenPr && !mergeable.isEmpty }
+
+    var mergeTitle: String {
+        if !dirty.isEmpty { return "Can't merge here yet" }
+        let bases = Set(mergeable.map(\.baseBranch)).sorted()
+        return bases.count == 1 ? "Merge into \(Self.branchName(bases[0]))?" : "Merge \(mergeable.count) folders?"
+    }
+
+    /// What Merge here does to each of your folders, in the Mac's words.
+    var mergeMessage: String {
+        let multi = mergeable.count > 1
+        let lines = mergeable.map { r -> String in
+            let name = multi ? r.folderName : "Your \(r.folderName) folder"
+            let n = r.yourChanges ?? 0
+            if r.yourBranch == r.baseBranch && n > 0 {
+                return "\(name) is on \(r.baseBranch) with \(n) \(n == 1 ? "file" : "files") you haven't committed. Merging now could mix them up. Commit or stash them, then merge again\(canOpenPr ? ", or open a pull request instead" : "")."
+            }
+            if r.yourBranch == r.baseBranch { return "\(name) is on \(r.baseBranch) with no changes, so its files update to include this task." }
+            return "\(name) is on \(r.yourBranch ?? "another branch"), so it stays exactly as it is. \(Self.branchName(r.baseBranch)) gets the merge in the background."
+        }
+        return (lines + (dirty.isEmpty ? ["Nothing is pushed. After that, this task's copy is removed."] : [])).joined(separator: "\n\n")
+    }
+
+    static func branchName(_ b: String) -> String { !b.isEmpty && b != "HEAD" ? b : "start commit" }
+}

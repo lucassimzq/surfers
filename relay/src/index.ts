@@ -1,0 +1,190 @@
+// The relay's front door. Contract: docs/relay-api.md.
+
+import { accountView, authDevice, type AccountRow, type DeviceRow, deviceView, markActive, methodsOf, pairNumber, stateOf, tellRoom, WAIT_MS } from './accounts';
+import { admin } from './admin';
+import { clearToken, send, setToken } from './push';
+import { appleCallback, appleNative, finish, googleCallback, providers, start, testPage } from './auth';
+import { emailStart, emailVerify } from './email';
+import { googleFinish, googleRefresh, googleStart } from './google';
+import { claimPair, createPair } from './pair';
+import { deleteWebhook, receiveWebhook, registerWebhook } from './webhooks';
+import { type Env, fail, json, now, readJson } from './util';
+
+export { Room } from './room';
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    try {
+      return await route(req, env);
+    } catch (err) {
+      console.error('relay error', err);
+      return fail(500, 'server_error');
+    }
+  },
+} satisfies ExportedHandler<Env>;
+
+async function route(req: Request, env: Env): Promise<Response> {
+  const { pathname } = new URL(req.url);
+  const method = req.method;
+
+  if (pathname === '/' && method === 'GET') return json({ service: 'surfers-relay', signIn: providers(env, req) });
+
+  // Sign-in
+  if (pathname === '/v1/auth/start' && method === 'POST') return start(env, req);
+  if (pathname === '/v1/auth/google/callback' && method === 'GET') return googleCallback(env, req);
+  if (pathname === '/v1/auth/test' && method === 'GET') return testPage(env, req);
+  if (pathname === '/v1/auth/finish' && method === 'POST') return finish(env, req);
+  if (pathname === '/v1/auth/apple' && method === 'POST') return appleNative(env, req);
+  if (pathname === '/v1/auth/apple/callback' && method === 'POST') return appleCallback(env, req);
+  if (pathname === '/v1/auth/email/start' && method === 'POST') return emailStart(env, req);
+  if (pathname === '/v1/auth/email/verify' && method === 'POST') return emailVerify(env, req);
+  if (pathname === '/v1/pair/claim' && method === 'POST') return claimPair(env, req);
+  const hook = /^\/v1\/hook\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (hook && method === 'POST') return receiveWebhook(env, req, hook[1]!);
+
+  if (pathname === '/admin' && method === 'GET') return admin(env, req);
+
+  // Everything below needs a device token.
+  if (!pathname.startsWith('/v1/')) return fail(404, 'not_found');
+  const me = await authDevice(env, req);
+  if (!me) return fail(401, 'signed_out', 'Sign in again.');
+
+  if (pathname === '/v1/me' && method === 'GET') return whoAmI(env, me);
+
+  // A device that hasn't been allowed yet may only ask how it stands, or give up.
+  if (stateOf(me) !== 'approved') {
+    if (pathname === '/v1/signout' && method === 'POST') return signOut(env, me);
+    return fail(403, stateOf(me) === 'denied' ? 'denied' : 'waiting_for_approval', 'Allow this device on one already signed in.');
+  }
+
+  if (pathname === '/v1/me' && method === 'PUT') return tellAboutMe(env, me, req);
+  if (pathname === '/v1/account' && method === 'DELETE') return deleteAccount(env, me);
+
+  if (pathname === '/v1/connect' && method === 'GET') {
+    if (req.headers.get('upgrade') !== 'websocket') return fail(426, 'expected_websocket');
+    const room = env.ROOMS.get(env.ROOMS.idFromName(me.account_id));
+    const headers = new Headers({ upgrade: 'websocket', 'x-device-id': me.id });
+    return room.fetch('https://room/connect', { headers });
+  }
+
+  if (pathname === '/v1/signout' && method === 'POST') return signOut(env, me);
+
+  // iPhone notifications: a phone signs itself up; any device of the account can send it a sealed one.
+  if (pathname === '/v1/push' && method === 'PUT') return setToken(env, me, req);
+  if (pathname === '/v1/push' && method === 'DELETE') return clearToken(env, me);
+  if (pathname === '/v1/push/send' && method === 'POST') return send(env, me, req);
+
+  // Google sign-in for the Gmail, Calendar and Drive connectors (google.ts).
+  if (pathname === '/v1/google/start' && method === 'POST') return googleStart(env, me, req);
+  if (pathname === '/v1/google/finish' && method === 'POST') return googleFinish(env, me, req);
+  if (pathname === '/v1/google/refresh' && method === 'POST') return googleRefresh(env, me, req);
+
+  // Remote computer pairing (BYO VPS / Cloud): mints a 10-minute single-use code.
+  if (pathname === '/v1/pair' && method === 'POST') return createPair(env, me, req);
+
+  // Event-driven routine webhooks: register or remove a personal hook URL.
+  if (pathname === '/v1/webhooks' && method === 'PUT') return registerWebhook(env, me, req);
+  const delHook = /^\/v1\/webhooks\/([\w-]+)$/.exec(pathname);
+  if (delHook && method === 'DELETE') return deleteWebhook(env, me, delHook[1]!);
+
+  const m = /^\/v1\/devices\/([A-Za-z0-9_-]+)$/.exec(pathname);
+  if (m && method === 'DELETE') {
+    const target = await env.DB.prepare('SELECT id FROM devices WHERE id = ? AND account_id = ?')
+      .bind(m[1], me.account_id)
+      .first<{ id: string }>();
+    if (!target) return fail(404, 'no_such_device');
+    await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(target.id).run();
+    await tellRoom(env, me.account_id, { kick: target.id });
+    return new Response(null, { status: 204 });
+  }
+
+  const answer = /^\/v1\/devices\/([A-Za-z0-9_-]+)\/(allow|deny)$/.exec(pathname);
+  if (answer && method === 'POST') return allowOrDeny(env, me, answer[1]!, answer[2] === 'allow');
+
+  return fail(404, 'not_found');
+}
+
+async function signOut(env: Env, me: DeviceRow): Promise<Response> {
+  await env.DB.prepare('DELETE FROM devices WHERE id = ?').bind(me.id).run();
+  await tellRoom(env, me.account_id, { kick: me.id });
+  return new Response(null, { status: 204 });
+}
+
+/** POST /v1/devices/:id/allow or /deny, from a device already in. Works both ways: a phone allows a Mac and back. */
+async function allowOrDeny(env: Env, me: DeviceRow, id: string, allow: boolean): Promise<Response> {
+  const target = await env.DB.prepare('SELECT * FROM devices WHERE id = ? AND account_id = ?').bind(id, me.account_id).first<DeviceRow>();
+  if (!target) return fail(404, 'no_such_device');
+  const state = stateOf(target);
+  if (state === 'approved') return allow ? new Response(null, { status: 204 }) : fail(409, 'already_allowed', 'Remove it instead.');
+  if (state === 'waiting' && target.created_at < now() - WAIT_MS) return fail(410, 'expired', 'That request expired.');
+  if (allow) {
+    if (state === 'denied') return fail(409, 'denied', 'That device was refused. It can sign in again to ask again.');
+    await env.DB.prepare('UPDATE devices SET approved_at = ? WHERE id = ?').bind(now(), target.id).run();
+    await markActive(env, me.account_id);
+  } else {
+    await env.DB.prepare('UPDATE devices SET denied_at = ? WHERE id = ?').bind(now(), target.id).run();
+  }
+  await tellRoom(env, me.account_id);
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /v1/me { appVersion?, osVersion?, model?, ais? }: what Surfers counts about this device. Sent at launch. */
+async function tellAboutMe(env: Env, me: DeviceRow, req: Request): Promise<Response> {
+  const body = await readJson(req);
+  if (!body) return fail(400, 'bad_request', 'Send JSON.');
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() && v.length <= max ? v.trim() : undefined);
+  const set: Record<string, string> = {};
+  for (const [field, column, max] of [['appVersion', 'app_version', 40], ['osVersion', 'os_version', 40], ['model', 'model', 60]] as const) {
+    const v = text(body[field], max);
+    if (v) set[column] = v;
+  }
+  if (Array.isArray(body.ais)) {
+    const names = body.ais.filter((a): a is string => typeof a === 'string' && /^[A-Za-z0-9 ._-]{1,32}$/.test(a)).map(a => a.toLowerCase());
+    set.ais = [...new Set(names)].slice(0, 12).join(',');
+  }
+  const columns = Object.keys(set);
+  if (columns.length) {
+    await env.DB.prepare(`UPDATE devices SET ${columns.map(c => `${c} = ?`).join(', ')} WHERE id = ?`)
+      .bind(...columns.map(c => set[c]), me.id)
+      .run();
+  }
+  return new Response(null, { status: 204 });
+}
+
+/** DELETE /v1/account: signs every device out and erases the account, its sign-in ways and its counts. */
+async function deleteAccount(env: Env, me: DeviceRow): Promise<Response> {
+  const emails = await env.DB.prepare('SELECT DISTINCT email FROM identities WHERE account_id = ? AND email IS NOT NULL').bind(me.account_id).all<{ email: string }>();
+  await env.DB.batch([
+    ...emails.results.map(r => env.DB.prepare('DELETE FROM email_codes WHERE email = ?').bind(r.email)),
+    env.DB.prepare('DELETE FROM computer_pairs WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM webhooks WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM google_links WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM active_days WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM identities WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM devices WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(me.account_id),
+  ]);
+  await tellRoom(env, me.account_id, { kick: '*' });
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * GET /v1/me. A waiting or refused device sees only its own state and number. A device that is in sees every device,
+ * including ones waiting to be allowed (with their number), but not refused ones.
+ */
+async function whoAmI(env: Env, me: DeviceRow): Promise<Response> {
+  const account = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(me.account_id).first<AccountRow>();
+  const accountOut = account ? accountView(account, await methodsOf(env, account.id)) : null;
+  if (stateOf(me) !== 'approved') {
+    // Nobody answered in time: the app offers to try again.
+    const status = stateOf(me) === 'waiting' && me.created_at < now() - WAIT_MS ? 'expired' : stateOf(me);
+    return json({ status, account: accountOut, device: deviceView(me), number: await pairNumber(me.public_key) });
+  }
+  const devices = await env.DB.prepare('SELECT * FROM devices WHERE account_id = ? AND denied_at IS NULL AND (approved_at IS NOT NULL OR created_at >= ?) ORDER BY created_at')
+    .bind(me.account_id, now() - WAIT_MS)
+    .all<DeviceRow>();
+  const list = await Promise.all(
+    devices.results.map(async d => ({ ...deviceView(d), ...(stateOf(d) === 'waiting' ? { number: await pairNumber(d.public_key) } : {}) })),
+  );
+  return json({ status: 'approved', account: accountOut, device: deviceView(me), devices: list });
+}

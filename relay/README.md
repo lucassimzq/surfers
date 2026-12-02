@@ -1,0 +1,83 @@
+# Relay
+
+A small server on Cloudflare that lets your Mac and iPhone reach each other without Tailscale. It does three things:
+
+- **Accounts.** People sign in with Apple, Google or a 6-digit email code. Ways in that share a verified email are one account. Each sign-up is one account, which gives the owner growth numbers.
+- **Devices.** Each account has a list of devices (Mac, iPhone). The first device is in at once. With `DEVICE_APPROVAL=1`, every later one waits until a device already in allows it (a 2-digit number shows on both). Any device can remove the others, or delete the account.
+- **One room per account.** Every device keeps a WebSocket open to its account's room (a Cloudflare Durable Object), and the room passes messages between them. The apps seal messages end to end, so the room can't read them.
+
+**Address: https://relay.heysurfers.com** (worker `surfers-relay` on the owner's Cloudflare account).
+
+The contract for the apps is [docs/relay-api.md](../docs/relay-api.md). The plan behind it: https://claude.ai/artifact/67UrZ44bTQ6uVoEqUAyutc
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make relay-dev` | Runs the relay on this computer at http://localhost:8787 with a **test sign-in** (type any email, no Google). Also makes `relay/.dev.vars` the first time, with admin password `admin` |
+| `make relay-check` | Typecheck and tests (part of `make check`) |
+| `make relay-deploy` | Updates the database tables and puts the relay live. First time: see below |
+| `make relay-push-key P8=… TEAM_ID=…` | Gives the live relay the app's APNs key for iPhone notifications, once |
+
+Growth numbers: open `/admin` on the relay. Counts only: accounts, new and active accounts, days used, accounts with a Mac and an iPhone, sign-ups per day and by way in, app and system versions, and the AIs connected. Behind Cloudflare Access when `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set (see below); otherwise any user name and the password `ADMIN_PASSWORD`.
+
+## Put it live the first time
+
+You need a Cloudflare account (the free plan is enough to start) and a Google Cloud project. I wrote these steps from memory of both dashboards, so menu names may have moved.
+
+1. **Cloudflare.** Add the domain (heysurfers.com) to the Cloudflare account, so its DNS is on Cloudflare. In `relay/`: `npx wrangler login`, then `npx wrangler d1 create surfers-relay`. Put the `database_id` it prints into `wrangler.jsonc`.
+2. **First deploy.** `make relay-deploy`. Wrangler puts the relay on `relay.heysurfers.com` (the `routes` entry makes the DNS record and certificate) and on `https://surfers-relay.<your-subdomain>.workers.dev`. Sign-in doesn't work yet.
+3. **Google sign-in key.** In Google Cloud Console:
+   - APIs & Services, OAuth consent screen: External, app name, support email. Scopes: `openid`, `email`, `profile` only. While it says Testing, only the test users you add can sign in; switch it to In production to let anyone in. (I believe these three scopes don't need Google's review. Not checked.)
+   - Credentials, Create credentials, OAuth client ID, type **Web application**. Authorised redirect URI: `<relay address>/v1/auth/google/callback`.
+4. **Give the relay the key.** Put the client ID in `wrangler.jsonc` under `vars.GOOGLE_CLIENT_ID`. Then `npx wrangler secret put GOOGLE_CLIENT_SECRET` and `npx wrangler secret put ADMIN_PASSWORD`.
+5. `make relay-deploy` again. `GET /` on the relay should now list `"signIn": ["google"]`.
+
+The test sign-in never works on a live address: it needs `ALLOW_TEST_SIGN_IN=1` and a localhost or `.test` host.
+
+## Gmail, Calendar and Drive connectors
+
+The gallery's Google servers sign in with the same Google client as Surfers sign-in, through the relay (`src/google.ts`, contract in `docs/relay-api.md`, "Google connectors"). Once, in the same Google Cloud project:
+
+1. APIs & Services, Library: turn on Gmail API, Gmail MCP API, Google Calendar API, Calendar MCP API, Google Drive API and Drive MCP API.
+2. Google Auth Platform, Clients, the Web client: tick **Use this client for an AI-powered agent**. The redirect URI is the one already there.
+3. Google Auth Platform, Data access: add the Gmail, Calendar and Drive scopes listed in `app/src/server/mcp-catalog.ts`.
+4. `make relay-deploy` (it adds the `google_links` table).
+
+Gmail and Drive read access are restricted scopes: until Google verifies the app (with a yearly security assessment), only test users added under Audience can connect, and they see an unverified-app warning. To keep that review apart from sign-in, make a second Web client and set `GOOGLE_MCP_CLIENT_ID` (var) and `GOOGLE_MCP_CLIENT_SECRET` (secret); add `<relay address>/v1/auth/google/callback` to it.
+
+## iPhone notifications
+
+The relay sends them with the app's APNs key (`src/push.ts`). Once, with the `.p8` key from Apple Developer, Keys (tick Apple Push Notifications service):
+
+`make relay-push-key P8="$HOME/Downloads/AuthKey_<KeyID>.p8" TEAM_ID=<Team ID>`, then `make relay-deploy` (it adds the push token columns). Dragging the .p8 file into Terminal pastes its full path (quote it if it has spaces); `~` works too.
+
+It stores `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` as secrets. The topic is `APNS_TOPIC` in `wrangler.jsonc`, the iPhone app's bundle id. Without the key, `POST /v1/push/send` answers 503 and nothing else changes. One key works for development and App Store builds; the phone says which Apple server to use when it signs up.
+
+## Email codes
+
+The relay emails 6-digit sign-in codes (`src/email.ts`). Codes last 10 minutes and allow 5 tries; one address gets at most 5 codes an hour and one IP 20. It needs a domain on Cloudflare DNS:
+
+1. Cloudflare dashboard, Email, Email Service: onboard the domain (it adds the DNS records). Needs the Workers Paid plan.
+2. In `wrangler.jsonc`, uncomment `"send_email": [{ "name": "EMAIL" }]`; it uses `vars.EMAIL_FROM` (already `"Surfers <hello@heysurfers.com>"`).
+3. `make relay-deploy`. `GET /` now lists `email`.
+
+Fallback: `npx wrangler secret put RESEND_API_KEY` sends through Resend instead (still needs a domain verified there). Locally, the test relay answers `testCode` instead of sending.
+
+## Sign in with Apple
+
+In Apple Developer, Certificates, Identifiers & Profiles:
+
+1. The iPhone app's App ID (`com.heysurfers.ios`): tick **Sign in with Apple**. Set `vars.APPLE_BUNDLE_ID` to `"com.heysurfers.ios"`. The phone uses the native sheet and posts Apple's token to `POST /v1/auth/apple`.
+2. For the Mac's browser flow: Identifiers, **Services IDs**, new one (`com.heysurfers.web`), tick Sign in with Apple, primary App ID above, domain `relay.heysurfers.com`, return URL `https://relay.heysurfers.com/v1/auth/apple/callback`. Set `vars.APPLE_SERVICE_ID` to it.
+3. `make relay-deploy`. `GET /` now lists `apple`.
+
+The relay checks Apple's ID token against Apple's published keys and never exchanges the code, so no Apple key file is needed.
+
+## Turning on device approval
+
+Set `vars.DEVICE_APPROVAL` to `"1"` and deploy, **only once the Mac and iPhone apps that show the Allow dialog are out**: older apps can't allow anyone, so their users would be stuck. Devices already signed in stay in.
+
+## Cloudflare Access on /admin
+
+Zero Trust, Access, Applications, add a self-hosted app for `<relay host>/admin` with a policy that only lets your email in. Put the team domain (`<team>.cloudflareaccess.com`) in `vars.ACCESS_TEAM_DOMAIN` and the app's AUD tag in `vars.ACCESS_AUD`, then deploy. The relay checks Access's signed token on every visit, and the password stops working.

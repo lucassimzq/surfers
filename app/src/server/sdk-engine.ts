@@ -1,0 +1,175 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import fs from 'node:fs';
+// The Agent SDK is loaded on the first turn that needs it, not at start (about 70 ms of the server's start-up).
+import type { SDKMessage, SDKUserMessage, HookCallback, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { inlineImage } from './attachments.js';
+import { friendlySpawnError, isEnoexec, spawnBin } from './cli-engine.js';
+import type { Engine, TurnRequest, TurnResult } from './engine.js';
+import { forwardMessage, freshFrom, lostSession } from './engine.js';
+import type { AgentProcesses } from './agent-processes.js';
+import { TOOLS_SERVER } from './tools-server.js';
+import { TurnTiming } from './turn-timing.js';
+
+/** Runs the app's own rules before auto mode's check model. No decision leaves it to the check model. */
+function preCheckHook(check: NonNullable<TurnRequest['preCheck']>): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {};
+    if (input.mcp_server?.source === 'sdk' && input.mcp_server.name === TOOLS_SERVER) return {};
+    const d = check(input.tool_name, (input.tool_input || {}) as Record<string, unknown>);
+    if (!d) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: d.decision,
+        ...(d.decision === 'deny' ? { permissionDecisionReason: d.message } : {}),
+      },
+    };
+  };
+}
+
+const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
+
+/**
+ * The real engine: one Claude Agent SDK query per turn, resuming the session by id.
+ * Type-checked against @anthropic-ai/claude-agent-sdk 0.3.322. Not run yet: it needs an API key.
+ */
+export class SdkEngine implements Engine {
+  kind = 'sdk' as const;
+  constructor(
+    private procs?: AgentProcesses,
+    /** Which Claude Code to run (yours, or the app's download). Without one the SDK looks next to itself. */
+    private claudePath?: () => Promise<string | undefined>,
+  ) {}
+
+  /** Starts Claude Code the way the SDK would, but keeps its process id so a quit or the next start can stop it. */
+  private spawner(timing?: TurnTiming) {
+    const procs = this.procs;
+    if (!procs) return {};
+    return {
+      spawnClaudeCodeProcess: (o: SpawnOptions) => {
+        const child = spawnBin(o.command, o.args, { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+        timing?.spawned();
+        child.stderr.resume(); // never let a full stderr pipe block it
+        procs.track(child.pid);
+        child.on('exit', () => procs.untrack(child.pid));
+        return child;
+      },
+    };
+  }
+
+  async run(req: TurnRequest): Promise<TurnResult> {
+    const r = await this.once(req);
+    // Claude Code doesn't have the earlier session (cleared, or made on another Mac): a new one starts from the recap.
+    if (r.lost && req.sessionId) return this.once(freshFrom(req));
+    return r;
+  }
+
+  private async once(req: TurnRequest): Promise<TurnResult> {
+    if (!req.apiKey) return { error: 'Add your Claude API key in Settings first.' };
+    const exe = await this.claudePath?.();
+    if (this.claudePath && !exe) return { error: 'Claude Code isn’t on this Mac yet. Settings, Agents and models shows its download.' };
+    const { query, createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
+    const server = createSdkMcpServer({
+      name: TOOLS_SERVER,
+      version: '0.1.0',
+      tools: req.tools.map((t) =>
+        tool(t.name, t.description, t.shape, async (args) => {
+          const out = await t.run(args);
+          if (typeof out === 'string') return { content: [{ type: 'text' as const, text: out }] };
+          return { content: [{ type: 'text' as const, text: out.text }, ...(out.image ? [{ type: 'image' as const, data: out.image, mimeType: out.mime || 'image/jpeg' }] : [])] };
+        }),
+      ),
+    });
+    const abort = new AbortController();
+    let activeQuery: { interrupt?: () => Promise<unknown> } | null = null;
+    let killTimer: NodeJS.Timeout | null = null;
+    const onAbort = () => {
+      endInput();
+      if (activeQuery?.interrupt) {
+        void activeQuery.interrupt().catch(() => undefined);
+        killTimer = setTimeout(() => abort.abort(), 1500);
+        killTimer.unref?.();
+      } else {
+        abort.abort();
+      }
+    };
+    let sessionId = req.sessionId;
+    const timing = new TurnTiming('sdk', req.role);
+    // With images attached, the prompt is one user message with the images first, sent as a stream.
+    // The stream stays open until the turn's result, so the run is not cut short when input ends.
+    const images = (req.attachments || []).filter(inlineImage);
+    let endInput = () => {};
+    const inputDone = new Promise<void>((r) => (endInput = r));
+    async function* withImages(): AsyncIterable<SDKUserMessage> {
+      const content: any[] = images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: fs.readFileSync(f.path).toString('base64') } }));
+      content.push({ type: 'text', text: req.prompt });
+      yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
+      await inputDone;
+    }
+    req.signal.addEventListener('abort', onAbort, { once: true });
+    if (req.signal.aborted) {
+      endInput();
+      return { sessionId, error: 'Stopped' };
+    }
+    try {
+      const q = query({
+        prompt: images.length ? withImages() : req.prompt,
+        options: {
+          cwd: req.cwd,
+          additionalDirectories: req.extraDirs,
+          model: req.model || undefined,
+          effort: req.effort === 'ultra' ? 'max' : req.effort,
+          // Summarized thinking, shown inside the phases of a run.
+          thinking: { type: 'adaptive', display: 'summarized' },
+          // Words as they are written, shown in a live bubble (M06, live-text.ts).
+          includePartialMessages: true,
+          resume: req.sessionId,
+          abortController: abort,
+          ...this.spawner(timing),
+          ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
+          // Only the repos' own CLAUDE.md and settings, not the user's global ones,
+          // so global allow rules cannot skip the permission checks below.
+          settingSources: ['project'],
+          systemPrompt: { type: 'preset', preset: 'claude_code', append: req.system },
+          tools: req.role === 'lead' ? LEAD_TOOLS : { type: 'preset', preset: 'claude_code' },
+          // Only the app's own server and the ones you switched on in Settings: never a repo's .mcp.json or ~/.claude.
+          mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: server },
+          strictMcpConfig: true,
+          disallowedTools: req.disallowedTools,
+          allowedTools: req.tools.map((t) => `mcp__${TOOLS_SERVER}__${t.name}`),
+          // 'default' keeps every decision with canUseTool; 'auto' lets the SDK's check model approve what it is sure of.
+          permissionMode: req.permissionMode === 'auto' ? 'auto' : 'default',
+          ...(req.permissionMode === 'auto' && req.preCheck ? { hooks: { PreToolUse: [{ hooks: [preCheckHook(req.preCheck)] }] } } : {}),
+          env: { ...process.env, ...req.env, ANTHROPIC_API_KEY: req.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: 'surfers/0.1.0', ...(req.baseUrl ? { ANTHROPIC_BASE_URL: req.baseUrl } : {}) },
+          canUseTool: async (name, input, opts) => {
+            if (opts.mcpServer?.source === 'sdk' && opts.mcpServer.name === TOOLS_SERVER) return { behavior: 'allow', updatedInput: input };
+            const p = await req.canUseTool(name, input);
+            return p.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: p.message };
+          },
+        },
+      });
+      activeQuery = q;
+      for await (const m of q as AsyncIterable<SDKMessage>) {
+        if ('session_id' in m && m.session_id) sessionId = m.session_id;
+        timing.saw(m);
+        forwardMessage(m, req);
+        if (m.type === 'result') endInput();
+        if (m.type === 'result' && m.subtype !== 'success') {
+          if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
+          if (lostSession(m)) return { lost: true, error: 'The run stopped: ' + m.subtype.replace(/_/g, ' ') };
+          return { sessionId, error: 'The run stopped: ' + m.subtype.replace(/_/g, ' ') };
+        }
+      }
+      if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
+      return { sessionId };
+    } catch (e) {
+      endInput();
+      if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
+      return { sessionId, error: isEnoexec(e) ? friendlySpawnError(e) : (e as Error).message };
+    } finally {
+      timing.end();
+      if (killTimer) clearTimeout(killTimer);
+      req.signal.removeEventListener('abort', onAbort);
+    }
+  }
+}

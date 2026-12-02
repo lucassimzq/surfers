@@ -1,0 +1,176 @@
+# Relay API
+
+How the Mac and iPhone apps use the relay (`relay/`). The relay knows accounts, devices and who is online. It never sees what devices say to each other: the apps seal every message end to end before sending it.
+
+All JSON. Errors are `{ "error": "<code>", "message"?: "…" }` with a matching status.
+
+## Sign-in
+
+Three ways in: Apple, Google and a 6-digit email code. Locally, `make relay-dev` also offers `provider: "test"`. `GET /` lists what this relay offers: `{ service, signIn: ["apple", "google", "email"] }`. Show only those buttons.
+
+Every way in ends with the same answer (below, "Signed in"). Ways in that share an email the provider verified are one account; Apple's Hide My Email addresses match nothing else, so they make their own account.
+
+### Browser flow (Google; Apple on the Mac)
+
+1. Make a random `verifier` (32 random bytes, base64url, 43 characters) and keep it. `challenge` = base64url(SHA-256(verifier)).
+2. `POST /v1/auth/start` `{ provider, challenge, returnTo }` → `{ flow, url, expiresAt }`.
+   - `returnTo: "page"` (Mac): after Google, the browser shows "You're signed in, go back to the app".
+   - `returnTo: "app"` (iPhone, in `ASWebAuthenticationSession`): after Google, the relay redirects to `surfers://signed-in?flow=<flow>` (with `&error=1` if it failed).
+3. Open `url` in the browser (Mac) or the sign-in sheet (iPhone).
+4. `POST /v1/auth/finish` `{ flow, verifier, device: { name, kind, publicKey } }`
+   - `202 { status: "waiting" }`: not done in the browser yet. The Mac asks again every 2 seconds; the iPhone asks once the sheet returns.
+   - `200`: signed in (below).
+   - `403 wrong_verifier`, `410 expired` (10 minutes, or already used), `400 sign_in_failed`, `409 too_many_devices` (20 per account).
+
+`provider: "apple"` sends the browser to Apple, which posts back to `/v1/auth/apple/callback`; the relay checks Apple's ID token with Apple's published keys and a nonce tied to the flow.
+
+### Sign in with Apple on the iPhone (native sheet)
+
+Make a random `nonce` (16 to 128 characters), ask `ASAuthorizationAppleIDProvider` with `request.nonce = hex(SHA-256(nonce))` and scopes `.fullName, .email`, then:
+
+`POST /v1/auth/apple` `{ identityToken, nonce, name?, device }`. `identityToken` is the credential's token as text; `name` is the full name Apple gives (only the first time). `200` signed in, `403 bad_token`, `429 slow_down`.
+
+### Email code
+
+1. `POST /v1/auth/email/start` `{ email }` → `200 { sent: true, expiresAt }`. `400 bad_email`, `429 slow_down` (5 codes an hour per address, 20 per IP), `502 email_failed`, `503 email_not_set_up`. The test relay adds `testCode`.
+2. `POST /v1/auth/email/verify` `{ email, code, device }` → `200` signed in. `400 wrong_code` with `triesLeft`; `410 expired` (10 minutes, 5 wrong tries, or used). Send the code as soon as the 6th digit is typed. On the iPhone, mark the field `.oneTimeCode` so "From Mail" fills it.
+
+### Signed in
+
+`200 { status, newAccount, token, account, device, number? }`. Keep `token` in the Keychain. It is shown once.
+
+- `status: "signed_in"`: in.
+- `status: "waiting_for_approval"`: another device of the account must allow this one first. Show `number` (2 digits) and poll `GET /v1/me` every 2 seconds, or after a `{"t":"devices"}`-style nudge, until `status` changes.
+
+`account` is `{ id, email, name, createdAt, methods }`; `methods` lists the ways in linked to it (`apple`, `email`, `google`).
+
+`device` may also carry `model` ("MacBook Air"), `appVersion` and `osVersion` (each optional, short text).
+
+`kind` is `mac`, `iphone` or `computer`. `publicKey` is the device's X25519 public key, raw 32 bytes, base64url. Make the key pair once per install and keep the private half in the Keychain.
+
+The relay asks Google for `openid email profile` and Apple for `name email` only, and keeps the provider's account id, the email (if verified) and the name. It never holds a Google or Apple token.
+
+## Allowing a new device
+
+With `DEVICE_APPROVAL=1` on the relay (turned on once apps that can answer are out), the first device of an account is in at once and every later one waits:
+
+- **The new device** gets `waiting_for_approval` and a token that reaches only `GET /v1/me` and `POST /v1/signout` (everything else is `403 waiting_for_approval` or `403 denied`). `GET /v1/me` answers `{ status, account, device, number }` with `status` `waiting`, `approved`, `denied` (show "This Mac wasn't allowed" and Try again: sign out, then sign in again) or `expired` (nobody answered in 30 minutes; same Try again).
+- **Devices already in** hear `{"t":"devices"}` on the room and see it in `GET /v1/me` with `state: "waiting"`, `number`, `model` and `place` (a rough place like "Austin, US"). Phones with notifications on also get a plain alert from the relay: `{ aps: { alert: { title: "Allow this Mac?", body }, category: "ALLOW_DEVICE" }, ao: { allow: "<deviceId>" } }`, without `mutable-content`.
+- **Answer** with `POST /v1/devices/:id/allow` or `/deny` → `204`. `404` not on your account, `409` already answered the other way, `410 expired`.
+
+**The number.** `number` = the first two bytes of SHA-256(raw public key), big-endian, mod 100, as two digits. The answering device should work it out from the waiting device's `publicKey` itself rather than trust the relay's `number`, so a relay that swapped the key would show a different number.
+
+## Devices
+
+Every call below sends `Authorization: Bearer <token>`. A removed device gets `401 signed_out`.
+
+| Call | Answer |
+|---|---|
+| `GET /v1/me` | `{ status: "approved", account, device, devices: [...] }`. Each device: `{ id, name, kind, publicKey, createdAt, lastSeenAt, push, state, model, appVersion, osVersion, place }`, plus `number` when `state` is `waiting`. `push` is true once the device signed up for notifications (the token itself is never sent). Only talk to devices whose `state` is `approved`. A device not allowed yet sees only itself (above) |
+| `PUT /v1/me` `{ appVersion?, osVersion?, model?, ais? }` | What Surfers counts about this device. Send at launch and when it changes. `ais` is the names of the AIs connected (`["claude", "codex"]`, up to 12). `204` |
+| `DELETE /v1/account` | Delete the account from any device: every device is signed out (connections close with 4001) and the account, its ways in and its counts are erased. Projects and chats stay on the Mac. `204` |
+| `DELETE /v1/devices/:id` | Remove a device of your account, from any of your devices (the phone can remove the Mac too). Its connection drops at once (close code 4001). `204` |
+| `POST /v1/signout` | Remove this device. `204` |
+| `POST /v1/pair` `{ name? }` | Mint a single-use 10-minute 6-digit code (`{ code: "849-201", expiresAt }`) for pairing a remote computer (`surfers-node` on a BYO VPS or Surfers Cloud) |
+| `POST /v1/pair/claim` `{ code, device }` | Unauthenticated. Consumes the pairing code once and adds `device` (`kind: "computer"` only) to the account. Returns the same `{ status, token, account, device, number? }` shape as sign-in (`waiting_for_approval` when `DEVICE_APPROVAL=1`) |
+
+Connected devices are told when the list changes (`{"t":"devices"}` on the room) so their lists update.
+
+**What the relay counts.** Sign-ups, days used (per account, per UTC day), devices with model and app and system versions, and the AIs connected. Never chats, files, prompts or projects.
+
+## The room
+
+`GET /v1/connect` with WebSocket upgrade. One connection per device; connecting again closes the old one (code 4002).
+
+Text messages, JSON:
+
+| Direction | Message | Meaning |
+|---|---|---|
+| → | `{"t":"ping"}` | Send every 20 seconds. Answered `{"t":"pong"}` without waking the room, so idle connections cost nothing |
+| → | `{"t":"send","to":"<deviceId>","id":"…","data":"…"}` | Pass `data` (sealed, any string) to one device. `id` (64 characters max) comes back with it, to match answers to requests |
+| → | `{"t":"send","to":"*","data":"…"}` | Pass `data` to every other connected device of the account |
+| ← | `{"t":"hello","you":"<deviceId>","online":[…]}` | Right after connecting |
+| ← | `{"t":"msg","from":"<deviceId>","id":"…","data":"…"}` | A message from another device |
+| ← | `{"t":"offline","to":"<deviceId>","id":"…"}` | That device isn't connected (the Mac is asleep or closed) |
+| ← | `{"t":"presence","online":[…]}` | Someone connected or left |
+| ← | `{"t":"devices"}` | The device list changed: fetch `GET /v1/me` |
+| ← | `{"t":"error","code":"too_big"\|"bad_message"\|"text_only"}` | |
+
+A message is at most 512 KB. The apps split bigger things (files) into parts.
+
+## What the apps put inside `data`
+
+The phone makes the same calls it made over Tailscale (`docs/phone-api.md`), sealed so the relay only sees the envelope above. Mac: `app/src/server/relay-link.ts` and `relay-crypto.ts`. iPhone: `Sources/Net/RelayCrypto.swift` and `RelayLink.swift`.
+
+**The key two devices share.** `shared = X25519(myPrivate, theirPublic)`, then `key = HKDF-SHA256(ikm: shared, salt: "ao-relay-v1", info: min(pubA, pubB) ‖ max(pubA, pubB), 32 bytes)`. The public keys are the raw 32 bytes from `GET /v1/me`; min and max compare bytes.
+
+**Sealing.** ChaCha20-Poly1305 (RFC 8439) with a random 12-byte nonce and associated data `"ao1\n" + fromDeviceId + "\n" + toDeviceId + "\n" + id`, so the relay can't bounce a message back or relabel it. The sealed text is base64url(nonce ‖ ciphertext ‖ tag), which is CryptoKit's `ChaChaPoly.SealedBox.combined`.
+
+**Parts.** `data` is `"<part>/<parts>/<text>"`, counting from 1. Sealed text over 256 KB is split into several room messages with the same `id`; the receiver joins them in order.
+
+**Inside**, JSON:
+
+| From | Message |
+|---|---|
+| Phone → Mac | `{ "t": "req", "method": "GET", "path": "/api/state", "headers": { "content-type": "…", "x-surfers-name": "…" }, "body": "<base64>" \| null }` |
+| Mac → phone | `{ "t": "res", "status": 200, "headers": { "content-type": "…" }, "body": "<base64>" }`, same `id` as the request |
+| Mac → each connected device | `{ "t": "event", "what": "changed" \| "computers" \| "agents" }`, in place of the old event stream |
+
+**Deflated answers.** A request whose `headers` carry `"accept-encoding": "deflate"` may get its answer deflated: `body` is then raw DEFLATE (RFC 1951; Apple's `COMPRESSION_ZLIB`, Node's `deflateRaw`) of the real body, and the answer's `headers` carry `"content-encoding": "deflate"`. The Mac does it for JSON and text answers of 1 KB or more (`encodeAnswer` in `app/src/server/relay-link.ts`); `GET /api/state` shrinks about 4x (1.9 MB to 0.5 MB on a real Mac, 3.5 MB to 0.9 MB on the wire). Always check `content-encoding`: a Mac from before 2026-11-22 ignores the header and answers plain, and phones that don't ask always get plain answers.
+
+The Mac answers only requests that open with the key of a device the relay lists for the account, and only for the phone's routes (`PHONE_ROUTES`); everything else is 404. Answers over 25 MB are refused with 413.
+
+**Sandbox screens** (since 2026-11-27, `app/src/server/screen-relay.ts`). `POST /api/computers/:id/screen` answers `{ url: "/sbx/<ticket>/vnc.html?…", relay: true }`; the ticket works only for the device that asked, and never on the Mac's own local server. The phone gets the noVNC page and its files with ordinary sealed `GET /sbx/<ticket>/…` requests, and noVNC's websocket rides sealed room messages, each with a fresh `id`:
+
+| From | Message |
+|---|---|
+| Phone → Mac | `{ "t": "sbx_open", "sid": "…", "ticket": "…", "protocols": ["binary"] }`, `{ "t": "sbx_send", "sid", "data": "<base64>" }`, `{ "t": "sbx_close", "sid" }` |
+| Mac → phone | `{ "t": "sbx_opened", "sid", "protocol" }`, `{ "t": "sbx_data", "sid", "data": "<base64>" }`, `{ "t": "sbx_closed", "sid", "reason"? }` |
+
+The Mac gathers screen data for 25 ms (or 160 KB) before sending, so a busy screen is at most ~40 messages a second (the relay bills messages coming in, 20 to a request). A device that leaves the room has its screens closed. The relay needed no change for this.
+
+## Notifications
+
+The relay sends iPhone notifications with the app's own APNs key (relay secrets `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, set once with `make relay-push-key`; topic `APNS_TOPIC`, the iPhone app's bundle id). Users set nothing up. What a notification says is sealed by the Mac for the phone with the same keys as room messages, so the relay passes along a blob it can't read. Code: `relay/src/push.ts`; Mac side `app/src/server/phone-push.ts`; when the Mac sends one: `docs/phone-api.md`, "Notifications".
+
+| Call | Answer |
+|---|---|
+| `PUT /v1/push` `{ token, environment }` | The phone signs itself up: its APNs device token in hex, and `sandbox` (development builds, api.sandbox.push.apple.com) or `production` (TestFlight and App Store). Registering again replaces it; a token another device had is moved to this one. `204`, or `400 bad_token` / `bad_environment` |
+| `DELETE /v1/push` | Stop notifications to this device. `204`. Removing the device or signing out drops the token too |
+| `POST /v1/push/send` `{ to, type, id, sealed, badge, collapseId? }` | Send one to a device of the same account. `type` is `alert` or `clear`. `id` (1 to 64 of `A-Za-z0-9_-`) is the id the sender sealed with. `sealed` is base64url, at most 3000 characters. `badge` is a whole number. `collapseId` (same characters, 64 max) replaces an earlier alert with the same value. `200 { sent: true }`; `404 no_such_device` (not on your account); `410 no_push_token` (it never signed up, or Apple says the token is gone, and the relay forgot it); `502 apns_refused` with Apple's reason; `503 push_not_set_up` (no APNs key on this relay) |
+
+**What goes to Apple.** An alert, with `apns-push-type: alert`, priority 10 and `apns-collapse-id` when given:
+
+```json
+{"aps": {"alert": {"title": "Surfers", "body": "Open to see what’s new."}, "sound": "default", "badge": 2, "mutable-content": 1},
+ "ao": {"from": "<sender deviceId>", "id": "<seal id>", "sealed": "<base64url>"}}
+```
+
+The iPhone's notification service extension opens `sealed` and replaces the title, body, category and thread before it shows. If it can't (no keys yet, out of time), the generic line above shows. A clear goes as `apns-push-type: background`, priority 5: `{"aps": {"content-available": 1, "badge": 1}, "ao": {"from", "id", "sealed"}}`.
+
+**Opening it.** `open(key(from, me), sealed, from, me, id)` exactly like a room message, with the key shared with the `from` device (its public key is in `GET /v1/me`). The extension runs in its own process, so the phone's private key and the Mac's public key have to be where it can read them (an App Group keychain). Inside, JSON:
+
+| `t` | Fields |
+|---|---|
+| `notify` | `title`, `body`, `category` (`NEEDS_PERMISSION`, `NEEDS`, `READY`, `DONE`, the notification category for the buttons), `threadId` (the project id), `ao: { kind, projectId, taskId?, askId?, id }` |
+| `clear` | `ids`: notification ids (`ao.id` of earlier alerts) to remove from Notification Center, at most 20 per push |
+
+What the relay and Apple still see: that something was sent, when, to which device, the badge number and the collapse id (a hash of `ao.id`, nothing readable).
+
+**What this protects, honestly.** The relay can't read or change what your devices say. It does hand out the public keys. With device approval on, a new device only gets in once you allow it on a device you already have, and the 2-digit number (worked out from the key on both screens) lets you catch a swapped key, roughly 99 times in 100. With approval off, someone who controlled the relay or your sign-in could add their own device.
+
+## Google connectors
+
+Gmail, Google Calendar and Google Drive in the MCP gallery sign in with Surfers' own Google client, so nobody makes a Google Cloud project. Google's MCP servers don't let apps register themselves, and a Web client's secret can't ship in the Mac app, so the relay does the two steps that need the secret: trading the code and renewing. It keeps no Google tokens. The client is `GOOGLE_MCP_CLIENT_ID` / `GOOGLE_MCP_CLIENT_SECRET` when set, else the sign-in client (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`). Google sends the person back to the same `/v1/auth/google/callback` as Surfers sign-in. Code: `relay/src/google.ts`; Mac side `app/src/server/google-relay.ts`. People who saved their own Google Cloud client in the gallery keep signing in with it, on the Mac alone.
+
+All three need an allowed device's token.
+
+| Call | Answer |
+|---|---|
+| `POST /v1/google/start` `{ scopes, publicKey }` | `scopes`: 1 to 20 `https://www.googleapis.com/auth/…` scopes. `publicKey`: a fresh X25519 public key (raw 32 bytes, base64url) for this one sign-in. `200 { flow, url, expiresAt }`: open `url` (offline access, so Google sends a refresh token). `400 bad_scopes` / `bad_key`; `503 google_not_set_up` |
+| `POST /v1/google/finish` `{ flow }` | `202 { status: "waiting" }` until Google sends the person back; then, once, `200 { status: "done", epk, sealed }`. Only the device that started it can collect it. `400 sign_in_failed` with why (cancelled, Google's error); `410 expired` after 10 minutes or once collected |
+| `POST /v1/google/refresh` `{ refreshToken }` | `200 { access_token, expires_in?, scope?, token_type }`. `400 google_signed_out` when Google ended the sign-in (`invalid_grant`): sign in again. `502 google_error`; `429 slow_down` past 240 an hour per device |
+
+**Sealing.** X25519 between `epk` and `publicKey`, then HKDF-SHA256 (salt `surfers-google-v1`, info the flow id) to an AES-256-GCM key. `sealed` is base64url(12-byte IV ‖ ciphertext ‖ 16-byte tag), with the flow id as additional data. Inside: `{ access_token, refresh_token, expires_in, scope, token_type }`.
+
+**Google Cloud setup, once.** On the Google client the relay uses: tick "Use this client for an AI-powered agent"; in its project turn on `gmail.googleapis.com`, `gmailmcp.googleapis.com`, `calendar-json.googleapis.com`, `calendarmcp.googleapis.com`, `drive.googleapis.com` and `drivemcp.googleapis.com`; add the scopes from `app/src/server/mcp-catalog.ts` to the consent screen (Data access). Gmail and Drive read scopes are restricted: until Google verifies the app, only test users on the consent screen can connect, and they see an unverified-app warning.

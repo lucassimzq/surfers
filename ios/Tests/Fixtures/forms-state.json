@@ -1,0 +1,534 @@
+{
+ "projects": [
+  {
+   "id": "p_abc09d18af93",
+   "kind": "project",
+   "name": "Job applications",
+   "face": "r",
+   "avatar": "lightbulb",
+   "folders": [
+    {
+     "path": "/tmp/claude-0/-home-user/4e2b0d55-11a7-5dd1-b01b-2109fef7e03e/scratchpad/notes",
+     "name": "notes",
+     "isGit": false,
+     "host": "none"
+    }
+   ],
+   "model": "claude-opus-5-5",
+   "effort": "medium",
+   "leadBusy": false,
+   "pending": [],
+   "createdAt": 1795012208936,
+   "lastActivity": 1795012209196,
+   "lastLine": "Start a task to fill the four job forms, with a questionnair: asked you 13 questions",
+   "seenAt": 1795012301600,
+   "mcp": [],
+   "leadStep": "",
+   "leadSessionId": "dc5cbc25-7e7c-408f-891c-029bc5ffd640"
+  },
+  {
+   "id": "p_ed10208894b1",
+   "kind": "bot",
+   "name": "Visa job hunter",
+   "job": "Apply for NZ roles with visa sponsorship",
+   "face": "k",
+   "avatar": "magnifier",
+   "folders": [],
+   "model": "claude-opus-5-5",
+   "effort": "medium",
+   "leadBusy": false,
+   "pending": [],
+   "createdAt": 1795012208895,
+   "lastActivity": 1795012306113,
+   "lastLine": "Thanks. This is the fake engine, so I only counted them: 13 answers came back by question.",
+   "seenAt": 1795012306220,
+   "mcp": [],
+   "leadStep": "",
+   "leadSessionId": "02a5cd83-4966-4632-8e4f-fa2e268ce61b"
+  }
+ ],
+ "tasks": [
+  {
+   "id": "t_c7538d3027ea",
+   "projectId": "p_abc09d18af93",
+   "title": "Start a task to fill the four job forms, with a questionnair",
+   "brief": "Start a task to fill the four job forms, with a questionnaire for me first",
+   "model": "claude-opus-5-5",
+   "effort": "medium",
+   "status": "needs",
+   "busy": false,
+   "line": "Asked you 13 questions.",
+   "steps": [],
+   "branch": "ao/start-a-task-to-fill-the-four-job-forms--27ea",
+   "dir": "/tmp/claude-0/-home-user/4e2b0d55-11a7-5dd1-b01b-2109fef7e03e/scratchpad/aodata/worktrees/p_abc09d18af93/t_c7538d3027ea",
+   "folders": [
+    "/tmp/claude-0/-home-user/4e2b0d55-11a7-5dd1-b01b-2109fef7e03e/scratchpad/notes"
+   ],
+   "worktrees": [],
+   "allowShell": false,
+   "createdAt": 1795012209072,
+   "seenAt": 1795012209072,
+   "updatedAt": 1795012209196,
+   "question": {
+    "kind": "form",
+    "text": "Asked you 13 questions.",
+    "options": [],
+    "formId": "m_2a96a31d3fd9",
+    "id": "q_ebec3d2cd72c"
+   },
+   "sessionId": "aa4f7373-1ade-4491-baa7-e80356cde9dc"
+  }
+ ],
+ "messages": [
+  {
+   "projectId": "p_ed10208894b1",
+   "role": "user",
+   "text": "Let's start with a questionnaire for my basic info first, then fill everything you know.",
+   "id": "m_4e343087751b",
+   "at": 1795012208915
+  },
+  {
+   "projectId": "p_abc09d18af93",
+   "role": "user",
+   "text": "Start a task to fill the four job forms, with a questionnaire for me first",
+   "id": "m_27b99fb4a969",
+   "at": 1795012208948
+  },
+  {
+   "projectId": "p_ed10208894b1",
+   "role": "assistant",
+   "text": "Answer what you can and skip the rest. Where I had a good guess I filled it in, so check those.",
+   "id": "m_97f4206e3c01",
+   "at": 1795012209040
+  },
+  {
+   "projectId": "p_ed10208894b1",
+   "role": "form",
+   "text": "A few details before I fill the forms",
+   "form": {
+    "spec": {
+     "title": "A few details before I fill the forms",
+     "sections": [
+      {
+       "title": "Contact and identity",
+       "questions": [
+        {
+         "id": "name",
+         "label": "Name on forms",
+         "type": "choice",
+         "help": "Used on all four forms.",
+         "options": [
+          "Sim Zhen Quan, preferred name Lucas",
+          "Lucas Sim everywhere"
+         ],
+         "other": true,
+         "guess": "Sim Zhen Quan, preferred name Lucas",
+         "guessSource": "from your CV"
+        },
+        {
+         "id": "pronouns",
+         "label": "Pronouns",
+         "type": "choice",
+         "help": "Xero requires this.",
+         "options": [
+          "he/him",
+          "she/her",
+          "they/them"
+         ],
+         "other": true,
+         "preferNot": true
+        },
+        {
+         "id": "phone",
+         "label": "Phone number",
+         "type": "phone",
+         "help": "With country code."
+        },
+        {
+         "id": "address",
+         "label": "Full address",
+         "type": "address",
+         "help": "Kami needs all four parts.",
+         "guess": {
+          "city": "Kuala Lumpur"
+         },
+         "guessSource": "city from your LinkedIn"
+        }
+       ]
+      },
+      {
+       "title": "Pay and timing",
+       "questions": [
+        {
+         "id": "nzd",
+         "label": "Desired salary",
+         "type": "money",
+         "help": "A number or a range.",
+         "suggestions": [
+          {
+           "label": "Tracksuit band: 150K to 190K",
+           "value": {
+            "min": 150000,
+            "max": 190000
+           }
+          }
+         ],
+         "currency": "NZD",
+         "per": "year"
+        },
+        {
+         "id": "current",
+         "label": "Current salary",
+         "type": "money",
+         "help": "Serko requires it.",
+         "preferNot": true,
+         "currency": "MYR",
+         "per": "either"
+        },
+        {
+         "id": "notice",
+         "label": "Notice period",
+         "type": "duration"
+        },
+        {
+         "id": "start",
+         "label": "Earliest start date",
+         "type": "choice",
+         "help": "Visa processing usually adds a few months.",
+         "options": [
+          "After visa approval, about 3 months",
+          "A specific date"
+         ],
+         "recommended": "After visa approval, about 3 months"
+        }
+       ]
+      },
+      {
+       "title": "Preferences",
+       "questions": [
+        {
+         "id": "arrangement",
+         "label": "Work arrangement",
+         "type": "multi",
+         "help": "Pick all you would take.",
+         "options": [
+          "Office",
+          "Hybrid",
+          "Fully remote"
+         ]
+        },
+        {
+         "id": "bgcheck",
+         "label": "Background-check consent",
+         "type": "yesno",
+         "help": "Can I tick \"Yes\" on declarations like Xero's?"
+        },
+        {
+         "id": "referrals",
+         "label": "Do you know anyone at these companies?",
+         "type": "yesno",
+         "followup": "Who, and at which company?"
+        }
+       ]
+      },
+      {
+       "title": "Content",
+       "questions": [
+        {
+         "id": "ai",
+         "label": "How you use AI at work",
+         "type": "long",
+         "help": "A sentence or two."
+        },
+        {
+         "id": "incident",
+         "label": "A production incident you handled",
+         "type": "long",
+         "optional": true
+        }
+       ]
+      }
+     ]
+    },
+    "status": "sent",
+    "draft": {
+     "phone": {
+      "value": "+60 12-345 6789"
+     },
+     "pronouns": {
+      "value": "he/him"
+     },
+     "nzd": {
+      "value": {
+       "min": 150000,
+       "max": 190000
+      }
+     },
+     "current": {
+      "status": "prefer_not"
+     },
+     "notice": {
+      "value": {
+       "amount": "2",
+       "unit": "months"
+      }
+     }
+    },
+    "step": 3,
+    "answers": {
+     "name": {
+      "status": "answered",
+      "value": "Sim Zhen Quan, preferred name Lucas",
+      "keptGuess": true
+     },
+     "pronouns": {
+      "status": "answered",
+      "value": "he/him"
+     },
+     "phone": {
+      "status": "answered",
+      "value": "+60 12-345 6789"
+     },
+     "address": {
+      "status": "answered",
+      "value": {
+       "street": "",
+       "city": "Kuala Lumpur",
+       "state": "",
+       "postcode": ""
+      },
+      "keptGuess": true
+     },
+     "nzd": {
+      "status": "answered",
+      "value": {
+       "min": 150000,
+       "max": 190000,
+       "per": "year",
+       "currency": "NZD"
+      }
+     },
+     "current": {
+      "status": "prefer_not"
+     },
+     "notice": {
+      "status": "answered",
+      "value": {
+       "amount": 2,
+       "unit": "months"
+      }
+     },
+     "start": {
+      "status": "unanswered"
+     },
+     "arrangement": {
+      "status": "unanswered"
+     },
+     "bgcheck": {
+      "status": "unanswered"
+     },
+     "referrals": {
+      "status": "unanswered"
+     },
+     "ai": {
+      "status": "unanswered"
+     },
+     "incident": {
+      "status": "unanswered"
+     }
+    },
+    "sentAt": 1795012305988
+   },
+   "id": "m_a6576be544b5",
+   "at": 1795012209041
+  },
+  {
+   "projectId": "p_abc09d18af93",
+   "role": "card",
+   "text": "",
+   "cardTaskId": "t_c7538d3027ea",
+   "id": "m_7e92b41f45f6",
+   "at": 1795012209072
+  },
+  {
+   "projectId": "p_abc09d18af93",
+   "role": "assistant",
+   "text": "That changes code, so I started a task for it. Started \"Start a task to fill the four job forms, with a questionnair\" (t_c7538d3027ea) on Opus 5.5, Medium.",
+   "id": "m_b501cdf86e25",
+   "at": 1795012209074
+  },
+  {
+   "projectId": "p_abc09d18af93",
+   "taskId": "t_c7538d3027ea",
+   "role": "assistant",
+   "text": "Answer what you can and skip the rest. Where I had a good guess I filled it in, so check those.",
+   "id": "m_da3d23d7b57c",
+   "at": 1795012209195
+  },
+  {
+   "projectId": "p_abc09d18af93",
+   "taskId": "t_c7538d3027ea",
+   "role": "form",
+   "text": "A few details before I fill the forms",
+   "form": {
+    "spec": {
+     "title": "A few details before I fill the forms",
+     "sections": [
+      {
+       "title": "Contact and identity",
+       "questions": [
+        {
+         "id": "name",
+         "label": "Name on forms",
+         "type": "choice",
+         "help": "Used on all four forms.",
+         "options": [
+          "Sim Zhen Quan, preferred name Lucas",
+          "Lucas Sim everywhere"
+         ],
+         "other": true,
+         "guess": "Sim Zhen Quan, preferred name Lucas",
+         "guessSource": "from your CV"
+        },
+        {
+         "id": "pronouns",
+         "label": "Pronouns",
+         "type": "choice",
+         "help": "Xero requires this.",
+         "options": [
+          "he/him",
+          "she/her",
+          "they/them"
+         ],
+         "other": true,
+         "preferNot": true
+        },
+        {
+         "id": "phone",
+         "label": "Phone number",
+         "type": "phone",
+         "help": "With country code."
+        },
+        {
+         "id": "address",
+         "label": "Full address",
+         "type": "address",
+         "help": "Kami needs all four parts.",
+         "guess": {
+          "city": "Kuala Lumpur"
+         },
+         "guessSource": "city from your LinkedIn"
+        }
+       ]
+      },
+      {
+       "title": "Pay and timing",
+       "questions": [
+        {
+         "id": "nzd",
+         "label": "Desired salary",
+         "type": "money",
+         "help": "A number or a range.",
+         "suggestions": [
+          {
+           "label": "Tracksuit band: 150K to 190K",
+           "value": {
+            "min": 150000,
+            "max": 190000
+           }
+          }
+         ],
+         "currency": "NZD",
+         "per": "year"
+        },
+        {
+         "id": "current",
+         "label": "Current salary",
+         "type": "money",
+         "help": "Serko requires it.",
+         "preferNot": true,
+         "currency": "MYR",
+         "per": "either"
+        },
+        {
+         "id": "notice",
+         "label": "Notice period",
+         "type": "duration"
+        },
+        {
+         "id": "start",
+         "label": "Earliest start date",
+         "type": "choice",
+         "help": "Visa processing usually adds a few months.",
+         "options": [
+          "After visa approval, about 3 months",
+          "A specific date"
+         ],
+         "recommended": "After visa approval, about 3 months"
+        }
+       ]
+      },
+      {
+       "title": "Preferences",
+       "questions": [
+        {
+         "id": "arrangement",
+         "label": "Work arrangement",
+         "type": "multi",
+         "help": "Pick all you would take.",
+         "options": [
+          "Office",
+          "Hybrid",
+          "Fully remote"
+         ]
+        },
+        {
+         "id": "bgcheck",
+         "label": "Background-check consent",
+         "type": "yesno",
+         "help": "Can I tick \"Yes\" on declarations like Xero's?"
+        },
+        {
+         "id": "referrals",
+         "label": "Do you know anyone at these companies?",
+         "type": "yesno",
+         "followup": "Who, and at which company?"
+        }
+       ]
+      },
+      {
+       "title": "Content",
+       "questions": [
+        {
+         "id": "ai",
+         "label": "How you use AI at work",
+         "type": "long",
+         "help": "A sentence or two."
+        },
+        {
+         "id": "incident",
+         "label": "A production incident you handled",
+         "type": "long",
+         "optional": true
+        }
+       ]
+      }
+     ]
+    },
+    "status": "open"
+   },
+   "id": "m_2a96a31d3fd9",
+   "at": 1795012209195
+  },
+  {
+   "projectId": "p_ed10208894b1",
+   "role": "assistant",
+   "text": "Thanks. This is the fake engine, so I only counted them: 13 answers came back by question.",
+   "id": "m_0d6a27a57b26",
+   "at": 1795012306113
+  }
+ ],
+ "prs": [],
+ "notes": [],
+ "mcpServers": []
+}

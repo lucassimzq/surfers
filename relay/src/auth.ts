@@ -1,0 +1,332 @@
+// Sign-in. The app never sees a Google or Apple token on the Mac: the provider sends the person back to the relay,
+// the relay reads who they are, and the app collects the result with a one-time secret only it knows (like PKCE).
+// The iPhone's native Apple sheet posts Apple's ID token straight to POST /v1/auth/apple; email codes: email.ts.
+//
+// 1. App:    POST /v1/auth/start { provider, challenge, returnTo }  -> { flow, url }
+//            challenge = base64url(SHA-256(verifier)); the app keeps verifier.
+// 2. App opens url in the browser (Mac) or a sign-in sheet (iPhone).
+// 3. Google -> GET /v1/auth/google/callback (Apple -> POST /v1/auth/apple/callback) -> the relay notes who signed in, then shows "Go back to the app"
+//    (returnTo "page") or redirects to surfers://signed-in?flow=... (returnTo "app").
+// 4. App:    POST /v1/auth/finish { flow, verifier, device }  -> 202 waiting, or the account, device and token.
+
+import {
+  accountView,
+  addDevice,
+  type DeviceInput,
+  deviceView,
+  methodsOf,
+  pairNumber,
+  parseDevice,
+  placeOf,
+  stateOf,
+  tellRoom,
+  upsertAccount,
+  type Who,
+} from './accounts';
+import { findLink, linkCallback } from './google';
+import { verifyJwt } from './jwt';
+import { askToAllow } from './push';
+import { type Env, esc, fail, ipOf, json, now, page, randomId, rateLimit, readJson, sameString, sha256, sha256b64url } from './util';
+
+const FLOW_TTL_MS = 10 * 60 * 1000;
+const APP_RETURN = 'surfers://signed-in';
+const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
+const APPLE_AUTH = 'https://appleid.apple.com/auth/authorize';
+export const APPLE_ISSUER = 'https://appleid.apple.com';
+export const APPLE_KEYS = 'https://appleid.apple.com/auth/keys';
+
+interface SignInRow {
+  id: string;
+  state: string;
+  provider: string;
+  challenge: string;
+  return_to: 'page' | 'app';
+  status: 'waiting' | 'done' | 'failed';
+  provider_user_id: string | null;
+  email: string | null;
+  name: string | null;
+  expires_at: number;
+}
+
+/** The test sign-in skips Google. It needs ALLOW_TEST_SIGN_IN=1 AND a localhost or .test host, so a stray setting in production does nothing. */
+export function testSignInAllowed(env: Env, req: Request): boolean {
+  if (env.ALLOW_TEST_SIGN_IN !== '1') return false;
+  const host = new URL(req.url).hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.test');
+}
+
+export function providers(env: Env, req: Request): string[] {
+  const list: string[] = [];
+  if (env.APPLE_BUNDLE_ID || env.APPLE_SERVICE_ID) list.push('apple');
+  if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) list.push('google');
+  if (env.EMAIL || env.RESEND_API_KEY || testSignInAllowed(env, req)) list.push('email');
+  if (testSignInAllowed(env, req)) list.push('test');
+  return list;
+}
+
+/** Providers that go through the browser (start, then finish). Email and the iPhone's native Apple sheet don't. */
+function browserProviders(env: Env, req: Request): string[] {
+  return providers(env, req).filter(p => p === 'google' || p === 'test' || (p === 'apple' && !!env.APPLE_SERVICE_ID));
+}
+
+export async function start(env: Env, req: Request): Promise<Response> {
+  const body = await readJson(req);
+  if (!body) return fail(400, 'bad_request', 'Send JSON.');
+  const provider = body.provider;
+  if (typeof provider !== 'string' || !browserProviders(env, req).includes(provider)) {
+    return fail(400, 'unknown_provider', `Sign in with one of: ${browserProviders(env, req).join(', ') || 'none set up'}.`);
+  }
+  const challenge = body.challenge;
+  if (typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
+    return fail(400, 'bad_challenge', 'challenge must be base64url(SHA-256(verifier)), 43 characters.');
+  }
+  const returnTo = body.returnTo === 'app' ? 'app' : 'page';
+  const t = now();
+  await env.DB.prepare('DELETE FROM sign_ins WHERE expires_at < ?').bind(t).run();
+  const flow = randomId();
+  const state = randomId(24);
+  await env.DB.prepare(
+    "INSERT INTO sign_ins (id, state, provider, challenge, return_to, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
+  )
+    .bind(flow, state, provider, challenge, returnTo, t, t + FLOW_TTL_MS)
+    .run();
+
+  const origin = new URL(req.url).origin;
+  let url: string;
+  if (provider === 'google') {
+    const u = new URL(GOOGLE_AUTH);
+    u.searchParams.set('client_id', env.GOOGLE_CLIENT_ID!);
+    u.searchParams.set('redirect_uri', `${origin}/v1/auth/google/callback`);
+    u.searchParams.set('response_type', 'code');
+    u.searchParams.set('scope', 'openid email profile');
+    u.searchParams.set('state', state);
+    u.searchParams.set('prompt', 'select_account');
+    url = u.toString();
+  } else if (provider === 'apple') {
+    // Apple posts the answer back as a form. The nonce ties its ID token to this sign-in.
+    const u = new URL(APPLE_AUTH);
+    u.searchParams.set('client_id', env.APPLE_SERVICE_ID!);
+    u.searchParams.set('redirect_uri', `${origin}/v1/auth/apple/callback`);
+    u.searchParams.set('response_type', 'code id_token');
+    u.searchParams.set('response_mode', 'form_post');
+    u.searchParams.set('scope', 'name email');
+    u.searchParams.set('state', state);
+    u.searchParams.set('nonce', await sha256b64url(state));
+    url = u.toString();
+  } else {
+    url = `${origin}/v1/auth/test?state=${encodeURIComponent(state)}`;
+  }
+  return json({ flow, url, expiresAt: t + FLOW_TTL_MS });
+}
+
+async function findByState(env: Env, state: string | null): Promise<SignInRow | null> {
+  if (!state) return null;
+  const row = await env.DB.prepare('SELECT * FROM sign_ins WHERE state = ?').bind(state).first<SignInRow>();
+  return row && row.status === 'waiting' && row.expires_at > now() ? row : null;
+}
+
+async function markDone(env: Env, row: SignInRow, who: { id: string; email: string | null; name: string | null }) {
+  await env.DB.prepare("UPDATE sign_ins SET status = 'done', provider_user_id = ?, email = ?, name = ? WHERE id = ?")
+    .bind(who.id, who.email, who.name, row.id)
+    .run();
+}
+
+function backToApp(row: SignInRow, ok: boolean): Response {
+  if (row.return_to === 'app') {
+    return new Response(null, { status: 302, headers: { location: `${APP_RETURN}?flow=${encodeURIComponent(row.id)}${ok ? '' : '&error=1'}` } });
+  }
+  return ok
+    ? page('Signed in', '<h1>You’re signed in</h1><p>Go back to Surfers. You can close this tab.</p>')
+    : page('Sign-in stopped', '<h1>Sign-in didn’t finish</h1><p>Go back to Surfers and try again.</p>', 400);
+}
+
+/** Google sends the person here after they pick an account. */
+export async function googleCallback(env: Env, req: Request): Promise<Response> {
+  const q = new URL(req.url).searchParams;
+  const row = await findByState(env, q.get('state'));
+  // The Gmail, Calendar and Drive connectors come back to this same address (google.ts).
+  if (!row) {
+    const link = await findLink(env, q.get('state'));
+    if (link) return linkCallback(env, req, link);
+  }
+  if (!row || row.provider !== 'google') {
+    return page('Sign-in expired', '<h1>This sign-in link has expired</h1><p>Go back to Surfers and start again.</p>', 400);
+  }
+  const code = q.get('code');
+  if (!code) {
+    await env.DB.prepare("UPDATE sign_ins SET status = 'failed' WHERE id = ?").bind(row.id).run();
+    return backToApp(row, false);
+  }
+  const who = await exchangeGoogleCode(env, code, `${new URL(req.url).origin}/v1/auth/google/callback`);
+  if (!who) {
+    await env.DB.prepare("UPDATE sign_ins SET status = 'failed' WHERE id = ?").bind(row.id).run();
+    return backToApp(row, false);
+  }
+  await markDone(env, row, who);
+  return backToApp(row, true);
+}
+
+/** Apple posts here (form_post) after the person signs in on the web. Used by the Mac. */
+export async function appleCallback(env: Env, req: Request, fetcher: typeof fetch = fetch): Promise<Response> {
+  const form = await req.formData().catch(() => null);
+  const row = await findByState(env, String(form?.get('state') ?? '') || null);
+  if (!row || row.provider !== 'apple') {
+    return page('Sign-in expired', '<h1>This sign-in link has expired</h1><p>Go back to Surfers and start again.</p>', 400);
+  }
+  const claims = await appleClaims(env, String(form?.get('id_token') ?? ''), [env.APPLE_SERVICE_ID ?? ''], fetcher);
+  if (!claims || claims.nonce !== (await sha256b64url(row.state))) {
+    await env.DB.prepare("UPDATE sign_ins SET status = 'failed' WHERE id = ?").bind(row.id).run();
+    return backToApp(row, false);
+  }
+  await markDone(env, row, { id: claims.sub, email: claims.email, name: appleName(form?.get('user')) });
+  return backToApp(row, true);
+}
+
+/**
+ * The iPhone's native Sign in with Apple: POST /v1/auth/apple { identityToken, nonce, name?, device }.
+ * The phone asked Apple with SHA-256(nonce) in hex, and sends the raw nonce here, so a token can't be replayed.
+ */
+export async function appleNative(env: Env, req: Request, fetcher: typeof fetch = fetch): Promise<Response> {
+  if (!env.APPLE_BUNDLE_ID) return fail(400, 'unknown_provider', 'Sign in with Apple is not set up on this relay.');
+  if (!(await rateLimit(env, `apple:ip:${ipOf(req)}`, 30, 10 * 60 * 1000))) return fail(429, 'slow_down', 'Too many tries. Wait a few minutes.');
+  const body = await readJson(req);
+  if (!body || typeof body.identityToken !== 'string' || typeof body.nonce !== 'string' || body.nonce.length < 16 || body.nonce.length > 128) {
+    return fail(400, 'bad_request', 'Send { identityToken, nonce, name?, device }.');
+  }
+  const device = parseDevice(body.device);
+  if (typeof device === 'string') return fail(400, 'bad_device', device);
+  const claims = await appleClaims(env, body.identityToken, [env.APPLE_BUNDLE_ID], fetcher);
+  const want = [...(await sha256(body.nonce))].map(b => b.toString(16).padStart(2, '0')).join('');
+  if (!claims || claims.nonce !== want) return fail(403, 'bad_token', 'Apple didn’t confirm this sign-in. Try again.');
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : null;
+  return signedIn(env, req, { provider: 'apple', providerUserId: claims.sub, email: claims.email, name }, device);
+}
+
+/** Who an Apple ID token says signed in, once its signature and claims check out. */
+export async function appleClaims(env: Env, token: string, audience: string[], fetcher: typeof fetch = fetch) {
+  if (!token) return null;
+  const c = await verifyJwt(token, { jwksUrl: APPLE_KEYS, issuer: APPLE_ISSUER, audience, fetcher }).catch(() => null);
+  if (!c || typeof c.sub !== 'string') return null;
+  // Apple sends email_verified as true or "true". Only a verified email links accounts.
+  const verified = c.email_verified === true || c.email_verified === 'true';
+  return { sub: c.sub, email: verified && typeof c.email === 'string' ? c.email.toLowerCase() : null, nonce: c.nonce };
+}
+
+/** Apple's web flow sends the name once, as JSON in the "user" field: { name: { firstName, lastName } }. */
+function appleName(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  try {
+    const n = (JSON.parse(v) as { name?: { firstName?: string; lastName?: string } }).name;
+    const full = [n?.firstName, n?.lastName].filter(x => typeof x === 'string' && x.trim()).join(' ').trim();
+    return full ? full.slice(0, 80) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every way of signing in ends here: find or make the account, add the device, and tell the account's other devices.
+ * A device that must be allowed first gets `status: "waiting_for_approval"` and the 2-digit number.
+ */
+export async function signedIn(env: Env, req: Request, who: Who, input: DeviceInput): Promise<Response> {
+  const { account, created } = await upsertAccount(env, who);
+  const added = await addDevice(env, account.id, input, placeOf(req));
+  if (added === 'too_many_devices') return fail(409, 'too_many_devices', 'Remove a device from your account first.');
+  await tellRoom(env, account.id);
+  const waiting = stateOf(added.device) === 'waiting';
+  const number = waiting ? await pairNumber(added.device.public_key) : undefined;
+  if (waiting) await askToAllow(env, account.id, added.device, number!);
+  return json({
+    status: waiting ? 'waiting_for_approval' : 'signed_in',
+    newAccount: created,
+    token: added.token,
+    account: accountView(account, await methodsOf(env, account.id)),
+    device: deviceView(added.device),
+    ...(waiting ? { number } : {}),
+  });
+}
+
+/**
+ * Swaps Google's one-time code for who signed in. The ID token comes straight from Google's token endpoint over
+ * HTTPS, which Google's OpenID Connect docs say can be trusted without checking its signature.
+ */
+export async function exchangeGoogleCode(
+  env: Env,
+  code: string,
+  redirectUri: string,
+  fetcher: typeof fetch = fetch,
+): Promise<{ id: string; email: string | null; name: string | null } | null> {
+  const res = await fetcher(GOOGLE_TOKEN, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: env.GOOGLE_CLIENT_ID ?? '',
+      client_secret: env.GOOGLE_CLIENT_SECRET ?? '',
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+    }),
+  });
+  if (!res.ok) return null;
+  const body = (await res.json().catch(() => null)) as { id_token?: string } | null;
+  return parseGoogleIdToken(body?.id_token, env.GOOGLE_CLIENT_ID ?? '');
+}
+
+export function parseGoogleIdToken(idToken: string | undefined, clientId: string) {
+  const part = idToken?.split('.')[1];
+  if (!part) return null;
+  let claims: Record<string, unknown>;
+  try {
+    claims = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((part.length + 3) % 4)));
+  } catch {
+    return null;
+  }
+  const issOk = claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com';
+  const audOk = claims.aud === clientId;
+  const fresh = typeof claims.exp === 'number' && claims.exp * 1000 > now();
+  if (!issOk || !audOk || !fresh || typeof claims.sub !== 'string') return null;
+  return {
+    id: claims.sub,
+    email: claims.email_verified === true && typeof claims.email === 'string' ? claims.email : null,
+    name: typeof claims.name === 'string' ? claims.name : null,
+  };
+}
+
+/** Test sign-in: a page that signs you in as whoever you type. Local and tests only (see testSignInAllowed). */
+export async function testPage(env: Env, req: Request): Promise<Response> {
+  if (!testSignInAllowed(env, req)) return fail(404, 'not_found');
+  const url = new URL(req.url);
+  const row = await findByState(env, url.searchParams.get('state'));
+  if (!row || row.provider !== 'test') return page('Sign-in expired', '<h1>This sign-in link has expired</h1>', 400);
+  const email = url.searchParams.get('email');
+  if (!email) {
+    return page(
+      'Test sign-in',
+      `<h1>Test sign-in</h1><p>Only on this computer. Type any email to sign in as that person.</p>
+<form method="get" action="/v1/auth/test"><input type="hidden" name="state" value="${esc(row.state)}">
+<input name="email" type="email" required placeholder="you@example.com" autofocus> <button>Sign in</button></form>`,
+    );
+  }
+  await markDone(env, row, { id: `test:${email.toLowerCase()}`, email: email.toLowerCase(), name: email.split('@')[0] ?? null });
+  return backToApp(row, true);
+}
+
+/** The app collects the sign-in with its verifier and registers itself as a device. */
+export async function finish(env: Env, req: Request): Promise<Response> {
+  const body = await readJson(req);
+  if (!body || typeof body.flow !== 'string' || typeof body.verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(body.verifier)) {
+    return fail(400, 'bad_request', 'Send { flow, verifier, device }. verifier is 43 to 128 base64url characters.');
+  }
+  const device = parseDevice(body.device);
+  if (typeof device === 'string') return fail(400, 'bad_device', device);
+  const row = await env.DB.prepare('SELECT * FROM sign_ins WHERE id = ?').bind(body.flow).first<SignInRow>();
+  if (!row || row.expires_at < now()) return fail(410, 'expired', 'This sign-in expired. Start again.');
+  if (!sameString(await sha256b64url(body.verifier), row.challenge)) return fail(403, 'wrong_verifier');
+  if (row.status === 'waiting') return json({ status: 'waiting' }, 202);
+  // Used once, done or failed.
+  await env.DB.prepare('DELETE FROM sign_ins WHERE id = ?').bind(row.id).run();
+  if (row.status === 'failed' || !row.provider_user_id) return fail(400, 'sign_in_failed', 'Sign-in didn’t finish. Try again.');
+
+  return signedIn(env, req, { provider: row.provider, providerUserId: row.provider_user_id, email: row.email, name: row.name }, device);
+}

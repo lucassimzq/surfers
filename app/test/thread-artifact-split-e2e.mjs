@@ -1,0 +1,200 @@
+// Opening a split artifact from a group thread or a crew task thread promotes the thread into the left sheet
+// (with a back button to the main chat) and opens the artifact on the right beside it. Closing the artifact or
+// popping to PiP restores [Main chat | Thread]; clicking the back button returns to the main chat.
+// Run: npm run build && PW_CHANNEL=chrome node test/thread-artifact-split-e2e.mjs
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'surfers-thread-art-'));
+const shots = process.env.SHOTS || path.join(root, 'shots');
+fs.mkdirSync(shots, { recursive: true });
+const dir = path.join(root, 'repo');
+fs.mkdirSync(dir);
+const g = (...a) => execFileSync('git', a, { cwd: dir });
+g('init', '-q', '-b', 'main');
+fs.writeFileSync(path.join(dir, 'README.md'), '# x\n');
+g('add', '.');
+g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
+
+const port = 7400 + Math.floor(Math.random() * 350);
+const env = {
+  ...process.env,
+  SURFERS_ENGINE: 'fake',
+  SURFERS_DATA_DIR: path.join(root, 'data'),
+  SURFERS_PORT: String(port),
+  SURFERS_TOKEN: 'e2e',
+  SURFERS_FILE_SECRETS: '1',
+};
+delete env.SURFERS_PARENT_PIPE;
+delete env.AO_PARENT_PIPE;
+
+const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env, stdio: ['ignore', 'pipe', 'inherit'] });
+await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('Open:') && r()));
+const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : { channel: 'chrome' });
+
+const api = async (p, body) => {
+  const r = await fetch(`http://127.0.0.1:${port}${p}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const txt = await r.text();
+  assert.ok(r.ok, `${p}: ${txt}`);
+  return JSON.parse(txt);
+};
+
+try {
+  const dev = await api('/api/projects', { name: 'Dev', folders: [dir] });
+  const builder = await api('/api/projects', { name: 'Builder', folders: [dir] });
+  await api('/api/groups', { name: 'Team', members: [dev.id] });
+
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'dark' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
+
+  // ---------- 1. Group thread + split artifact ----------
+  await page.locator('[data-group="Team"]').click();
+  const groupBox = page.getByRole('textbox', { name: /Message Team/ });
+  await groupBox.waitFor();
+  await groupBox.fill('@Dev make an artifact');
+  await groupBox.press('Enter');
+
+  // Open the thread panel on the right beside the main group feed.
+  const repliesBtn = page.locator('.g-post .g-replies').first();
+  await repliesBtn.waitFor({ timeout: 20000 });
+  await repliesBtn.click();
+  const panel = page.locator('.g-panel');
+  await panel.waitFor();
+  const card = panel.locator('.artifact-card', { hasText: 'Server routing mock' }).first();
+  await card.waitFor({ timeout: 20000 });
+
+  // A fresh artifact auto-opens beside the thread, promoting the thread to the left without hiding it.
+  const split = page.locator('.aw.aw-split[aria-label="Server routing mock"]');
+  await split.waitFor();
+  await page.waitForTimeout(320);
+  assert.equal(await page.locator('.main.g-main-away').count(), 1, 'main chat hidden while thread is promoted');
+  assert.equal(await page.locator('.g-panel.g-promoted').count(), 1, 'thread panel promoted');
+
+  const sideBox = await page.locator('.side').boundingBox();
+  const promBox = await panel.boundingBox();
+  const splitBox = await split.boundingBox();
+  assert.ok(Math.abs(promBox.x - (sideBox.x + sideBox.width)) < 4, `promoted thread sits flush to sidebar: ${promBox.x} vs ${sideBox.x + sideBox.width}`);
+  assert.ok(splitBox.x >= promBox.x + promBox.width, `artifact sits to the right of promoted thread: ${splitBox.x} vs ${promBox.x + promBox.width}`);
+
+  // Back button to main chat is shown on the promoted thread header; no duplicate Close button on thread.
+  const backBtn = panel.getByRole('button', { name: 'Back to Team' });
+  await backBtn.waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Close thread' }).count(), 0, 'no duplicate close button while promoted');
+
+  // Resizable gutter works between promoted thread and artifact.
+  const gutter = await page.locator('.aw-gutter').boundingBox();
+  await page.mouse.move(gutter.x + gutter.width / 2, gutter.y + gutter.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gutter.x - 60, gutter.y + gutter.height / 2, { steps: 5 });
+  await page.mouse.up();
+  const splitResized = await split.boundingBox();
+  assert.ok(splitResized.width > splitBox.width + 30, `split resized wider: ${splitBox.width} -> ${splitResized.width}`);
+
+  // Typing in the left composer posts into the thread (not the main group feed).
+  const threadBox = panel.getByRole('textbox', { name: /Reply in this thread/ });
+  const postsBefore = await page.locator('.g-post').count();
+  await threadBox.fill('Looks great next to the thread');
+  await threadBox.press('Enter');
+  await panel.locator('.g-text', { hasText: 'Looks great next to the thread' }).waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('.g-post').count(), postsBefore, 'reply went to thread, not a new main group post');
+
+  // Screenshots in dark and light for visual verification.
+  await page.screenshot({ path: path.join(shots, 'group-thread-artifact-dark.png') });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(shots, 'group-thread-artifact-light.png') });
+  await page.emulateMedia({ colorScheme: 'dark' });
+
+  // PiP restores [Main chat | Thread] underneath; Dock restores [Thread | Artifact].
+  await split.getByRole('button', { name: 'Picture in picture' }).click();
+  const pip = page.locator('.aw.aw-pip[aria-label="Server routing mock"]');
+  await pip.waitFor();
+  assert.equal(await page.locator('.main.g-main-away').count(), 0, 'main chat restored in PiP');
+  assert.equal(await page.locator('.g-panel.g-promoted').count(), 0, 'thread returns to right in PiP');
+  const mainInPip = await page.locator('.main').boundingBox();
+  const panelInPip = await panel.boundingBox();
+  assert.ok(panelInPip.x >= mainInPip.x + mainInPip.width - 2, 'thread sits on right of main chat again in PiP');
+  await pip.getByRole('button', { name: 'Dock to side panel' }).click();
+  await split.waitFor();
+  assert.equal(await page.locator('.g-panel.g-promoted').count(), 1, 'thread promoted again after Dock');
+
+  // Esc while focus is in the thread (not typing) closes the artifact and restores [Main chat | Thread].
+  await panel.locator('.g-ptitle b').click();
+  await page.keyboard.press('Escape');
+  await split.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.main.g-main-away').count(), 0, 'main chat restored on Esc');
+  assert.equal(await page.locator('.g-panel.g-promoted').count(), 0, 'thread returned to right on Esc');
+  assert.equal(await panel.count(), 1, 'thread stays open after closing artifact');
+
+  // Re-open artifact by clicking its card, then click Back to Team -> closes both artifact and thread.
+  await card.click();
+  await split.waitFor();
+  await backBtn.click();
+  await split.waitFor({ state: 'detached' });
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.main.g-main-away').count(), 0, 'main chat visible after Back');
+
+  // ---------- 2. Crew task thread + split artifact ----------
+  await page.getByRole('button', { name: /^Builder\b/ }).first().click();
+  const builderBox = page.getByRole('textbox', { name: 'Message Builder' });
+  await builderBox.waitFor();
+  await builderBox.fill('build an artifact in a task');
+  await builderBox.press('Enter');
+
+  const taskReplies = page.locator('.bthread .g-replies').first();
+  await taskReplies.waitFor({ timeout: 20000 });
+  await taskReplies.click();
+  const taskPanel = page.locator('.g-panel.task-panel');
+  await taskPanel.waitFor();
+  const taskCard = taskPanel.locator('.artifact-card', { hasText: 'Server routing mock' }).first();
+  await taskCard.waitFor({ timeout: 20000 });
+
+  // Open if not already auto-opened.
+  if ((await split.count()) === 0) await taskCard.click();
+  await split.waitFor();
+  await page.waitForTimeout(320);
+  assert.equal(await page.locator('.main.g-main-away').count(), 1, 'crew main chat hidden while task is promoted');
+  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task panel promoted');
+  const taskBack = taskPanel.getByRole('button', { name: 'Back to Builder' });
+  await taskBack.waitFor();
+
+  const taskPromBox = await taskPanel.boundingBox();
+  const taskSplitBox = await split.boundingBox();
+  assert.ok(taskSplitBox.x >= taskPromBox.x + taskPromBox.width, 'artifact sits right of promoted task panel');
+
+  await page.screenshot({ path: path.join(shots, 'task-thread-artifact-dark.png') });
+
+  // Clicking Close on the artifact snaps back to [Main chat | Task panel].
+  await split.getByRole('button', { name: 'Close' }).click();
+  await split.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.main.g-main-away').count(), 0, 'crew main chat restored on artifact close');
+  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 0, 'task panel back on right');
+  assert.equal(await taskPanel.count(), 1, 'task panel stays open');
+
+  // Re-open by clicking card and click Back to Builder -> returns to crew main chat.
+  await taskCard.click();
+  await split.waitFor();
+  await taskBack.click();
+  await split.waitFor({ state: 'detached' });
+  await taskPanel.waitFor({ state: 'detached' });
+  void builder;
+
+  assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+  console.log('thread artifact split e2e: ok · shots in', shots);
+} finally {
+  await browser.close();
+  server.kill();
+}

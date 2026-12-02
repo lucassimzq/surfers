@@ -1,0 +1,272 @@
+/**
+ * Installs an AI's missing program from the Connect sheet, in the background, with progress in the sheet.
+ * - Gemini CLI: Google's npm package is one bundled file with no dependencies, so the app downloads it itself
+ *   (checked against npm's checksum), keeps it in its own folder and runs it with its own Node.js. No Homebrew,
+ *   npm or Node needed on the Mac. A small launcher script makes it look like any other `gemini`.
+ * - Antigravity CLI: Google's own build for this Mac, named by Google's update manifest with its sha512, downloaded
+ *   from Google's storage, checked and kept in the app's folder as `agy`.
+ * - Claude Code and Grok Build: the makers' own install scripts (shared/install-plan.ts), run without Terminal.
+ * Codex isn't here: its sign-in downloads it (openai.ts).
+ */
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AgentId } from '../shared/types.js';
+import { CLAUDE_SCRIPT, GROK_SCRIPT } from '../shared/install-plan.js';
+
+export type Installable = 'gemini' | 'grok' | 'claude' | 'antigravity';
+export const isInstallable = (a: AgentId): a is Installable => a === 'gemini' || a === 'grok' || a === 'claude' || a === 'antigravity';
+
+/** Where agy's own updater asks which build is current (the same manifest agy reads). */
+export const AGY_MANIFEST = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/';
+/** The only place a manifest may send the download. */
+const AGY_FROM = 'https://storage.googleapis.com/antigravity-public/antigravity-cli/';
+
+export interface InstallState {
+  state: 'installing' | 'failed';
+  /** 0 to 99 while a download knows its size; missing for installers that don't say. */
+  progress?: number;
+  error?: string;
+}
+
+/** Runs a shell command, resolving with its exit code and output. */
+export type ScriptRunner = (command: string, timeoutMs: number) => Promise<{ code: number; out: string }>;
+
+export const runScript: ScriptRunner = (command, timeout) =>
+  new Promise((resolve) => {
+    // Apps opened from Finder get a bare PATH; the installers need curl, bash and the usual tools.
+    const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', process.env.PATH || ''].filter(Boolean).join(':');
+    execFile('/bin/bash', ['-c', `set -o pipefail; ${command}`], { timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, PATH } }, (e, out, err) =>
+      resolve({ code: e ? (typeof (e as any).code === 'number' ? (e as any).code : 1) : 0, out: String(out || '') + String(err || '') }),
+    );
+  });
+
+const SCRIPTS: Record<'grok' | 'claude', { command: string; host: string }> = {
+  grok: { command: GROK_SCRIPT, host: 'x.ai' },
+  claude: { command: CLAUDE_SCRIPT, host: 'claude.ai' },
+};
+
+/** The installer's own last words, without colours, as the reason it stopped. */
+export function scriptError(out: string, code: number, host: string): string {
+  // curl: 6 can't resolve the host, 7 can't connect, 28 timed out, 35 TLS failed.
+  if ([6, 7, 28, 35].includes(code) || /could not resolve host|failed to connect|timed out/i.test(out)) return `Couldn’t reach ${host}. Check your internet connection.`;
+  if (/curl: \(22\)/.test(out)) return `${host} didn’t send the installer. Try again later.`;
+  const lines = out
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const last = lines.reverse().find((l) => /error|fail|denied|not |cannot|can't|unsupported/i.test(l)) || lines[0];
+  return last ? last.slice(0, 240) : `The installer stopped (exit code ${code}).`;
+}
+
+/** Quotes a path for a POSIX shell script. */
+const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+export class ProgramInstalls {
+  private states = new Map<Installable, InstallState>();
+  private running = new Map<Installable, Promise<void>>();
+  private root: string;
+  private agyRoot: string;
+  /** Fake mode: the programs "installed" here. */
+  private fakeHave = new Set<Installable>();
+
+  constructor(
+    dataDir: string,
+    private o: { fx?: typeof fetch; run?: ScriptRunner; fake?: boolean; node?: string; nodeVersion?: string; find?: (a: Installable) => Promise<string | undefined>; arch?: string } = {},
+  ) {
+    this.root = path.join(dataDir, 'gemini-cli');
+    this.agyRoot = path.join(dataDir, 'antigravity-cli');
+  }
+
+  /** The app's own Antigravity CLI, if it installed one. */
+  ownAgy(): string | undefined {
+    const p = path.join(this.agyRoot, 'agy');
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      return p;
+    } catch {
+      return undefined;
+    }
+  }
+
+  state(a: AgentId): InstallState | undefined {
+    return isInstallable(a) ? this.states.get(a) : undefined;
+  }
+
+  /** Fake mode: whether a program was "installed" here. */
+  fakeInstalled(a: Installable): boolean {
+    return this.fakeHave.has(a);
+  }
+
+  /**
+   * The app's own Gemini CLI: the launcher script, written again whenever the app's Node.js moved (an app update
+   * or the app moved to another folder), so it always runs the bundled file with the Node.js running the app now.
+   */
+  ownGemini(): string | undefined {
+    let dirs: string[];
+    try {
+      dirs = fs.readdirSync(this.root).filter((d) => !d.startsWith('.') && fs.existsSync(path.join(this.root, d, 'package', 'bundle', 'gemini.js')));
+    } catch {
+      return undefined;
+    }
+    const dir = dirs.sort(byVersion).pop();
+    if (!dir) return undefined;
+    const launcher = path.join(this.root, 'gemini');
+    const script = `#!/bin/sh\n# Gemini CLI, installed by Surfers. Runs on the app's own Node.js.\nexec ${q(this.o.node || process.execPath)} ${q(path.join(this.root, dir, 'package', 'bundle', 'gemini.js'))} "$@"\n`;
+    try {
+      if (!fs.existsSync(launcher) || fs.readFileSync(launcher, 'utf8') !== script) {
+        fs.writeFileSync(launcher + '.tmp', script, { mode: 0o755 });
+        fs.renameSync(launcher + '.tmp', launcher);
+      }
+    } catch {
+      return undefined;
+    }
+    return launcher;
+  }
+
+  /** Starts installing in the background; a second call while one runs joins it. Progress and errors are in state(). */
+  install(a: Installable): Promise<void> {
+    let p = this.running.get(a);
+    if (!p) {
+      this.states.set(a, { state: 'installing', ...(a === 'gemini' || a === 'antigravity' ? { progress: 0 } : {}) });
+      p = this.work(a)
+        .then(() => void this.states.delete(a))
+        .catch((e) => void this.states.set(a, { state: 'failed', error: (e as Error).message || 'Something went wrong.' }))
+        .finally(() => this.running.delete(a));
+      this.running.set(a, p);
+    }
+    return p;
+  }
+
+  private async work(a: Installable) {
+    if (this.o.fake) return this.fakeWork(a);
+    if (a === 'gemini') return this.downloadGemini();
+    if (a === 'antigravity') return this.downloadAgy();
+    const s = SCRIPTS[a];
+    const r = await (this.o.run || runScript)(s.command, 10 * 60 * 1000);
+    if (r.code !== 0) throw new Error(scriptError(r.out, r.code, s.host));
+    if (this.o.find && !(await this.o.find(a))) throw new Error(`The installer finished, but the app can’t find ${a === 'grok' ? 'grok' : 'claude'}. Open a new Terminal and run it once, then check again.`);
+  }
+
+  /** SURFERS_FAKE_INSTALL=fail makes it fail; SURFERS_FAKE_INSTALL_MS sets how long it takes. */
+  private async fakeWork(a: Installable) {
+    const ms = Number(process.env.SURFERS_FAKE_INSTALL_MS) || 2000;
+    const st = this.states.get(a)!;
+    for (let i = 1; i <= 10; i++) {
+      await new Promise((r) => setTimeout(r, ms / 10));
+      if (st.progress !== undefined) st.progress = Math.min(99, i * 10);
+    }
+    if (process.env.SURFERS_FAKE_INSTALL === 'fail') throw new Error('The download stopped: no internet connection.');
+    this.fakeHave.add(a);
+  }
+
+  /** Streams a download to `file`, with progress in the state, and returns its sha512 as hex and base64. */
+  private async download(a: Installable, url: string, file: string): Promise<{ hex: string; base64: string }> {
+    const fx = this.o.fx || fetch;
+    const st = this.states.get(a)!;
+    let res: Response;
+    try {
+      res = await fx(url);
+    } catch {
+      throw new Error('The download stopped. Check your internet connection.');
+    }
+    if (!res.ok || !res.body) throw new Error(`The download failed (${res.status}).`);
+    const total = Number(res.headers.get('content-length')) || 0;
+    const out = fs.createWriteStream(file);
+    const hash = crypto.createHash('sha512');
+    let got = 0;
+    try {
+      for await (const chunk of res.body as any as AsyncIterable<Uint8Array>) {
+        hash.update(chunk);
+        got += chunk.length;
+        if (total) st.progress = Math.min(99, Math.floor((got / total) * 100));
+        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+      }
+    } catch {
+      out.destroy();
+      throw new Error('The download stopped. Check your internet connection.');
+    }
+    await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
+    const digest = hash.digest();
+    return { hex: digest.toString('hex'), base64: digest.toString('base64') };
+  }
+
+  private async downloadAgy() {
+    if (process.platform !== 'darwin' && !this.o.arch) throw new Error('The app installs Antigravity CLI on a Mac only. Install it yourself from antigravity.google.');
+    const arch = (this.o.arch || process.arch) === 'arm64' ? 'darwin_arm64' : 'darwin_amd64';
+    const fx = this.o.fx || fetch;
+    const tmp = path.join(this.agyRoot, `.download-${process.pid}`);
+    try {
+      let meta: Response;
+      try {
+        meta = await fx(AGY_MANIFEST + arch + '.json');
+      } catch {
+        throw new Error('Couldn’t reach Google. Check your internet connection.');
+      }
+      if (!meta.ok) throw new Error(`Google’s update server answered ${meta.status}. Try again later.`);
+      const info = (await meta.json()) as any;
+      const want = String(info?.sha512 || '').toLowerCase();
+      const url = String(info?.url || '');
+      if (!/^[0-9a-f]{128}$/.test(want) || !url.startsWith(AGY_FROM)) throw new Error('Google’s manifest had no checksum or pointed somewhere unexpected, so nothing was downloaded');
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+      const tgz = path.join(tmp, 'agy.tar.gz');
+      const got = await this.download('antigravity', url, tgz);
+      if (got.hex !== want) throw new Error('The download didn’t match Google’s checksum, so it was thrown away.');
+      await new Promise<void>((resolve, reject) => execFile('tar', ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
+      fs.rmSync(tgz);
+      const bin = ['antigravity', 'agy'].map((n) => path.join(tmp, n)).find((p) => fs.existsSync(p));
+      if (!bin) throw new Error('Antigravity CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
+      fs.chmodSync(bin, 0o755);
+      fs.renameSync(bin, path.join(this.agyRoot, 'agy'));
+      if (info.version) fs.writeFileSync(path.join(this.agyRoot, 'version'), String(info.version));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  private async downloadGemini() {
+    const major = Number((this.o.nodeVersion || process.versions.node).split('.')[0]);
+    if (major < 20) throw new Error(`Gemini CLI needs Node.js 20 or newer, and the app runs on ${this.o.nodeVersion || process.versions.node}. Update the app, or install Gemini CLI yourself.`);
+    const fx = this.o.fx || fetch;
+    const tmp = path.join(this.root, `.download-${process.pid}`);
+    try {
+      let meta: Response;
+      try {
+        meta = await fx('https://registry.npmjs.org/@google/gemini-cli/latest');
+      } catch {
+        throw new Error('Couldn’t reach npm. Check your internet connection.');
+      }
+      if (!meta.ok) throw new Error(`npm answered ${meta.status}. Try again later.`);
+      const info = (await meta.json()) as any;
+      const version = String(info?.version || '');
+      const dist = info?.dist;
+      const [algo, want] = String(dist?.integrity || '').split('-');
+      if (!/^\d+\.\d+\.\d+/.test(version) || algo !== 'sha512' || !want || !/^https:\/\/registry\.npmjs\.org\//.test(dist?.tarball || '')) throw new Error('npm sent no checksum for Gemini CLI, so nothing was downloaded');
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+      const tgz = path.join(tmp, 'gemini.tgz');
+      if ((await this.download('gemini', dist.tarball, tgz)).base64 !== want) throw new Error('The download didn’t match npm’s checksum, so it was thrown away.');
+      await new Promise<void>((resolve, reject) => execFile('tar', ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
+      fs.rmSync(tgz);
+      if (!fs.existsSync(path.join(tmp, 'package', 'bundle', 'gemini.js'))) throw new Error('Gemini CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
+      const dest = path.join(this.root, version);
+      fs.rmSync(dest, { recursive: true, force: true });
+      fs.renameSync(tmp, dest);
+      // Older copies the app no longer runs.
+      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.') && d !== 'gemini') fs.rmSync(path.join(this.root, d), { recursive: true, force: true });
+      if (!this.ownGemini()) throw new Error('Couldn’t set up Gemini CLI in the app’s folder.');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+}
+
+function byVersion(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map(Number);
+  const pb = b.split(/[.-]/).map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}

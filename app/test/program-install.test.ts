@@ -1,0 +1,158 @@
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { AGY_MANIFEST, ProgramInstalls, runScript, scriptError, type ScriptRunner } from '../src/server/program-install';
+import { CLAUDE_SCRIPT, GROK_SCRIPT, INSTALL_PLAN } from '../src/shared/install-plan';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-install-'));
+afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+/** A stand-in for Google's npm package: package/bundle/gemini.js that prints its arguments. */
+function geminiTarball(withBundle = true): Buffer {
+  const dir = fs.mkdtempSync(path.join(tmp, 'pkg-'));
+  fs.mkdirSync(path.join(dir, 'package', 'bundle'), { recursive: true });
+  if (withBundle) fs.writeFileSync(path.join(dir, 'package', 'bundle', 'gemini.js'), 'console.log("gemini " + process.argv.slice(2).join(" "))\n');
+  else fs.writeFileSync(path.join(dir, 'package', 'README.md'), 'nothing here');
+  execFileSync('tar', ['-czf', path.join(dir, 'p.tgz'), '-C', dir, 'package']);
+  return fs.readFileSync(path.join(dir, 'p.tgz'));
+}
+
+/** npm's registry: /latest with the tarball's checksum (or a wrong one), and the tarball itself. */
+function registry(tgz: Buffer, o: { version?: string; badSum?: boolean; status?: number } = {}): typeof fetch {
+  const integrity = 'sha512-' + crypto.createHash('sha512').update(o.badSum ? Buffer.from('other') : tgz).digest('base64');
+  const tarball = `https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-${o.version || '0.70.0'}.tgz`;
+  return (async (url: any) => {
+    const u = String(url);
+    if (u.endsWith('/@google/gemini-cli/latest')) return o.status ? new Response('no', { status: o.status }) : Response.json({ version: o.version || '0.70.0', dist: { integrity, tarball } });
+    if (u === tarball) return new Response(tgz, { headers: { 'content-length': String(tgz.length) } });
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+}
+
+const done = async (ins: ProgramInstalls, a: 'gemini' | 'grok' | 'claude' | 'antigravity') => {
+  await ins.install(a);
+  return ins.state(a);
+};
+
+describe('Gemini CLI, downloaded by the app', () => {
+  it('downloads the npm package, checks it, and runs it through a launcher on the app’s own Node.js', async () => {
+    const data = path.join(tmp, 'd1');
+    const ins = new ProgramInstalls(data, { fx: registry(geminiTarball()) });
+    expect(ins.ownGemini()).toBeUndefined();
+    const p = ins.install('gemini');
+    expect(ins.state('gemini')).toMatchObject({ state: 'installing', progress: 0 });
+    expect(ins.install('gemini')).toBe(p); // a second click joins the first
+    await p;
+    expect(ins.state('gemini')).toBeUndefined();
+    const bin = ins.ownGemini()!;
+    expect(bin).toBe(path.join(data, 'gemini-cli', 'gemini'));
+    expect(fs.readFileSync(bin, 'utf8')).toContain(process.execPath);
+    expect(execFileSync(bin, ['--acp', 'x y']).toString().trim()).toBe('gemini --acp x y');
+    // A newer version replaces the old one.
+    await new ProgramInstalls(data, { fx: registry(geminiTarball(), { version: '0.71.2' }) }).install('gemini');
+    expect(fs.readdirSync(path.join(data, 'gemini-cli')).sort()).toEqual(['0.71.2', 'gemini']);
+    expect(fs.readFileSync(ins.ownGemini()!, 'utf8')).toContain('0.71.2');
+  });
+
+  it('writes the launcher again when the app’s Node.js moved', async () => {
+    const data = path.join(tmp, 'd2');
+    await new ProgramInstalls(data, { fx: registry(geminiTarball()) }).install('gemini');
+    const moved = new ProgramInstalls(data, { node: '/Applications/Agent Orchestrator.app/Contents/MacOS/node' });
+    expect(fs.readFileSync(moved.ownGemini()!, 'utf8')).toContain(`exec '/Applications/Agent Orchestrator.app/Contents/MacOS/node' `);
+  });
+
+  it('throws away a download that doesn’t match npm’s checksum, and says why things failed', async () => {
+    const data = path.join(tmp, 'd3');
+    expect(await done(new ProgramInstalls(data, { fx: registry(geminiTarball(), { badSum: true }) }), 'gemini')).toEqual({ state: 'failed', error: 'The download didn’t match npm’s checksum, so it was thrown away.' });
+    expect(fs.readdirSync(path.join(data, 'gemini-cli'))).toEqual([]); // nothing half-done left behind
+    expect((await done(new ProgramInstalls(data, { fx: registry(geminiTarball(), { status: 503 }) }), 'gemini'))?.error).toBe('npm answered 503. Try again later.');
+    expect((await done(new ProgramInstalls(data, { fx: (async () => Promise.reject(new TypeError('fetch failed'))) as any }), 'gemini'))?.error).toBe('Couldn’t reach npm. Check your internet connection.');
+    expect((await done(new ProgramInstalls(data, { fx: registry(geminiTarball(false)) }), 'gemini'))?.error).toMatch(/^Gemini CLI wasn’t in the download/);
+    expect((await done(new ProgramInstalls(data, { fx: registry(geminiTarball()), nodeVersion: '18.20.0' }), 'gemini'))?.error).toMatch(/needs Node\.js 20 or newer, and the app runs on 18\.20\.0/);
+    expect(new ProgramInstalls(data).ownGemini()).toBeUndefined();
+  });
+});
+
+/** Google's build of agy: one `antigravity` binary in a tar.gz (here a shell script that prints its arguments). */
+function agyTarball(withBin = true): Buffer {
+  const dir = fs.mkdtempSync(path.join(tmp, 'agy-'));
+  fs.mkdirSync(path.join(dir, 'in'));
+  fs.writeFileSync(path.join(dir, 'in', withBin ? 'antigravity' : 'README'), '#!/bin/sh\necho "agy $@"\n');
+  execFileSync('tar', ['-czf', path.join(dir, 'a.tgz'), '-C', path.join(dir, 'in'), '.']);
+  return fs.readFileSync(path.join(dir, 'a.tgz'));
+}
+
+/** agy's update manifest for the Mac's chip, and the download it names. */
+function agyServer(tgz: Buffer, o: { badSum?: boolean; url?: string; seen?: string[] } = {}): typeof fetch {
+  const sha512 = crypto.createHash('sha512').update(o.badSum ? Buffer.from('other') : tgz).digest('hex');
+  const url = o.url || 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.15/darwin-arm/cli_mac_arm.tar.gz';
+  return (async (u: any) => {
+    o.seen?.push(String(u));
+    if (String(u).startsWith(AGY_MANIFEST)) return Response.json({ version: '1.5.15', url, sha512 });
+    if (String(u) === url) return new Response(tgz, { headers: { 'content-length': String(tgz.length) } });
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+}
+
+describe('Antigravity CLI, downloaded by the app', () => {
+  it('reads Google’s manifest for this chip, checks the sha512 and keeps the binary as agy', async () => {
+    const data = path.join(tmp, 'agy-ok');
+    const seen: string[] = [];
+    const ins = new ProgramInstalls(data, { fx: agyServer(agyTarball(), { seen }), arch: 'arm64' });
+    expect(ins.ownAgy()).toBeUndefined();
+    expect(await done(ins, 'antigravity')).toBeUndefined();
+    expect(seen[0]).toBe(AGY_MANIFEST + 'darwin_arm64.json');
+    const bin = ins.ownAgy()!;
+    expect(bin).toBe(path.join(data, 'antigravity-cli', 'agy'));
+    expect(execFileSync(bin, ['acp']).toString().trim()).toBe('agy acp');
+    expect(fs.readdirSync(path.join(data, 'antigravity-cli')).sort()).toEqual(['agy', 'version']);
+    const intel: string[] = [];
+    await new ProgramInstalls(path.join(tmp, 'agy-x64'), { fx: agyServer(agyTarball(), { seen: intel }), arch: 'x64' }).install('antigravity');
+    expect(intel[0]).toBe(AGY_MANIFEST + 'darwin_amd64.json');
+  });
+
+  it('throws away a download that doesn’t match, and won’t download from anywhere but Google’s storage', async () => {
+    const data = path.join(tmp, 'agy-bad');
+    expect(await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(), { badSum: true }), arch: 'arm64' }), 'antigravity')).toEqual({ state: 'failed', error: 'The download didn’t match Google’s checksum, so it was thrown away.' });
+    expect((await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(), { url: 'https://evil.example/agy.tgz' }), arch: 'arm64' }), 'antigravity'))?.error).toMatch(/pointed somewhere unexpected/);
+    expect((await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(false)), arch: 'arm64' }), 'antigravity'))?.error).toMatch(/^Antigravity CLI wasn’t in the download/);
+    expect((await done(new ProgramInstalls(data, { fx: (async () => Promise.reject(new TypeError('fetch failed'))) as any, arch: 'arm64' }), 'antigravity'))?.error).toBe('Couldn’t reach Google. Check your internet connection.');
+    expect(new ProgramInstalls(data).ownAgy()).toBeUndefined();
+  });
+});
+
+describe('Claude Code and Grok Build, with their makers’ scripts', () => {
+  it('runs the exact command the sheet shows, then checks the program is there', async () => {
+    const ran: string[] = [];
+    let have = false;
+    const run: ScriptRunner = async (c) => (ran.push(c), (have = true), { code: 0, out: 'Installed' });
+    const ins = new ProgramInstalls(path.join(tmp, 'd4'), { run, find: async () => (have ? '/x' : undefined) });
+    expect(await done(ins, 'grok')).toBeUndefined();
+    expect(await done(ins, 'claude')).toBeUndefined();
+    expect(ran).toEqual([GROK_SCRIPT, CLAUDE_SCRIPT]);
+    expect(INSTALL_PLAN.grok!.run).toBe(GROK_SCRIPT);
+    expect(INSTALL_PLAN.claude!.run).toBe(CLAUDE_SCRIPT);
+    // Gemini runs nothing: the app downloads it.
+    expect(INSTALL_PLAN.gemini!.run).toBeUndefined();
+  });
+
+  it('fails when the script did but the program still isn’t found', async () => {
+    const ins = new ProgramInstalls(path.join(tmp, 'd5'), { run: async () => ({ code: 0, out: '' }), find: async () => undefined });
+    expect((await done(ins, 'grok'))?.error).toMatch(/can’t find grok/);
+  });
+
+  it('turns an installer’s failure into plain words', () => {
+    expect(scriptError('curl: (6) Could not resolve host: x.ai', 6, 'x.ai')).toBe('Couldn’t reach x.ai. Check your internet connection.');
+    expect(scriptError('curl: (22) The requested URL returned error: 404', 22, 'claude.ai')).toBe('claude.ai didn’t send the installer. Try again later.');
+    expect(scriptError('Downloading…\n\x1b[31mError: unsupported platform darwin-ppc\x1b[0m\nbye\n', 1, 'x.ai')).toBe('Error: unsupported platform darwin-ppc');
+    expect(scriptError('', 2, 'x.ai')).toBe('The installer stopped (exit code 2).');
+  });
+
+  it('runs a real shell, so a failing download in the pipe counts as failing', async () => {
+    expect(await runScript('echo hi | cat', 5000)).toEqual({ code: 0, out: 'hi\n' });
+    expect((await runScript('false | cat', 5000)).code).not.toBe(0);
+  });
+});

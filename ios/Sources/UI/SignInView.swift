@@ -1,0 +1,784 @@
+import AuthenticationServices
+import CryptoKit
+import SwiftUI
+import UIKit
+
+/// What the app shows first: sign in, wait to be allowed, set up your Mac, then Home. Each moves on by itself.
+@MainActor
+struct RootView: View {
+    @Environment(AppStore.self) private var store
+
+    private enum Stage { case signIn, waiting, refused, setUpMac, home }
+
+    private var stage: Stage {
+        let relay = store.relay
+        if !relay.signedIn { return .signIn }
+        switch relay.standing {
+        case .waiting: return .waiting
+        case .denied, .expired: return .refused
+        case .approved: return relay.mac == nil ? .setUpMac : .home
+        }
+    }
+
+    var body: some View {
+        Group {
+            switch stage {
+            case .signIn: SignInView()
+            case .waiting: WaitingView()
+            case .refused: RefusedView()
+            case .setUpMac: SetUpMacView()
+            case .home: HomeView()
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: stage)
+        .modifier(ApproveHost())
+    }
+}
+
+// MARK: Welcome, email and code
+
+/// The welcome: the motto, then Apple, Google and email. Email and its code are pushed screens, so Back and the edge
+/// swipe work as everywhere else.
+@MainActor
+struct SignInView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    @State private var path: [Step] = []
+    @State private var failed: String?
+    /// The button that's working: "apple", "google" or "email".
+    @State private var working: String?
+    @State private var nonce = ""
+    @State private var email = UserDefaults.standard.string(forKey: "signInEmail") ?? ""
+    @State private var testCode: String?
+
+    enum Step: Hashable { case email, code }
+
+    var body: some View {
+        let offers = store.relay.offers
+        NavigationStack(path: $path) {
+            VStack(spacing: 14) {
+                Spacer(minLength: 20)
+                Motto()
+                Text("Sign in to get started. Use the same account on your Mac.")
+                    .font(.body)
+                    .foregroundStyle(Theme.ink2)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+                Spacer(minLength: 20)
+                if let failed {
+                    Text(failed)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.del)
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+                VStack(spacing: 10) {
+                    if offers.contains("apple") { apple }
+                    if offers.contains("google") {
+                        GoogleButton(working: working == "google") { browser("google") }
+                            .disabled(working != nil)
+                    }
+                    if offers.contains("email") {
+                        WayInButton(title: "Continue with email", icon: "envelope") {
+                            failed = nil
+                            path = [.email]
+                        }
+                        .disabled(working != nil)
+                    }
+                }
+                Text("Surfers counts sign-ups, the days you use it, your devices and app versions, and which AIs you connect. Never your chats, files or prompts.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.ink3)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+            }
+            .padding(24)
+            .frame(maxWidth: 460, maxHeight: .infinity)
+            .frame(maxWidth: .infinity)
+            .screenBackground()
+            .navigationDestination(for: Step.self) { step in
+                switch step {
+                case .email: EmailStep(email: $email, testCode: $testCode) { path.append(.code) }
+                case .code: CodeStep(email: email, testCode: $testCode) { path.removeLast() }
+                }
+            }
+        }
+        .tint(Theme.ink)
+        .task {
+            await store.relay.loadOffers()
+        }
+    }
+
+    /// Apple's own button and sheet (Face ID). A relay on your Mac has no Apple check, so its test sign-in stands in.
+    @ViewBuilder private var apple: some View {
+        if RelayLink.local {
+            WayInButton(title: "Continue with Apple", icon: "apple.logo", ink: true, working: working == "apple") { browser("apple") }
+                .disabled(working != nil)
+        } else {
+            SignInWithAppleButton(.continue) { request in
+                nonce = Self.randomNonce()
+                request.requestedScopes = [.fullName, .email]
+                request.nonce = Self.sha256(nonce)
+            } onCompletion: { result in
+                switch result {
+                case .success(let auth):
+                    guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+                          let data = cred.identityToken, let token = String(data: data, encoding: .utf8) else {
+                        failed = "Apple didn't send a sign-in. Try again."
+                        return
+                    }
+                    let name = cred.fullName.map { PersonNameComponentsFormatter().string(from: $0) }
+                    run("apple") { try await store.relay.signInWithApple(identityToken: token, nonce: nonce, name: name) }
+                case .failure(let error):
+                    // Closing Apple's sheet yourself isn't a failure worth a red line.
+                    if (error as? ASAuthorizationError)?.code != .canceled { failed = "Sign in with Apple didn't finish. Try again." }
+                }
+            }
+            .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
+            .frame(height: 48)
+            .clipShape(Capsule())
+            .disabled(working != nil)
+            .overlay { if working == "apple" { ProgressView().tint(scheme == .dark ? .black : .white) } }
+        }
+    }
+
+    private func browser(_ provider: String) {
+        run(provider) { try await store.relay.signIn(provider: provider) }
+    }
+
+    private func run(_ which: String, _ work: @escaping () async throws -> Void) {
+        working = which
+        failed = nil
+        Task { @MainActor in
+            do {
+                try await work()
+            } catch {
+                // Closing the sheet yourself isn't a failure worth a red line.
+                if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin { failed = MacAPI.why(error) }
+            }
+            working = nil
+        }
+    }
+
+    static func randomNonce() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return B64URL.encode(Data(bytes))
+    }
+
+    static func sha256(_ s: String) -> String {
+        SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// "Continue with email": one field, one button. The code goes to the address; no password.
+@MainActor
+private struct EmailStep: View {
+    @Environment(AppStore.self) private var store
+    @Binding var email: String
+    @Binding var testCode: String?
+    let sent: () -> Void
+    @State private var working = false
+    @State private var failed: String?
+    @FocusState private var focused: Bool
+
+    private var looksRight: Bool {
+        let e = email.trimmingCharacters(in: .whitespaces)
+        return e.contains("@") && e.split(separator: "@").last?.contains(".") == true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StepTitle(title: "Continue with email", lede: Text("We'll email you a 6-digit code. No password."))
+            TextField("you@example.com", text: $email)
+                .textContentType(.emailAddress)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.send)
+                .focused($focused)
+                .onSubmit(send)
+                .padding(.horizontal, 16)
+                .frame(height: 50)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            if let failed {
+                Text(failed).font(.footnote).foregroundStyle(Theme.del)
+            }
+            Button(action: send) {
+                if working { ProgressView().tint(Theme.onInk) } else { Text("Send code") }
+            }
+            .buttonStyle(BigInkButton())
+            .disabled(!looksRight || working)
+            Spacer()
+        }
+        .padding(24)
+        .screenBackground()
+        .onAppear { focused = true }
+    }
+
+    private func send() {
+        guard looksRight, !working else { return }
+        email = email.trimmingCharacters(in: .whitespaces).lowercased()
+        working = true
+        failed = nil
+        Task { @MainActor in
+            do {
+                testCode = try await store.relay.sendCode(to: email)
+                UserDefaults.standard.set(email, forKey: "signInEmail")
+                sent()
+            } catch {
+                failed = MacAPI.why(error)
+            }
+            working = false
+        }
+    }
+}
+
+/// "Check your email": six boxes over one hidden field marked as a one-time code, so "From Mail" above the keyboard
+/// fills it. The 6th digit signs in, with no button to press.
+@MainActor
+private struct CodeStep: View {
+    @Environment(AppStore.self) private var store
+    let email: String
+    @Binding var testCode: String?
+    let differentEmail: () -> Void
+    @State private var code = ""
+    @State private var working = false
+    @State private var failed: String?
+    @State private var resent = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            StepTitle(title: "Check your email", lede: Text("Enter the code we sent to **\(email)**."))
+            ZStack {
+                HStack(spacing: 8) {
+                    ForEach(0..<6, id: \.self) { i in box(i) }
+                }
+                TextField("", text: $code)
+                    .textContentType(.oneTimeCode)
+                    .keyboardType(.numberPad)
+                    .focused($focused)
+                    .foregroundStyle(.clear)
+                    .tint(.clear)
+                    .frame(height: 56)
+                    .accessibilityLabel("Code from the email, 6 digits")
+                    .disabled(working)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { focused = true }
+            .onChange(of: code) { _, now in
+                let digits = String(now.filter(\.isNumber).prefix(6))
+                if digits != now { code = digits }
+                if digits.count < 6, failed != nil, !digits.isEmpty { failed = nil }
+                if digits.count == 6 { verify(digits) }
+            }
+            if working {
+                HStack(spacing: 8) { ProgressView(); Text("Signing in…") }
+                    .font(.footnote).foregroundStyle(Theme.ink2)
+            } else if let failed {
+                Text(failed).font(.footnote).foregroundStyle(Theme.del)
+            }
+            HStack(spacing: 18) {
+                Button(resent ? "Sent a new code" : "Send again") { resend() }
+                    .disabled(resent || working)
+                Button("Use a different email", action: differentEmail)
+                    .disabled(working)
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.work)
+            if let testCode {
+                Text("Test relay code: \(testCode)").font(.caption).foregroundStyle(Theme.ink3)
+            }
+            Spacer()
+        }
+        .padding(24)
+        .screenBackground()
+        .onAppear { focused = true }
+    }
+
+    private func box(_ i: Int) -> some View {
+        let chars = Array(code)
+        let on = focused && (i == chars.count || (i == 5 && chars.count == 6))
+        return Text(i < chars.count ? String(chars[i]) : "")
+            .font(.system(size: 26, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(failed != nil ? Theme.del : on ? Theme.work : .clear, lineWidth: 2)
+            )
+            .accessibilityHidden(true)
+    }
+
+    private func verify(_ digits: String) {
+        guard !working else { return }
+        working = true
+        failed = nil
+        Task { @MainActor in
+            do {
+                try await store.relay.verify(email: email, code: digits)
+            } catch {
+                failed = MacAPI.why(error)
+                code = ""
+                focused = true
+            }
+            working = false
+        }
+    }
+
+    private func resend() {
+        Task { @MainActor in
+            do {
+                testCode = try await store.relay.sendCode(to: email)
+                failed = nil
+                code = ""
+                resent = true
+                try? await Task.sleep(for: .seconds(20))
+                resent = false
+            } catch {
+                failed = MacAPI.why(error)
+            }
+        }
+    }
+}
+
+private struct StepTitle: View {
+    let title: String
+    let lede: Text
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.title.weight(.bold))
+            lede.font(.body).foregroundStyle(Theme.ink2)
+        }
+        .padding(.bottom, 8)
+    }
+}
+
+// MARK: The motto
+
+/// The penguin bobs on a wave; under "Welcome to", "Smart Utility Robots For Everyday Routine Solutions" rises in word
+/// by word, folds down to its initials and becomes "Surfers" in Pacifico, in about 2.5 seconds. With Reduce Motion it
+/// starts finished. Screen readers hear the whole motto.
+struct Motto: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var shown = false
+    @State private var folded = false
+    @State private var big = false
+    @State private var bob = false
+
+    static let words = ["Smart", "Utility", "Robots", "For", "Everyday", "Routine", "Solutions"]
+
+    var body: some View {
+        VStack(spacing: 4) {
+            VStack(spacing: 0) {
+                AvatarView(id: Avatars.appFace, size: 96)
+                    .rotationEffect(.degrees(bob ? -3 : 2), anchor: UnitPoint(x: 0.5, y: 0.9))
+                    .offset(y: bob ? -4 : 0)
+                Wave(still: still).frame(width: 150, height: 12).padding(.top, -2)
+            }
+            .padding(.bottom, 14)
+            Text("Welcome to").font(.title2.weight(.bold))
+            ZStack {
+                if big {
+                    Text("Surfers")
+                        .font(.custom("Pacifico-Regular", size: 40, relativeTo: .largeTitle))
+                        .foregroundStyle(Theme.ink)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                } else {
+                    HStack(spacing: 0) {
+                        ForEach(Array(Self.words.enumerated()), id: \.offset) { i, w in
+                            HStack(spacing: 0) {
+                                Text(String(w.prefix(1))).fontWeight(.semibold).foregroundStyle(Theme.motto)
+                                Text(String(w.dropFirst()))
+                                    .fixedSize()
+                                    .frame(width: folded ? 0 : nil, alignment: .leading)
+                                    .clipped()
+                                    .opacity(folded ? 0 : 1)
+                            }
+                            .padding(.horizontal, folded ? 0 : 2)
+                            .opacity(shown ? 1 : 0)
+                            .offset(y: shown ? 0 : 10)
+                            .animation(.spring(response: 0.5, dampingFraction: 0.6).delay(0.25 + Double(i) * 0.07), value: shown)
+                        }
+                    }
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(Theme.ink3)
+                    .lineLimit(1)
+                    .transition(.opacity)
+                }
+            }
+            .frame(height: 64)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Welcome to Surfers: Smart Utility Robots For Everyday Routine Solutions")
+        .accessibilityAddTraits(.isHeader)
+        .task {
+            if still {
+                shown = true
+                folded = true
+                big = true
+                return
+            }
+            withAnimation(.easeInOut(duration: 1.7).repeatForever(autoreverses: true)) { bob = true }
+            shown = true
+            try? await Task.sleep(for: .milliseconds(1500))
+            withAnimation(.timingCurve(0.6, 0, 0.3, 1, duration: 0.42)) { folded = true }
+            try? await Task.sleep(for: .milliseconds(550))
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.7)) { big = true }
+        }
+    }
+}
+
+/// The little wave under the penguin, rolling sideways.
+private struct Wave: View {
+    let still: Bool
+
+    var body: some View {
+        TimelineView(.animation(paused: still)) { t in
+            let shift = still ? 0 : CGFloat(t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6) * 50
+            Canvas { ctx, size in
+                var p = Path()
+                p.move(to: CGPoint(x: -shift, y: 6))
+                var x = -shift
+                while x < size.width + 50 {
+                    p.addQuadCurve(to: CGPoint(x: x + 25, y: 6), control: CGPoint(x: x + 12.5, y: 0))
+                    p.addQuadCurve(to: CGPoint(x: x + 50, y: 6), control: CGPoint(x: x + 37.5, y: 12))
+                    x += 50
+                }
+                ctx.stroke(p, with: .color(Theme.motto.opacity(0.55)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Waiting, refused, set up your Mac
+
+/// Signed in, but a device already on the account has to allow this iPhone. Moves on by itself once it's answered.
+@MainActor
+struct WaitingView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let number = store.relay.number ?? "--"
+        VStack(spacing: 14) {
+            Spacer()
+            AvatarView(id: Avatars.appFace, size: 80)
+            Text("Allow this iPhone on your Mac")
+                .font(.title2.weight(.bold))
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+            Text("Open Surfers on your Mac, or another iPhone you use. Check it shows this number, then allow it.")
+                .foregroundStyle(Theme.ink2)
+                .multilineTextAlignment(.center)
+            Text(number)
+                .font(.system(size: 64, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .padding(.vertical, 12)
+                .accessibilityLabel("Number \(number.map(String.init).joined(separator: " "))")
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Waiting for your other device…")
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.ink2)
+            Spacer()
+            Text("Not nearby? The request waits there for 30 minutes.")
+                .font(.footnote)
+                .foregroundStyle(Theme.ink3)
+            Button("Use a different account") { Task { await store.signOut() } }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.work)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .screenBackground()
+        .onAppear { store.relay.watchStanding() }
+    }
+}
+
+/// The other device said no, or nobody answered in 30 minutes. Try again signs out, back to the welcome.
+@MainActor
+struct RefusedView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            AvatarView(id: Avatars.appFace, size: 80)
+            Text("This iPhone wasn't allowed")
+                .font(.title2.weight(.bold))
+                .padding(.top, 4)
+            Text(store.relay.standing == .expired
+                ? "Nobody answered in 30 minutes. Try again when your Mac is nearby."
+                : "Your other device said no. If that was a mistake, try again.")
+                .foregroundStyle(Theme.ink2)
+                .multilineTextAlignment(.center)
+            Spacer()
+            Button("Try again") { Task { await store.signOut() } }
+                .buttonStyle(BigInkButton())
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .screenBackground()
+    }
+}
+
+/// Signed in on the iPhone first: your bots and projects run on a Mac, so that comes next. Moves on by itself once
+/// the Mac signs in and you allow it (the Allow sheet opens over this screen).
+@MainActor
+struct SetUpMacView: View {
+    @Environment(AppStore.self) private var store
+
+    /// Where the Mac app is downloaded.
+    static let macLink = URL(string: "https://github.com/lucassimzq/surfers/releases/latest")!
+
+    var body: some View {
+        let account = store.relay.account
+        VStack(spacing: 14) {
+            Spacer()
+            HStack(spacing: -12) {
+                AvatarView(id: "calico", size: 64)
+                AvatarView(id: Avatars.appFace, size: 84).zIndex(1)
+                AvatarView(id: "maine-coon", size: 64)
+            }
+            Text("Now set up your Mac")
+                .font(.title2.weight(.bold))
+                .padding(.top, 6)
+            Group {
+                if let who = account?.email ?? account?.name {
+                    Text("Your crew works on your Mac. Get Surfers for Mac and sign in there as **\(who)**. You'll allow it here.")
+                } else {
+                    Text("Your crew works on your Mac. Get Surfers for Mac and sign in there with the same account. You'll allow it here.")
+                }
+            }
+            .foregroundStyle(Theme.ink2)
+            .multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Waiting for your Mac…")
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.ink3)
+            .padding(.top, 6)
+            Spacer()
+            ShareLink(item: Self.macLink, subject: Text("Surfers for Mac"), message: Text("Get Surfers for Mac")) {
+                Label("Send me the Mac link", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(BigInkButton())
+            HStack(spacing: 4) {
+                Text("Used a different sign-in on your Mac?")
+                Button("Sign out") { Task { await store.signOut() } }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Theme.work)
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.ink3)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .screenBackground()
+        // So "Allow this Mac?" can reach you if you put the phone down while the Mac signs in.
+        .task { await AppDelegate.start() }
+    }
+}
+
+// MARK: Allowing a new device
+
+/// "Allow a new Mac?": opens by itself when a device asks to join your account (once per device and run), or from a
+/// tapped notification. The number is worked out on this iPhone from the device's own key.
+@MainActor
+struct ApproveHost: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @State private var seen: Set<String> = []
+    @State private var openId: String?
+
+    func body(content: Content) -> some View {
+        let asking = store.relay.signedIn && store.relay.standing == .approved ? store.relay.asking : []
+        content
+            .onChange(of: asking.map(\.id), initial: true) { _, ids in pick(ids) }
+            .onChange(of: store.reviewDevice) { _, _ in pick(asking.map(\.id)) }
+            .sheet(item: Binding(
+                // Answered somewhere else (the Mac), or it gave up: the sheet goes.
+                get: { openId.flatMap { id in asking.first { $0.id == id } } },
+                set: { openId = $0?.id }
+            )) { device in
+                ApproveSheet(device: device) { openId = nil }
+            }
+    }
+
+    private func pick(_ ids: [String]) {
+        if let want = store.reviewDevice, ids.contains(want) {
+            store.reviewDevice = nil
+            seen.insert(want)
+            openId = want
+            return
+        }
+        guard openId == nil, let next = ids.first(where: { !seen.contains($0) }) else { return }
+        seen.insert(next)
+        openId = next
+    }
+}
+
+@MainActor
+struct ApproveSheet: View {
+    @Environment(AppStore.self) private var store
+    let device: RelayDevice
+    let done: () -> Void
+    @State private var working: Bool?
+    @State private var failed: String?
+    /// Grows with the text size, so large text isn't cut off (P25).
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        let number = RelayLink.pairNumber(device.publicKey)
+        VStack(spacing: 14) {
+            Text("Allow a new \(device.kindName)?")
+                .font(.title2.weight(.bold))
+                .padding(.top, 28)
+            HStack(spacing: 12) {
+                Image(systemName: device.kind == "iphone" ? "iphone" : "laptopcomputer")
+                    .font(.title2)
+                    .foregroundStyle(Theme.ink2)
+                    .frame(width: 40, height: 40)
+                    .background(Theme.raised, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.name).font(.body.weight(.semibold))
+                    Text(Self.joinLine(device)).font(.subheadline).foregroundStyle(Theme.ink2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(Theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Text(number)
+                .font(.system(size: 52, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .accessibilityLabel("Number \(number.map(String.init).joined(separator: " "))")
+            Text("Check your \(device.kindName) shows the same number. Only allow it if it's you.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.ink2)
+                .multilineTextAlignment(.center)
+            if let failed {
+                Text(failed).font(.footnote).foregroundStyle(Theme.del).multilineTextAlignment(.center)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                Button { answer(false) } label: {
+                    if working == false { ProgressView() } else { Text("Don't allow") }
+                }
+                .buttonStyle(BigInkButton(quiet: true))
+                Button { answer(true) } label: {
+                    if working == true { ProgressView().tint(Theme.onInk) } else { Text("Allow") }
+                }
+                .buttonStyle(BigInkButton())
+            }
+            .disabled(working != nil)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
+        .presentationDetents([.height(470 * scale), .large])
+        .presentationDragIndicator(.visible)
+        .screenBackground()
+    }
+
+    /// "MacBook Pro · Austin, US · just now".
+    static func joinLine(_ d: RelayDevice, now: Date = Date()) -> String {
+        let at = Date(timeIntervalSince1970: d.createdAt / 1000)
+        let ago = now.timeIntervalSince(at) < 90 ? "just now" : RelativeDateTimeFormatter().localizedString(for: at, relativeTo: now)
+        return [d.model, d.place, ago].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func answer(_ allow: Bool) {
+        working = allow
+        failed = nil
+        Task { @MainActor in
+            do {
+                try await store.relay.answer(device, allow: allow)
+                store.notice = allow ? "Allowed \(device.name)" : nil
+                done()
+            } catch {
+                failed = MacAPI.why(error)
+            }
+            working = nil
+        }
+    }
+}
+
+// MARK: Buttons
+
+/// The big full-width button on the sign-in screens: ink, or quiet grey.
+struct BigInkButton: ButtonStyle {
+    var quiet = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 17, weight: .semibold))
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(quiet ? Theme.raised : Theme.ink, in: Capsule())
+            .foregroundStyle(quiet ? Theme.ink : Theme.onInk)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// "Continue with email" (and Apple on a relay on your Mac): the same shape as Apple's and Google's buttons.
+private struct WayInButton: View {
+    let title: String
+    let icon: String
+    var ink = false
+    var working = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if working { ProgressView().tint(ink ? Theme.onInk : Theme.ink).frame(width: 20, height: 20) } else { Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 20, height: 20) }
+                Text(title).font(.system(size: 16, weight: .medium))
+            }
+            .foregroundStyle(ink ? Theme.onInk : Theme.ink)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(ink ? Theme.ink : Theme.raised, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Google's own "Continue with Google" button: its G, its wording and its light and dark colours, from Google's
+/// branding guidelines. The text is in the system font: Roboto isn't bundled with the app.
+struct GoogleButton: View {
+    var working = false
+    let action: () -> Void
+
+    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
+        func c(_ v: UInt32) -> UIColor {
+            UIColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+        }
+        return Color(UIColor { $0.userInterfaceStyle == .dark ? c(dark) : c(light) })
+    }
+
+    private static let fill = dynamic(0xFFFFFF, 0x131314)
+    private static let text = dynamic(0x1F1F1F, 0xE3E3E3)
+    private static let edge = dynamic(0x747775, 0x8E918F)
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if working {
+                    ProgressView().frame(width: 20, height: 20)
+                } else {
+                    Image("google-g").resizable().frame(width: 20, height: 20)
+                }
+                Text("Continue with Google").font(.system(size: 16, weight: .medium))
+            }
+            .foregroundStyle(Self.text)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Self.fill, in: Capsule())
+            .overlay(Capsule().strokeBorder(Self.edge, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(working)
+    }
+}

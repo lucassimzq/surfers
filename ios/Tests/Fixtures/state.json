@@ -1,0 +1,522 @@
+{
+ "projects": [
+  {
+   "id": "p_78b6c9049a5f",
+   "kind": "bot",
+   "name": "Job scout",
+   "job": "Find remote jobs every morning",
+   "face": "r",
+   "folders": [],
+   "model": "claude-opus-5-5",
+   "effort": "medium",
+   "leadBusy": false,
+   "pending": [],
+   "createdAt": 1794963656649,
+   "lastActivity": 1794963657681,
+   "lastLine": "This is the fake engine, so these jobs are **made up**. I saved 10 to Results. Best fit is **Senior Frontend Engineer** ",
+   "seenAt": 1794963656649,
+   "mcp": [],
+   "leadStep": "",
+   "leadSessionId": "ffe7ae44-0dd3-4e3c-9b07-41ca982c6402"
+  },
+  {
+   "id": "p_0b82ad1d002c",
+   "kind": "project",
+   "name": "KL transit",
+   "face": "k",
+   "folders": [
+    {
+     "path": "/Users/me/code/repo",
+     "name": "repo",
+     "isGit": true,
+     "host": "none"
+    }
+   ],
+   "model": "claude-opus-5-5",
+   "effort": "medium",
+   "leadBusy": false,
+   "pending": [],
+   "createdAt": 1794963647119,
+   "lastActivity": 1794963655288,
+   "lastLine": "Saved to memory: \"Fares are in ringgit\". The owner can see or delete it under Memory.",
+   "seenAt": 1794963647119,
+   "mcp": [],
+   "leadStep": "",
+   "leadSessionId": "2cae691e-90d4-420e-b6b8-47f9676afa10"
+  }
+ ],
+ "tasks": [
+  {
+   "id": "t_d193eaa93762",
+   "projectId": "p_0b82ad1d002c",
+   "title": "Add a fare card and ask me about the layout",
+   "brief": "add a fare card and ask me about the layout",
+   "model": "claude-opus-5-5",
+   "effort": "medium",
+   "status": "needs",
+   "busy": true,
+   "line": "One card per line, or one card that lists both?",
+   "steps": [],
+   "branch": "ao/add-a-fare-card-and-ask-me-about-the-lay-3762",
+   "dir": "/Users/me/Library/Application Support/Agent Orchestrator/tasks/t_d193eaa93762",
+   "folders": [
+    "/Users/me/code/repo"
+   ],
+   "worktrees": [
+    {
+     "folderPath": "/Users/me/code/repo",
+     "folderName": "repo",
+     "path": "/Users/me/Library/Application Support/Agent Orchestrator/tasks/t_d193eaa93762/repo",
+     "baseBranch": "main",
+     "baseCommit": "7d02a69cdbe19f44b5064ae92124fd98e0a5215e",
+     "merged": false
+    }
+   ],
+   "allowShell": false,
+   "createdAt": 1794963647257,
+   "seenAt": 1794963647257,
+   "updatedAt": 1794963647400,
+   "question": {
+    "kind": "question",
+    "text": "One card per line, or one card that lists both?",
+    "options": [
+     "One per line",
+     "One card, both lines"
+    ],
+    "id": "q_7480d8ed1517"
+   }
+  },
+  {
+   "id": "t_230b02e56cff",
+   "projectId": "p_0b82ad1d002c",
+   "title": "Fix the map legend, it needs the shell",
+   "brief": "fix the map legend, it needs the shell",
+   "model": "claude-opus-5-5",
+   "effort": "medium",
+   "status": "needs",
+   "busy": true,
+   "line": "Wants to run a command.",
+   "steps": [
+    "Wrote FAKE_CHANGE.md in repo"
+   ],
+   "branch": "ao/fix-the-map-legend-it-needs-the-shell-6cff",
+   "dir": "/Users/me/Library/Application Support/Agent Orchestrator/tasks/t_230b02e56cff",
+   "folders": [
+    "/Users/me/code/repo"
+   ],
+   "worktrees": [
+    {
+     "folderPath": "/Users/me/code/repo",
+     "folderName": "repo",
+     "path": "/Users/me/Library/Application Support/Agent Orchestrator/tasks/t_230b02e56cff/repo",
+     "baseBranch": "main",
+     "baseCommit": "7d02a69cdbe19f44b5064ae92124fd98e0a5215e",
+     "merged": false
+    }
+   ],
+   "allowShell": false,
+   "createdAt": 1794963651260,
+   "seenAt": 1794963651260,
+   "updatedAt": 1794963651528,
+   "question": {
+    "kind": "permission",
+    "text": "Run this command?",
+    "options": [
+     "Allow",
+     "Always allow npm test",
+     "Deny"
+    ],
+    "detail": "npm test",
+    "id": "q_212015c3caf6"
+   }
+  }
+ ],
+ "messages": [
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "user",
+   "text": "add a fare card and ask me about the layout",
+   "id": "m_6a4c086464a6",
+   "at": 1794963647131
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "card",
+   "text": "",
+   "cardTaskId": "t_d193eaa93762",
+   "id": "m_909dc44743a7",
+   "at": 1794963647257
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "assistant",
+   "text": "That changes code, so I started a task for it. Started \"Add a fare card and ask me about the layout\" (t_d193eaa93762) on Opus 5.5, Medium.",
+   "id": "m_76a82781f590",
+   "at": 1794963647278
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "taskId": "t_d193eaa93762",
+   "role": "run",
+   "text": "",
+   "run": {
+    "phases": [
+     {
+      "title": "Reading the brief",
+      "state": "live",
+      "steps": [],
+      "startedAt": 1794963647400,
+      "thinking": "This is the fake engine. It plans three phases, writes one file per repo, then finishes."
+     },
+     {
+      "title": "Making the change",
+      "state": "todo",
+      "steps": []
+     },
+     {
+      "title": "Checking the result",
+      "state": "todo",
+      "steps": []
+     }
+    ],
+    "live": true,
+    "startedAt": 1794963647278
+   },
+   "id": "m_40fa627097cb",
+   "at": 1794963647278
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "user",
+   "text": "fix the map legend, it needs the shell",
+   "id": "m_6af9db8d0934",
+   "at": 1794963651137
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "card",
+   "text": "",
+   "cardTaskId": "t_230b02e56cff",
+   "id": "m_792a9219fb99",
+   "at": 1794963651260
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "assistant",
+   "text": "That changes code, so I started a task for it. Started \"Fix the map legend, it needs the shell\" (t_230b02e56cff) on Opus 5.5, Medium.",
+   "id": "m_d2a65588ba32",
+   "at": 1794963651283
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "taskId": "t_230b02e56cff",
+   "role": "run",
+   "text": "",
+   "run": {
+    "phases": [
+     {
+      "title": "Reading the brief",
+      "state": "done",
+      "steps": [],
+      "startedAt": 1794963651404,
+      "endedAt": 1794963651404,
+      "thinking": "This is the fake engine. It plans three phases, writes one file per repo, then finishes."
+     },
+     {
+      "title": "Making the change",
+      "state": "done",
+      "steps": [
+       "Wrote FAKE_CHANGE.md in repo"
+      ],
+      "startedAt": 1794963651404,
+      "endedAt": 1794963651526
+     },
+     {
+      "title": "Checking the result",
+      "state": "live",
+      "steps": [],
+      "startedAt": 1794963651526
+     }
+    ],
+    "live": true,
+    "startedAt": 1794963651283
+   },
+   "id": "m_8bcad5aa7ea2",
+   "at": 1794963651283
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "user",
+   "text": "remember that fares are in ringgit",
+   "id": "m_8b3c5a398a5d",
+   "at": 1794963655142
+  },
+  {
+   "projectId": "p_0b82ad1d002c",
+   "role": "assistant",
+   "text": "Saved to memory: \"Fares are in ringgit\". The owner can see or delete it under Memory.",
+   "id": "m_949b13391d9e",
+   "at": 1794963655288
+  },
+  {
+   "projectId": "p_78b6c9049a5f",
+   "role": "user",
+   "text": "find remote jobs",
+   "id": "m_f704022addb4",
+   "at": 1794963656654
+  },
+  {
+   "projectId": "p_78b6c9049a5f",
+   "role": "run",
+   "text": "",
+   "run": {
+    "phases": [
+     {
+      "title": "Searched the web",
+      "state": "done",
+      "steps": [
+       "Searching for find remote jobs",
+       "Read jobs.example.com"
+      ],
+      "auto": true,
+      "startedAt": 1794963656776,
+      "endedAt": 1794963657681
+     }
+    ],
+    "live": false,
+    "startedAt": 1794963656654,
+    "endedAt": 1794963657681
+   },
+   "id": "m_90d1f901e590",
+   "at": 1794963656654
+  },
+  {
+   "projectId": "p_78b6c9049a5f",
+   "role": "saved",
+   "text": "",
+   "saved": {
+    "listId": "l_d9f69f2f1cb4",
+    "added": 10,
+    "updated": 0,
+    "titles": [
+     "Senior Frontend Engineer",
+     "Product Engineer",
+     "Full-stack Developer"
+    ]
+   },
+   "id": "m_d4636906082c",
+   "at": 1794963657681
+  },
+  {
+   "projectId": "p_78b6c9049a5f",
+   "role": "assistant",
+   "text": "This is the fake engine, so these jobs are **made up**. I saved 10 to Results. Best fit is **Senior Frontend Engineer** at Example Labs: the pay is listed.",
+   "id": "m_baf831c1d5c8",
+   "at": 1794963657681
+  }
+ ],
+ "prs": [],
+ "notes": [
+  {
+   "id": "n_f82b63ee932f",
+   "projectId": "p_0b82ad1d002c",
+   "text": "Fares are in ringgit",
+   "source": "From chat, 18 Nov",
+   "status": "kept",
+   "at": 1794963655288
+  }
+ ],
+ "lists": [
+  {
+   "id": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "name": "Jobs",
+   "key": "link",
+   "columns": [
+    "company",
+    "location",
+    "pay"
+   ],
+   "statuses": [
+    "Sourced",
+    "Applied",
+    "Interview",
+    "Passed"
+   ],
+   "createdAt": 1794963657679,
+   "updatedAt": 1794963657679
+  }
+ ],
+ "items": [
+  {
+   "id": "i_38641f3ff441",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Senior Frontend Engineer",
+   "link": "https://jobs.example.com/1",
+   "note": "React and TypeScript, hybrid 3 days.",
+   "fields": {
+    "company": "Example Labs",
+    "location": "Kuala Lumpur",
+    "pay": "RM 14\u201318k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_fd471b4f0180",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Product Engineer",
+   "link": "https://jobs.example.com/2",
+   "note": "Small team that ships weekly.",
+   "fields": {
+    "company": "Sample & Co",
+    "location": "Remote (APAC)",
+    "pay": "Not stated"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_4df4d1b172d0",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Full-stack Developer",
+   "link": "https://jobs.example.com/3",
+   "note": "Node and Postgres, payments.",
+   "fields": {
+    "company": "Demo Pay",
+    "location": "Petaling Jaya",
+    "pay": "RM 10\u201313k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_856cfa1d92c0",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Frontend Lead",
+   "link": "https://jobs.example.com/4",
+   "note": "Leads four people.",
+   "fields": {
+    "company": "Placeholder Health",
+    "location": "Singapore",
+    "pay": "SGD 9\u201311k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_84754bfbbeed",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Software Engineer, Web",
+   "link": "https://jobs.example.com/5",
+   "note": "Design system work.",
+   "fields": {
+    "company": "Test Paper",
+    "location": "Kuala Lumpur",
+    "pay": "RM 9\u201312k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_61d50f28bc5b",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "UI Engineer",
+   "link": "https://jobs.example.com/6",
+   "note": "Game launcher UI.",
+   "fields": {
+    "company": "Mock Games",
+    "location": "Remote",
+    "pay": "Not stated"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_75b0642528c5",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "React Native Developer",
+   "link": "https://jobs.example.com/7",
+   "note": "Grocery app.",
+   "fields": {
+    "company": "Fake Basket",
+    "location": "Cyberjaya",
+    "pay": "RM 8\u201311k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_ad51f677000b",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Staff Engineer, Frontend",
+   "link": "https://jobs.example.com/8",
+   "note": "Owns the web platform.",
+   "fields": {
+    "company": "Example Way",
+    "location": "Remote (MY)",
+    "pay": "RM 20\u201325k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_54cd2529bb16",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Web Developer",
+   "link": "https://jobs.example.com/9",
+   "note": "Internal tools.",
+   "fields": {
+    "company": "Sample Freight",
+    "location": "Shah Alam",
+    "pay": "RM 7\u20139k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  },
+  {
+   "id": "i_68f9beacfa94",
+   "listId": "l_d9f69f2f1cb4",
+   "projectId": "p_78b6c9049a5f",
+   "title": "Frontend Engineer",
+   "link": "https://jobs.example.com/10",
+   "note": "Editor and collaboration.",
+   "fields": {
+    "company": "Demo Docs",
+    "location": "Kuala Lumpur",
+    "pay": "RM 11\u201314k"
+   },
+   "status": "Sourced",
+   "unseen": true,
+   "addedAt": 1794963657679,
+   "updatedAt": 1794963657679
+  }
+ ]
+}

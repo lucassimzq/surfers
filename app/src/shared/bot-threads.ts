@@ -1,0 +1,68 @@
+import type { Message, Task } from './types.js';
+
+/*
+ * A bot's chat works like a group (owner's pick, 2026-11-27): quick answers stay in the chat, and work the bot starts
+ * hangs under the owner's message that asked for it, as a thread with its status, pills and a replies line. The task's
+ * card message stays stored as it was; the chat just shows it under that message instead. Mirrored on the phone in
+ * Sources/Model/BotThreads.swift: keep both in step.
+ */
+
+export interface BotThreads {
+  /** Your message id → the tasks hanging under it, oldest first. */
+  under: Map<string, Task[]>;
+  /** Card messages shown under a message instead, so the chat leaves them out. */
+  hidden: Set<string>;
+  /** Task id → the message it hangs under. */
+  host: Map<string, string>;
+}
+
+/**
+ * Where each task of a bot chat shows. A task hangs under the message it came from (Task.fromMessageId); an older
+ * task without one hangs under your message right before its card. A task a routine or another task started (no
+ * message of yours asked for it) keeps its card.
+ */
+export function botThreads(msgs: Message[], tasks: Task[]): BotThreads {
+  const out: BotThreads = { under: new Map(), hidden: new Set(), host: new Map() };
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const yours = new Set(msgs.filter((m) => m.role === 'user').map((m) => m.id));
+  let lastYours = '';
+  for (const m of msgs) {
+    if (m.role === 'user') lastYours = m.id;
+    if (m.role !== 'card' || !m.cardTaskId) continue;
+    const t = byId.get(m.cardTaskId);
+    if (!t || t.threadId || out.host.has(t.id)) continue;
+    const host = t.fromMessageId ? (yours.has(t.fromMessageId) ? t.fromMessageId : '') : t.routineId || t.handedFrom ? '' : lastYours;
+    if (!host) continue;
+    out.host.set(t.id, host);
+    out.hidden.add(m.id);
+    const list = out.under.get(host);
+    if (list) list.push(t);
+    else out.under.set(host, [t]);
+  }
+  return out;
+}
+
+/**
+ * Your message a bot reply answered: the last message of yours before it. "Move to a thread" on a reply starts the
+ * thread on that message.
+ */
+export function askedBy(msgs: Message[], id: string): Message | undefined {
+  const at = msgs.findIndex((m) => m.id === id);
+  if (at < 0) return undefined;
+  if (msgs[at].role === 'user') return msgs[at];
+  for (let i = at - 1; i >= 0; i--) if (msgs[i].role === 'user') return msgs[i];
+  return undefined;
+}
+
+/** What a thread started from your message tells its task: your words, and what the bot already said about them. */
+export function threadBrief(msgs: Message[], from: Message): string {
+  const at = msgs.indexOf(from);
+  const said: string[] = [];
+  for (let i = at + 1; i < msgs.length && msgs[i].role !== 'user'; i++) {
+    const m = msgs[i];
+    if (m.role === 'assistant' && !m.progress && m.text.trim()) said.push(m.text.trim());
+  }
+  const files = from.attachments?.length ? `\n\nThe owner attached: ${from.attachments.map((a) => a.name).join(', ')}.` : '';
+  const before = said.length ? `\n\nWhat the bot already replied in its chat:\n${said.join('\n\n')}` : '';
+  return `The owner's message, moved into a thread for you to take on:\n${from.text.trim() || '(files only)'}${files}${before}`;
+}

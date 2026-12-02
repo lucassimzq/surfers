@@ -1,0 +1,577 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import zlib from 'node:zlib';
+import WebSocket, { WebSocketServer } from 'ws';
+import { startApp } from '../src/server/main';
+import { RelayLink, encodeAnswer, pairNumber } from '../src/server/relay-link';
+import { FakeEngine } from '../src/server/engine';
+import { FileSecrets } from '../src/server/secrets';
+import { PART_CHARS, Parts, newKeyPair, open, seal, sharedKey, split } from '../src/server/relay-crypto';
+
+describe('sealing', () => {
+  it('gives both devices the same key, and opens only what was sealed for this sender, receiver and id', () => {
+    const mac = newKeyPair();
+    const phone = newKeyPair();
+    const k1 = sharedKey(mac, phone.publicKey);
+    const k2 = sharedKey(phone, mac.publicKey);
+    expect(k1.equals(k2)).toBe(true);
+    const box = seal(k1, { hello: 'Mac' }, 'phone', 'mac', 'r1');
+    expect(open(k2, box, 'phone', 'mac', 'r1')).toEqual({ hello: 'Mac' });
+    // Bounced back, relabelled or tampered with: refused.
+    expect(open(k2, box, 'mac', 'phone', 'r1')).toBeNull();
+    expect(open(k2, box, 'phone', 'mac', 'r2')).toBeNull();
+    const bad = Buffer.from(box, 'base64url');
+    bad[20] ^= 1;
+    expect(open(k2, bad.toString('base64url'), 'phone', 'mac', 'r1')).toBeNull();
+    expect(open(sharedKey(newKeyPair(), mac.publicKey), box, 'phone', 'mac', 'r1')).toBeNull();
+  });
+
+  it('matches the fixed vector the iPhone tests check too', () => {
+    // Same keys and nonce as RelayCryptoTests.swift in the iPhone repo.
+    const a = { publicKey: '', privateKey: Buffer.alloc(32, 1).toString('base64url') };
+    const b = { publicKey: '', privateKey: Buffer.alloc(32, 2).toString('base64url') };
+    const pub = (k: typeof a) => {
+      const pk = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), Buffer.from(k.privateKey, 'base64url')]), format: 'der', type: 'pkcs8' });
+      return crypto.createPublicKey(pk).export({ format: 'jwk' }).x!;
+    };
+    a.publicKey = pub(a);
+    b.publicKey = pub(b);
+    const key = sharedKey(a, b.publicKey).toString('hex');
+    expect(key).toBe(sharedKey(b, a.publicKey).toString('hex'));
+    expect(a.publicKey).toBe('pOCSkrZRwni5dyxWn1-puxPZBrRqtoyd-dwrRAn4ogk');
+    expect(b.publicKey).toBe('zo060cy2M-x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk');
+    expect(key).toBe('97379b7670b4e3ad821238d5be9b62eac3a60ae7ab032542c2fd0a0ce68c1ee5');
+    const box = 'xQtDieAAEy_aI4Oj_jj0_nDeQZ6W4HXwMRDoWgv10-LD8rxm3Gb15ArFnaGkz9r3u6k2EeSkaB4GMA';
+    expect(open(sharedKey(b, a.publicKey), box, 'macA', 'phoneB', 'e1')).toEqual({ t: 'event', what: 'changed' });
+  });
+
+  it('splits big messages into parts and puts them back together', () => {
+    const big = 'x'.repeat(PART_CHARS * 2 + 10);
+    const parts = split(big);
+    expect(parts).toHaveLength(3);
+    const p = new Parts();
+    expect(p.add('a', parts[0])).toBeNull();
+    expect(p.add('a', parts[1])).toBeNull();
+    expect(p.add('a', parts[2])).toBe(big);
+    // Out of order or malformed: dropped.
+    expect(p.add('b', parts[1])).toBeNull();
+    expect(p.add('b', 'nonsense')).toBeNull();
+    expect(new Parts().add('c', split('small')[0])).toBe('small');
+  });
+});
+
+/**
+ * A stand-in relay: sign-in finishes on the second ask, /v1/me lists the Mac and one phone, and the room passes
+ * messages between connected devices like relay/src/room.ts.
+ */
+function fakeRelay() {
+  const phoneKeys = newKeyPair();
+  let macKey = '';
+  let finishes = 0;
+  const removed = new Set<string>();
+  // Notifications: the phone signed up with the relay, and what the Mac asked the relay to push.
+  const pushes: any[] = [];
+  const sockets = new Map<string, WebSocket>();
+  // Sign-up: email codes, a Mac that waits to be allowed, a phone that asks to join, counts and deleted accounts.
+  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, counts: [] as any[], deleted: 0, offline: false };
+  const server = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    const json = (status: number, b?: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(b === undefined ? '' : JSON.stringify(b));
+    };
+    const who = /^Bearer (\w+)\./.exec(req.headers.authorization || '')?.[1];
+    if (o.offline) return void req.socket.destroy();
+    if (req.url === '/' && req.method === 'GET') return json(200, { service: 'surfers-relay', signIn: ['apple', 'google', 'email', 'test'] });
+    if (req.url === '/v1/auth/email/start') return json(200, { sent: true, testCode: '123456' });
+    if (req.url === '/v1/auth/email/verify') {
+      const b = JSON.parse(body);
+      if (b.code === '000000') return json(410, { error: 'expired' });
+      if (b.code !== '123456') return json(400, { error: 'wrong_code', triesLeft: 4 });
+      macKey = b.device.publicKey;
+      const account = { id: 'acc', email: b.email, name: 'Lucas', methods: ['email'] };
+      return json(200, { status: o.macWaits ? 'waiting_for_approval' : 'signed_in', token: 'mac1.secret', account, device: { id: 'mac1' }, ...(o.macWaits ? { number: '00' } : {}) });
+    }
+    if (req.url === '/v1/auth/start') return json(200, { flow: 'f1', url: 'https://accounts.example/sign-in', expiresAt: Date.now() + 60_000 });
+    if (req.url === '/v1/auth/finish') {
+      if (++finishes < 2) return json(202, { status: 'waiting' });
+      macKey = JSON.parse(body).device.publicKey;
+      return json(200, { status: 'signed_in', token: 'mac1.secret', account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' }, device: { id: 'mac1' } });
+    }
+    if (!who || removed.has(who)) return json(401, { error: 'signed_out' });
+    if (req.url === '/v1/me' && req.method === 'PUT') return o.counts.push(JSON.parse(body)), json(204);
+    if (req.url === '/v1/me' && o.macWaits && o.macState !== 'approved') return json(200, { status: o.macState, account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' } });
+    if (req.url === '/v1/me') {
+      return json(200, {
+        account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' },
+        devices: [
+          { id: 'mac1', name: 'MacBook Pro', kind: 'mac', publicKey: macKey, createdAt: 1, lastSeenAt: 1 },
+          ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: 'iphone', publicKey: phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore' }]),
+        ],
+      });
+    }
+    const answer = /^\/v1\/devices\/(\w+)\/(allow|deny)$/.exec(req.url || '');
+    if (answer && req.method === 'POST') {
+      o.phoneState = answer[2] === 'allow' ? 'approved' : 'denied';
+      for (const s of sockets.values()) s.send('{"t":"devices"}');
+      return json(200, { ok: true });
+    }
+    if (req.url === '/v1/account' && req.method === 'DELETE') return o.deleted++, removed.add(who), json(204);
+    const del = /^\/v1\/devices\/(\w+)$/.exec(req.url || '');
+    if (del && req.method === 'DELETE') {
+      removed.add(del[1]);
+      sockets.get(del[1])?.close(4001, 'removed');
+      for (const s of sockets.values()) s.send('{"t":"devices"}');
+      return json(204);
+    }
+    if (req.url === '/v1/signout') return removed.add(who), json(204);
+    if (req.url === '/v1/push/send' && req.method === 'POST') return pushes.push({ from: who, ...JSON.parse(body) }), json(200, { sent: true });
+    json(404, { error: 'not_found' });
+  });
+  const wss = new WebSocketServer({ noServer: true });
+  const online = () => [...sockets.keys()].sort();
+  server.on('upgrade', (req, socket, head) => {
+    const who = /^Bearer (\w+)\./.exec(req.headers.authorization || '')?.[1];
+    if (!who || removed.has(who)) return socket.destroy();
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      sockets.set(who, ws);
+      ws.send(JSON.stringify({ t: 'hello', you: who, online: online() }));
+      for (const [id, s] of sockets) if (id !== who) s.send(JSON.stringify({ t: 'presence', online: online() }));
+      ws.on('message', (raw) => {
+        const m = JSON.parse(String(raw));
+        if (m.t !== 'send') return;
+        const to = sockets.get(m.to);
+        if (!to) return ws.send(JSON.stringify({ t: 'offline', to: m.to, id: m.id }));
+        to.send(JSON.stringify({ t: 'msg', from: who, id: m.id, data: m.data }));
+      });
+      ws.on('close', () => {
+        if (sockets.get(who) === ws) sockets.delete(who);
+        for (const s of sockets.values()) s.send(JSON.stringify({ t: 'presence', online: online() }));
+      });
+    });
+  });
+  const shut = () => {
+    for (const c of wss.clients) c.terminate();
+    server.closeAllConnections();
+  };
+  return { server, phoneKeys, macKey: () => macKey, shut, pushes, o };
+}
+
+/** The iPhone, as far as the relay and the Mac can tell. */
+async function phone(base: string, keys: ReturnType<typeof newKeyPair>, macKey: string) {
+  const ws = new WebSocket(base.replace('http', 'ws') + '/v1/connect', { headers: { authorization: 'Bearer phone1.secret' } });
+  const key = sharedKey(keys, macKey);
+  const inbox: any[] = [];
+  const parts = new Parts();
+  let closed = 0;
+  ws.on('message', (raw) => {
+    const m = JSON.parse(String(raw));
+    if (m.t !== 'msg') return inbox.push(m);
+    const whole = parts.add(m.id, m.data);
+    if (whole) inbox.push({ id: m.id, ...(open(key, whole, 'mac1', 'phone1', m.id) as object) });
+  });
+  ws.on('close', (code) => (closed = code));
+  await new Promise((r) => ws.once('open', r));
+  const next = async (match: (m: any) => boolean) => {
+    for (let i = 0; i < 100; i++) {
+      const at = inbox.findIndex(match);
+      if (at >= 0) return inbox.splice(at, 1)[0];
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('nothing arrived');
+  };
+  let n = 0;
+  const call = async (method: string, p: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const id = 'r' + ++n;
+    const b = body === undefined ? null : Buffer.isBuffer(body) ? body.toString('base64') : Buffer.from(JSON.stringify(body)).toString('base64');
+    const h = body === undefined || Buffer.isBuffer(body) ? headers : { 'content-type': 'application/json', ...headers };
+    for (const part of split(seal(key, { t: 'req', method, path: p, headers: h, body: b }, 'phone1', 'mac1', id))) ws.send(JSON.stringify({ t: 'send', to: 'mac1', id, data: part }));
+    const res = await next((m) => m.id === id && m.t === 'res');
+    return { status: res.status as number, headers: res.headers as Record<string, string>, body: Buffer.from(res.body, 'base64') };
+  };
+  return { ws, call, next, closed: () => closed };
+}
+
+let tmp: string;
+let app: Awaited<ReturnType<typeof startApp>>;
+let relay: ReturnType<typeof fakeRelay>;
+let base: string;
+let opened: string[];
+let api: (method: string, p: string, body?: unknown) => Promise<any>;
+
+beforeEach(async () => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-relay-'));
+  relay = fakeRelay();
+  await new Promise<void>((r) => relay.server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(relay.server.address() as { port: number }).port}`;
+  opened = [];
+  const data = path.join(tmp, 'data');
+  fs.mkdirSync(data);
+  app = await startApp({ dataDir: data, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(data), token: 'tok', relayUrl: base, openUrl: (u) => opened.push(u), noMcpCheck: true, away: async () => true, notifyGroupMs: 50 });
+  api = async (method, p, body) => {
+    const r = await fetch(`http://127.0.0.1:${app.port}${p}`, { method, headers: { 'x-surfers-token': 'tok', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json();
+    if (!r.ok) throw Object.assign(new Error(j.error), { status: r.status });
+    return j;
+  };
+});
+
+afterEach(async () => {
+  await app.close();
+  relay.shut();
+  await new Promise((r) => relay.server.close(r));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+const until = async <T>(fn: () => Promise<T | false | undefined | null>, ms = 10_000): Promise<T> => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+};
+
+async function signIn() {
+  expect((await api('GET', '/api/relay')).signedIn).toBe(false);
+  const v = await api('POST', '/api/relay/sign-in');
+  expect(v.signingIn).toEqual({ url: 'https://accounts.example/sign-in', method: 'google' });
+  expect(opened).toEqual(['https://accounts.example/sign-in']);
+  return until(async () => {
+    const x = await api('GET', '/api/relay');
+    return x.connected && x.devices.length === 2 && x;
+  });
+}
+
+describe('deflated answers for the phone', () => {
+  const json = (n: number) => ({ status: 200, headers: { 'content-type': 'application/json; charset=utf-8' }, body: Buffer.from(JSON.stringify({ text: 'hello '.repeat(n) })) });
+  it('deflates JSON and text when asked, and leaves everything else alone', async () => {
+    const big = json(1000);
+    const out = await encodeAnswer(big, 'deflate');
+    expect(out.headers).toEqual({ 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'deflate' });
+    expect(zlib.inflateRawSync(out.body).equals(big.body)).toBe(true);
+    expect(await encodeAnswer(big, 'gzip, deflate')).toHaveProperty('headers.content-encoding', 'deflate');
+    // Not asked, asked for something else, too small to bother, or a file: as it was.
+    expect(await encodeAnswer(big, undefined)).toBe(big);
+    expect(await encodeAnswer(big, 'gzip')).toBe(big);
+    expect(await encodeAnswer(json(2), 'deflate')).toEqual(json(2));
+    const png = { status: 200, headers: { 'content-type': 'image/png' }, body: Buffer.alloc(5000, 1) };
+    expect(await encodeAnswer(png, 'deflate')).toBe(png);
+  });
+});
+
+describe('your iPhone through the relay', () => {
+  it('signs in with the browser, then answers sealed requests from your phone and tells it about changes', { timeout: 20_000 }, async () => {
+    const v = await signIn();
+    expect(v.account).toMatchObject({ id: 'acc', email: 'lucas@example.com', name: 'Lucas' });
+    expect(v.devices.map((d: any) => [d.name, d.me])).toEqual([['MacBook Pro', true], ['Lucas’s iPhone', false]]);
+    // The token and private key are secrets; relay.json only says who and which device.
+    const saved = fs.readFileSync(path.join(tmp, 'data', 'relay.json'), 'utf8');
+    expect(saved).not.toContain('secret');
+    expect(JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'secrets.json'), 'utf8'))['relay-token']).toBe('mac1.secret');
+
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    await until(async () => (await api('GET', '/api/relay')).devices.find((d: any) => !d.me).online);
+
+    const state = await p.call('GET', '/api/state');
+    expect(state.status).toBe(200);
+    expect(JSON.parse(state.body.toString()).projects).toEqual([]);
+
+    // A change on the Mac reaches the phone as a sealed event.
+    const made = await p.call('POST', '/api/projects', { name: 'From the phone' });
+    expect(made.status).toBe(200);
+    expect((await p.next((m) => m.t === 'event' && m.what === 'changed')).what).toBe('changed');
+    expect((await api('GET', '/api/state')).projects.map((x: any) => x.name)).toEqual(['From the phone']);
+
+    // A phone that asks gets the state deflated; the same JSON once inflated. Without asking, plain as before.
+    await api('POST', '/api/notes', { projectId: (await api('GET', '/api/state')).projects[0].id, text: 'Remember this. '.repeat(200) });
+    const squeezed = await p.call('GET', '/api/state', undefined, { 'accept-encoding': 'deflate' });
+    expect(squeezed.headers['content-encoding']).toBe('deflate');
+    const unsqueezed = await p.call('GET', '/api/state');
+    expect(unsqueezed.headers['content-encoding']).toBeUndefined();
+    expect(squeezed.body.length).toBeLessThan(unsqueezed.body.length / 4);
+    expect(JSON.parse(zlib.inflateRawSync(squeezed.body).toString())).toEqual(JSON.parse(unsqueezed.body.toString()));
+
+    // Only the phone's routes. Secrets, sign-ins and the device list stay on the Mac.
+    expect((await p.call('GET', '/api/relay')).status).toBe(404);
+    expect((await p.call('POST', '/api/accounts/claude', { key: 'x' })).status).toBe(404);
+    expect((await p.call('GET', '/api/events')).status).toBe(404);
+    const accounts = JSON.parse((await p.call('GET', '/api/accounts')).body.toString());
+    expect(accounts).toEqual({ claude: { set: false }, github: { set: false, login: undefined }, bitbucket: { set: false, login: undefined } });
+
+    // A file bigger than one room message comes across in parts, byte for byte.
+    const project = (await api('GET', '/api/state')).projects[0];
+    const file = Buffer.alloc(700 * 1024, 7);
+    const up = await p.call('POST', `/api/projects/${project.id}/uploads`, file, { 'content-type': 'application/octet-stream', 'x-surfers-name': 'big.bin' });
+    expect(up.status).toBe(200);
+    const att = JSON.parse(up.body.toString());
+    const down = await p.call('GET', `/api/projects/${project.id}/files/${att.id}/big.bin`);
+    expect(down.status).toBe(200);
+    expect(down.body.equals(file)).toBe(true);
+    p.ws.close();
+  });
+
+  it('streams a sandbox screen to your phone, sealed, with a ticket only that phone can use', { timeout: 20_000 }, async () => {
+    await signIn();
+    // A stand-in for the sandbox's noVNC server: the page, a script, and a websocket that echoes and talks first.
+    const vnc = http.createServer((req, res) => {
+      if (req.url?.startsWith('/vnc.html')) return res.writeHead(200, { 'content-type': 'text/html' }), res.end('<html><head></head><body>noVNC</body></html>');
+      if (req.url === '/app/ui.js') return res.writeHead(200, { 'content-type': 'application/javascript' }), res.end('export {}');
+      res.writeHead(404).end();
+    });
+    const wss = new WebSocketServer({ server: vnc, path: '/websockify', handleProtocols: (ps) => (ps.has('binary') ? 'binary' : false) });
+    const got: Buffer[] = [];
+    wss.on('connection', (ws) => {
+      ws.send(Buffer.from('RFB 003.008\n'));
+      // Lots of small updates close together go to the phone in a few room messages, not one each.
+      for (let i = 0; i < 50; i++) ws.send(Buffer.alloc(100, i));
+      ws.on('message', (d: Buffer) => (got.push(d), ws.send(Buffer.concat([Buffer.from('echo:'), d]))));
+    });
+    await new Promise<void>((r) => vnc.listen(0, '127.0.0.1', r));
+    const vncPort = (vnc.address() as { port: number }).port;
+    const tickets = new Map<string, { id: string; who: string }>();
+    let healed = 0;
+    (app.relayLink as any).screens = {
+      viewTicket: async (id: string, who: string) => {
+        const ticket = crypto.randomBytes(18).toString('base64url');
+        tickets.set(ticket, { id, who });
+        return { ticket, password: 'pw' };
+      },
+      checkTicket: (t: string) => tickets.get(t) || null,
+      target: async () => ({ port: vncPort }),
+      healScreen: async () => void healed++,
+    };
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    await until(async () => (await api('GET', '/api/relay')).devices.find((d: any) => !d.me).online);
+
+    const screen = await p.call('POST', '/api/computers/sbx1/screen');
+    expect(screen.status).toBe(200);
+    const { url, relay: viaRelay } = JSON.parse(screen.body.toString());
+    expect(viaRelay).toBe(true);
+    const ticket = /^\/sbx\/([\w-]+)\/vnc\.html\?/.exec(url)![1];
+    expect([...tickets.values()]).toEqual([{ id: 'sbx1', who: 'device:phone1' }]);
+    // The page comes cleaned up like on the Mac; its files come as they are.
+    const page = await p.call('GET', url);
+    expect(page.status).toBe(200);
+    expect(page.body.toString()).toContain('noVNC_status');
+    expect((await p.call('GET', `/sbx/${ticket}/app/ui.js`)).headers['content-type']).toBe('application/javascript');
+    expect((await p.call('GET', '/sbx/notaticket123/app/ui.js')).status).toBe(403);
+    // The phone's ticket is no good on the Mac's own local server.
+    expect((await fetch(`http://127.0.0.1:${app.port}${url}`)).status).toBe(403);
+
+    // The websocket rides sealed messages.
+    const send = (inside: object) => {
+      const id = 'x' + crypto.randomBytes(6).toString('hex');
+      const key = sharedKey(relay.phoneKeys, relay.macKey());
+      for (const part of split(seal(key, inside, 'phone1', 'mac1', id))) p.ws.send(JSON.stringify({ t: 'send', to: 'mac1', id, data: part }));
+    };
+    send({ t: 'sbx_open', sid: 's1', ticket: 'wrong-ticket-123', protocols: ['binary'] });
+    expect((await p.next((m) => m.t === 'sbx_closed' && m.sid === 's1')).reason).toMatch(/Expired/);
+    send({ t: 'sbx_open', sid: 's2', ticket, protocols: ['binary'] });
+    expect((await p.next((m) => m.t === 'sbx_opened' && m.sid === 's2')).protocol).toBe('binary');
+    let all = Buffer.alloc(0);
+    let messages = 0;
+    while (all.length < 12 + 5000) {
+      const m = await p.next((x) => x.t === 'sbx_data' && x.sid === 's2');
+      all = Buffer.concat([all, Buffer.from(m.data, 'base64')]);
+      messages++;
+    }
+    expect(all.subarray(0, 12).toString()).toBe('RFB 003.008\n');
+    expect(all.length).toBe(12 + 5000);
+    expect(messages).toBeLessThan(10);
+    expect(healed).toBe(1);
+    send({ t: 'sbx_send', sid: 's2', data: Buffer.from('click').toString('base64') });
+    const echo = await p.next((m) => m.t === 'sbx_data' && m.sid === 's2');
+    expect(Buffer.from(echo.data, 'base64').toString()).toBe('echo:click');
+    expect(Buffer.concat(got).toString()).toBe('click');
+    // Closing from the phone closes the sandbox's end.
+    send({ t: 'sbx_close', sid: 's2' });
+    await until(async () => wss.clients.size === 0 && (app.relayLink as any).streams.size === 0);
+
+    // A phone that leaves the room has its screens closed.
+    send({ t: 'sbx_open', sid: 's3', ticket });
+    await p.next((m) => m.t === 'sbx_opened' && m.sid === 's3');
+    p.ws.close();
+    await until(async () => wss.clients.size === 0 && (app.relayLink as any).streams.size === 0);
+    for (const c of wss.clients) c.terminate();
+    vnc.closeAllConnections();
+    await new Promise((r) => vnc.close(r));
+  });
+
+  it('ignores a request sealed with a key the relay does not list', { timeout: 20_000 }, async () => {
+    await signIn();
+    const stranger = await phone(base, newKeyPair(), relay.macKey());
+    await expect(Promise.race([stranger.call('GET', '/api/state'), new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 1500))])).rejects.toThrow('no answer');
+    stranger.ws.close();
+  });
+
+  it('removes your phone at once, and signs out', { timeout: 20_000 }, async () => {
+    await signIn();
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    const v = await api('DELETE', '/api/relay/devices/phone1');
+    expect(v.devices.map((d: any) => d.name)).toEqual(['MacBook Pro']);
+    await until(async () => p.closed() === 4001);
+    const out = await api('POST', '/api/relay/sign-out');
+    expect(out).toMatchObject({ signedIn: false, devices: [] });
+    expect(JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'secrets.json'), 'utf8'))['relay-token']).toBeUndefined();
+  });
+
+  it('pushes notifications to your phone through the relay, sealed so only the phone can read them', { timeout: 20_000 }, async () => {
+    const v = await signIn();
+    expect(v.devices.map((d: any) => [d.name, d.push])).toEqual([['MacBook Pro', false], ['Lucas’s iPhone', true]]);
+    const key = sharedKey(relay.phoneKeys, relay.macKey());
+    const opened = (p: any) => open(key, p.sealed, 'mac1', 'phone1', p.id) as any;
+
+    // A repo, so the task has something to merge and stops at Ready.
+    const repo = path.join(tmp, 'repo');
+    fs.mkdirSync(repo);
+    const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: repo });
+    g('init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# r\n');
+    g('add', '.');
+    g('commit', '-q', '-m', 'init');
+    const p = await api('POST', '/api/projects', { name: 'KL', folders: [repo] });
+    await api('POST', `/api/projects/${p.id}/seen`);
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'design a feature' });
+    await app.orch.idle();
+    const alert = await until(async () => relay.pushes.find((x) => x.type === 'alert' && opened(x)?.category === 'READY'));
+    const s = await api('GET', '/api/state');
+    expect(alert).toMatchObject({ from: 'mac1', to: 'phone1', badge: 0 });
+    expect(alert.collapseId).toMatch(/^[\w-]{22}$/);
+    // The relay only gets a sealed blob: no title, no task id.
+    expect(JSON.stringify(alert)).not.toContain(s.tasks[0].title);
+    expect(JSON.stringify(alert)).not.toContain(s.tasks[0].id);
+    expect(opened(alert)).toEqual({
+      t: 'notify',
+      title: s.tasks[0].title,
+      body: expect.stringMatching(/^Ready: /),
+      category: 'READY',
+      threadId: p.id,
+      surfers: { kind: 'ready', projectId: p.id, taskId: s.tasks[0].id, id: `ready:${s.tasks[0].id}:${s.tasks[0].readyAt}` },
+    });
+    // Opened on the Mac: the phone is told to take it away.
+    await api('POST', `/api/tasks/${s.tasks[0].id}/seen`);
+    const clear = await until(async () => relay.pushes.find((x) => x.type === 'clear' && opened(x)?.ids?.includes(opened(alert).surfers.id)));
+    expect(opened(clear)).toEqual({ t: 'clear', ids: [opened(alert).surfers.id] });
+    // The phone can't reach any push setup on the Mac: there is none.
+    const ph = await phone(base, relay.phoneKeys, relay.macKey());
+    expect((await ph.call('POST', '/api/phone/push-token', { token: 'ab'.repeat(32), environment: 'sandbox' })).status).toBe(404);
+    expect((await ph.call('POST', '/api/viewing', { looking: true, projectId: 'x' })).status).toBe(404);
+    ph.ws.close();
+  });
+
+  it('can stop waiting for the browser', async () => {
+    await api('POST', '/api/relay/sign-in');
+    const v = await api('POST', '/api/relay/sign-in/cancel');
+    expect(v.signingIn).toBeUndefined();
+    expect(v.signedIn).toBe(false);
+  });
+});
+
+describe('signing up', () => {
+  it('signs in with an email code, says what is wrong with a bad one, and counts this Mac', { timeout: 20_000 }, async () => {
+    const first = await api('GET', '/api/relay');
+    expect(first).toMatchObject({ signedIn: false, required: false });
+    await until(async () => (await api('GET', '/api/relay')).reachable === true);
+    expect((await api('GET', '/api/relay')).offers).toEqual(['apple', 'google', 'email']);
+    await expect(api('POST', '/api/relay/email', { email: 'nope' })).rejects.toThrow('doesn’t look like an email');
+    const sent = await api('POST', '/api/relay/email', { email: 'lucas@example.com' });
+    expect(sent.email).toEqual({ address: 'lucas@example.com', testCode: '123456' });
+    await expect(api('POST', '/api/relay/email/verify', { code: '111111' })).rejects.toThrow('That code isn’t right. 4 tries left.');
+    await expect(api('POST', '/api/relay/email/verify', { code: '000000' })).rejects.toThrow('That code ran out');
+    const v = await api('POST', '/api/relay/email/verify', { code: '123456' });
+    expect(v).toMatchObject({ signedIn: true, account: { email: 'lucas@example.com', methods: ['email'] } });
+    expect(v.email).toBeUndefined();
+    await until(async () => relay.o.counts.length > 0);
+    expect(relay.o.counts[0]).toMatchObject({ ais: expect.any(Array) });
+    expect(Object.keys(relay.o.counts[0]).every((k) => ['appVersion', 'osVersion', 'model', 'ais'].includes(k))).toBe(true);
+  });
+
+  it('waits for another device to allow this Mac, with the number from its key', { timeout: 20_000 }, async () => {
+    relay.o.macWaits = true;
+    await api('POST', '/api/relay/email', { email: 'lucas@example.com' });
+    const v = await api('POST', '/api/relay/email/verify', { code: '123456' });
+    expect(v.signedIn).toBe(false);
+    expect(v.waiting).toEqual({ number: pairNumber(relay.macKey()) });
+    relay.o.macState = 'approved';
+    const in_ = await until(async () => {
+      const x = await api('GET', '/api/relay');
+      return x.signedIn && x.connected && x;
+    });
+    expect(in_.waiting).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'relay.json'), 'utf8')).waiting).toBeUndefined();
+  });
+
+  it('shows a refusal, and starts over from it', { timeout: 20_000 }, async () => {
+    relay.o.macWaits = true;
+    relay.o.macState = 'denied';
+    await api('POST', '/api/relay/email', { email: 'lucas@example.com' });
+    await api('POST', '/api/relay/email/verify', { code: '123456' });
+    const v = await until(async () => {
+      const x = await api('GET', '/api/relay');
+      return x.refused && x;
+    });
+    expect(v).toMatchObject({ refused: 'denied', signedIn: false });
+    const out = await api('POST', '/api/relay/start-over');
+    expect(out.refused).toBeUndefined();
+    expect(out.signedIn).toBe(false);
+  });
+
+  it('lets a phone that asks to join in only once you allow it here', { timeout: 20_000 }, async () => {
+    relay.o.phoneState = 'waiting';
+    const v = await signIn();
+    const asking = v.devices.find((d: any) => !d.me);
+    expect(asking).toMatchObject({ waiting: true, number: pairNumber(relay.phoneKeys.publicKey), model: 'iPhone Air', place: 'Singapore', online: false });
+    // Until it's allowed, the Mac doesn't answer it.
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    await expect(Promise.race([p.call('GET', '/api/state'), new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 1500))])).rejects.toThrow('no answer');
+    const allowed = await api('POST', '/api/relay/devices/phone1/allow');
+    expect(allowed.devices.find((d: any) => !d.me).waiting).toBeUndefined();
+    expect((await p.call('GET', '/api/state')).status).toBe(200);
+    p.ws.close();
+  });
+
+  it('drops a phone you refused from the list', { timeout: 20_000 }, async () => {
+    relay.o.phoneState = 'waiting';
+    await signIn();
+    const v = await api('POST', '/api/relay/devices/phone1/deny');
+    expect(v.devices.map((d: any) => d.name)).toEqual(['MacBook Pro']);
+  });
+
+  it('deletes your account and signs this Mac out', { timeout: 20_000 }, async () => {
+    await signIn();
+    const v = await api('DELETE', '/api/relay/account');
+    expect(relay.o.deleted).toBe(1);
+    expect(v).toMatchObject({ signedIn: false, devices: [] });
+    expect(JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'secrets.json'), 'utf8'))['relay-token']).toBeUndefined();
+  });
+
+  it('uses offline without an account, keeps that after a restart, and forgets it once you sign in', { timeout: 20_000 }, async () => {
+    const v = await api('POST', '/api/relay/skip');
+    expect(v).toMatchObject({ skipped: true, signedIn: false, devices: [] });
+    const file = path.join(tmp, 'data', 'relay.json');
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).local).toBe(true);
+    // A restart reads it back, so the welcome doesn't come back.
+    const again = new RelayLink(path.join(tmp, 'data'), new FileSecrets(path.join(tmp, 'data')), 'http://127.0.0.1:9');
+    expect(again.view().skipped).toBe(true);
+    await api('POST', '/api/relay/email', { email: 'lucas@example.com' });
+    const signed = await api('POST', '/api/relay/email/verify', { code: '123456' });
+    expect(signed).toMatchObject({ signedIn: true });
+    expect(signed.skipped).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).local).toBeUndefined();
+  });
+
+  it('works out the same number as the relay', () => {
+    const keys = newKeyPair();
+    const h = crypto.createHash('sha256').update(Buffer.from(keys.publicKey, 'base64url')).digest();
+    expect(pairNumber(keys.publicKey)).toBe(String(((h[0] << 8) | h[1]) % 100).padStart(2, '0'));
+    expect(pairNumber(keys.publicKey)).toMatch(/^\d\d$/);
+  });
+});

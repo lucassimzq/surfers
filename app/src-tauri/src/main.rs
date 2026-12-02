@@ -1,0 +1,292 @@
+// The Mac window. It starts the Node sidecar (the same server `make start` runs),
+// waits until the sidecar prints its link, and loads that link in the app's web view.
+// The UI then talks to the sidecar over HTTP on 127.0.0.1, exactly as in the browser.
+// Agents browse in sandbox computers (Docker), not in this window, so a plain Tauri web view is enough.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_window_state::{StateFlags, WindowExt};
+
+/// What the window remembers between launches: its size and place, and whether it was zoomed or full screen.
+/// Not its visibility or decorations: the window has its own title bar style (below).
+fn kept() -> StateFlags {
+    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN
+}
+
+#[cfg(target_os = "macos")]
+mod notify;
+/// Elsewhere (the shell only ever ran on Linux for tests) there are no notifications.
+#[cfg(not(target_os = "macos"))]
+mod notify {
+    pub fn setup(_: Box<dyn Fn(String, bool) + Send + Sync>) {}
+    pub fn show(_: &str) {}
+    pub fn hide(_: &str) {}
+}
+
+/// The running sidecar, so it can be stopped when the app quits.
+struct Sidecar(Mutex<Option<Child>>);
+
+type Log = Arc<Mutex<Option<File>>>;
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(kept()).build())
+        .manage(Sidecar(Mutex::new(None)))
+        .setup(|app| {
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Surfers")
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(960.0, 640.0);
+            // No title bar: the page fills the whole window, and the traffic lights sit over the top of the sidebar,
+            // level with the chat's header. The page marks where the window can be dragged (data-tauri-drag-region),
+            // which capabilities/window-drag.json allows.
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(22.0, 22.0));
+            let window = builder
+                // Let the page get dropped files (attach to chat) instead of Tauri's own drop events.
+                .disable_drag_drop_handler()
+                // Links the UI opens in a new window go to your default browser.
+                .on_new_window(|url, _| {
+                    open_in_default_browser(&url);
+                    NewWindowResponse::Deny
+                })
+                .build()?;
+            // Where you left it last time (the first launch keeps the size above). Off screen now (a display gone)
+            // is put back on screen by the plugin.
+            let _ = window.restore_state(kept());
+            // A button on one of our notifications goes to the sidecar as an "Action: …" line on its stdin.
+            // Open and Review bring the window forward first.
+            let on_action = app.handle().clone();
+            notify::setup(Box::new(move |line, front| {
+                if front {
+                    let h = on_action.clone();
+                    let _ = on_action.run_on_main_thread(move || {
+                        if let Some(w) = h.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    });
+                }
+                if let Some(child) = on_action.state::<Sidecar>().0.lock().unwrap().as_mut() {
+                    if let Some(stdin) = child.stdin.as_mut() {
+                        let _ = stdin.write_all(line.as_bytes());
+                        let _ = stdin.flush();
+                    }
+                }
+            }));
+            let handle = app.handle().clone();
+            let loading_url = window.url().ok();
+            std::thread::spawn(move || match start_sidecar(&handle, loading_url.clone()) {
+                Ok((child, url)) => {
+                    *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
+                    let _ = window.navigate(url);
+                }
+                Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("could not build the app");
+
+    app.run(|handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(mut child) = handle.state::<Sidecar>().0.lock().unwrap().take() {
+                // Closing its stdin asks the sidecar to quit cleanly, which stops the agents' Claude Code
+                // processes first. Killing it outright would leave them running on their own.
+                drop(child.stdin.take());
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                while std::time::Instant::now() < until {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    });
+}
+
+pub fn open_in_default_browser(url: &Url) {
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return;
+    }
+    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let _ = Command::new(cmd).arg(url.as_str()).spawn();
+}
+
+/// Where the Node binary and the built server live.
+/// Release: Node sits next to the app binary and the server in Resources/sidecar.
+/// Debug (`make app-debug`): Node from PATH and the server straight from app/dist.
+fn sidecar_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    if cfg!(debug_assertions) {
+        let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("dist");
+        return Ok((PathBuf::from("node"), dist));
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let node = exe.parent().ok_or("app binary has no folder")?.join("node");
+    let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("sidecar");
+    Ok((node, dir))
+}
+
+/// Apps opened from Finder get a bare PATH. Put our Node first (the Agent SDK and git are
+/// found through PATH too), then the usual places Homebrew and Xcode tools live.
+fn path_env(node: &PathBuf) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(dir) = node.parent().filter(|d| !d.as_os_str().is_empty()) {
+        parts.push(dir.display().to_string());
+    }
+    if let Ok(existing) = std::env::var("PATH") {
+        parts.push(existing);
+    }
+    parts.push("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into());
+    parts.join(":")
+}
+
+fn open_log(app: &AppHandle) -> (Log, String) {
+    let Ok(dir) = app.path().app_log_dir() else { return (Arc::new(Mutex::new(None)), String::new()) };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("sidecar.log");
+    if path.exists() {
+        let _ = std::fs::rename(&path, dir.join("sidecar.prev.log"));
+    }
+    (Arc::new(Mutex::new(File::create(&path).ok())), path.display().to_string())
+}
+
+fn log_line(log: &Log, line: &str) {
+    if let Some(f) = log.lock().unwrap().as_mut() {
+        let _ = writeln!(f, "{line}");
+    }
+    if cfg!(debug_assertions) {
+        eprintln!("[sidecar] {line}");
+    }
+}
+
+fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Url), String> {
+    let (node, dir) = sidecar_paths(app)?;
+    let (log, log_path) = open_log(app);
+    let server = dir.join("server").join("main.js");
+    if !server.exists() {
+        return Err(format!("The server is missing at {}. Rebuild with `make app`.", server.display()));
+    }
+
+    let mut child = Command::new(&node)
+        .arg(&server)
+        .current_dir(&dir)
+        .env("PATH", path_env(&node))
+        // The sidecar quits when this pipe closes, so it never outlives the window, even after a crash.
+        .env("SURFERS_PARENT_PIPE", "1")
+        // What Surfers counts about this Mac includes the app version.
+        .env("SURFERS_APP_VERSION", env!("CARGO_PKG_VERSION"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not start Node ({}): {e}", node.display()))?;
+
+    // Keep the last lines of stderr for the error screen; everything goes to the log file.
+    let tail = Arc::new(Mutex::new(Vec::<String>::new()));
+    {
+        let (stderr, log, tail) = (child.stderr.take().unwrap(), log.clone(), tail.clone());
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                log_line(&log, &line);
+                let mut t = tail.lock().unwrap();
+                t.push(line);
+                if t.len() > 12 {
+                    t.remove(0);
+                }
+            }
+        });
+    }
+
+    // The sidecar prints "Open: http://127.0.0.1:<port>/?t=<token>" once it is listening.
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let link = loop {
+        match lines.next() {
+            Some(Ok(line)) => {
+                log_line(&log, &line);
+                if let Some(link) = line.strip_prefix("Open: ") {
+                    break link.trim().to_string();
+                }
+            }
+            _ => {
+                let _ = child.wait();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let details = tail.lock().unwrap().join("\n");
+                return Err(format!("The local server stopped while starting.\n\n{details}\n\nFull log: {log_path}"));
+            }
+        }
+    };
+    // Keep reading, so a full pipe never blocks the sidecar.
+    // "Badge: <n>" is the number of things that need you; it goes on the Dock icon.
+    // "Notify: {json}" and "Unnotify: [ids]" show and take back notifications (notify.rs): what needs you, and
+    // plan limits reached or reset (those carry only a title and body, so they get no buttons).
+    let window = app.get_webview_window("main");
+    let monitor_handle = app.clone();
+    std::thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            if let (Some(n), Some(w)) = (line.strip_prefix("Badge: ").and_then(|n| n.trim().parse::<i64>().ok()), window.as_ref()) {
+                let _ = w.set_badge_count(if n > 0 { Some(n) } else { None });
+                continue;
+            }
+            if let Some(json) = line.strip_prefix("Notify: ") {
+                notify::show(json);
+                continue;
+            }
+            if let Some(json) = line.strip_prefix("Unnotify: ") {
+                notify::hide(json);
+                continue;
+            }
+            log_line(&log, &line);
+        }
+        // Stdout closed: if the app didn't stop the sidecar itself on Exit, it crashed.
+        if let Some(mut child) = monitor_handle.state::<Sidecar>().0.lock().unwrap().take() {
+            let status = child.wait().ok();
+            log_line(&log, &format!("sidecar exited unexpectedly: {status:?}"));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let details = tail.lock().unwrap().join("\n");
+            let mut msg = String::from("The local server stopped unexpectedly.");
+            if !details.is_empty() {
+                msg.push_str("\n\n");
+                msg.push_str(&details);
+            }
+            if !log_path.is_empty() {
+                msg.push_str("\n\nFull log: ");
+                msg.push_str(&log_path);
+            }
+            if let Some(w) = window.as_ref() {
+                show_error(w, loading_url.as_ref(), Some("The local server stopped"), &msg);
+            }
+        }
+    });
+
+    let url = Url::parse(&link).map_err(|e| format!("The server printed a link the app could not read ({link}): {e}"))?;
+    Ok((child, url))
+}
+
+fn show_error(view: &WebviewWindow, base: Option<&Url>, title: Option<&str>, message: &str) {
+    let target = base.cloned().or_else(|| view.url().ok());
+    if let Some(mut url) = target {
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.clear();
+            if let Some(t) = title {
+                pairs.append_pair("title", t);
+            }
+            pairs.append_pair("error", message);
+        }
+        let _ = view.navigate(url);
+    }
+}

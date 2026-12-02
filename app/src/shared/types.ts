@@ -1,0 +1,2040 @@
+// Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
+
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+/** Every effort level any agent offers, in order. Claude uses the first five; ChatGPT (Codex) adds Ultra on some models. */
+export const ALL_EFFORTS: { id: Effort; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'Extra high' },
+  { id: 'max', label: 'Max' },
+  { id: 'ultra', label: 'Ultra' },
+];
+/** Claude's five levels. */
+export const EFFORTS = ALL_EFFORTS.slice(0, 5);
+
+/**
+ * The agent that does a project's or task's work. Claude runs through the Agent SDK or your Claude Code;
+ * the others run through their makers' own programs: OpenAI's Codex, xAI's Grok Build, Google's Gemini CLI and Google's Antigravity CLI.
+ */
+export type AgentId = 'claude' | 'codex' | 'grok' | 'gemini' | 'antigravity';
+export const AGENT_IDS: AgentId[] = ['claude', 'codex', 'grok', 'gemini', 'antigravity'];
+export const DEFAULT_AGENT: AgentId = 'claude';
+export const AGENTS: Record<AgentId, { label: string; program: string; maker: string }> = {
+  claude: { label: 'Claude', program: 'Claude Code', maker: 'Anthropic' },
+  codex: { label: 'ChatGPT', program: 'Codex', maker: 'OpenAI' },
+  grok: { label: 'Grok', program: 'Grok Build', maker: 'xAI' },
+  gemini: { label: 'Gemini', program: 'Gemini CLI', maker: 'Google' },
+  antigravity: { label: 'Antigravity', program: 'Antigravity CLI', maker: 'Google' },
+};
+export const agentLabel = (a?: AgentId) => AGENTS[a || DEFAULT_AGENT]?.label || 'Claude';
+export const isAgent = (a: unknown): a is AgentId => typeof a === 'string' && (AGENT_IDS as string[]).includes(a);
+
+/**
+ * What works differently with each agent, for the quiet box under the picker. Read from each program's docs and
+ * code (Nov 2026), not from running them: '≈' works another way, '✕' doesn't, '?' not checked yet.
+ */
+export const AGENT_NOTES: Record<AgentId, { mark: '✓' | '≈' | '✕' | '?'; text: string }[]> = {
+  claude: [{ mark: '✓', text: 'Everything in the app works' }],
+  codex: [
+    { mark: '≈', text: 'Auto mode uses Codex’s own review' },
+    { mark: '≈', text: 'Codex’s sandbox decides which commands it asks about' },
+    { mark: '?', text: 'Developer mode doesn’t record it yet' },
+  ],
+  grok: [
+    { mark: '≈', text: 'Auto mode uses Grok’s own auto mode' },
+    { mark: '?', text: 'Developer mode doesn’t record it yet' },
+  ],
+  gemini: [
+    { mark: '✕', text: 'No auto mode: commands follow Safe ones' },
+    { mark: '≈', text: 'Uses your Gemini API key, billed by Google' },
+    { mark: '?', text: 'Thinking summaries and helpers not checked yet' },
+  ],
+  antigravity: [
+    { mark: '≈', text: 'Auto mode uses Antigravity’s own auto mode' },
+    { mark: '≈', text: 'Uses your Google AI plan, or your Gemini API key' },
+    { mark: '?', text: 'Thinking summaries and helpers not checked yet' },
+  ],
+};
+
+/** A model an agent offers, read from the agent program. No efforts means the agent picks its own. */
+export interface AgentModel {
+  id: string;
+  label: string;
+  efforts: Effort[];
+  defaultEffort?: Effort;
+  /** Claude Code's short name for it, like "opus", which also picks it. */
+  alias?: string;
+  /** The program's own default for your sign-in. */
+  isDefault?: boolean;
+  /** An older model the program still runs (Claude Code lists them by full id): kept usable, left out of menus. */
+  older?: boolean;
+}
+
+/** The models to offer in menus. */
+export const menuModels = (list: AgentModel[]): AgentModel[] => list.filter((m) => !m.older);
+
+/** The model an AI runs when none is picked: the one its program calls the default, else the first it offers. */
+export const defaultModel = (list: AgentModel[]): AgentModel | undefined => list.find((m) => m.isDefault && !m.older) || menuModels(list)[0] || list[0];
+
+/**
+ * Whether a saved model is still one the AI offers: '' (its default) always is, and nothing is known with an empty
+ * list. A dated Claude id (claude-haiku-4-5-20251001) counts as the model it dates.
+ */
+export function stillOffered(list: AgentModel[], id: string | undefined): boolean {
+  const w = (id || '').trim();
+  if (!w || !list.length) return true;
+  const lw = w.toLowerCase();
+  const undated = lw.replace(/-\d{8}$/, '');
+  return list.some((m) => m.id === w || m.id.toLowerCase() === undated || m.id.toLowerCase().replace(/-\d{8}$/, '') === undated || m.alias === lw || m.label.toLowerCase() === lw);
+}
+
+/**
+ * The app keeps no model list of its own: models change faster than app updates, and plans differ. Each AI's
+ * program says which models your sign-in can use (agents.ts asks it, and again every few minutes), and only that
+ * list is offered. Until it has answered, a model of '' means "the AI's own default": nothing is guessed.
+ */
+export const DEFAULT_EFFORT: Effort = 'medium';
+
+export type Host = 'github' | 'bitbucket' | 'other' | 'none';
+export type Face = 'k' | 'r' | 's' | 'p';
+
+export interface Folder {
+  path: string;
+  name: string;
+  isGit: boolean;
+  host: Host;
+  owner?: string;
+  repo?: string;
+  /** A plain folder the owner let the bot change (tasks may write in it). Plain folders are read only without it. Git repos ignore it. */
+  canChange?: boolean;
+}
+
+/** One folder of your home and the folders inside it, for picking from the phone. */
+export interface FolderList {
+  path: string;
+  name: string;
+  /** Null at the top of your home folder. */
+  parent: string | null;
+  isGit: boolean;
+  folders: { name: string; path: string; isGit: boolean }[];
+}
+/**
+ * Everything is a bot now: one name, one job, and whatever folders and apps it was given. 'project' only marks
+ * ones made before the merge (older iPhones still sort by it); nothing in the app treats the two differently.
+ */
+export type ProjectKind = 'project' | 'bot';
+
+export interface Project {
+  id: string;
+  /** Missing on projects made before bots existed: read it as 'project'. */
+  kind?: ProjectKind;
+  name: string;
+  /** What the bot is for, in the owner's words (or saved by the bot once the owner agreed). Sent to it every turn. */
+  job?: string;
+  face: Face;
+  /** Its face, one of the 12 Surfers cat ids (shared/avatars.ts). The store gives older projects one: read it with avatarOf(). */
+  avatar?: string;
+  /** Optional surfer accessory (shared/avatars.ts). Missing uses the cat breed's default; 'none' draws the cat bare. */
+  avatarAccessory?: string;
+  folders: Folder[];
+  /** Who does the work. Missing on projects made before there was a choice: read it as Claude. */
+  agent?: AgentId;
+  model: string;
+  effort: Effort;
+  leadSessionId?: string;
+  /** The agent the lead's saved session belongs to, so a switch starts a new session with a recap. */
+  leadSessionAgent?: AgentId;
+  /** Tokens every turn of the lead (or bot) used so far, its session's totals, and what the session carries now: as on Task. */
+  leadTokens?: TokenUse;
+  leadSessionTokens?: SessionTokens;
+  leadContext?: number;
+  /** The context window of the lead's model, as Claude Code last reported it: as Task.modelWindow. */
+  leadModelWindow?: number;
+  leadBusy: boolean;
+  /** What the lead is doing right now, like "Searching for jobs". Empty while it thinks. */
+  leadStep?: string;
+  /** Live health of the running lead turn: active, retrying a transient error, slow, or stalled. */
+  leadHealth?: RunHealth;
+  /** Task and PR news the lead has not been told yet. Sent with your next message. */
+  pending: string[];
+  createdAt: number;
+  lastActivity: number;
+  lastLine: string;
+  /** When you last looked at its chat. Lead replies after this get an unread badge. */
+  seenAt?: number;
+  /** The sandbox computer its agents use: "local:<id>". Empty means the built-in browser only. */
+  computer?: string;
+  /** Ids of the MCP servers from Settings that this project's agents get. Missing means none. */
+  mcp?: string[];
+  /** How tasks run shell commands. Missing means DEFAULT_COMMANDS ('all'). */
+  commands?: CommandMode;
+  /** Commands you picked "Always allow" for, like "npm test". A command matches when it starts with these words. */
+  allowCommands?: string[];
+  /** Its agents can make images with OpenAI (the make_image tool). Missing means off. */
+  images?: boolean;
+  /** Which image maker draws for this project (an ImageMakerView id). Missing means your Default from Settings. */
+  madeBy?: string;
+  /** Where tasks work: their own copy (a git worktree, the default) or straight in your folder. Missing means 'copy'. */
+  workIn?: WorkIn;
+  /** Setup command per folder path, run in each new copy. Missing means the app's guess from the lock files; '' means none. */
+  setup?: Record<string, string>;
+  /** Git-ignored files copied into each new copy, relative to the repo root (a * matches in the last part). Missing means any .env files found. */
+  copyFiles?: string[];
+  /** Keep a task's branch after it is merged. Missing means merged branches are deleted. */
+  keepMergedBranches?: boolean;
+  /** The workflow from Settings its tasks follow. Missing means none. */
+  workflow?: string;
+  /** "Sort into files" on Memory: the agent's grouping of the older notes, until you accept or discard it. */
+  memorySort?: MemorySort;
+  /** Revision of this bot/project's live JSON data store (stored outside state.json). Bumps on every write. */
+  dataRev?: number;
+  /** Who commits in its folders look like they're from. Missing means your git settings (see CommitAs). */
+  commitAs?: CommitAs;
+  /** The email GitHub last refused a push for because the account keeps it private (GH007). Cleared when commitAs changes. */
+  commitRefused?: string;
+  /** Hidden from the active-chats sidebar (created inline for a group, or DM closed by user). Still alive in groups, + New, and ⌘K; sending a direct message clears it. */
+  hiddenFromSidebar?: boolean;
+}
+
+export type WorkIn = 'copy' | 'folder';
+
+/**
+ * Who a project's commits are by, for the app's own commits and the agents' alike.
+ * git: your git settings (git config user.name/email), filled from GitHub or your Mac when empty.
+ * github: your GitHub name and private noreply address. custom: the name and email typed here.
+ */
+export interface CommitAs {
+  use: 'git' | 'github' | 'custom';
+  name?: string;
+  email?: string;
+}
+
+export interface CommitPerson {
+  name: string;
+  email: string;
+}
+
+/** What the Commits as page shows: the setting, what each choice gives, and the identity in use. */
+export interface CommitAsView {
+  setting: CommitAs;
+  /** git config user.name/email in the project's first git folder (global settings included). Empty strings when unset. */
+  git: CommitPerson;
+  /** Your GitHub name and noreply address, when signed in to GitHub. */
+  github?: CommitPerson;
+  /** The identity every commit in this project uses now. */
+  current: CommitPerson & { from: 'git' | 'github' | 'custom' | 'mac' };
+  /** Why the identity is a problem, like GitHub refusing it. Empty when fine. */
+  warn?: string;
+  /** A softer note, like GitHub possibly refusing a private email. */
+  hint?: string;
+}
+
+/** What Project settings shows under "Set up each copy". */
+export interface CopySettingsView {
+  folders: { path: string; name: string; command: string; guess: string; custom: boolean }[];
+  copyFiles: string[];
+  /** The .env files found, when copyFiles is the app's guess. */
+  copyGuess: boolean;
+}
+
+/** One task copy on this Mac, for Settings, Storage. */
+export interface CopyView {
+  path: string;
+  folderName: string;
+  branch: string | null;
+  projectId?: string;
+  projectName?: string;
+  taskId?: string;
+  taskTitle?: string;
+  status?: TaskStatus;
+  /** Left behind: its task is done or gone. Safe to remove; the branch stays. */
+  leftover: boolean;
+  mb?: number;
+}
+
+/**
+ * all: every command runs on its own. auto: Claude Code's auto mode decides, and asks when unsure. safe: read-only
+ * commands run on their own. ask: every command asks. In every mode, commands that can't be undone (a force push,
+ * git reset --hard, rm -rf outside the working folder) ask first: see riskyCommand.
+ */
+export type CommandMode = 'all' | 'auto' | 'safe' | 'ask';
+/** What a project without a choice uses. */
+export const DEFAULT_COMMANDS: CommandMode = 'all';
+export const COMMAND_MODES: { id: CommandMode; label: string; note: string }[] = [
+  { id: 'all', label: 'Run everything', note: 'Every command runs on its own. Only ones that can\'t be undone, like a force push or deleting folders, ask you first.' },
+  { id: 'auto', label: 'Auto', note: 'Like Claude Code\'s auto mode: a check model decides each command and asks you only when unsure. Each check uses a few extra tokens.' },
+  { id: 'safe', label: 'Safe ones', note: 'Commands that only read, like git log, ls or grep, run on their own, pipes included. Anything that changes files, installs or pushes asks you.' },
+  { id: 'ask', label: 'Ask every time', note: 'Every command waits for you, unless you always allowed it below.' },
+];
+
+/** The four status words, stored as ids. 'done' is shown as Resolved; the stored id stays, so the phone and old data keep working. */
+export type TaskStatus = 'working' | 'needs' | 'ready' | 'done';
+export const STATUS_LABEL: Record<TaskStatus, string> = {
+  working: 'Working',
+  needs: 'Needs you',
+  ready: 'Ready',
+  done: 'Resolved',
+};
+
+export interface Worktree {
+  folderPath: string;
+  folderName: string;
+  /** The task's own copy (a git worktree), now in <your repo>/.surfers/worktrees/<name> (.ao/worktrees before the rename to Surfers). Older tasks have it in the app's data folder. With inPlace, your folder itself. */
+  path: string;
+  baseBranch: string;
+  baseCommit: string;
+  merged: boolean;
+  /** The branch this copy is on, when it differs from the task's (older tasks leave it out). */
+  branch?: string;
+  /** The copy was removed after the task ended. Its work stays on the branch. */
+  removed?: boolean;
+  /** The task works straight in your folder: no copy, no branch of its own. */
+  inPlace?: boolean;
+  /** Files you had changed and not committed in your folder when the copy was made. They aren't in the copy. */
+  leftOut?: string[];
+  /** Files the task has changed so far, committed or not. Updated after each turn. The first CHANGED_MAX (300) only. */
+  changed?: string[];
+}
+
+/** Getting a task copy ready: the files copied in and the setup command run. */
+export interface CopySetup {
+  folderName: string;
+  copied: string[];
+  command?: string;
+  ok?: boolean;
+  seconds?: number;
+  /** The last lines the command printed, when it failed. */
+  output?: string;
+  /** Still running. */
+  running?: boolean;
+  /** Set up without running the command: node_modules was cloned from your folder, whose lock file is the same (worktree-setup.ts). */
+  cloned?: boolean;
+}
+
+/** Another open task in the same project that changed some of the same files. */
+export interface TaskOverlap {
+  taskId: string;
+  title: string;
+  files: string[];
+}
+
+export interface Question {
+  id: string;
+  /** form: the agent opened a form in the chat (see FormState); computer: sign-in/2FA handoff on a sandbox. */
+  kind: 'question' | 'permission' | 'error' | 'form' | 'computer';
+  text: string;
+  options: string[];
+  /** For permission questions: the command or path, shown in mono. For computer handoffs: what to do on screen. */
+  detail?: string;
+  /** For kind 'form': the id of the chat message that holds the form. */
+  formId?: string;
+  /** For kind 'computer': which sandbox the owner should take over. */
+  computer?: { key: string; name: string; site?: string };
+  /** Asked about a workflow step the task couldn't finish: its options include Skip this step. */
+  step?: boolean;
+}
+
+// ---------- forms ----------
+
+/** The kinds of field an agent can put in a form. Each answer's value has a fixed shape, see FormValue. */
+export const FORM_FIELDS = ['text', 'long', 'choice', 'multi', 'yesno', 'number', 'money', 'phone', 'address', 'duration', 'date'] as const;
+export type FormFieldType = (typeof FORM_FIELDS)[number];
+
+/**
+ * An answer's value, by field type:
+ * text, long, phone, date (YYYY-MM-DD), choice: string. multi: string[]. yesno: boolean. number: number.
+ * money: { min, max, per }. duration: { amount, unit }. address: { street, city, state, postcode }.
+ */
+export type FormValue = string | number | boolean | string[] | Record<string, string | number | null>;
+
+export interface FormQuestion {
+  /** Short and unique in the form, like "phone". Answers come back under it. */
+  id: string;
+  label: string;
+  type: FormFieldType;
+  /** One line under the label: why it's asked, what format. */
+  help?: string;
+  /** choice and multi: the options. */
+  options?: string[];
+  /** choice and multi: also offer "Other" with a text box. */
+  other?: boolean;
+  /** choice: the option the agent recommends, marked "Recommended". */
+  recommended?: string;
+  /** The agent's guess, filled in with a dashed outline until you change it. */
+  guess?: FormValue;
+  /** Where the guess came from, like "from your CV". */
+  guessSource?: string;
+  /** Tap-to-fill values, for things the agent shouldn't guess (like pay). */
+  suggestions?: { label: string; value: FormValue }[];
+  optional?: boolean;
+  /** Also offer "Prefer not to say", for questions where declining makes sense. */
+  preferNot?: boolean;
+  /** money: the currency, like "NZD". */
+  currency?: string;
+  /** money: per year, per month, or let you pick. */
+  per?: 'year' | 'month' | 'either';
+  /** yesno: a text box that opens when you answer Yes. */
+  followup?: string;
+}
+
+export interface FormSection {
+  title: string;
+  questions: FormQuestion[];
+}
+
+/** What an agent asks for with ask_form. Each section is one step. */
+export interface FormSpec {
+  title: string;
+  intro?: string;
+  sections: FormSection[];
+}
+
+/**
+ * One answer. skipped: not now, leave it blank. prefer_not: use the decline option on forms.
+ * unanswered: left empty when you sent the form.
+ */
+export interface FormAnswer {
+  status: 'answered' | 'skipped' | 'prefer_not' | 'unanswered';
+  value?: FormValue;
+  /** yesno: what you typed in the follow-up box. */
+  detail?: string;
+  /** You sent the agent's guess unchanged. */
+  keptGuess?: boolean;
+}
+
+/** A field as you are filling it in: values may still be half-typed strings. Kept on the Mac so the phone sees the same draft. */
+export interface FormDraftAnswer {
+  status?: 'skipped' | 'prefer_not';
+  value?: unknown;
+  detail?: string;
+  /** Still the agent's guess: you haven't changed it. */
+  guess?: boolean;
+}
+
+export interface FormState {
+  spec: FormSpec;
+  /** withdrawn: the agent asked a newer form in the same chat. */
+  status: 'open' | 'sent' | 'withdrawn';
+  draft?: Record<string, FormDraftAnswer>;
+  /** Which step you were on, so the phone and the Mac open on the same one. */
+  step?: number;
+  answers?: Record<string, FormAnswer>;
+  sentAt?: number;
+}
+
+export interface Task {
+  id: string;
+  projectId: string;
+  title: string;
+  brief: string;
+  /** Who does the work. Missing on tasks made before there was a choice: read it as Claude. */
+  agent?: AgentId;
+  model: string;
+  effort: Effort;
+  status: TaskStatus;
+  busy: boolean;
+  /** Live health of the running task turn: active, retrying a transient error, slow, or stalled. */
+  liveHealth?: RunHealth;
+  line: string;
+  /**
+   * Tool steps, like "Read engine.ts", for a task without runs (made before them). Runs hold every step now, so a
+   * task with runs keeps only its latest here (for its card), and a resolved one none.
+   */
+  steps: string[];
+  /** When it last used its computer (a computer_ tool). The app says it's "using" the computer only shortly after. */
+  computerAt?: number;
+  branch: string;
+  dir: string;
+  folders: string[];
+  worktrees: Worktree[];
+  sessionId?: string;
+  /** The agent the saved session belongs to, so a switch starts a new session with a recap. */
+  sessionAgent?: AgentId;
+  /** After a move to another AI: 'full' hands the new AI the whole conversation instead of the short handover. Cleared once it ran. */
+  handover?: 'full';
+  /** Tokens every turn of this task used so far. */
+  tokens?: TokenUse;
+  sessionTokens?: SessionTokens;
+  /** How many tokens its session carries now: what each further call reads again. Drops when Claude Code summarises it. */
+  context?: number;
+  /** The context window of its model, as Claude Code last reported it. The meter caps the app's window at this. */
+  modelWindow?: number;
+  question?: Question;
+  summary?: string;
+  /** Old tasks only: every command was allowed for the rest of the task. New tasks use the project's allowCommands. */
+  allowShell: boolean;
+  /** Tools other than commands you allowed for the rest of this task ("Allow for this task"). */
+  allowedTools?: string[];
+  createdAt: number;
+  updatedAt: number;
+  /** When it last finished (called finish): it became Ready, or Done straight away when there was nothing to merge. */
+  readyAt?: number;
+  /**
+   * When you reopened it (wrote to it after it was Resolved). Until you close it again (Mark it done, close it, or
+   * merging its new work) it stays open: finishing with nothing new to merge leaves it Ready, not Resolved.
+   */
+  reopenedAt?: number;
+  /** When you last opened it. Ready after this means an unread badge. */
+  seenAt?: number;
+  /** What the task left behind when it finished, shown at the end of its thread. */
+  report?: TaskReport;
+  /** Whether it changed anything in your repos or opened a pull request. False means there is nothing to review. Missing on older tasks. */
+  hasChanges?: boolean;
+  /** Getting each copy ready, per repo. Missing on older tasks and tasks with no repo. */
+  setup?: CopySetup[];
+  /** Other open tasks that changed some of the same files. */
+  overlaps?: TaskOverlap[];
+  /** Works straight in your folder (no copy). It waits while another such task in the same folder is still going. */
+  inPlace?: boolean;
+  /** For an inPlace task that is waiting: the task it waits for. */
+  waitingFor?: string;
+  /** The workflow it follows, copied when it started, and how far it got. */
+  workflow?: TaskWorkflow;
+  /** Memory files the lead attached when it started the task, loaded in full into its prompt: "design/rules.md", or "shared:git/rules.md". */
+  memory?: string[];
+  /** The lead started it for a request this other task passed on (hand_to_lead). It can't pass that back before you write to it. */
+  handedFrom?: string;
+  /** Fixed and left: what the task has done and what is still open, kept by the agent with update_checklist. Each call replaces the whole list. */
+  checklist?: ChecklistItem[];
+  /** What the agent suggests doing next, from its last finish, checked by the app. Shown as the Next card under its final reply. */
+  nextSteps?: NextStep[];
+  /** Set when this task was spawned by a scheduled routine. */
+  routineId?: string;
+  /** True when a routine run finished with nothing new to report (suppresses unread badge and notifications). */
+  quiet?: boolean;
+  /** True when a routine locked this run to read-only (safe commands only). */
+  readOnly?: boolean;
+  /** Its bot's part in a group thread: the thread, and the plan step it does (when the group planned one). */
+  threadId?: string;
+  planItemId?: string;
+  /**
+   * The owner's message in the bot's chat this task came from. The bot chat hangs the task under it as a thread,
+   * like a group's post (shared/bot-threads.ts). Missing on older tasks: the chat falls back to the message before its card.
+   */
+  fromMessageId?: string;
+}
+
+/** One line of a task's Fixed and left list. */
+export interface ChecklistItem {
+  text: string;
+  done: boolean;
+}
+
+/** One step on a task's Next card. Tapping it sends label as the owner's message. At most one is recommended: the first. */
+export interface NextStep {
+  label: string;
+  line?: string;
+  recommended?: boolean;
+}
+
+// ---------- workflows ----------
+
+/**
+ * What a step needs before the task may move past it. Every part is the owner's choice; the app
+ * checks what it can: an image exists, a command passes, a link looks like one, or (custom) the
+ * agent says how it did it and the owner checks.
+ */
+export interface StepProof {
+  screenshots?: boolean;
+  /** A command the app runs itself in the task's copy. It must exit with 0. */
+  command?: string;
+  link?: boolean;
+  /** Something else, in the owner's words. The agent answers it; the owner checks it in review. */
+  custom?: string;
+}
+
+export interface WorkflowStep {
+  id: string;
+  title: string;
+  /** What to do, in the owner's words. */
+  text?: string;
+  proof?: StepProof;
+}
+
+/** A way of working the owner wrote once in Settings. Projects and bots pick one; their tasks follow it. */
+export interface Workflow {
+  id: string;
+  name: string;
+  steps: WorkflowStep[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type TaskStepState = 'todo' | 'live' | 'done' | 'skipped';
+
+/** One workflow step in a task, with the proof it handed in. */
+export interface TaskStep extends WorkflowStep {
+  state: TaskStepState;
+  startedAt?: number;
+  endedAt?: number;
+  /** Screenshots, relative to the task's folder (under .proof/). */
+  shots?: string[];
+  /** The proof command's last run. */
+  ran?: { ok: boolean; running?: boolean; output?: string; seconds?: number; at: number };
+  link?: string;
+  /** The link is a pull request this task opened. */
+  linkChecked?: boolean;
+  /** The agent's answer to a custom proof. */
+  note?: string;
+  /** The last time the app sent the agent back for missing proof: what was missing. */
+  sentBack?: string;
+}
+
+export interface TaskWorkflow {
+  id: string;
+  name: string;
+  steps: TaskStep[];
+}
+
+/** What a task left behind when it finished. */
+export interface TaskReport {
+  /** Files it wrote in its own folder, outside your repos. Paths are relative to that folder. */
+  files: { path: string; size: number }[];
+  /** How many notes it left for memory. */
+  notes: number;
+  /** The agent said part of the work failed or is missing. */
+  incomplete?: string;
+  /** It only made something to look at, but saved it in a repo: how many files it added there. They're copied into its folder (listed in files) and stay on its branch; there's nothing to merge. */
+  addedToRepo?: number;
+}
+
+export interface Message {
+  id: string;
+  projectId: string;
+  /** Empty for the lead chat. */
+  taskId?: string;
+  role: 'user' | 'assistant' | 'system' | 'card' | 'run' | 'image' | 'form' | 'artifact' | 'memory' | 'routine' | 'data' | 'access' | 'talk';
+  text: string;
+  /** For role 'card': the task shown. */
+  cardTaskId?: string;
+  /** For role 'run': what the agent did during one turn, in phases. */
+  run?: Run;
+  /** For role 'user': files you attached. For role 'image': the image an agent made (text is its prompt). For role 'artifact': the page itself. */
+  attachments?: Attachment[];
+  /** For role 'image': what made it. */
+  /** Who drew an image message: 'chatgpt' or 'key' (OpenAI), or an image maker id such as 'local:h3-image'. */
+  madeBy?: string;
+  /** The maker's name when the image was made, for its caption. */
+  madeByName?: string;
+  /** Developer mode: the recording of the turn this reply ended, for the Inspector. */
+  rec?: string;
+  /** For role 'memory': a note the agent saved, changed or removed, with Edit and Undo. */
+  memory?: MemoryChange;
+  /** For role 'artifact' (text is its title): a page, document or picture an agent showed you. */
+  artifact?: ArtifactInfo;
+  /** For role 'form': the questions an agent asked, your draft, and what you sent. */
+  form?: FormState;
+  /** For role 'system': the lead or bot was cut off when the app closed. The chat offers Continue. */
+  resume?: boolean;
+  /** For role 'system': the project's AI couldn't take your message. The chat offers the AIs you have connected. */
+  blocked?: AgentBlock;
+  /** For role 'user': kept until an AI can take it, then sent by itself. */
+  waiting?: boolean;
+  /** For role 'user': 'queued' (single tick) until the agent starts reading it, then 'read' (double tick). Missing on older messages (treat as read unless waiting). */
+  delivery?: MessageDelivery;
+  /**
+   * For role 'assistant': a progress note, text the agent wrote mid-turn with more tool calls after it
+   * ("Now writing the server side."). Chats fold it into the turn's "Worked for …" row (shared/progress.ts).
+   */
+  progress?: true;
+  /**
+   * For role 'system' in a task chat: a line about a request the task passed to its lead (hand_to_lead).
+   * 'passed' when it went; then 'started' (taskId: the task the lead started) or 'replied' (the lead answered in its chat).
+   * A tap opens that task, or the lead chat.
+   */
+  handoff?: Handoff;
+  /** For role 'assistant' in a lead or bot chat: this reply answers a request a task passed on. */
+  fromTask?: { id: string; title: string };
+  /** For role 'routine': a compact card in chat confirming a created or updated routine. */
+  routine?: RoutineCardInfo;
+  /** For role 'data': a write to this bot/project's live data store, with one-tap Undo. */
+  dataChange?: DataChange;
+  /** For role 'access': the bot asked for a folder, an app, a computer or images, and what you did about it. */
+  access?: AccessAsk;
+  /** For role 'talk': one crew asked another crew a question (ask_crew), and its answer. In both crews' chats. */
+  talk?: CrewTalk;
+  /**
+   * Group messages: projectId is the group's id, groupId says so, and threadId is the thread (every group message is
+   * in one). botId is the bot that wrote it; missing on your messages and the group's own (the coordinator).
+   */
+  groupId?: string;
+  threadId?: string;
+  botId?: string;
+  /** For role 'assistant' from a lead or task (and its thread posts): the AI and model that wrote it, as they were then. Missing on older replies. */
+  by?: ModelStamp;
+  /** For role 'system': a bot moved to another model or AI. The chat shows from → to with the AIs' logos. */
+  switched?: ModelSwitch;
+  at: number;
+}
+
+/** Which AI and model wrote a reply. */
+export interface ModelStamp {
+  agent: AgentId;
+  /** '' is the AI's default model. */
+  model: string;
+  effort?: Effort;
+  /** The model's name when it ran, for older replies whose model has left the AI's list. */
+  label?: string;
+}
+
+export interface ModelSwitch {
+  /** The bot that moved (a task's project). */
+  botId: string;
+  taskId: string;
+  from: ModelStamp;
+  to: ModelStamp;
+}
+
+/** What a bot can ask for in its chat. The app knows nothing about roles: a bot asks for what its work needs. */
+export type AccessKind = 'folder' | 'app' | 'computer' | 'images';
+
+export interface AccessAsk {
+  kind: AccessKind;
+  /** Why it needs it, in a line, shown on the card. */
+  why: string;
+  /** For kind 'app': the app it named, like "Google Sheets". */
+  app?: string;
+  /** For kind 'folder': a folder it suggested, if it knows one. */
+  path?: string;
+  status: 'open' | 'given' | 'declined';
+  /** What you gave it, in a few words: "Finance 2026 (can change files)". */
+  given?: string;
+}
+
+/**
+ * One crew asking another (ask_crew). The asked crew only answers, from its memory, files, Apps and recent chat, in
+ * one quick turn; it never starts work. The same talk shows in both chats: 'asker' in the chat (or task) that asked,
+ * 'asked' as a quiet line in the other crew's chat, which never counts as unread.
+ */
+export interface CrewTalk {
+  /** Shared by the two messages of one talk. */
+  id: string;
+  side: 'asker' | 'asked';
+  fromId: string;
+  fromName: string;
+  toId: string;
+  toName: string;
+  ask: string;
+  answer?: string;
+  state: 'asking' | 'answered' | 'failed';
+  doneAt?: number;
+}
+
+// ---------- groups ----------
+
+/** A chat with several bots. Every message you post starts a thread; the bots work on it together. */
+export interface Group {
+  id: string;
+  name: string;
+  /** What the group is for, in your words. Optional. */
+  about?: string;
+  /** The bots in it, by project id, in the order you picked them. */
+  members: string[];
+  createdAt: number;
+  lastActivity: number;
+  lastLine: string;
+  seenAt?: number;
+  /** The group's live data store revision (its Apps' data); bumps on every write so open Apps refresh. */
+  dataRev?: number;
+}
+
+/** One step of a thread's plan: one bot owns it, so two bots never do the same thing. */
+export interface PlanItem {
+  id: string;
+  botId: string;
+  text: string;
+  /** Steps that must be done first, by id. */
+  after?: string[];
+  /** The bot's task doing it, once started. */
+  taskId?: string;
+  state: 'todo' | 'live' | 'done';
+  /** The model you asked this step to run on, as the coordinator read your message. */
+  model?: { agent: AgentId; model: string; effort?: Effort };
+}
+
+/** Your message in a group and everything the bots did about it. */
+export interface Thread {
+  id: string;
+  groupId: string;
+  /** Short name from your message, for the sidebar. */
+  title: string;
+  createdAt: number;
+  lastActivity: number;
+  lastLine: string;
+  seenAt?: number;
+  /** The group's plan, when it planned one (no plan when you @mentioned bots yourself). */
+  plan?: PlanItem[];
+  /** Bot-to-bot hand-offs and extra starts so far, and how many it may take before it asks you. */
+  steps: number;
+  stepLimit: number;
+  /** The coordinator's session for this thread, and its tokens. */
+  coordSessionId?: string;
+  coordTokens?: TokenUse;
+  coordBusy?: boolean;
+  /** The group stopped to ask you something (only: keep going after the step limit). */
+  question?: { text: string; options: string[] };
+  /** What was held back when the limit hit, sent on when you allow more steps. */
+  held?: { from?: string; to: string; text: string }[];
+  /** You stopped it. Nothing new starts until you write again. */
+  stopped?: boolean;
+  /** The coordinator posted its summary after every step was done. */
+  summarized?: boolean;
+}
+
+export type MessageDelivery = 'queued' | 'read';
+
+/** When a queued prompt should run: 'next' after the current turn, 'scheduled' at runAt, 'after_task' when another task finishes, or 'paused' until resumed. */
+export type QueuedPromptKind = 'next' | 'scheduled' | 'after_task' | 'paused';
+
+/** A prompt waiting in a chat's queue tray (survives restarts; can be edited, promoted with Send now, or cancelled). */
+export interface QueuedPrompt {
+  id: string;
+  projectId: string;
+  /** Empty for the lead chat. */
+  taskId?: string;
+  text: string;
+  attachments?: Attachment[];
+  kind: QueuedPromptKind;
+  /** For kind 'scheduled': epoch ms when it should run. */
+  runAt?: number;
+  /** For kind 'after_task': task id to wait for. */
+  afterTaskId?: string;
+  /** True after Stop or a restart: stays visible in the tray until you press Resume or Send now. */
+  paused?: boolean;
+  /** Optional dedup key from a client (e.g. phone offline outbox retry). */
+  idempotencyKey?: string;
+  createdAt: number;
+}
+
+export interface Handoff {
+  kind: 'passed' | 'started' | 'replied';
+  taskId?: string;
+}
+
+/** An artifact in the chat. The window and the phone open a new one by themselves. */
+export interface ArtifactInfo {
+  /** The agent showed a newer one with the same title in this chat since. */
+  old?: boolean;
+  /** The file it was copied from, when the agent passed a path. */
+  from?: string;
+  /**
+   * An App: a page you come back to, which keeps its own data (the bot's live store). It belongs to its bot rather
+   * than one chat, so `old` is set across all the bot's chats, and the Apps pill and bot page list it (shared/apps.ts).
+   */
+  app?: boolean;
+  /** For an App: the emoji on its icon, picked by the agent. */
+  icon?: string;
+  /**
+   * For an App made in a group thread: the group it belongs to. Its data is the group's store, every crew member in the
+   * group can use it, and it shows in the group's Apps, not on the bot's page (shared/apps.ts).
+   */
+  groupId?: string;
+}
+
+/** A write to this bot/project's live JSON data store, shown as a quiet undoable line in chat. */
+export interface DataChange {
+  entryId: string;
+  collection: string;
+  summary: string;
+  rev: number;
+  undone?: boolean;
+  /** Whose store it changed, when not the message's own bot: a group id or a teammate's bot id. */
+  store?: string;
+}
+
+/** Snapshot of a bot/project's live JSON store (stored outside state.json). */
+export interface DataStoreSnapshot {
+  rev: number;
+  updatedAt: number;
+  collections: Record<string, unknown>;
+}
+
+export type DataMutationOp = 'upsert' | 'patch' | 'delete' | 'set' | 'remove';
+
+/** One write to a bot/project's live JSON data store (from an agent tool or directly from an artifact). */
+export interface DataMutation {
+  collection: string;
+  op: DataMutationOp;
+  items?: Record<string, unknown>[];
+  id?: string;
+  patch?: Record<string, unknown>;
+  value?: unknown;
+  summary?: string;
+  idempotencyKey?: string;
+}
+
+/**
+ * Why a message couldn't go to the project's AI: it isn't connected ('off'), it's out of plan usage ('limit'),
+ * or the turn failed ('error'). resetAt is when the limit ends, when the AI said so.
+ */
+export interface AgentBlock {
+  agent: AgentId;
+  why: 'off' | 'limit' | 'error';
+  resetAt?: number;
+  /** For why 'error': plain-language error message shown in the recovery card. */
+  error?: string;
+}
+
+/** Live health of a running turn across all engines: active, retrying a transient error, slow (45s+), or stalled (3m+). */
+export interface RunHealth {
+  phase: 'active' | 'retrying' | 'slow' | 'stalled';
+  /** Epoch ms when this turn started or entered this phase. */
+  since: number;
+  /** Epoch ms of the last event received from the provider. */
+  lastEventAt?: number;
+  /** Current retry attempt (1-based) and total max attempts when phase === 'retrying'. */
+  attempt?: number;
+  maxAttempts?: number;
+  /** Epoch ms when the next retry attempt fires. */
+  retryAt?: number;
+  /** Short plain reason, e.g. "Claude is overloaded". */
+  reason?: string;
+}
+
+/** A file attached to a chat message. Kept in the app's data folder, per project. */
+export interface Attachment {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+}
+
+/**
+ * One phase of a turn, like "Checking how the current workflow works". The agent names
+ * phases with set_plan; without a plan the app groups tool steps by kind (auto).
+ */
+export interface RunPhase {
+  title: string;
+  state: 'done' | 'live' | 'todo';
+  /** Tool steps, like "Read engine.ts". */
+  steps: string[];
+  /** Claude's summarized thinking during this phase. */
+  thinking?: string;
+  /** True for groups the app made because the agent set no plan. */
+  auto?: boolean;
+  startedAt?: number;
+  endedAt?: number;
+}
+
+export interface Run {
+  phases: RunPhase[];
+  live: boolean;
+  startedAt: number;
+  endedAt?: number;
+  /**
+   * Set when the turn did not finish on its own: closed (the app quit or crashed mid-turn),
+   * stopped (you pressed Stop), failed (it ended with an error). The fold then reads "Stopped after …".
+   */
+  cut?: 'closed' | 'stopped' | 'failed';
+  /** Tokens this turn used, when its agent program reports them (Claude Code does). */
+  tokens?: TokenUse;
+}
+
+/**
+ * Tokens used, by kind, as the agent program reported them. The kinds are priced very differently (a cached token
+ * costs a fraction of a fresh one to read), so `cost` is the fairer single number: what the same calls cost at API
+ * prices, by Claude Code's own estimate. Not what your plan charges. See docs/token-usage.md.
+ */
+export interface TokenUse {
+  /** Input that was not cached. */
+  input: number;
+  cacheWrite: number;
+  cacheRead: number;
+  output: number;
+  cost?: number;
+}
+
+/** A session's totals after its latest turn, kept so the next turn's own use can be worked out (server/token-use.ts). */
+export interface SessionTokens extends TokenUse {
+  sessionId: string;
+}
+
+export interface PullRequest {
+  id: string;
+  projectId: string;
+  /** The task that opened it, or found it first. */
+  taskId: string;
+  /** Other tasks that pushed to its branch, so it counts as theirs too (one pull request, several tasks). */
+  alsoTasks?: string[];
+  folderName: string;
+  host: Host;
+  number?: number;
+  url: string;
+  title: string;
+  state: 'open' | 'merged' | 'closed' | 'untracked';
+  checks: 'pass' | 'fail' | 'pending' | 'none';
+  headSha?: string;
+  /** The branch it merges from and into, as the host has them. */
+  branch?: string;
+  base?: string;
+  draft?: boolean;
+  /** Whether it can merge, from GitHub's mergeable_state. Not set for Bitbucket, or once it isn't open. */
+  mergeable?: 'clean' | 'conflicts' | 'blocked' | 'unknown';
+  updatedAt: number;
+}
+
+export interface Note {
+  id: string;
+  /** The project it belongs to, or SHARED_MEMORY for a note in a file of the shared library. */
+  projectId: string;
+  /** The memory file it sits in. Missing: an older note not sorted into a file yet, loaded in full like before. */
+  fileId?: string;
+  text: string;
+  source: string;
+  /** Every note is kept now. 'new' (waiting for Keep) is only in state saved before task notes were kept by themselves. */
+  status: 'new' | 'kept';
+  at: number;
+  /** An agent saved or changed it and you haven't opened Memory since: shows New there. */
+  unseen?: boolean;
+  /** The words an agent replaced, shown struck through for a day (WAS_FOR) so you can see what changed. */
+  was?: string;
+  changedAt?: number;
+}
+
+/** How long Memory shows a note's old words after an agent changed it. */
+export const WAS_FOR = 24 * 60 * 60_000;
+
+/** "Saved to memory", shown in the chat where an agent saved, changed or removed a note. */
+export interface MemoryChange {
+  kind: 'saved' | 'updated' | 'removed';
+  noteId: string;
+  /** The note's words after the change (for 'removed': the words it had). */
+  text: string;
+  /** The memory file it went into, like "design/rules.md". Missing for notes not in a file. */
+  path?: string;
+  /** For a file in the shared library. */
+  shared?: boolean;
+  /** The agent made the file for this note. Undo removes the file too, when nothing else is in it. */
+  newFile?: string;
+  /** For 'updated': the words before. */
+  was?: string;
+  /** For 'removed': the whole note, so Undo can put it back as it was. */
+  removed?: Note;
+  /** You pressed Undo. */
+  undone?: boolean;
+}
+
+/** The projectId of files and notes in the library every project shares. */
+export const SHARED_MEMORY = 'shared';
+
+/**
+ * One file in a memory library: a title, a one-line summary and its notes (Notes with this fileId).
+ * Sessions see every file's path and summary in an index and open the ones they need; nobody sets
+ * when a file loads. Two libraries: each project's own (projectId) and one every project shares
+ * (projectId SHARED_MEMORY). A project file wins over a shared file with the same path.
+ */
+export interface MemoryFile {
+  id: string;
+  /** The project it belongs to, or SHARED_MEMORY. */
+  projectId: string;
+  /** Folders and a name, lower case, ending in .md: "design/rules.md". */
+  path: string;
+  title: string;
+  summary: string;
+  /** An agent saved into it and you haven't opened it since: New in Memory. */
+  unseen?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A memory file as the Memory screen and the phone list it (GET /api/projects/:id/memory). */
+export interface MemoryFileView extends MemoryFile {
+  shared: boolean;
+  /** How many notes it holds. */
+  notes: number;
+  /** A shared file this project has its own file for, at the same path: sessions here get the project's. */
+  replaced?: boolean;
+}
+
+/** One project's memory: its own library, the shared one, and older notes not in a file yet. */
+export interface MemoryTree {
+  project: MemoryFileView[];
+  shared: MemoryFileView[];
+  /** Older notes not sorted into a file yet. Sessions get these in full, as before the library. */
+  unsorted: Note[];
+  sort?: MemorySort;
+}
+
+/** "Sort into files": an agent's grouping of the older notes, waiting for the owner to accept or change it. */
+export interface MemorySort {
+  state: 'working' | 'ready' | 'failed';
+  error?: string;
+  files: SortedFile[];
+  at: number;
+}
+
+export interface SortedFile {
+  shared: boolean;
+  path: string;
+  title: string;
+  summary: string;
+  /** Ids of the older notes that go into it. */
+  noteIds: string[];
+}
+
+/**
+ * A reply being written, sent to open Mac windows as a passing event ("live {json}" on /api/events), never stored
+ * and never sent through the relay (M06, server/live-text.ts). key: 'lead:<project id>', 'task:<task id>' or
+ * 'thread:<thread id>'. text: the block so far. replacedBy: the block ended and was saved as this message.
+ * clear: a tool call started or the block was dropped. end: the turn ended.
+ */
+export interface LiveText {
+  key: string;
+  turn: string;
+  text: string;
+  replacedBy?: string;
+  clear?: boolean;
+  end?: boolean;
+}
+
+export interface Snapshot {
+  projects: Project[];
+  tasks: Task[];
+  messages: Message[];
+  prs: PullRequest[];
+  notes: Note[];
+  /** Memory files of every project and of the shared library. Missing in state saved before the library. */
+  memoryFiles?: MemoryFile[];
+  /** Reusable SKILL.md playbooks per crew and shared across all crew. */
+  skills?: Skill[];
+  /** The MCP server library from Settings. Secret values live in the Keychain, never here. */
+  mcpServers?: McpServer[];
+  /** App-wide choices from Settings. Missing in state saved before there were any. */
+  settings?: AppSettings;
+  /** One-time changes to saved data already made, like 'commands-all'. */
+  migrated?: string[];
+  /** Workflows from Settings. Missing in state saved before they existed. */
+  workflows?: Workflow[];
+  /** Plan limits per AI, as its own program last reported them (Claude Code, Codex). Only AIs on a plan that reports them. */
+  usage?: Partial<Record<AgentId, PlanUsage>>;
+  /** Is a newer Claude Code out, from the background check (claude-update.ts). The gear's dot and Settings share it. Mac only. */
+  claudeCode?: ClaudeCodeState;
+  /** Prompts waiting to be sent (queued behind a live turn, paused after Stop/restart, scheduled, or waiting on another task). */
+  queued?: QueuedPrompt[];
+  /** App-managed background jobs started by tasks (survive across turns and report back on exit). */
+  jobs?: BackgroundJob[];
+  /** Recurring routines across all bots and projects. */
+  routines?: Routine[];
+  /** Global safeguards for routines (Settings > Routines). */
+  routineSettings?: RoutineSettings;
+  /** Group chats and their threads. Missing in state saved before groups. */
+  groups?: Group[];
+  threads?: Thread[];
+  /**
+   * The sidebar's one list of bots and groups, mixed, in your own order (bot and group ids, from your last drag).
+   * Show it with `sideIds` (order.ts): anything not in it yet goes on top. Missing until you first reorder.
+   */
+  sideOrder?: string[];
+}
+
+// ---------- routines ----------
+
+export type RoutineScheduleKind = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'interval';
+
+/** Human-first schedule evaluated in an IANA timezone (defaults to the Mac's local timezone). */
+export interface RoutineSchedule {
+  kind: RoutineScheduleKind;
+  /** 0..23, required for daily, weekdays, weekly, monthly. */
+  hour?: number;
+  /** 0..59, defaults to 0. */
+  minute?: number;
+  /** 0=Sun .. 6=Sat, required for weekly. */
+  daysOfWeek?: number[];
+  /** 1..31, required for monthly (clamped to the last day of shorter months). */
+  dayOfMonth?: number;
+  /** For interval: repeat every N minutes (min 15, max 10080). */
+  everyMinutes?: number;
+  /** IANA timezone name, e.g. 'Asia/Singapore'. Missing means the Mac's current timezone. */
+  timezone?: string;
+}
+
+export type RoutineNotifyMode = 'changes' | 'always' | 'needs_only';
+export type RoutineMissedPolicy = 'catch_up' | 'skip';
+export type RoutineRunOutcome = 'running' | 'done' | 'ready' | 'quiet' | 'failed' | 'skipped_overlap' | 'skipped_missed' | 'skipped_limit';
+
+export interface RoutineRunRecord {
+  id: string;
+  taskId?: string;
+  scheduledFor: number;
+  startedAt: number;
+  endedAt?: number;
+  outcome: RoutineRunOutcome;
+  summary?: string;
+  error?: string;
+  lateByMs?: number;
+}
+
+export type RoutineGithubEvent = 'ci_failed' | 'review_requested' | 'changes_requested' | 'pr_ready';
+export type RoutineTrigger =
+  | { kind: 'schedule' }
+  | { kind: 'github'; event: RoutineGithubEvent; repo?: string }
+  | { kind: 'webhook'; token: string };
+
+export interface Routine {
+  id: string;
+  projectId: string;
+  name: string;
+  /** What the routine does each run, passed as the task's brief. */
+  prompt: string;
+  schedule: RoutineSchedule;
+  /** Optional trigger: missing means time-based schedule; 'github' listens to PR/CI changes; 'webhook' listens via Relay hook URL. */
+  trigger?: RoutineTrigger;
+  enabled: boolean;
+  /** When to notify the owner: 'changes' (default, respects finish quiet:true), 'always', or 'needs_only'. */
+  notify: RoutineNotifyMode;
+  /** What to do if the Mac was asleep/closed past nextRunAt. */
+  missedPolicy: RoutineMissedPolicy;
+  /** If true, forces read-only ('safe') command mode for runs of this routine. */
+  readOnly?: boolean;
+  /** Epoch ms of the next scheduled run. */
+  nextRunAt: number;
+  /** If deferred because the AI hit its plan limit, epoch ms when it will retry. */
+  deferredUntil?: number;
+  /** Most recent spawned task id (for overlap guard and quick open). */
+  lastTaskId?: string;
+  lastRunAt?: number;
+  /** Consecutive failed runs; auto-pauses at 3. */
+  consecutiveFailures?: number;
+  /** Plain-language reason when the app paused this routine automatically. */
+  pausedReason?: string;
+  /** Last 20 run records, newest first. */
+  runs: RoutineRunRecord[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RoutineSettings {
+  /** Skip scheduled routine runs when the AI's plan usage is at/above 90% (warnUntil). */
+  skipAbove90?: boolean;
+}
+
+export interface RoutineCardInfo {
+  routineId: string;
+  action: 'created' | 'updated' | 'paused' | 'resumed';
+}
+
+export interface BackgroundJob {
+  id: string;
+  projectId: string;
+  taskId: string;
+  label: string;
+  command: string;
+  cwd: string;
+  status: 'running' | 'done' | 'failed' | 'stopped';
+  exitCode?: number | null;
+  startedAt: number;
+  endedAt?: number;
+  /** Last ~40 lines of combined stdout/stderr, updated live while running. */
+  tail?: string;
+  /** Full log file inside the task's scratch folder. */
+  logPath?: string;
+}
+
+/** The background Claude Code update check and the update the app runs, as the gear's card and Settings show them. */
+export interface ClaudeCodeState {
+  /** The last check's answer. */
+  update?: ClaudeCodeUpdateView;
+  checkedAt?: number;
+  /** The version Later was pressed on: no dot until a newer one than this comes out. */
+  dismissed?: string;
+  /** An update is running now. */
+  updating?: boolean;
+  /** How the last update the app ran ended. */
+  result?: { at: number; version?: string; error?: string };
+}
+
+/** Compares two versions like 2.1.327. Positive when a is newer. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = b.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+/** The gear's yellow dot: a newer Claude Code is out and you haven't pressed Later on it (or a newer one came since). */
+export function claudeUpdateDot(cc: ClaudeCodeState | undefined): boolean {
+  const u = cc?.update;
+  if (!cc || !u?.available || !u.latest || cc.updating) return false;
+  return !cc.dismissed || compareVersions(u.latest, cc.dismissed) > 0;
+}
+
+export type ClaudeCardState =
+  | { kind: 'offer'; latest: string; current?: string; canUpdate: boolean }
+  | { kind: 'updating'; latest?: string }
+  | { kind: 'done'; version: string }
+  | { kind: 'error'; error: string };
+
+/**
+ * What the gear's card shows, from the shared state and when the card opened: the offer, the update running,
+ * how an update finished since the card opened, or nothing (null) when there's nothing to say.
+ */
+export function claudeCardState(cc: ClaudeCodeState | undefined, openedAt: number): ClaudeCardState | null {
+  if (cc?.updating) return { kind: 'updating', latest: cc.update?.latest };
+  const r = cc?.result;
+  if (r && r.at >= openedAt) return r.error ? { kind: 'error', error: r.error } : { kind: 'done', version: r.version || cc?.update?.current || '' };
+  const u = cc?.update;
+  if (u?.available && u.latest) return { kind: 'offer', latest: u.latest, current: u.current, canUpdate: u.canUpdate };
+  return null;
+}
+
+/** One plan limit window: how much is used, 0 to 100, and when it resets (ms). */
+export interface PlanWindow {
+  pct: number;
+  resetsAt?: number;
+}
+
+/**
+ * An AI's plan limits, from its own program (Claude Code's /usage data and rate limit events, Codex's
+ * account/rateLimits). The app never reads a sign-in. Times are ms; a warning or limit is over once its time has passed.
+ */
+export interface PlanUsage {
+  /** The short window: Claude's 5-hour session, ChatGPT's primary window. */
+  session?: PlanWindow;
+  /** The week, all models. */
+  week?: PlanWindow;
+  /** Per-model or per-group limits, such as Opus weekly or Antigravity's Claude & GPT / Argon pools. */
+  models?: (PlanWindow & { name: string; window?: 'session' | 'week' })[];
+  /** The AI warned you're close to a limit, until this time. */
+  warnUntil?: number;
+  /** A limit on the whole AI is reached until this time. Work on any of its models waits and starts again then. */
+  limitedUntil?: number;
+  /** Limits reached on one model group only (Gemini, Claude & GPT, Opus). Other models on the AI still run; these only warn. */
+  limits?: { name: string; until: number }[];
+  /** When the numbers were last reported. */
+  checkedAt?: number;
+}
+
+/** A window that has reset since it was last reported counts as unused. */
+export function livePct(w: PlanWindow | undefined, now = Date.now()): number {
+  if (!w) return 0;
+  return w.resetsAt && w.resetsAt <= now ? 0 : w.pct;
+}
+
+/** The fuller of the windows, the one the ring beside Send shows. */
+export function fullestWindow(u: PlanUsage | undefined, now = Date.now()): PlanWindow | undefined {
+  const all = [u?.session, u?.week, ...(u?.models || [])].filter((w): w is PlanWindow => !!w);
+  return all.sort((a, b) => livePct(b, now) - livePct(a, now))[0];
+}
+
+/** Limited, warned (by the AI itself) or fine, right now. */
+export function usageState(u: PlanUsage | undefined, now = Date.now()): 'limited' | 'warning' | 'ok' {
+  if (u?.limitedUntil && u.limitedUntil > now) return 'limited';
+  if (u?.warnUntil && u.warnUntil > now) return 'warning';
+  return 'ok';
+}
+
+/** Words in a quota group's name that tell which models it covers: "Claude & GPT" is claude, gpt. */
+const groupWords = (name: string) => name.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1 && !['and', 'models', 'model'].includes(w));
+
+/** Whether a quota group (by its name) covers a model, judged by the model's id and label. Without a model, it doesn't. */
+export function groupCovers(group: string, model: { id?: string; label?: string } | string | undefined): boolean {
+  if (!model) return false;
+  const text = (typeof model === 'string' ? model : `${model.id || ''} ${model.label || ''}`).toLowerCase();
+  const words = groupWords(group);
+  return words.length > 0 && words.some((w) => text.includes(w));
+}
+
+/** Group limits still on now: the ones that cover this model, or all of them without a model. */
+export function activeLimits(u: PlanUsage | undefined, model?: { id?: string; label?: string } | string, now = Date.now()): { name: string; until: number }[] {
+  return (u?.limits || []).filter((l) => l.until > now && (model === undefined || groupCovers(l.name, model)));
+}
+
+/** "Gemini models out until 10:26 PM, may fail": the AI's own reached limits, as a heads-up (never a refusal). */
+export function limitWarning(u: PlanUsage | undefined, now = Date.now()): string | undefined {
+  const l = activeLimits(u, undefined, now);
+  if (!l.length) return undefined;
+  const until = Math.max(...l.map((x) => x.until));
+  const names = l.map((x) => x.name.replace(/\s+models?$/i, '')).join(' and ');
+  return `${names} models out until ${resetLabel(until, now)}, may fail`;
+}
+
+/** "4:10 PM" today or within the next hours, "Mon 9:00 AM" later in the week. */
+export function resetLabel(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === new Date(now).toDateString() || at - now < 18 * 3600_000) return time;
+  if (at - now < 6 * 24 * 3600_000) return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+/** "2h 10m", "25m": time left until a reset. */
+export function leftLabel(at: number, now = Date.now()): string {
+  const m = Math.max(1, Math.round((at - now) / 60_000));
+  return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '');
+}
+
+/** How Claude is paid for: your Claude API key, or your own Claude Code sign-in (Pro or Max plan). */
+export type ClaudeVia = 'api-key' | 'claude-code';
+
+export interface AppSettings {
+  claudeVia?: ClaudeVia;
+  /** The agent new projects and bots start with. Missing means Claude. */
+  defaultAgent?: AgentId;
+  /** One-time tips you've seen, like 'first-task' or 'first-ask'. Shared with the phone. */
+  tipsSeen?: string[];
+  /** The workflow new projects and bots start with. Missing means none. */
+  defaultWorkflow?: string;
+  /** Auto-start OrbStack or Docker Desktop when a crew needs its sandbox computer. Default true. */
+  autoStartDocker?: boolean;
+}
+
+/**
+ * One main agent as Settings shows it. tone: ok green (ready), need yellow (you have to act), work blue (busy).
+ * The app never sees a plan sign-in: each agent program keeps its own.
+ */
+export interface AgentView {
+  id: AgentId;
+  /** The program is on this Mac (Codex can be downloaded by the app; Grok and Gemini you install). */
+  installed: boolean;
+  version?: string;
+  /** Signed in with a plan through the agent's own program. */
+  plan: boolean;
+  /** An API key for this agent is saved in the Keychain. */
+  key: boolean;
+  /** Runs can start. */
+  ready: boolean;
+  /** One plain line for the row. */
+  line: string;
+  tone: 'ok' | 'need' | 'work' | '';
+  /** Ways to connect this agent offers. Gemini has no plan sign-in: Google ended it for Gemini CLI (Antigravity has one). */
+  canPlan: boolean;
+  canKey: boolean;
+  /** A sign-in or install is running in Terminal or the browser. */
+  waiting?: 'sign-in' | 'install';
+  /** A download the app runs failed: the row offers Try again. */
+  retry?: boolean;
+  /** The program is on disk but couldn't start (e.g. ENOEXEC after a broken update): offer Try again and Reinstall. */
+  broken?: boolean;
+  /** The app is installing the agent's program from the Connect sheet (Claude Code, Grok Build, Gemini CLI), or it failed. */
+  setup?: { state: 'installing' | 'failed'; progress?: number; error?: string };
+  /** Why the last plan sign-in didn't work (ChatGPT: Codex couldn't download or start, or the sign-in failed). */
+  error?: string;
+  /** The models your sign-in can use, as the AI's own program last said. Empty until it has answered. */
+  models: AgentModel[];
+  /** 'agent' once its program has answered; 'none' before that (connected: checking; not connected: nothing to show). */
+  modelsFrom: 'agent' | 'none';
+  /** Asking its program for the list right now. */
+  modelsChecking?: boolean;
+  /** Why its program couldn't be asked for the list, until an ask works. */
+  modelsError?: string;
+}
+
+export interface AgentsView {
+  default: AgentId;
+  agents: AgentView[];
+}
+
+/** Your installed Claude Code, as Settings shows it. The app never sees its sign-in token. */
+export interface ClaudeCodeView {
+  /** Where `claude` was found, or nothing when it isn't installed. */
+  path?: string;
+  version?: string;
+  signedIn: boolean;
+  /** The app has its own downloaded copy, for Claude on an API key. */
+  appCopy?: boolean;
+  /** The `claude` file exists on disk but couldn't be executed (e.g. ENOEXEC). */
+  broken?: boolean;
+  /** Why the check failed, in plain words, when it did. */
+  error?: string;
+}
+
+/** How your Claude Code was installed, which decides how it is updated. */
+export type ClaudeInstall = 'native' | 'npm' | 'homebrew' | 'unknown';
+
+/** Whether a newer Claude Code is out, from Settings. */
+export interface ClaudeCodeUpdateView {
+  current?: string;
+  /** Newest version on your release channel, or nothing when the check failed. */
+  latest?: string;
+  channel: 'latest' | 'stable';
+  install: ClaudeInstall;
+  available: boolean;
+  /** The app can run the update itself (Anthropic's installer, npm or Homebrew). */
+  canUpdate: boolean;
+  /** Why the check failed, in plain words, when it did. */
+  error?: string;
+}
+
+/** Who in a project can call a server's tools: the lead and its tasks, only tasks, or only the lead. */
+export type McpUseBy = 'all' | 'tasks' | 'lead';
+/** What happens when an agent calls a tool: runs, asks you first, or is refused. */
+export type McpToolRule = 'allow' | 'ask' | 'block';
+export type McpStatus = 'unknown' | 'checking' | 'connected' | 'failed' | 'needs-auth';
+
+export interface McpTool {
+  name: string;
+  description: string;
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  /** Short name agents see in tool names: mcp__<key>__<tool>. Unique, letters, digits, - and _. */
+  key: string;
+  kind: 'remote' | 'local';
+  /** Remote: where it lives, and how to talk to it. */
+  url?: string;
+  transport?: 'http' | 'sse';
+  /** Local: the program to start and its arguments. */
+  command?: string;
+  args?: string[];
+  /** Names of the secrets it needs: HTTP headers for remote servers, environment variables for local ones. Values are in the Keychain. */
+  secrets: string[];
+  useBy: McpUseBy;
+  /** Switched on when a project or bot is made. */
+  onByDefault: boolean;
+  /** The rule for tools without their own rule, including ones the server adds later. */
+  newTools: McpToolRule;
+  rules: Record<string, McpToolRule>;
+  /** What the last check found. */
+  tools: McpTool[];
+  status: McpStatus;
+  error?: string;
+  checkedAt?: number;
+  createdAt: number;
+  /** Remote servers you sign in to instead of pasting a token: OAuth in your browser, or your GitHub account from Accounts. */
+  auth?: 'oauth' | 'github';
+  /** Which gallery entry it came from, if any. */
+  catalogId?: string;
+  /** A browser sign-in in progress, or how the last one ended. Not saved across launches. */
+  signIn?: McpSignIn;
+}
+
+/** MCP servers found in your other AI tools' config files, for the import sheet. Never carries secret values. */
+export interface FoundMcpView {
+  tools: {
+    tool: 'claude-code' | 'codex' | 'grok' | 'gemini';
+    label: string;
+    /** Where it was read from, with your home folder as ~. */
+    file: string;
+    servers: { name: string; kind: 'local' | 'remote'; line: string; secrets: string[]; have: boolean }[];
+  }[];
+  /** Servers not in Settings yet. */
+  count: number;
+}
+
+export type McpSignIn = { state: 'waiting'; url: string; startedAt: number } | { state: 'error'; error: string };
+
+/** One service in the Add gallery. See server/mcp-catalog.ts. */
+export interface McpCatalogEntry {
+  id: string;
+  name: string;
+  /** The company that runs the server. */
+  by: string;
+  category: 'Dev' | 'Docs' | 'Design' | 'Data' | 'Money' | 'Google' | 'Other';
+  blurb: string;
+  url: string;
+  auth: 'oauth' | 'github' | 'google' | 'later';
+  /** Where the browser goes to sign in, shown to you. */
+  host: string;
+  /** Google: the scopes to ask for, and the APIs to turn on in Google Cloud. */
+  scopes?: string[];
+  apis?: string[];
+  /**
+   * Services with one server per region (Datadog): you pick one when you connect. The first is the default,
+   * and `url`/`host` above match it.
+   */
+  sites?: McpCatalogSite[];
+  /**
+   * Connect with a form instead (Grafana: any Grafana URL and a token, run on this Mac). The sign-in above
+   * stays as the other way (Grafana Cloud only).
+   */
+  form?: 'grafana';
+}
+
+export interface McpCatalogSite {
+  id: string;
+  /** Shown in the menu, like "US1 · app.datadoghq.com". */
+  label: string;
+  url: string;
+  host: string;
+}
+
+export interface McpCatalogView {
+  entries: McpCatalogEntry[];
+  /** Your own Google OAuth client is saved. Google entries sign in with it instead of Surfers' own. */
+  googleClient: boolean;
+  /** Google entries can sign in with Surfers' own Google client, through the relay (this Mac is signed in to Surfers). */
+  googleRelay?: boolean;
+  /** The redirect URI to add to your Google client. */
+  googleRedirect: string;
+  /** You're signed in to GitHub under Accounts. */
+  github: boolean;
+}
+
+export type GitHubDeviceState =
+  | { status: 'idle' }
+  | { status: 'waiting'; userCode: string; verificationUri: string; expiresAt: number }
+  | { status: 'done'; login: string }
+  | { status: 'error'; error: string };
+
+/** chatgpt: OpenAI's Codex, signed in with your ChatGPT plan. key: an OpenAI API key, billed per image. */
+export type ImageBackend = 'chatgpt' | 'key';
+
+/** OpenAI under Settings, Accounts: what makes images, and the state of Codex and its sign-in. */
+export interface OpenAIView {
+  /** What make_image uses now. ChatGPT wins when both are set. */
+  via: ImageBackend | 'none';
+  chatgpt: boolean;
+  key: boolean;
+  /** Codex, the OpenAI app that signs in with ChatGPT. The app downloads its own copy unless you have one. */
+  codex: { state: 'missing' | 'installing' | 'ready' | 'failed'; progress?: number; error?: string };
+  /** A ChatGPT sign-in in progress in your browser, or the last one that failed. */
+  signIn?: { status: 'waiting'; url?: string } | { status: 'error'; error: string };
+}
+
+/** One image maker in Settings, Agents and models: OpenAI, a model on this Mac, or your own server. */
+export interface ImageMakerView {
+  /** 'openai', 'local:<model id>' or 'server:<id>'. */
+  id: string;
+  name: string;
+  kind: 'online' | 'local' | 'server';
+  /** Can make an image now. */
+  ready: boolean;
+  /** One line under the name: how it's set up, or what's missing. */
+  detail: string;
+}
+
+/** A file a model needs, pinned by size and SHA-256. The URLs are tried in order. */
+export interface ModelFile {
+  path: string;
+  bytes: number;
+  sha256: string;
+  urls: string[];
+}
+
+/** One size of a model you can install, such as 8-bit or full quality. */
+export interface ModelVariant {
+  id: string;
+  name: string;
+  /** What you get, in a few words. */
+  detail: string;
+  /** Peak memory while making an image, in GB, as the runner's own notes give it. null when they don't say. */
+  memoryGB: number | null;
+  files: ModelFile[];
+  /** Extra arguments for the runner when this size makes an image. */
+  args: string[];
+}
+
+/** What a model does. Images is the only kind so far; Settings groups models by kind. */
+export type ModelKind = 'image';
+
+/** A model in the app's tested list (catalog). */
+export interface CatalogModel {
+  id: string;
+  kind: ModelKind;
+  name: string;
+  by: string;
+  does: string;
+  /** Hugging Face repos this entry covers, so a search result can be matched to it. */
+  repos: string[];
+  page: string;
+  licence: { name: string; url: string; summary: string };
+  /** The Python package that runs it and the command it installs. Pinned to the version this was written against. */
+  runner: {
+    name: string;
+    packages: string[];
+    python: string;
+    command: string;
+    source: string;
+    /** Arguments to make one image. {weights}, {output}, {prompt}, {width}, {height} and {seed} are filled in. */
+    args: string[];
+    /** Added once per reference image; {path} is filled in. */
+    referenceArgs: string[];
+  };
+  variants: ModelVariant[];
+  /** Reference images it can take for edits. 0 means none. */
+  maxReferences: number;
+}
+
+export type InstallStep = 'tools' | 'runtime' | 'weights' | 'test';
+
+/** A catalog model and where it is on this Mac. */
+export interface LocalModelView extends Omit<CatalogModel, 'variants'> {
+  variants: (Omit<ModelVariant, 'files' | 'args'> & { bytes: number })[];
+  state: 'none' | 'installing' | 'paused' | 'failed' | 'ready';
+  variant?: string;
+  /** While installing: the step, and bytes for the download. */
+  step?: InstallStep;
+  done?: number;
+  total?: number;
+  error?: string;
+  /** How long the test image took, in seconds. */
+  testSeconds?: number;
+  /** Licence accepted, so the install sheet doesn't ask again. */
+  accepted?: boolean;
+  /** Disk used on this Mac, in bytes. */
+  used?: number;
+}
+
+/** A model found on Hugging Face, and whether the app can run it. */
+export interface HubModel {
+  id: string;
+  author: string;
+  downloads: number;
+  likes: number;
+  /** The catalog entry that covers this repo, if any. Without one the app has no runner for it. */
+  catalog?: string;
+}
+
+/** Your own image server: anything that answers OpenAI's images API (POST /v1/images/generations). */
+export interface ImageServer {
+  id: string;
+  name: string;
+  url: string;
+  model?: string;
+}
+
+export interface ImageMakersView {
+  /** The maker projects use unless they pick another. */
+  default?: string;
+  makers: ImageMakerView[];
+  local: LocalModelView[];
+  servers: ImageServer[];
+  mac: { memoryGB: number; freeBytes: number };
+}
+
+export interface AccountsView {
+  /** GitHub is the gh CLI's sign-in. gh: it is installed; set and login: who it is signed in as. */
+  github: { set: boolean; login?: string; gh: boolean };
+  openai: OpenAIView;
+  /** Image makers that can draw now, and the Default, for project settings. */
+  imageMakers: { default?: string; makers: ImageMakerView[] };
+  bitbucket: { set: boolean; login?: string };
+  claude: { set: boolean; via: ClaudeVia };
+  canPickFolder: boolean;
+  engine: 'sdk' | 'fake';
+  /** True when the Mac app started the server, false in a browser. */
+  inApp: boolean;
+  /** Developer mode is in this build (builds from source only). */
+  devTools: boolean;
+  /** Image making is shown. Hidden for now unless the server runs with SURFERS_IMAGES=1. */
+  images: boolean;
+}
+
+/** Developer mode settings and what is saved, for Settings. */
+export interface DevView {
+  recording: boolean;
+  /** When recording turns itself off. */
+  until?: number;
+  keepDays: number;
+  runs: number;
+  bytes: number;
+}
+
+/** One request to the Claude API and its reply, as recorded. Auth headers and saved secrets are taken out. */
+export interface RecordedCall {
+  at: number;
+  ms: number;
+  method: string;
+  path: string;
+  status?: number;
+  error?: string;
+  reqHeaders: Record<string, string>;
+  reqBody: string;
+  resHeaders: Record<string, string>;
+  /** As sent: server-sent events for a streamed reply, else JSON. */
+  resBody: string;
+}
+
+export interface ReviewFile {
+  path: string;
+  added: number;
+  removed: number;
+}
+export interface ReviewRepo {
+  folderName: string;
+  /** What the diff is against: the open pull request's base if there is one, else the branch the task was made from ("HEAD" if that checkout was detached). */
+  baseBranch: string;
+  /** Set when baseBranch comes from this pull request. */
+  basePr?: number;
+  host: Host;
+  files: ReviewFile[];
+  merged: boolean;
+  /** The task's branch in this repo. Missing for a task working straight in your folder. */
+  branch?: string;
+  /** The task worked straight in your folder: its changes are already there, nothing to merge. */
+  inPlace?: boolean;
+  /** The task's copy was removed; the files come from its branch. */
+  removed?: boolean;
+  /** How many commits the base branch got since this task's branch left it, and which of those files this task changed too. */
+  behind?: number;
+  behindOverlap?: string[];
+  /** Your own folder: its branch and how many files you haven't committed. Says what Merge here will do. */
+  yourBranch?: string;
+  yourChanges?: number;
+}
+export interface ReviewView {
+  taskId: string;
+  summary: string;
+  repos: ReviewRepo[];
+}
+
+export interface DiffFileView extends ReviewFile {
+  /** Unified git diff text for this file (truncated cleanly for huge files). */
+  diff: string;
+  binary?: boolean;
+  truncated?: boolean;
+}
+export interface DiffRepoView extends Omit<ReviewRepo, 'files'> {
+  files: DiffFileView[];
+}
+export interface TaskDiffView {
+  taskId: string;
+  title: string;
+  summary: string;
+  repos: DiffRepoView[];
+  prs: PullRequest[];
+  checklist: ChecklistItem[];
+}
+
+export interface GitHubRepoItem {
+  fullName: string;
+  name: string;
+  url: string;
+  description?: string;
+  isPrivate?: boolean;
+  updatedAt?: string;
+  defaultBranch?: string;
+}
+
+export const SHARED_SKILLS = '__shared__';
+export interface Skill {
+  id: string;
+  /** Owning project/crew id, or SHARED_SKILLS for all crew. */
+  projectId: string;
+  slug: string;
+  title: string;
+  summary: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+  unseen?: boolean;
+}
+
+/* Sandbox computers: Linux desktops in Docker on this Mac. */
+/** 'office' is kept only so existing containers created earlier still list cleanly; new sandboxes offer 'chromium', 'dev' or 'custom'. */
+export type SandboxImage = 'chromium' | 'dev' | 'custom' | 'office';
+export type SandboxViewport = '1440x900' | '1920x1080' | '390x844';
+export interface ExternalContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: 'running' | 'stopped';
+  hasNoVnc?: boolean;
+}
+export interface SandboxStorageInfo {
+  totalBytes: number;
+  baseBytes: number;
+  cacheBytes: number;
+  downloadsBytes: number;
+}
+export interface SandboxExecResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  timedOut?: boolean;
+}
+export interface ToolState {
+  state: 'ok' | 'missing' | 'stopped';
+  error?: string;
+  /** Docker only: the Mac app that runs it here ("OrbStack", "Docker Desktop"), when known. */
+  app?: string;
+  /** Docker only: the app can open it (POST /api/computers/docker/open). */
+  canOpen?: boolean;
+}
+export interface SandboxActor {
+  projectId: string;
+  taskId?: string;
+  label?: string;
+}
+export interface SandboxActivity {
+  current?: SandboxActor;
+  queued: SandboxActor[];
+}
+export interface SandboxView {
+  id: string;
+  name: string;
+  image: SandboxImage;
+  imageName?: string;
+  /** 'local' (Docker on this Mac) or 'remote' (BYO VPS or Surfers Cloud paired via Relay). */
+  location?: 'local' | 'remote';
+  /** Rough region reported by the Relay for a remote server, like "Frankfurt, DE". */
+  place?: string;
+  /** For remote servers waiting for approval: the 2-digit E2E key verification number. */
+  pairNumber?: string;
+  /** Custom Docker image ref when image === 'custom' (or attached container's image). */
+  customImage?: string;
+  /** True when attached to a user-owned Docker container (Remove detaches instead of docker rm -f). */
+  attached?: boolean;
+  /** Real Docker container name (e.g. surfers-sbx-<id> or an attached container's name). */
+  containerName?: string;
+  /** Configured screen viewport resolution. */
+  viewport?: SandboxViewport;
+  /** Lets crew run Linux commands via computer_exec and shows a Shell tab in the Computer pane. */
+  shell?: boolean;
+  /** Allows the sandbox to reach apps on this Mac via host.docker.internal. */
+  localhostBridge?: boolean;
+  /** waiting: remote server waiting for 2-digit approval; offline: unreachable right now. */
+  state: 'installing' | 'failed' | 'running' | 'stopped' | 'offline' | 'waiting';
+  /** While installing: what is happening, or the error when it failed. When offline: why. */
+  step?: string;
+  progress?: number;
+  /** True while a stopped sandbox is being woken up on demand by an agent action. */
+  waking?: boolean;
+  /** Approximate container disk footprint in bytes, when Docker reported it. */
+  sizeBytes?: number;
+  /** Which crew member is currently driving this sandbox, and any waiting in queue. */
+  active?: SandboxActivity;
+}
+export interface PairCodeView {
+  code: string;
+  expiresAt: number;
+  relayUrl: string;
+  dockerCommand: string;
+  scriptCommand: string;
+}
+export interface ComputersView {
+  docker: ToolState;
+  /** True while Surfers is auto-launching OrbStack / Docker Desktop on demand. */
+  wakingDocker?: boolean;
+  local: SandboxView[];
+  /** Remote servers (BYO VPS or Surfers Cloud) paired to your Surfers account over the Relay. */
+  remote?: SandboxView[];
+  /** True when this Mac is signed in to Surfers and can mint pairing codes for remote servers. */
+  relaySignedIn?: boolean;
+}
+/** A device on your account, as Settings, Devices lists it. */
+export interface RelayDeviceView {
+  id: string;
+  name: string;
+  kind: 'mac' | 'iphone' | 'computer';
+  /** This Mac. */
+  me: boolean;
+  /** Connected to the relay right now. */
+  online: boolean;
+  lastSeenAt: number | null;
+  /** A phone signed up for notifications. */
+  push?: boolean;
+  /** Asks to join your account: allow or refuse it (the approve dialog, or Review). */
+  waiting?: boolean;
+  /** The 2-digit number it shows, worked out on this Mac from its public key. Only while waiting. */
+  number?: string;
+  /** "iPhone Air", as the device reports it. */
+  model?: string;
+  /** A rough place, like "Singapore", from where it signed in. */
+  place?: string;
+  createdAt?: number;
+}
+/** The ways into a Surfers account. */
+export type RelayMethod = 'apple' | 'google' | 'email';
+/** What Surfers counts about this Mac (PUT /v1/me). Never chats, files, prompts or projects. */
+export interface RelayCounts {
+  appVersion?: string;
+  osVersion?: string;
+  model?: string;
+  /** The AIs you connected, by name ("claude", "codex"). */
+  ais?: string[];
+}
+/** Your Surfers account (the welcome, Settings, Accounts) and every device on it (Settings, Devices). */
+export interface RelayView {
+  /** Signed in and allowed: the app is yours to use. */
+  signedIn: boolean;
+  /** The app needs an account before it opens (off on the fake engine). */
+  required?: boolean;
+  /** The relay answered lately. False: offline, so signing in has to wait. Unknown at first. */
+  reachable?: boolean;
+  /** The ways in the relay offers, in the welcome's order. */
+  offers?: RelayMethod[];
+  /** "Continue offline" was picked on the welcome. */
+  skipped?: boolean;
+  /** Apple or Google is open in the browser and the Mac is waiting for you to finish. */
+  signingIn?: { url: string; method?: 'apple' | 'google' };
+  /** An email code went out; the welcome asks for it. testCode only on a local test relay. */
+  email?: { address: string; testCode?: string };
+  /** Signed in, but another device of yours must allow this Mac: the number both screens show. */
+  waiting?: { number: string };
+  /** Another device said no, or nobody answered in 30 minutes. */
+  refused?: 'denied' | 'expired';
+  account?: { id: string; email: string | null; name: string | null; methods?: RelayMethod[] };
+  /** This Mac holds a live connection to the relay. */
+  connected: boolean;
+  /** Something to say: a sign-in that didn't finish, or another copy of the app took over. */
+  problem?: string;
+  devices: RelayDeviceView[];
+}
+export interface SandboxScreenView {
+  /** The noVNC page to show, with the ticket and password in it. */
+  url: string;
+}
+
+/**
+ * The model to use with an agent. With its list known: the one asked for (by id, name or Claude Code's short name)
+ * when the list has it, else the AI's default, because a model it doesn't list isn't on your plan. Before the
+ * list is known: the id asked for as is (its program decides, and a refusal is handled when the turn runs), or ''
+ * for the AI's own default.
+ */
+export function pickModel(agent: AgentId, wanted: string | undefined, list: AgentModel[]): string {
+  const w = (wanted || '').trim();
+  const lw = w.toLowerCase();
+  if (list.length) {
+    const known = list.find((m) => m.id === w || m.label.toLowerCase() === lw || (!!m.alias && m.alias === lw));
+    return (known || defaultModel(list)!).id;
+  }
+  if (agent === 'claude') return isClaudeId(w) ? w : '';
+  return /^[\w.:\/-]{1,80}$/.test(w) && !/^claude-/.test(w) ? w : '';
+}
+
+/** Loosely the same name: "GPT 6.2 sol" for "gpt-6.2-sol" or "GPT-6.2 Sol". */
+const sameName = (a: string, b: string) => a.toLowerCase().replace(/[\s_-]+/g, ' ').trim() === b.toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+
+/**
+ * The agent and model a lead asked a task to run on, matched strictly: an id, name or short name an agent lists
+ * (in the given agent when there is one, else in any), or a Claude id. With the agent named, an id the app doesn't
+ * list yet goes through as is and the agent's own program decides. Undefined when nothing matches: the caller says
+ * so instead of swapping in another model.
+ */
+export function findModel(wanted: string, lists: Partial<Record<AgentId, AgentModel[]>>, agent?: AgentId): { agent: AgentId; model: string } | undefined {
+  const w = wanted.trim();
+  if (!w) return undefined;
+  const ids = agent ? [agent] : (Object.keys(lists) as AgentId[]);
+  for (const a of ids) {
+    const m = (lists[a] || []).find((x) => sameName(x.id, w) || sameName(x.label, w) || (!!x.alias && sameName(x.alias, w)));
+    if (m) return { agent: a, model: m.id };
+  }
+  if ((!agent || agent === 'claude') && isClaudeId(w)) return { agent: 'claude', model: w };
+  if (agent && agent !== 'claude' && /^[\w.:\/-]{1,80}$/.test(w) && !/^claude-/.test(w)) return { agent, model: w };
+  return undefined;
+}
+
+/** The effort to use with a model: the one asked for when the model offers it, else the model's default, else the nearest it has. */
+export function pickEffort(model: AgentModel | undefined, wanted: string | undefined): Effort {
+  const all = ALL_EFFORTS.map((e) => e.id);
+  const w = (ALL_EFFORTS.find((e) => e.id === wanted || e.label.toLowerCase() === String(wanted || '').toLowerCase())?.id || DEFAULT_EFFORT) as Effort;
+  const has = model?.efforts || [];
+  if (!has.length || has.includes(w)) return w;
+  if (model?.defaultEffort && has.includes(model.defaultEffort) && !wanted) return model.defaultEffort;
+  const at = all.indexOf(w);
+  return has.reduce((best, e) => (Math.abs(all.indexOf(e) - at) < Math.abs(all.indexOf(best) - at) ? e : best), has[0]);
+}
+
+/** A Claude model id, like claude-opus-4-8 or claude-haiku-4-5-20251001. */
+export const isClaudeId = (id: string) => /^claude-[a-z]+-\d+(?:-\d+)*$/.test(id);
+
+/** "Opus 4.8" for claude-opus-4-8 (a date at the end is left out), for Claude ids no list knows. Undefined for anything else. */
+export function claudeIdLabel(id: string): string | undefined {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (!m) return undefined;
+  return m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '');
+}
+
+/** A model's name for the chat and menus. '' is the AI's default (named when its list is known); Claude ids no list knows get a name made from the id; other unknown ids show as they are. */
+export function modelName(agent: AgentId | undefined, id: string, list: AgentModel[] = []): string {
+  if (!id) return defaultModel(list)?.label || 'Default model';
+  const known = list.find((m) => m.id === id)?.label;
+  return known || ((agent || 'claude') === 'claude' ? claudeIdLabel(id) : undefined) || id;
+}

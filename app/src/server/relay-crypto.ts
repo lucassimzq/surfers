@@ -1,0 +1,101 @@
+/**
+ * Sealing messages between your devices, so the relay passes them along without reading them.
+ * The iPhone does the same with CryptoKit (see docs/relay-api.md, "What the apps put inside data").
+ *
+ * Each device has an X25519 key pair; the relay only hands out the public halves. Two devices get the
+ * same 32-byte key from their own private key and the other's public key, then seal with ChaCha20-Poly1305.
+ */
+import crypto from 'node:crypto';
+
+const SALT = Buffer.from('ao-relay-v1');
+/** Sealed text longer than this goes in several room messages (the room takes 512 KB at most, envelope included). */
+export const PART_CHARS = 256 * 1024;
+
+export interface KeyPair {
+  /** Raw 32-byte public key, base64url. Sent to the relay. */
+  publicKey: string;
+  /** Raw 32-byte private key, base64url. Kept in the Keychain. */
+  privateKey: string;
+}
+
+export function newKeyPair(): KeyPair {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
+  return { publicKey: publicKey.export({ format: 'jwk' }).x!, privateKey: privateKey.export({ format: 'jwk' }).d! };
+}
+
+/** The key two devices share. Same answer on both sides, whichever is "mine". */
+export function sharedKey(mine: KeyPair, theirPublic: string): Buffer {
+  const priv = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', x: mine.publicKey, d: mine.privateKey }, format: 'jwk' });
+  const pub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: theirPublic }, format: 'jwk' });
+  const secret = crypto.diffieHellman({ privateKey: priv, publicKey: pub });
+  const a = Buffer.from(mine.publicKey, 'base64url');
+  const b = Buffer.from(theirPublic, 'base64url');
+  const info = Buffer.compare(a, b) <= 0 ? Buffer.concat([a, b]) : Buffer.concat([b, a]);
+  return Buffer.from(crypto.hkdfSync('sha256', secret, SALT, info, 32));
+}
+
+/** Ties a sealed message to who sent it, who it's for and its id, so the relay can't bounce it back or swap it. */
+function aad(from: string, to: string, id: string) {
+  return Buffer.from(`ao1\n${from}\n${to}\n${id}`);
+}
+
+/** base64url(nonce ‖ ciphertext ‖ tag), the same layout as CryptoKit's ChaChaPoly.SealedBox.combined. */
+export function seal(key: Buffer, plain: unknown, from: string, to: string, id: string): string {
+  const nonce = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: 16 });
+  c.setAAD(aad(from, to, id), { plaintextLength: 0 });
+  const body = Buffer.concat([c.update(JSON.stringify(plain), 'utf8'), c.final()]);
+  return Buffer.concat([nonce, body, c.getAuthTag()]).toString('base64url');
+}
+
+/** The message, or null when it wasn't sealed with this key for this sender, receiver and id. */
+export function open(key: Buffer, sealed: string, from: string, to: string, id: string): unknown {
+  try {
+    const box = Buffer.from(sealed, 'base64url');
+    if (box.length < 28) return null;
+    const d = crypto.createDecipheriv('chacha20-poly1305', key, box.subarray(0, 12), { authTagLength: 16 });
+    d.setAAD(aad(from, to, id), { plaintextLength: 0 });
+    d.setAuthTag(box.subarray(box.length - 16));
+    const text = Buffer.concat([d.update(box.subarray(12, box.length - 16)), d.final()]).toString('utf8');
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** Splits sealed text into room messages: "<part>/<parts>/<text>", counting from 1. */
+export function split(sealed: string): string[] {
+  const n = Math.max(1, Math.ceil(sealed.length / PART_CHARS));
+  return Array.from({ length: n }, (_, i) => `${i + 1}/${n}/${sealed.slice(i * PART_CHARS, (i + 1) * PART_CHARS)}`);
+}
+
+/** Puts parts back together, in the order they arrive. The room keeps order on one connection. */
+export class Parts {
+  private open = new Map<string, { chunks: string[]; n: number; at: number }>();
+  /** The whole sealed text once the last part is in, else null. Drops anything malformed. */
+  add(key: string, data: string, maxChars = 40 * 1024 * 1024): string | null {
+    const m = /^(\d{1,5})\/(\d{1,5})\/(.*)$/s.exec(data);
+    if (!m) return null;
+    const i = Number(m[1]);
+    const n = Number(m[2]);
+    if (n < 1 || i < 1 || i > n || n * PART_CHARS > maxChars + PART_CHARS) return null;
+    if (n === 1) return m[3];
+    const now = Date.now();
+    for (const [k, v] of this.open) if (now - v.at > 120_000) this.open.delete(k);
+    let p = this.open.get(key);
+    if (i === 1 || !p) {
+      if (i !== 1) return null;
+      p = { chunks: [], n, at: now };
+      this.open.set(key, p);
+    }
+    if (p.n !== n || p.chunks.length !== i - 1) {
+      this.open.delete(key);
+      return null;
+    }
+    p.chunks.push(m[3]);
+    p.at = now;
+    if (p.chunks.length < n) return null;
+    this.open.delete(key);
+    return p.chunks.join('');
+  }
+}

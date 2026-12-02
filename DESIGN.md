@@ -1,0 +1,262 @@
+# Design
+
+The look is called **Clean**. It was picked on 10 Nov 2026 after three rejected attempts. The brief in the owner's words: "super clean, no clutter. idiot proof, no guessing needed".
+
+## Rules
+
+1. **Two regions, one panel.** Projects on the left, one conversation on the right, on a lighter sheet. Everything else about the agent (Details, Board, Memory, Computer) lives in the side panel, closed until you click the name pill. An open task takes the conversation's place, with a back button (arrow + project avatar) to return to the lead. See Layout.
+2. **One card pattern.** Every task is a raised card: title, status pill, one plain sentence. A button appears only when you have to act.
+3. **Words over icons.** Navigation is words (the panel's Details, Board, Memory, Computer). Icons are only for universal actions: search, add, send, close, attach.
+4. **Plain language first.** Home and tasks say "Editing the route planner", not a file path. Branch names live in the task's pull request list.
+5. **One loud color.** Yellow means "needs you" and nothing else. Saturated yellow only as a small dot. Larger areas use the soft pair.
+6. **Projects have a face.** Each project and bot gets one of the 12 floating Surfers cat avatars (British Shorthair, Calico, Maine Coon, Orange Tabby, Siamese, Tuxedo, Bombay, Ragdoll, Silver Tabby, Bengal, Abyssinian, Turkish Angora) plus a mix-and-match surfer accessory, drawn as a clean flat blinking SVG with no background or border so the list reads like characters you message. British Shorthair (in the backwards coral cap) is the app's own face, and a gray tabby cat in a captain's cap is yours (Captain).
+7. **Depth from grounds, not lines.** The sidebar and side panel sit on the darker ground, the chat on a lighter sheet, and what sits on either is one step up. No hairline between regions or under the header; lines stay only inside content (tables, the diff, the memory tree). Only floating things cast a shadow.
+8. **Dark and light are equal.** Every color has both values. The app follows macOS.
+9. **Never scroll sideways.** Long words, links, paths and answer choices wrap onto more lines. Code blocks and tables that can't fit may scroll sideways inside their own box, nothing else. One-line list rows (sidebar, headers) may end in … instead. `make overflow-e2e` checks it.
+
+## Color
+
+Values live in [`design/tokens.json`](design/tokens.json).
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `bg` | `#16171A` | `#FAFAF9` | Dark: window, sidebar and side panel. Light: the chat sheet. Floating lists |
+| `raised` | `#212327` | `#EFEFEC` | Dark: the chat sheet. Light: window, sidebar and side panel. Cards, selected row, message box, fields, pills |
+| `hover` | `#2B2E33` | `#E2E2DE` | Hover and pressed, neutral status pills, quiet buttons. Dark: bubbles, message box, pills and cards on the sheet |
+| `line` | `#26282C` | `#E6E6E2` | Hairlines inside content (tables, the memory tree, the sidebar's task rail). Never between regions |
+| `edge` | `#3A3D43` | `#D6D6D1` | The 1px edge around a task card (the `line` hairline is too faint on the chat ground) |
+| `ink` | `#F2F3F5` | `#141518` | Text. Also the fill of primary buttons and your own chat bubble |
+| `ink2` | `#A9ADB6` | `#50545C` | Secondary text |
+| `ink3` | `#8A8F99` | `#666A73` | Times and counts. Keep it off `hover` |
+| `onInk` | `#141518` | `#FFFFFF` | Text on an `ink` fill |
+| `work` | `#8FA8FF` | `#2F5BFF` | The Working pill |
+| `signal` | `#FFD60A` | `#FFD60A` | The "needs you" dot. 8px or smaller only |
+| `sigsoft` | `#3A3211` | `#FFF4C2` | Ground of the Needs you pill |
+| `sigink` | `#FFE27A` | `#5C4600` | Text on `sigsoft` |
+| `add` | `#5FD38D` | `#17753A` | Added lines, always with a plus. Also a ready to merge pull request's dot and words, and Signed in |
+| `del` | `#FF8B82` | `#B42318` | Removed lines, always with a minus. Also a pull request that needs a fix or has conflicts |
+| `wait` | `#F5A623` | `#E8930C` | Amber: a pull request waiting on checks or review (its dot and the PRs pill icon). Its own colour, never `signal`, so yellow still only means needs you |
+| `waitink` | `#FFC266` | `#8A4B00` | Words in amber (`wait` is too light for text) |
+| `merge` | `#A371F7` | `#8250DF` | Purple, as on GitHub: a merged pull request's dot, words and icon |
+| `sea` | `#58A6D6` | `#2F8FCB` | Waits only: the start screen's front swell and the foam glow over loading lines (`app/src/ui/surf.tsx`) |
+| `sea-deep` | `#2A5F8A` | `#7CC3EA` | Waits only: the start screen's back swell |
+| `foam` | `#E8F4FF` | `#FFFFFF` | Waits only: the wave's crest line and the spray |
+| `backdrop` | `#0B0C0E` | `#D6D6D2` | Behind dialogs in the mocks. In the app this is the desktop or a dimmed window |
+
+Faces carry their own background, so they look the same in both themes; a 1px inset hairline keeps the light ones from melting into the ground.
+
+A full yellow card was tried and rejected as too strong. Do not bring it back.
+
+### Code in the file viewer
+
+Six syntax colours, only inside code shown in the file viewer (`syntax` in `design/tokens.json`). Each is at least 4.5:1 on `raised` and on the added and removed row tints. They avoid yellow (needs you) and green or red (added and removed), so the row colour still says what changed.
+
+| Token | Dark | Light | Used for |
+|---|---|---|---|
+| `keyword` | `#C4A2FF` | `#6A2FC2` | Keywords, tag names |
+| `string` | `#FFAE80` | `#8F3E0C` | Strings, regexes |
+| `number` | `#8FA8FF` | `#2448D6` | Numbers, true / false / null |
+| `function` | `#8FA8FF` | `#2448D6` | Function names, headings |
+| `type` | `#5ED6BC` | `#0B6A5D` | Types, classes, built-ins, attributes, keys |
+| `comment` | `#9AA0AA` | `#575B63` | Comments, in italic |
+
+Files in a language the viewer doesn't know stay plain ink, rather than guessed.
+
+## Layout
+
+The window's frame (decisions.md, "Cleaner Mac layout", 2026-11-21: mock 1, with a full-height panel that has no rounded corners on its left side). Sizes are CSS variables at the top of `app/src/ui/styles.css` (`--side-w`, `--panel-w`, `--sheet-inset`, `--sheet-r`, `--ground`); the header and panel are `Head` and `SidePanel` in `app/src/ui/frame.tsx`. The owner is trying it out, so expect changes.
+
+**Grounds, no lines.** Three regions told apart by their ground, never by a hairline:
+
+| Region | Dark | Light | What sits on it |
+|---|---|---|---|
+| Sidebar, side panel, window | `bg` | `raised` | Selected rows and setting boxes one step up (dark `raised`, light `hover`) |
+| Chat sheet | `raised` | `bg` | Bubbles, the message box, pills, cards, code one step up (dark `hover`, light `raised`); quiet buttons and chips inside them on `edge` in dark |
+
+This is done by shifting the surface tokens inside a region (`.side, .panel` in light, `.main` in dark), so components keep writing `bg`, `raised` and `hover` and land one step above whatever ground they are on. No new colours. In dark, `ink3` on a bubble (`hover`) is about 4.1:1, so keep times and counts outside bubbles as before.
+
+**Sheet.** The chat (or a task, Memory, the full Board, Results, the large sandbox) sits on a sheet inset 8px from the window's top, right and bottom, flush to the sidebar, with 16px corners and a delicate 1px hairline ring. Split thread, task, and artifact panels sit as twin sheets separated by a shared 10px `.split-gutter` / `.aw-gutter` resize handle in the gap between them. Messages fade out under the header as they do above the message box.
+
+**Header.** In the middle, a breathable `.head-pill` (transparent on the sheet by default, soft tinted capsule on hover or when details are open), height 38, radius 999: the avatar at 26px, the name in 15px 560, and a subtle chevron that turns when the right-hand Details panel is open (crew `SidePanel` or group `GroupSidePanel`). In a task it reads the task's name and status icon. A click (or ⌘I) toggles Details. Right-click gives the context menu (without redundant "Open"). On the right: only active chips (like live Computer use) or task-level `⋯` when actionable.
+
+**Control Dock (bottom-left).** Replaces static "This Mac" text at the bottom of the sidebar (`app/src/ui/side-dock.tsx`). When any crew or group thread is working or needs you, a compact Live Activity strip appears above the footer with overlapping crew faces, animated `WorkDots`, and a yellow count badge for Needs-you items; clicking opens a floating "Running right now" jump-and-stop popover. The bottom row pairs a clickable Plan Usage pill (showing the fullest window ring across connected AIs, opening an all-plans usage popover from anywhere including Group chats — or "Connect an AI" when none is ready) with the Settings gear (keeping the Claude Code update dot & card).
+
+**Active Chats sidebar (Model 1).** Crew members are reusable independent teammates, while the sidebar shows only active conversations: all groups plus direct DMs with messages/tasks or standalone crew (never 0-message group-only crew). Hidden crew remain reachable in Group Details, `+` menu (`Message crew`), and `⌘K`. Group rows display live working dots, active crew preview, and a parallel count badge when multiple threads run at once.
+
+**Settings (5 calm tabs).** `AI & Usage` (plan usage summary cards on top, connected AIs, and a Chat/Image sub-tab when images are enabled), `Apps & Tools` (2-step connected list → detail / gallery, no 3-column squeeze), `Computers` (Sandboxes / Routines sub-tabs), `Account` (Surfers account, paired devices, and GitHub), and `Storage & Data` (with Developer sub-tab in dev builds).
+
+**Side panel.** Full height on the right, flush to the window's edge, square on its left, on the sidebar's ground. Closed, it has no width; open, `--panel-w` (320 to 400px, 28% of the window), and the sheet narrows to make room. Opening animates the width over `--d3` with `--e-out`, closing over `--d2` with `--e-in`; with reduced motion only the content fades. From the top: a close button (top right, Esc), the avatar at 72px, the name in 18px 600, a quiet `ink3` line ("Project · 2 folders" or "Bot"), then the tabs as words (14px 500 `ink2`, the open one on `raised` in 600, an `ink` dot for something new): Details, Results (bots, and projects that keep a list), Board, Memory, Computer. Open or closed and the last tab are kept for the window, not per chat. ⌘1 is the chat; ⌘2 onward open the tabs in that order and Details comes last (the same tab again closes the panel).
+
+- **Details.** The project's or bot's settings, short enough to fit without scrolling (`app/src/ui/details.tsx`). The avatar and name on top are the look and name settings: hovering the avatar shows a soft "Change", a click opens the faces under it (the New dialog's grid, in a `raised` box), and a pick saves at once with the wobble; the name looks like text, gets a `raised` ground on hover and turns into a field on click (Enter or leaving saves, Esc undoes, an empty name goes back). Below the tabs: one box of rows, each a label, its value in `ink2` and a chevron: Agent ("Opus 5.5 · Medium", the message box's model and effort menu opening down), Commands (the four modes with what each means), Sandbox, and a bot's Job. Then Folders as `raised` chips with "+ Add" (an × on hover, right-click for Show in Finder and Remove, with Undo). Then More: MCP servers ("3 on"), Always allowed ("6 commands", when commands don't all run), Worktrees and Images, each opening a page inside the panel with a back arrow. Delete is a quiet `del` text link at the bottom and still asks first. Rows inside a box are split by the ground showing through (a 1px inset in the panel's `bg`), never a hairline. Stop all work lives in the project's right-click menu. There is no workflow screen (removed 2026-11-21; existing workflows keep running).
+- **Board.** A short list grouped Working, Needs you, Ready, Resolved (newest first), each group headed like a full board column: title in 600 (up to 2 lines) and the card's meta line, Resolved titles in `ink2`. A click opens the task. "Open full board" shows today's Board in the chat's place.
+- **Memory.** This project and Shared by all projects (and Not sorted yet), each file as a 14px row with its folder in `ink3` and New in `work`. A click opens today's Memory view in the chat's place with that file. If the sheet gets narrower than 480px the Memory tree steps aside, because the panel already lists the files.
+- **Results.** The lists, with how many items or how many are new. A click opens the list in the chat's place.
+- **Computer.** The sandbox's live screen at the panel's width. It only watches until Take control, which lets your clicks through (outlined in `work`) until Hand back. Open large shows it in the chat's place, and the panel closes so it never shows twice. With no sandbox, today's empty state.
+
+App Settings is the gear at the bottom of the sidebar, next to "This Mac" (⌘, still opens it). When a newer Claude Code is out, the gear has an 8px `signal` dot with a 2px ring in the sidebar's ground. Clicking it then opens a small floating card above the gear (Update, Later), not Settings (decisions.md, "How the owner learns about Claude Code updates").
+
+## Type
+
+One family: **Instrument Sans**, falling back to the system font. System mono only for code, branch names and paths.
+
+| Use | Size | Weight |
+|---|---|---|
+| Dialog title, capture field | 18px | 600 / 400 |
+| Lead replies, message box, header title | 16px | 400 / 600 |
+| Body, card titles, project names | 15px | 400 / 600 |
+| Secondary lines, buttons, nav words | 14px | 400 to 600 |
+| Pills, code | 13px | 500 to 600 |
+| Times | 12px | 400 |
+
+Line height 1.45. Sentence case everywhere. No all caps.
+
+## Shape
+
+| Radius | Used on |
+|---|---|
+| 10px | Buttons, nav words, list rows inside a floating list |
+| 12px | Search field, form fields, capture rows |
+| 14px | Project rows, board cards |
+| 16px | Task cards, notes, floating lists |
+| 18px | Agent reply bubbles |
+| 22px | Your chat bubble |
+| 20px | Message box, dialogs |
+| 999px | Pills, round buttons |
+
+Spacing steps: 2, 8, 10, 12, 14, 16, 24. Cards pad 16 by 18. Content pads 24.
+
+Shadow, floating things only: a 1px ring in `hover` plus `0 16px 40px rgba(0,0,0,0.35)`.
+
+## Components
+
+**Project row.** 36px-wide avatar in a 260px sidebar, name in 14px 600, time in 11.5px `ink3`, one preview line in 12.5px `ink2`, optional 8px yellow dot. Selected: `raised` background.
+
+**Unread badge.** Finished work you haven't looked at: a lead or bot reply that came in while you were elsewhere, or a task that became Ready and you haven't opened. 18px pill, `ink` fill, `onInk` text, 11.5px in 600. It sits at the end of a project row's preview line (before the yellow dot when both apply) and after a sub row's status. Never yellow: yellow stays "needs you". The open project's row counts only lead replies, because its tasks carry their own badge. Opening a chat clears its replies and shows an "N new" line above them; opening a task clears that task. The Dock does not count these: it shows how many things need you (see Notification). The mock is [Unread badges](https://claude.ai/artifact/S9x4iFpnQ4KA57gKXzi2jF).
+
+**Avatar.** One of 12 floating Surfers cats drawn as standard composable SVGs (`app/src/shared/avatars.ts` lists the 12 breeds and 13 accessory choices; `app/src/ui/cat-svg.tsx` renders them on Mac and `Sources/UI/CatAvatar.swift` on iPhone). Every cat shares the same fixed 3/4-right round mochi silhouette, vertical pill eyes with organic staggered blinking (paused under reduced motion), tiny button nose, and clean flat edges with no background or border. British Shorthair (with backwards cap) is the app's own face for tips and empty screens; Captain (you in feeds) is a gray tabby cat in a captain's cap. Running (lead or any task working) shows a green dot (`add`) on the bottom right in sidebar rows; Needs you keeps its yellow dot. Widths: 40 in the list, 28 in the header pill, 72 at the top of the side panel, 26 in the activity line. Picked in the New dialog (guessed from the name until you pick) or by clicking the avatar at the top of the side panel (cat breed grid + mix-and-match surfer accessory chips); a pick replays a small wobble. Projects made before the cat set get the least used breed when the Mac starts, so a dozen never repeat.
+
+**Task card.** No fill, a 1px `edge`, radius 16, max width 640 (560 until the column passes 760px), so it never reads as an agent bubble. On top, a `raised` strip: “Task” in 600, the AI and model in `ink2`, and the status pill on the right. Below, on the chat ground: title in 600, then one sentence in `ink2`, or the question plus answer buttons, or a line plus an Open button. While it works, "3 of 4" from its Fixed and left list sits before the pill in `ink3`, 12.5px (left out when Resolved). Resolved: the strip loses its fill and the edge becomes `line`, with a grey title. The open task gets a 2px `ink3` outline. Mock: [Task cards vs chat bubbles](https://claude.ai/artifact/FR736CGAc1xahdPy4ZKPg4).
+
+**Status icons.** One set, `StatusIcon` in `ui.tsx`, wherever a task's status shows in compact form (sidebar rows, the task's name pill, board column heads, the Tasks pill, the palette). Working: the three wave dots in `work`. Needs you: an 8px `signal` dot. Ready: a 9px ring, 2px stroke, in `ink`. Resolved: a check in `add`. Each has its word as its label and hover tip. With reduced motion the dots are still.
+
+**Status pill.** Only on task cards in the chat, which have room for the word: the icon, then the word. Working: `hover` ground, `work` text. Needs you: `sigsoft` ground, `sigink` text. Ready: `hover` ground, `ink` text. Resolved: no fill, a 1px `line` ring, `ink2` text. The app sets Resolved itself (merged, nothing to merge, or closed); there is no Mark done button, only Mark as resolved in the task's ⋯ menu at the top right of its chat. The stored status id stays `done`, so the phone and old data keep working.
+
+**Pill row.** Sits right above the message box. Each pill: a 14px icon in `ink2`, label in `ink2`, count in `ink`, one step above the sheet (`raised` in light, `hover` in dark), one more step when open. Opens a floating list above itself. Max three pills: Tasks (`board`) and PRs (`pr`) in a lead or bot chat, PRs in a task, and Artifacts (`page`) in any chat with an artifact. The Artifacts pill reads the newest artifact's title (cut with …) and "+N" in `ink3`; its list, "Artifacts in this chat", is oldest at the top and latest at the bottom (scrolled to the bottom on open, right next to the pill) with a compact 72×46 preview thumbnail on each row, title in 600 (with a quiet `Latest` tag on the bottom item when there are several), and "Kind · vN · time" in `ink3`, and a row opens the artifact window.
+
+**Message box.** `raised`, radius 20. Round attach button on `hover`, a 16px field, round send button in `ink`. Clicking anywhere on the card (padding, empty toolbar gap, around the field) focuses the editor; buttons and popups stay interactive. No chips, no options. A Resolved task keeps it, reading "Add to this task. It picks up where it left off".
+
+**Plan usage.** Just left of Send, in chats whose AI reports its plan limits (Claude on Claude Code, ChatGPT on a ChatGPT plan): a 16px ring (`ink` on `edge`) for the fuller window and its percent in `ink3`, 13px. "92% · resets 4:10 PM" in `ink2` when the AI says you're close, "Back at 4:10 PM" in `ink` 600 while out. Click for a floating card with each limit (bar, percent, reset) and Settings. Never yellow. Mock: `design/screens/usage-normal-dark.png`.
+
+**Buttons.** Primary: `ink` fill, `onInk` text. Quiet: `hover` fill, `ink` text. One primary per group. Labels say what happens.
+
+**Header pill.** See Layout. There are no tabs or buttons in the header any more.
+
+**Board column head.** The status icon, the word in 600, the count in `ink3`.
+
+**Board card.** `raised`, radius 14, pad 12 by 14. Title in 600, up to 2 lines then …, and one meta line in `ink3`, 12px. No status pill (the column says it), no summary, never a raw command. Working: what it is doing, from the live `set_plan` phase or a cleaned-up step ("Running tests", "Reading files", "Editing styles.css"), then the time since it started, "· 12m". Needs you: the question, short ("Allow a command?"). Ready: its pull request as a chip in its PR colour ("#111 ready to merge" in `add`), else "Ready for review". Resolved: "Merged · yesterday", "Closed without merging · Fri" or "Resolved · 2h"; no fill, 1px `line` outline, `ink2` title. Resolved shows the 10 newest, then a quiet "Show all N". Rules in `app/src/shared/task-meta.ts`.
+
+**Note.** `raised`, radius 16, text plus a source line, a New tag while unseen, and the replaced words struck through for a day.
+
+**Memory library.** Opens in the chat's place from the side panel's Memory tab. Two columns under the header: a 260px tree on `bg` with a `line` hairline on its right, and the open file. Tree: group labels in 13px `ink3` (This project with "+ New", Shared by all projects with "+ New", Not sorted yet), folders in `ink2` 500 with a chevron that turns to fold, files as 14px rows (radius 10) with the `note` icon in `ink3`; the open one on `raised` in 600. A file an agent saved into shows "New" in 11.5px 600 `work` until opened (the approved mock's choice, not yellow). File: library · path in 13px `ink3`, title 18px 600, summary in `ink2` (both change in place on click), a quiet `ink3` line saying sessions open the file when its summary bears on their work, then Note cards; the message box at the bottom reads "Add to <path>". No setting for when a file loads (removed 2026-11-21: agents decide). Sort into files shows the agent's files as `raised` cards with fields on `bg`. Mock: "Memory library mock" (2026-11-21), without its Pinned group and Loads chip.
+
+**Pull requests.** A task's PRs open from a PRs pill over its message box (the task header shows no branch or PR chip; the owner removed it as a repeat, 2026-11-20). Each row: title, a status dot and words, the PR link and the branch, each with Copy. Merged PRs sit below a line. Status, first match wins (`prStage` in `app/src/shared/pr-status.ts`), with its tone from `prTone`: **Merged** (`merge` purple); Closed, Not opened yet or Draft (`ink3`, grey); Needs a fix, a check failed (`del`); Has conflicts (`del`); Checks running (`wait`, amber); Waiting for review, GitHub says it's blocked (`wait`); else **Ready to merge** (`add`): open, checks pass or none, and GitHub says clean or doesn't know yet (always on Bitbucket). The dot is the tone's colour and the words are too, in 600 (amber words in `waitink`); grey words stay `ink`, 500. The " · repo #12" after them stays `ink3`, 400. Green, amber and purple are only ever dots, icons and words, never a filled ground. The PRs pill (task and lead) colours its PR icon from all its PRs (`prPillTone`), grey ones not counting: any red → `del`; else any amber → `wait`; else all ready to merge (merged ones aside) → `add`; else all merged → `merge`, with the merged icon; only grey ones → plain. After the count it adds "· N failing" in `del` 600, or when none fail "· N ready" in `add` 600. The lead's PRs list shows the same dot and words. A bare PR or issue link in a message shows as "repo #12" with the PR icon, plus the dot when it's one of the task's PRs. There is no Review page (removed 2026-11-20) and no Ready box of fixed buttons (removed 2026-11-21): the agent's Next card under its final reply holds what to do next, and the task is Done by itself once its work is merged. Mock: [Task PRs and links](https://claude.ai/artifact/LVpBytzfSG2A5vxQk7LSfn).
+
+**Fixed and left.** One card in the task's chat, under the brief, that the agent keeps with `update_checklist` and that changes in place. `raised`, radius 16, pad 14 by 18. "Fixed and left" in 600, the count ("3 of 4") right in `ink3` 13px. One row per item, 14.5px ink: ✓ in `add` for done, ○ in `ink3` for open. No buttons.
+
+**Next.** The agent's suggested steps (up to three) under its final reply, in the decision card's shape (`raised`, radius 16, "Next" in 600, one full-width button per step: label in 600, its line in `ink2`). The recommended step, always the first, is filled: `ink` ground, `onInk` text. No yellow dot: it is a suggestion, not something that needs you. A tap sends the label as your message. Once you write anything after the task finished, it goes quiet like an answered choice: the step you sent keeps a check and an `ink` border, the rest dim, nothing is filled.
+
+**Artifact card.** What an agent showed with `show_artifact`, as a preview card: up to 420px (never wider than the card width), radius 16, `raised` like the bubbles. On top a 170px thumbnail of the artifact's top that fades into the card; below it one row: the kind icon in a 30px rounded square on `bg`, the title in 600 with "Page · v2 · just now" in `ink3` under it, and "Open ↗" in `ink2` on the right. The whole card opens the artifact window (no Open button) and lifts 2px on hover. Pages run scaled down in the viewer's locked-down frame, a few at a time and only near the screen; pictures cover the box; documents show their first lines; PDFs and anything that fails show the kind icon on a calm ground. It sits at the end of the turn that made it, after the last reply; the steps keep "Made “title”". An older version updated in a later turn becomes one `ink3` line, "<title> · v1, updated below". Decided 2026-11-21 (decisions.md, "Artifact preview card").
+
+**Artifact viewer.** An artifact opens by default in a resizable **split panel** on the right of the chat (`artifact-window.tsx`), sitting as a twin rounded sheet on the same ground with a 10px drag gutter between them (double-click resets to 50/50, width kept on this Mac). A new artifact slides into the split panel without stealing focus from the chat composer, and never covers the chat. Header: the kind icon, the title in 600 with "Page · v2" in `ink3`, then Comment, ⋯ (Open in another app, Show in Finder, Copy source or text), Picture in picture (pops out into a floating, draggable, 8-edge-resizable window over the full-width chat, with Dock to side panel), Full screen (covers the entire Mac window edge-to-edge; Esc exits full screen first, then closes) and Close (Esc while focused). In split mode the artifact's reply bar stays hidden until Comment is on or pins are waiting (since the chat composer is right beside it); PiP and full screen keep the reply bar with the agent's latest reply line. **Comment** (filled `ink` while on) turns the cursor into a crosshair: a click drops a numbered `ink` pin and a small note box, which names what is there ("Note on the "Save" button"). Notes gather as chips over the reply box and go out with it as one message (`artifact-notes.ts`). Pins never use yellow. Opening the split panel closes the Details/Board side panel and vice versa. There is no Source switch for artifacts; the open artifact's card gets a 2px `ink3` outline, and a new version of the same title swaps into the open viewer.
+
+**Artifact on the phone.** Full screen with × on the left and the picture-in-picture button (`pip.enter`) on the right. The bottom bar has ⋯ (Copy, Share) on the left, Comment, and Send when notes are waiting. Picture in picture shrinks it into a small live window over the chat: drag it, it snaps to the nearest corner, a fling to the side tucks it into an edge tab, a tap opens it full screen again, and it moves up for the keyboard. Swiping the full screen down also shrinks it. Comment works as on the Mac (tap to pin, same message); after sending, it drops to picture in picture so you see the reply.
+
+**Reopened line.** When a Resolved task is reopened by a message, a centred `ink3` 13px line: "Reopened", or "Reopened · new branch fix/x-2 from main".
+
+**Form card.** When an agent needs three or more answers it opens a form (`ask_form`) instead of a numbered list. `raised`, radius 16, max width 640. One section per step, with step tabs that show answered counts, and Back / Next, then Send answers on the last step (⌘↩ sends from anywhere). Fields sit on `bg` with a `hover` hairline. The agent's guesses are filled in with a dashed outline and a "Guess" tag naming the source, and turn solid once you change them. Every question has Skip; "Prefer not to say" only where the agent offers it. Nothing blocks Send: empty fields go back as not answered. After sending, the card folds to a summary with Change answers. Your draft is saved on the Mac as you type, so the phone opens the same form on the same step. Mock: [Agent question forms](https://claude.ai/artifact/3xAvgt1WDfhEvU2d5y31gQ).
+
+**Dialog.** `bg` fill, radius 20, floating shadow. Title, fields, actions bottom right.
+
+**Notification.** macOS's own banner, and the same on the iPhone. Title: the task, project or bot. Body: one line starting with a status word, "Needs you: npm publish", "Ready: Added the stop list", "Resolved: Merged on github". Buttons: Allow, Deny, Open on a permission prompt; Open on other questions and choice cards; Review and Merge when Ready; none on Resolved (a click opens it). A task that finishes with nothing to merge goes straight to Resolved, so its notification is a Resolved one; one kept Ready for the files it made or for changes you're still sending gets Open instead of Review and Merge. Several from one project in a few seconds are one notification, "3 tasks are ready", with no buttons. One thread per project. Nothing for the chat open in the focused window. The Dock badge and the iPhone badge count things that need you. No settings and nothing to set up: Settings, Devices only adds "Notifications on" to a phone's line once it signed up. Rules in `app/src/server/notify.ts`, contract in [docs/phone-api.md](docs/phone-api.md).
+
+## Motion
+
+Tokens live at the top of `app/src/ui/styles.css`. Helpers are in `app/src/ui/motion.tsx`.
+
+| Token | Value | Use |
+|---|---|---|
+| `--d1` | 120ms | Hover color, anything leaving |
+| `--d2` | 180ms | Menus, fades, toggles |
+| `--d3` | 260ms | Panels, rows, height changes |
+| `--d4` | 420ms | The effort slider's snap |
+| `--e-out` | `cubic-bezier(.2,.8,.2,1)` | Things appearing |
+| `--e-io` | `cubic-bezier(.65,0,.35,1)` | Things moving, color changes |
+| `--e-spring` | `cubic-bezier(.22,1.2,.36,1)` | Things snapping into place |
+| `--e-in` | `cubic-bezier(.4,0,1,1)` | Things leaving |
+
+1. **Lists glide.** Sidebar rows, header icons, menu rows and Settings lists share one hover highlight that flows to the item under the pointer. Wrap the list in `Glide`.
+2. **Buttons fade and press.** Hover fades over `--d2`. Pressing scales to .97 (buttons), .985 (rows) or .92 (icon buttons).
+3. **Leaving is faster than arriving.** Menus, dialogs, Settings, toasts and side panes animate out. Use `usePresence` to keep them mounted while they do.
+4. **Only new things animate.** Messages already in a chat when it opens stay still.
+5. **Reduced motion keeps fades only.** No slides, scaling, springs or loops; fades of 100ms stay so changes are still noticed.
+6. **Working ripples.** Working's three dots (`WorkDots` in `ui.tsx`, `.wdots`) rise 3px and go from .45 to full opacity and back, 1.2s ease-in-out, each .15s after the one before. Transform and opacity only, in a fixed 18 by 7px box, so the word, rows and cards never move. Needs you, Ready and Done stay still. With reduced motion the dots sit still at full opacity. They are hidden from screen readers; the label stays Working.
+7. **Nothing animates a width.** A width that changes every frame rewraps the whole chat every frame. The side panel takes its room at once (the chat lays out once and keeps your place), then slides in with a transform two frames later, once that layout is on screen; a strip in the sheet's colour slides with it so the sheet's edge still glides. Closing mirrors it: the panel and the sheet's edge slide away, and the chat takes the room back once they are done. The Computer tab's screen starts loading after the slide. Opening it doesn't render the chat again. `make panel-perf-e2e` checks it.
+8. **Latest on top.** The sidebar lists bots and groups by when they last worked, newest first; there is no drag. When the order changes, rows slide from their old place to the new one (transforms only, `--d3` `--e-io`); with reduced motion the moved rows fade in over 100ms. `LatestList` in `latest-list.tsx`, order from `latestFirst` in `shared/order.ts`.
+
+The interactive reference is the [motion board](https://claude.ai/artifact/WEuWrHqvdniYCj3iwmeDBE) mock.
+
+## Native feel
+
+1. **The window never moves.** The app is pinned to the window. Only real scroll areas scroll, and they don't pass a swipe on to the window when they hit their end.
+2. **Only content is selectable.** Messages, code, task notes, the diff, memory notes and text fields. Everything else can't be selected. Cursors follow what the pointer can do: the I-beam over text you can select, the hand over anything you can click (buttons, links, rows, tabs, chips, menu items, switches), the arrow everywhere else and over anything disabled. A new clickable `div` gets the `tap` class (or a `role`) so it gets the hand too. Boxes that only scroll sideways (code, tables, tab strips) contain overscroll on x only, so the up/down wheel always reaches the page.
+3. **No browser menu.** Right-click on chrome or empty space does nothing. Text fields keep the Mac's own text menu.
+4. **Right-click menus are the app's own** (`menu.tsx`): `onContextMenu={onMenu(() => items)}`. Destructive items are red, sit last, and ask first with `confirmFirst`. Selected text in a message gets Copy, Quote in reply and Search the web.
+5. **Messages have hover actions, not a menu**: Copy and Quote, under the message.
+6. **Thin overlay scroll bars**, everywhere: an 8px hit area, a 4px round thumb in `ink3` at 45%, no track. The thumb shows while the area scrolls or while the pointer is over it, and goes about 1s after scrolling stops. One passive listener (`app/src/ui/scrollbars.ts`) gives whatever scrolls the `scrolling` class; the rules are `::-webkit-scrollbar` at the top of `styles.css`. The 8px never change, so nothing moves when the thumb shows. Don't set `scrollbar-width` or `scrollbar-color`: Chrome then ignores the WebKit rules.
+
+The mock is [Right-click menus](https://claude.ai/artifact/UccaxSYEW86sczNWKu4eSm).
+
+## Asking before deleting
+
+One pattern everywhere (`menu.tsx`). The mock is [Ask before deleting](https://claude.ai/artifact/3dmyDM1WfqrEhDYep68PmQ).
+
+1. **Anything that deletes asks first** with `confirmFirst`: projects, bots, tasks, kept memory notes, memory files and folders (their toast then offers Undo, which puts them back), Results rows and lists, MCP servers and their saved secrets, sandbox computers, and signing out.
+2. **Title** is the verb and the thing: “Delete this note?”, “Remove Linear?”. Never “Are you sure?”.
+3. **Body** says what goes and what stays, in one or two lines. Bold the part people worry about (“Your folders and git branches stay.”).
+4. **The red button** uses the title's verb, never OK or Yes. While it runs it reads “Deleting…”. If it fails, the error shows in the dialog and the button offers Try again. Pass `done` for a toast after it worked.
+5. **Keys**: Cancel starts focused, so a stray Return is safe. Esc or a click outside cancels. ⌘⌫ again confirms. Tab stays on the two buttons.
+6. **Small removals that lose nothing don't ask.** An always-allowed command, a folder taken out of a project, a suggested note you Drop: they go at once with `withUndo`, a toast with Undo for 6 seconds (paused while hovered) and ⌘Z. A dropped note only reaches the server when the toast leaves.
+7. **No confirm** for Stop, Cancel install, or a file chip in the message box. No “Don't ask again”.
+
+## Agent replies
+
+Long replies are laid out for skimming (`reply-format.ts`, `REPLY_LAYOUT` in `prompts.ts`). The mock is [Readable agent replies](https://claude.ai/artifact/WHTjtUDfiUU2jKp5E3jLmD).
+
+**Chat width.** The chat column and the message box (with its pill row) grow with the window up to 1180px, centred, with 24px side padding, and always line up. In it: running text up to 820px, task, decision and block cards up to 640px and artifact cards up to 420px (left-aligned with the reply), forms 640px, your bubble about 70% of the column but never wider than the text. Below a 760px column everything keeps its old size (text 640, cards 560, your bubble 520). The task view and bot chats use the same widths (there the brief stops with the text and the question, review and report boxes stay at 712px); with the side panel open the column fits the sheet that is left. Memory, Settings and the inspector keep their own widths. Decided 2026-11-21 (decisions.md, "Chat width").
+
+**Left and right.** Your messages sit on the right in the `ink` bubble. Agent replies sit on the left in `raised` bubbles (radius 18, 4px apart, inner corners 6px), split into a few short bubbles (`replyBubbles`). The mock is [Left-right chat bubbles](https://claude.ai/artifact/5o1BRgnxNai6G9juDws5Wa).
+
+- Each message the agent sends is its own group of bubbles. Inside one, a heading starts a new bubble and becomes its small label; a table, or code over 12 lines or 60 characters wide, gets its own full-width bubble; a warning box gets its own `del`-tinted bubble; a horizontal rule ends a bubble. A bubble with 3+ blocks and about 700 characters ends before the next paragraph. Nothing is cut inside a paragraph, list, table or code block, and a short reply stays one bubble.
+- Next-step buttons and choice cards sit under the last bubble. Work steps ("Worked for…") stay plain text outside bubbles. While the agent thinks, three dots in a small bubble with what it is doing beside them.
+- Progress notes (what an agent writes between its steps) are never bubbles. While it works, the newest is the line beside the dots (14px `ink2`, one line ending in …, fading in when it changes). After the turn they fold into "Worked for 27m · 9 updates" (the count in `ink3`); open, each note shows with its time (12px `ink3`) between the phases, on a 2px left rule in the bubble colour. So every bubble is worth reading.
+- Hover Copy copies the whole reply. Right-click a bubble for Copy this part, Copy whole reply, Quote in reply. On iPhone, long-press a bubble for the same.
+- A time line ("Today 2:41 PM") sits above the first message and above any message an hour or more after the one before.
+
+1. **Line length**: running text stops at 820px on a wide window (640px, about 80 characters, until the column passes its old 760px), even in the wide task view. Tables, code and images may use the whole column.
+2. **Answer line**: an all-bold first paragraph is shown at 19px semibold.
+3. **Headings** are quiet section labels: 14px semibold `ink2`, a hairline above. Sentence case, never all caps.
+4. **List labels**: a short line ending in ":" right before a list becomes a 14px semibold label.
+5. **Warning box**: `> [!WARNING] Title` is a box tinted with `del`. Never yellow, which means needs you. NOTE and TIP stay plain quotes.
+6. **Not checked**: `:unchecked[claim]` gets a dotted underline and a dashed "Not checked" tag.
+7. **Next steps**: `> [!NEXT]` with up to three bullets become buttons under the latest reply only; a click sends the step as your message.
+8. **Choices**: `> [!CHOOSE] Question` with 2 to 5 lines `- key · name: one line` (key and line optional, `(recommended)` on one) become a card under the reply's bubbles: `raised`, radius 16, the question in 600 with an 8px yellow dot while it is the unanswered latest reply, one full-width button per option (key and name in 600, the line in `ink2`, a quiet Recommended tag on `hover`), then a quiet "Something else…" that focuses the message box. A tap sends "key · name" as your message. After you send anything, the option you sent keeps a check and a 1px `ink` border and the rest dim. Older cards never take taps. Use it when the agent waits on a pick; Next steps stay for optional follow-ups.
+
+## What was tried and dropped
+
+| Attempt | Why it was dropped |
+|---|---|
+| Soft beige, small type, orange accent | Flat, no hierarchy, the stock AI look |
+| Three directions: Daylight (light, roomy), Console (dark, dense), Lines (tasks drawn as branches) | Daylight was picked as "ok" but still felt lame once every screen was built |
+| Daylight on every screen | An average of the references with nothing specific. Too many regions, rows and chips |
+
+What changed the outcome: picking one reference and naming the one thing that mattered about it, which was that nothing needs decoding.

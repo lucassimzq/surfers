@@ -1,0 +1,1149 @@
+import Markdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
+import remarkGfm from 'remark-gfm';
+import { choiceText, matchChoice, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { D, EASE, Glide, reduced, usePresence } from './motion';
+import { copyText, onMenu, quoteInReply } from './menu';
+import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
+import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
+import { mentionMarks } from './mention-marks';
+import { mentionsIn } from '../shared/groups';
+import type { Attachment, Effort, PullRequest, QueuedPrompt, TaskStatus } from '../shared/types';
+import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, resetLabel } from '../shared/types';
+import { prOfLink, shortLink } from '../shared/links';
+import { prPillTone, prStatus, prTone } from '../shared/pr-status';
+export { prOfLink, shortLink };
+
+const PATHS: Record<string, ReactNode> = {
+  search: <><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></>,
+  screen: <><rect x="2" y="2.5" width="12" height="8.5" rx="1.5" /><path d="M6 13.5h4M8 11v2.5" /></>,
+  laptop: <><rect x="3" y="3" width="10" height="7" rx="1" /><path d="M1.5 12.5h13" /></>,
+  phone: <><rect x="4.5" y="1.5" width="7" height="13" rx="1.8" /><path d="M7.2 12.3h1.6" /></>,
+  plus: <path d="M8 3v10M3 8h10" />,
+  minus: <path d="M3.5 8h9" />,
+  more: <><circle cx="3.5" cy="8" r=".9" fill="currentColor" /><circle cx="8" cy="8" r=".9" fill="currentColor" /><circle cx="12.5" cy="8" r=".9" fill="currentColor" /></>,
+  layers: <><path d="M8 2.5l5.5 3L8 8.5l-5.5-3z" /><path d="M2.5 8.2L8 11.2l5.5-3" /><path d="M2.5 10.9L8 13.9l5.5-3" /></>,
+  image: <><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><circle cx="6" cy="6.2" r="1.2" /><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3" /></>,
+  up: <path d="M8 13V3M4 7l4-4 4 4" />,
+  close: <path d="M4 4l8 8M12 4l-8 8" />,
+  check: <path d="M3 8.5l3.2 3L13 4.5" />,
+  file: <><path d="M4 2h5l3 3v9H4z" /><path d="M9 2v3h3" /></>,
+  page: <><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M2 5.8h12" /><circle cx="4.1" cy="4.15" r=".35" fill="currentColor" /><circle cx="5.5" cy="4.15" r=".35" fill="currentColor" /></>,
+  warn: <><path d="M8 2.2 1.6 13.5h12.8z" /><path d="M8 6.6v3.1M8 11.6v.1" /></>,
+  edit: <path d="M3 13l1-3.5L10.5 3l2.5 2.5L6.5 12z" />,
+  term: <path d="M3 4.5l3.5 3.5L3 11.5M8.5 12H13" />,
+  code: <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" />,
+  git: <><circle cx="5" cy="3.8" r="1.6" /><circle cx="5" cy="12.2" r="1.6" /><circle cx="11" cy="6" r="1.6" /><path d="M5 5.4v5.2M11 7.6c0 2.4-6 1.4-6 3" /></>,
+  chev: <path d="M4.5 6.5L8 10l3.5-3.5" />,
+  back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
+  expand: <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" />,
+  collapse: <path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5" />,
+  fwd: <path d="M6 3.5L10.5 8 6 12.5" />,
+  reload: <><path d="M13 8a5 5 0 1 1-1.5-3.5" /><path d="M13 2.5V5h-2.5" /></>,
+  chat: <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z" />,
+  board: <><rect x="2" y="2.5" width="3.5" height="11" rx="1" /><rect x="6.25" y="2.5" width="3.5" height="7" rx="1" /><rect x="10.5" y="2.5" width="3.5" height="9" rx="1" /></>,
+  apps: <><rect x="2" y="2" width="5" height="5" rx="1.4" /><rect x="9" y="2" width="5" height="5" rx="1.4" /><rect x="2" y="9" width="5" height="5" rx="1.4" /><rect x="9" y="9" width="5" height="5" rx="2.5" /></>,
+  memory: <><path d="M3.5 2.5h7.5a1 1 0 0 1 1 1v10H4.5a1 1 0 0 1-1-1z" /><path d="M3.5 11.5a1 1 0 0 1 1-1H12M6 5.5h3.5" /></>,
+  settings: <><path d="M12.86 8.60 L14.24 9.41 L13.41 11.41 L11.86 11.01 L11.01 11.86 L11.41 13.41 L9.41 14.24 L8.60 12.86 L7.40 12.86 L6.59 14.24 L4.59 13.41 L4.99 11.86 L4.14 11.01 L2.59 11.41 L1.76 9.41 L3.14 8.60 L3.14 7.40 L1.76 6.59 L2.59 4.59 L4.14 4.99 L4.99 4.14 L4.59 2.59 L6.59 1.76 L7.40 3.14 L8.60 3.14 L9.41 1.76 L11.41 2.59 L11.01 4.14 L11.86 4.99 L13.41 4.59 L14.24 6.59 L12.86 7.40z" /><circle cx="8" cy="8" r="2.1" /></>,
+  person: <><circle cx="8" cy="5.5" r="2.5" /><path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4" /></>,
+  plug: <path d="M6 2v3M10 2v3M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11v3" />,
+  copy: <><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>,
+  quote: <path d="M3.5 8h3v3.5h-3zM3.5 8c0-2 .8-3.3 2.6-4M9.5 8h3v3.5h-3zM9.5 8c0-2 .8-3.3 2.6-4" />,
+  flow: <><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><path d="M4 5.1v5.8M7.5 3.5h5.5M7.5 8h5.5M7.5 12.5h5.5" /></>,
+  grip: <><circle cx="6" cy="4" r=".9" fill="currentColor" /><circle cx="10" cy="4" r=".9" fill="currentColor" /><circle cx="6" cy="8" r=".9" fill="currentColor" /><circle cx="10" cy="8" r=".9" fill="currentColor" /><circle cx="6" cy="12" r=".9" fill="currentColor" /><circle cx="10" cy="12" r=".9" fill="currentColor" /></>,
+  camera: <><path d="M2.5 5.5h2.2l1.2-1.8h4.2l1.2 1.8h2.2v7h-11z" /><circle cx="8" cy="8.8" r="2.1" /></>,
+  pr: <><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="12.5" r="1.6" /><path d="M4 5.1v5.8M12 10.9V6.5a2 2 0 0 0-2-2H7.5M9 3 7.5 4.5 9 6" /></>,
+  merged: <><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="8" r="1.6" /><path d="M4 5.1v5.8M4 5.5c0 2 2 2.5 6.4 2.5" /></>,
+  link: <path d="M7 9a2.6 2.6 0 0 0 3.7 0l2-2A2.6 2.6 0 0 0 9 3.3l-.8.8M9 7a2.6 2.6 0 0 0-3.7 0l-2 2A2.6 2.6 0 0 0 7 12.7l.8-.8" />,
+  note: <path d="M3.5 3.5h9v9h-9zM6 6.5h4M6 9.5h2.5" />,
+  folder: <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />,
+  stop: <rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />,
+  tick: <path d="M3.5 8.5l3 3 6-6.5" />,
+  ticks: <><path d="M1.2 8.5l2.7 3L9.4 5" /><path d="M5.6 8.5l2.7 3L14.5 5" /></>,
+  clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2.2 1.3" /></>,
+  pip: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><rect x="7.5" y="7" width="4.5" height="4" rx="1" fill="currentColor" stroke="none" /></>,
+  dock: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M9.5 2.5v11" /></>,
+  down: <path d="M8 3.5v9M4 8.5l4 4 4-4" />,
+  video: <><rect x="2" y="4" width="8.5" height="8" rx="1.5" /><path d="M10.5 6.8l3.5-2v6.4l-3.5-2z" /></>,
+};
+
+export function Icon({ name, size = 18, sw = 1.5, className }: { name: keyof typeof PATHS | string; size?: number; sw?: number; className?: string }) {
+  return (
+    <svg aria-hidden="true" className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
+      {PATHS[name]}
+    </svg>
+  );
+}
+
+/** A status pill. When the status changes, the pill resizes smoothly and the new word slides in. */
+export function Chip({ status }: { status: TaskStatus }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const last = useRef<{ status: TaskStatus; width: number } | null>(null);
+  const [moved, setMoved] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const width = el.offsetWidth;
+    const was = last.current;
+    last.current = { status, width };
+    if (!was || was.status === status) return;
+    if (!moved) setMoved(true);
+    if (!reduced() && Math.abs(was.width - width) > 1) el.animate([{ width: was.width + 'px' }, { width: width + 'px' }], { duration: D.d3, easing: EASE.out });
+  }, [status]);
+  return (
+    <span ref={ref} className={'chip ' + status}>
+      <StatusIcon status={status} bare />
+      <span key={status} className={moved ? 'chip-word' : undefined}>{STATUS_LABEL[status]}</span>
+    </span>
+  );
+}
+
+/**
+ * A task's status in compact form, the same everywhere (sidebar rows, the task's name pill, the board, the Tasks
+ * pill, the palette): Working's wave dots in `work`, Needs you's 8px yellow dot, Ready's 9px ring in `ink`,
+ * Resolved's check in `add`. Its word is the label and the hover tip. bare: the word is already next to it.
+ */
+export function StatusIcon({ status, bare }: { status: TaskStatus; bare?: boolean }) {
+  const word = STATUS_LABEL[status];
+  return (
+    <span className={'sicon ' + status} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': word })}>
+      {status === 'working' ? <WorkDots /> : status === 'done' ? <Icon name="check" size={13} sw={2.2} /> : <i />}
+    </span>
+  );
+}
+
+/** The three dots after "Working" that ripple while it runs. Decorative; a fixed box, so nothing around it moves. */
+export function WorkDots() {
+  return <span className="wdots" aria-hidden="true"><i /><i /><i /></span>;
+}
+
+export const effortLabel = (id: string) => ALL_EFFORTS.find((e) => e.id === id)?.label || id;
+
+/**
+ * One stop per effort the model offers (Claude five, some ChatGPT models six, Grok four). Drag, click a word, or use the arrow keys. Snaps with a short spring.
+ * The track and thumb have large invisible hit areas, hovering the track previews where a click lands,
+ * and the stop dots pop as the fill passes them.
+ */
+export function EffortSlider({ value, onChange, id, stops }: { value: Effort; onChange: (e: Effort) => void; id?: string; stops?: Effort[] }) {
+  const list = stops?.length ? ALL_EFFORTS.filter((e) => stops.includes(e.id)) : EFFORTS;
+  const last = Math.max(1, list.length - 1);
+  const step = 100 / last;
+  const idx = Math.max(0, list.findIndex((e) => e.id === value));
+  const [drag, setDrag] = useState<number | null>(null);
+  const [peek, setPeek] = useState<number | null>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLDivElement>(null);
+  const ticks = useRef<(HTMLSpanElement | null)[]>([]);
+  const lastP = useRef(idx * step);
+  const speed = useRef({ x: 0, t: 0 });
+  const lastPeek = useRef(idx);
+  if (peek !== null) lastPeek.current = peek;
+  const p = drag ?? idx * step;
+  const near = Math.round(p / step);
+  const at = (x: number) => {
+    const r = track.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(100, ((x - r.left) / r.width) * 100));
+  };
+  const set = (k: number) => onChange(list[Math.max(0, Math.min(last, k))].id);
+  // Pop each stop dot the fill crosses. A jump (click, key) staggers them along the way; a drag pops them as you pass.
+  useEffect(() => {
+    const from = lastP.current;
+    lastP.current = p;
+    if (from === p || reduced()) return;
+    const lo = Math.min(from, p), hi = Math.max(from, p);
+    const inner = list.slice(1).map((_, n) => n + 1);
+    const hit = inner.filter((k) => k * step > lo && k * step <= hi);
+    if (from > p) hit.reverse();
+    hit.forEach((k, n) => {
+      const el = ticks.current[k - 1];
+      el?.animate([{ transform: 'scale(1)' }, { transform: 'scale(2.2)', offset: 0.45 }, { transform: 'scale(1)' }], { duration: D.d3, easing: 'ease-out', delay: drag === null ? n * 50 : 0 });
+    });
+  }, [p]);
+  return (
+    <div className={'eff' + (drag !== null ? ' drag' : '')} style={{ ['--p' as string]: p }}>
+      <div
+        className="eff-track"
+        ref={track}
+        onPointerDown={(e) => {
+          track.current!.setPointerCapture(e.pointerId);
+          setPeek(null);
+          speed.current = { x: e.clientX, t: performance.now() };
+          setDrag(at(e.clientX));
+          thumb.current?.focus();
+        }}
+        onPointerMove={(e) => {
+          if (drag === null) {
+            // Preview the stop a click would pick.
+            const k = Math.round(at(e.clientX) / step);
+            setPeek(k === idx || e.target === thumb.current ? null : k);
+            return;
+          }
+          // Stretch the thumb a little in the direction of a fast drag.
+          const now = performance.now();
+          const v = Math.abs(e.clientX - speed.current.x) / Math.max(1, now - speed.current.t);
+          speed.current = { x: e.clientX, t: now };
+          thumb.current?.style.setProperty('--sq', (1 + Math.min(0.18, v * 0.08)).toFixed(3));
+          setDrag(at(e.clientX));
+        }}
+        onPointerLeave={() => setPeek(null)}
+        onPointerUp={(e) => {
+          if (drag === null) return;
+          thumb.current?.style.setProperty('--sq', '1');
+          setDrag(null);
+          set(Math.round(at(e.clientX) / step));
+        }}
+        onPointerCancel={() => (thumb.current?.style.setProperty('--sq', '1'), setDrag(null))}
+      >
+        <div className="eff-fill" />
+        {list.slice(1).map((_, n) => (
+          <span key={n + 1} ref={(el) => (ticks.current[n] = el)} className={'eff-tick' + ((n + 1) * step < p - 1 ? ' on' : '')} style={{ left: (n + 1) * step + '%' }} />
+        ))}
+        <span className={'eff-ghost' + (peek !== null ? ' show' : '')} style={{ left: (peek ?? lastPeek.current) * step + '%' }} />
+        <div
+          ref={thumb}
+          id={id}
+          className="eff-thumb"
+          role="slider"
+          tabIndex={0}
+          aria-label="Effort"
+          aria-valuemin={0}
+          aria-valuemax={last}
+          aria-valuenow={idx}
+          aria-valuetext={list[idx].label}
+          onKeyDown={(e) => {
+            const d = ({ ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 } as Record<string, number>)[e.key];
+            if (d) set(idx + d);
+            else if (e.key === 'Home') set(0);
+            else if (e.key === 'End') set(last);
+            else return;
+            e.preventDefault();
+          }}
+        />
+      </div>
+      <div className="eff-labels">
+        {list.map((e, k) => (
+          <button type="button" key={e.id} data-l={e.label} className={'eff-lab' + (k === near ? ' on' : '') + (k === peek ? ' peek' : '')} style={{ left: k * step + '%' }} onClick={() => set(k)} tabIndex={-1}>
+            {e.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function useOutside(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => {
+      // A link menu is drawn on the page itself (see LinkMenu), so a click in one never counts as outside.
+      if ((e.target as Element | null)?.closest?.('[data-floating]')) return;
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // Close only this popover, not the pane or dialog behind it.
+      e.stopPropagation();
+      close();
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, [open, close]);
+  return ref;
+}
+
+export function when(ts: number): string {
+  const now = Date.now();
+  if (sameDay(ts, now)) return timeOf(ts);
+  if (sameDay(ts, yesterday(now))) return 'Yesterday';
+  if (now - ts < 6 * 864e5) return weekdayOf(ts);
+  return dayMonthOf(ts);
+}
+
+function yesterday(now: number): Date {
+  const y = new Date(now);
+  y.setDate(y.getDate() - 1);
+  return y;
+}
+
+/** A time line between chat messages: "Today 2:41 PM", "Yesterday 9:10 AM", "Tuesday 9:10 AM", "18 Nov, 9:10 AM". */
+export function stampLabel(ts: number): string {
+  const now = Date.now();
+  const time = timeOf(ts);
+  if (sameDay(ts, now)) return 'Today ' + time;
+  if (sameDay(ts, yesterday(now))) return 'Yesterday ' + time;
+  if (now - ts < 6 * 864e5) return weekdayOf(ts) + ' ' + time;
+  return dayMonthOf(ts) + ', ' + time;
+}
+
+/** Where a time line goes: before the first message, and before any message an hour or more after the one above it. */
+export function stampBefore<T extends { at: number }>(msgs: T[], i: number): string {
+  if (i > 0 && msgs[i].at - msgs[i - 1].at < 3600e3) return '';
+  return stampLabel(msgs[i].at);
+}
+
+import { boxOpened } from './box-focus';
+import { clockTime, dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
+export { clockTime, messageTime };
+
+/**
+ * Markdown, GitHub style, so tables, headings, lists and links work.
+ * Raw HTML is not rendered. With onLink, a link is a button that asks where to open it,
+ * so the app never navigates or opens a window by itself.
+ * `breaks` keeps single line breaks, for your own messages, which you wrote line by line.
+ */
+/** The dot beside a pull request: green ready to merge, amber checks running or waiting for review, red a failed check or conflicts, purple merged, grey otherwise (prTone). */
+export function PrDot({ pr }: { pr: PullRequest }) {
+  return <i className={'pr-dot ' + prTone(pr)} aria-hidden="true" />;
+}
+
+/** A pull request's status words in its tone's colour (grey ones stay plain). */
+export function PrWords({ pr }: { pr: PullRequest }) {
+  return <span className={'pr-w ' + prTone(pr)}>{prStatus(pr)}</span>;
+}
+
+/** The PRs pill's icon, coloured from all its pull requests (prPillTone): red, else amber, else green, else purple with the merged icon. */
+export function PrPillIcon({ prs }: { prs: PullRequest[] }) {
+  const tone = prPillTone(prs);
+  return <Icon name={tone === 'merged' ? 'merged' : 'pr'} size={14} className={tone ? 'pr-ic-' + tone : undefined} />;
+}
+
+/** What a link shows: a short name with the pull request icon for PR and issue links written as a bare address, else what was written. */
+function linkLabel(href: string | undefined, children: ReactNode, prs?: PullRequest[]): ReactNode {
+  const written = typeof children === 'string' ? children : Array.isArray(children) && children.length === 1 && typeof children[0] === 'string' ? children[0] : null;
+  const short = href && written && written.replace(/\/+$/, '') === href.replace(/\/+$/, '') ? shortLink(href) : undefined;
+  if (!short) return children;
+  const pr = prOfLink(href!, prs);
+  return (
+    <span className="lnk-pr">
+      <Icon name="pr" size={13} sw={1.6} />
+      {short}
+      {pr && <PrDot pr={pr} />}
+    </span>
+  );
+}
+
+type TextProps = {
+  text: string;
+  /** A group's bot names: "@Name" for one of them (and "@you") shows as an orange tag. */
+  mentions?: string[];
+  /** This task's pull requests, so a link to one of them shows its status dot. */
+  prs?: PullRequest[];
+  onLink?: (url: string, where: 'here' | 'external') => void;
+  breaks?: boolean;
+  /** An agent reply: answer line, list labels, warning boxes, "Not checked" marks (reply-format.ts). */
+  reply?: boolean;
+  /** Sends a follow-up the agent offered. Without it the follow-up buttons are hidden. */
+  onNext?: (step: string) => void;
+  /** Where this reply's choice card stands (choiceState). Left out, the card shows but can't be tapped. */
+  choice?: ChoiceState;
+  /** Sends the option tapped on an open choice card, as if typed. */
+  onChoose?: (text: string) => void;
+  /** A link with no scheme (another file next to this one, in the file viewer). */
+  onRelative?: (href: string) => void;
+};
+
+/*
+ * What Markdown draws bubbles, cards, links, code and tables with. These are made once, here, and read the Text they
+ * are in through TextCtx. Made inside Text they would be new components on every render, so React would take every
+ * bubble of every reply out of the page and build it again each time anything in the chat changed: the chat got
+ * shorter for a moment, the browser moved it up to fit, and text you had selected was lost.
+ */
+const TextCtx = createContext<TextProps>({ text: '' });
+type Tag<T extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[T] & { node?: unknown };
+
+const MD_PLAIN = [remarkGfm];
+const MD_BREAKS = [remarkGfm, remarkBreaks];
+const MD_REPLY = [remarkGfm, replyMarks, replyBubbles];
+
+// A reply's bubble (replyBubbles): right-click copies just this part, or the whole reply.
+function MdDiv({ node: _n, className, children, ...rest }: Tag<'div'>) {
+  const { reply, text } = useContext(TextCtx);
+  if (!reply || typeof className !== 'string' || className.split(' ')[0] !== 'ab') return <div className={className} {...rest}>{children}</div>;
+  return (
+    <div
+      className={className}
+      onContextMenu={(e) => {
+        const el = e.currentTarget;
+        const part = el.innerText.trim();
+        onMenu(() => [
+          { label: 'Copy this part', run: () => void copyText(part) },
+          { label: 'Copy whole reply', run: () => void copyText(plainReply(text)) },
+          '-',
+          { label: 'Quote in reply', run: () => quoteInReply(part, el) },
+        ])(e);
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
+  const { onNext, choice, onChoose } = useContext(TextCtx);
+  if (className === 'choose') {
+    const r = rest as Record<string, unknown>;
+    let choices: Choice[] = [];
+    try { choices = JSON.parse(String(r['data-choices'] || '[]')); } catch { /* not ours */ }
+    if (!choices.length) return null;
+    return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} />;
+  }
+  if (className !== 'next') return <nav className={className}>{rest.children}</nav>;
+  let steps: string[] = [];
+  try { steps = JSON.parse(String((rest as Record<string, unknown>)['data-steps'] || '[]')); } catch { /* not ours */ }
+  if (!onNext || !steps.length) return null;
+  return (
+    <nav className="next" aria-label="Suggested next steps">
+      <span>Next</span>
+      {steps.map((s) => (
+        <button key={s} type="button" onClick={() => onNext(s)}>{s}</button>
+      ))}
+    </nav>
+  );
+}
+
+function MdLink({ href, children }: Tag<'a'>) {
+  const { onRelative, onLink, prs } = useContext(TextCtx);
+  // A link to another file next to this one (the file viewer): no scheme, not just an anchor.
+  if (onRelative && href && !/^[a-z][\w+.-]*:/i.test(href) && !href.startsWith('#')) return <button type="button" className="lnk-btn" onClick={() => onRelative(href)}>{children}</button>;
+  if (onLink && href && /^https?:/i.test(href)) return <LinkMenu href={href} onLink={onLink}>{linkLabel(href, children, prs)}</LinkMenu>;
+  return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
+}
+
+function MdPre({ children }: Tag<'pre'>) {
+  return (
+    <pre
+      onContextMenu={(e) => {
+        const code = e.currentTarget.innerText.replace(/\n$/, '');
+        onMenu(() => [{ label: 'Copy code', run: () => void copyText(code) }])(e);
+      }}
+    >
+      {children}
+    </pre>
+  );
+}
+
+function MdTable({ children }: Tag<'table'>) {
+  return (
+    <div className="md-table">
+      <table>{children}</table>
+    </div>
+  );
+}
+
+const MD_PARTS = { div: MdDiv, nav: MdNav, a: MdLink, pre: MdPre, table: MdTable };
+
+/** One remark plugin list per set of group names, kept, so the same names don't parse every message again. */
+const MD_MENTIONS = new Map<string, unknown[]>();
+function withMentions(base: unknown[], names: string[]): unknown[] {
+  const key = (base === MD_REPLY ? 'r' : base === MD_BREAKS ? 'b' : 'p') + '\n' + names.join('\n');
+  let list = MD_MENTIONS.get(key);
+  if (!list) MD_MENTIONS.set(key, (list = [...base, mentionMarks(names)]));
+  return list;
+}
+
+export function Text(props: TextProps) {
+  const { text, breaks, reply, mentions } = props;
+  const names = mentions?.join('\n') || '';
+  // Re-parse Markdown only when the text or its mode changes; interactive props (links, choices, PR dots) flow via TextCtx.
+  const body = useMemo(() => {
+    const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
+    return (
+      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS}>
+        {text}
+      </Markdown>
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, breaks, reply, names]);
+  return <TextCtx.Provider value={props}>{body}</TextCtx.Provider>;
+}
+
+/**
+ * Options the agent offered (`> [!CHOOSE]`), as buttons under the reply. Tapping one sends it as your message.
+ * Once you've said anything after the reply, the option you sent keeps a check and the rest dim.
+ */
+function ChoiceCard({ question, choices, state, onChoose }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (text: string) => void }) {
+  const open = state?.kind === 'open' && !!onChoose;
+  const picked = state?.kind === 'answered' ? matchChoice(choices, state.answer) : -1;
+  return (
+    <nav className={'choose' + (open ? ' open' : '')} aria-label={question}>
+      <div className="choose-q">{open && <span className="dot" aria-label="Needs you" />}{question}</div>
+      {choices.map((c, i) => (
+        <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
+          <span className="choice-top">
+            <span className="choice-name">{c.key && <><b>{c.key}</b><span className="choice-sep"> · </span></>}<b>{c.name}</b></span>
+            {c.recommended && <span className="choice-rec">Recommended</span>}
+            {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={15} sw={1.8} /></span>}
+          </span>
+          {c.line && <span className="choice-line">{c.line}</span>}
+        </button>
+      ))}
+      {open && <button type="button" className="choice-else" onClick={(e) => window.dispatchEvent(new CustomEvent('surfers-focus-box', { detail: { from: e.currentTarget } }))}>Something else…</button>}
+    </nav>
+  );
+}
+
+export function LinkMenu({ href, onLink, children }: { href: string; onLink: (url: string, where: 'here' | 'external') => void; children: ReactNode }) {
+  // Fixed to the window, so a table that scrolls sideways does not clip it.
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const open = !!at;
+  const [shownAt, closing] = usePresence(at, 100);
+  const setOpen = (o: boolean | ((o: boolean) => boolean), el?: HTMLElement) => {
+    const next = typeof o === 'function' ? o(open) : o;
+    if (!next || !el) return setAt(null);
+    const r = el.getBoundingClientRect();
+    setAt({ left: Math.max(8, Math.min(r.left, window.innerWidth - 230)), top: r.bottom + 220 > window.innerHeight ? r.top - 6 - 150 : r.bottom + 6 });
+  };
+  const [copied, setCopied] = useState(false);
+  const ref = useOutside(open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setAt(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => (window.removeEventListener('scroll', close, true), window.removeEventListener('resize', close));
+  }, [open]);
+  const pick = (where: 'here' | 'external') => {
+    setOpen(false);
+    onLink(href, where);
+  };
+  let host = href;
+  try {
+    host = new URL(href).host;
+  } catch {
+    /* keep it */
+  }
+  return (
+    <span className="lnk" ref={ref as any}>
+      <button
+        type="button"
+        className="lnk-btn"
+        title={href}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => setOpen((o) => !o, e.currentTarget)}
+        onContextMenu={onMenu(() => [
+          { head: host },
+          { label: 'Open in the sandbox', run: () => onLink(href, 'here') },
+          { label: 'Open in your browser', run: () => onLink(href, 'external') },
+          '-',
+          { label: 'Copy link', run: () => void copyText(href) },
+        ])}
+      >
+        {children}
+      </button>
+      {/* Drawn on the page itself: inside a popover or dialog (which animate with transforms), a fixed menu
+          would be placed and clipped by that box instead of the window, so it could not be clicked. */}
+      {shownAt && createPortal(
+        <Glide as="span" items="button" className={'lnk-menu' + (closing ? ' closing' : '')} role="menu" data-floating="" style={{ left: shownAt.left, top: shownAt.top }}>
+          <span className="lnk-host">{host}</span>
+          <button type="button" role="menuitem" autoFocus onClick={() => pick('here')}>Open in the sandbox</button>
+          <button type="button" role="menuitem" onClick={() => pick('external')}>Open in your browser</button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              void navigator.clipboard?.writeText(href).then(() => {
+                setCopied(true);
+                setTimeout(() => (setCopied(false), setOpen(false)), 700);
+              });
+            }}
+          >
+            {copied ? 'Copied' : 'Copy link'}
+          </button>
+        </Glide>,
+        document.body,
+      )}
+    </span>
+  );
+}
+
+/**
+ * The message box. "+" attaches files; you can also paste files or drop them anywhere on the chat.
+ * The draft (text and files) belongs to one chat, named by draftKey, so it stays there when you switch.
+ */
+export type ScheduleChoice = { kind: 'scheduled' | 'after_task' | 'paused'; runAt?: number; afterTaskId?: string };
+
+/** Someone the message box offers when you type "@": a group's bot. */
+export interface Mentionable {
+  id: string;
+  name: string;
+  /** One quiet line under the name, like "Working" or what it does. */
+  line?: string;
+  face?: ReactNode;
+  /** Shows a small blue working dot. */
+  busy?: boolean;
+  /** The model it's on, by the AI's logo: on the right of its row, and under the box once your message names it. */
+  model?: ReactNode;
+}
+
+/** Bots whose name, or a word in it, starts with what was typed after the @. */
+export function mentionMatches(list: Mentionable[], query: string): Mentionable[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((b) => {
+    const n = b.name.toLowerCase();
+    return n.startsWith(q) || n.split(/[\s_-]+/).some((w) => w.startsWith(q));
+  });
+}
+
+/** The list over the message box while you type "@na": ↑↓ move, Enter or Tab picks, Esc closes; a click picks too. */
+function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mentionable[]; hi: number; query: string; left: number; onPick: (b: Mentionable) => void; onHover: (i: number) => void }) {
+  const q = query.trim().toLowerCase();
+  const mark = (name: string) => {
+    if (!q) return name;
+    const i = name.toLowerCase().startsWith(q) ? 0 : name.toLowerCase().search(new RegExp('(?<=[\\s_-])' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    if (i < 0) return name;
+    return <>{name.slice(0, i)}<mark>{name.slice(i, i + q.length)}</mark>{name.slice(i + q.length)}</>;
+  };
+  return (
+    <div className="mention-pop" role="listbox" aria-label="Mention crew" style={{ left }}>
+      <div className="mention-head">Mention crew</div>
+      {list.map((b, i) => (
+        <div
+          key={b.id}
+          role="option"
+          aria-selected={i === hi}
+          className={'mention-opt' + (i === hi ? ' hi' : '')}
+          onMouseDown={(e) => (e.preventDefault(), onPick(b))}
+          onMouseEnter={() => onHover(i)}
+        >
+          {b.face}
+          <span className="mention-t">
+            <b>{mark(b.name)}</b>
+            {b.line && <span>{b.line}</span>}
+          </span>
+          {b.model && <span className="mention-model">{b.model}</span>}
+          {b.busy ? <span className="mention-busy" aria-label="Working" /> : i === hi && !b.model ? <kbd>↵</kbd> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Composer({
+  placeholder,
+  onSend,
+  onSchedule,
+  openTasks,
+  disabled,
+  draftKey,
+  projectId,
+  tools,
+  beforeSend,
+  busy,
+  onStop,
+  mentions,
+  modelTags,
+}: {
+  placeholder: string;
+  /** Resolve to false (or throw) when sending failed, to get the draft back. */
+  onSend: (text: string, attachments: Attachment[]) => Promise<unknown> | void;
+  /** Optional "Run later" handler: at a time, after another task, or saved paused. */
+  onSchedule?: (text: string, attachments: Attachment[], choice: ScheduleChoice) => Promise<unknown> | void;
+  /** Open tasks in this project for "After a task finishes". */
+  openTasks?: { id: string; title: string }[];
+  disabled?: boolean;
+  draftKey: string;
+  /** Where attached files go. Without it, the composer takes text only. */
+  projectId?: string;
+  /** Controls for the next message (the model picker). With them, the box gets a bar under the text: + and these on the left, Send on the right. */
+  tools?: ReactNode;
+  /** Something quiet just left of Send, on the bar (plan usage). */
+  beforeSend?: ReactNode;
+  /** Agent is currently running: empty box offers a round Stop button; typing queues the message next. */
+  busy?: boolean;
+  onStop?: () => void;
+  /** A group's bots: typing "@" offers them, and their names show as orange tags. */
+  mentions?: Mentionable[];
+  /**
+   * The model each @mentioned bot will run on, as a small button after its name: what the text says (tags, by bot id,
+   * with a hint when your words override a tap), the menu a click opens, and the model words to mark.
+   */
+  modelTags?: {
+    tags: (text: string) => Record<string, MentionTag & { hint?: string }>;
+    menu: (botId: string, close: () => void) => ReactNode;
+    spans: (text: string) => { from: number; to: number }[];
+  };
+}) {
+  const { text, files } = useDraft(draftKey);
+  const [mq, setMq] = useState<MentionQuery | null>(null);
+  const [mhi, setMhi] = useState(0);
+  const mlist = mq && mentions ? mentionMatches(mentions, mq.query) : [];
+  const mstate = useRef({ mlist, mhi });
+  mstate.current = { mlist, mhi };
+  const pickMention = (b: Mentionable) => ref.current?.pickMention(b.name);
+  // Who your message goes to, and on which model: a hint of what this prompt will run on.
+  const named = mentions?.length && !modelTags ? mentionsIn(text, mentions).map((id) => mentions.find((b) => b.id === id)!).filter((b) => b.model) : [];
+  const tagsById = useMemo(() => (modelTags && mentions?.length ? modelTags.tags(text) : {}), [modelTags, mentions, text]);
+  const tagsByName = useMemo(() => {
+    const out: Record<string, MentionTag> = {};
+    for (const b of mentions || []) if (tagsById[b.id]) out[b.name.toLowerCase()] = { text: tagsById[b.id].text, agent: tagsById[b.id].agent, mark: tagsById[b.id].mark };
+    return out;
+  }, [tagsById, mentions]);
+  const hints = Object.values(tagsById).map((t) => t.hint).filter(Boolean);
+  // The model menu of the tag you clicked, over the box at the tag.
+  const [tagOpen, setTagOpen] = useState<{ botId: string; left: number } | null>(null);
+  const tagRef = useOutside(!!tagOpen, () => setTagOpen(null));
+  const onMentionKey = (k: MentionKey) => {
+    const { mlist: l, mhi: h } = mstate.current;
+    if (!l.length) return false;
+    if (k === 'Escape') setMq(null);
+    else if (k === 'ArrowDown') setMhi((h + 1) % l.length);
+    else if (k === 'ArrowUp') setMhi((h - 1 + l.length) % l.length);
+    else pickMention(l[Math.min(h, l.length - 1)]);
+    return true;
+  };
+  const setText = (f: string | ((t: string) => string)) => setDraft(draftKey, (d) => ({ ...d, text: typeof f === 'function' ? f(d.text) : f }));
+  const ref = useRef<RichBoxHandle>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+  const [laterOpen, setLaterOpen] = useState(false);
+  const [customTime, setCustomTime] = useState('');
+  const laterRef = useOutside(laterOpen, () => setLaterOpen(false));
+  const canAttach = !!projectId && !disabled;
+  const attach = (list: File[]) => {
+    if (!canAttach || !list.length) return;
+    attachFiles(draftKey, projectId!, list);
+    ref.current?.focusEnd();
+  };
+  // Opening this chat puts the keyboard here, unless something else should keep it (box-focus.ts).
+  useEffect(() => (box.current ? boxOpened(box.current, () => ref.current?.focusEnd()) : undefined), [draftKey]);
+  // "Quote" on a message in the same chat or task drops it in here, ready for your reply.
+  useEffect(() => {
+    const onQuote = (e: Event) => {
+      const { text: q, from } = (e as CustomEvent<{ text: string; from: Element }>).detail;
+      const mine = box.current?.closest('.col');
+      if (!mine || !mine.contains(from) || disabled) return;
+      const quoted = q.trim().split('\n').map((l) => '> ' + l).join('\n') + '\n\n';
+      setText((t) => (t.trim() ? t.replace(/\s*$/, '\n\n') : '') + quoted);
+      requestAnimationFrame(() => ref.current?.focusEnd());
+    };
+    // "Something else…" on a choice card in this chat: type your own answer.
+    const onFocus = (e: Event) => {
+      const { from } = (e as CustomEvent<{ from: Element }>).detail;
+      const mine = box.current?.closest('.col');
+      if (mine && mine.contains(from) && !disabled) requestAnimationFrame(() => ref.current?.focusEnd());
+    };
+    window.addEventListener('surfers-quote', onQuote);
+    window.addEventListener('surfers-focus-box', onFocus);
+    return () => {
+      window.removeEventListener('surfers-quote', onQuote);
+      window.removeEventListener('surfers-focus-box', onFocus);
+    };
+  }, [disabled, draftKey]);
+  // Files dropped on this chat, or anywhere in the window while this was the box you used last, attach here (guardDrops).
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  const onDropped = useCallback((list: File[]) => attachRef.current(list), []);
+  useDropTarget(box, canAttach, onDropped, setDropping);
+  const uploading = files.some((f) => f.state === 'uploading');
+  const ready = files.filter((f) => f.state === 'ready');
+  const canSend = !disabled && !uploading && (!!text.trim() || ready.length > 0);
+  const send = async () => {
+    if (!canSend) return;
+    const before = getDraft(draftKey);
+    const t = text.trim();
+    setDraft(draftKey, () => ({ text: '', files: [] }));
+    try {
+      if ((await onSend(t, ready.map((f) => f.att!))) === false) return setDraft(draftKey, (d) => (d.text || d.files.length ? d : before));
+      for (const f of before.files) releaseFile(f);
+    } catch (e) {
+      setDraft(draftKey, () => before);
+      throw e;
+    }
+  };
+  const plus = projectId && (
+    <>
+      <button type="button" className="attach" aria-label="Attach files" data-tip="Attach files" disabled={!canAttach} onClick={() => picker.current?.click()}>
+        <Icon name="plus" size={18} sw={1.6} />
+      </button>
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        tabIndex={-1}
+        onChange={(e) => {
+          attach(Array.from(e.target.files || []));
+          e.target.value = '';
+        }}
+      />
+    </>
+  );
+  const input = (
+    <RichBox
+      ref={ref}
+      id={'c-' + draftKey}
+      value={text}
+      placeholder={placeholder}
+      disabled={disabled}
+      onChange={setText}
+      onSend={() => void send()}
+      mentionNames={mentions?.map((b) => b.name)}
+      onMention={mentions ? (q) => (setMq(q), q?.query !== mq?.query && setMhi(0)) : undefined}
+      onMentionKey={onMentionKey}
+      mentionTags={modelTags ? tagsByName : undefined}
+      onTag={(name, el) => {
+        const b = mentions?.find((x) => x.name === name);
+        if (!b) return;
+        const r = el.getBoundingClientRect();
+        const box0 = box.current?.getBoundingClientRect();
+        const left = Math.max(0, Math.min(r.left - (box0?.left || 0) - 8, (box.current?.clientWidth || 320) - 320));
+        setTagOpen((o) => (o?.botId === b.id ? null : { botId: b.id, left }));
+      }}
+      onPasteFiles={(list) => {
+        // Files on the clipboard (a screenshot, a file copied in Finder) are attached; text pastes as usual.
+        if (!canAttach) return false;
+        attach(list);
+        return true;
+      }}
+      onPasteText={(pasted) => {
+        // Long pasted text (crash logs, stack traces, big outputs) becomes a .txt snippet chip so the chat stays clean.
+        if (!canAttach || !isLongPaste(pasted)) return false;
+        attachPastedText(draftKey, projectId!, pasted);
+        return true;
+      }}
+    />
+  );
+  const schedule = async (choice: ScheduleChoice) => {
+    if (!canSend || !onSchedule) return;
+    setLaterOpen(false);
+    const before = getDraft(draftKey);
+    const t = text.trim();
+    setDraft(draftKey, () => ({ text: '', files: [] }));
+    try {
+      if ((await onSchedule(t, ready.map((f) => f.att!), choice)) === false) return setDraft(draftKey, (d) => (d.text || d.files.length ? d : before));
+      for (const f of before.files) releaseFile(f);
+    } catch (e) {
+      setDraft(draftKey, () => before);
+      throw e;
+    }
+  };
+  const tomorrowNine = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    return d.getTime();
+  };
+  const laterButton = onSchedule && canSend && (
+    <span className="later-wrap" ref={laterRef}>
+      <button
+        type="button"
+        className="later-btn"
+        aria-label="Run later"
+        aria-expanded={laterOpen}
+        data-tip={laterOpen ? undefined : 'Run later'}
+        onClick={() => setLaterOpen((o) => !o)}
+      >
+        <Icon name="clock" size={16} sw={1.6} />
+      </button>
+      {laterOpen && (
+        <div className="later-pop" role="dialog" aria-label="Run later">
+          <div className="later-head">Run later</div>
+          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 30 * 60_000 })}>
+            <span>In 30 minutes</span><small>{resetLabel(Date.now() + 30 * 60_000)}</small>
+          </button>
+          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 60 * 60_000 })}>
+            <span>In 1 hour</span><small>{resetLabel(Date.now() + 60 * 60_000)}</small>
+          </button>
+          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: tomorrowNine() })}>
+            <span>Tomorrow morning</span><small>9:00 AM</small>
+          </button>
+          <form
+            className="later-custom"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const ms = Date.parse(customTime);
+              if (Number.isFinite(ms) && ms > Date.now()) void schedule({ kind: 'scheduled', runAt: ms });
+            }}
+          >
+            <input type="datetime-local" value={customTime} onChange={(e) => setCustomTime(e.target.value)} aria-label="Pick date and time" />
+            <button type="submit" className="qtray-act strong" disabled={!customTime}>Set</button>
+          </form>
+          {openTasks && openTasks.length > 0 && (
+            <>
+              <div className="later-sep">After a task finishes</div>
+              {openTasks.slice(0, 5).map((t) => (
+                <button key={t.id} type="button" className="later-row" onClick={() => void schedule({ kind: 'after_task', afterTaskId: t.id })}>
+                  <span>After “{t.title}”</span>
+                </button>
+              ))}
+            </>
+          )}
+          <div className="later-sep" />
+          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'paused' })}>
+            <span>Save for later (paused)</span>
+          </button>
+        </div>
+      )}
+    </span>
+  );
+  const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
+  const sendButton = showStop ? (
+    <button type="button" className="send is-stop" aria-label="Stop" data-tip="Stop" onClick={onStop}>
+      <Icon name="stop" size={24} />
+    </button>
+  ) : (
+    <button className="send" aria-label={busy ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && canSend ? 'Queue for next turn' : undefined} onClick={() => void send()}>
+      <Icon name="up" size={18} sw={1.8} />
+    </button>
+  );
+  // Clicking anywhere on the composer card (padding, empty toolbar gap, around the field) focuses the editor.
+  // Clicks directly inside .rich keep ProseMirror's own caret/selection handling; buttons and popups stay interactive.
+  const focusComposer = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (disabled || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest('.rich')) return;
+    if (target.closest('button, a, input, textarea, select, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .pend-item, .later-pop, .tm-menu, .mention-list, .usage-card, .mtag-pop')) return;
+    e.preventDefault();
+    ref.current?.focusEnd();
+  };
+  return (
+    <div
+      ref={box}
+      className={'composer' + (tools ? ' has-bar' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
+      onMouseDown={focusComposer}
+    >
+      {dropping && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
+      {mq && mlist.length > 0 && (
+        <MentionList
+          list={mlist}
+          hi={Math.min(mhi, mlist.length - 1)}
+          query={mq.query}
+          left={Math.max(0, Math.min(mq.left - (box.current?.getBoundingClientRect().left || 0) - 12, (box.current?.clientWidth || 320) - 300))}
+          onPick={pickMention}
+          onHover={setMhi}
+        />
+      )}
+      <PendingFiles
+        draftKey={draftKey}
+        files={files}
+        onInline={(fileKey) => {
+          const raw = inlineSnippet(draftKey, fileKey);
+          if (!raw) return;
+          setText((t) => (t ? t + '\n' : '') + raw);
+          requestAnimationFrame(() => ref.current?.focusEnd());
+        }}
+      />
+      {tools ? (
+        <>
+          {input}
+          <div className="composer-bar">
+            {plus}
+            {tools}
+            <span className="composer-gap" />
+            {beforeSend}
+            {laterButton}
+            {sendButton}
+          </div>
+        </>
+      ) : (
+        <div className="composer-row">
+          {plus}
+          {input}
+          {sendButton}
+        </div>
+      )}
+      {tagOpen && modelTags && (
+        <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
+          {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
+        </div>
+      )}
+      {hints.length > 0 && (
+        <div className="composer-to" aria-live="polite">
+          {hints.map((h) => <span key={h}>{h}</span>)}
+        </div>
+      )}
+      {named.length > 0 && (
+        <div className="composer-to" aria-live="polite">
+          {named.map((b, i) => (
+            <span key={b.id}>
+              {i ? ', ' : 'Goes to '}
+              <b>{b.name}</b> on {b.model}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Copy and Quote in one floating card, over the bottom edge of a chat message when you hover it. Not tab stops (Tab goes
+ * straight to the message box); right-click on the message has the same actions. In developer mode a recorded turn's last reply also gets Inspect. Replies also show their sent time here on hover. */
+/** Reply in thread (your message) or Move to a thread (a bot's reply) in a bot's chat. */
+export interface ThreadAction { label: string; run: () => void }
+
+export function MessageActions({ text, at, onInspect, thread }: { text: string; at?: number; onInspect?: () => void; thread?: ThreadAction }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1400);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <span className="mact">
+      <button type="button" tabIndex={-1} aria-label={copied ? 'Copied' : 'Copy'} data-tip={copied ? 'Copied' : 'Copy'} className={copied ? 'ok' : undefined} onClick={() => void copyText(plainReply(text)).then(setCopied)}>
+        <Icon name={copied ? 'check' : 'copy'} size={16} sw={copied ? 1.8 : 1.5} />
+      </button>
+      <span className="sep" aria-hidden="true" />
+      <button type="button" tabIndex={-1} aria-label="Quote" data-tip="Quote" onClick={(e) => quoteInReply(plainReply(text), e.currentTarget)}>
+        <Icon name="quote" size={16} />
+      </button>
+      {thread && <span className="sep" aria-hidden="true" />}
+      {thread && (
+        <button type="button" tabIndex={-1} aria-label={thread.label} data-tip={thread.label} data-thread-action onClick={thread.run}>
+          <Icon name="chat" size={16} />
+        </button>
+      )}
+      {onInspect && <span className="sep" aria-hidden="true" />}
+      {onInspect && (
+        <button type="button" tabIndex={-1} aria-label="Inspect requests" data-tip="Inspect requests" onClick={onInspect}>
+          <Icon name="code" size={16} />
+        </button>
+      )}
+      {at !== undefined && <span className="sep" aria-hidden="true" />}
+      {at !== undefined && <span className="mact-time" title={stampLabel(at)}>{messageTime(at)}</span>}
+    </span>
+  );
+}
+
+/**
+ * Prompts queued behind a live turn (or paused after Stop / restart). Hidden when empty so idle chats stay clean.
+ * Single tick indicates the agent hasn't read the message yet; Send now interrupts and steers immediately.
+ */
+export function QueueTray({
+  items,
+  tasks,
+  busy,
+  onSendNow,
+  onEdit,
+  onCancel,
+  onResume,
+}: {
+  items: QueuedPrompt[];
+  tasks?: { id: string; title: string }[];
+  busy?: boolean;
+  onSendNow: (id: string) => void;
+  onEdit: (id: string, text: string) => Promise<void>;
+  onCancel: (id: string) => void;
+  onResume?: () => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  if (!items.length) return null;
+  const paused = items.some((q) => q.paused || q.kind === 'paused');
+  const nextCount = items.filter((q) => q.kind === 'next' && !q.paused).length;
+  const scheduledCount = items.filter((q) => q.kind === 'scheduled' || q.kind === 'after_task').length;
+  const header = paused
+    ? `Paused · ${items.length} queued`
+    : nextCount > 0 && scheduledCount > 0
+    ? `${nextCount} queued · ${scheduledCount} scheduled`
+    : scheduledCount > 0
+    ? (scheduledCount === 1 ? 'Scheduled' : `${scheduledCount} scheduled`)
+    : items.length === 1
+    ? 'Queued next'
+    : `${items.length} queued next`;
+  const tagOf = (q: QueuedPrompt): string => {
+    if (q.kind === 'scheduled' && q.runAt) return `At ${resetLabel(q.runAt)}`;
+    if (q.kind === 'after_task' && q.afterTaskId) {
+      const t = tasks?.find((x) => x.id === q.afterTaskId);
+      return `After ${t ? t.title : 'task'}`;
+    }
+    if (q.paused || q.kind === 'paused') return 'Paused';
+    return '';
+  };
+  const save = async (id: string) => {
+    const t = draft.trim();
+    if (!t) return;
+    await onEdit(id, t);
+    setEditing(null);
+  };
+  return (
+    <div className="qtray" role="region" aria-label="Queued messages">
+      <div className="qtray-head">
+        <span className="qtray-title">{header}</span>
+        {paused && onResume && (
+          <button type="button" className="qtray-act" onClick={onResume}>
+            Resume queue
+          </button>
+        )}
+      </div>
+      {items.map((q) => {
+        const tag = tagOf(q);
+        return (
+          <div key={q.id} className="qitem">
+            <span className="qitem-ic" title={tag || 'Queued — agent hasn’t read this yet'}>
+              <Icon name={q.kind === 'scheduled' || q.kind === 'after_task' ? 'clock' : 'tick'} size={13} sw={1.9} />
+            </span>
+            {editing === q.id ? (
+              <form
+                className="qitem-edit"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void save(q.id);
+                }}
+              >
+                <input
+                  value={draft}
+                  autoFocus
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setEditing(null);
+                    }
+                  }}
+                />
+                <button type="submit" className="qtray-act strong" disabled={!draft.trim()}>Save</button>
+                <button type="button" className="qtray-act" onClick={() => setEditing(null)}>Cancel</button>
+              </form>
+            ) : (
+              <>
+                <span className="qitem-text" title={q.text}>{q.text || (q.attachments?.map((a) => a.name).join(', ') ?? '')}</span>
+                {tag && <span className="qitem-tag">{tag}</span>}
+                <span className="qitem-acts">
+                  <button
+                    type="button"
+                    className="qtray-act strong"
+                    data-tip={busy ? 'Interrupt and send now' : 'Run now'}
+                    onClick={() => onSendNow(q.id)}
+                  >
+                    {q.kind === 'scheduled' || q.kind === 'after_task' ? 'Run now' : 'Send now'}
+                  </button>
+                  <button
+                    type="button"
+                    className="qtray-ic"
+                    aria-label="Edit queued message"
+                    data-tip="Edit"
+                    onClick={() => {
+                      setEditing(q.id);
+                      setDraft(q.text);
+                    }}
+                  >
+                    <Icon name="edit" size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="qtray-ic"
+                    aria-label="Remove queued message"
+                    data-tip="Remove"
+                    onClick={() => onCancel(q.id)}
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
+                </span>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

@@ -1,0 +1,1774 @@
+import './legacy-env.js';
+import { AgentProcesses } from './agent-processes.js';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import crypto from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
+import { isAgent } from '../shared/types.js';
+import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
+import { Store, HttpError, defaultDataDir } from './store.js';
+import { StateDeltaTracker } from './state-delta.js';
+import { dataFolders, moveDataFolder, moveScratchRoot, pickDataDir } from './data-move.js';
+import type { FileInput } from './memory.js';
+import { OpenAIImages } from './openai.js';
+import { LocalModels } from './local-models.js';
+import { ImageMakers } from './image-makers.js';
+import { Orchestrator, imagesOn } from './orchestrator.js';
+import { AgentRouter, FakeEngine, type Engine } from './engine.js';
+import { CodexEngine } from './codex-engine.js';
+import { AcpEngine } from './acp-engine.js';
+import { agySignedIn } from './antigravity.js';
+import { MainAgents, findProgram } from './agents.js';
+import { ProgramInstalls } from './program-install.js';
+import { SdkEngine } from './sdk-engine.js';
+import { ClaudeForSdk, sizeLine } from './claude-download.js';
+import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, type ClaudeUsageReply } from './plan-usage.js';
+import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
+import { askClaudeModels } from './claude-models.js';
+import { ClaudeUpdateWatch } from './claude-update.js';
+import { TurnToolServer } from './turn-tools.js';
+import { makeSecrets, type Secrets } from './secrets.js';
+import { cloneRepo, describeFolder, listFolders } from './git.js';
+import { Bitbucket, GitHub } from './hosts.js';
+import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js';
+import { Sandboxes } from './sandboxes.js';
+import { RemoteSandboxes } from './remote-sandboxes.js';
+import { RelayLink } from './relay-link.js';
+import { readText, safeColour } from './task-files.js';
+import { asking, logOpen } from './open-log.js';
+import { rawMime } from '../shared/file-kinds.js';
+import { McpLibrary } from './mcp.js';
+import { Recorder } from './recorder.js';
+import { type GhRun, ghFetch, ghPath, ghRunner, ghToken, listGitHubRepos } from './gh-cli.js';
+import { RELAY_PATH, relay } from './mcp-relay.js';
+import { SBX_PATH, proxyHttp, proxyUpgrade, refuse, screenPath } from './sandbox-proxy.js';
+import type { ComputersView, SandboxImage } from '../shared/types.js';
+import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
+import { RelayPush } from './phone-push.js';
+import { awayFromMac } from './away.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+export interface AppOptions {
+  dataDir?: string;
+  port?: number;
+  engine?: Engine;
+  secrets?: Secrets;
+  token?: string;
+  fetch?: typeof fetch;
+  /** Replaces Settings' Sign in with GitHub (gh auth login). */
+  githubSignIn?: GitHubSignIn;
+  /** The gh CLI: the app's only way to GitHub. Default: the installed gh (none under SURFERS_GH=off). */
+  gh?: GhRun;
+  /** Skip checking every MCP server at start (tests). */
+  noMcpCheck?: boolean;
+  /** Opens sign-in pages for MCP servers. Default: your browser. Tests swap it. */
+  openUrl?: (url: string) => void;
+  /** Show the welcome until signed in. Default: on, except on the fake engine (or SURFERS_SIGN_IN=required). */
+  signInRequired?: boolean;
+  /** The relay your devices meet at. Default: the live one, or SURFERS_RELAY_URL. */
+  relayUrl?: string;
+  /** Tests: whether you're away from the Mac. Default: away.ts. */
+  away?: () => Promise<boolean>;
+  /** Tests: where Mac notifications go instead of the app's shell, and how long to gather them. */
+  notify?: Partial<Pick<NotifySinks, 'show' | 'hide' | 'badge'>>;
+  notifyGroupMs?: number;
+  /**
+   * Start-up chores (clearing old scratch folders, the Mac's facts, checking every MCP server, the first pull
+   * request check) wait until a few seconds after the window has its first state, so the server listens and
+   * answers sooner. On for the app itself; tests leave it off and get them at once.
+   */
+  deferChores?: boolean;
+}
+
+/**
+ * The sidecar: state, agents and git, behind a small JSON API on 127.0.0.1.
+ * Every /api call needs the per-launch token, and the Host header must be local,
+ * so a web page in your browser cannot drive it.
+ */
+export async function startApp(opts: AppOptions = {}) {
+  const dataDir = opts.dataDir || defaultDataDir();
+  const chores: (() => void)[] = [];
+  let choresDue = false;
+  /** Runs fn now, or with the start-up chores (AppOptions.deferChores). */
+  const chore = (fn: () => void) => (opts.deferChores && !choresDue ? chores.push(fn) : fn());
+  const runChores = (afterMs: number) => {
+    if (choresDue) return;
+    choresDue = true;
+    setTimeout(() => {
+      for (const fn of chores.splice(0)) {
+        try {
+          fn();
+        } catch (e) {
+          console.error('[start-up chore]', e);
+        }
+      }
+    }, afterMs);
+  };
+  const store = new Store(dataDir);
+  // The phone's delta cursor carries on across a restart (saved on quit), so a phone isn't sent everything again.
+  const cursorFile = path.join(dataDir, 'phone-cursor.json');
+  const stateFile = path.join(dataDir, 'state.json');
+  const stateDelta = StateDeltaTracker.restore(cursorFile, stateFile, store.seq);
+  // The Mac window's own small changes (/api/state/window), kept apart from the phone's so neither moves the other's
+  // cursor on. Not kept across a restart: the window then takes one full copy.
+  const windowDelta = new StateDeltaTracker(undefined, { window: true });
+  const secrets = opts.secrets || makeSecrets(dataDir);
+  // The app's own tools, for runs that go through your installed Claude Code instead of the Agent SDK.
+  const turnTools = new TurnToolServer();
+  // Claude Code processes from a launch that was killed before it could stop them are stopped now.
+  const procs = new AgentProcesses(dataDir);
+  const reaped = procs.reapLeftovers();
+  if (reaped.length) console.log(`Stopped ${reaped.length} agent run(s) left over from the last launch.`);
+  const fx = opts.fetch || fetch;
+  const fakeMode = opts.engine ? opts.engine.kind === 'fake' : process.env.SURFERS_ENGINE === 'fake';
+  const openai = new OpenAIImages(dataDir, secrets, fx, fakeMode);
+  // The main agents. Claude runs through the Agent SDK or your Claude Code; the others through their makers' own programs.
+  const codexEngine = new CodexEngine(openai, turnTools, procs);
+  // Missing programs the Connect sheet installs: Gemini CLI into the app's folder, Claude Code and Grok Build with their makers' scripts.
+  const installs = new ProgramInstalls(dataDir, { fx, fake: fakeMode, find: (a) => (a === 'claude' ? findClaude() : findProgram(a)) });
+  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir }, turnTools, procs);
+  // Your own Gemini CLI first; else the copy the app installed.
+  const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
+  // Antigravity: your own agy first; else the copy the app installed. It runs on your Google AI plan when signed in.
+  const antigravityEngine = new AcpEngine({ agent: 'antigravity', find: async () => (await findProgram('agy')) || installs.ownAgy(), dataDir, signedIn: () => agySignedIn() }, turnTools, procs);
+  // Set once the Claude Code finder below exists.
+  let sdkClaudePath: () => Promise<string | undefined> = async () => undefined;
+  const engine =
+    opts.engine ||
+    (fakeMode
+      ? new FakeEngine()
+      : new AgentRouter({ claude: new ClaudeEngine(new SdkEngine(procs, () => sdkClaudePath()), new CliEngine(turnTools, undefined, procs)), codex: codexEngine, grok: grokEngine, gemini: geminiEngine, antigravity: antigravityEngine }));
+  const logins: { bitbucket?: string } = {};
+  const orch = new Orchestrator(store, engine, secrets, fx);
+  orch.gh = 'gh' in opts ? opts.gh : ghRunner();
+  // GitHub is gh's sign-in only. Who gh is signed in as, asked at most every 30 seconds (Settings polls accounts).
+  let ghWho: { at: number; login?: string } | undefined;
+  // The last login gh answered, kept across launches (github-login.json), so the first screen needn't wait on
+  // GitHub. Only a login is kept: signed out (or offline), the next launch asks again before answering.
+  const ghFile = path.join(dataDir, 'github-login.json');
+  let ghKnown: { login: string } | undefined;
+  try {
+    const j = JSON.parse(fs.readFileSync(ghFile, 'utf8'));
+    if (typeof j.login === 'string' && j.login) ghKnown = { login: j.login };
+  } catch {
+    /* never asked yet */
+  }
+  let ghAsking: Promise<string | undefined> | null = null;
+  /** Tells open windows that Accounts changed (set once tell exists, below). */
+  let accountsChanged = () => {};
+  const ghAsk = async (gh: GhRun): Promise<string | undefined> => {
+    const login = await new GitHub('gh', ghFetch(gh)).whoami().catch(() => undefined);
+    ghWho = { at: Date.now(), login };
+    if (ghKnown?.login !== login) {
+      // Accounts may have answered the old login: the window asks again.
+      if (ghKnown) accountsChanged();
+      ghKnown = login ? { login } : undefined;
+      try {
+        if (ghKnown) fs.writeFileSync(ghFile, JSON.stringify(ghKnown));
+        else fs.rmSync(ghFile, { force: true });
+      } catch {
+        /* kept in memory only */
+      }
+    }
+    return login;
+  };
+  const ghLogin = async (fresh = false): Promise<string | undefined> => {
+    if (!orch.gh) return undefined;
+    if (!fresh && ghWho && Date.now() - ghWho.at < 30_000) return ghWho.login;
+    if (fresh) return ghAsk(orch.gh);
+    ghAsking ||= ghAsk(orch.gh).finally(() => (ghAsking = null));
+    return ghAsking;
+  };
+  /** Who gh is signed in as for Accounts: the last known login at once, asked again in the background when due. */
+  const ghLoginNow = async (): Promise<string | undefined> => {
+    if (!orch.gh) return undefined;
+    if (ghWho && Date.now() - ghWho.at < 30_000) return ghWho.login;
+    if (!ghKnown) return ghLogin();
+    void ghLogin().catch(() => undefined);
+    return ghKnown.login;
+  };
+  const fakeSignIn = engine.kind === 'fake' && !opts.githubSignIn ? new FakeGitHubSignIn() : undefined;
+  const githubSignIn: GitHubSignIn = opts.githubSignIn || fakeSignIn || new GhSignIn(() => ghLogin(true));
+  // The app's own GitHub sign-in is gone (gh's is used): forget any token it saved.
+  void Promise.all((['github', 'github-refresh', 'github-expires'] as const).map((n) => secrets.remove(n))).catch(() => undefined);
+  // Deferred: in the background; tests (not deferred): at once, as before.
+  chore(() => (opts.deferChores ? void orch.sweepScratchLater() : orch.sweepScratch()));
+  const localModels = new LocalModels(dataDir, { fx, fake: engine.kind === 'fake' });
+  const makers = new ImageMakers(dataDir, localModels, openai, fx, engine.kind === 'fake');
+  orch.makers = makers;
+  // Claude Code for Claude on an API key: yours if it's on this Mac, else the app downloads its own copy.
+  const claudeForSdk = new ClaudeForSdk(dataDir, fx);
+  sdkClaudePath = () => claudeForSdk.path();
+  let ccStatus: { at: number; view: ClaudeCodeView } | null = null;
+  const claudeCodeNow = async () => {
+    if (!ccStatus || Date.now() - ccStatus.at > 15_000) ccStatus = { at: Date.now(), view: await claudeCodeStatus(() => claudeForSdk.installed()) };
+    return ccStatus.view;
+  };
+  /** Claude's row on an API key. With a key and no Claude Code anywhere, the download starts by itself. */
+  async function claudeOnKey(key: boolean) {
+    const found = await claudeForSdk.resolve();
+    const dl = claudeForSdk.state;
+    if (key && found) return { ready: true, plan: false, key, line: 'Connected · Claude API key, billed per use', tone: 'ok' as const };
+    if (key && dl?.state === 'failed') return { ready: false, plan: false, key, line: `Couldn’t download Claude Code · ${/fetch failed|ENOTFOUND|ECONN|network/i.test(dl.error || '') ? 'check your internet connection' : dl.error}`, tone: 'need' as const, retry: true };
+    if (key) {
+      if (!dl) void claudeForSdk.download();
+      const st = claudeForSdk.state;
+      return { ready: false, plan: false, key, line: `Downloading Claude Code… ${st?.progress ?? 0}%${st?.got ? ' · ' + sizeLine(st.got, st.total) : ''}`, tone: 'work' as const, waiting: 'install' as const };
+    }
+    let line = 'Not connected · downloads Claude Code when you connect';
+    if (found?.from === 'mac') {
+      const st = await claudeCodeNow();
+      line = `Not connected · Claude Code${st.version ? ' ' + st.version : ''} is on this Mac${st.signedIn ? ' and signed in' : ''}`;
+    } else if (found) line = 'Not connected · Claude Code is downloaded';
+    return { ready: false, plan: false, key, line, tone: '' as const };
+  }
+  const agents = new MainAgents({
+    store,
+    secrets,
+    openai,
+    codex: codexEngine,
+    grok: grokEngine,
+    gemini: geminiEngine,
+    antigravity: antigravityEngine,
+    terminal: (argv) => openInTerminal(dataDir, argv),
+    installs,
+    fake: fakeMode,
+    claudeDownload: () => claudeForSdk.download(),
+    // Claude's models come from Claude Code: yours, else the app's own copy for Claude on an API key.
+    claudeModels: {
+      ask: async () => {
+        const bin = (await findClaude()) || claudeForSdk.ownPath();
+        if (!bin) throw new Error("Claude Code isn't on this Mac");
+        const [list, version] = await Promise.all([askClaudeModels(bin, path.join(dataDir, 'usage')), claudeVersion(bin)]);
+        return { list, version };
+      },
+    },
+    // Each AI's list: what your plan or key can use, as its own program said. A chat on a model that left the
+    // list moves to the AI's default and says so (Orchestrator.fitModels).
+    modelsFile: path.join(dataDir, 'agent-models.json'),
+    onModels: (a) => {
+      tell('agents');
+      orch.fitModels(a);
+    },
+    claude: async (quick) => {
+      const via = store.data.settings?.claudeVia || 'api-key';
+      const key = !!(await secrets.get('claude'));
+      // The fake engine needs no key, so Claude counts as connected there (SURFERS_FAKE_CLAUDE=off shows the not-connected screens).
+      if (via === 'api-key' && fakeMode && !key && process.env.SURFERS_FAKE_CLAUDE !== 'off') return { ready: true, plan: false, key, line: 'Connected · fake engine, no key needed', tone: 'ok' };
+      if (via === 'api-key' && fakeMode) return { ready: key, plan: false, key, line: key ? 'Connected · Claude API key, billed per use' : 'Not connected · your Claude plan or an API key', tone: key ? 'ok' : '' };
+      if (via === 'api-key') return claudeOnKey(key);
+      // Before a turn, a signed-in answer from the last 15 seconds stands (claude auth status is about 165 ms);
+      // a signed-out or broken one is asked again, so a fresh sign-in is never kept waiting.
+      let st: ClaudeCodeView;
+      if (fakeMode) st = fakeClaudeCode();
+      else if (quick && ccStatus?.view.signedIn && Date.now() - ccStatus.at <= 15_000) st = ccStatus.view;
+      else ccStatus = { at: Date.now(), view: (st = await claudeCodeStatus()) };
+      if (st.broken) {
+        return { ready: false, plan: false, key, line: st.error || "Claude Code couldn't start · its program file looks incomplete. Try again or reinstall it.", tone: 'need', broken: true, error: st.error };
+      }
+      return { ready: st.signedIn, plan: st.signedIn, key, line: !st.path ? 'Not connected · Claude Code isn’t installed' : st.signedIn ? 'Connected · your Pro or Max plan through Claude Code' : 'Not connected · sign in to Claude Code', tone: st.signedIn ? 'ok' : 'need' };
+    },
+  });
+  orch.agents = agents;
+  // Plan limits for Claude (Claude Code sign-in) and ChatGPT (ChatGPT plan through Codex), from their own programs.
+  // The fake engine makes up Claude numbers, so the ring shows in the demo.
+  const usage = new PlanUsageWatch(store, {
+    claude: async () => {
+      if ((store.data.settings?.claudeVia || 'api-key') !== 'claude-code') return null;
+      if (fakeMode) {
+        const u = fromClaude(fakeClaudeUsage(), store.data.usage?.claude);
+        // Close is Claude Code's own warning, which /usage data doesn't carry; the fake engine stands in for it.
+        if (u && process.env.SURFERS_FAKE_USAGE === 'close') u.warnUntil = u.session?.resetsAt;
+        return u;
+      }
+      const bin = await findClaude();
+      return bin ? fromClaude(await askClaudeCode(bin, path.join(dataDir, 'usage')), store.data.usage?.claude) : null;
+    },
+    codex: async () => {
+      if (fakeMode || !(await agents.ready('codex'))) return null;
+      const r = await codexEngine.rateLimits();
+      return r ? fromCodex(r) : null;
+    },
+    antigravity: async () => {
+      if (fakeMode || !(await agySignedIn())) return null;
+      const bin = (await findProgram('agy')) || installs.ownAgy();
+      if (!bin) return null;
+      const r = await askAntigravity(bin, path.join(dataDir, 'usage'));
+      return r ? fromAntigravity(r) : null;
+    },
+  });
+  usage.notify = (title, body) => {
+    // The Mac app reads "Notify: <json>" from our stdout and shows a notification.
+    if (process.env.SURFERS_PARENT_PIPE === '1') process.stdout.write('Notify: ' + JSON.stringify({ title, body }) + '\n');
+  };
+  usage.onReset = () => void orch.checkWaiting().catch(() => undefined);
+  orch.usage = usage;
+  usage.start();
+  // Is a newer Claude Code out: checked in the background (claude-update.ts) for the gear's dot. Not on the fake
+  // engine, unless SURFERS_FAKE_CLAUDE_UPDATE is set to show the dot and card in the demo (=fail makes the update fail).
+  /** Asks Claude Code for Claude's models again when due (or now when fresh); open windows hear when the list changed. */
+  const claudeModelsAgain = (fresh: boolean, version?: string) => void agents.refreshClaude(fresh, version);
+  const claudeUpdates = new ClaudeUpdateWatch(store, {
+    check: (fresh) => (fakeMode ? Promise.resolve(fakeClaudeUpdate.view()) : claudeCodeUpdate({ fresh })),
+    update: async () => {
+      ccStatus = null;
+      claudeForSdk.forget();
+      const r = fakeMode ? await fakeClaudeUpdate.run() : await updateClaudeCode();
+      ccStatus = null;
+      claudeForSdk.forget();
+      return r;
+    },
+    // A Claude Code updated outside the app (or by itself) gets its model list asked again too.
+    onChecked: (v) => claudeModelsAgain(false, v.current),
+    onUpdated: () => {
+      claudeModelsAgain(true);
+      tell('agents');
+    },
+  });
+  if (!fakeMode || process.env.SURFERS_FAKE_CLAUDE_UPDATE) claudeUpdates.start(fakeMode ? 1500 : 20_000);
+  // Every connected AI's model list: asked at start (a few seconds in, from the copy on disk until then), then
+  // again whenever it's five minutes old. Checked each minute, so a Mac waking from sleep catches up at once.
+  setTimeout(() => void agents.checkAll(), fakeMode ? 500 : 8_000).unref();
+  const modelsTimer = setInterval(() => void agents.checkAll(), 60_000);
+  modelsTimer.unref();
+  orch.startPolling(!opts.deferChores);
+  chore(() => orch.checkPrsNow());
+  // Messages waiting for an AI go out once one can take them: connected, switched to, or past its plan limit.
+  const waitTimer = setInterval(() => void orch.checkWaiting().catch(() => undefined), 3000);
+  waitTimer.unref();
+  const recorder = new Recorder(dataDir);
+  orch.recorder = recorder;
+  const mcp = new McpLibrary(store, secrets, () => ghToken(orch.gh));
+  mcp.oauth.open = opts.openUrl || openBrowser;
+  // Agents reach servers you signed in to through /mcp-relay, with this secret instead of the token.
+  const relaySecret = crypto.randomBytes(24).toString('hex');
+  orch.mcp = mcp;
+  if (!opts.noMcpCheck) chore(() => mcp.checkAll());
+  // On the fake engine or another data folder (a demo, a test), only the sandboxes this folder made: yours stay out
+  // of reach. A stand-in docker (SURFERS_DOCKER, the e2e scripts) lists only the test's own, so it is left whole.
+  const ownSandboxesOnly = !process.env.SURFERS_DOCKER && (fakeMode || path.resolve(dataDir) !== path.resolve(pickDataDir()));
+  const sandboxes = new Sandboxes(undefined, dataDir, ownSandboxesOnly);
+  sandboxes.autoStartDocker = () => store.data.settings?.autoStartDocker !== false;
+  sandboxes.onChange = () => {
+    tell('computers');
+  };
+  // Your account and devices: your iPhone reaches this Mac through the relay once you sign in (Settings, Accounts; the list is in Settings, Devices).
+  const relayLink = new RelayLink(dataDir, secrets, opts.relayUrl);
+  const remoteSandboxes = new RemoteSandboxes(relayLink, dataDir);
+  remoteSandboxes.onChange = () => {
+    tell('computers');
+  };
+  relayLink.openUrl = opts.openUrl || openBrowser;
+  mcp.googleBroker = () => (relayLink.signedInReady() ? relayLink : undefined);
+  // Surfers needs an account before the app opens; the fake engine skips that (demos, screenshots, tests).
+  relayLink.required = opts.signInRequired ?? (!fakeMode || process.env.SURFERS_SIGN_IN === 'required');
+  // What Surfers counts about this Mac: app and macOS versions, the model, and which AIs are connected, by name.
+  let macInfo: ReturnType<typeof macFacts> | undefined;
+  const facts = () => (macInfo ||= macFacts());
+  chore(() => void facts());
+  relayLink.counts = async () => {
+    const [facts_, view] = await Promise.all([facts(), agents.view().catch(() => null)]);
+    const ais = view ? view.agents.filter((a) => a.ready).map((a) => a.id).sort() : undefined;
+    return { ...facts_, ...(ais ? { ais } : {}) };
+  };
+  relayLink.accounts = async () => {
+    const a = await accounts();
+    return { claude: { set: a.claude.set }, github: { set: a.github.set, login: a.github.login }, bitbucket: { set: a.bitbucket.set, login: a.bitbucket.login } };
+  };
+  // Your phone opening the app (or coming back to it) checks open pull requests, at most every 15 seconds.
+  let phoneChecked = 0;
+  relayLink.onDeviceOnline = () => {
+    if (Date.now() - phoneChecked < 15_000) return;
+    phoneChecked = Date.now();
+    void orch.refreshPrs().catch(() => undefined);
+  };
+  relayLink.onHook = (ev) => {
+    void orch.fireWebhook({ routineId: ev.routineId, event: ev.event, body: ev.body }).catch((e) => console.error('[webhook]', e));
+  };
+  // Tasks get computer_ tools when their project uses a sandbox, here or on a paired remote server.
+  orch.computerFor = async (p, task) => {
+    const [kind, a] = (p.computer || '').split(':');
+    const actor = { projectId: p.id, ...(task ? { taskId: task.id } : {}), label: p.name };
+    if (kind === 'local') {
+      const s = (await sandboxes.list()).find((x) => x.id === a);
+      if (s?.state === 'offline') {
+        const d = await sandboxes.docker();
+        if (!d.canOpen || !sandboxes.autoStartDocker()) {
+          const why = s.step || 'offline';
+          return { label: s.name, key: p.computer, act: async () => { throw new Error(`${s.name} is offline: ${why}. Ask the user to open it, then try again.`); } };
+        }
+      }
+      return s
+        ? {
+            label: s.name,
+            key: p.computer,
+            shell: s.shell,
+            viewport: s.viewport,
+            localhostBridge: s.localhostBridge,
+            act: (x) => sandboxes.act(a, x, actor),
+          }
+        : null;
+    }
+    if (kind === 'remote') {
+      const s = remoteSandboxes.list().find((x) => x.id === a);
+      if (!s) return null;
+      if (s.state !== 'running') {
+        const why = s.step || s.state;
+        return { label: s.name, key: p.computer, act: async () => { throw new Error(`${s.name} is offline (${why}). Ask the user to check surfers-node on that server.`); } };
+      }
+      return {
+        label: s.name,
+        key: p.computer,
+        shell: s.shell,
+        viewport: s.viewport,
+        act: (x) => remoteSandboxes.act(a, x, actor),
+      };
+    }
+    return null;
+  };
+  async function computers(): Promise<ComputersView> {
+    const [docker, local] = await Promise.all([sandboxes.docker(), sandboxes.list()]);
+    return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady() };
+  }
+  const token = opts.token || process.env.SURFERS_TOKEN || crypto.randomBytes(24).toString('hex');
+  const uiDir = path.join(here, '..', 'ui');
+
+  const clients = new Set<http.ServerResponse>();
+  /** Tells every open window, and your devices connected through the relay, that something changed. */
+  function tell(what: 'changed' | 'computers' | 'relay' | 'agents' | 'accounts' | `data:${string}`) {
+    for (const c of clients) if (!c.writableEnded) c.write(`data: ${what}\n\n`);
+    // Accounts stay on the Mac (the phone reads only its few fields through the relay's own accounts call).
+    if (what !== 'relay' && what !== 'accounts') relayLink.event(what);
+    if (what === 'agents') void relayLink.report();
+  }
+  accountsChanged = () => tell('accounts');
+  orch.onDataChanged = (projectId) => tell(`data:${projectId}`);
+  // A reply being written (M06): to the Mac's own windows only, never through the relay, never stored.
+  orch.onLive = (ev) => {
+    const line = `data: live ${JSON.stringify(ev)}\n\n`;
+    for (const c of clients) if (!c.writableEnded) c.write(line);
+  };
+  // A comment line now and then, so an open event stream isn't dropped as idle.
+  const heartbeat = setInterval(() => {
+    for (const c of clients) if (!c.writableEnded) c.write(': ping\n\n');
+  }, 20_000);
+  let pending: NodeJS.Timeout | null = null;
+  // The Mac app reads "Badge: <n>" from our stdout and puts it on the Dock icon: the number of things that need you.
+  // It waits a moment, so a question answered right away never blinks on the Dock.
+  const shell = process.env.SURFERS_PARENT_PIPE === '1';
+  let badge = -1;
+  let dockTimer: NodeJS.Timeout | null = null;
+  const tellDock = () => {
+    if (dockTimer) clearTimeout(dockTimer);
+    dockTimer = setTimeout(() => {
+      dockTimer = null;
+      const n = notifier.badge;
+      if (n !== badge && shell) process.stdout.write(`Badge: ${n}\n`);
+      badge = n;
+    }, 1500);
+  };
+
+  // Notifications (notify.ts): on the Mac through the app's shell ("Notify: {json}" and "Unnotify: [ids]" on stdout),
+  // and pushed to your iPhone, sealed, through the relay (phone-push.ts) while you're away from the Mac.
+  const push = new RelayPush(relayLink);
+  const notifier = new Notifier(
+    {
+      show: (n) => shell && process.stdout.write('Notify: ' + JSON.stringify(n) + '\n'),
+      hide: (ids) => shell && process.stdout.write('Unnotify: ' + JSON.stringify(ids) + '\n'),
+      badge: () => tellDock(),
+      ...opts.notify,
+      push,
+      away: opts.away || (() => awayFromMac()),
+    },
+    opts.notifyGroupMs,
+  );
+  notifier.check(store.data);
+  relayLink.onChange = () => {
+    tell('relay');
+    tell('computers');
+    void notifier.pushWhenAway();
+  };
+  /** A button on a Mac notification, passed on by the app's shell. Open asks the window to show that chat. */
+  const notifyAction = (a: NoteAction) =>
+    noteAction(a, {
+      answer: (taskId, askId, answer) => orch.answer(taskId, askId, answer),
+      merge: (taskId) => orch.mergeFromNote(taskId),
+      open: (projectId, taskId) => {
+        const line = `data: open ${JSON.stringify({ projectId, taskId })}\n\n`;
+        for (const c of clients) if (!c.writableEnded) c.write(line);
+      },
+    });
+
+  store.onChange(() => {
+    if (pending) return;
+    pending = setTimeout(() => {
+      pending = null;
+      tell('changed');
+      notifier.check(store.data);
+    }, 60);
+  });
+
+  async function accounts(): Promise<AccountsView> {
+    // Independent parts side by side; GitHub from the last known login (refreshed in the background).
+    const [bb, bbu, cl, who, openaiView, imageMakers] = await Promise.all([
+      secrets.get('bitbucket'),
+      secrets.get('bitbucket-user'),
+      secrets.get('claude'),
+      fakeSignIn?.login ?? ghLoginNow(),
+      openai.view(),
+      makers.summary(),
+    ]);
+    return {
+      github: { set: !!who, login: who, gh: !!fakeSignIn || (!!orch.gh && ('gh' in opts || !!ghPath())) },
+      openai: openaiView,
+      imageMakers,
+      bitbucket: { set: !!(bb && bbu), login: logins.bitbucket || bbu },
+      claude: { set: !!cl, via: store.data.settings?.claudeVia || 'api-key' },
+      canPickFolder: process.platform === 'darwin',
+      engine: engine.kind,
+      inApp: process.env.SURFERS_PARENT_PIPE === '1',
+      devTools: recorder.built,
+      images: imagesOn(),
+    };
+  }
+
+  const dev = () => {
+    if (!recorder.built) throw new HttpError(404, 'Not found');
+    return recorder;
+  };
+
+  const routes: [string, RegExp, (m: RegExpMatchArray, body: any, url: URL) => Promise<unknown>][] = [
+    ['GET', /^\/api\/state$/, async () => (runChores(3000), store.data)],
+    ['GET', /^\/api\/state\/delta$/, async (_m, _b, url) => stateDelta.response(store.data, store.seq, url.searchParams.get('since'), () => store.takeDirty())],
+    // The Mac window: a full copy first (or whenever its cursor is unknown), then only what changed. docs/decisions.md
+    [
+      'GET',
+      /^\/api\/state\/window$/,
+      async (_m, _b, url) => {
+        const out = windowDelta.response(store.data, store.seq, url.searchParams.get('since'), () => store.takeDirty('window'));
+        if (out.full) runChores(3000);
+        return out;
+      },
+    ],
+    ['GET', /^\/api\/accounts$/, async () => accounts()],
+    [
+      'POST',
+      /^\/api\/accounts$/,
+      async (_m, b) => {
+        const value = String(b.value || '').trim();
+        if (!value) throw new HttpError(400, 'Paste the token first');
+        if (b.name === 'claude') {
+          if (!/^sk-ant-/.test(value)) throw new HttpError(400, 'That does not look like a Claude API key. It starts with sk-ant-.');
+          await secrets.set('claude', value);
+        } else if (b.name === 'openai') {
+          await openai.saveKey(value).catch((e) => Promise.reject(new HttpError(400, e.message)));
+        } else if (b.name === 'xai' || b.name === 'gemini') {
+          await checkAgentKey(b.name, value, fakeMode ? undefined : fx);
+          await secrets.set(b.name, value);
+          tell('agents');
+        } else if (b.name === 'bitbucket') {
+          const user = String(b.user || '').trim();
+          if (!user) throw new HttpError(400, 'Add your Bitbucket email or username');
+          try {
+            logins.bitbucket = await new Bitbucket(user, value, fx).whoami();
+          } catch (e) {
+            throw new HttpError(400, 'Bitbucket did not accept that: ' + (e as Error).message);
+          }
+          await secrets.set('bitbucket-user', user);
+          await secrets.set('bitbucket', value);
+        } else throw new HttpError(400, 'Unknown account');
+        return accounts();
+      },
+    ],
+    // GitHub sign-in signs in the gh CLI (gh auth login --web): POST starts it, GET reports progress, DELETE cancels it.
+    // Starting sign-in also copies the code to the clipboard (macOS) and opens GitHub's page in the default browser.
+    [
+      'POST',
+      /^\/api\/accounts\/github\/device$/,
+      async () => {
+        const st = await githubSignIn.start().catch((e) => Promise.reject(new HttpError(400, e.message)));
+        if (st.status !== 'waiting' || engine.kind === 'fake') return { ...st, copied: false };
+        const copied = await copyToClipboard(st.userCode);
+        if (/^https:\/\/github\.com\//.test(st.verificationUri)) openBrowser(st.verificationUri);
+        return { ...st, copied };
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/accounts\/github\/device$/,
+      async () => {
+        return githubSignIn.state();
+      },
+    ],
+    // The Mac app's web view does not open new windows, so the server opens GitHub's page in the default browser.
+    [
+      'POST',
+      /^\/api\/accounts\/github\/open$/,
+      async () => {
+        const st = githubSignIn.state();
+        if (st.status !== 'waiting' || !/^https:\/\/github\.com\//.test(st.verificationUri)) throw new HttpError(400, 'No sign-in in progress');
+        if (engine.kind !== 'fake') openBrowser(st.verificationUri);
+        return { ok: true };
+      },
+    ],
+    // How Claude is paid for: your API key, or your own Claude Code sign-in (Pro or Max plan).
+    [
+      'POST',
+      /^\/api\/accounts\/claude\/via$/,
+      async (_m, b) => {
+        if (b.via !== 'api-key' && b.via !== 'claude-code') throw new HttpError(400, 'Pick API key or Claude Code');
+        store.data.settings = { ...store.data.settings, claudeVia: b.via };
+        store.changed();
+        void usage.refresh('claude', true);
+        return accounts();
+      },
+    ],
+    // Your installed Claude Code: found or not, and signed in or not. Never its token.
+    ['GET', /^\/api\/accounts\/claude-code$/, async () => (engine.kind === 'fake' ? fakeClaudeCode() : { ...(await claudeCodeStatus()), appCopy: !!claudeForSdk.ownPath() })],
+    // Is a newer Claude Code out? The background check's answer (also in the snapshot as claudeCode); ?fresh=1 checks again.
+    [
+      'GET',
+      /^\/api\/accounts\/claude-code\/update$/,
+      async (_m, _b, url): Promise<ClaudeCodeUpdateView> =>
+        (await claudeUpdates.check(url.searchParams.get('fresh') === '1')) ||
+        claudeUpdates.state.update || { channel: 'latest', install: 'unknown', available: false, canUpdate: false, error: "Couldn't check for a newer Claude Code." },
+    ],
+    // Updates it the way it was installed. Waits until done, then reports the new version. Progress is in the snapshot.
+    [
+      'POST',
+      /^\/api\/accounts\/claude-code\/update$/,
+      async () => {
+        const r = await claudeUpdates.update();
+        if (r.error) throw new HttpError(400, r.error);
+        return r;
+      },
+    ],
+    // Later on the gear's card: no dot until a newer version than this one is out.
+    [
+      'POST',
+      /^\/api\/accounts\/claude-code\/update\/later$/,
+      async (_m, b) => {
+        claudeUpdates.dismiss(typeof b?.version === 'string' ? b.version : undefined);
+        return claudeUpdates.state;
+      },
+    ],
+    // Sign-in happens in Claude Code's own flow, in Terminal: the app only opens it.
+    [
+      'POST',
+      /^\/api\/accounts\/claude-code\/sign-in$/,
+      async () => {
+        if (engine.kind === 'fake') return { opened: false };
+        const bin = await findClaude();
+        if (!bin) throw new HttpError(400, "Claude Code isn't installed on this Mac yet.");
+        if (process.platform !== 'darwin') throw new HttpError(400, `Run "${bin} auth login" in a terminal, then check again.`);
+        await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
+        return { opened: true };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/accounts\/claude-code\/install$/,
+      async () => {
+        // Anthropic's installer, in the background; the Connect sheet shows progress from Claude's row.
+        ccStatus = null;
+        claudeForSdk.forget();
+        await agents.install('claude', { program: true });
+        return { ok: true };
+      },
+    ],
+    ['DELETE', /^\/api\/accounts\/github\/device$/, async () => (githubSignIn.cancel(), { status: 'idle' })],
+    // OpenAI with your ChatGPT plan: POST downloads Codex if needed and starts its sign-in (it opens
+    // OpenAI's page in your browser); GET /api/accounts reports progress; DELETE cancels or signs out.
+    [
+      'POST',
+      /^\/api\/accounts\/openai\/chatgpt$/,
+      async () => {
+        void openai.startSignIn().catch(() => undefined);
+        return accounts();
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/accounts\/openai\/open$/,
+      async () => {
+        const url = openai.signInUrl();
+        if (!url || !/^https:\/\/[\w.-]*(openai|chatgpt)\.com\//.test(url)) throw new HttpError(400, 'No sign-in in progress');
+        if (engine.kind !== 'fake') openBrowser(url);
+        return { ok: true };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/accounts\/openai\/chatgpt$/,
+      async () => {
+        if (openai.signingIn) openai.cancelSignIn();
+        else await openai.signOut();
+        return accounts();
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/accounts\/(claude|bitbucket|openai|xai|gemini)$/,
+      async (m) => {
+        await secrets.remove(m[1] as 'claude');
+        if (m[1] === 'bitbucket') await secrets.remove('bitbucket-user');
+        delete logins[m[1] as 'bitbucket'];
+        return accounts();
+      },
+    ],
+    // Main agents: who can do the work, and which models each offers. Sign-ins happen in each agent's own program.
+    [
+      'GET',
+      /^\/api\/agents$/,
+      async () => {
+        const v = await agents.view();
+        // Settings, Agents and models is open: fresh plan numbers too (at most once a minute).
+        void usage.refreshAll();
+        // Connected agents are asked for their models in the background (MainAgents.one); onModels tells the UI.
+        return v;
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/agents\/default$/,
+      async (_m, b) => {
+        if (!isAgent(b.agent)) throw new HttpError(400, 'Unknown agent');
+        agents.setDefault(b.agent);
+        return agents.view();
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/install$/,
+      async (m, b) => {
+        if (m[1] === 'claude') {
+          ccStatus = null;
+          claudeForSdk.forget();
+        }
+        await agents.install(m[1] as 'grok', { program: b?.program === true }).catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
+        return agents.view();
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/agents\/(codex|grok|antigravity)\/sign-in$/,
+      async (m) => {
+        await agents.signIn(m[1] as 'grok').catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
+        return agents.view();
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/agents\/(codex|grok|antigravity)\/sign-in$/,
+      async (m) => {
+        if (m[1] === 'codex' && openai.signingIn) openai.cancelSignIn();
+        else if (!agents.cancelSignIn(m[1] as 'grok')) {
+          await agents.signOut(m[1] as 'grok');
+          if (m[1] === 'codex' || m[1] === 'antigravity') void usage.refresh(m[1], true);
+        }
+        return agents.view();
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/models$/,
+      async (m, b) => {
+        // { soon: true } from a model menu opening: ask only when the list is over a minute old, and don't wait.
+        if (b?.soon) void agents.refreshModels(m[1] as 'grok', false, 60_000);
+        else await agents.refreshModels(m[1] as 'grok', true);
+        return agents.view();
+      },
+    ],
+    ['GET', /^\/api\/folders$/, async (_m, _b, u) => listOrFail(u.searchParams.get('path') || '')],
+    ['POST', /^\/api\/folders\/describe$/, async (_m, b) => describeFolder(String(b.path || '')).catch((e) => Promise.reject(new HttpError(400, e.message)))],
+    [
+      'POST',
+      /^\/api\/folders\/pick$/,
+      async () => {
+        if (process.platform !== 'darwin') throw new HttpError(501, 'The folder picker needs macOS. Type the path instead.');
+        logOpen('a folder picker', '');
+        const p = await new Promise<string>((resolve) =>
+          execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Add a folder to this project")'], (err, out) => resolve(err ? '' : out.trim())),
+        );
+        if (!p) return { cancelled: true };
+        return describeFolder(p);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/open$/,
+      async (_m, b) => {
+        // The Mac window has no tabs, so links that would open a new tab go to the default browser.
+        const link = String(b.url || '');
+        if (!/^https?:\/\//.test(link)) throw new HttpError(400, 'Only web links can be opened');
+        openBrowser(link);
+        return { ok: true };
+      },
+    ],
+    // MCP servers: the library in Settings. Secret values go to the Keychain and never come back out.
+    ['GET', /^\/api\/mcp\/secrets$/, async () => mcp.secretsSet()],
+    ['POST', /^\/api\/mcp$/, async (_m, b) => mcp.add(b)],
+    ['POST', /^\/api\/mcp\/import$/, async (_m, b) => mcp.importJson(String(b.json || ''))],
+    // Servers already set up in Claude Code, Codex, Grok Build or Gemini CLI.
+    ['GET', /^\/api\/mcp\/found$/, async () => mcp.found()],
+    ['POST', /^\/api\/mcp\/found$/, async (_m, b) => mcp.importFound(b.picks)],
+    ['PATCH', /^\/api\/mcp\/([\w-]+)$/, async (m, b) => mcp.update(m[1], b)],
+    ['DELETE', /^\/api\/mcp\/([\w-]+)$/, async (m) => mcp.remove(m[1])],
+    ['POST', /^\/api\/mcp\/([\w-]+)\/check$/, async (m) => mcp.check(m[1])],
+    // The gallery and browser sign-in.
+    ['GET', /^\/api\/mcp-catalog$/, async () => mcp.catalog()],
+    ['POST', /^\/api\/mcp-catalog\/grafana\/form$/, async (_m, b) => mcp.addGrafana({ url: b.url, token: b.token, username: b.username, password: b.password, orgId: b.orgId, onByDefault: b.onByDefault === undefined ? undefined : !!b.onByDefault })],
+    ['POST', /^\/api\/mcp-catalog\/([\w-]+)$/, async (m, b) => mcp.addFromCatalog(m[1], { onByDefault: b.onByDefault === undefined ? undefined : !!b.onByDefault, site: typeof b.site === 'string' && b.site ? b.site : undefined })],
+    ['POST', /^\/api\/mcp-google-client$/, async (_m, b) => mcp.setGoogleClient(String(b.clientId || ''), String(b.clientSecret || ''))],
+    ['POST', /^\/api\/mcp\/([\w-]+)\/sign-in$/, async (m) => mcp.signIn(m[1])],
+    ['POST', /^\/api\/mcp\/([\w-]+)\/sign-in\/cancel$/, async (m) => mcp.cancelSignIn(m[1])],
+    ['POST', /^\/api\/mcp\/([\w-]+)\/sign-out$/, async (m) => mcp.signOut(m[1])],
+    // Avatars: the 12 surfer cats, mix-and-match accessories and the app's own. Drawn as standard SVGs in each app.
+    ['GET', /^\/api\/avatars$/, async () => ({ avatars: AVATARS, accessories: AVATAR_ACCESSORIES, app: APP_AVATAR })],
+    ['POST', /^\/api\/projects$/, async (_m, b) => orch.createProject(b)],
+    // The sidebar order, the owner's own: { ids }, listed ones first. Answers the projects in their new order.
+    ['PUT', /^\/api\/projects\/order$/, async (_m, b) => ({ ids: orch.orderProjects(b.ids) })],
+    ['PATCH', /^\/api\/projects\/([\w-]+)$/, async (m, b) => {
+      const p = await orch.updateProject(m[1], b);
+      void orch.checkWaiting();
+      return p;
+    }],
+    // Workflows from Settings: steps a project's or bot's tasks follow. Running tasks keep their own copy.
+    ['POST', /^\/api\/workflows$/, async (_m, b) => orch.workflows.create(b)],
+    ['PATCH', /^\/api\/workflows\/([\w-]+)$/, async (m, b) => orch.workflows.update(m[1], b)],
+    ['DELETE', /^\/api\/workflows\/([\w-]+)$/, async (m) => orch.workflows.remove(m[1])],
+    // Routines: recurring scheduled work and event-driven Loops (GitHub events + webhooks).
+    ['GET', /^\/api\/routines$/, async (_m, _b, url) => orch.routines.list(url.searchParams.get('projectId') || undefined)],
+    ['POST', /^\/api\/routines$/, async (_m, b) => {
+      const r = orch.routines.create(b as any);
+      if (r.trigger?.kind === 'webhook') void relayLink.registerWebhook(r.id, r.trigger.token);
+      return r;
+    }],
+    ['PATCH', /^\/api\/routines\/([\w-]+)$/, async (m, b) => {
+      const r = orch.routines.update(m[1], b as any);
+      if (r.trigger?.kind === 'webhook') void relayLink.registerWebhook(r.id, r.trigger.token);
+      else void relayLink.deleteWebhook(r.id);
+      return r;
+    }],
+    ['DELETE', /^\/api\/routines\/([\w-]+)$/, async (m) => {
+      const out = orch.routines.remove(m[1]);
+      void relayLink.deleteWebhook(m[1]);
+      return out;
+    }],
+    ['POST', /^\/api\/routines\/([\w-]+)\/run$/, async (m) => orch.runRoutineNow(m[1])],
+    ['PATCH', /^\/api\/routine-settings$/, async (_m, b) => orch.routines.updateSettings(b as any)],
+    // App-wide settings toggles (e.g. auto-start Docker/OrbStack when a crew needs its computer).
+    ['PATCH', /^\/api\/settings$/, async (_m, b) => {
+      const next = { ...store.data.settings };
+      if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
+      store.data.settings = next;
+      store.changed();
+      return next;
+    }],
+    // 1-step GitHub repo picker & clone from URL.
+    ['GET', /^\/api\/github\/repos$/, async (_m, _b, url) => ({ repos: await listGitHubRepos(orch.gh, Number(url.searchParams.get('limit') || 40)) })],
+    ['POST', /^\/api\/folders\/clone$/, async (_m, b) => {
+      try {
+        return await cloneRepo(String(b.url || ''), typeof b.dest === 'string' && b.dest.trim() ? b.dest : undefined);
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    }],
+    // First-class Skills library (SKILL.md playbooks per crew and shared across all crew).
+    ['GET', /^\/api\/projects\/([\w-]+)\/skills$/, async (m) => (store.project(m[1]), orch.skills.tree(m[1]))],
+    ['POST', /^\/api\/projects\/([\w-]+)\/skills$/, async (m, b) => (store.project(m[1]), orch.skills.create(m[1], b))],
+    ['PATCH', /^\/api\/skills\/([\w-]+)$/, async (m, b) => orch.skills.update(m[1], b)],
+    ['DELETE', /^\/api\/skills\/([\w-]+)$/, async (m) => orch.skills.remove(m[1])],
+    ['POST', /^\/api\/skills\/([\w-]+)\/seen$/, async (m) => (orch.skills.markSeen(m[1]), { ok: true })],
+    // Surfers CLI & local MCP bridge info (for Settings > Apps & Tools).
+    ['GET', /^\/api\/cli-bridge$/, async () => {
+      const addr = server.address() as { port: number } | null;
+      const p = addr?.port || 4317;
+      const distDir = path.resolve(here, '..');
+      return {
+        port: p,
+        dataDir,
+        cliPath: path.join(distDir, 'cli', 'surfers-cli.js'),
+        mcpPath: path.join(distDir, 'cli', 'surfers-mcp.js'),
+        relayWebhookBase: relayLink.signedInReady() ? `${relayLink.relayUrl.replace(/\/+$/, '')}/v1/hook` : undefined,
+        localWebhookBase: `http://127.0.0.1:${p}/api/hooks`,
+      };
+    }],
+    // Try again on a message waiting for an AI (after a plan limit, say).
+    ['POST', /^\/api\/projects\/([\w-]+)\/retry$/, async (m) => (orch.retryWaiting(m[1]), { ok: true })],
+    // One-time tips you've seen, so neither the Mac nor the phone shows them again.
+    ['POST', /^\/api\/tips$/, async (_m, b) => {
+      const id = String(b.id || '');
+      if (!/^[a-z-]{1,40}$/.test(id)) throw new HttpError(400, 'Unknown tip');
+      const seen = new Set(store.data.settings?.tipsSeen || []);
+      seen.add(id);
+      store.data.settings = { ...store.data.settings, tipsSeen: [...seen] };
+      store.changed();
+      return { tipsSeen: [...seen] };
+    }],
+    ['POST', /^\/api\/projects\/([\w-]+)\/messages$/, async (m, b) => orch.sendLead(m[1], String(b.text || ''), b.attachments, { mode: b.mode === 'interrupt' ? 'interrupt' : 'queue', idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined })],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/messages$/, async (m, b) => orch.sendTask(m[1], String(b.text || ''), undefined, b.attachments, { mode: b.mode === 'interrupt' ? 'interrupt' : 'queue', idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined })],
+    // Queued prompts: edit, cancel, promote to run now (interjecting if busy), or resume a paused queue.
+    ['PATCH', /^\/api\/queued\/([\w-]+)$/, async (m, b) => orch.editQueued(m[1], String(b.text || ''))],
+    ['DELETE', /^\/api\/queued\/([\w-]+)$/, async (m) => orch.cancelQueued(m[1])],
+    ['POST', /^\/api\/queued\/([\w-]+)\/send-now$/, async (m) => orch.sendQueuedNow(m[1])],
+    ['POST', /^\/api\/projects\/([\w-]+)\/queue\/resume$/, async (m) => orch.resumeQueue(m[1])],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/queue\/resume$/, async (m) => {
+      const t = store.task(m[1]);
+      return orch.resumeQueue(t.projectId, t.id);
+    }],
+    ['POST', /^\/api\/projects\/([\w-]+)\/queued$/, async (m, b) => orch.schedulePrompt({ projectId: m[1], text: String(b.text || ''), attachments: b.attachments, kind: b.kind, runAt: b.runAt, afterTaskId: b.afterTaskId })],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/queued$/, async (m, b) => {
+      const t = store.task(m[1]);
+      return orch.schedulePrompt({ projectId: t.projectId, taskId: t.id, text: String(b.text || ''), attachments: b.attachments, kind: b.kind, runAt: b.runAt, afterTaskId: b.afterTaskId });
+    }],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/answer$/, async (m, b) => orch.answer(m[1], String(b.questionId || ''), String(b.answer || ''))],
+    // Forms an agent asked with ask_form: keep your draft as you type, then send it.
+    ['POST', /^\/api\/forms\/([\w-]+)\/draft$/, async (m, b) => orch.saveFormDraft(m[1], b.draft, b.step)],
+    ['POST', /^\/api\/forms\/([\w-]+)\/answer$/, async (m, b) => orch.answerForm(m[1], b.draft)],
+    ['PATCH', /^\/api\/tasks\/([\w-]+)$/, async (m, b) => orch.setTaskModel(m[1], b.model, b.effort, b.agent, b.handover)],
+    // Try again on a task (aborts a stalled turn and retries, or retries after an error).
+    ['POST', /^\/api\/tasks\/([\w-]+)\/retry$/, async (m) => (orch.retryTask(m[1]), { ok: true })],
+    // Reply in thread / Move to a thread on a message in a bot's chat: the task working on it, new or already there.
+    ['POST', /^\/api\/messages\/([\w-]+)\/thread$/, async (m) => orch.threadFrom(m[1])],
+    // App-managed background jobs: inspect full tail log or stop a running job.
+    ['GET', /^\/api\/jobs\/([\w-]+)\/log$/, async (m, _b, url) => orch.jobs.readLog(m[1], Number(url.searchParams.get('lines') || 120))],
+    ['POST', /^\/api\/jobs\/([\w-]+)\/stop$/, async (m) => orch.jobs.stop(m[1])],
+    // Right-click menus: stop, delete and "Show in Finder" for projects, bots and tasks.
+    ['POST', /^\/api\/tasks\/([\w-]+)\/stop$/, async (m) => orch.stopTask(m[1])],
+    // Task copies (git worktrees): bring in the base branch's newer changes, Project settings, Settings > Storage.
+    ['POST', /^\/api\/tasks\/([\w-]+)\/update-base$/, async (m) => orch.updateFromBase(m[1])],
+    ['GET', /^\/api\/projects\/([\w-]+)\/copy-settings$/, async (m) => orch.copySettings(m[1])],
+    // Commits as: who the project's commits are by (Details, More). PUT takes { use, name?, email? }.
+    ['GET', /^\/api\/projects\/([\w-]+)\/commit-as$/, async (m) => orch.commitAsView(m[1])],
+    ['PUT', /^\/api\/projects\/([\w-]+)\/commit-as$/, async (m, b) => orch.setCommitAs(m[1], b)],
+    ['GET', /^\/api\/copies$/, async (_m, _b, url) => orch.copies(url.searchParams.get('sizes') === '1')],
+    ['POST', /^\/api\/copies\/remove$/, async (_m, b) => orch.removeLeftovers(Array.isArray(b.paths) ? b.paths.map(String) : [])],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/copy\/terminal$/, async (m, b) => openTerminal(orch.copyFolder(m[1], String(b.folder || '')))],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/copy\/editor$/, async (m, b) => openInVSCode(orch.copyFolder(m[1], String(b.folder || '')))],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/copy\/show$/, async (m, b) => showFolder(orch.copyFolder(m[1], String(b.folder || '')))],
+    // A bot asked for a folder, an app, a computer or images: you give it (or say not now) on the card.
+    ['POST', /^\/api\/access\/([\w-]+)$/, async (m, b) => orch.answerAccess(m[1], { give: b.give !== false, path: b.path ? String(b.path) : undefined, canChange: b.canChange === true, mcp: b.mcp ? String(b.mcp) : undefined, computer: b.computer ? String(b.computer) : undefined })],
+    // Groups: a chat with several bots. Every message you post there starts a thread.
+    ['POST', /^\/api\/groups$/, async (_m, b) => orch.createGroup(b)],
+    ['PATCH', /^\/api\/groups\/([\w-]+)$/, async (m, b) => orch.updateGroup(m[1], b)],
+    ['DELETE', /^\/api\/groups\/([\w-]+)$/, async (m, b) => orch.deleteGroup(m[1], {
+      deleteCrew: Array.isArray(b.deleteCrew) ? b.deleteCrew.map(String) : undefined,
+      keepHidden: b.keepHidden === true,
+    })],
+    ['POST', /^\/api\/groups\/([\w-]+)\/messages$/, async (m, b) => orch.postInGroup(m[1], String(b.text || ''), b.attachments, b.models)],
+    ['POST', /^\/api\/groups\/([\w-]+)\/seen$/, async (m) => orch.seenGroup(m[1])],
+    ['POST', /^\/api\/threads\/([\w-]+)\/messages$/, async (m, b) => orch.postInThread(m[1], String(b.text || ''), b.attachments, b.models)],
+    ['POST', /^\/api\/threads\/([\w-]+)\/answer$/, async (m, b) => orch.answerThread(m[1], String(b.answer || ''))],
+    ['POST', /^\/api\/threads\/([\w-]+)\/stop$/, async (m) => orch.stopThread(m[1])],
+    ['POST', /^\/api\/threads\/([\w-]+)\/seen$/, async (m) => orch.seenThread(m[1])],
+    ['POST', /^\/api\/threads\/([\w-]+)\/resolve$/, async (m) => orch.resolveThread(m[1])],
+    // Unread badges: the window tells the server what you have looked at.
+    ['POST', /^\/api\/projects\/([\w-]+)\/seen$/, async (m) => orch.seenProject(m[1])],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/seen$/, async (m) => orch.seenTask(m[1])],
+    ['DELETE', /^\/api\/tasks\/([\w-]+)$/, async (m) => orch.deleteTask(m[1])],
+    // An image an agent made: once more with the same prompt, show it in Finder, or copy it.
+    ['POST', /^\/api\/images\/([\w-]+)\/retry$/, async (m) => orch.retryImage(m[1])],
+    // Image makers: Settings, Agents and models. GET reports install progress; the page polls while one runs.
+    ['GET', /^\/api\/image-makers$/, async () => makers.view()],
+    ['PATCH', /^\/api\/image-makers$/, async (_m, b) => (bad(() => makers.setDefault(b.default || null)), makers.view())],
+    ['GET', /^\/api\/image-models\/search$/, async (_m, _b, url) => {
+      try {
+        return { hub: await localModels.search(url.searchParams.get('q') || '') };
+      } catch (e) {
+        return { hub: [], error: (e as Error).message };
+      }
+    }],
+    ['POST', /^\/api\/image-models\/([\w-]+)\/install$/, async (m, b) => (bad(() => localModels.install(m[1], String(b.variant || ''), b.accept === true, makers.mac().freeBytes)), makers.view())],
+    ['POST', /^\/api\/image-models\/([\w-]+)\/pause$/, async (m) => (localModels.pause(m[1]), makers.view())],
+    ['POST', /^\/api\/image-models\/([\w-]+)\/test$/, async (m) => {
+      await localModels.test(m[1]).catch((e) => Promise.reject(new HttpError(400, e.message)));
+      return makers.view();
+    }],
+    ['POST', /^\/api\/image-models\/([\w-]+)\/reveal$/, async (m) => (bad(() => localModels.model(m[1])), showFolder(localModels.weightsDir(m[1])))],
+    ['DELETE', /^\/api\/image-models\/([\w-]+)$/, async (m) => {
+      bad(() => localModels.model(m[1]));
+      await localModels.remove(m[1]);
+      makers.forget('local:' + m[1]);
+      return makers.view();
+    }],
+    ['POST', /^\/api\/image-servers$/, async (_m, b) => (bad(() => makers.addServer(b)), makers.view())],
+    ['DELETE', /^\/api\/image-servers\/([\w-]+)$/, async (m) => (makers.removeServer(m[1]), makers.view())],
+    // An artifact in the chat: open the kept copy in the Mac's own app (a browser, for a page), or show it in Finder.
+    ['POST', /^\/api\/artifacts\/([\w-]+)\/open$/, async (m) => showFolder(orch.artifactFile(m[1]))],
+    ['POST', /^\/api\/artifacts\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.artifactFile(m[1]))],
+    ['POST', /^\/api\/images\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.imageFile(m[1]))],
+    ['POST', /^\/api\/images\/([\w-]+)\/copy$/, async (m) => ({ copied: await copyImage(orch.imageFile(m[1])) })],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/show$/, async (m) => showFolder(orch.folderToShow('task', m[1]))],
+    ['POST', /^\/api\/projects\/([\w-]+)\/stop$/, async (m) => orch.stopProject(m[1])],
+    // Export everything to Downloads, as JSON any tool can read.
+    ['POST', /^\/api\/export$/, async () => ({ path: saveToDownloads(`Surfers export ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(orch.exportAll(), null, 2)) })],
+    ['POST', /^\/api\/projects\/([\w-]+)\/memory\/export$/, async (m) => {
+      const md = orch.memoryMarkdown(m[1]);
+      return { path: saveToDownloads(`${md.name.replace(/[\/:*?"<>|]/g, '-')} memory.md`, md.text) };
+    }],
+    ['POST', /^\/api\/delete-everything$/, async (_m, b) => {
+      if (b.confirm !== 'delete') throw new HttpError(400, 'Confirm first');
+      const ids = store.data.projects.map((p) => p.id);
+      await orch.deleteAll();
+      for (const id of ids) await recorder.dropProject(id);
+      return { ok: true };
+    }],
+    // Git folders you worked in lately, for New project.
+    ['GET', /^\/api\/folders\/recent$/, async () => recentGitFolders(store.data.projects.flatMap((p) => p.folders.map((f) => f.path)))],
+    ['DELETE', /^\/api\/projects\/([\w-]+)$/, async (m) => (await orch.deleteProject(m[1]), await recorder.dropProject(m[1]))],
+    // Developer mode. Not in a public release build: every route answers 404 there.
+    ['GET', /^\/api\/dev$/, async () => dev().view()],
+    ['PATCH', /^\/api\/dev$/, async (_m, b) => dev().update(b)],
+    ['DELETE', /^\/api\/dev\/recordings$/, async () => dev().dropAll()],
+    ['POST', /^\/api\/dev\/show$/, async () => {
+      const r = dev();
+      fs.mkdirSync(r.dir, { recursive: true, mode: 0o700 });
+      return showFolder(r.dir);
+    }],
+    ['GET', /^\/api\/dev\/recordings\/([\w-]+)\/(rec_[0-9a-f]+)$/, async (m) => ({ calls: await dev().read(m[1], m[2]) })],
+    ['POST', /^\/api\/projects\/([\w-]+)\/show$/, async (m, b) => showFolder(orch.folderToShow('project', m[1], b.folder ? String(b.folder) : undefined))],
+    ['GET', /^\/api\/tasks\/([\w-]+)\/review$/, async (m) => orch.review(m[1])],
+    ['GET', /^\/api\/tasks\/([\w-]+)\/diff$/, async (m) => orch.taskDiff(m[1])],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/merge$/, async (m) => orch.merge(m[1])],
+    // Merge on a Ready notification: the same as merge_task (pull requests merged on their host, local repos here).
+    ['POST', /^\/api\/tasks\/([\w-]+)\/merge-task$/, async (m) => ({ said: await orch.mergeFromNote(m[1]) })],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/open-pr$/, async (m) => orch.openPr(m[1])],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/send-back$/, async (m, b) => orch.sendBack(m[1], String(b.note || ''))],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/done$/, async (m) => orch.resolveTask(m[1])],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/files\/open$/, async (m, b) => showFolder(orch.taskFile(m[1], String(b.path || '')))],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/files\/reveal$/, async (m, b) => revealFile(orch.taskFile(m[1], String(b.path || '')))],
+    // The in-app viewer: a task's file as text (first 2 MB). Images and PDFs come from /files/raw instead.
+    // With colour=1 (the phone), code also comes as one line of HTML each, in Review's six colours, or lines: null when plain.
+    ['GET', /^\/api\/tasks\/([\w-]+)\/files\/text$/, async (m, _b, url) => {
+      const rel = url.searchParams.get('path') || '';
+      const out = readText(orch.taskFile(m[1], rel));
+      if (url.searchParams.get('colour') !== '1' || out.binary) return out;
+      return { ...out, lines: safeColour(rel, out.text) };
+    }],
+    // Memory: notes. Without fileId a note goes among the older notes (what older phone builds send).
+    ['POST', /^\/api\/notes$/, async (_m, b) => orch.addNote(String(b.projectId || ''), String(b.text || ''), 'From you', b.fileId ? String(b.fileId) : undefined)],
+    ['POST', /^\/api\/notes\/([\w-]+)\/keep$/, async (m) => orch.keepNote(m[1])],
+    ['DELETE', /^\/api\/notes\/([\w-]+)$/, async (m) => orch.dropNote(m[1])],
+    ['PATCH', /^\/api\/notes\/([\w-]+)$/, async (m, b) =>
+      orch.editNote(m[1], String(b.text || ''), b.fileId !== undefined ? { projectId: String(b.projectId || ''), fileId: b.fileId === null ? null : String(b.fileId) } : undefined)],
+    ['POST', /^\/api\/projects\/([\w-]+)\/memory\/seen$/, async (m, b) => orch.seenNotes(m[1], b.unsorted === true)],
+    // Memory: the library of files (docs/phone-api.md, Memory library).
+    ['GET', /^\/api\/projects\/([\w-]+)\/memory$/, async (m) => (store.project(m[1]), orch.memory.tree(m[1]))],
+    ['GET', /^\/api\/projects\/([\w-]+)\/memory\/markdown$/, async (m) => orch.memoryMarkdown(m[1])],
+    ['POST', /^\/api\/projects\/([\w-]+)\/memory\/files$/, async (m, b) => (store.project(m[1]), orch.memory.createFile(m[1], memoryFileBody(b)))],
+    ['GET', /^\/api\/memory\/files\/([\w-]+)$/, async (m) => {
+      const file = orch.memory.file(m[1]);
+      return { file, notes: orch.memory.notesOf(file.id) };
+    }],
+    ['PATCH', /^\/api\/memory\/files\/([\w-]+)$/, async (m, b) => orch.memory.updateFile(m[1], { ...memoryFileBody(b), ...(b.projectId ? { projectId: String(b.projectId) } : {}) })],
+    ['DELETE', /^\/api\/memory\/files\/([\w-]+)$/, async (m) => orch.memory.deleteFile(m[1])],
+    ['POST', /^\/api\/memory\/files\/([\w-]+)\/seen$/, async (m) => orch.memory.seenFile(m[1])],
+    ['POST', /^\/api\/memory\/files\/([\w-]+)\/notes$/, async (m, b) => orch.memory.addNote(m[1], String(b.text || ''), 'From you')],
+    ['POST', /^\/api\/memory\/restore$/, async (_m, b) => orch.memory.restore(Array.isArray(b.files) ? b.files : [])],
+    ['POST', /^\/api\/projects\/([\w-]+)\/memory\/folders\/move$/, async (m, b) =>
+      (store.project(m[1]), orch.memory.moveFolder(m[1], { shared: b.shared === true, folder: String(b.folder || ''), to: String(b.to ?? ''), ...(typeof b.toShared === 'boolean' ? { toShared: b.toShared } : {}) }))],
+    ['POST', /^\/api\/projects\/([\w-]+)\/memory\/folders\/delete$/, async (m, b) => (store.project(m[1]), { files: orch.memory.deleteFolder(m[1], b.shared === true, String(b.folder || '')) })],
+    // "Sort into files": an agent groups the older notes; the owner accepts (maybe changed) or discards it.
+    ['POST', /^\/api\/projects\/([\w-]+)\/memory\/sort$/, async (m) => orch.sortMemory(m[1])],
+    ['POST', /^\/api\/projects\/([\w-]+)\/memory\/sort\/accept$/, async (m, b) => orch.acceptSort(m[1], b.files)],
+    ['DELETE', /^\/api\/projects\/([\w-]+)\/memory\/sort$/, async (m) => orch.discardSort(m[1])],
+    ['POST', /^\/api\/messages\/([\w-]+)\/undo-memory$/, async (m) => orch.undoMemory(m[1])],
+    // Live bot data stores (backing window.surfers.data in artifacts).
+    ['GET', /^\/api\/projects\/([\w-]+)\/data$/, async (m) => orch.readData(m[1])],
+    ['POST', /^\/api\/projects\/([\w-]+)\/data\/mutate$/, async (m, b) => orch.mutateData(m[1], b as unknown as import('../shared/types.js').DataMutation)],
+    ['POST', /^\/api\/messages\/([\w-]+)\/undo-data$/, async (m) => orch.undoData(m[1])],
+    ['POST', /^\/api\/prs\/refresh$/, async () => orch.refreshPrs()],
+    ['POST', /^\/api\/open-external$/, async (_m, b) => openExternal(String(b.url || ''))],
+    // Sandbox computers, through Docker on this Mac.
+    ['GET', /^\/api\/computers$/, async () => computers()],
+    // "Open in the sandbox" on a link: opens it in the project's sandbox.
+    ['POST', /^\/api\/projects\/([\w-]+)\/computer\/open$/, async (m, b) => {
+      const c = await orch.computerFor(store.project(m[1]));
+      if (!c) throw new HttpError(400, 'Pick a sandbox for this project first');
+      await c.act({ action: 'open_url', url: String(b.url || '') });
+      return { ok: true };
+    }],
+    ['GET', /^\/api\/computers\/containers$/, async () => ({ containers: await sandboxes.listExternalContainers() })],
+    ['POST', /^\/api\/computers$/, async (_m, b) => {
+      const opts = {
+        customImage: typeof b.customImage === 'string' ? b.customImage : undefined,
+        autoWrap: typeof b.autoWrap === 'boolean' ? b.autoWrap : undefined,
+        viewport: typeof b.viewport === 'string' ? (b.viewport as SandboxViewport) : undefined,
+        shell: typeof b.shell === 'boolean' ? b.shell : undefined,
+        localhostBridge: typeof b.localhostBridge === 'boolean' ? b.localhostBridge : undefined,
+      };
+      if (typeof b.existingContainer === 'string' && b.existingContainer.trim()) {
+        return sandboxes.attach(String(b.name || ''), b.existingContainer, opts);
+      }
+      return sandboxes.install(String(b.name || ''), String(b.image || 'chromium') as SandboxImage, opts);
+    }],
+    ['PATCH', /^\/api\/computers\/([\w-]+)$/, async (m, b) => sandboxes.configure(m[1], {
+      ...(typeof b.name === 'string' ? { name: b.name } : {}),
+      ...(typeof b.shell === 'boolean' ? { shell: b.shell } : {}),
+      ...(typeof b.localhostBridge === 'boolean' ? { localhostBridge: b.localhostBridge } : {}),
+      ...(typeof b.viewport === 'string' ? { viewport: b.viewport as SandboxViewport } : {}),
+    })],
+    ['POST', /^\/api\/computers\/([\w-]+)\/exec$/, async (m, b) => sandboxes.execShell(m[1], String(b.command || ''), typeof b.timeout === 'number' ? b.timeout : undefined)],
+    ['POST', /^\/api\/computers\/([\w-]+)\/terminal$/, async (m) => sandboxes.openTerminal(m[1])],
+    ['GET', /^\/api\/computers\/([\w-]+)\/storage$/, async (m) => sandboxes.storage(m[1])],
+    ['POST', /^\/api\/computers\/([\w-]+)\/clean$/, async (m) => sandboxes.cleanCache(m[1])],
+    ['POST', /^\/api\/computers\/([\w-]+)\/reset$/, async (m) => sandboxes.resetBrowser(m[1])],
+    // Remote computers (BYO VPS / Surfers Cloud paired via E2E Relay).
+    ['POST', /^\/api\/computers\/pair$/, async (_m, b) => remoteSandboxes.createPair(typeof b.name === 'string' ? b.name : undefined)],
+    ['POST', /^\/api\/computers\/remote\/([\w-]+)\/allow$/, async (m) => (await remoteSandboxes.allow(m[1]), { ok: true })],
+    ['POST', /^\/api\/computers\/remote\/([\w-]+)\/deny$/, async (m) => (await remoteSandboxes.deny(m[1]), { ok: true })],
+    ['PATCH', /^\/api\/computers\/remote\/([\w-]+)$/, async (m, b) => remoteSandboxes.configure(m[1], {
+      ...(typeof b.name === 'string' ? { name: b.name } : {}),
+      ...(typeof b.shell === 'boolean' ? { shell: b.shell } : {}),
+      ...(typeof b.viewport === 'string' ? { viewport: b.viewport as SandboxViewport } : {}),
+    })],
+    ['DELETE', /^\/api\/computers\/remote\/([\w-]+)$/, async (m) => (await remoteSandboxes.remove(m[1]), { ok: true })],
+    ['GET', /^\/api\/computers\/remote\/([\w-]+)\/frame$/, async (m, _b, u) => remoteSandboxes.frame(m[1], Number(u.searchParams.get('q')) || 55)],
+    ['POST', /^\/api\/computers\/remote\/([\w-]+)\/act$/, async (m, b) => remoteSandboxes.act(m[1], b as never)],
+    ['POST', /^\/api\/computers\/remote\/([\w-]+)\/exec$/, async (m, b) => remoteSandboxes.execShell(m[1], String(b.command || ''), typeof b.timeout === 'number' ? b.timeout : undefined)],
+    ['GET', /^\/api\/computers\/remote\/([\w-]+)\/downloads$/, async (m) => ({ files: await remoteSandboxes.files(m[1]) })],
+    ['POST', /^\/api\/computers\/remote\/([\w-]+)\/open$/, async (m, b) => ({ text: (await remoteSandboxes.act(m[1], { action: 'open_file', name: String(b.file || '') })).text })],
+    ['POST', /^\/api\/computers\/remote\/([\w-]+)\/downloads$/, async (m, b) => remoteSandboxes.saveDownload(m[1], String(b.file || ''))],
+    // Opens OrbStack or Docker Desktop, and starts the sandbox once Docker answers.
+    ['POST', /^\/api\/computers\/docker\/open$/, async (_m, b) => sandboxes.openDocker(/^[\w-]+$/.test(String(b.start || '')) ? String(b.start) : undefined)],
+    ['POST', /^\/api\/computers\/([\w-]+)\/start$/, async (m) => sandboxes.start(m[1])],
+    ['POST', /^\/api\/computers\/([\w-]+)\/stop$/, async (m) => sandboxes.stop(m[1])],
+    ['DELETE', /^\/api\/computers\/([\w-]+)$/, async (m) => sandboxes.remove(m[1])],
+    ['POST', /^\/api\/computers\/([\w-]+)\/screen$/, async (m) => {
+      const { ticket, password } = await sandboxes.viewTicket(m[1], 'local');
+      return { url: screenPath(ticket, password) };
+    }],
+    // The screen stopped: start its parts again, or failing that, the whole sandbox.
+    ['POST', /^\/api\/computers\/([\w-]+)\/screen\/restart$/, async (m) => sandboxes.restartScreen(m[1])],
+    ['POST', /^\/api\/computers\/([\w-]+)\/restart$/, async (m) => sandboxes.restart(m[1])],
+    ['GET', /^\/api\/computers\/([\w-]+)\/downloads$/, async (m) => ({ files: await sandboxes.files(m[1]) })],
+    ['POST', /^\/api\/computers\/([\w-]+)\/open$/, async (m, b) => ({ text: (await sandboxes.act(m[1], { action: 'open_file', name: String(b.file || '') })).text })],
+    ['POST', /^\/api\/computers\/([\w-]+)\/downloads$/, async (m, b) => sandboxes.saveDownload(m[1], String(b.file || ''))],
+    // Your account and devices, through the relay.
+    ['GET', /^\/api\/relay$/, async () => relayLink.view()],
+    // Notifications: the chat the window shows, so none is shown for it. Not for phones.
+    [
+      'POST',
+      /^\/api\/viewing$/,
+      async (_m, b) => {
+        notifier.viewing = b.looking && typeof b.projectId === 'string' ? { projectId: b.projectId, taskId: typeof b.taskId === 'string' ? b.taskId : null } : null;
+        return { ok: true };
+      },
+    ],
+    ['POST', /^\/api\/relay\/sign-in$/, async (_m, b) => (await relayLink.signIn(b?.method === 'apple' ? 'apple' : 'google'), relayLink.view())],
+    ['POST', /^\/api\/relay\/email$/, async (_m, b) => (await relayLink.emailStart(String(b?.email || '')), relayLink.view())],
+    ['POST', /^\/api\/relay\/email\/verify$/, async (_m, b) => (await relayLink.emailVerify(String(b?.code || '')), relayLink.view())],
+    ['POST', /^\/api\/relay\/email\/cancel$/, async () => (relayLink.emailCancel(), relayLink.view())],
+    ['POST', /^\/api\/relay\/check$/, async () => (await relayLink.checkRelay(), relayLink.view())],
+    ['POST', /^\/api\/relay\/skip$/, async () => (relayLink.skipOffline(), relayLink.view())],
+    ['POST', /^\/api\/relay\/start-over$/, async () => (await relayLink.startOver(), relayLink.view())],
+    ['POST', /^\/api\/relay\/devices\/([\w-]+)\/(allow|deny)$/, async (m) => (await relayLink.answerDevice(m[1], m[2] === 'allow'), relayLink.view())],
+    ['DELETE', /^\/api\/relay\/account$/, async () => (await relayLink.deleteAccount(), relayLink.view())],
+    ['POST', /^\/api\/relay\/sign-in\/reopen$/, async () => (relayLink.reopen(), relayLink.view())],
+    ['POST', /^\/api\/relay\/sign-in\/cancel$/, async () => (relayLink.cancelSignIn(), relayLink.view())],
+    ['POST', /^\/api\/relay\/reconnect$/, async () => (relayLink.reconnect(), relayLink.view())],
+    ['POST', /^\/api\/relay\/sign-out$/, async () => (await relayLink.signOut(), relayLink.view())],
+    ['DELETE', /^\/api\/relay\/devices\/([\w-]+)$/, async (m) => (await relayLink.removeDevice(m[1]), relayLink.view())],
+  ];
+
+  /** One /api call, after the caller has checked who is asking. */
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    if (url.pathname === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write('data: changed\n\n');
+      // A window opened mid-reply draws the words written so far.
+      for (const ev of orch.live.now()) res.write(`data: live ${JSON.stringify(ev)}\n\n`);
+      clients.add(res);
+      req.on('close', () => {
+        clients.delete(res);
+        // No window open: nothing is on screen.
+        if (!clients.size) notifier.viewing = null;
+      });
+      return;
+    }
+    // An attached file, shown in the chat.
+    const fm = req.method === 'GET' && url.pathname.match(FILE_PATH);
+    if (fm) {
+      try {
+        const file = orch.files.fileOf(fm[1], fm[2], decodeURIComponent(fm[3]));
+        const mime = orch.files.resolve(fm[1], [{ id: fm[2], name: path.basename(file) }])[0].mime;
+        // Only images show inline; anything else downloads, so a file you attached never runs as a page here.
+        const inline = /^image\/(png|jpeg|gif|webp)$/.test(mime);
+        res.writeHead(200, {
+          'Content-Type': inline ? mime : 'application/octet-stream',
+          'Content-Disposition': (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(path.basename(file)),
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, max-age=31536000, immutable',
+        });
+        fs.createReadStream(file).pipe(res);
+        return;
+      } catch (e) {
+        return send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
+      }
+    }
+    // A task's file itself, for the viewer: images and PDFs show inline. Anything else only downloads (the phone
+    // previews or shares it), so nothing here can run as a page.
+    const rm = req.method === 'GET' && url.pathname.match(TASK_RAW_PATH);
+    if (rm) {
+      try {
+        const file = orch.taskFile(rm[1], url.searchParams.get('path') || '');
+        const mime = rawMime(file);
+        res.writeHead(200, {
+          'Content-Type': mime || 'application/octet-stream',
+          'Content-Length': fs.statSync(file).size,
+          'Content-Disposition': (mime ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(path.basename(file)),
+          'X-Content-Type-Options': 'nosniff',
+          // An SVG is a document that could carry script: sandboxed, it draws and does nothing else.
+          ...(mime === 'image/svg+xml' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" } : {}),
+          'Cache-Control': 'no-store',
+        });
+        fs.createReadStream(file).pipe(res);
+        return;
+      } catch (e) {
+        return send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
+      }
+    }
+    // Attaching a file: the body is the file itself, not JSON.
+    const um = req.method === 'POST' && url.pathname.match(/^\/api\/projects\/([\w-]+)\/uploads$/);
+    if (um) {
+      try {
+        // A bot's chat, or a group's: a group keeps its own files and gives them to the bots that pick up the thread.
+        if (!orch.hasGroup(um[1])) store.project(um[1]);
+        const name = decodeURIComponent(String(header(req, 'name') || 'file'));
+        return send(res, 200, await orch.files.save(um[1], name, String(req.headers['content-type'] || ''), req));
+      } catch (e) {
+        req.resume();
+        const status = e instanceof HttpError ? e.status : 500;
+        if (status === 500) console.error(e);
+        return send(res, status, { error: (e as Error).message });
+      }
+    }
+    const route = routes.find(([m, re]) => m === req.method && re.test(url.pathname));
+    if (!route) return send(res, 404, { error: 'Not found' });
+    try {
+      const body = req.method === 'GET' ? {} : await readJson(req);
+      const out = await asking.run(`${req.method} ${url.pathname}`, () => route[2](url.pathname.match(route[1])!, body, url));
+      // A key, sign-in or default changed: every window (and the phone) looks at the AIs again.
+      if (req.method !== 'GET' && /^\/api\/(accounts|agents)\b/.test(url.pathname)) tell('agents');
+      return send(res, 200, out ?? { ok: true });
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 500;
+      if (status === 500) console.error(e);
+      return send(res, status, { error: (e as Error).message });
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    const hostOk = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '');
+    if (!hostOk) return send(res, 403, { error: 'Local requests only' });
+    // A sandbox's screen in the pane. The ticket in the path is the key, minted by /api/computers/:id/screen.
+    const sbx = url.pathname.match(SBX_PATH);
+    if (sbx) {
+      const t = sandboxes.checkTicket(sbx[1]);
+      if (!t || t.who !== 'local') return send(res, 403, { error: 'Expired. Open the sandbox again.' });
+      try {
+        const { port } = await sandboxes.target(t.id);
+        return proxyHttp(req, res, port, (sbx[2] || '/') + url.search);
+      } catch (e) {
+        return send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
+      }
+    }
+    if (turnTools.handle(req, res, url.pathname)) return;
+    const rm = url.pathname.match(RELAY_PATH);
+    if (rm) {
+      const given = header(req, 'relay');
+      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '') || typeof given !== 'string' || !safeEqual(given, relaySecret)) {
+        req.resume();
+        return send(res, 401, { error: 'Not allowed' });
+      }
+      const target = mcp.relayTarget(rm[1]);
+      if (!target) {
+        req.resume();
+        return send(res, 404, { error: 'No such server' });
+      }
+      return void relay(req, res, target).catch((e) => {
+        console.error(e);
+        if (!res.headersSent) send(res, 500, { error: 'Relay failed' });
+        else res.end();
+      });
+    }
+    // Local webhook receiver for event-driven Routines: authenticated strictly by the routine's secret hk_ token.
+    const localHook = req.method === 'POST' && url.pathname.match(/^\/api\/hooks\/([A-Za-z0-9_-]+)$/);
+    if (localHook) {
+      return void (async () => {
+        try {
+          const chunks: Buffer[] = [];
+          let total = 0;
+          for await (const c of req) {
+            total += (c as Buffer).length;
+            if (total > 64 * 1024) return send(res, 413, { error: 'Payload too large' });
+            chunks.push(c as Buffer);
+          }
+          const body = Buffer.concat(chunks).toString('utf8');
+          const ev = String(req.headers['x-github-event'] || req.headers['x-event-type'] || '') || undefined;
+          const out = await orch.fireWebhook({ token: localHook[1], event: ev, body });
+          send(res, 202, { ok: true, ...out });
+        } catch (e) {
+          send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
+        }
+      })();
+    }
+    if (url.pathname.startsWith('/api/')) {
+      // EventSource and <img> cannot send headers, so the event stream and attached files take the token in the query.
+      const inQuery = url.pathname === '/api/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname)));
+      const given = (inQuery && url.searchParams.get('t')) || header(req, 'token');
+      if (!given || !safeEqual(String(given), token)) return send(res, 401, { error: 'Missing or wrong token. Open the link the app printed.' });
+      return api(req, res, url);
+    }
+    return serveStatic(uiDir, url.pathname, res);
+  });
+
+  server.on('upgrade', async (req, socket, head) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    const sbx = url.pathname.match(SBX_PATH);
+    const t = sbx && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '') ? sandboxes.checkTicket(sbx[1]) : null;
+    if (!sbx || !t || t.who !== 'local') return refuse(socket);
+    try {
+      const { port } = await sandboxes.target(t.id);
+      // Each connection (noVNC reconnects on its own) brings back whatever part of the screen stopped.
+      void sandboxes.healScreen(t.id);
+      proxyUpgrade(req, socket, head, port, (sbx[2] || '/') + url.search);
+    } catch {
+      refuse(socket, 404);
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port ?? Number(process.env.SURFERS_PORT || 4317), '127.0.0.1', resolve);
+  });
+  const port = (server.address() as { port: number }).port;
+  // No window asked for the state (a server on its own): the chores run a little later anyway.
+  if (opts.deferChores) setTimeout(() => runChores(0), 10_000).unref();
+  const runtimeFile = path.join(dataDir, 'runtime.json');
+  try {
+    fs.writeFileSync(runtimeFile, JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+  } catch {}
+  mcp.relay = { base: `http://127.0.0.1:${port}/mcp-relay`, secret: relaySecret };
+  turnTools.base = `http://127.0.0.1:${port}`;
+  // A request from your phone, already opened and checked by relayLink, runs as if this Mac's window sent it.
+  // Sandbox screens reach your phone through the relay too (screen-relay.ts), with tickets only that phone can use.
+  relayLink.screens = sandboxes;
+  relayLink.local = async (method, p, headers, body) => {
+    const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { ...headers, 'x-surfers-token': token }, body: body ?? undefined });
+    const out: Record<string, string> = {};
+    for (const k of ['content-type', 'content-disposition']) {
+      const v = r.headers.get(k);
+      if (v) out[k] = v;
+    }
+    return { status: r.status, headers: out, body: Buffer.from(await r.arrayBuffer()) };
+  };
+  void relayLink.start();
+  return {
+    port,
+    token,
+    // In dev the UI is served by Vite on another port, so SURFERS_UI_URL points the printed link there.
+    url: `${process.env.SURFERS_UI_URL || `http://127.0.0.1:${port}`}/?t=${token}`,
+    orch,
+    store,
+    mcp,
+    relayLink,
+    tellDock,
+    notifier,
+    notifyAction,
+    async close() {
+      if (dockTimer) clearTimeout(dockTimer);
+      notifier.stop();
+      clearInterval(heartbeat);
+      clearInterval(waitTimer);
+      clearInterval(modelsTimer);
+      orch.stop();
+      usage.stop();
+      claudeUpdates.stop();
+      // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
+      procs.stopAll();
+      relayLink.stop();
+      githubSignIn.cancel();
+      mcp.oauth.stop();
+      for (const c of clients) c.end();
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+      store.close();
+      stateDelta.save(cursorFile, store.data, store.seq, stateFile);
+      recorder.close();
+      try {
+        const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+        if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
+      } catch {}
+    },
+  };
+}
+
+const FILE_PATH = /^\/api\/projects\/([\w-]+)\/files\/(f_[\w-]+)\/([^/]+)$/;
+const TASK_RAW_PATH = /^\/api\/tasks\/([\w-]+)\/files\/raw$/;
+
+/** The parts of a memory file a request may set. Left out: unchanged (or the default, for a new file). */
+function memoryFileBody(b: any): FileInput {
+  const out: FileInput = {};
+  if (b.path !== undefined) out.path = String(b.path);
+  if (typeof b.shared === 'boolean') out.shared = b.shared;
+  if (b.title !== undefined) out.title = String(b.title);
+  if (b.summary !== undefined) out.summary = String(b.summary);
+  return out;
+}
+
+function listOrFail(p: string) {
+  try {
+    return listFolders(p);
+  } catch (e) {
+    throw new HttpError(400, (e as Error).message);
+  }
+}
+
+function safeEqual(a: string, b: string) {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+function readJson(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (c) => {
+      raw += c;
+      if (raw.length > 1e6) reject(new HttpError(413, 'Too large'));
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new HttpError(400, 'Bad JSON'));
+      }
+    });
+  });
+}
+
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+
+function serveStatic(dir: string, pathname: string, res: http.ServerResponse) {
+  const rel = path.normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
+  let file = path.join(dir, rel);
+  if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dir, 'index.html');
+  if (!fs.existsSync(file)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    return res.end('UI not built. Run npm run build, or npm run dev for development.');
+  }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cacheControl(path.relative(dir, file)) });
+  fs.createReadStream(file).pipe(res);
+}
+
+/**
+ * How long the window may keep a UI file. Vite names what it builds into assets/ by content (index-BQ_w17FQ.js),
+ * so those never change under their name and WebKit may keep them, and their compiled code, for good. index.html
+ * names the current ones, so it is checked every launch.
+ */
+export function cacheControl(rel: string): string {
+  return /^assets\/[^/]+-[\w-]{8,}\.\w+$/.test(rel.split(path.sep).join('/')) ? 'public, max-age=31536000, immutable' : 'no-cache';
+}
+
+/** macOS only: puts text on the clipboard with pbcopy. Resolves false anywhere else or on failure. */
+function copyToClipboard(text: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const p = spawn('pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] });
+    p.on('error', () => resolve(false));
+    p.on('close', (code) => resolve(code === 0));
+    p.stdin.end(text);
+  });
+}
+
+/** Runs fn, turning its error into a 400 the page can show. */
+function bad<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    throw e instanceof HttpError ? e : new HttpError(400, (e as Error).message);
+  }
+}
+
+/** Opens Terminal in a folder. Mac only. */
+function openTerminal(dir: string) {
+  logOpen('in Terminal', dir);
+  if (process.platform === 'darwin') execFile('open', ['-a', 'Terminal', dir], () => undefined);
+  return { ok: true };
+}
+
+/** VS Code, then VS Code Insiders, by bundle id so it works wherever the app is installed. */
+const VSCODE_IDS = ['com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders'];
+
+/** Opens a folder in VS Code: by bundle id on a Mac, with the `code` command elsewhere. A 400 when it isn't installed. */
+async function openInVSCode(dir: string) {
+  logOpen('in VS Code', dir);
+  const run = (cmd: string, args: string[]) => new Promise<boolean>((resolve) => execFile(cmd, args, (err) => resolve(!err)));
+  if (process.platform === 'darwin') {
+    for (const id of VSCODE_IDS) if (await run('open', ['-b', id, dir])) return { ok: true };
+  } else if (await run('code', [dir])) return { ok: true };
+  throw new HttpError(400, "VS Code isn't installed on this computer. Copy the folder path to open it in another editor.");
+}
+
+/** Writes a file to your Downloads folder (a new name if one is there), shows it in Finder, and returns its path. */
+function saveToDownloads(name: string, text: string): string {
+  const dir = path.join(os.homedir(), 'Downloads');
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = path.extname(name);
+  let file = path.join(dir, name);
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${path.basename(name, ext)} ${n}${ext}`);
+  fs.writeFileSync(file, text);
+  revealFile(file);
+  return file;
+}
+
+const isFolder = (p: string) => {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** Makes the data folder the current folder, so nothing the app starts runs inside its own app bundle. */
+export function moveOutOfAppBundle(dir: string): void {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    process.chdir(dir);
+  } catch (e) {
+    console.error('Could not move into the data folder: ' + (e as Error).message);
+  }
+}
+
+const RECENT_GIT_TTL_MS = 15_000;
+let recentGitCache: { at: number; dirs: { dir: string; at: number }[] } | null = null;
+
+async function scanRecentGitDirs(): Promise<{ dir: string; at: number }[]> {
+  const now = Date.now();
+  if (recentGitCache && now - recentGitCache.at < RECENT_GIT_TTL_MS) return recentGitCache.dirs;
+  const home = os.homedir();
+  const roots = ['code', 'Code', 'Developer', 'Projects', 'projects', 'src', 'dev', 'repos', 'git', 'GitHub', 'workspace'].map((d) => path.join(home, d));
+  const seen = new Set<string>();
+  const found: { dir: string; at: number }[] = [];
+  await Promise.all(
+    roots.map(async (root) => {
+      let names: string[];
+      try {
+        names = await fs.promises.readdir(root);
+      } catch {
+        return;
+      }
+      await Promise.all(
+        names.slice(0, 400).map(async (n) => {
+          if (n.startsWith('.')) return;
+          const dir = path.join(root, n);
+          try {
+            const st = await fs.promises.stat(path.join(dir, '.git'));
+            const idx = await fs.promises.stat(path.join(dir, '.git', 'index')).then((s) => s.mtimeMs, () => st.mtimeMs);
+            const real = await fs.promises.realpath(dir);
+            if (!seen.has(real)) {
+              seen.add(real);
+              found.push({ dir: real, at: idx });
+            }
+          } catch {}
+        }),
+      );
+    }),
+  );
+  recentGitCache = { at: Date.now(), dirs: found };
+  return found;
+}
+
+/**
+ * Up to 6 git folders you touched lately, from the places people keep code (~/code, ~/Developer, ~/Projects…),
+ * one level down. Folders already in a project go last. Only reads folder names and dates.
+ */
+async function recentGitFolders(used: string[]): Promise<Folder[]> {
+  const found = [...(await scanRecentGitDirs())];
+  found.sort((a, b) => Number(used.includes(a.dir)) - Number(used.includes(b.dir)) || b.at - a.at);
+  const out = await Promise.all(found.slice(0, 6).map((f) => describeFolder(f.dir).catch(() => null)));
+  return out.filter((x): x is Folder => Boolean(x));
+}
+
+/** Selects the file in Finder (or opens its folder elsewhere). */
+function revealFile(file: string) {
+  logOpen('in Finder', file);
+  if (process.platform === 'darwin') execFile('open', ['-R', file], () => undefined);
+  else showFolder(path.dirname(file));
+  return { ok: true };
+}
+
+/** Puts a PNG or GIF on the Mac clipboard as an image. Elsewhere the page copies it itself. */
+function copyImage(file: string): Promise<boolean> {
+  if (process.platform !== 'darwin') return Promise.resolve(false);
+  const kind = file.endsWith('.gif') ? 'GIFf' : 'PNGf';
+  // The path goes in as an argument, never into the script text.
+  const lines = ['on run argv', `set the clipboard to (read (POSIX file (item 1 of argv)) as «class ${kind}»)`, 'end run'];
+  return new Promise((resolve) => execFile('osascript', [...lines.flatMap((l) => ['-e', l]), file], (err) => resolve(!err)));
+}
+
+/**
+ * The fake engine's stand-in for Claude Code's /usage data: a session a third used, a week past half.
+ * SURFERS_FAKE_USAGE=close or limited shows those states (the session at 92% or full, resetting in 70 minutes).
+ */
+function fakeClaudeUsage(): ClaudeUsageReply {
+  const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const mode = process.env.SURFERS_FAKE_USAGE;
+  const session = mode === 'limited' ? 100 : mode === 'close' ? 92 : 34;
+  return {
+    rate_limits_available: true,
+    rate_limits: { five_hour: { utilization: session, resets_at: iso((mode ? 70 : 130) * 60_000) }, seven_day: { utilization: 61, resets_at: iso(4 * 24 * 3600_000) } },
+  };
+}
+
+/** The fake engine's stand-in for your installed Claude Code, so Settings can be tried without one. */
+let fakeClaudeVersion = '2.5.3';
+function fakeClaudeCode(): ClaudeCodeView {
+  return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn: true };
+}
+/** On the fake engine a newer version is out until you update, which takes two seconds. */
+const fakeClaudeUpdate = {
+  view(): ClaudeCodeUpdateView {
+    const available = fakeClaudeVersion !== '2.6.0';
+    return { current: fakeClaudeVersion, latest: '2.6.0', channel: 'latest', install: 'homebrew', available, canUpdate: true };
+  },
+  async run() {
+    await new Promise((r) => setTimeout(r, Number(process.env.SURFERS_FAKE_CLAUDE_UPDATE_MS) || 2000));
+    if (process.env.SURFERS_FAKE_CLAUDE_UPDATE === 'fail') return { error: "The update didn't finish: Homebrew couldn't reach the internet." } as { version?: string; error?: string };
+    fakeClaudeVersion = '2.6.0';
+    return { version: fakeClaudeVersion } as { version?: string; error?: string };
+  },
+};
+
+/**
+ * macOS: opens Terminal running one command, through a small .command file that deletes itself.
+ * Opening a file needs no Automation permission, unlike scripting Terminal.
+ */
+async function openInTerminal(dataDir: string, argv: string[]) {
+  const dir = path.join(dataDir, 'tmp');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `claude-sign-in-${crypto.randomBytes(4).toString('hex')}.command`);
+  const q = (a: string) => "'" + a.replace(/'/g, `'\\''`) + "'";
+  fs.writeFileSync(file, `#!/bin/zsh -l\nrm -f ${q(file)}\n${argv.map(q).join(' ')}\necho\necho 'You can close this window and go back to Surfers.'\n`, { mode: 0o700 });
+  await new Promise<void>((resolve, reject) => execFile('open', ['-a', 'Terminal', file], (e) => (e ? reject(new HttpError(500, "Couldn't open Terminal: " + e.message)) : resolve())));
+}
+
+/**
+ * Checks a pasted xAI or Gemini key before saving it: its shape, then one free call (the models list).
+ * Without fx (fake mode) only the shape is checked.
+ */
+export async function checkAgentKey(name: 'xai' | 'gemini', key: string, fx?: typeof fetch): Promise<void> {
+  if (name === 'xai' && !/^xai-[\w-]{20,}$/.test(key)) throw new HttpError(400, 'That doesn’t look like an xAI API key. It starts with xai-.');
+  if (name === 'gemini' && !/^AIza[\w-]{30,}$/.test(key)) throw new HttpError(400, 'That doesn’t look like a Gemini API key. It starts with AIza.');
+  if (!fx) return;
+  const res =
+    name === 'xai'
+      ? await fx('https://api.x.ai/v1/models', { headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(15000) }).catch(() => null)
+      : await fx('https://generativelanguage.googleapis.com/v1beta/models', { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+  if (!res) throw new HttpError(400, `Couldn't reach ${name === 'xai' ? 'xAI' : 'Google'} to check the key. Try again in a moment.`);
+  if (res.status === 401 || res.status === 403 || res.status === 400) throw new HttpError(400, `${name === 'xai' ? 'xAI' : 'Google'} didn't accept that key.`);
+  if (!res.ok) throw new HttpError(400, `${name === 'xai' ? 'xAI' : 'Google'} answered ${res.status}. Try again in a moment.`);
+}
+
+/**
+ * One of the app's own request headers, x-surfers-<name>. Older phones and builds send x-ao-<name> (the Agent
+ * Orchestrator name), which still counts when the new one is missing.
+ */
+export function header(req: Pick<http.IncomingMessage, 'headers'>, name: 'name' | 'relay' | 'token'): string | undefined {
+  const v = req.headers['x-surfers-' + name] ?? req.headers['x-ao-' + name];
+  return typeof v === 'string' ? v : undefined;
+}
+
+/** Opens the link in the default browser. Best effort: if it fails, the printed link still works. */
+function openBrowser(url: string) {
+  logOpen('in the browser', url.replace(/([?&#](t|token|code)=)[^&#]*/g, '$1…'));
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  execFile(cmd, [url], (err) => err && console.log('Could not open the browser. Open the link above yourself.'));
+}
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMain) {
+  // The Mac app starts us inside Surfers.app. Everything we spawn without a folder of its own (claude doctor, installers,
+  // login shells) would start there too, and a write inside an app bundle is what macOS reports as "Surfers was
+  // prevented from modifying apps". The data folder is ours to write in.
+  // Before anything reads it: the data folder of the Agent Orchestrator days moves to the Surfers one.
+  if (!process.env.SURFERS_DATA_DIR) moveDataFolder({ ...dataFolders(), log: (l) => console.log(l) });
+  // Tasks' scratch folders too (scratch.ts), so running tasks keep their temporary files.
+  if (!process.env.SURFERS_SCRATCH_DIR) moveScratchRoot(os.tmpdir());
+  moveOutOfAppBundle(defaultDataDir());
+  startApp({ deferChores: true }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'EADDRINUSE') {
+      console.error(`Port ${process.env.SURFERS_PORT || 4317} is already in use. Surfers is probably running already, as the app or from \`make start\` in a terminal. Quit that one and try again.`);
+    } else console.error(e);
+    process.exit(1);
+  }).then((app) => {
+    if (!app) return;
+    console.log(`Surfers is running (${process.env.SURFERS_ENGINE === 'fake' ? 'fake engine' : 'Claude'}).`);
+    console.log('Open: ' + app.url);
+    app.tellDock();
+    if (process.env.SURFERS_OPEN === '1') openBrowser(app.url);
+    const stop = () => app.close().then(() => process.exit(0));
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    // Started by the Mac app: quit when the app goes away and closes our stdin.
+    if (process.env.SURFERS_PARENT_PIPE === '1') {
+      process.stdin.on('end', stop);
+      // The app also writes "Action: {json}" when you press a button on one of our notifications.
+      readline.createInterface({ input: process.stdin }).on('line', (line) => {
+        if (!line.startsWith('Action: ')) return;
+        try {
+          void app.notifyAction(JSON.parse(line.slice(8)));
+        } catch {
+          /* not ours */
+        }
+      });
+    }
+  });
+}
+
+/** Opens a web link in the owner's own default browser. Only http and https links. */
+/** Opens a folder the app already knows about in Finder (or the system file manager), or a file in its default app. */
+function showFolder(dir: string) {
+  logOpen(isFolder(dir) ? 'in Finder' : 'in its app', dir);
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [dir]] : process.platform === 'win32' ? ['explorer.exe', [dir]] : ['xdg-open', [dir]];
+  execFile(cmd, args, () => undefined);
+  return { ok: true };
+}
+
+function openExternal(url: string) {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new HttpError(400, 'That is not a web address');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new HttpError(400, 'Only web links can be opened');
+  logOpen('in the browser', u.origin + u.pathname);
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [u.href]] : process.platform === 'win32' ? ['explorer.exe', [u.href]] : ['xdg-open', [u.href]];
+  execFile(cmd, args, () => undefined);
+  return { ok: true };
+}
+
+/** This Mac's app and macOS versions and its model ("MacBook Pro"), for what Surfers counts. Asked once per launch. */
+async function macFacts(): Promise<{ appVersion?: string; osVersion?: string; model?: string }> {
+  const run = (cmd: string, args: string[]) => new Promise<string>((resolve) => execFile(cmd, args, { timeout: 5000 }, (err, out) => resolve(err ? '' : String(out).trim())));
+  const appVersion = process.env.SURFERS_APP_VERSION || undefined;
+  if (process.platform !== 'darwin') return { appVersion, osVersion: `${os.type()} ${os.release()}`.slice(0, 40) };
+  const [osVersion, hw] = await Promise.all([run('sw_vers', ['-productVersion']), run('system_profiler', ['SPHardwareDataType'])]);
+  const model = /Model Name:\s*(.+)/.exec(hw)?.[1]?.trim();
+  return { appVersion, ...(osVersion ? { osVersion: 'macOS ' + osVersion } : {}), ...(model ? { model: model.slice(0, 40) } : {}) };
+}

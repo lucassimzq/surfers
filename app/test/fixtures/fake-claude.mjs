@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// A stand-in for the `claude` command, for cli-engine tests. It speaks just enough of
+// `claude -p --output-format stream-json`: reads one user message, calls the app's MCP
+// endpoint (one app tool, then the permission tool for a Bash call), and prints messages.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import readline from 'node:readline';
+
+const args = process.argv.slice(2);
+const out = (m) => process.stdout.write(JSON.stringify(m) + '\n');
+if (args[0] === '--version') {
+  console.log('9.9.9 (Claude Code)');
+  process.exit(0);
+}
+if (args[0] === 'doctor') {
+  console.log('Claude Code doctor\n\nRunning: native (9.9.9)\nAuto-updates: enabled\nAuto-update channel: stable\n');
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({ loggedIn: process.env.FAKE_SIGNED_OUT !== '1', authMethod: 'claude.ai' }));
+  process.exit(0);
+}
+const flag = (n) => args[args.indexOf(n) + 1];
+const sessionId = args.includes('--resume') ? flag('--resume') : 'fake-session-1';
+if (sessionId === 'lost-session') {
+  // What Claude Code 2.1 prints for --resume with a session it doesn't have (checked on a Mac, Nov 2026).
+  console.error('No conversation found with session ID: lost-session');
+  out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, session_id: sessionId, errors: ['No conversation found with session ID: lost-session'] });
+  process.exit(0);
+}
+const rl = readline.createInterface({ input: process.stdin });
+const first = await new Promise((r) => rl.once('line', r));
+const msg = JSON.parse(first);
+// The get_usage control request behind /usage: answered without a prompt or a model.
+if (msg.type === 'control_request' && msg.request?.subtype === 'get_usage') {
+  const resets = new Date(Date.now() + 2 * 3600_000).toISOString();
+  out({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: msg.request_id, response: { rate_limits_available: true, rate_limits: { five_hour: { utilization: 34, resets_at: resets }, seven_day: { utilization: 61, resets_at: resets }, seven_day_opus: null } } },
+  });
+  rl.close();
+  process.exit(0);
+}
+// The initialize control request (the Agent SDK's handshake): its reply lists the models, in Claude Code 2.1's shape.
+if (msg.type === 'control_request' && msg.request?.subtype === 'initialize') {
+  const e5 = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const models =
+    process.env.FAKE_MODELS === 'none'
+      ? []
+      : [
+          { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5', supportsEffort: true, supportedEffortLevels: e5 },
+          { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work', supportsEffort: true, supportedEffortLevels: e5 },
+          { value: 'nova', resolvedModel: 'claude-nova-6', displayName: 'Nova 6', description: 'A new one', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] },
+          { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest', supportsEffort: false },
+          { value: 'claude-opus-4-8', resolvedModel: 'claude-opus-4-8', displayName: 'Opus 4.8', description: 'Older', supportsEffort: true, supportedEffortLevels: e5 },
+        ];
+  out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: { commands: [], agents: [], models, account: {} } } });
+  rl.close();
+  process.exit(0);
+}
+const prompt = msg.message.content.find((c) => c.type === 'text').text;
+out({ type: 'system', subtype: 'init', session_id: sessionId });
+if (process.env.FAKE_LIMIT === '1') {
+  // A plan limit reached mid-turn: the event, Claude Code's own notice, and an error result.
+  out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.floor(Date.now() / 1000) + 3600, utilization: 1 }, session_id: sessionId });
+  out({ type: 'assistant', parent_tool_use_id: null, error: 'rate_limit', message: { content: [{ type: 'text', text: "You've hit your limit" }] } });
+  out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit", session_id: sessionId });
+  process.exit(1);
+}
+if (process.env.FAKE_SIGNED_OUT === '1') {
+  out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: sessionId });
+  process.exit(1);
+}
+const cfg = JSON.parse(flag('--mcp-config')).mcpServers.surfers;
+const client = new Client({ name: 'fake-claude', version: '0' });
+await client.connect(new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers } }));
+const tools = (await client.listTools()).tools.map((t) => t.name);
+out({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', name: 'mcp__surfers__remember', input: { text: prompt } }] } });
+const saved = await client.callTool({ name: 'remember', arguments: { text: prompt } });
+const tool = flag('--permission-prompt-tool').replace(/^mcp__surfers__/, '');
+const verdict = JSON.parse((await client.callTool({ name: tool, arguments: { tool_name: 'Bash', input: { command: 'npm test' }, tool_use_id: 't1' } })).content[0].text);
+await client.close();
+out({
+  type: 'assistant',
+  parent_tool_use_id: null,
+  message: { content: [{ type: 'text', text: JSON.stringify({ tools, saved: saved.content[0].text, verdict, apiKey: !!process.env.ANTHROPIC_API_KEY, tmp: [process.env.TMPDIR, process.env.TMP, process.env.TEMP], args }) }] },
+});
+out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: sessionId });
+rl.close();

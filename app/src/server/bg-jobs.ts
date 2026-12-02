@@ -1,0 +1,207 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { BackgroundJob } from '../shared/types.js';
+import { HttpError, newId } from './store.js';
+
+const MAX_MEM_LINES = 150;
+const SNAPSHOT_TAIL_LINES = 40;
+
+interface LiveJob {
+  job: BackgroundJob;
+  child?: ChildProcess;
+  stream?: fs.WriteStream;
+  lines: string[];
+  partial: string;
+  manuallyStopped: boolean;
+}
+
+/**
+ * App-managed background shell jobs for tasks. Survives across agent turns (unlike engine-local shells that die
+ * when a turn ends), streams output to a rolling tail and a scratch log file, and notifies the orchestrator on exit
+ * so the task automatically wakes up with the result across all 5 engines.
+ */
+export class BackgroundJobs {
+  private entries = new Map<string, LiveJob>();
+  private notifyTimer: NodeJS.Timeout | null = null;
+
+  /** Called whenever a job starts, streams output (throttled), or exits. */
+  onChange = () => {};
+  /** Called once when a job finishes, fails, or is stopped. */
+  onExit: (job: BackgroundJob) => void = () => {};
+
+  list(taskId?: string): BackgroundJob[] {
+    const out: BackgroundJob[] = [];
+    for (const e of this.entries.values()) {
+      if (!taskId || e.job.taskId === taskId) out.push({ ...e.job });
+    }
+    return out.sort((a, b) => a.startedAt - b.startedAt);
+  }
+
+  runningFor(taskId: string): BackgroundJob[] {
+    return this.list(taskId).filter((j) => j.status === 'running');
+  }
+
+  get(id: string): BackgroundJob | undefined {
+    const e = this.entries.get(id);
+    return e ? { ...e.job } : undefined;
+  }
+
+  start(opts: {
+    projectId: string;
+    taskId: string;
+    label: string;
+    command: string;
+    cwd: string;
+    env?: Record<string, string>;
+    logDir: string;
+  }): BackgroundJob {
+    const id = newId('job');
+    fs.mkdirSync(opts.logDir, { recursive: true, mode: 0o700 });
+    const logPath = path.join(opts.logDir, `${id}.log`);
+    const stream = fs.createWriteStream(logPath, { flags: 'a', mode: 0o600 });
+    const job: BackgroundJob = {
+      id,
+      projectId: opts.projectId,
+      taskId: opts.taskId,
+      label: opts.label.trim().slice(0, 80) || opts.command.trim().slice(0, 50),
+      command: opts.command,
+      cwd: opts.cwd,
+      status: 'running',
+      startedAt: Date.now(),
+      tail: '',
+      logPath,
+    };
+    const entry: LiveJob = { job, stream, lines: [], partial: '', manuallyStopped: false };
+    this.entries.set(id, entry);
+
+    const shell = process.platform === 'win32' ? 'cmd' : '/bin/sh';
+    const args = process.platform === 'win32' ? ['/c', opts.command] : ['-c', opts.command];
+    const child = spawn(shell, args, {
+      cwd: opts.cwd,
+      env: { ...process.env, ...opts.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    });
+    entry.child = child;
+
+    const pushChunk = (buf: Buffer | string) => {
+      const s = typeof buf === 'string' ? buf : buf.toString('utf8');
+      try {
+        stream.write(s);
+      } catch {}
+      const parts = (entry.partial + s).split(/\r?\n/);
+      entry.partial = parts.pop() || '';
+      for (const line of parts) entry.lines.push(line);
+      if (entry.lines.length > MAX_MEM_LINES) entry.lines.splice(0, entry.lines.length - MAX_MEM_LINES);
+      const preview = [...entry.lines, ...(entry.partial ? [entry.partial] : [])].slice(-SNAPSHOT_TAIL_LINES).join('\n');
+      entry.job.tail = preview.slice(-4000);
+      this.scheduleNotify();
+    };
+
+    child.stdout?.on('data', pushChunk);
+    child.stderr?.on('data', pushChunk);
+
+    let finished = false;
+    const finish = (code: number | null, err?: Error) => {
+      if (finished) return;
+      finished = true;
+      if (err) pushChunk(`\n[error] ${err.message}\n`);
+      if (entry.partial) {
+        entry.lines.push(entry.partial);
+        entry.partial = '';
+      }
+      entry.job.tail = entry.lines.slice(-SNAPSHOT_TAIL_LINES).join('\n').slice(-4000);
+      entry.job.exitCode = code;
+      entry.job.endedAt = Date.now();
+      entry.job.status = entry.manuallyStopped ? 'stopped' : code === 0 ? 'done' : 'failed';
+      entry.child = undefined;
+      try {
+        stream.end();
+      } catch {}
+      this.flushNotify();
+      this.onExit({ ...entry.job });
+    };
+
+    child.on('error', (err) => finish(null, err));
+    child.on('close', (code) => finish(code));
+
+    this.flushNotify();
+    return { ...job };
+  }
+
+  readLog(id: string, tailLines = 120): { job: BackgroundJob; text: string } {
+    const entry = this.entries.get(id);
+    if (!entry) throw new HttpError(404, 'No such background job');
+    const max = Math.max(10, Math.min(500, Number.isFinite(tailLines) ? tailLines : 120));
+    let text = [...entry.lines, ...(entry.partial ? [entry.partial] : [])].slice(-max).join('\n');
+    if (entry.job.logPath && fs.existsSync(entry.job.logPath)) {
+      try {
+        const raw = fs.readFileSync(entry.job.logPath, 'utf8');
+        const all = raw.split(/\r?\n/);
+        text = all.slice(-max).join('\n');
+      } catch {}
+    }
+    return { job: { ...entry.job }, text };
+  }
+
+  stop(id: string): BackgroundJob {
+    const entry = this.entries.get(id);
+    if (!entry) throw new HttpError(404, 'No such background job');
+    if (entry.job.status !== 'running') return { ...entry.job };
+    entry.manuallyStopped = true;
+    const child = entry.child;
+    if (child && child.pid) {
+      killTree(child.pid, 'SIGTERM');
+      const pid = child.pid;
+      const t = setTimeout(() => {
+        if (entry.job.status === 'running') killTree(pid, 'SIGKILL');
+      }, 2000);
+      t.unref?.();
+    }
+    return { ...entry.job };
+  }
+
+  stopForTask(taskId: string) {
+    for (const [id, entry] of [...this.entries]) {
+      if (entry.job.taskId !== taskId) continue;
+      if (entry.job.status === 'running') this.stop(id);
+      this.entries.delete(id);
+    }
+    this.flushNotify();
+  }
+
+  stopAll() {
+    if (this.notifyTimer) clearTimeout(this.notifyTimer);
+    this.notifyTimer = null;
+    for (const [id, entry] of this.entries) {
+      if (entry.job.status === 'running') this.stop(id);
+    }
+  }
+
+  private scheduleNotify() {
+    if (this.notifyTimer) return;
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      this.onChange();
+    }, 300);
+    this.notifyTimer.unref?.();
+  }
+
+  private flushNotify() {
+    if (this.notifyTimer) clearTimeout(this.notifyTimer);
+    this.notifyTimer = null;
+    this.onChange();
+  }
+}
+
+function killTree(pid: number, sig: NodeJS.Signals) {
+  try {
+    if (process.platform !== 'win32') process.kill(-pid, sig);
+    else process.kill(pid, sig);
+  } catch {
+    try {
+      process.kill(pid, sig);
+    } catch {}
+  }
+}

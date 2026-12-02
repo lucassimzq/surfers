@@ -1,0 +1,286 @@
+# Phone access
+
+What the iPhone app can ask the Mac app. Both sign in with the same Google account and meet at the relay; every call below travels sealed end to end inside a room message (see `docs/relay-api.md`, "What the apps put inside data"). The Mac side is `app/src/server/relay-link.ts`; the tests are `app/test/relay-link.test.ts`.
+
+Tailscale, the pairing code and the `x-ao-device` token are gone. A call's path, method, JSON body and answer are the same as before.
+
+**Smaller answers (since 2026-11-22).** Send `accept-encoding: deflate` in a request's headers and big JSON answers, like `GET /api/state`, come deflated with `content-encoding: deflate` (docs/relay-api.md, "Deflated answers"). It's optional both ways: inflate only when the answer says so.
+
+## What your phone can call
+
+Most of what the Mac window does day to day, with the same paths and JSON. Types are in `app/src/shared/types.ts`. The list itself is `PHONE_ROUTES` in `relay-link.ts`; `app/test/phone-routes.test.ts` checks every call the iPhone app makes against it (and scans the iPhone sources when that repo sits next to this one). Macs before 2026-11-30 answer 404 to four of the calls below: `POST /api/messages/:id/thread`, `POST /api/threads/:id/resolve`, `GET`/`PUT /api/projects/:id/commit-as` and `POST /api/computers/docker/open`.
+
+| Call | For |
+|---|---|
+| `GET /api/state` | Everything: projects, bots, tasks, messages, notes, MCP servers, and plan limits per AI (`usage`, only for AIs whose program reports them) (`Snapshot`). `claudeCode` (the Mac's Claude Code update check) is for the Mac only; the phone can ignore it |
+| `GET /api/state/delta?since=` | Incremental state sync (since 2026-11-27). Without `since` (or when the cursor is unknown or too old), answers `{ full: true, cursor, state }`. With a recent `since`, answers `{ full: false, cursor, unchanged?: true, collections?, settings?, usage?, sideOrder? }` containing only changed/removed items. Older Macs answer 404; fall back to `GET /api/state`. Since 2026-11-30 a cursor outlives a Mac restart (quit normally, not a crash): the Mac keeps its epoch and last 60 steps, so a phone that reconnects gets a delta instead of everything. The cursor's shape (`epoch:seq`) is unchanged; treat it as opaque |
+| Events | No stream: the Mac sends a sealed `{ t: "event", what: "changed" }` to each connected device. Fetch the state again on each. Ignore other words. When the Mac isn't in the room's `online` list, it is asleep or the app is closed |
+| `GET /api/accounts` | `{ claude: { set }, github: { set, login }, bitbucket: { set, login } }`: whether a Claude key and Git sign-ins exist, and the Git login names. Never the values. The Mac's own, longer answer (how Claude is paid for, OpenAI, image makers, sign-ins in progress) is not sent to a phone |
+| `POST /api/projects` `{ name, kind, job, avatar, avatarAccessory?, folders, agent, model, effort, mcp }` | Make a project or a bot (`kind: "bot"`). `agent` is one of `AGENT_IDS` (`claude`, `codex` = ChatGPT, `grok`, `gemini`, `antigravity`; Macs before 2026-11-23 have no `antigravity`); left out, the Mac's default agent. A model or effort that agent doesn't offer is swapped for its nearest one. `folders` are paths on the Mac. `avatar` is a cat breed id from `GET /api/avatars` (left out, the Mac guesses it from the name); optional `avatarAccessory` picks any surfer accessory or `"none"` (left out, uses the breed's default) |
+| `PUT /api/projects/order` `{ ids: ["p_…", "g_…", …] }` | Your own order of the one list of bots and groups, mixed, the same as the Mac's sidebar. The listed ids go first, in that order; ids left out keep their order after them; unknown and repeated ids are ignored. Answers `{ ids }`, the whole new mixed order, also kept as `Snapshot.sideOrder`. Show the list as `sideIds(projects, groups, sideOrder)` (`app/src/shared/order.ts`): ids not in `sideOrder` yet (groups, then bots, each in snapshot order) go on top, then `sideOrder`. Don't sort it yourself. `projects` and `groups` also come in this order, for phones that only know one of them. A Mac from before 2026-11-21 answers 404: keep the order on the phone then, with ones it hasn't seen on top, and say nothing |
+| `PATCH /api/projects/:id` | Rename, job, avatar (`avatar`, one of the cat breed ids; `avatarAccessory`, one of the accessory ids or `null` to reset to the breed default), folders, main agent (`agent`), model, effort, sandbox (`computer`), MCP servers (`mcp`), command setting (`commands`), always-allowed commands (`allowCommands`) |
+| `DELETE /api/projects/:id`, `POST /api/projects/:id/stop` | Delete, or stop the lead |
+| `GET /api/folders?path=` | The folders inside one folder of your home, by name, for picking a project's folders. Nothing outside your home folder, and no hidden folders |
+| `POST /api/folders/describe` `{ path }` | Whether a folder is a repo, and where its remote is |
+| `POST /api/projects/:id/messages` `{ text, attachments }` | Message a lead or a bot. If the project's AI isn't connected, or hit its usage limit, the message is kept with `waiting: true`, and one `system` message carries `blocked: { agent, why: 'off' \| 'limit', resetAt? }`. Show it as a card: switch to a connected AI with `PATCH /api/projects/:id` `{ agent }` (that sends the waiting messages), or Try again. Waiting messages also go by themselves once that AI is ready or `resetAt` passes |
+| `POST /api/projects/:id/retry` | Try the waiting messages again now |
+| `POST /api/tips` `{ id }` | A one-time tip was seen (`first-task`, `first-ask`, `memory`, or a new id). `settings.tipsSeen` in the state lists them, shared with the Mac |
+| `POST /api/projects/:id/uploads`, `GET /api/projects/:id/files/:fileId/:name` | Attach a file (the body is the file, its name in `x-surfers-name`), and read one back |
+| `POST /api/workflows` `{ name, steps, copyOf? }`, `PATCH /api/workflows/:id` `{ name?, steps?, isDefault? }`, `DELETE /api/workflows/:id` | Workflows from Settings (`Snapshot.workflows`, `Workflow` in types.ts). `steps` is the whole ordered list of `{ id?, title, text?, proof?: { screenshots?, command?, link?, custom? } }`; empty titles are dropped. The first workflow made becomes the default (`settings.defaultWorkflow`); new projects and bots start on it. Pick one per project with `PATCH /api/projects/:id` `{ workflow: id \| null }` |
+| Artifacts (messages with role `artifact`) | A page, document or picture an agent showed you with `show_artifact`. `text` is its title, `attachments[0]` the kept copy (read it with `GET /api/projects/:id/files/:fileId/:name`, always sent as `application/octet-stream`), `artifact.old` is true once a newer one with the same title came in that chat. Show it as a card; open a new one (not old, under 20 seconds old) by itself when its chat is on screen. Which viewer comes from the file name (`html`, `markdown`, `image`, `pdf`, see `file-kinds.ts`). Run HTML with JavaScript but with the policy and link script in `app/src/shared/page-frame.ts` first in its head, in a web view with no cookies or storage shared with the app |
+| Apps (artifacts with `artifact.app`) | An artifact you come back to: a page that keeps its own data in the bot's live store. It belongs to the bot, not one chat: `artifact.old` is set on every older version with the same title in any of the bot's chats (lead and tasks, never group messages), and `artifact.icon` is the emoji on its icon (empty: the title's first letter; an update without one keeps the last). List a bot's Apps with `botApps(messages, projectId)` in `app/src/shared/apps.ts` (newest version per title, newest first; icon colour from `appTint(title)`). Show them in an Apps pill next to Artifacts (Artifacts lists only non-App artifacts of the chat) and on the bot's page; opening one from either shows it over the chat you're in, so notes go to that chat |
+| Group Apps (`artifact.groupId`) | An App made in a group thread belongs to the group, not its bot: `artifact.groupId` is set, and the message's `projectId` is the bot that made it (notes on it go to that bot in the thread). Its page reads the group's live store: use `appOwner(m)` (`artifact.groupId` or `projectId`) as the id in `GET /api/projects/:id/data` and `POST /api/projects/:id/data/mutate` (both take a group id too), and `Group.dataRev` for refreshes. Versions and `old` are counted per owner and title (`sameApp`), so any crew member updating it makes the next version. `botApps` leaves group Apps out; `groupAppList(messages, groupId, members)` gives a thread's Apps pill: `own` (the group's) and `crew` (each member's Apps, shared while in the group). A `data` line's `dataChange.store` names the store it changed when it isn't the message's bot; Undo uses it. Deleting a group drops its store and turns its Apps into plain artifacts |
+| `POST /api/tasks/:id/messages` `{ text }` | Message a task. Sent to a Done task, it reopens it, the same as on the Mac: see [Done, reopening, Fixed and left, Next](#done-reopening-fixed-and-left-next) |
+| `POST /api/tasks/:id/answer` `{ questionId, answer }` | Answer a question or a permission card. `answer` is one of the question's `options`. A question with `step: true` is about a workflow step the task couldn't finish; its options include `Skip this step` |
+| `POST /api/messages/:id/thread` | Reply in thread (your message) or Move to a thread (a bot reply: the message of yours it answered) in a bot's chat. Starts a task that hangs under that message, or returns the one already there. Returns the `Task` |
+| `POST /api/forms/:messageId/draft` `{ draft, step }` | Save a half-filled form (a message with role `form`), so the Mac and the phone show the same draft and step. `draft` is `{ [questionId]: { value?, status?: 'skipped' \| 'prefer_not', detail?, guess? } }` |
+| `POST /api/forms/:messageId/answer` `{ draft }` | Send a form. The agent's next turn starts with the answers. Sending a sent form again sends only what changed; 400 if nothing did |
+| `PATCH /api/tasks/:id` `{ agent, model, effort }`, `POST /api/tasks/:id/stop`, `DELETE /api/tasks/:id` | Change a task's agent or model, stop it, delete it. A new agent picks up the conversation so far on its next turn |
+| `GET /api/avatars` | The faces and accessories: `{ avatars: [{ id, name, about, defaultAccessory }], accessories: [{ id, name }], app: "british-shorthair" }`. Every project carries `avatar` (one of the 12 cat breed ids; older ones get the least used cat when the Mac starts) and optional `avatarAccessory` (missing uses the breed's default; `"none"` is bare). Rendered as standard vector cats in each app. An `avatarColor` from an older phone is ignored |
+| `GET /api/agents` | Main agents: `AgentsView` (default agent, and per agent its state line, tone, and models). The SSE stream sends `agents` when it changes |
+| `POST /api/agents/default` `{ agent }`, `POST /api/agents/:agent/models` | Pick the default agent for new projects; ask an agent for its newest models. Installing an agent, signing in and API keys stay on the Mac |
+| `GET /api/tasks/:id/review`, `GET /api/tasks/:id/diff?folder=&file=` | A task's changes |
+| `GET /api/tasks/:id/files/text?path=&colour=1` | A file the task wrote, as text for the viewer: `{ text, size, truncated, binary }` (first 2 MB). With `colour=1`, also `lines`: one HTML string per line using only `<span class="sx-kw|str|num|fn|type|com">` and the entities `&amp; &lt; &gt; &quot;`, or null when it stays plain. Which viewer to use comes from the name, see `app/src/shared/file-kinds.ts` |
+| `GET /api/tasks/:id/files/raw?path=` | A task's file itself. Images (png, jpg, gif, webp, svg) and PDFs come inline with their type; anything else as `application/octet-stream`, for Quick Look or Share |
+| `POST /api/tasks/:id/merge`, `/open-pr`, `/send-back` `{ note }`, `POST /api/prs/refresh` | Merge here (into the Mac's folder), open a pull request, send back with a note. `POST /api/prs/refresh` checks open pull requests on GitHub or Bitbucket now; call it when the app opens or comes back to the front |
+| Pull requests (`Snapshot.prs`, `PullRequest` in types.ts) | `state` (`open`, `merged`, `closed`, `untracked`), `checks` (`pass`, `fail`, `pending`, `none`), `draft`, and `mergeable?: 'clean' \| 'conflicts' \| 'blocked' \| 'unknown'`: whether GitHub would merge it (behind or with optional checks failing counts as `clean`; `unknown` while GitHub works it out). Only on open GitHub pull requests; not set for Bitbucket. `taskId` is the task that opened it; `alsoTasks?: string[]` lists other tasks that pushed to its branch, and a task's list should include those too (one pull request, several tasks) |
+| `POST /api/tasks/:id/merge-task` | Merge on a Ready notification: the same as the lead's `merge_task`. Pull requests are merged on GitHub or Bitbucket (opened first when missing, squash), repos without a remote are merged into the Mac's folder, and the task is Done. Nothing more is asked. Answers `{ said }`, one line on what happened |
+| `POST /api/tasks/:id/update-base` | Update from main: bring the base branch's newer commits into the task's copy. Answers `{ updated, clashes }`; on clashes the task is asked to sort them out |
+| `GET /api/projects/:id/copy-settings` | Project settings, "Set up each copy": `CopySettingsView`. Change it with `PATCH /api/projects/:id` `{ workIn: 'copy' \| 'folder', setup: { [folderPath]: command \| null }, copyFiles: string[] \| null, keepMergedBranches }` |
+| `GET /api/projects/:id/commit-as` | Details, "Commits as": who the project's commits are by, `CommitAsView` (`setting`, `git`, `github?`, `current`, `warn?`, `hint?`). Change it with `PUT` `{ use: 'git' \| 'github' \| 'custom', name?, email? }`. `Project.commitAs` and `Project.commitRefused` are in the snapshot |
+| `GET /api/copies?sizes=1`, `POST /api/copies/remove` `{ paths }` | Settings, Storage: every task copy (`CopyView[]`), and removing left-behind ones (branches stay) |
+| `POST /api/tasks/:id/done` | Mark as resolved: the task turns `done` with the line "Marked resolved.", without merging and without an agent turn. A working task stops first (Macs before 2026-11-22 answer 409 "This task is still working. Stop it first." instead). Its branch stays, and a message reopens it. Show it as "Mark as resolved" in the task's ⋯ menu, not as a button; hide it on `done` tasks |
+| `POST /api/projects/:id/seen`, `POST /api/tasks/:id/seen` | Clear unread |
+| Memory | A library of files since 2026-11-21: see [Memory library](#memory-library) below. The older calls in the next rows still work for older phone builds |
+| `POST /api/notes` `{ projectId, text, fileId? }`, `POST /api/notes/:id/keep`, `DELETE /api/notes/:id` | Memory: add (into a file with `fileId`; without it, among the older notes not in a file), keep (old state only), delete |
+| `PATCH /api/notes/:id` `{ text?, fileId?, projectId? }` | Memory: change a note's words (409 if the same words are already there), or move it with `fileId` (another file's id, or `null` to take it out of files; `projectId` says which project a shared note lands in) |
+| `POST /api/projects/:id/memory/seen` `{ unsorted? }` | Memory was opened. No body: clears New on every note and file of the project (what older builds send). `{ unsorted: true }`: only the older notes; files clear one by one with `POST /api/memory/files/:id/seen` |
+| `POST /api/messages/:id/undo-memory` | Undo on a `role: 'memory'` chat line: takes back the save, change or removal. Undoing a save that made a new file removes the file too, if nothing else went in |
+| `GET /api/computers`, `PATCH /api/computers/:id`, `POST /api/computers/:id/start`, `/stop` | Sandboxes that exist (with optional `sizeBytes`, `waking`, `active`, `shell`, `localhostBridge`, `viewport`, `attached`), configuring one (`{ name?, shell?, localhostBridge?, viewport? }`), and starting or stopping one |
+| `POST /api/computers/docker/open` `{ start? }` | Docker (or OrbStack) is closed on the Mac: opens it there, and starts sandbox `start` once it is up. 400 when the Mac has no Docker app to open |
+| `POST /api/computers/:id/screen` | `{ url, relay: true }`: the sandbox's live screen, a noVNC page whose files and websocket go through the relay (docs/relay-api.md, "Sandbox screens"). Macs from before 2026-11-27 answer 404 |
+| `POST /api/projects/:id/computer/open` `{ url }` | Open a link in the project's sandbox |
+
+Left on the Mac on purpose, and answered 404 from this side:
+
+- Accounts: the Claude key, Git sign-ins and tokens.
+- The MCP server library, its secrets and its browser sign-ins. (A phone can switch a project's servers on and off.)
+- Installing and removing sandboxes.
+- Developer mode and its recordings of raw requests to Claude.
+- Image makers: OpenAI sign-in, image models on the Mac, your own image servers.
+- Paying for Claude with a Claude Code sign-in.
+- Your account and devices: signing in or out on the Mac, and the Mac's device list. (The phone has its own sign-in and can remove devices through the relay.)
+- Things that only make sense at the Mac: the folder picker window, Show in Finder, opening a link in the Mac's browser.
+
+Your phone can already ask an agent to run a command and then allow it, so this list is about keeping secrets on the Mac, not about making the phone harmless. Treat a signed-in phone like the Mac itself.
+
+**Less history in the state (since 2026-11-30).** `Task.steps` keeps only the latest tool step while a task works (every step is in its runs, `run.phases[].steps`), and resolved tasks with runs have none. `Worktree.changed` lists at most 300 names. Older Macs send the full lists; read both shapes.
+
+## Notifications
+
+The Mac decides when (`app/src/server/notify.ts`), seals what to say for each phone and hands it to the relay, which sends it to Apple with the app's own APNs key (`docs/relay-api.md`, "Notifications"). Nobody sets up a key: the phone signs itself up with the relay (`PUT /v1/push`) once notifications are allowed on it, and Settings, Devices on the Mac shows "Notifications on" for it. The tests are `app/test/notify.test.ts`, `app/test/phone-push.test.ts`, `app/test/relay-link.test.ts` and `relay/test/push.test.ts`.
+
+**When.** Fixed, no settings. Only while the owner is away from the Mac: no keyboard or mouse for 5 minutes, or the screen locked. A notification that came up while the owner was at the Mac is pushed once they've been away 5 minutes, if it's still open. Never for the chat open in the Mac's focused window.
+
+- Needs you: a task asks to run a command or use a tool (permission prompt), asks a question (`ask_user`) or opens a form (`ask_form`), a lead or bot opens a form, or any of them ends a reply with a `> [!CHOOSE]` card.
+- Ready: a task became Ready and hasn't been opened since.
+- Ready: a task with nothing to merge that the Mac keeps Ready (files it made, or changes still coming) uses category `NEEDS` (Open only), not `READY`'s Review and Merge.
+- Done: a task became Done (merged, finished with nothing to merge, closed, or marked as resolved), or a lead or bot finished a reply that hasn't been seen.
+- Several from one project within about 2.5 seconds come as one: "3 tasks are ready", "2 things need you", "2 need you, 1 is ready". A group has no `taskId` or `askId`, and its category is `NEEDS` when anything in it needs you, else `DONE` (no buttons).
+
+**What the phone opens** (sealed inside the push, `t: "notify"`):
+
+```json
+{"t": "notify", "title": "Fix the login button", "body": "Needs you: npm publish", "category": "NEEDS_PERMISSION", "threadId": "p_…",
+ "ao": {"kind": "needs", "projectId": "p_…", "taskId": "t_…", "askId": "q_…", "id": "needs:t_…:q_…"}}
+```
+
+- `title`: the task's title, or the project or bot name for a lead or bot (and for a group). At most 100 characters.
+- `body`: "Needs you: " plus the command, question, form title or choice question; "Ready: " plus the task's one-line summary; "Done: " plus one line (how the task ended, or the reply's first line). One line, at most 140 characters.
+- `category`: set it as the notification's category. `NEEDS_PERMISSION` (buttons Allow, Deny, Open), `NEEDS` (Open), `READY` (Review, Merge), `DONE` (none; a tap opens it). `threadId`: set it as the thread, one per project.
+- The push's own `badge` is how many things need the owner (the Mac's Dock shows the same number), not unread messages.
+- `ao.kind`: `needs`, `ready` or `done`. `taskId` is there for tasks, left out for a lead or bot. `askId` is there for questions: the task's `question.id` for a task (permission prompt, question or form), the form message's id for a lead or bot form. Left out for choice cards.
+- `ao.id`: the notification's id, stable for one thing. Keep it in the notification's `userInfo` so a clear can find it. Treat it as opaque. An update to the same thing replaces the old alert (the relay gets a hash of it as `apns-collapse-id`).
+
+**Taking one back.** Once it's answered or seen anywhere (the Mac window, a Mac notification, the phone), a background push carries `{"t": "clear", "ids": ["needs:t_…:q_…"]}` and the badge. Remove delivered notifications whose `ao.id` is in `ids`, and set the badge. iOS may hold back background pushes, so the next alert's badge and fetching `/api/state` on open put things right too.
+
+**Buttons.** All through calls already listed above:
+
+- Allow, Deny: `POST /api/tasks/:taskId/answer` `{ questionId: askId, answer: "Allow" | "Deny" }`. 409 means it was already answered.
+- Merge: `POST /api/tasks/:taskId/merge-task`.
+- Review: open the task (its Next card is under its final reply). Open, or a tap: open the task, or the project's chat when there is no `taskId`. Opening marks it seen as usual (`POST /api/tasks/:id/seen`, `POST /api/projects/:id/seen`).
+
+## Memory library
+
+Memory is a library of short markdown files, so a session starts with a small index instead of every note (docs/spec.md, Memory). Types are in `app/src/shared/types.ts`: `MemoryFile`, `MemoryFileView`, `MemoryTree`, `MemorySort`, `SortedFile`, `Note`. The Mac's screen is `app/src/ui/memory.tsx`; the shared logic (what a project sees, which file wins) is `app/src/shared/memory.ts`, so the phone can copy it or just call the tree.
+
+**The model.**
+
+- Two libraries. Each project's own (a file's `projectId` is the project) and one shared by every project and bot (`projectId` is `"shared"`, `SHARED_MEMORY`).
+- A file: `{ id, projectId, path, title, summary, unseen?, createdAt, updatedAt }`. `path` is lower case folders and a name ending in `.md`, like `design/rules.md`; folders exist only as path prefixes. Paths you send are cleaned the same way (`" Design/Rules "` becomes `design/rules.md`).
+- A note sits in a file when it has `fileId`. A note without one is an older note from before the library: sessions still get those in full until the owner accepts Sort into files. Notes keep `source`, `unseen` (New), `was` and `changedAt` (the struck-through old words, for `WAS_FOR`).
+- There is no setting for when a file loads: sessions see every file's path and summary and agents open what they need. So the summary is the one thing that decides whether a file gets read; show it under the title and let the owner change it.
+- A project file wins over a shared file at the same path. The tree marks the shared one `replaced: true`; show "This project has its own <path>, so sessions here use that one instead."
+- New: a file shows New while `unseen` is true or any of its notes is `unseen`. Opening the file clears both (`POST /api/memory/files/:id/seen`). The Memory tab has a dot while anything the project sees is New (`memoryUnseen` in `shared/memory.ts`).
+- `Snapshot.memoryFiles` (in `GET /api/state`) holds every file of every project and the shared library, so the phone can build the tree itself; `GET /api/projects/:id/memory` builds it for you.
+
+**Calls.** All JSON. Errors are `{ error }` with 400 (bad input), 404 (gone) or 409 (that path, or those words, are already there).
+
+| Call | For |
+|---|---|
+| `GET /api/projects/:id/memory` | The tree, `MemoryTree`: `project`, `shared` (each a `MemoryFileView`: the file plus `shared`, `notes` (count) and `replaced?`), `unsorted` (older notes) and `sort` while a Sort into files is working, ready or failed. Show the groups as This project, Shared by all projects, and Not sorted yet ("Older notes") when `unsorted` isn't empty |
+| `GET /api/memory/files/:id` | One file: `{ file, notes }` |
+| `POST /api/projects/:id/memory/files` `{ path, shared?, title?, summary? }` | Make a file in this project's library (or the shared one with `shared: true`). Title defaults from the path (`git/rules.md` is "Git rules") |
+| `PATCH /api/memory/files/:id` `{ path?, title?, summary?, shared?, projectId? }` | Rename (a new `path` may change its folder), retitle, change the summary, or move it to the other library (`shared: true`, or `shared: false` plus the `projectId` it moves into). Notes go with it |
+| `DELETE /api/memory/files/:id` | Delete a file and its notes. Answers `{ file, notes }`: keep it for Undo. Ask first, like every delete |
+| `POST /api/memory/restore` `{ files: [{ file, notes }] }` | Undo a delete: puts the files and notes back as they were (409 if the path was taken since) |
+| `POST /api/memory/files/:id/notes` `{ text }` | Add a note from you to a file ("Add to <path>") |
+| `POST /api/memory/files/:id/seen` | The file was opened: clears its New and its notes' New |
+| `POST /api/projects/:id/memory/folders/move` `{ shared, folder, to, toShared? }` | Rename a folder (`to` is the new folder path, `""` for the top) or move it to the other library (`toShared`). Every file under it moves |
+| `POST /api/projects/:id/memory/folders/delete` `{ shared, folder }` | Delete a folder: answers `{ files: [{ file, notes }] }` for Undo with `/api/memory/restore` |
+| `GET /api/projects/:id/memory/markdown` | The project's memory as Markdown, `{ name, text }`, for Share. (The Mac's Export button saves the same to Downloads.) |
+| `POST /api/projects/:id/memory/sort` | Sort into files: an agent groups the older notes. `project.memorySort` (and the tree's `sort`) goes `working`, then `ready` with `files` (`SortedFile[]`: `{ shared, path, title, summary, noteIds }`) or `failed` with `error`. Nothing changes until accepted |
+| `POST /api/projects/:id/memory/sort/accept` `{ files? }` | Use the grouping, as the owner edited it (same shape; leave out `files` to take it as it is). Files are made (or reused at the same path) and the notes move in. Notes in no file stay older notes |
+| `DELETE /api/projects/:id/memory/sort` | Discard the grouping |
+
+**In chat.**
+
+- Agents' steps read "Read memory design/rules.md", "Searched memory for “…”", "Saved to memory design/rules.md" and "Removed a note from memory", grouped under "Used memory" when there is no plan. They come in `run.phases[].steps` like every step.
+- A `role: 'memory'` line's `memory` (`MemoryChange`) now carries `path` and `shared` when the note is in a file: show "Saved to memory `design/rules.md`: <words>" with Edit (opens the file with that note) and Undo.
+
+## Done, reopening, Fixed and left, Next
+
+Since 2026-11-21 (docs/decisions.md). Only two fields are new on `Task`, and nothing else changes for the phone. Types are `ChecklistItem` and `NextStep` in `app/src/shared/types.ts`; the Mac's cards are `app/src/ui/task-cards.tsx`, and where the Next card sits is `nextCardPlace` in `app/src/shared/next-steps.ts` (small enough to copy).
+
+**Done is automatic.** The Mac sets `status` itself: a task with work to merge is `ready` until it is merged (on the host or Merge here), then `done`; a task with nothing to merge is `done` as soon as it finishes, unless it made files in its own folder (`report.files`) or the owner sent it changes since it last finished: then it stays `ready` with `hasChanges: false` and next steps ending in "Mark it done", which the agent closes when tapped (routine runs still close at once); a closed pull request with nothing else open makes it `done` with the line "Closed without merging.". Don't show a Mark done button; the owner can still close one by hand with Mark as resolved in the ⋯ menu (`POST /api/tasks/:id/done`).
+
+**Waiting on your pick.** Since 2026-11-22, a task that shows a plan or a mock and ends its reply on a `> [!CHOOSE]` card (or finishes with `waiting_on_owner`) is `needs` with **no** `task.question`, and `task.line` is the choice question. No new fields. Show Needs you as usual; the choice card in its chat is the question, and a tap (or any message) goes through `POST /api/tasks/:id/messages` and starts its next turn, where it builds what you picked. Don't expect a question card for it, and don't offer Stop (it isn't running). The notification is the existing choice-card one (`needs:choose:<messageId>`, no `askId`).
+
+**`task.checklist?: { text: string; done: boolean }[]`.** The task's "Fixed and left" list. The agent replaces the whole list each time, so draw it fresh from the state: one card under the brief titled "Fixed and left", "N of M" on the right in `ink3`, then a row per item, ✓ in `add` for done and ○ in `ink3` for open. It is not a chat message and has no buttons. A task card may show "N of M" quietly while the task isn't Done.
+
+**`task.nextSteps?: { label: string; line?: string; recommended?: boolean }[]`.** Up to three steps the agent suggests, already checked by the Mac. At most one is `recommended`, the first. Show them as a "Next" card in the `[!CHOOSE]` card's style, the recommended one filled (`ink` ground, `onInk` text), with no yellow dot.
+
+- Where: under the task's last agent reply (`role: "assistant"`, not a progress note: skip messages with `progress: true`) before the owner's first message (`role: "user"`) whose `at` is after `task.readyAt` (when the task last finished). With no such owner message, under the last agent reply. With no agent reply at all, at the end of the chat.
+- Open (takes taps) while no owner message came after `task.readyAt`, `task.busy` is false and the status is `ready` or `done`. A tap sends the label through `POST /api/tasks/:id/messages` `{ text: label }`, as if typed.
+- Quiet otherwise, like an answered choice card: the step whose label equals that first owner message (case and spacing ignored, a leading "From the lead: " ignored) keeps a check and an `ink` border, the rest dim, nothing is filled.
+- The Mac replaces `nextSteps` when the task finishes again, and removes them when it becomes Done by a merge or close.
+
+**Reopening.** `POST /api/tasks/:id/messages` to a `done` task reopens it: `status` goes to `working`, `line` to "Reopened.", and its copy comes back (on its branch, or a new branch `<old>-2` from the latest base when its work was merged). A `system` message "Reopened" or "Reopened · new branch <name> from <base>" follows your message; show it as a quiet centred line. The message box stays on Done tasks, reading "Add to this task. It picks up where it left off". Forms in a Done task stay closed.
+
+## Not there yet
+
+- Nothing asks again (Face ID, a second confirm) before the phone merges, deletes or allows a command. That is the iPhone app's job, and still an open question.
+
+## Showing what is running
+
+Show the same as the Mac, from `GET /api/state` alone:
+
+- A task or lead is at work while `task.busy` or `project.leadBusy` is true.
+- While it is, the chat's last message is a live run (`role: "run"`, `run.live`) with a phase whose `state` is `live`, or the chat shows a working line at the bottom ("Thinking", or `project.leadStep` for a lead). The Mac keeps the live run last in its chat while steps arrive.
+- A run with `run.cut` (`closed`, `stopped`, `failed`) did not finish on its own: its fold reads "Stopped after …" instead of "Worked for …".
+- A `system` message with `resume: true` means the Mac app closed mid-turn. When it is the last message in a lead or bot chat and nothing is running, offer Continue, which sends "Continue where you left off." as a normal message. A task cut off this way is simply Needs you with a Continue option.
+
+## Plan usage
+
+`Snapshot.usage` is `PlanUsage` per AI id (`app/src/shared/types.ts`, filled by `app/src/server/plan-usage.ts`), only for AIs whose program reports limits: `session` and `week` windows (`pct` 0 to 100, `resetsAt` ms), `models` (per-model or per-group windows with `name` and `window: 'session' | 'week'`), `warnUntil`, `limitedUntil` (the whole AI waits), `limits` (one model group reached, `{ name, until }`, only a warning) and `checkedAt`. A window whose `resetsAt` has passed counts as 0%.
+
+The phone shows it in two places, never in the message box or on the Mac pill: a Plan usage group in Settings (behind the Mac pill, one row per AI with session and week bars) and a "Plan usage · 67%" item in each chat's ⋯ menu for that chat's AI. Both open the same sheet with every limit (`Sources/UI/UsageViews.swift` in the iPhone repo).
+
+## Tokens used
+
+Since 2026-11-22 (docs/token-usage.md, "Built so far"). New optional fields, only when the agent's program reports usage (Claude Code does): **`Run.tokens`**, **`Task.tokens`** and **`Project.leadTokens`** are `TokenUse` (`input`, `cacheWrite`, `cacheRead`, `output`, and `cost?` at API prices); **`Task.context`** and **`Project.leadContext`** are how many tokens the session holds now, and **`Task.modelWindow`** and **`Project.leadModelWindow`** the context window Claude Code reports for its model (the meter's size is the smaller of that and 500k for a task, 150k for a lead). `sessionTokens` and `leadSessionTokens` are the server's own bookkeeping. The Mac shows it in one place only: a Usage row in Details with a page behind it (docs/screens.md, "Usage"; `app/src/ui/token-usage.tsx`, labels in `app/src/shared/token-use.ts`). Nothing in the chat. The phone can do the same, or leave it out.
+
+## Progress notes
+
+Since 2026-11-22 (docs/decisions.md, "Progress notes"). One new field: **`Message.progress?: true`**, on `role: "assistant"` messages only. The rule lives in `app/src/shared/progress.ts`; the Mac's chat is `progressLayout` there and `RunBlock` in `app/src/ui/runs.tsx`.
+
+- **What it means.** Within one turn, text the agent wrote that was followed by more tool calls is a progress note ("Now writing the server side."). Text after the turn's last tool call is the answer, and has no `progress`. The Mac sets it the moment the next tool call starts, so a running turn's notes arrive marked within a second or so. Old chats are marked too (once, when the Mac loads them).
+- **Never notes.** Text with a `> [!CHOOSE]`, `> [!NEXT]` or `> [!WARNING]` block, and text written just before the agent asks you (a question or a form) or finishes. Questions, permission cards, forms, artifacts, the checklist, task cards and system lines are other roles and are never touched.
+- **Hide them from the bubble list.** A message with `progress: true` is never a bubble, in lead chats, bot chats and tasks alike.
+- **Which turn.** A note belongs to the next `role: "run"` message after it in the same chat: the Mac keeps a turn's run below everything it writes before its next step, so its notes always come before it. A note with no run after it (shouldn't happen) shows as a normal bubble.
+- **While a turn runs** (`task.busy` and no open `task.question`, or `project.leadBusy`): the live line next to the working dots shows the newest note of the live run (`run.live`), on one line ending in …, fading in when it changes. With no note yet, show what you show today ("Thinking", or `project.leadStep`). The plan (the run's phases) stays as it is. Assistant text from this turn (`at` ≥ `run.startedAt`) without `progress`, with nothing from you (`role: "user"` or `"form"`) after it, may still become a note: show it as the live line too, not a bubble, and as a bubble once the turn ends. That way nothing ever folds away under the reader. Text with a `[!CHOOSE]`, `[!NEXT]` or `[!WARNING]` block shows at once.
+- **When the turn is done:** the run's fold row reads "Worked for 27m · 9 updates" ("1 update"), the count in `ink3`. Opened, it shows the notes in order with their times (12px `ink3`), mixed with the phases (each note before the first phase whose `startedAt` is after its `at`), on a 2px left rule in the bubble colour. Closed by default; remember open or closed per run.
+- **Elsewhere.** Notifications, unread counts, the sidebar line (`project.lastLine`), a task's `summary`, the Next card and choice cards all go by the answer: a note never notifies, counts as unread, closes a choice card or carries the Next card. Copying a reply copies the answer only, since notes are their own messages.
+
+## Requests a task passes to the lead
+
+Since 2026-11-22 (docs/decisions.md, "Tasks hand requests to the lead"). When you ask a task for something outside its brief or folders, it passes your request to its lead (or bot) with the `hand_to_lead` tool, and the lead decides what to do. The Mac does all of it; the phone only shows the result. Two new optional fields:
+
+- **`Message.handoff?: { kind, taskId? }`**, on `role: "system"` messages in a task chat. Show them as quiet centred lines, like "Reopened", with the message's `text` as it is:
+  - `kind: "passed"`: "Passed to the lead: <your request, shortened>" (a bot's name instead of "the lead" in a bot). Not tappable.
+  - `kind: "started"`, with `taskId`: "The lead started "<title>"". A tap opens that task.
+  - `kind: "replied"`: "The lead replied". A tap opens the lead or bot chat of the task's project.
+  When the lead sends the request back to the same task, that shows as the lead's message in the task chat as usual, with no extra line. A phone that ignores `handoff` still shows the text, as any `system` line.
+- **`Message.fromTask?: { id, title }`**, on `role: "assistant"` messages in a lead or bot chat: the reply answers a request that task passed on. Optional: show a small quiet "From <title>" above the reply, a tap opens the task. The hand-off itself is never a message in the lead chat; the lead's reply and any new task card cover it.
+- **Notifications.** A lead reply with `fromTask` doesn't notify on its own (you asked the task, and its chat says what happened). It still does when it ends in a choice card, or the lead opens a form.
+
+## One kind of bot
+
+From 2026-11-25 there are no projects and bots, only bots: `POST /api/projects` always makes `kind: "bot"` (whatever `kind` you send) and every bot keeps a `job` ("What it does"). Older records may still say `kind: "project"`; show them the same way, in one Bots list. A bot with no job asks for one in its first reply and saves it itself. `Folder.canChange?: true` marks a plain (non-git) folder its tasks may change; leave it out for read only. Change it with `PATCH /api/projects/:id` `{ canChange: { [folderPath]: boolean } }`.
+
+## Access cards
+
+A bot asks for what its work needs with a `role: "access"` message in its chat, `access: AccessAsk`:
+
+- `kind`: `folder`, `app` (an MCP server, `app` is its name, like Google Sheets), `computer` (a sandbox) or `images`. `why` is one short line to show under the title. `path` may hint at a folder.
+- `status`: `open`, `given` (with `given`, what it got, like "Finance 2026 (can change files)") or `declined`.
+
+Show an open one as a card with a give button and Not now. Answer with `POST /api/access/:id`:
+
+| Body | Meaning |
+| --- | --- |
+| `{ give: false }` | Not now |
+| `{ path, canChange? }` | A folder on the Mac (the phone can't pick one, so offer this only from a list the Mac knows, or say "Choose it on your Mac") |
+| `{ mcp }` | Turn on an app the Mac already has, by `McpServer.id` |
+| `{ computer }` | Use a sandbox computer, by id |
+| `{}` | Images |
+
+The bot is told and carries on by itself.
+
+## Crew talk
+
+From 2026-11-28 any bot can ask any other bot of yours a question (`ask_crew`), from its chat or a task outside a group thread: when you @tag one in its chat, or when it thinks the other one knows. The asked bot answers in one quick, read-only turn from its memory, files, live data and recent chat; it never starts work. Each talk is two `role: "talk"` messages with `talk: CrewTalk`:
+
+- `id` (the same in both), `side`: `asker` (in the chat or task that asked) or `asked` (in the other bot's chat), `fromId`/`fromName`, `toId`/`toName`, `ask`, `answer?`, `state`: `asking`, `answered` or `failed`, `doneAt?`.
+
+Show the `asker` side as a closed card ("Asked Job Searcher · answered") and the `asked` side as a quiet centred line; both open to the question and the answer. They never count as unread. In a bot chat, the "@" list offers the other bots and their names show as orange tags.
+
+## Bot chat threads
+
+A bot's own chat works like a group (2026-11-27): quick answers stay in the chat, and a task the bot starts hangs under your message that asked for it, as a thread (status pill, count pills, replies line) instead of a card. `Task.fromMessageId` names that message; an older task without one hangs under your message right before its `role: "card"` message, and a task with `routineId` or `handedFrom` keeps its card. The card message is still sent; `botThreads(messages, tasks)` in `app/src/shared/bot-threads.ts` says which cards to hide and what hangs where.
+
+## Groups and threads
+
+`Snapshot.groups?: Group[]` and `Snapshot.threads?: Thread[]` (types.ts); both are left out by Macs before 2026-11-25. A group is a set of member bots (`members`, bot ids). Every message you post in a group starts a thread. A message that @mentions bots by name ("@Surfers dev …", see `mentionsIn` in `app/src/shared/groups.ts`) goes straight to them. Anything else goes to the group itself, which plans who does what (`Thread.plan: PlanItem[]`, each `{ botId, text, after?, taskId?, state }`) and posts one summary at the end (`Thread.summarized`).
+
+Each bot's part is one of its own tasks, with `Task.threadId` (and `planItemId`). Group and thread messages carry `groupId`/`threadId`, and `botId` when a bot said it (no `botId` and `role: "assistant"` is the group itself). A thread's one status comes from `threadStatus(thread, tasks)`.
+
+Which model wrote what (2026-11-26): a lead or task reply (`role: "assistant"`), and its copy in a thread, carries `by: { agent, model, effort?, label? }`, the AI and model that ran that turn (`label` is the model's name then). Older replies have none. Changing a task's model (`PATCH /api/tasks/:id` with `agent`, `model`, `effort`, and `handover: "summary" | "full"`) adds a `role: "system"` message with `switched: { botId, taskId, from, to }` (both stamps) to its thread, or its own chat outside groups. Picking again before the task's next reply updates that same message; picking back removes it. `Task.handover: "full"` means its first turn on the new AI gets the whole conversation instead of the short handover. `Task.context` is the tokens its session carries (Claude only), for the cost note.
+
+Those tasks stay hidden (2026-11-25): a task with `threadId` shows in no bot chat, task list or board, and opening one (a notification, a link) opens its thread. Macs since then add no `role: "card"` message for them, in the thread or in the bot's own chat; hide older ones (`cardTaskId` set). Everything the task makes shows in the thread instead, laid out by `threadLayout(thread, messages, tasks)`: the task's own `artifact`, `image` and `form` messages (`THREAD_EXTRA_ROLES`) go under the next reply its bot posted in the thread, or at the end while it has none; an artifact shown again under the same reply shows once, at its newest version. A bot's pull requests (`Snapshot.prs` of its task) go under its last reply, and its Next steps under the reply `threadNext` picks; a tapped step posts `stepMessage(botName, label)` ("@Surfers dev Merge PR #42") to the thread. Notes and pins on an artifact go back the same way, as a thread reply to that bot.
+
+| Call | What it does |
+| --- | --- |
+| `POST /api/groups` `{ name, about?, members }`, `PATCH /api/groups/:id`, `DELETE /api/groups/:id` | Make, change or delete a group. Deleting keeps the bots' tasks |
+| `POST /api/groups/:id/messages` `{ text }` | Post: answers the new `Thread` |
+| `POST /api/threads/:id/messages` `{ text }` | Reply in a thread (an @mention asks that bot; otherwise the group reads it) |
+| `POST /api/threads/:id/answer` `{ answer }` | Answer `Thread.question`. Bots asking each other count toward `Thread.stepLimit` (`steps` so far); past it the thread asks "Keep going" or "Stop here" (`MORE_STEPS`/`STOP_STEPS`) |
+| `POST /api/threads/:id/stop` | Stop the whole thread |
+| `POST /api/threads/:id/resolve` | Mark done: closes every bot's part of the thread (stops it first if working) |
+| `POST /api/groups/:id/seen`, `POST /api/threads/:id/seen` | Clear unread (`seenAt`; counts from `groupUnread`/`threadUnread`) |
+
+## Live-data artifacts (`window.surfers.data`)
+
+Each bot/project can keep a lightweight JSON collections store outside `state.json` (`<dataDir>/stores/<projectId>/data.json`), surfaced to sandboxed HTML artifacts through the injected `window.surfers.data` bridge on Mac and iPhone.
+
+- `Project.dataRev?: number`: revision counter bumped on every store write (keeps `GET /api/state` small).
+- `Message.role = "data"` with `dataChange?: { entryId, collection, summary, rev, undone? }`: quiet chat line with one-tap Undo.
+- `GET /api/projects/:id/data`: returns `{ rev, updatedAt, collections }` (deflated over the relay when `accept-encoding: deflate` is sent).
+- `POST /api/projects/:id/data/mutate`: applies `{ collection, op, items?, id?, patch?, value?, summary?, idempotencyKey? }` from an artifact (or flushed iPhone offline queue), bumps `dataRev`, notifies the bot via `project.pending`, and returns the updated snapshot. Duplicate `idempotencyKey` retries are ignored safely.
+- `POST /api/messages/:id/undo-data`: reverts the collection from that `role: "data"` message's history entry and marks `dataChange.undone = true`.
+- Relay event `data:<projectId>`: sent whenever that project's live store changes so open artifacts refresh in place without reloading their HTML.
+
+## Groups: files and the computer (since 2026-11-25)
+
+- **Files in groups.** A group takes files like a bot's chat: upload to `POST /api/projects/:groupId/uploads` (the group's id in place of a project id), then send `{ text, attachments }` to `POST /api/groups/:id/messages` or `POST /api/threads/:id/messages`. `text` may be empty when there are files; the message then reads "Sent crash.log". Your messages in a thread carry `attachments`, shown from `/api/projects/:groupId/files/…` like any chat. The bots that pick up the thread get their own copy.
+- **"Using <computer>".** `Task.computerAt` is when a task last used its computer (a `computer_` tool). Show a bot as using its computer only while `usingComputer(task)` in `app/src/shared/groups.ts` is true: it's working and `computerAt` is under `COMPUTER_LIVE_MS` (90 s) old. Having a computer, or being at work, is not enough.
