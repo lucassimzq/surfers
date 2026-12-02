@@ -31,6 +31,7 @@ import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromCla
 import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
 import { ClaudeUpdateWatch } from './claude-update.js';
+import { AppUpdateWatch, fakeShell, type ShellReport } from './app-update.js';
 import { TurnToolServer } from './turn-tools.js';
 import { makeSecrets, type Secrets } from './secrets.js';
 import { cloneRepo, describeFolder, listFolders } from './git.js';
@@ -332,6 +333,21 @@ export async function startApp(opts: AppOptions = {}) {
     },
   });
   if (!fakeMode || process.env.SURFERS_FAKE_CLAUDE_UPDATE) claudeUpdates.start(fakeMode ? 1500 : 20_000);
+  // Updates of the Mac app itself (app-update.ts): the shell does the work, asked with "Update: {json}" on stdout.
+  // On the fake engine, SURFERS_FAKE_APP_UPDATE=1 (or =fail) stands in for the shell, for the demo and e2e scripts.
+  const fakeAppUpdate = fakeMode ? process.env.SURFERS_FAKE_APP_UPDATE : undefined;
+  let fakeReport: (r: ShellReport) => void = () => undefined;
+  const appUpdates = new AppUpdateWatch(
+    store,
+    fakeAppUpdate
+      ? fakeShell((r) => fakeReport(r), { fail: fakeAppUpdate === 'fail' })
+      : process.env.SURFERS_PARENT_PIPE === '1'
+        ? (op) => process.stdout.write('Update: ' + JSON.stringify(op) + '\n')
+        : null,
+    fakeAppUpdate ? process.env.SURFERS_APP_VERSION || '0.1.0' : process.env.SURFERS_APP_VERSION,
+  );
+  fakeReport = (r) => appUpdates.report(r);
+  appUpdates.start(fakeAppUpdate ? 1500 : 20_000);
   // Every connected AI's model list: asked at start (a few seconds in, from the copy on disk until then), then
   // again whenever it's five minutes old. Checked each minute, so a Mac waking from sleep catches up at once.
   setTimeout(() => void agents.checkAll(), fakeMode ? 500 : 8_000).unref();
@@ -649,6 +665,11 @@ export async function startApp(opts: AppOptions = {}) {
         return r;
       },
     ],
+    // The Mac app's own update: Update (Ask) or Restart now (Download first), Later, Check now, and the "Updated" note seen.
+    ['POST', /^\/api\/app-update\/install$/, async () => appUpdates.install()],
+    ['POST', /^\/api\/app-update\/later$/, async (_m, b) => (appUpdates.later(typeof b?.version === 'string' ? b.version : undefined), appUpdates.state)],
+    ['POST', /^\/api\/app-update\/check$/, async () => (appUpdates.check(true), appUpdates.state)],
+    ['POST', /^\/api\/app-update\/seen$/, async () => (appUpdates.seen(), appUpdates.state)],
     // Later on the gear's card: no dot until a newer version than this one is out.
     [
       'POST',
@@ -867,8 +888,11 @@ export async function startApp(opts: AppOptions = {}) {
     ['PATCH', /^\/api\/settings$/, async (_m, b) => {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
+      const modeChanged = (b.appUpdates === 'auto' || b.appUpdates === 'ask' || b.appUpdates === 'download') && b.appUpdates !== next.appUpdates;
+      if (modeChanged) next.appUpdates = b.appUpdates;
       store.data.settings = next;
       store.changed();
+      if (modeChanged) appUpdates.modeChanged();
       return next;
     }],
     // 1-step GitHub repo picker & clone from URL.
@@ -1384,6 +1408,7 @@ export async function startApp(opts: AppOptions = {}) {
     tellDock,
     notifier,
     notifyAction,
+    appUpdates,
     async close() {
       if (dockTimer) clearTimeout(dockTimer);
       notifier.stop();
@@ -1393,6 +1418,7 @@ export async function startApp(opts: AppOptions = {}) {
       orch.stop();
       usage.stop();
       claudeUpdates.stop();
+      appUpdates.stop();
       // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
       procs.stopAll();
       relayLink.stop();
@@ -1728,7 +1754,16 @@ if (isMain) {
     if (process.env.SURFERS_PARENT_PIPE === '1') {
       process.stdin.on('end', stop);
       // The app also writes "Action: {json}" when you press a button on one of our notifications.
+      // And "Update: {json}" with how a check, download or install of a newer Surfers is going (app-update.ts).
       readline.createInterface({ input: process.stdin }).on('line', (line) => {
+        if (line.startsWith('Update: ')) {
+          try {
+            app.appUpdates.report(JSON.parse(line.slice(8)));
+          } catch {
+            /* not ours */
+          }
+          return;
+        }
         if (!line.startsWith('Action: ')) return;
         try {
           void app.notifyAction(JSON.parse(line.slice(8)));

@@ -20,7 +20,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(MAC_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key help app-dev app dmg app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e artifact-window-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
+.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key help app-dev app dmg release app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e artifact-window-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -56,11 +56,15 @@ dmg: app ## Build the app, sign it with your Developer ID, notarize it and pack 
 	$(APP)/src-tauri/scripts/sign-macos.sh "$(APP)/src-tauri/target/dmg/Surfers.app"
 	ln -s /Applications "$(APP)/src-tauri/target/dmg/Applications"
 	hdiutil create -volname "Surfers" -srcfolder "$(APP)/src-tauri/target/dmg" -ov -format UDZO "$(DMG)" >/dev/null
-	@rm -rf "$(APP)/src-tauri/target/dmg"
+	@rm -f "$(APP)/src-tauri/target/dmg/Applications"
 	codesign --force --timestamp --sign "$${SIGN_ID:-Developer ID Application}" "$(DMG)"
 	@if [ "$(NOTARIZE)" = 0 ]; then echo "Skipped notarizing (NOTARIZE=0): other Macs will warn before opening it."; \
-	else $(APP)/src-tauri/scripts/notarize-macos.sh "$(DMG)"; fi
+	else $(APP)/src-tauri/scripts/notarize-macos.sh "$(DMG)" && xcrun stapler staple -q "$(APP)/src-tauri/target/dmg/Surfers.app"; fi
 	@echo "Built: $(DMG)"
+
+# The signed app stays in target/dmg (stapled too), which release packs as the update. Needs the update key (update-key.mjs).
+release: ## Put out a new version: make release VERSION=0.2.0 [NOTES="…"]. Builds, notarizes, tags and publishes it on GitHub, where installed apps find it
+	@VERSION="$(VERSION)" NOTES="$(NOTES)" bash scripts/release.sh
 
 app-open: mac-tools ## Quit the running app and open the one you built
 	@test -d "$(APP_BUNDLE)" || { echo "No app built yet. Run: make app-dev"; exit 1; }

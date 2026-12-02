@@ -19,6 +19,8 @@ fn kept() -> StateFlags {
     StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN
 }
 
+mod update;
+
 #[cfg(target_os = "macos")]
 mod notify;
 /// Elsewhere (the shell only ever ran on Linux for tests) there are no notifications.
@@ -37,8 +39,11 @@ type Log = Arc<Mutex<Option<File>>>;
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(kept()).build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Sidecar(Mutex::new(None)))
+        .manage(update::Updates::default())
         .setup(|app| {
+            update::clean_old(app.handle());
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Surfers")
                 .inner_size(1280.0, 820.0)
@@ -77,12 +82,7 @@ fn main() {
                         }
                     });
                 }
-                if let Some(child) = on_action.state::<Sidecar>().0.lock().unwrap().as_mut() {
-                    if let Some(stdin) = child.stdin.as_mut() {
-                        let _ = stdin.write_all(line.as_bytes());
-                        let _ = stdin.flush();
-                    }
-                }
+                to_sidecar(&on_action, &line);
             }));
             let handle = app.handle().clone();
             let loading_url = window.url().ok();
@@ -100,22 +100,39 @@ fn main() {
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
-            if let Some(mut child) = handle.state::<Sidecar>().0.lock().unwrap().take() {
-                // Closing its stdin asks the sidecar to quit cleanly, which stops the agents' Claude Code
-                // processes first. Killing it outright would leave them running on their own.
-                drop(child.stdin.take());
-                let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
-                while std::time::Instant::now() < until {
-                    if let Ok(Some(_)) = child.try_wait() {
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            stop_sidecar(handle);
+            // A downloaded update goes in now, with the server stopped, so the next launch is the new version.
+            update::on_exit(handle);
         }
     });
+}
+
+/// Writes a line (ending in a newline) to the sidecar's stdin.
+pub fn to_sidecar(app: &AppHandle, line: &str) {
+    if let Some(child) = app.state::<Sidecar>().0.lock().unwrap().as_mut() {
+        if let Some(stdin) = child.stdin.as_mut() {
+            let _ = stdin.write_all(line.as_bytes());
+            let _ = stdin.flush();
+        }
+    }
+}
+
+/// Stops the sidecar, if it runs.
+pub fn stop_sidecar(handle: &AppHandle) {
+    if let Some(mut child) = handle.state::<Sidecar>().0.lock().unwrap().take() {
+        // Closing its stdin asks the sidecar to quit cleanly, which stops the agents' Claude Code
+        // processes first. Killing it outright would leave them running on their own.
+        drop(child.stdin.take());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 pub fn open_in_default_browser(url: &Url) {
@@ -188,7 +205,7 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
         // The sidecar quits when this pipe closes, so it never outlives the window, even after a crash.
         .env("SURFERS_PARENT_PIPE", "1")
         // What Surfers counts about this Mac includes the app version.
-        .env("SURFERS_APP_VERSION", env!("CARGO_PKG_VERSION"))
+        .env("SURFERS_APP_VERSION", app.package_info().version.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -247,6 +264,11 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
             }
             if let Some(json) = line.strip_prefix("Unnotify: ") {
                 notify::hide(json);
+                continue;
+            }
+            // "Update: {json}" asks the shell to check for, download or install a newer Surfers (update.rs).
+            if let Some(json) = line.strip_prefix("Update: ") {
+                update::command(&monitor_handle, json);
                 continue;
             }
             log_line(&log, &line);

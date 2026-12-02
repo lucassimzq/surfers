@@ -1672,6 +1672,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .cc-quiet { color: var(--ink2); font-weight: 400; }
 .cc-bar { position: relative; display: block; height: 3px; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .cc-bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 999px; background: var(--work); animation: cc-slide 1.3s var(--e-io) infinite; }
+.cc-bar b { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 999px; background: var(--work); transition: width var(--d2) var(--e-out); }
 @keyframes cc-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { .cc-bar i { animation: none; width: 100%; opacity: .55; } .gear-dot { animation: none; } }
 .side-status { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 13px; color: var(--ink3); border: 0; background: transparent; border-radius: 10px; text-align: left; font-family: inherit; }

@@ -1115,6 +1115,8 @@ export interface Snapshot {
   usage?: Partial<Record<AgentId, PlanUsage>>;
   /** Is a newer Claude Code out, from the background check (claude-update.ts). The gear's dot and Settings share it. Mac only. */
   claudeCode?: ClaudeCodeState;
+  /** Updates of the Mac app itself (app-update.ts): the gear's dot, its card and Settings, About read it. */
+  appUpdate?: AppUpdateState;
   /** Prompts waiting to be sent (queued behind a live turn, paused after Stop/restart, scheduled, or waiting on another task). */
   queued?: QueuedPrompt[];
   /** App-managed background jobs started by tasks (survive across turns and report back on exit). */
@@ -1385,6 +1387,75 @@ export interface AppSettings {
   defaultWorkflow?: string;
   /** Auto-start OrbStack or Docker Desktop when a crew needs its sandbox computer. Default true. */
   autoStartDocker?: boolean;
+  /** How the Mac app updates itself (app-update.ts). Missing means 'download'. */
+  appUpdates?: AppUpdateMode;
+}
+
+/**
+ * How Surfers updates itself. auto: downloads and installs when you quit, then says "Updated" once.
+ * ask: a dot on the gear when one is out, nothing downloads until you press Update.
+ * download: downloads in the background, then the gear's dot offers Restart now (or it installs when you quit).
+ */
+export type AppUpdateMode = 'auto' | 'ask' | 'download';
+
+export const APP_UPDATE_MODES: { id: AppUpdateMode; label: string; line: string }[] = [
+  { id: 'auto', label: 'Auto', line: 'Downloads updates and installs them when you quit. You’ll see “Updated” once.' },
+  { id: 'ask', label: 'Ask', line: 'A dot on the gear when an update is out. Nothing downloads until you say.' },
+  { id: 'download', label: 'Download first', line: 'Downloads updates in the background, then asks you to restart.' },
+];
+
+export function appUpdateMode(s: AppSettings | undefined): AppUpdateMode {
+  return s?.appUpdates === 'auto' || s?.appUpdates === 'ask' ? s.appUpdates : 'download';
+}
+
+/** The Mac app's own updates, as the shell last reported them (app-update.ts). */
+export interface AppUpdateState {
+  /** The Mac app runs, so it can update. False in the browser version. */
+  shell?: boolean;
+  /** The version running now. */
+  current?: string;
+  /** What the last check or download said. */
+  state?: 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
+  /** The newer version, when there is one. */
+  version?: string;
+  /** Its release notes. */
+  notes?: string;
+  /** Download progress, 0 to 1. */
+  progress?: number;
+  error?: string;
+  checkedAt?: number;
+  /** You pressed Update or Restart now (or Check now): errors and progress show on the card. */
+  asked?: boolean;
+  /** The version Later was pressed on: no dot for it. */
+  dismissed?: string;
+  /** The version that ran last time, to notice an update happened. */
+  lastRun?: string;
+  /** This launch is a newer version than the last one: says "Updated" once. */
+  updated?: { from: string; to: string; seen?: boolean };
+}
+
+export type AppUpdateCard =
+  | { kind: 'offer'; version: string; current?: string }
+  | { kind: 'downloading'; version: string; progress?: number }
+  | { kind: 'ready'; version: string }
+  | { kind: 'installing'; version?: string }
+  | { kind: 'error'; error: string };
+
+/** The gear's dot for Surfers itself: an update waits for you (Ask: out; Download first: downloaded), not put off with Later. */
+export function appUpdateDot(u: AppUpdateState | undefined, mode: AppUpdateMode): boolean {
+  if (!u?.shell || !u.version || mode === 'auto' || u.dismissed === u.version) return false;
+  return mode === 'ask' ? u.state === 'available' : u.state === 'ready';
+}
+
+/** What the gear's Surfers card shows now, or null. Progress and errors only once you asked for the update. */
+export function appUpdateCard(u: AppUpdateState | undefined, mode: AppUpdateMode): AppUpdateCard | null {
+  if (!u?.shell) return null;
+  if (u.state === 'installing') return { kind: 'installing', version: u.version };
+  if (u.asked && u.state === 'error') return { kind: 'error', error: u.error || 'The update didn’t finish.' };
+  if (u.asked && u.state === 'downloading' && u.version) return { kind: 'downloading', version: u.version, progress: u.progress };
+  if (u.state === 'ready' && u.version && mode !== 'auto') return { kind: 'ready', version: u.version };
+  if (u.state === 'available' && u.version) return { kind: 'offer', version: u.version, current: u.current };
+  return null;
 }
 
 /**

@@ -60,6 +60,16 @@ You need, once:
 
 Options: `SIGN_ID=` picks another certificate, `NOTARY_PROFILE=` another saved sign-in, and `NOTARIZE=0` skips Apple (signed only: other Macs warn, and right-click, Open gets past it). Check a finished .dmg with `spctl -a -vvv -t open --context context:primary-signature <file.dmg>`: it should say `source=Notarized Developer ID`.
 
+### Updates
+
+The app updates itself from GitHub Releases (Tauri's updater, `src-tauri/src/update.rs`). Settings, About picks how: **Auto** downloads and installs when you quit, then says "Updated" once; **Ask** puts a dot on the gear and downloads nothing until Update; **Download first** (the default) downloads in the background, then the gear's dot offers Restart now, or it installs on the next quit. The app checks a little after it starts, then every 6 hours, and Check now in About asks at once. The server decides when (`src/server/app-update.ts`) and the shell does the work; they talk in `Update: {json}` lines on the sidecar's stdout and stdin.
+
+Each update is a `Surfers_<version>_<arch>.app.tar.gz` of the signed, notarized app, signed again with the update key, and a `latest.json` that points at it. The app reads `https://github.com/<owner>/surfers/releases/latest/download/latest.json` and installs only what the public key in `tauri.conf.json` (plugins.updater) checks out, for that exact version. **The repo must be public** for apps to read it.
+
+To put out a version: `make release VERSION=0.2.0 NOTES="What changed"`. On main, level with GitHub, it sets the version, runs `make dmg`, packs and signs the update, commits "Release v0.2.0", tags and pushes it, and makes the GitHub release with the .dmg, the .tar.gz and latest.json. `DRY_RUN=1` builds everything and stops before git and GitHub.
+
+The update key: `node src-tauri/scripts/update-key.mjs` keeps it in this Mac's Keychain as "Surfers update key" (`new` made it; `export` prints it for a backup, `import` brings a backup onto another Mac). Back it up in a password manager: without it no installed app can update again. On the fake engine, `SURFERS_FAKE_APP_UPDATE=1` (or `=fail`) shows the dot, the card and About without a release.
+
 Claude Code isn't inside the app. Claude on your plan uses the Claude Code you install. Claude on an API key uses that one too if it's there, otherwise the app downloads Claude Code (about 140 MB) when you save the key, into its data folder.
 
 Quitting the old copy: `make app-open` (and so `make app-dev`) first asks the app to quit the normal way, like ⌘Q. The first time, macOS may ask whether your terminal may control Surfers; either answer works. If the app is still running after 10 seconds, it is killed. It then waits for port 4317 to free up, and if something else holds it (such as `make start` in another terminal), it says so instead of killing it.
