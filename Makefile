@@ -226,8 +226,11 @@ phone: ## Build, install and open the iPhone app on your iPhone (TEAM=<id> or io
 
 ##@ Other
 
-icons: install ## Redraw the Mac app icon in app/src-tauri/icons (the app's surfer cat on a beach sky, app/scripts/app-icon.ts) (needs Playwright)
+icons: install ## Redraw the Mac and iPhone app icons (the black and white Surfers cat, app/scripts/app-icon.ts) (needs Playwright)
 	cd $(APP) && npx tsx scripts/app-icon.ts mac src-tauri/icons
+	cd $(APP) && npx tsx scripts/app-icon.ts ios ../ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+	cd $(APP) && npx tsx scripts/app-icon.ts ios ../ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-dark.png dark
+	cp ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png design/icon/app-icon.png
 
 clean: ## Remove build output and installed packages
 	rm -rf $(APP)/dist $(APP)/node_modules $(SIDECAR) $(APP)/src-tauri/target relay/node_modules relay/.wrangler
