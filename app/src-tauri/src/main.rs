@@ -144,7 +144,9 @@ pub fn open_in_default_browser(url: &Url) {
 }
 
 /// Where the Node binary and the built server live.
-/// Release: Node sits next to the app binary and the server in Resources/sidecar.
+/// Release: Node sits in the hidden helper app (Contents/Frameworks/Surfers Helper.app, see
+/// scripts/node-helper.sh) so the dev servers agents run on it never show in the Dock, and the
+/// server in Resources/sidecar.
 /// Debug (`make app-debug`): Node from PATH and the server straight from app/dist.
 fn sidecar_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     if cfg!(debug_assertions) {
@@ -152,7 +154,8 @@ fn sidecar_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
         return Ok((PathBuf::from("node"), dist));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let node = exe.parent().ok_or("app binary has no folder")?.join("node");
+    let contents = exe.parent().and_then(|d| d.parent()).ok_or("app binary has no folder")?;
+    let node = contents.join("Frameworks").join("Surfers Helper.app").join("Contents").join("MacOS").join("node");
     let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("sidecar");
     Ok((node, dir))
 }

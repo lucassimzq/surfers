@@ -31,12 +31,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 # What ships inside: Node and the built server with its production packages.
-cp -f "$(ls binaries/node-* | head -1)" "$APP/Contents/MacOS/node"
-chmod +x "$APP/Contents/MacOS/node"
+# The old Chromium (CEF) build left Frameworks behind; it's cleared, then holds only the Node helper.
+rm -rf "$APP/Contents/Frameworks"
+# Node lives in a hidden helper app so the dev servers and CLIs agents run never show in the Dock.
+scripts/node-helper.sh "$APP" "$(ls binaries/node-* | head -1)" "$ID.helper" >/dev/null
 rm -rf "$APP/Contents/Resources/sidecar"
 ditto ../.sidecar "$APP/Contents/Resources/sidecar"
-# The old Chromium (CEF) build left these behind; they are not used any more.
-rm -rf "$APP/Contents/Frameworks"
 # Ad-hoc signature, so Apple Silicon runs it. Not for distribution: no Developer ID, no notarization.
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || echo "codesign failed; the app may not open" >&2
 # The app is rebuilt in place, so Finder and the Dock keep their cached icon unless told it changed:

@@ -374,7 +374,7 @@ struct Motto: View {
     var body: some View {
         VStack(spacing: 4) {
             VStack(spacing: 0) {
-                AvatarView(id: Avatars.appFace, size: 96)
+                AppAvatar(size: 96)
                     .rotationEffect(.degrees(bob ? -3 : 2), anchor: UnitPoint(x: 0.5, y: 0.9))
                     .offset(y: bob ? -4 : 0)
                 Wave(still: still).frame(width: 150, height: 12).padding(.top, -2)
@@ -466,7 +466,7 @@ struct WaitingView: View {
         let number = store.relay.number ?? "--"
         VStack(spacing: 14) {
             Spacer()
-            AvatarView(id: Avatars.appFace, size: 80)
+            AppAvatar(size: 80)
             Text("Allow this iPhone on your Mac")
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)
@@ -508,7 +508,7 @@ struct RefusedView: View {
     var body: some View {
         VStack(spacing: 14) {
             Spacer()
-            AvatarView(id: Avatars.appFace, size: 80)
+            AppAvatar(size: 80)
             Text("This iPhone wasn't allowed")
                 .font(.title2.weight(.bold))
                 .padding(.top, 4)

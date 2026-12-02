@@ -43,7 +43,8 @@ app-dev: mac-tools ## Pull latest, install, build the app, quit the old one, ope
 
 app: mac-tools sidecar $(NODE_BIN) ## Build the app only (no pull, no open)
 	$(APP)/src-tauri/scripts/build.sh release
-	@test -x "$(APP_BUNDLE)/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
+	@test -x "$(APP_BUNDLE)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
+	@test ! -e "$(APP_BUNDLE)/Contents/MacOS/node" || { echo "Node next to the shell shows dev servers in the Dock; it belongs in Surfers Helper.app"; exit 1; }
 	@test -z "$$(find "$(APP_BUNDLE)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
 	@echo "Built: $(APP_BUNDLE)"
 
@@ -225,8 +226,11 @@ phone: ## Build, install and open the iPhone app on your iPhone (TEAM=<id> or io
 
 ##@ Other
 
-icons: install ## Redraw the Mac app icon in app/src-tauri/icons (the app's surfer cat on a beach sky, app/scripts/app-icon.ts) (needs Playwright)
+icons: install ## Redraw the Mac and iPhone app icons (the black and white Surfers cat, app/scripts/app-icon.ts) (needs Playwright)
 	cd $(APP) && npx tsx scripts/app-icon.ts mac src-tauri/icons
+	cd $(APP) && npx tsx scripts/app-icon.ts ios ../ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+	cd $(APP) && npx tsx scripts/app-icon.ts ios ../ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-dark.png dark
+	cp ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png design/icon/app-icon.png
 
 clean: ## Remove build output and installed packages
 	rm -rf $(APP)/dist $(APP)/node_modules $(SIDECAR) $(APP)/src-tauri/target relay/node_modules relay/.wrangler

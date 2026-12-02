@@ -71,7 +71,7 @@ Left on the Mac on purpose, and the Mac refuses them from a phone: your Claude k
 
 Faces are the 12 Surfers pictures (Penguin, Otter, Shark, Turtle, Parrot, Pelican, Seal, Surf Dog, Orange Bird, Seagull, Yellow Bird, Crab), bundled as `face-<id>` images in `Sources/Assets.xcassets` and drawn round. The list, the guess from a name and the pick for a project without a face match the Mac's `app/src/shared/avatars.ts`. There are no colours to pick. Faces don't move; while a lead works its face gets a soft blue ring (steady with Reduce Motion).
 
-The app icon is the surfer cat (the grey British Shorthair in the orange backwards cap) on a beach sky, the same as the Mac app. `make icon` redraws it with the Mac repo's `app/scripts/app-icon.ts`.
+The app icon is the black and white Surfers cat (solid head, eyes cut out, no hat), the same as the Mac app: black on white, with a white-on-black version for dark mode (iOS 18+). `make icon` redraws both with the Mac repo's `app/scripts/app-icon.ts`.
 
 ## Not checked
 

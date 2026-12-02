@@ -186,7 +186,7 @@ Not checked yet:
 - Google (Gmail, Calendar, Drive) end to end. The flow follows Google's guide (checked: Gmail's server points to accounts.google.com and supports PKCE), but no real Google client has been tried.
 - Local MCP servers started from the Mac app opened from Finder: it adds Homebrew's paths, but `npx` from other Node installs (nvm, Volta) may not be found.
 - The Tauri 2 Mac app on a real Mac: `make app-dev` builds, the app opens from Finder, the Keychain and folder picker work from inside the app, and the unsigned app runs without Gatekeeper complaints.
-- The app icon is the surfer cat on a beach sky (`design/icon/app-icon.png`, drawn by `app/scripts/app-icon.ts`).
+- The app icon and logo are the black and white Surfers cat: the cat's head in solid ink with the eyes cut out, no hat (`design/icon/app-icon.png`, drawn by `app/scripts/app-icon.ts` from `app/src/shared/logo.ts`). Black on white in light mode, white on black in dark mode.
 
 ## Images with OpenAI
 
