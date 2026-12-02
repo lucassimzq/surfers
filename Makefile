@@ -47,13 +47,19 @@ app: mac-tools sidecar $(NODE_BIN) ## Build the app only (no pull, no open)
 	@test -z "$$(find "$(APP_BUNDLE)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
 	@echo "Built: $(APP_BUNDLE)"
 
-dmg: app ## Build the app and pack it in a .dmg to copy to another Mac (unsigned, this Mac's chip only)
+# The app is signed in the staging copy, so the everyday ad-hoc build in target/release stays as is.
+# SIGN_ID= picks the certificate, NOTARY_PROFILE= the saved notary sign-in (default surfers), NOTARIZE=0 skips Apple.
+dmg: app ## Build the app, sign it with your Developer ID, notarize it and pack it in a .dmg for other Macs (this Mac's chip only)
 	@rm -rf "$(APP)/src-tauri/target/dmg" "$(DMG)"
 	@mkdir -p "$(APP)/src-tauri/target/dmg"
 	ditto "$(APP_BUNDLE)" "$(APP)/src-tauri/target/dmg/Surfers.app"
+	$(APP)/src-tauri/scripts/sign-macos.sh "$(APP)/src-tauri/target/dmg/Surfers.app"
 	ln -s /Applications "$(APP)/src-tauri/target/dmg/Applications"
 	hdiutil create -volname "Surfers" -srcfolder "$(APP)/src-tauri/target/dmg" -ov -format UDZO "$(DMG)" >/dev/null
 	@rm -rf "$(APP)/src-tauri/target/dmg"
+	codesign --force --timestamp --sign "$${SIGN_ID:-Developer ID Application}" "$(DMG)"
+	@if [ "$(NOTARIZE)" = 0 ]; then echo "Skipped notarizing (NOTARIZE=0): other Macs will warn before opening it."; \
+	else $(APP)/src-tauri/scripts/notarize-macos.sh "$(DMG)"; fi
 	@echo "Built: $(DMG)"
 
 app-open: mac-tools ## Quit the running app and open the one you built
