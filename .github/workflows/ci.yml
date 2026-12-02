@@ -136,7 +136,18 @@ jobs:
       # The newest Xcode on the runner. The tests want the newest iOS runtime (see ios/Makefile).
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
       - run: brew install xcodegen
-      - run: make -C ios test
+      - run: make -C ios test TEST_FLAGS="-quiet -resultBundlePath $RUNNER_TEMP/ios-tests.xcresult"
+      # -quiet hides which tests failed, so list them from the results, and keep the bundle to open in Xcode.
+      - name: Failed tests
+        if: failure()
+        run: |
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ios-tests.xcresult" --compact | jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Failed") | "\(.name): \([.children[]? | select(.nodeType == "Failure Message") | .name] | join(" | "))"' || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ios-tests.xcresult
+          path: ${{ runner.temp }}/ios-tests.xcresult
+          retention-days: 7
 
   image:
     name: Sandbox image (builds)

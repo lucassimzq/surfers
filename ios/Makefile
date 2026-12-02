@@ -26,9 +26,11 @@ build: project ## Build for the simulator, without opening Xcode
 
 # Shuts the simulator down afterwards (pass or fail) if the test run booted it: simulators left running for hours
 # can stop the Mac's speakers until coreaudiod restarts.
+# TEST_FLAGS: CI passes -resultBundlePath <path> to keep the results, so failures can be listed afterwards.
+TEST_FLAGS ?= -quiet
 test: project ## Run the tests on a simulator
 	@was=$$(xcrun simctl list devices booted | grep -c '$(SIM_ID)'); \
-	xcodebuild -project Surfers.xcodeproj -scheme Surfers -destination 'platform=iOS Simulator,id=$(SIM_ID)' -quiet test CODE_SIGNING_ALLOWED=NO; \
+	xcodebuild -project Surfers.xcodeproj -scheme Surfers -destination 'platform=iOS Simulator,id=$(SIM_ID)' $(TEST_FLAGS) test CODE_SIGNING_ALLOWED=NO; \
 	code=$$?; \
 	if [ "$$was" = 0 ]; then xcrun simctl shutdown '$(SIM_ID)' 2>/dev/null; fi; \
 	exit $$code
