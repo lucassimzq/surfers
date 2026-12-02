@@ -404,8 +404,9 @@ describe('groups', { timeout: 30_000 }, () => {
       changed(hint);
     };
     await settle();
-    expect(replyBeforeSteps).toBe(true);
+    // Steps first: with none seen (the task not started yet), the order check below says nothing.
     expect(seen).toEqual(expect.arrayContaining(['Wrapping up', 'Saving the work', 'Marking it ready']));
+    expect(replyBeforeSteps).toBe(true);
     const t = app.store.data.tasks.find((x) => x.threadId === th.id)!;
     expect(t.appStep).toBeUndefined();
     expect(['ready', 'done']).toContain(t.status);

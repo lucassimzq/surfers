@@ -84,6 +84,8 @@ type ArtifactWhere = { projectId: string; taskId?: string; groupId?: string };
 
 export class Orchestrator {
   private chains = new Map<string, Promise<unknown>>();
+  /** Work started without awaiting it (a thread message finding its bots and starting their tasks), for idle(). */
+  private loose = new Set<Promise<unknown>>();
   private waiters = new Map<string, Waiter>();
   /** Protected places ("Downloads folder") the owner allowed for a task, until the app restarts. */
   private privacyAllowed = new Map<string, Set<string>>();
@@ -438,10 +440,20 @@ export class Orchestrator {
   /** Resolves once every queued turn has finished. Used by tests. */
   async idle(): Promise<void> {
     for (let i = 0; i < 50; i++) {
-      const all = [...this.chains.values()];
+      const all = [...this.chains.values(), ...this.loose];
       await Promise.allSettled(all);
-      if ([...this.chains.values()].every((c) => all.includes(c))) return;
+      if ([...this.chains.values(), ...this.loose].every((c) => all.includes(c))) return;
     }
+  }
+
+  /** Keeps a promise nobody awaits in loose until it settles, so idle() waits for it (and the turns it queues). */
+  private loosely<T>(p: Promise<T>): Promise<T> {
+    this.loose.add(p);
+    void p.then(
+      () => this.loose.delete(p),
+      () => this.loose.delete(p),
+    );
+    return p;
   }
 
   // ---------- projects ----------
@@ -4804,7 +4816,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return msg;
   }
 
-  private async routeOwner(g: Group, th: Thread, text: string, first: boolean, models?: unknown) {
+  private routeOwner(g: Group, th: Thread, text: string, first: boolean, models?: unknown): Promise<void> {
+    return this.loosely(this.routeOwnerInner(g, th, text, first, models));
+  }
+
+  private async routeOwnerInner(g: Group, th: Thread, text: string, first: boolean, models?: unknown) {
     const members = membersOf(g, this.data.projects);
     // The model you picked for each bot, by words ("@Dev on Opus") or by a tap on its tag; words win.
     const words = modelWords(text.replace(FILES_NOTE_RE, ''), members, await this.modelSources());
@@ -4843,7 +4859,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
    * Gives a bot its part in a thread: starts its task for this thread (or this plan step), or sends the message to the
    * one it already has. A bot's ask names the bot, so the receiving task knows who wants what.
    */
-  private async wakeBot(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
+  private wakeBot(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
+    return this.loosely(this.wakeBotInner(g, th, botId, text, from, item, said, note));
+  }
+
+  private async wakeBotInner(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
     const bot = this.data.projects.find((p) => p.id === botId);
     if (!bot) return undefined;
     // Your pick for this bot: your words for it, then the coordinator's reading of them, then words for everyone, then your tap.
