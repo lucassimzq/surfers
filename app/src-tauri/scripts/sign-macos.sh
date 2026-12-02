@@ -30,7 +30,8 @@ echo "Signed $COUNT native files in the server's packages" >&2
 
 # Node runs the server and V8 needs JIT memory; library validation is off so addons that packages
 # fetch later (signed by someone else, or not at all) still load.
-sign --entitlements "$DIR/node.entitlements" "$APP/Contents/MacOS/node" >/dev/null
+# Node sits in its own helper app (see node-helper.sh); signing the helper signs Node and seals its Info.plist.
+sign --entitlements "$DIR/node.entitlements" "$APP/Contents/Frameworks/Surfers Helper.app" >/dev/null
 # The shell, which seals the bundle (Info.plist, resources and everything signed above).
 sign "$APP" >/dev/null
 

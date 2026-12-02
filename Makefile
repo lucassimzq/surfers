@@ -43,7 +43,8 @@ app-dev: mac-tools ## Pull latest, install, build the app, quit the old one, ope
 
 app: mac-tools sidecar $(NODE_BIN) ## Build the app only (no pull, no open)
 	$(APP)/src-tauri/scripts/build.sh release
-	@test -x "$(APP_BUNDLE)/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
+	@test -x "$(APP_BUNDLE)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
+	@test ! -e "$(APP_BUNDLE)/Contents/MacOS/node" || { echo "Node next to the shell shows dev servers in the Dock; it belongs in Surfers Helper.app"; exit 1; }
 	@test -z "$$(find "$(APP_BUNDLE)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
 	@echo "Built: $(APP_BUNDLE)"
 
