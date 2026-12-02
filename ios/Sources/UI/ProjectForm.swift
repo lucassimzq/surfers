@@ -118,6 +118,9 @@ struct ProjectSettings: View {
     @State private var asking = false
     @State private var pickingLook = false
     @State private var addingFolder = false
+    /// Open tasks still use a repo you took out: the change waiting on Remove anyway, what to go back to, and the tasks.
+    @State private var inUse: (patch: [String: Any], before: Draft, tasks: [FolderInUse])?
+    @State private var askingRemove = false
     @State private var editingName = false
     @State private var nameText = ""
     @State private var nameEmpty = false
@@ -313,6 +316,13 @@ struct ProjectSettings: View {
             } message: {
                 Text("Its chat, tasks, Apps and memory are deleted, with the working folders its tasks made. Your folders and git branches stay.")
             }
+            .confirmationDialog("Remove \(removingNames) anyway?", isPresented: $askingRemove, titleVisibility: .visible) {
+                Button("Remove anyway", role: .destructive) { removeAnyway() }
+                // Tapping outside the sheet runs this too.
+                Button("Keep it", role: .cancel) { keepFolder() }
+            } message: {
+                Text(inUseText(inUse?.tasks ?? []))
+            }
             .sheet(isPresented: $addingFolder) {
                 FolderPicker(taken: Set(draft.folders.map(\.path))) { draft.folders.append($0) }
             }
@@ -461,11 +471,49 @@ struct ProjectSettings: View {
         let before = sent
         sent = draft
         Task { @MainActor in
-            if !(await store.update(project, patch)) {
-                sent = before
-                draft = before
+            guard patch["folders"] != nil else {
+                if !(await store.update(project, patch)) { sent = before; draft = before }
+                return
             }
+            guard let tasks = await store.updateFolders(project, patch) else { return }
+            if tasks.isEmpty { sent = before; draft = before } else { inUse = (patch, before, tasks); askingRemove = true }
         }
+    }
+
+    /// Remove anyway: the same change again, with leave to close or trim the open tasks that use the repo.
+    private func removeAnyway() {
+        guard let ask = inUse else { return }
+        inUse = nil
+        var patch = ask.patch
+        patch["removeAnyway"] = true
+        Task { @MainActor in
+            if !(await store.update(project, patch)) { sent = ask.before; draft = ask.before }
+        }
+    }
+
+    /// Kept the repo after all: the screen goes back to what the Mac has.
+    private func keepFolder() {
+        guard let ask = inUse else { return }
+        inUse = nil
+        sent = ask.before
+        draft = ask.before
+    }
+
+    /// Which open tasks close and which go on, for the Remove anyway question.
+    private func inUseText(_ tasks: [FolderInUse]) -> String {
+        let closing = tasks.filter(\.only).map { "\u{2022} \($0.title)" }
+        let going = tasks.filter { !$0.only }.map { "\u{2022} \($0.title)" }
+        var out = tasks.count == 1 ? "An open task uses it. Its work in it is saved on its branch first, so nothing is lost." : "\(tasks.count) open tasks use it. Their work in it is saved on their branches first, so nothing is lost."
+        if !closing.isEmpty { out += "\n\n" + (closing.count == 1 ? "Closes (nothing else to work on):" : "Close (nothing else to work on):") + "\n" + closing.joined(separator: "\n") }
+        if !going.isEmpty { out += "\n\n" + "Goes on with its other folders, and its agent is told:" + "\n" + going.joined(separator: "\n") }
+        return out
+    }
+
+    /// The repos the waiting change takes out, by name.
+    private var removingNames: String {
+        guard let ask = inUse else { return "it" }
+        let names = ask.before.folders.filter { f in !draft.folders.contains { $0.path == f.path } }.map(\.name)
+        return names.isEmpty ? "it" : names.joined(separator: " and ")
     }
 
     private func delete() {

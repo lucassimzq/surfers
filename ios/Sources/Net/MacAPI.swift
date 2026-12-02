@@ -3,7 +3,18 @@ import Foundation
 struct APIError: LocalizedError {
     let status: Int
     let message: String
+    /// What a refusal is about, when the Mac says (like "folder_in_use"), so the screen can offer a way through.
+    var code: String? = nil
+    /// With "folder_in_use": the open tasks that use the repos being removed.
+    var inUse: [FolderInUse] = []
     var errorDescription: String? { message }
+}
+
+/// An open task that uses a repo you are taking off a crew member. only: it has no other folder, so Remove anyway closes it.
+struct FolderInUse: Equatable, Sendable {
+    let id: String
+    let title: String
+    let only: Bool
 }
 
 /// Calls to the Mac, through the relay. See docs/phone-api.md in the Mac repo for the full list. Each call is sealed
@@ -48,8 +59,13 @@ struct MacAPI {
 
     private static func check(_ status: Int, _ data: Data) throws {
         guard (200..<300).contains(status) else {
-            let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            throw APIError(status: status, message: said ?? "Something went wrong (\(status))")
+            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let said = body?["error"] as? String
+            let tasks = (body?["tasks"] as? [[String: Any]] ?? []).compactMap { t -> FolderInUse? in
+                guard let id = t["id"] as? String, let title = t["title"] as? String else { return nil }
+                return FolderInUse(id: id, title: title, only: t["only"] as? Bool ?? false)
+            }
+            throw APIError(status: status, message: said ?? "Something went wrong (\(status))", code: body?["code"] as? String, inUse: tasks)
         }
     }
 

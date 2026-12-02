@@ -888,6 +888,11 @@ img, svg, a, button { -webkit-user-drag: none; }
 .dialog.confirm .row { margin-top: 6px; }
 .dialog.confirm p b { color: var(--ink); font-weight: 600; }
 .dialog.confirm .confirm-err { color: var(--del); font-size: 13px; }
+/* Remove anyway: which open tasks close and which go on without the repo. */
+.dialog.confirm .ra-group { display: block; margin-top: 10px; }
+.dialog.confirm .ra-what { display: block; color: var(--ink2); margin-bottom: 4px; }
+.dialog.confirm .ra-task { display: block; color: var(--ink); font-weight: 500; padding-left: 12px; position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dialog.confirm .ra-task::before { content: ''; position: absolute; left: 2px; top: 0.6em; width: 4px; height: 4px; border-radius: 50%; background: var(--ink3); }
 .confirm-keys { margin-right: auto; font-size: 12px; color: var(--ink3); user-select: none; }
 @media (max-width: 460px) { .confirm-keys { display: none; } }
 input.rename { font: inherit; font-weight: 600; color: var(--ink); background: var(--bg); border: 0; outline: 2px solid var(--work); border-radius: 5px; padding: 0 4px; margin: -1px -5px; min-width: 0; flex: 1; }

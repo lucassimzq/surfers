@@ -30,9 +30,12 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || 'Something went wrong (' + r.status + ')');
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Something went wrong (' + r.status + ')'), { status: r.status, body: j }) as ApiError;
   return j as T;
 }
+
+/** A refused request: its status, and the server's whole reply (some say more than the words, like what a 409 is about). */
+export type ApiError = Error & { status: number; body: Record<string, any> };
 
 /**
  * The server says "changed" for app state, "computers" when sandboxes change, "relay" when your account, devices or

@@ -500,7 +500,7 @@ export class Orchestrator {
     return next;
   }
 
-  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean }): Promise<Project> {
     const p = this.store.project(id);
     if (patch.name !== undefined) {
       if (!patch.name.trim()) throw new HttpError(400, 'Give the bot a name');
@@ -520,10 +520,16 @@ export class Orchestrator {
       const next = await this.describeAll(patch.folders);
       const removed = p.folders.filter((f) => !next.some((n) => n.path === f.path));
       const busy = this.data.tasks.filter((t) => t.projectId === id && t.status !== 'done' && removed.some((r) => t.folders.includes(r.path)));
-      if (busy.length) throw new HttpError(409, `${busy.length === 1 ? 'A task uses' : busy.length + ' tasks use'} ${removed.map((r) => r.name).join(', ')}. Finish or merge ${busy.length === 1 ? 'it' : 'them'} first.`);
+      // The window offers Remove anyway with the list; the phone and older windows show the words.
+      if (busy.length && !patch.removeAnyway)
+        throw new HttpError(409, `${busy.length === 1 ? 'An open task uses' : busy.length + ' open tasks use'} ${removed.map((r) => r.name).join(', ')}. Finish or merge ${busy.length === 1 ? 'it' : 'them'} first, or remove it anyway.`, {
+          code: 'folder_in_use',
+          tasks: busy.map((t) => ({ id: t.id, title: t.title, only: t.folders.every((f) => removed.some((r) => r.path === f)) })),
+        });
       // A folder that stays keeps whether the bot may change it.
       for (const f of next) if (p.folders.find((o) => o.path === f.path)?.canChange && !f.isGit) f.canChange = true;
       p.folders = next;
+      if (busy.length) await this.dropFolders(busy, removed);
     }
     if (patch.canChange !== undefined) {
       if (!patch.canChange || typeof patch.canChange !== 'object') throw new HttpError(400, 'canChange is { folder path: true or false }');
@@ -1506,6 +1512,10 @@ export class Orchestrator {
     let cardStale = false;
     // The app sent it back because its last turn waited on you with nothing to answer: once, never in a row.
     const sentBack = prompt.startsWith(NO_OPTIONS);
+    // Things that changed under it since its last turn (a repo removed): told once, before anything else.
+    const notices = t.notices?.splice(0) || [];
+    if (!t.notices?.length) delete t.notices;
+    if (notices.length) prompt = '[from the app]\n' + notices.map((n) => '- ' + n).join('\n') + '\n\n' + prompt;
     const notes = new TurnNotes();
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
     const agent: AgentId = t.agent || 'claude';
@@ -3232,6 +3242,52 @@ export class Orchestrator {
     const why = reason.replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '').slice(0, 120);
     this.markDone(t, why ? 'Closed: ' + why[0].toLowerCase() + why.slice(1) : 'Closed');
     return `Closed "${t.title}". Its branch stays, and messaging it reopens it.`;
+  }
+
+  /**
+   * Remove anyway: repos taken off a crew member leave the open tasks that use them. A copy's work is saved on its
+   * branch before the copy goes, so nothing is lost. A task left with no folders closes. One with others goes on
+   * without the repo: a working one stops and carries on at once, and the agent is told at the start of its next turn,
+   * so it doesn't reach for a folder that's gone.
+   */
+  private async dropFolders(tasks: Task[], removed: Folder[]) {
+    const paths = new Set(removed.map((r) => r.path));
+    for (const t of tasks) {
+      const gone = removed.filter((r) => t.folders.includes(r.path));
+      const names = gone.map((r) => r.name).join(' and ');
+      const was = gone.length === 1 ? 'was' : 'were';
+      if (t.folders.every((f) => paths.has(f))) {
+        await this.closeTask(t.id, `${names} ${was} removed from the crew member`);
+        continue;
+      }
+      const wasWorking = this.running(t);
+      if (wasWorking) {
+        // Like an interjection: the turn ends without a Stopped card, and the turn queued below carries on.
+        this.halt(t.id, 'interjected');
+        await this.chains.get('task:' + t.id);
+      }
+      const saved: string[] = [];
+      for (const w of t.worktrees.filter((x) => paths.has(x.folderPath))) {
+        if (!w.inPlace && !w.merged && !w.removed) {
+          await saveWork(w, t.title, () => this.whoOf(t.projectId)).catch((e) => console.error('[remove anyway]', t.id, e));
+          w.branch = (await headBranch(w.path)) || w.branch || t.branch;
+          await removeWorktree(w.folderPath, w.path);
+          saved.push(`${w.folderName} on branch ${w.branch}`);
+        }
+        this.unlinkCopy(t, w);
+      }
+      t.worktrees = t.worktrees.filter((w) => !paths.has(w.folderPath));
+      t.folders = t.folders.filter((f) => !paths.has(f));
+      if (t.setup) t.setup = t.setup.filter((s) => removed.every((r) => r.name !== s.folderName));
+      const kept = saved.length ? ` Its work is saved: ${saved.join(', ')}.` : '';
+      (t.notices ||= []).push(
+        `The owner removed ${names} from this crew member, so ${gone.length === 1 ? 'it is' : 'they are'} no longer part of this task. ${gone.length === 1 ? 'Your copy of it is gone: don\'t read, change or run commands in it, and don\'t open pull requests or merge for it.' : 'Your copies of them are gone: don\'t read, change or run commands in them, and don\'t open pull requests or merge for them.'}${kept} Carry on with the folders you still have. If the rest of the work needs ${names}, say so in one line and call finish with what is done.`,
+      );
+      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `${names} ${was} removed from this crew member, so this task goes on without ${gone.length === 1 ? 'it' : 'them'}.${kept}` });
+      t.updatedAt = Date.now();
+      if (wasWorking) this.queueTurn(t, () => this.taskTurn(t, 'Your turn was stopped while a repo was taken away. Carry on where you stopped.'));
+    }
+    this.store.changed();
   }
 
   /** A task about to be closed stops its turn (or the question it waits on) and lets the turn end first. */

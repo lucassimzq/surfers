@@ -1261,7 +1261,7 @@ export async function startApp(opts: AppOptions = {}) {
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error(e);
-      return send(res, status, { error: (e as Error).message });
+      return send(res, status, { error: (e as Error).message, ...(e instanceof HttpError ? e.extra : undefined) });
     }
   }
 

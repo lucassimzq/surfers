@@ -299,6 +299,112 @@ describe('projects and tasks', () => {
     expect([up.model, up.effort]).toEqual(['claude-sonnet-5-5', 'high']);
   });
 
+  describe('Remove anyway', () => {
+    /** The app again on a fake engine that keeps every task prompt, to see what the agent was told. */
+    async function recording() {
+      const prompts: string[] = [];
+      class Rec extends FakeEngine {
+        async run(req: Parameters<FakeEngine['run']>[0]) {
+          if (req.role === 'task') prompts.push(req.prompt);
+          return super.run(req);
+        }
+      }
+      await app.close();
+      const data = path.join(tmp, 'data');
+      app = await startApp({ dataDir: data, port: 0, engine: new Rec(), secrets: new FileSecrets(data), token: 'tok' });
+      return prompts;
+    }
+    const patchRaw = async (id: string, body: object) => {
+      const r = await fetch(`http://127.0.0.1:${app.port}/api/projects/${id}`, { method: 'PATCH', headers: { 'x-surfers-token': 'tok', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    };
+
+    it('says which open tasks use the repo, and which of them have nothing else', async () => {
+      const a = repo(path.join(tmp, 'app'));
+      const b = repo(path.join(tmp, 'api'));
+      const p = await api('POST', '/api/projects', { name: 'P', folders: [a, b] });
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix it' });
+      await app.orch.idle();
+      const t = (await api('GET', '/api/state')).tasks[0];
+      const r = await patchRaw(p.id, { folders: [a] });
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ code: 'folder_in_use', tasks: [{ id: t.id, title: t.title, only: false }] });
+      expect(r.body.error).toMatch(/remove it anyway/);
+      const all = await patchRaw(p.id, { folders: [] });
+      expect(all.body.tasks).toEqual([{ id: t.id, title: t.title, only: true }]);
+    });
+
+    it('takes the repo out of a task that has others: its copy goes, its work stays on the branch, and the agent is told once', async () => {
+      const prompts = await recording();
+      const a = repo(path.join(tmp, 'app'));
+      const b = repo(path.join(tmp, 'api'));
+      const p = await api('POST', '/api/projects', { name: 'P', folders: [a, b] });
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix it' });
+      await app.orch.idle();
+      const before = (await api('GET', '/api/state')).tasks[0];
+      const copy = before.worktrees.find((w: { folderPath: string }) => w.folderPath === b);
+      fs.writeFileSync(path.join(copy.path, 'unsaved.txt'), 'work in progress');
+
+      const up = await api('PATCH', `/api/projects/${p.id}`, { folders: [a], removeAnyway: true });
+      expect(up.folders.map((f: { path: string }) => f.path)).toEqual([a]);
+      const s = await api('GET', '/api/state');
+      const t = s.tasks.find((x: { id: string }) => x.id === before.id);
+      expect(t.status).not.toBe('done');
+      expect(t.folders).toEqual([a]);
+      expect(t.worktrees.map((w: { folderPath: string }) => w.folderPath)).toEqual([a]);
+      expect(fs.existsSync(copy.path)).toBe(false);
+      // The work in the copy, uncommitted too, is on the task's branch in the repo.
+      expect(execFileSync('git', ['show', `${copy.branch || before.branch}:unsaved.txt`], { cwd: b }).toString()).toBe('work in progress');
+      expect(s.messages.some((m: { taskId?: string; role: string; text: string }) => m.taskId === t.id && m.role === 'system' && /api was removed from this crew member/.test(m.text))).toBe(true);
+
+      prompts.length = 0;
+      await api('POST', `/api/tasks/${t.id}/messages`, { text: 'carry on' });
+      await app.orch.idle();
+      expect(prompts[0]).toMatch(/^\[from the app\]\n- The owner removed api from this crew member/);
+      expect(prompts[0]).toMatch(/carry on$/);
+      prompts.length = 0;
+      await api('POST', `/api/tasks/${t.id}/messages`, { text: 'and again' });
+      await app.orch.idle();
+      expect(prompts[0]).not.toMatch(/from the app/);
+    });
+
+    it('stops a working task, takes the repo out, and has it carry on at once', async () => {
+      const prompts = await recording();
+      const a = repo(path.join(tmp, 'app'));
+      const b = repo(path.join(tmp, 'api'));
+      const p = await api('POST', '/api/projects', { name: 'P', folders: [a, b] });
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix it' });
+      await app.orch.idle();
+      const t = (await api('GET', '/api/state')).tasks[0];
+      // "long answer" keeps the fake writing for a few seconds.
+      await api('POST', `/api/tasks/${t.id}/messages`, { text: 'long answer please' });
+      await expect.poll(() => prompts.at(-1), { timeout: 3000 }).toBe('long answer please');
+      await api('PATCH', `/api/projects/${p.id}`, { folders: [a], removeAnyway: true });
+      await app.orch.idle();
+      const after = (await api('GET', '/api/state')).tasks[0];
+      expect(after.question).toBeUndefined();
+      expect(after.worktrees.map((w: { folderPath: string }) => w.folderPath)).toEqual([a]);
+      expect(prompts.at(-1)).toMatch(/^\[from the app\]\n- The owner removed api/);
+      expect(prompts.at(-1)).toMatch(/Carry on where you stopped\.$/);
+    });
+
+    it('closes a task that had only that repo, with its work kept on its branch', async () => {
+      const a = repo(path.join(tmp, 'app'));
+      const b = repo(path.join(tmp, 'api'));
+      const p = await api('POST', '/api/projects', { name: 'P', folders: [a, b] });
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix it' });
+      await app.orch.idle();
+      const t = (await api('GET', '/api/state')).tasks[0];
+      await api('PATCH', `/api/projects/${p.id}`, { folders: [], removeAnyway: true });
+      await app.orch.idle();
+      const after = (await api('GET', '/api/state')).tasks.find((x: { id: string }) => x.id === t.id);
+      expect(after.status).toBe('done');
+      expect(after.line).toMatch(/^Closed: app and api were removed from the crew member/);
+      // A closed task's copies go right after, with their work saved on the branch.
+      await expect.poll(() => t.worktrees.some((w: { path: string }) => fs.existsSync(w.path)), { timeout: 4000 }).toBe(false);
+    });
+  });
+
   it('opens pull requests through the host and tracks them to Done', async () => {
     // A bare repo stands in for GitHub; the API is faked.
     const bare = path.join(tmp, 'remote.git');

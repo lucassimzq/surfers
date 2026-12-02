@@ -4,10 +4,10 @@ import { COMMAND_MODES, DEFAULT_COMMANDS, agentLabel } from '../shared/types';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import { AccessoryGrid, AvatarGrid, ProjectAvatar } from './avatar';
 import type { Ctx } from './App';
-import { api } from './api';
+import { api, type ApiError } from './api';
 import { useEscape } from './escape';
 import { Icon, useOutside } from './ui';
-import { onMenu, withUndo } from './menu';
+import { confirmFirst, onMenu, withUndo } from './menu';
 import { usePresence } from './motion';
 import { ComputerPicker } from './computers';
 import { ProjectCopySettings } from './copy-ui';
@@ -361,6 +361,39 @@ async function freshProject(id: string): Promise<Project | undefined> {
 /** Puts `item` back at `at`, unless it's already there again. */
 const putBack = <T,>(list: T[], item: T, at: number, same: (a: T) => boolean) => (list.some(same) ? list : [...list.slice(0, at), item, ...list.slice(at)]);
 
+type InUseTask = { id: string; title: string; only: boolean };
+
+/**
+ * A repo that open tasks still use: removing it anyway closes the tasks that had only it, and the others go on without
+ * it. Their copies' work is saved on their branches first, so nothing is lost; the agents are told what changed.
+ */
+function removeAnyway(project: Project, f: Folder, rest: string[], tasks: InUseTask[]) {
+  const closing = tasks.filter((t) => t.only);
+  const going = tasks.filter((t) => !t.only);
+  // The dialog puts the body in a <p>, so this is spans laid out as lines.
+  const list = (ts: InUseTask[], what: string) =>
+    ts.length > 0 && (
+      <span className="ra-group">
+        <span className="ra-what">{what}</span>
+        {ts.slice(0, 5).map((t) => <span key={t.id} className="ra-task">{t.title}</span>)}
+        {ts.length > 5 && <span className="ra-task faint">and {ts.length - 5} more</span>}
+      </span>
+    );
+  confirmFirst({
+    title: `Remove ${f.name} anyway?`,
+    body: (
+      <span data-remove-anyway>
+        {tasks.length === 1 ? `An open task uses it. Its work in ${f.name} is saved on its branch first, so nothing is lost.` : `${tasks.length} open tasks use it. Their work in ${f.name} is saved on their branches first, so nothing is lost.`}
+        {list(closing, closing.length === 1 ? 'This one has nothing else, so it closes:' : 'These have nothing else, so they close:')}
+        {list(going, going.length === 1 ? 'This one goes on with its other folders, and its agent is told:' : 'These go on with their other folders, and their agents are told:')}
+      </span>
+    ),
+    action: 'Remove anyway',
+    done: `Removed ${f.name} from ${project.name}`,
+    run: () => api('PATCH', `/api/projects/${project.id}`, { folders: rest, removeAnyway: true }),
+  });
+}
+
 /** The project's folders as chips. "+ Add" picks one; a chip's × (on hover) or right-click menu takes it out, with Undo. */
 function FolderChips({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [typing, setTyping] = useState(false);
@@ -384,10 +417,21 @@ function FolderChips({ ctx, project }: { ctx: Ctx; project: Project }) {
       setTyping(false);
     }
   };
-  // Nothing is lost, so it goes at once with Undo.
+  // Nothing is lost, so it goes at once with Undo. Open tasks using it ask first (Remove anyway).
   const remove = async (f: Folder) => {
     const at = folders.indexOf(f);
-    if (!(await save(folders.filter((x) => x.path !== f.path).map((x) => x.path)))) return;
+    const rest = folders.filter((x) => x.path !== f.path).map((x) => x.path);
+    let inUse: InUseTask[] | undefined;
+    const ok = await ctx.run(async () => {
+      try {
+        await api('PATCH', `/api/projects/${project.id}`, { folders: rest });
+      } catch (e) {
+        if ((e as ApiError).body?.code !== 'folder_in_use') throw e;
+        inUse = (e as ApiError).body.tasks;
+      }
+    });
+    if (inUse) return removeAnyway(project, f, rest, inUse);
+    if (!ok) return;
     withUndo(`Removed ${f.name} from ${project.name}`, {
       undo: () =>
         ctx.run(async () => {
