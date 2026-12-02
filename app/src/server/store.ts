@@ -286,7 +286,8 @@ function lastHeard(run: Message, all: Message[]): number {
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  /** extra: more fields for the reply, next to error, like what a 409 is about so the window can offer a way through. */
+  constructor(public status: number, message: string, public extra?: Record<string, unknown>) {
     super(message);
   }
 }

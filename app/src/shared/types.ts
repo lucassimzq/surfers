@@ -513,6 +513,11 @@ export interface Task {
    * like a group's post (shared/bot-threads.ts). Missing on older tasks: the chat falls back to the message before its card.
    */
   fromMessageId?: string;
+  /**
+   * What the app tells the agent at the start of its next turn, then forgets: things that changed under it, like a
+   * repo the owner removed from the crew member (Remove anyway).
+   */
+  notices?: string[];
 }
 
 /** One line of a task's Fixed and left list. */

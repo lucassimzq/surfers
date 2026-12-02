@@ -1167,6 +1167,21 @@ final class AppStore {
         await run { try await $0.send("PATCH", "/api/projects/\(project.id)", body: patch, patient: true) }
     }
 
+    /// Like update, but a refusal only because open tasks use a repo it removes comes back as those tasks (no notice),
+    /// so the screen can ask Remove anyway. nil: it worked. An empty list: it failed for another reason, with a notice.
+    func updateFolders(_ project: Project, _ patch: [String: Any]) async -> [FolderInUse]? {
+        guard let api else { return [] }
+        do {
+            try await api.send("PATCH", "/api/projects/\(project.id)", body: patch, patient: true)
+            return nil
+        } catch let e as APIError where e.code == "folder_in_use" && !e.inUse.isEmpty {
+            return e.inUse
+        } catch {
+            notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            return []
+        }
+    }
+
     /// Stops the lead and every running task.
     @discardableResult
     func stop(project: Project) async -> Bool {
