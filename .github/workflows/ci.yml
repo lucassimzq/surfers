@@ -24,6 +24,10 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
+    # paths-filter reads a pull request's file list through the API.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       shell: ${{ steps.f.outputs.shell }}
       ios: ${{ steps.f.outputs.ios }}
