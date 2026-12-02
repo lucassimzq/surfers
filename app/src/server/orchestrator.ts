@@ -30,7 +30,7 @@ import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './h
 import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
 import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
-import { ALL_NOTE, MORE_STEPS, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
+import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
@@ -1654,6 +1654,10 @@ export class Orchestrator {
     const empty = !answered && !halted && !res.error && !pick && !t.question && !bgLeft.length && !this.jobs.runningFor(t.id).length;
     const nothing = empty && waits && (!last || asksNothing(last.text));
     const lost = !sentBack && (nothing || (empty && unfinished && !!last && !this.lookBefore.has(t.id) && waitsForPick(last.text)));
+    // In a thread, the reply goes up first, before the task's status settles (Ready, Done) and before that sends a
+    // notification: the owner sees the reply, then the bot stop, then the ping. Settling can take seconds (git looks).
+    // A reply the app sends back for its options stays out of the thread; the one with the options goes there.
+    if (t.threadId && !halted) this.threadReply(t, res.error || (lost && nothing) ? undefined : last);
     if (halted === 'stopped') {
       this.pauseQueued(t.projectId, t.id);
       this.setQuestion(t, { kind: 'error', text: 'You stopped this task.', options: ['Continue'] });
@@ -1698,7 +1702,7 @@ export class Orchestrator {
         t.updatedAt = Date.now();
       } else {
         const summary = plainSummary(last?.text || '');
-        if (!this.saidDone(t) && (await this.onlyAnswered(t))) this.backToReady(t, this.askedAfterReady.get(t.id));
+        if (!this.saidDone(t) && (await this.wrapUp(t, () => this.onlyAnswered(t)))) this.backToReady(t, this.askedAfterReady.get(t.id));
         else if (!workflowDone(t.workflow)) {
           // It stopped partway through your workflow: you decide whether it goes on or skips the step.
           const s = liveStep(t.workflow)!;
@@ -1717,9 +1721,9 @@ export class Orchestrator {
       this.lookBefore.delete(t.id);
       this.askedAfterReady.delete(t.id);
     }
-    await this.refreshOverlaps(t).catch(() => undefined);
-    // A reply the app sent back for its options stays out of the thread; the one with the options goes there.
-    if (t.threadId && !halted) this.threadTurnDone(t, res.error || (lost && nothing) ? undefined : last);
+    await this.wrapUp(t, () => this.refreshOverlaps(t).catch(() => undefined));
+    // The plan moves on now that the status has settled (its reply went up above).
+    if (t.threadId && !halted) this.settleThread(t.threadId);
     this.store.changed();
   }
 
@@ -1879,7 +1883,12 @@ export class Orchestrator {
    * missing). Repos without one: merged into your folder like Merge here. later runs that local part, and
    * closing the task, after the task's own turn, because it removes the copy the task works in.
    */
-  private async mergeTask(t: Task, method: MergeMethod, later: boolean): Promise<string> {
+  private mergeTask(t: Task, method: MergeMethod, later: boolean): Promise<string> {
+    const live = this.prsOf(t).filter((r) => r.state === 'open' && r.number);
+    return this.appStep(t, live.length === 1 ? `Merging pull request #${live[0].number}` : 'Merging', () => this.mergeTaskInner(t, method, later));
+  }
+
+  private async mergeTaskInner(t: Task, method: MergeMethod, later: boolean): Promise<string> {
     if (t.status === 'done') return 'That task is already done.';
     if (t.worktrees.some((w) => w.inPlace)) return "This task works straight in the owner's folder, so merge there with git or gh.";
     const p = this.store.project(t.projectId);
@@ -2235,21 +2244,55 @@ export class Orchestrator {
    * you: it made files in its folder, you sent changes since it last finished, or you reopened it after it was
    * Resolved. Then it is Ready until you say done.
    */
+  /**
+   * Runs part of the app's own work for a task with a live line naming it ("Saving the work…"), so no step happens
+   * silently. Nested steps show the innermost and put the outer one back after.
+   */
+  private async appStep<T>(t: Task, words: string, work: () => Promise<T>): Promise<T> {
+    const was = t.appStep;
+    t.appStep = words;
+    this.store.changed();
+    try {
+      return await work();
+    } finally {
+      if (was) t.appStep = was;
+      else delete t.appStep;
+      this.store.changed();
+    }
+  }
+
+  /** The app's last looks after a turn (git), shown as "Wrapping up" for a task with repo copies. */
+  private wrapUp<T>(t: Task, work: () => Promise<T>): Promise<T> {
+    return t.worktrees.some((w) => !w.inPlace && !w.removed && !w.merged) ? this.appStep(t, 'Wrapping up', work) : work();
+  }
+
   private async markReady(t: Task, summary: string, notes: (string | { text?: string; path?: string })[], incomplete?: string, nothingToMerge = false, steps?: unknown, quiet = false, resolve = false) {
     // When it finished before: the owner's messages since then are change notes on that work.
     const before = t.readyAt;
     let files = 0;
     const changed: { w: Worktree; files: ReviewFile[] }[] = [];
-    for (const w of t.worktrees) {
-      await saveWork(w, t.title, () => this.whoOf(t.projectId));
-      const list = await changedFiles(w).catch(() => []);
-      files += list.length;
-      if (list.length) changed.push({ w, files: list });
-    }
-    await this.linkPrs(t).catch(() => undefined);
-    // The agent may have pushed to, or merged, its pull request itself (git push, gh pr merge): ask the host now, so
-    // what follows (Done, the next steps) goes by what is really there.
-    await pool(this.prsOf(t).filter((r) => r.state === 'open' && r.number), IN_FLIGHT, (r) => this.checkPr(r, false).catch(() => undefined));
+    // Each part of settling shows as the task's live line, so you see what the app does before it says Ready.
+    const repos = t.worktrees.some((w) => !w.inPlace && !w.removed);
+    const step = <T,>(words: string, work: () => Promise<T>) => (repos ? this.appStep(t, words, work) : work());
+    await step('Saving the work', async () => {
+      for (const w of t.worktrees) {
+        await saveWork(w, t.title, () => this.whoOf(t.projectId));
+        const list = await changedFiles(w).catch(() => []);
+        files += list.length;
+        if (list.length) changed.push({ w, files: list });
+      }
+    });
+    const folders = this.store.project(t.projectId).folders;
+    const hosted = t.worktrees.some((w) => (folders.find((f) => f.path === w.folderPath)?.host || 'none') !== 'none');
+    const livePrs = () => this.prsOf(t).filter((r) => r.state === 'open' && r.number);
+    const checkHost = async () => {
+      await this.linkPrs(t).catch(() => undefined);
+      // The agent may have pushed to, or merged, its pull request itself (git push, gh pr merge): ask the host now, so
+      // what follows (Done, the next steps) goes by what is really there.
+      await pool(livePrs(), IN_FLIGHT, (r) => this.checkPr(r, false, true).catch(() => undefined));
+    };
+    if (hosted || livePrs().length) await step(livePrs().length === 1 ? `Checking pull request #${livePrs()[0].number}` : 'Checking pull requests', checkHost);
+    else await checkHost();
     t.summary = summary.trim();
     const hasPr = this.prsOf(t).some((r) => r.state !== 'closed');
     // Something to look at, not a change: the agent says so, and all it did in your repos was add new files.
@@ -2262,7 +2305,7 @@ export class Orchestrator {
       files = 0;
     }
     t.hasChanges = files > 0 || hasPr;
-    const left = outputs ? { prs: [], repos: [] } : await this.unmerged(t);
+    const left = outputs ? { prs: [], repos: [] } : await step(t.status === 'ready' || t.status === 'done' ? 'Wrapping up' : 'Marking it ready', () => this.unmerged(t));
     const toMerge = left.prs.length > 0 || left.repos.length > 0;
     const made = writtenFiles(t);
     // Nothing to merge, but not finished for the owner either: files it made for them to look at or keep, or work
@@ -2997,6 +3040,11 @@ export class Orchestrator {
 
   async merge(taskId: string): Promise<void> {
     const t = this.store.task(taskId);
+    return this.appStep(t, 'Merging into ' + (t.worktrees[0]?.baseBranch || 'main'), () => this.mergeLocal(taskId));
+  }
+
+  private async mergeLocal(taskId: string): Promise<void> {
+    const t = this.store.task(taskId);
     const p = this.store.project(t.projectId);
     if (t.worktrees.some((w) => w.inPlace)) throw new HttpError(409, 'This task worked straight in your folder, so its changes are already there.');
     let aside = false;
@@ -3031,6 +3079,11 @@ export class Orchestrator {
    * nothing changes and the task is asked to merge them itself and sort out the clashing files.
    */
   async updateFromBase(taskId: string): Promise<{ updated: string[]; clashes: string[] }> {
+    const t = this.store.task(taskId);
+    return this.appStep(t, 'Bringing in changes from ' + (t.worktrees[0]?.baseBranch || 'main'), () => this.updateFromBaseInner(taskId));
+  }
+
+  private async updateFromBaseInner(taskId: string): Promise<{ updated: string[]; clashes: string[] }> {
     const t = this.store.task(taskId);
     if (this.running(t)) throw new HttpError(409, 'This task is still working. Wait for it, or stop it first.');
     const updated: string[] = [];
@@ -3146,6 +3199,11 @@ export class Orchestrator {
    * gets its latest work pushed to it instead, and comes back under already.
    */
   async openPrs(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
+    const t = this.store.task(taskId);
+    return this.appStep(t, this.prsOf(t).some((r) => r.state === 'open') ? 'Pushing to the pull request' : 'Opening a pull request', () => this.openPrsInner(taskId, quietLocal));
+  }
+
+  private async openPrsInner(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
     const t = this.store.task(taskId);
     const p = this.store.project(t.projectId);
     const made: PullRequest[] = [];
@@ -3498,7 +3556,7 @@ export class Orchestrator {
       if (h && h.until > now) return false;
       return force || dueAt(pr, this.prChecked.get(pr.id), h) <= now;
     });
-    await pool(due, IN_FLIGHT, (pr) => this.checkPr(pr));
+    await pool(due, IN_FLIGHT, (pr) => this.checkPr(pr, true, force));
     await this.settleReady();
   }
 
@@ -3524,7 +3582,23 @@ export class Orchestrator {
   }
 
   /** settle: tasks tracking it are made Done (or their steps pruned) when it changed. markReady does that itself. */
-  private async checkPr(pr: PullRequest, settle = true): Promise<void> {
+  /**
+   * shown: someone is waiting on this check (you asked to check now, the app just pushed or merged, or a task is
+   * settling), so its card shows a spinner and "Checking…" meanwhile. The timer's quiet checks don't.
+   */
+  private async checkPr(pr: PullRequest, settle = true, shown = false): Promise<void> {
+    if (!shown) return this.checkPrInner(pr, settle);
+    pr.checking = true;
+    this.store.changed();
+    try {
+      await this.checkPrInner(pr, settle);
+    } finally {
+      delete pr.checking;
+      this.store.changed();
+    }
+  }
+
+  private async checkPrInner(pr: PullRequest, settle: boolean): Promise<void> {
     const p = this.data.projects.find((x) => x.id === pr.projectId);
     const folder = p?.folders.find((f) => f.name === pr.folderName);
     if (!p || !folder) return;
@@ -4744,11 +4818,13 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       for (const id of named) void this.wakeBot(g, th, id, text, undefined, undefined, undefined, note);
       return;
     }
-    const working = [...new Set(threadTasks(th, this.data.tasks).map((t) => t.projectId))].filter((id) => members.some((b) => b.id === id));
-    // One bot in the group, or only one bot on this thread so far and no plan: no need for the coordinator.
+    // One bot in the group: no need for the router. Otherwise it picks who answers, even when one bot is already on the
+    // thread: "Say hi to everyone" in a thread Dev started still goes to the whole crew.
     if (members.length === 1) return void this.wakeBot(g, th, members[0].id, text);
-    if (!first && working.length === 1 && !th.plan?.length) return void this.wakeBot(g, th, working[0], text);
-    this.queueCoord(g, th, first ? `[new request] ${text}` : `[owner] ${text}`);
+    const on = threadTasks(th, this.data.tasks).filter((t) => members.some((b) => b.id === t.projectId));
+    const crew = [...new Map(on.map((t) => [t.projectId, t])).values()].map((t) => `${this.data.projects.find((p) => p.id === t.projectId)?.name} (${STATUS_LABEL[t.status]}: ${clip(t.title, 60)})`);
+    const context = !first && crew.length ? `\n\n(Crew already on this thread: ${crew.join('; ')}.)` : '';
+    this.queueCoord(g, th, (first ? `[new request] ${text}` : `[owner] ${text}`) + context, text);
   }
 
   private touchThread(g: Group, th: Thread, line: string) {
@@ -4891,15 +4967,22 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return `Asked ${target.name}. Carry on with your own part; their answer comes back to you here.`;
   }
 
-  private queueCoord(g: Group, th: Thread, prompt: string) {
+  /** owner: your message, which goes to the whole crew if the router hands it to nobody. */
+  private queueCoord(g: Group, th: Thread, prompt: string, owner: string) {
     th.coordBusy = true;
     this.store.changed();
-    this.queue('coord:' + th.id, () => this.coordTurn(g, th, prompt));
+    this.queue('coord:' + th.id, () => this.coordTurn(g, th, prompt, owner));
   }
 
-  /** One turn of the group's coordinator on a thread. Whatever goes wrong, the thread never stays looking busy. */
-  private async coordTurn(g: Group, th: Thread, prompt: string) {
+  /**
+   * One turn of the group's router on a thread. It never speaks in the thread: only crew reply (owner's pick,
+   * 2026-12-02). It plans or hands your message to one, several or all of the crew; anything it writes is dropped. If
+   * it hands it to nobody (or fails), the whole crew gets it, so you always hear from the crew. Whatever goes wrong,
+   * the thread never stays looking busy.
+   */
+  private async coordTurn(g: Group, th: Thread, prompt: string, owner: string) {
     const key = 'coord:' + th.id;
+    const routed = { n: 0 };
     try {
       if (!this.groupList.includes(g) || !this.threadList.includes(th)) return;
       th.coordBusy = true;
@@ -4910,7 +4993,6 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       fs.mkdirSync(dir, { recursive: true });
       const abort = new AbortController();
       this.aborts.set(key, abort);
-      this.liveKeyOf.set(abort.signal, 'thread:' + th.id);
       const res = await this.runEngine({ projectId: g.id }, {
         role: 'lead',
         agent,
@@ -4923,15 +5005,13 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         model: pick.model,
         effort: pick.effort,
         system: coordSystem(g, members),
-        tools: this.coordTools(g, th),
+        tools: this.coordTools(g, th, routed),
         disallowedTools: [],
         mcpServers: {},
         apiKey: await this.secrets.get('claude'),
         canUseTool: async () => ({ allow: false, message: 'The group only plans and hands out work. The bots do it.' }),
-        onText: (s) => {
-          this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'assistant', text: s });
-          this.touchThread(g, th, `${g.name}: ${s}`);
-        },
+        // The router has no voice in the thread: only the crew reply.
+        onText: () => undefined,
         onStep: () => undefined,
         onTokens: (sessionId, total) => {
           const used = turnUse(this.coordUse.get(th.id), sessionId, total);
@@ -4944,19 +5024,27 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       if (res.sessionId) th.coordSessionId = res.sessionId;
       const halted = this.halted.get(key);
       this.halted.delete(key);
-      if (res.error && !halted) this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'system', text: 'The group stopped: ' + res.error });
+      if (res.error && !halted) console.error('[group turn]', th.id, res.error);
+      if (halted) routed.n = -1;
     } catch (e) {
       console.error('[group turn]', th.id, e);
-      if (this.threadList.includes(th)) this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'system', text: 'The group stopped: ' + (e as Error).message });
     } finally {
       this.aborts.delete(key);
       th.coordBusy = false;
+      // Handed to nobody, or it failed: your message goes to the whole crew, so someone always answers.
+      // A held step (th.question asks you to keep going) isn't nobody.
+      if (routed.n === 0 && !th.question && this.threadList.includes(th) && this.groupList.includes(g) && !th.stopped) {
+        const members = membersOf(g, this.data.projects);
+        const note = members.length > 1 ? sharedNote(members.map((b) => b.name)) : undefined;
+        for (const b of members) await this.wakeBot(g, th, b.id, owner, undefined, undefined, undefined, note);
+      }
       this.store.changed();
       if (this.threadList.includes(th)) this.settleThread(th.id);
     }
   }
 
-  private coordTools(g: Group, th: Thread): ToolSpec[] {
+  /** routed counts the bots it handed work to this turn. */
+  private coordTools(g: Group, th: Thread, routed: { n: number }): ToolSpec[] {
     const members = () => membersOf(g, this.data.projects);
     const botNamed = (name: string) => {
       const want = String(name || '').replace(/^@/, '').trim().toLowerCase();
@@ -4988,10 +5076,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
             if (after.length) items[i].after = after;
           });
           th.plan = items;
+          routed.n += items.length;
           this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'card', text: 'plan' });
           this.store.changed();
           this.settleThread(th.id);
-          return `Planned ${items.length} step${items.length === 1 ? '' : 's'}; the bots are starting. Reply in one short line.`;
+          return `Planned ${items.length} step${items.length === 1 ? '' : 's'}; the bots are starting. You're done: stop here.`;
         },
       },
       {
@@ -5007,7 +5096,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           if (after.length) item.after = after;
           if (!this.takeStep(th, { to: b.id, text: item.text })) return 'Held: this thread used its steps; the owner decides whether it goes on.';
           plan.push(item);
-          th.summarized = false;
+          routed.n++;
           if (!this.data.messages.some((m) => m.threadId === th.id && m.role === 'card' && m.text === 'plan')) this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'card', text: 'plan' });
           this.store.changed();
           this.settleThread(th.id);
@@ -5015,19 +5104,29 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         },
       },
       {
-        name: 'tell_bot',
-        description: 'Pass a message to one bot in this thread, like the owner\'s correction or answer. Counts toward the thread\'s step limit.',
+        name: 'tell_bots',
+        description: 'Hand the owner\'s message to the bots who should answer it: one, several, or ["all"] for every bot. Each answers in the thread under its own name. Counts toward the thread\'s step limit.',
         shape: {
-          bot: z.string(),
-          text: z.string().describe('What to tell them, in the owner\'s words where possible'),
-          model: z.string().optional().describe('Only when the owner named a model for this bot, like "Opus 5.5". Leave out otherwise.'),
-          effort: z.string().optional().describe('Only when the owner named an effort for this bot, like "high".'),
+          bots: z.array(z.string()).min(1).describe('Bot names, or ["all"] for every bot in the group'),
+          text: z.string().describe('The owner\'s message, in their words'),
+          model: z.string().optional().describe('Only when the owner named a model, like "Opus 5.5". Leave out otherwise.'),
+          effort: z.string().optional().describe('Only when the owner named an effort, like "high".'),
         },
         run: async (a) => {
-          const b = botNamed(a.bot);
-          if (!this.takeStep(th, { to: b.id, text: a.text })) return 'Held: this thread used its steps; the owner decides whether it goes on.';
-          await this.wakeBot(g, th, b.id, String(a.text), undefined, undefined, await this.coordPick(a.model, a.effort));
-          return `Told ${b.name}.`;
+          const names = (a.bots as string[]).map((x) => String(x).replace(/^@/, '').trim().toLowerCase());
+          const all = names.some((x) => x === 'all' || x === 'everyone');
+          const list = all ? members() : [...new Map(names.map((x) => botNamed(x)).map((b) => [b.id, b])).values()];
+          const pick = await this.coordPick(a.model, a.effort);
+          const told: string[] = [];
+          const note = list.length > 1 ? sharedNote(list.map((b) => b.name)) : undefined;
+          for (const b of list) {
+            if (!this.takeStep(th, { to: b.id, text: a.text })) break;
+            await this.wakeBot(g, th, b.id, String(a.text), undefined, undefined, pick, note);
+            routed.n++;
+            told.push(b.name);
+          }
+          if (!told.length) return 'Held: this thread used its steps; the owner decides whether it goes on.';
+          return `Told ${told.join(', ')}. You're done: stop here.`;
         },
       },
     ];
@@ -5035,7 +5134,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   /**
    * After any change on a thread's work: marks plan steps done when their task is Ready or Resolved, starts steps whose
-   * earlier steps are done, and once every step is done asks the coordinator for one summary.
+   * earlier steps are done, and marks the plan finished once every step is done.
    */
   private settleThread(threadId: string) {
     const th = this.threadList.find((x) => x.id === threadId);
@@ -5055,20 +5154,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         void this.wakeBot(g, th, i.botId, i.text, undefined, i);
       }
     }
-    if (plan.length && plan.every((i) => i.state === 'done') && !th.summarized && !th.coordBusy) {
-      th.summarized = true;
-      const lines = plan.map((i) => {
-        const t = i.taskId ? this.data.tasks.find((x) => x.id === i.taskId) : undefined;
-        const who = this.data.projects.find((p) => p.id === i.botId)?.name || 'A bot';
-        return `- ${who}, "${i.text}": ${t ? `${STATUS_LABEL[t.status]}. ${t.summary || t.line}` : 'gone'}`;
-      });
-      this.queueCoord(g, th, '[all done]\n' + lines.join('\n'));
-    }
+    // Every step done: each bot already said what it did under its own name, so there is no group summary on top
+    // (only the crew reply in a thread).
+    if (plan.length && plan.every((i) => i.state === 'done')) th.summarized = true;
     this.store.changed();
   }
 
-  /** A thread task's turn ended: its reply goes in the thread under its bot, a bot that asked hears back, the plan moves on. */
-  private threadTurnDone(t: Task, reply?: Message) {
+  /** A thread task's turn ended: its reply goes in the thread under its bot and a bot that asked hears back. */
+  private threadReply(t: Task, reply?: Message) {
     const th = t.threadId ? this.threadList.find((x) => x.id === t.threadId) : undefined;
     const g = th && this.groupList.find((x) => x.id === th.groupId);
     if (!th || !g) return;
@@ -5089,7 +5182,6 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         else this.sendTask(theirs.id, text);
       }
     }
-    this.settleThread(th.id);
   }
 
   // ---------- stop and delete ----------

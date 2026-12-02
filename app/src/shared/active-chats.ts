@@ -105,7 +105,7 @@ export function groupLiveSummary(
         liveLine = bot ? `${bot.name} · ${clip(doing, 44)}` : clip(doing, 48);
       }
     }
-    if (!liveLine && th.coordBusy) liveLine = 'Working out who does what';
+    if (!liveLine && th.coordBusy) liveLine = 'Picking who answers';
   }
   if (!liveLine && workingCount > 0) liveLine = workingCount === 1 ? 'Working' : `${workingCount} threads working`;
   return { workingCount, needsCount, liveLine, workingBots };
@@ -162,7 +162,7 @@ export function liveActivityItems(
       sinceAt = plan.startedAt || active.createdAt || sinceAt;
       subtitle = `${clip(doing, 50)} · ${since(sinceAt, now)}`;
     } else {
-      subtitle = th.coordBusy ? 'Working out who does what' : 'Working';
+      subtitle = th.coordBusy ? 'Picking who answers' : 'Working';
     }
     out.push({
       id: 'th:' + th.id,

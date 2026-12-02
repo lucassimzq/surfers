@@ -17,10 +17,15 @@ extension AppStore {
 struct PrDot: View {
     let pr: PullRequest
     var body: some View {
-        Circle()
-            .fill(Theme.pr(pr.tone))
-            .frame(width: 7, height: 7)
-            .accessibilityHidden(true)
+        if pr.checking == true {
+            // The Mac is asking the host about it right now.
+            ProgressView().controlSize(.mini).frame(width: 9, height: 9).accessibilityHidden(true)
+        } else {
+            Circle()
+                .fill(Theme.pr(pr.tone))
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+        }
     }
 }
 

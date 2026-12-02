@@ -693,7 +693,7 @@ struct BotThreadRow: View {
         let made = slice.made
         let counts = WorkCounts.of(task: task, made: made, prs: slice.prs)
         let bot = store.project(task.projectId)
-        let live = task.status == "working" ? (task.workflow?.line ?? ReplyWords.line(task.line)) : ""
+        let live = task.appStep.map { $0 + "…" } ?? (task.status == "working" ? (task.workflow?.line ?? ReplyWords.line(task.line)) : "")
         VStack(alignment: .leading, spacing: 8) {
             NavigationLink(value: Route.task(task.id)) {
                 VStack(alignment: .leading, spacing: 8) {

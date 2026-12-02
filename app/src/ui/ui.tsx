@@ -115,6 +115,17 @@ export function StatusIcon({ status, bare }: { status: TaskStatus; bare?: boolea
 }
 
 /** The three dots after "Working" that ripple while it runs. Decorative; a fixed box, so nothing around it moves. */
+/** What the app itself is doing for a task right now (Task.appStep), with moving dots and shimmering words. */
+export function AppStepLine({ step, who }: { step: string; who?: string }) {
+  return (
+    <span className="g-live-line app-step-line" role="status">
+      <WorkDots />
+      {who && <>{who}: </>}
+      <span className="app-step">{step}…</span>
+    </span>
+  );
+}
+
 export function WorkDots() {
   return <span className="wdots" aria-hidden="true"><i /><i /><i /></span>;
 }
@@ -300,11 +311,14 @@ export { clockTime, messageTime };
  */
 /** The dot beside a pull request: green ready to merge, amber checks running or waiting for review, red a failed check or conflicts, purple merged, grey otherwise (prTone). */
 export function PrDot({ pr }: { pr: PullRequest }) {
+  // The app is asking the host about it right now: a small spinner instead of the dot.
+  if (pr.checking) return <i className="pr-spin" aria-hidden="true" />;
   return <i className={'pr-dot ' + prTone(pr)} aria-hidden="true" />;
 }
 
 /** A pull request's status words in its tone's colour (grey ones stay plain). */
 export function PrWords({ pr }: { pr: PullRequest }) {
+  if (pr.checking) return <span className="pr-w checking" role="status">Checking…</span>;
   return <span className={'pr-w ' + prTone(pr)}>{prStatus(pr)}</span>;
 }
 

@@ -4,7 +4,7 @@ import type { AgentId, Attachment, Group, Message, ModelStamp, Project, PullRequ
 import { STATUS_LABEL, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
 import { modelWords, type ModelPick } from '../shared/model-words';
 import { ALL_ID, ALL_NAME, mentionsIn } from '../shared/groups';
-import { filledNext, membersOf, stepMessage, threadCost, threadLayout, threadNext, threadStatus, threadTasks, threadUnread, usingComputer } from '../shared/groups';
+import { filledNext, membersOf, replyPrs, stepMessage, threadCost, threadLayout, threadNext, threadStatus, threadTasks, threadUnread, usingComputer } from '../shared/groups';
 import { groupLiveSummary } from '../shared/active-chats';
 import { groupAppList } from '../shared/apps';
 import { prOfTask } from '../shared/pr-status';
@@ -22,7 +22,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, RepliesLine, SplitGutter, YOU_NAME, YouFace, countsOf, panelStyle, useComputerExpiry, usePanelWidth, type Counts } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -1108,7 +1108,7 @@ function Feed({ ctx, group, members, threads, open, onThread, onOpenComputer }: 
             <div className="starters g-empty" data-starters>
               <div className="g-empty-faces"><Faces bots={members} size={40} /></div>
               <p className="muted">
-                Post what you need. {group.name} works out who does what, and your crew works on it together in a thread. Type @ to ask someone directly.
+                Post what you need. The right crew members answer in a thread, or all of them when it is for everyone. Type @ to ask someone directly.
               </p>
             </div>
           )}
@@ -1276,7 +1276,8 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   const prs = threadPrs(ctx, tasks);
   const names = tagNames(members);
   const asking = tasks.filter((t) => t.status === 'needs' && t.question && t.question.kind !== 'form');
-  const working = tasks.filter((t) => t.status === 'working');
+  // Working, or the turn is over and the app is still at work for it (saving, checking its pull request).
+  const working = tasks.filter((t) => t.status === 'working' || t.appStep);
   const status = threadStatus(th, ctx.snap.tasks);
   const msgs = withPending(lay.items, usePendingSends('thread:' + th.id, ctx.snap).pending, group.id, { groupId: group.id, threadId: th.id });
   // What the group is writing in this thread, word by word (M06), until the thread shows the message it became.
@@ -1304,8 +1305,8 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
     const b = bot(n.task.projectId);
     return <NextCard key={'next-' + n.task.id} steps={n.task.nextSteps!} place={n} quiet={n.task.id !== filled} onPick={(label) => void send(stepMessage(b?.name || '', label))} />;
   };
-  const prRows = (botId: string) => {
-    const mine = prs.filter((r) => tasks.some((t) => t.projectId === botId && prOfTask(r, t.id)));
+  const prRows = (botId: string, replyId = '') => {
+    const mine = replyPrs(prs.filter((r) => tasks.some((t) => t.projectId === botId && prOfTask(r, t.id))), msgs, replyId);
     if (!mine.length) return null;
     return (
       <div className="g-prs">
@@ -1360,7 +1361,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
             <MessageActions text={m.text} at={m.at} />
           </div>
           {madeBy(lay.under.get(m.id))}
-          {b && lastOf.get(b.id) === m.id && prRows(b.id)}
+          {b && lastOf.get(b.id) === m.id && prRows(b.id, m.id)}
           {n && nextFor(n)}
         </div>
       </div>
@@ -1430,7 +1431,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           {th.coordBusy && !writing.on && (
             <div className="g-msg g-live" role="status">
               <span className="g-who"><GroupFace ctx={ctx} group={group} size={28} /></span>
-              <div className="g-body"><span className="g-live-line"><WorkDots />{group.name} is working out who does what</span></div>
+              <div className="g-body"><span className="g-live-line"><WorkDots />Picking who answers</span></div>
             </div>
           )}
           {working.map((t) => {
@@ -1439,7 +1440,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
               <div key={'w-' + t.id} className="g-msg g-live" role="status">
                 <span className="g-who">{b && <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} />}</span>
                 <div className="g-body">
-                  <span className="g-live-line"><WorkDots />{b?.name || 'A crew member'}: {replyText(t.line || 'Working')}</span>
+                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <span className="g-live-line"><WorkDots />{b?.name || 'A crew member'}: {replyText(t.line || 'Working')}</span>}
                   {b?.computer && usingComputer(t) && <ComputerCard bot={b} onOpen={() => onComputer(b.id)} />}
                 </div>
               </div>

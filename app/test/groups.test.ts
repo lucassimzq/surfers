@@ -6,12 +6,14 @@ import { startApp } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { Readable } from 'node:stream';
-import { threadUnread, mentionsIn, mentionsAll, ALL_ID, ALL_NOTE, fixMentions, stepMessage, usingComputer, COMPUTER_LIVE_MS, threadLayout, threadNext, filledNext, threadStatus, threadTitle, STEP_LIMIT, MORE_STEPS } from '../src/shared/groups';
+import { execFileSync } from 'node:child_process';
+import { threadUnread, mentionsIn, mentionsAll, ALL_ID, ALL_NOTE, fixMentions, stepMessage, usingComputer, COMPUTER_LIVE_MS, threadLayout, threadNext, filledNext, threadStatus, threadTitle, STEP_LIMIT, MORE_STEPS, replyPrs } from '../src/shared/groups';
 import type { Message, Task } from '../src/shared/types';
 import { mentionPattern, splitMentions } from '../src/ui/mention-marks';
 import { sideIds } from '../src/shared/order';
+import { thingsOf } from '../src/server/notify';
 
-/* Groups: one thread per message you post; @mentions go straight to bots, the rest to the coordinator's plan. */
+/* Groups: one thread per message you post; @mentions go straight to bots, the rest to the silent router, which picks who answers. */
 
 class ScriptEngine extends FakeEngine {
   reqs: TurnRequest[] = [];
@@ -290,7 +292,7 @@ describe('groups', { timeout: 30_000 }, () => {
     expect(usingComputer({ status: 'ready', computerAt: now - 1000 }, now)).toBe(false);
   });
 
-  it('plans unmentioned messages: steps start in order, then one summary', async () => {
+  it('plans unmentioned messages: steps start in order, and only the crew speak', async () => {
     const { dev, pm, social, g } = await team();
     const th = app.orch.postInGroup(g.id, "Let's launch the pricing page on Friday");
     await settle();
@@ -301,13 +303,127 @@ describe('groups', { timeout: 30_000 }, () => {
     // Each step waited for the one before.
     expect(tasks[1].createdAt).toBeGreaterThanOrEqual(tasks[0].readyAt || 0);
     const coordTurns = engine.reqs.filter((r) => r.tools.some((t) => t.name === 'make_plan'));
-    expect(coordTurns.map((r) => r.prompt.split(/\s/)[0])).toEqual(['[new', '[all']);
+    expect(coordTurns.map((r) => r.prompt.split(/\s/)[0])).toEqual(['[new']);
     expect(coordTurns[0].role).toBe('lead');
-    const said = app.store.data.messages.filter((m) => m.threadId === th.id && m.role === 'assistant' && !m.botId).map((m) => m.text);
-    expect(said.at(-1)).toMatch(/^\*\*Done\.\*\*/);
+    // No reply from the group itself: no plan line, no summary. Each bot replied under its own name.
+    const replies = app.store.data.messages.filter((m) => m.threadId === th.id && m.role === 'assistant');
+    expect(replies.filter((m) => !m.botId)).toEqual([]);
+    expect(new Set(replies.map((m) => m.botId))).toEqual(new Set([dev.id, pm.id, social.id]));
     // The fake bots made files for the owner, so their tasks wait as Ready, and so does the thread.
     expect(threadStatus(th, app.store.data.tasks)).toBe('ready');
     expect(th.summarized).toBe(true);
+  });
+
+  it('hands a message for everyone to every crew member, and each answers', async () => {
+    const { dev, pm, social, g } = await team();
+    const th = app.orch.postInGroup(g.id, 'Say hi');
+    await settle();
+    const tasks = app.store.data.tasks.filter((t) => t.threadId === th.id);
+    expect(new Set(tasks.map((t) => t.projectId))).toEqual(new Set([dev.id, pm.id, social.id]));
+    expect(tasks.every((t) => /each of you answers it yourself/.test(t.brief))).toBe(true);
+    const replies = app.store.data.messages.filter((m) => m.threadId === th.id && m.role === 'assistant');
+    expect(replies.filter((m) => !m.botId)).toEqual([]);
+    expect(new Set(replies.map((m) => m.botId))).toEqual(new Set([dev.id, pm.id, social.id]));
+    expect(th.plan).toBeUndefined();
+  });
+
+  it('asks the router even when one bot is on the thread, so "hi everyone" reaches the whole crew', async () => {
+    const { dev, pm, social, g } = await team();
+    const th = app.orch.postInGroup(g.id, '@Surfers dev build it');
+    await settle();
+    expect(app.store.data.tasks.filter((t) => t.threadId === th.id).map((t) => t.projectId)).toEqual([dev.id]);
+    app.orch.postInThread(th.id, 'Hello everyone, quick check-in');
+    await settle();
+    const coord = engine.reqs.filter((r) => r.tools.some((t) => t.name === 'tell_bots')).at(-1)!;
+    expect(coord.prompt).toMatch(/^\[owner\] Hello everyone/);
+    expect(coord.prompt).toContain('Crew already on this thread: Surfers dev');
+    expect(new Set(app.store.data.tasks.filter((t) => t.threadId === th.id).map((t) => t.projectId))).toEqual(new Set([dev.id, pm.id, social.id]));
+  });
+
+  it('sends your message to the whole crew when the router hands it to nobody', async () => {
+    const { dev, pm, social, g } = await team();
+    const th = app.orch.postInGroup(g.id, 'nobody in particular: what do you think?');
+    await settle();
+    expect(new Set(app.store.data.tasks.filter((t) => t.threadId === th.id).map((t) => t.projectId))).toEqual(new Set([dev.id, pm.id, social.id]));
+    expect(app.store.data.messages.filter((m) => m.threadId === th.id && m.role === 'assistant' && !m.botId)).toEqual([]);
+  });
+
+  it('puts a thread reply up before its task settles as Ready', async () => {
+    const { dev, g } = await team();
+    // No finish: the app settles it as Ready from its closing words, after the turn (which takes a few awaits).
+    engine.script = async (req) => {
+      if (req.role !== 'task') return undefined;
+      req.onText('All done here.');
+      return { sessionId: 's1' };
+    };
+    const th = app.orch.postInGroup(g.id, '@Surfers dev quick one');
+    let readyFirst = false;
+    let saw = false;
+    const changed = app.store.changed.bind(app.store);
+    app.store.changed = (hint) => {
+      const t = app.store.data.tasks.find((x) => x.threadId === th.id);
+      const said = app.store.data.messages.some((m) => m.threadId === th.id && m.botId === dev.id);
+      if (t?.readyAt && !said) readyFirst = true;
+      if (said) saw = true;
+      changed(hint);
+    };
+    await settle();
+    expect(saw).toBe(true);
+    expect(readyFirst).toBe(false);
+  });
+
+  it('names each step the app takes after a reply, as a live line, before Ready', async () => {
+    const dir = path.join(tmp, 'site');
+    fs.mkdirSync(dir);
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
+    git('init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'README.md'), '# r\n');
+    git('add', '.');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
+    const dev = await app.orch.createProject({ name: 'Surfers dev', job: 'Build', folders: [dir] } as never);
+    const pm = await app.orch.createProject({ name: 'Surfers PM', job: 'Plan' });
+    const g = app.orch.createGroup({ name: 'Team', members: [dev.id, pm.id] });
+    engine.script = async (req) => {
+      if (req.role !== 'task') return undefined;
+      req.onText('All done here.');
+      return { sessionId: 's1' };
+    };
+    const th = app.orch.postInGroup(g.id, '@Surfers dev quick one');
+    const seen: string[] = [];
+    let replyBeforeSteps = false;
+    const changed = app.store.changed.bind(app.store);
+    app.store.changed = (hint) => {
+      const t = app.store.data.tasks.find((x) => x.threadId === th.id);
+      if (t?.appStep && seen.at(-1) !== t.appStep) {
+        if (!seen.length) replyBeforeSteps = app.store.data.messages.some((m) => m.threadId === th.id && m.botId === dev.id);
+        seen.push(t.appStep);
+        // While the app works for it, the thread still says Working and nothing pings.
+        expect(threadStatus(th, app.store.data.tasks)).toBe('working');
+        expect(thingsOf(app.store.data, new Map()).filter((x) => x.taskId === t.id && x.kind !== 'needs')).toEqual([]);
+      }
+      changed(hint);
+    };
+    await settle();
+    expect(replyBeforeSteps).toBe(true);
+    expect(seen).toEqual(expect.arrayContaining(['Wrapping up', 'Saving the work', 'Marking it ready']));
+    const t = app.store.data.tasks.find((x) => x.threadId === th.id)!;
+    expect(t.appStep).toBeUndefined();
+    expect(['ready', 'done']).toContain(t.status);
+  });
+
+  it('shows a merged pull request only under the reply of the round it changed in', () => {
+    const pr = (id: string, state: 'open' | 'merged', updatedAt: number) => ({ id, state, updatedAt }) as never;
+    const msgs = [
+      { id: 'u1', role: 'user', at: 10 },
+      { id: 'r1', role: 'assistant', at: 20 },
+      { id: 'u2', role: 'user', at: 30 },
+      { id: 'r2', role: 'assistant', at: 40 },
+    ] as Message[];
+    const prs = [pr('old', 'merged', 25), pr('new', 'merged', 35), pr('live', 'open', 5)];
+    expect(replyPrs(prs, msgs, 'r2').map((r) => r.id)).toEqual(['new', 'live']);
+    expect(replyPrs(prs, msgs, 'r1').map((r) => r.id)).toEqual(['old', 'new', 'live']);
+    // A bot that hasn't replied yet shows all of them.
+    expect(replyPrs(prs, msgs, '').map((r) => r.id)).toEqual(['old', 'new', 'live']);
   });
 
   it('holds bot-to-bot asks past the step limit and asks the owner', async () => {

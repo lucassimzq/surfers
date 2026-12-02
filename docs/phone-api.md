@@ -251,7 +251,7 @@ A bot's own chat works like a group (2026-11-27): quick answers stay in the chat
 
 ## Groups and threads
 
-`Snapshot.groups?: Group[]` and `Snapshot.threads?: Thread[]` (types.ts); both are left out by Macs before 2026-11-25. A group is a set of member bots (`members`, bot ids). Every message you post in a group starts a thread. A message that @mentions bots by name ("@Surfers dev …", see `mentionsIn` in `app/src/shared/groups.ts`) goes straight to them. Anything else goes to the group itself, which plans who does what (`Thread.plan: PlanItem[]`, each `{ botId, text, after?, taskId?, state }`) and posts one summary at the end (`Thread.summarized`).
+`Snapshot.groups?: Group[]` and `Snapshot.threads?: Thread[]` (types.ts); both are left out by Macs before 2026-11-25. A group is a set of member bots (`members`, bot ids). Every message you post in a group starts a thread. A message that @mentions bots by name ("@Surfers dev …", see `mentionsIn` in `app/src/shared/groups.ts`) goes straight to them. Anything else goes to the group's router, which never posts in the thread itself: it hands the message to one, several or all bots, or plans who does what (`Thread.plan: PlanItem[]`, each `{ botId, text, after?, taskId?, state }`). Only bots reply. `Thread.summarized` is set once every plan step is done (Macs before 2026-12-02 also posted a group summary then).
 
 Each bot's part is one of its own tasks, with `Task.threadId` (and `planItemId`). Group and thread messages carry `groupId`/`threadId`, and `botId` when a bot said it (no `botId` and `role: "assistant"` is the group itself). A thread's one status comes from `threadStatus(thread, tasks)`.
 
