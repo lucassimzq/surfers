@@ -161,7 +161,7 @@ describe('projects and tasks', () => {
     await app.orch.idle();
     s = await api('GET', '/api/state');
     expect(s.projects[0].pending).toEqual([]);
-  });
+  }, 20_000); // Two repos of real git work: over vitest's 5 s default under a full run or on a CI runner.
 
   it('asks you, waits, and asks before a shell command', async () => {
     const a = repo(path.join(tmp, 'app'));

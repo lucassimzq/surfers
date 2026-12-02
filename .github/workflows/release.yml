@@ -1,0 +1,134 @@
+# Builds a new Mac release when main says a new version and CI on main passed.
+#
+#   1. A "Release v0.2.0" pull request (make version VERSION=0.2.0) is merged to main.
+#   2. CI passes on main, which starts this. "Check" sees tauri.conf.json's version has no tag yet.
+#   3. "Build" waits in the release environment until you approve it on GitHub (Actions, or the e-mail/app notice).
+#   4. It builds the universal app, signs, notarizes, tags v0.2.0 and makes a draft release (scripts/release.sh).
+#   5. You press Publish on the draft. Only then do installed apps see it (and image.yml pushes the sandbox image).
+#
+# Run it by hand (Actions, Release, Run workflow) to retry a release that failed. Steps and secrets: docs/releasing.md.
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check
+    # Only CI runs from pushes to main that passed; pull request runs on a branch named main don't count.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.v.outputs.release }}
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.v.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          V=$(node scripts/set-version.mjs)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "v$V is out already. Nothing to release: bump it with make version VERSION=<next> in a pull request." >> "$GITHUB_STEP_SUMMARY"
+            echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Release exactly the commit CI passed on. If main moved on since, the newer commit's CI run starts this again.
+          if [ -n "$RUN_SHA" ] && [ "$RUN_SHA" != "$SHA" ]; then
+            echo "main moved on from ${RUN_SHA:0:7}; the CI run for ${SHA:0:7} will start the release." >> "$GITHUB_STEP_SUMMARY"
+            echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ -z "$RUN_SHA" ]; then
+            OK=$(gh run list --workflow ci.yml --branch main --commit "$SHA" --event push --status success --json databaseId -q 'length')
+            [ "${OK:-0}" -gt 0 ] || { echo "::error::CI hasn't passed on main's newest commit ${SHA:0:7} yet. Wait for it, then run Release again."; exit 1; }
+          fi
+          echo "Releasing Surfers $V from ${SHA:0:7}. Approve the Build job to go on." >> "$GITHUB_STEP_SUMMARY"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build, sign, notarize, draft
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    # The secrets live in this environment, set to wait for your approval (docs/releasing.md).
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: main is still the commit that was checked
+        run: test "$(git rev-parse HEAD)" = "${{ needs.check.outputs.sha }}" || { echo "::error::main moved on while this waited for approval. The newer commit's CI run starts a new release."; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      # A throwaway keychain with the Developer ID, deleted at the end. sign-macos.sh finds the certificate in it.
+      - name: Developer ID into a temporary keychain
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          [ -n "$MAC_CERT_P12" ] || { echo "::error::The MAC_CERT_P12 secret is missing (docs/releasing.md)"; exit 1; }
+          KC="$RUNNER_TEMP/release.keychain-db"; PW=$(openssl rand -hex 16)
+          echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings -lut 7200 "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" login.keychain
+          rm "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$KC" | grep -q "Developer ID Application" || { echo "::error::No Developer ID Application certificate in MAC_CERT_P12"; exit 1; }
+      - name: Notary API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          [ -n "$ASC_KEY_P8" ] || { echo "::error::The ASC_KEY_P8 secret is missing (docs/releasing.md)"; exit 1; }
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+
+      - name: Build and draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: '1'
+          UNIVERSAL: '1'
+          SURFERS_UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+          NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: bash scripts/release.sh
+
+      - name: Tidy up the keychain and keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8"

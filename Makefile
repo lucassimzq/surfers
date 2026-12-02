@@ -12,15 +12,21 @@ DEV_TOKEN = $(shell node -e "process.stdout.write(require('crypto').randomBytes(
 # The Mac app (Tauri 2). Node is downloaded from nodejs.org and shipped inside the app.
 NODE_VERSION := 22.23.5
 MAC_ARCH := $(shell uname -m)
-NODE_ARCH := $(if $(filter arm64,$(MAC_ARCH)),arm64,x64)
-TRIPLE := $(if $(filter arm64,$(MAC_ARCH)),aarch64-apple-darwin,x86_64-apple-darwin)
+# UNIVERSAL=1 builds one app for Apple chips and Intel (both Rust targets, both Node builds joined with lipo).
+# Releases use it; everyday builds stay this Mac's chip only, which is faster.
+UNIVERSAL ?=
+export UNIVERSAL
+TRIPLE := $(if $(filter 1,$(UNIVERSAL)),universal-apple-darwin,$(if $(filter arm64,$(MAC_ARCH)),aarch64-apple-darwin,x86_64-apple-darwin))
+BUILD_ARCH := $(if $(filter 1,$(UNIVERSAL)),universal,$(MAC_ARCH))
 NODE_BIN := $(APP)/src-tauri/binaries/node-$(TRIPLE)
+# The bundle script runs from app/src-tauri, so it gets the path made absolute.
+export BUNDLE_NODE := $(abspath $(NODE_BIN))
 APP_BUNDLE := $(APP)/src-tauri/target/release/Surfers.app
 APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').version")
-DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(MAC_ARCH).dmg
+DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key help app-dev app dmg release app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e artifact-window-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
+.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key help app-dev app dmg release version app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e artifact-window-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -46,11 +52,13 @@ app: mac-tools sidecar $(NODE_BIN) ## Build the app only (no pull, no open)
 	@test -x "$(APP_BUNDLE)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node" || { echo "Node is missing from the app bundle"; exit 1; }
 	@test ! -e "$(APP_BUNDLE)/Contents/MacOS/node" || { echo "Node next to the shell shows dev servers in the Dock; it belongs in Surfers Helper.app"; exit 1; }
 	@test -z "$$(find "$(APP_BUNDLE)/Contents/Resources/sidecar/node_modules/@anthropic-ai" -path '*claude-agent-sdk-darwin-*/claude')" || { echo "Claude Code should not be inside the app bundle (it's downloaded when needed)"; exit 1; }
-	@echo "Built: $(APP_BUNDLE)"
+	@if [ "$(UNIVERSAL)" = 1 ]; then for f in "$(APP_BUNDLE)/Contents/MacOS/Surfers" "$(APP_BUNDLE)/Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node"; do \
+		a=$$(lipo -archs "$$f"); case "$$a" in *arm64*x86_64*|*x86_64*arm64*) ;; *) echo "Not universal ($$a): $$f"; exit 1;; esac; done; fi
+	@echo "Built: $(APP_BUNDLE)$(if $(filter 1,$(UNIVERSAL)), (universal: Apple chips and Intel),)"
 
 # The app is signed in the staging copy, so the everyday ad-hoc build in target/release stays as is.
 # SIGN_ID= picks the certificate, NOTARY_PROFILE= the saved notary sign-in (default surfers), NOTARIZE=0 skips Apple.
-dmg: app ## Build the app, sign it with your Developer ID, notarize it and pack it in a .dmg for other Macs (this Mac's chip only)
+dmg: app ## Build the app, sign it with your Developer ID, notarize it and pack it in a .dmg for other Macs (this Mac's chip; UNIVERSAL=1 for every Mac)
 	@rm -rf "$(APP)/src-tauri/target/dmg" "$(DMG)"
 	@mkdir -p "$(APP)/src-tauri/target/dmg"
 	ditto "$(APP_BUNDLE)" "$(APP)/src-tauri/target/dmg/Surfers.app"
@@ -64,8 +72,12 @@ dmg: app ## Build the app, sign it with your Developer ID, notarize it and pack 
 	@echo "Built: $(DMG)"
 
 # The signed app stays in target/dmg (stapled too), which release packs as the update. Needs the update key (update-key.mjs).
-release: ## Put out a new version: make release VERSION=0.2.0 [NOTES="…"]. Builds, notarizes, tags and publishes it on GitHub, where installed apps find it
+release: ## Put out a new version from this Mac: make release VERSION=0.2.0 [NOTES="…"]. Usually GitHub does it (see docs/releasing.md)
 	@VERSION="$(VERSION)" NOTES="$(NOTES)" bash scripts/release.sh
+
+version: ## Set the version in the Mac, iPhone and server files: make version VERSION=0.2.0. Merging that to main starts a release
+	@test -n "$(VERSION)" || { echo "Current: $$(node scripts/set-version.mjs). Set it with: make version VERSION=0.2.0"; exit 1; }
+	@node scripts/set-version.mjs "$(VERSION)" && echo "Set to $(VERSION). Commit it as \"Release v$(VERSION)\" in a pull request; once it's merged, GitHub builds the release and asks you to approve it."
 
 app-open: mac-tools ## Quit the running app and open the one you built
 	@test -d "$(APP_BUNDLE)" || { echo "No app built yet. Run: make app-dev"; exit 1; }
@@ -269,8 +281,14 @@ $(SIDECAR)/node_modules/.installed: $(APP)/package-lock.json
 	cd $(SIDECAR) && npm ci --omit=dev --no-bin-links --ignore-scripts --no-audit --no-fund
 	@touch $@
 
-$(NODE_BIN):
-	sh scripts/fetch-node.sh $(NODE_VERSION) $(NODE_ARCH) $@
+$(APP)/src-tauri/binaries/node-aarch64-apple-darwin:
+	sh scripts/fetch-node.sh $(NODE_VERSION) arm64 $@
+
+$(APP)/src-tauri/binaries/node-x86_64-apple-darwin:
+	sh scripts/fetch-node.sh $(NODE_VERSION) x64 $@
+
+$(APP)/src-tauri/binaries/node-universal-apple-darwin: $(APP)/src-tauri/binaries/node-aarch64-apple-darwin $(APP)/src-tauri/binaries/node-x86_64-apple-darwin
+	lipo -create -output $@ $^
 
 mac-tools:
 	@[ "$$(uname)" = Darwin ] || { echo "The Mac app builds on macOS only. Use make start elsewhere."; exit 1; }
