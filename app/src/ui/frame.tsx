@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type WheelEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { Project, Task } from '../shared/types';
 import { STATUS_LABEL } from '../shared/types';
@@ -39,6 +39,16 @@ function unseenIn(ctx: Ctx, p: Project, tab: PanelTab): boolean {
 }
 
 /**
+ * The chat scrolls up under the header (see .main > .col > .chatbody > .scroll in styles.css), but the header sits on
+ * top and would swallow the wheel there; pass it on so scrolling over the pill moves the messages, as anywhere else.
+ */
+export function wheelToChat(e: WheelEvent<HTMLElement>) {
+  if (e.ctrlKey) return;
+  const scroll = e.currentTarget.parentElement?.querySelector<HTMLElement>(':scope > .col > .chatbody > .scroll');
+  if (scroll) scroll.scrollTop += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+}
+
+/**
  * The top of the sheet. In the middle a pill says where you are: the avatar and name in a chat, the task's name
  * and status in a task, "· Memory" and so on in a view that took the chat's place. A click opens or closes the
  * side panel at Details. On the left, back to the lead or the chat when you are somewhere else. On the right, in a
@@ -59,7 +69,7 @@ export function Head({ ctx, project, task, where, leadNew, panelOpen, onPill, on
   const fresh = !panelOpen && (unseenIn(ctx, project, 'details'));
   const at = task ? STATUS_LABEL[task.status] : where;
   return (
-    <header className="head" data-tauri-drag-region="deep">
+    <header className="head" data-tauri-drag-region="deep" onWheel={wheelToChat}>
       <div className="head-side">{onBack && <BackButton ctx={ctx} project={project} leadNew={leadNew} onBack={onBack} toChat={!task} />}</div>
       <button
         className={'head-pill' + (task ? ' is-task' : '') + (fresh ? ' has-new' : '')}
