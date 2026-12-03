@@ -29,6 +29,8 @@ import { latestFirst } from '../shared/order';
 import { recall, remember } from './storage';
 import { PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
+import { SetupRing, SetupScreen } from './setup';
+import { showSetupScreen } from '../shared/setup';
 import { leadUnread, projectUnread, taskUnread } from '../shared/unread';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
@@ -933,6 +935,7 @@ export function App() {
         <div className="side-scroll">{sections}</div>
         <SideDock
           ctx={ctx}
+          top={<SetupRing ctx={ctx} relay={relayView} />}
           down={down}
           onSettings={() => setModal('settings')}
           onOpenGroup={(g, th) => pickGroup(g, th)}
@@ -1107,6 +1110,9 @@ export function App() {
         />
       )}
       <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => arm(id, 3000)} />
+      {/* First run: one screen with everything filled in, until Start or Skip (setup.tsx). */}
+      {showSetupScreen(snap.settings, projects.length, groups.length) &&
+        (accNow === ACC_PENDING ? <div className="au-screen su-screen" /> : accNow.setup ? <SetupScreen ctx={ctx} onStarted={(p) => void refresh().then(() => pick(p))} /> : null)}
       {signSheet && relayView && <SignInSheet v={relayView} setV={setRelayView} onClose={closeSignSheet} />}
       <ApproveHost v={relayView} setV={setRelayView} />
       <MenuHost />

@@ -33,14 +33,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         ]
     }()
 
-    /// Asks once for alerts, badges and sounds (iOS shows the question only the first time), then registers for
-    /// pushes. Called when Home first shows and whenever the app becomes active while signed in, so turning
-    /// notifications on later in iOS Settings registers right away.
-    static func start() async {
+    /// Registers for pushes when notifications are on. Called when Home first shows and whenever the app becomes
+    /// active while signed in, so turning notifications on later in iOS Settings registers right away. iOS's question
+    /// (alerts, badges and sounds, shown only once) is put only with `ask`: from the primer's Turn on or the Settings
+    /// row, never cold, so it comes after the primer has said why.
+    static func start(ask: Bool = false) async {
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {
         case .notDetermined:
+            guard ask else { return }
             let granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
             if granted { UIApplication.shared.registerForRemoteNotifications() }
         case .authorized, .provisional, .ephemeral:

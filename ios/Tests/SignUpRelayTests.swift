@@ -114,4 +114,36 @@ final class SignUpRelayTests: XCTestCase {
         XCTAssertEqual(relay.standing, .approved)
         _ = try await call("DELETE", "/v1/account", token: mac.token)
     }
+
+    /// The Mac's QR code: the phone joins the Mac's account at once, already allowed and knowing the Mac. The code
+    /// works once.
+    func testJoinFromTheMacsQRCode() async throws {
+        let email = "qr\(Int(Date().timeIntervalSince1970 * 1000))@example.com"
+        let mac = try await otherDevice(email)
+        XCTAssertEqual(mac.status, "signed_in")
+        let made = try await call("POST", "/v1/pair", ["for": "iphone"], token: mac.token)
+        guard let code = made["code"] as? String else {
+            _ = try await call("DELETE", "/v1/account", token: mac.token)
+            throw XCTSkip("This relay doesn't make iPhone codes yet")
+        }
+        XCTAssertNotNil(JoinLink.code(from: URL(string: "surfers://join?c=\(code)")!), "the app reads the relay's code")
+
+        let relay = RelayLink()
+        if relay.signedIn { await relay.signOut() }
+        try await relay.join(code: code)
+        XCTAssertTrue(relay.signedIn)
+        XCTAssertEqual(relay.standing, .approved, "no number to check: the Mac made the code")
+        XCTAssertEqual(relay.account?.email, email)
+        XCTAssertNotNil(relay.mac, "the Mac is known at once, so Now set up your Mac doesn't show")
+        await relay.signOut()
+
+        do {
+            try await relay.join(code: code)
+            XCTFail("a used code joined again")
+        } catch {
+            XCTAssertFalse(MacAPI.why(error).isEmpty)
+        }
+        XCTAssertFalse(relay.signedIn)
+        _ = try await call("DELETE", "/v1/account", token: mac.token)
+    }
 }

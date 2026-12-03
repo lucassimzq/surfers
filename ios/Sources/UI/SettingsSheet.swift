@@ -377,7 +377,7 @@ struct SettingsSheet: View {
     private func notifications() async {
         switch await AppDelegate.standing() {
         case .notAsked:
-            await AppDelegate.start()
+            await AppDelegate.start(ask: true)
         case .on:
             UIApplication.shared.registerForRemoteNotifications()
             await store.resendPushToken()

@@ -6,7 +6,7 @@ import { clearToken, send, setToken } from './push';
 import { appleCallback, appleNative, finish, googleCallback, linkApple, linkFinish, linkStart, providers, start, testPage, unlink } from './auth';
 import { emailStart, emailVerify } from './email';
 import { googleFinish, googleRefresh, googleStart } from './google';
-import { claimPair, createPair } from './pair';
+import { claimPair, createPair, joinPage } from './pair';
 import { deleteWebhook, receiveWebhook, registerWebhook } from './webhooks';
 import { githubAppStatus, githubInstallCallback, githubInstallStart, githubUninstall, receiveGitHubWebhook } from './github-app';
 import { type Env, fail, json, now, readJson } from './util';
@@ -40,6 +40,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/auth/email/start' && method === 'POST') return emailStart(env, req);
   if (pathname === '/v1/auth/email/verify' && method === 'POST') return emailVerify(env, req);
   if (pathname === '/v1/pair/claim' && method === 'POST') return claimPair(env, req);
+  // The page the Mac's iPhone QR code opens: it hands the code to Surfers on the phone.
+  if (pathname === '/join' && method === 'GET') return joinPage(env);
   const hook = /^\/v1\/hook\/([A-Za-z0-9_-]+)$/.exec(pathname);
   if (hook && method === 'POST') return receiveWebhook(env, req, hook[1]!);
   // Official Surfers GitHub App webhooks (HMAC-SHA256 verified) & 1-click install callback.
@@ -90,7 +92,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/google/finish' && method === 'POST') return googleFinish(env, me, req);
   if (pathname === '/v1/google/refresh' && method === 'POST') return googleRefresh(env, me, req);
 
-  // Remote computer pairing (BYO VPS / Cloud): mints a 10-minute single-use code.
+  // Remote computer pairing (BYO VPS / Cloud), or your iPhone from the Mac's QR code: a 10-minute single-use code.
   if (pathname === '/v1/pair' && method === 'POST') return createPair(env, me, req);
 
   // Event-driven routine webhooks: register or remove a personal hook URL.

@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e code-copy-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e plus-menu-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
+.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e code-copy-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -235,6 +235,9 @@ plus-menu-e2e: build ## The one-line message box: usage ring around +, its menu 
 
 connect-e2e: build ## The Connect sheet on the fake engine: above Settings and New project, busy the moment Sign in is clicked, waiting, connected (closes by itself), errors with Try again, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/connect-e2e.mjs
+
+setup-e2e: build ## First-run setup on the fake engine (SURFERS_SETUP=1): the one screen filled in from made-up repos, Start opens the crew working, the sidebar ring and its iPhone QR code, no AI yet, Skip, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/setup-e2e.mjs
 
 ##@ Timing
 

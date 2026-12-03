@@ -147,7 +147,7 @@ struct HomeView: View {
         // The open artifact floats over everything, full screen or small, so you can chat while it's open.
         .overlay { ArtifactLayer() }
         .overlay(alignment: .bottom) { NoticeBar(text: $store.notice) }
-        // Notifications: ask once, right after sign-in or the first time the app opens signed in.
+        // Notifications: registers when they're on. The asking is the primer's, before Home (NotifyPrimerView).
         .task { await AppDelegate.start() }
         .onAppear { follow() }
         .onChange(of: path) { old, new in

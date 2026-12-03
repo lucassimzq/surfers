@@ -224,6 +224,8 @@ export async function addDevice(
   accountId: string,
   input: DeviceInput,
   place: string | null = null,
+  /** Already allowed by a device that's in (a join code it made), so it never waits. */
+  allowed = false,
 ): Promise<{ device: DeviceRow; token: string } | 'too_many_devices'> {
   const t = now();
   await env.DB.prepare('DELETE FROM devices WHERE account_id = ? AND approved_at IS NULL AND created_at < ?').bind(accountId, t - WAIT_MS).run();
@@ -231,7 +233,7 @@ export async function addDevice(
     .bind(accountId)
     .first<{ n: number; approved: number | null }>();
   if ((count?.n ?? 0) >= MAX_DEVICES) return 'too_many_devices';
-  const waits = env.DEVICE_APPROVAL === '1' && (count?.approved ?? 0) > 0;
+  const waits = !allowed && env.DEVICE_APPROVAL === '1' && (count?.approved ?? 0) > 0;
   const id = randomId();
   const secret = randomId(32);
   const device: DeviceRow = {
