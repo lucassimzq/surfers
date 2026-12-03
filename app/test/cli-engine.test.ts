@@ -8,6 +8,9 @@ import { CliEngine, claudeCodeStatus, claudeCodeUpdate, claudeControl, claudeEnv
 import { TurnToolServer } from '../src/server/turn-tools';
 import type { TurnRequest } from '../src/server/engine';
 
+// Skipped on Windows for now: about Mac installs (Homebrew, shell-script shims).
+const WIN = process.platform === 'win32';
+
 const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.mjs');
 
 function request(over: Partial<TurnRequest> = {}): TurnRequest & { texts: string[]; asked: string[]; saved: string[] } {
@@ -191,7 +194,7 @@ describe('Claude Code updates', () => {
     expect(u).toEqual({ current: '9.9.9', latest: '9.9.10', channel: 'stable', install: 'native', available: true, canUpdate: true });
   });
 
-  it("offers a Homebrew install the cask's version, not npm's newer one", async () => {
+  it.skipIf(WIN)("offers a Homebrew install the cask's version, not npm's newer one", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-cask-'));
     const bin = path.join(dir, 'Caskroom', 'claude-code', '2.1.330', 'claude');
     fs.mkdirSync(path.dirname(bin), { recursive: true });
@@ -210,7 +213,7 @@ describe('Claude Code updates', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("doesn't call it updated when the version didn't change", async () => {
+  it.skipIf(WIN)("doesn't call it updated when the version didn't change", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-same-'));
     const bin = path.join(dir, 'claude');
     fs.writeFileSync(bin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.330 (Claude Code)"; elif [ "$1" = "doctor" ]; then echo "Running: native (2.1.330)"; fi\nexit 0\n', { mode: 0o755 });
@@ -232,7 +235,7 @@ describe('ENOEXEC resilience after Claude Code update', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-enoexec-'));
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it('does not throw on a broken/empty binary (ENOEXEC) and returns a clear broken status', async () => {
+  it.skipIf(WIN)('does not throw on a broken/empty binary (ENOEXEC) and returns a clear broken status', async () => {
     const broken = path.join(dir, 'claude-empty');
     fs.writeFileSync(broken, '', { mode: 0o755 });
     const st = await claudeCodeStatus(async () => broken, { retryDelayMs: 0 });
@@ -243,7 +246,7 @@ describe('ENOEXEC resilience after Claude Code update', () => {
     expect(st.error).not.toMatch(/ENOEXEC/);
   });
 
-  it('runs a shell script shim that is missing a #! shebang via /bin/sh', async () => {
+  it.skipIf(WIN)('runs a shell script shim that is missing a #! shebang via /bin/sh', async () => {
     const shim = path.join(dir, 'claude-shim');
     fs.writeFileSync(
       shim,
@@ -264,7 +267,7 @@ describe('ENOEXEC resilience after Claude Code update', () => {
     expect(st).toEqual({ path: FAKE, version: '9.9.9', signedIn: true });
   });
 
-  it('resolves the claude binary path fresh after updateClaudeCode runs', async () => {
+  it.skipIf(WIN)('resolves the claude binary path fresh after updateClaudeCode runs', async () => {
     const oldBin = path.join(dir, 'claude-old');
     const newBin = path.join(dir, 'claude-new');
     let updated = false;
@@ -300,7 +303,7 @@ if [ "$1" = "--version" ]; then echo "2.2.0 (Claude Code)"; fi
     expect(res).toEqual({ version: '2.2.0' });
   });
 
-  it('returns a clear error instead of raw ENOEXEC from CliEngine and claudeControl without leaking turn tools', async () => {
+  it.skipIf(WIN)('returns a clear error instead of raw ENOEXEC from CliEngine and claudeControl without leaking turn tools', async () => {
     const broken = path.join(dir, 'claude-corrupt');
     fs.writeFileSync(broken, Buffer.from([0x00, 0xde, 0xad, 0xbe, 0xef]), { mode: 0o755 });
     const tt = new TurnToolServer();

@@ -12,6 +12,7 @@ import type { ToolSpec } from './engine.js';
 import type { SandboxViewport } from '../shared/types.js';
 import { MAX_FILE, type ActionResult, type ComputerAction } from './sandboxes.js';
 import { MAX_STEPS } from './desktop.js';
+import { realPath, MAC } from './platform.js';
 
 export interface ComputerTarget {
   /** "Linux 1", or "Linux 1 on home-pc": what the owner calls it. */
@@ -43,14 +44,14 @@ export function readableFile(raw: string, roots: string[]): { real: string; size
   if (!raw || typeof raw !== 'string') throw new Error('Give the path of a file.');
   let real: string;
   try {
-    real = fs.realpathSync(path.resolve(roots[0] || '.', raw));
+    real = realPath(path.resolve(roots[0] || '.', raw));
   } catch {
     throw new Error(`${raw} does not exist.`);
   }
   const root = roots
     .map((r) => {
       try {
-        return fs.realpathSync(r);
+        return realPath(r);
       } catch {
         return '';
       }
@@ -258,7 +259,7 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
           {
             name: 'computer_exec',
             description:
-              `Run a Linux shell command inside the sandbox computer (${target.label}) and return exit code, stdout, and stderr. Use this for scripts, Playwright/tests, curl, or untrusted repos inside the sandbox instead of on the owner's Mac.`,
+              `Run a Linux shell command inside the sandbox computer (${target.label}) and return exit code, stdout, and stderr. Use this for scripts, Playwright/tests, curl, or untrusted repos inside the sandbox instead of on the owner's ${MAC}.`,
             shape: {
               command: z.string().max(8000).describe('Shell command to run inside the sandbox'),
               timeout_ms: z.number().optional().describe('Optional timeout in milliseconds (default 30000, max 120000)'),
@@ -305,8 +306,8 @@ export function computerRules(label: string, role: 'lead' | 'task', opts: { shel
   const lead = role === 'lead';
   const vp = (opts.viewport || '1440x900').replace('x', ' x ');
   const extra = [
-    opts.shell ? `- Shell access is enabled on "${label}": use computer_exec to run Linux commands, scripts, or tests inside the sandbox instead of on the owner's Mac.` : '',
-    opts.localhostBridge ? `- Mac localhost bridge is enabled: apps running on the owner's Mac (like localhost:3000) are reachable inside the sandbox at http://host.docker.internal:<port>.` : '',
+    opts.shell ? `- Shell access is enabled on "${label}": use computer_exec to run Linux commands, scripts, or tests inside the sandbox instead of on the owner's ${MAC}.` : '',
+    opts.localhostBridge ? `- ${MAC} localhost bridge is enabled: apps running on the owner's ${MAC} (like localhost:3000) are reachable inside the sandbox at http://host.docker.internal:<port>.` : '',
   ]
     .filter(Boolean)
     .join('\n');

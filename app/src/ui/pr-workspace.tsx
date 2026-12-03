@@ -12,6 +12,7 @@ import { colourFile } from './review-colour';
 import { copyText, openMenu, toast, type MenuItem } from './menu';
 import { Icon, PrDot, PrWords, Text } from './ui';
 import { openCopyInEditor, prLabel } from './task-prs';
+import { FINDER, SHOW_IN_FINDER, MAC } from './platform';
 
 /*
  * The PR workspace: every pull request of a task (or a bot's chat, or a group thread) beside the chat, in the
@@ -78,7 +79,7 @@ function DiffCode({ path, diff, comments, onAsk, flash, wrap = true }: { path: s
     const el = box.current?.querySelector<HTMLElement>(`[data-new="${flash}"]`);
     el?.scrollIntoView({ block: 'center' });
   }, [flash, lines]);
-  if (diff.binary) return <div className="df-empty">A binary file. Open it in VS Code or Finder to look at it.</div>;
+  if (diff.binary) return <div className="df-empty">A binary file. Open it in VS Code or {FINDER} to look at it.</div>;
   if (!lines.length) return <div className="df-empty">No line changes in this file.</div>;
   const placed = new Set<string>();
   return (
@@ -604,7 +605,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
           ]
         : []),
       ...(local
-        ? ['-' as const, { label: 'Open in VS Code', run: () => void ctx.run(() => openCopyInEditor(local.taskId, local.copy)) }, { label: 'Show in Finder', run: () => void ctx.run(() => api('POST', `/api/tasks/${local.taskId}/copy/show`, { folder: local.copy.folderName })) }]
+        ? ['-' as const, { label: 'Open in VS Code', run: () => void ctx.run(() => openCopyInEditor(local.taskId, local.copy)) }, { label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${local.taskId}/copy/show`, { folder: local.copy.folderName })) }]
         : []),
       '-',
       { label: 'Untrack', run: () => void ctx.run(() => api('POST', `/api/prs/${pr.id}/untrack`).then(() => toast(`Stopped following ${label}`))) },
@@ -1061,7 +1062,7 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
           </div>
         </div>
         <div className="prw-meta">
-          <span className="prw-chip draft">{repo.inPlace ? 'In your folder' : repo.removed ? 'Copy removed' : 'On this Mac'}</span>
+          <span className="prw-chip draft">{repo.inPlace ? 'In your folder' : repo.removed ? 'Copy removed' : `On this ${MAC}`}</span>
           {repo.branch && <BranchPill branch={repo.branch} base={repo.baseBranch} />}
           <span>{repo.files.length} file{repo.files.length === 1 ? '' : 's'}, <span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></span>
           {repo.uncommitted ? <span>· {repo.uncommitted} not committed</span> : null}

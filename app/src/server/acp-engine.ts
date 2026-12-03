@@ -29,6 +29,7 @@ import { RpcProcess } from './jsonrpc.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
+import { RM_TREE, MAC } from './platform.js';
 
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -198,7 +199,7 @@ export class AcpEngine implements Engine {
   /** Starts the program, says hello and signs in. The caller stops it. */
   async open(req: Pick<TurnRequest, 'model' | 'extraDirs' | 'writeRoots' | 'agentKey' | 'env'>, cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {}): Promise<{ rpc: RpcProcess; init: any }> {
     const bin = await this.setup.find();
-    if (!bin) throw new Error(`${this.label} isn’t installed on this Mac. In Settings, Agents and models, choose Install.`);
+    if (!bin) throw new Error(`${this.label} isn’t installed on this ${MAC}. In Settings, Agents and models, choose Install.`);
     if (this.setup.agent === 'gemini' && !req.agentKey) throw new Error('Gemini needs an API key. Add one in Settings, Agents and models.');
     // Antigravity on your Google AI plan leaves the key out, so the plan is what it uses.
     const plan = this.setup.agent === 'antigravity' && !!(await this.setup.signedIn?.());
@@ -239,7 +240,7 @@ export class AcpEngine implements Engine {
     } finally {
       signal.removeEventListener('abort', stop);
       rpc.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, RM_TREE);
     }
   }
 
@@ -254,7 +255,7 @@ export class AcpEngine implements Engine {
       await rpc.request('logout', {}, 30_000);
     } finally {
       rpc.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, RM_TREE);
     }
   }
 
@@ -266,7 +267,7 @@ export class AcpEngine implements Engine {
       return acpModels(await rpc.request('session/new', { cwd: dir, mcpServers: [] }, 60_000));
     } finally {
       rpc.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, RM_TREE);
     }
   }
 

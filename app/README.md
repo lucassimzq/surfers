@@ -60,6 +60,38 @@ You need, once:
 
 Options: `SIGN_ID=` picks another certificate, `NOTARY_PROFILE=` another saved sign-in, and `NOTARIZE=0` skips Apple (signed only: other Macs warn, and right-click, Open gets past it). Check a finished .dmg with `spctl -a -vvv -t open --context context:primary-signature <file.dmg>`: it should say `source=Notarized Developer ID`.
 
+## Build the Windows app
+
+Windows support is new and has only been checked on GitHub's Windows machines so far (it builds, and the server's
+tests run there), not yet by hand on a PC.
+
+On Windows 10 or 11 with Node 22+, Rust (the MSVC toolchain) and [Git for Windows](https://git-scm.com/download/win):
+
+```
+node app/src-tauri/scripts/build-windows.mjs
+```
+
+That builds the server, downloads the official Node for Windows (checked against nodejs.org's checksums) and wraps
+both in an installer: `app/src-tauri/target/release/bundle/nsis/Surfers_<version>_x64-setup.exe`. It installs for
+your Windows account only, without administrator rights. The installer is not signed yet, so Windows SmartScreen
+says "Windows protected your PC": choose **More info**, then **Run anyway**. Every pull request that touches the
+shell also builds it on GitHub; it's on the run's page as **Surfers-windows-installer**.
+
+What differs from the Mac, all in `app/src/server/platform.ts` and `app/src-tauri/src/win.rs`:
+
+- Commands that agents, setup steps and background jobs run go through Git for Windows' bash when it's installed
+  (agents write bash), and cmd.exe when it isn't. Claude Code, Codex and gh are found as `.exe` or npm's `.cmd`.
+- A task's folder links to its repo copies with directory junctions, which need no special rights (Windows only
+  lets administrators make symlinks).
+- Keys and sign-ins are sealed with Windows' data protection for your account, in `secrets.win.json` in the data
+  folder (`%USERPROFILE%\.surfers`). A Mac keeps them in the Keychain.
+- Everything the app starts ends when the app does (a Windows job object), and stopping an agent ends what it
+  started too.
+- Notifications are Windows toasts with the same buttons, and a red dot on the taskbar button stands in for the
+  Dock's number.
+- Not there yet on Windows: local image models (they run on Apple's MLX), installing Antigravity and Grok from the
+  app, and the Grafana MCP server's download.
+
 ### Updates
 
 The app updates itself from GitHub Releases (Tauri's updater, `src-tauri/src/update.rs`). Settings, About picks how: **Auto** downloads and installs when you quit, then says "Updated" once; **Ask** puts a dot on the gear and downloads nothing until Update; **Download first** (the default) downloads in the background, then the gear's dot offers Restart now, or it installs on the next quit. The app checks a little after it starts, then every 6 hours, and Check now in About asks at once. The server decides when (`src/server/app-update.ts`) and the shell does the work; they talk in `Update: {json}` lines on the sidecar's stdout and stdin.

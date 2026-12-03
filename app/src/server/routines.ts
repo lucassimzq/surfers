@@ -13,6 +13,7 @@ import type {
 } from '../shared/types.js';
 import { defaultMissedPolicy, localTimezone, nextRunAfter, validateSchedule } from '../shared/routines.js';
 import { HttpError, newId, type Store } from './store.js';
+import { MAC } from './platform.js';
 
 /** Missed runs older than 12 hours are skipped rather than caught up. */
 export const CATCH_UP_WINDOW_MS = 12 * 60 * 60_000;
@@ -292,7 +293,7 @@ export class RoutineManager {
             startedAt: now,
             endedAt: now,
             outcome: 'skipped_missed',
-            summary: 'Skipped (Mac was asleep or closed).',
+            summary: `Skipped (${MAC} was asleep or closed).`,
             lateByMs,
           });
           r.nextRunAt = nextRunAfter(r.schedule, now);

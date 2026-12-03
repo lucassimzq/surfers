@@ -11,6 +11,7 @@ import { Icon, StatusIcon, when } from './ui';
 import { ProjectAvatar } from './avatar';
 import { toast } from './menu';
 import { YOU_NAME } from './threads';
+import { cmdKey, keys } from './platform';
 
 type Group = 'Groups' | 'Crew' | 'Tasks' | 'Messages' | 'This crew member' | 'Settings' | 'Go to' | 'New' | 'Keyboard';
 
@@ -89,16 +90,16 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     set('mcp', 'Apps & Tools (MCP)', 'mcp servers tools import connectors', 'mcp');
     set('computers', 'Computers & Routines', 'sandbox browser docker schedule routines', 'computers');
     set('storage', 'Storage & Data', 'export delete copies disk developer', 'storage');
-    out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job project repo', hint: '⌘N', icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
+    out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job project repo', hint: keys('⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
     out.push({ id: 'new-group', group: 'New', label: 'New group', words: 'create team channel bots together', icon: <Icon name="plus" size={16} />, run: () => onNew('newgroup') });
     // The shortcuts worth knowing, each one runnable from here too. The rest show next to their item above.
     const key = (id: string, label: string, hint: string, words: string, run: () => void) => out.push({ id: 'key-' + id, group: 'Keyboard', label, hint, words: 'keyboard shortcut keys ' + words, run });
-    key('prev', 'Chat above in the sidebar', '⌥⌘↑', 'previous up crew group', () => onNav('prev'));
-    key('next', 'Chat below in the sidebar', '⌥⌘↓', 'next down crew group', () => onNav('next'));
-    key('needs', 'Next that needs you', '⌥⌘N', 'waiting question answer', () => onNav('needs'));
-    key('find', 'Find in this chat', '⌘F', 'search text page', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', metaKey: true, bubbles: true }))));
-    key('back', 'Back to the chat', '⌘[', 'close task thread', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', metaKey: true, bubbles: true }))));
-    key('settings', 'Settings', '⌘,', 'preferences', () => ctx.openSettings());
+    key('prev', 'Chat above in the sidebar', keys('⌥⌘↑'), 'previous up crew group', () => onNav('prev'));
+    key('next', 'Chat below in the sidebar', keys('⌥⌘↓'), 'next down crew group', () => onNav('next'));
+    key('needs', 'Next that needs you', keys('⌥⌘N'), 'waiting question answer', () => onNav('needs'));
+    key('find', 'Find in this chat', keys('⌘F'), 'search text page', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', [cmdKey]: true, bubbles: true }))));
+    key('back', 'Back to the chat', keys('⌘['), 'close task thread', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', [cmdKey]: true, bubbles: true }))));
+    key('settings', 'Settings', keys('⌘,'), 'preferences', () => ctx.openSettings());
     return out;
   }, [project, view]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);

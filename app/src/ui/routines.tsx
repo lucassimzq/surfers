@@ -6,6 +6,7 @@ import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
 import { confirmFirst, copyText, toast } from './menu';
 import { Icon, when } from './ui';
+import { MAC } from './platform';
 
 const NOTIFY_LABEL: Record<RoutineNotifyMode, string> = {
   changes: 'When something is new',
@@ -285,7 +286,7 @@ function RoutineForm({
             <span>
               {d.webhookToken
                 ? 'Personal webhook URL is ready after saving (copied from routine details).'
-                : 'Creates a secret webhook URL on your Surfers Relay (queued if your Mac is asleep).'}
+                : `Creates a secret webhook URL on your Surfers Relay (queued if your ${MAC} is asleep).`}
             </span>
           </div>
         ) : (
@@ -409,7 +410,7 @@ function RoutineForm({
           </select>
         </label>
         <label className="rt-field">
-          <span>If Mac asleep</span>
+          <span>If {MAC} asleep</span>
           <select value={d.missedPolicy} onChange={(e) => setD((x) => ({ ...x, missedPolicy: e.target.value as RoutineMissedPolicy }))}>
             {(Object.keys(MISSED_LABEL) as RoutineMissedPolicy[]).map((k) => (
               <option key={k} value={k}>
@@ -492,7 +493,7 @@ export function ProjectRoutinesPage({ ctx, project }: { ctx: Ctx; project: Proje
             <span className="ps-val">{NOTIFY_LABEL[selected.notify]}</span>
           </div>
           <div className="grow ps-row">
-            <span className="lbl">If Mac asleep</span>
+            <span className="lbl">If {MAC} asleep</span>
             <span className="ps-val">{MISSED_LABEL[selected.missedPolicy]}</span>
           </div>
         </div>

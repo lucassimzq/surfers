@@ -1,16 +1,23 @@
-// Updates of the Mac app itself, with Tauri's updater: it reads latest.json from the GitHub release, downloads
-// the signed Surfers.app.tar.gz, checks it against the public key in tauri.conf.json and swaps the bundle in place.
+// Updates of the app itself, with Tauri's updater: it reads latest.json from the GitHub release, downloads the
+// signed update, checks it against the public key in tauri.conf.json and puts it in. On a Mac the update is
+// Surfers.app.tar.gz and the bundle is swapped in place. On Windows it is the installer itself, which Tauri runs
+// with a small progress window; the installer then opens the new version.
 //
 // The sidecar decides when (its update setting: Auto, Ask, Download first) and the shell does the work. They talk in
 // lines, like notifications do:
 //   sidecar stdout -> shell:  Update: {"op":"check"} | {"op":"download"} | {"op":"install"}
 //   shell -> sidecar stdin:   Update: {"state":"none"|"available"|"downloading"|"ready"|"installing"|"error", ...}
-// "install" restarts the app into the new version now (downloading first if needed). A download that's ready is
-// also installed when the app quits, so Later and Auto both end up on the new version next launch.
+// "install" restarts the app into the new version now (downloading first if needed). On a Mac a download that's
+// ready is also installed when the app quits, so Later and Auto both end up on the new version next launch.
+// Windows only installs on "install": its installer opens the app again when it's done, which would bring back
+// an app you had just quit.
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
+
+/// How a saved download's file name ends.
+const ENDING: &str = if cfg!(windows) { "-setup.exe" } else { ".app.tar.gz" };
 
 #[derive(Default)]
 pub struct Updates(Mutex<Inner>);
@@ -156,7 +163,7 @@ async fn download(app: &AppHandle) {
     };
     let Ok(dir) = app.path().app_cache_dir() else { return fail(app, "No cache folder for the download".into()) };
     let _ = std::fs::create_dir_all(&dir);
-    let file = dir.join(format!("Surfers-{version}.app.tar.gz"));
+    let file = dir.join(format!("Surfers-{version}{ENDING}"));
     if let Err(e) = std::fs::write(&file, &bytes) {
         return fail(app, format!("Couldn't save the download: {e}"));
     }
@@ -208,11 +215,26 @@ fn install_now(app: &AppHandle) {
     tell(app, serde_json::json!({ "state": "installing", "version": version }));
     // Give the window a moment to show "Restarting…" before the server goes.
     std::thread::sleep(std::time::Duration::from_millis(600));
+    // Windows: the installer replaces Node and the server's files, so the server (and its agents) stop first.
+    // Running the installer ends this app; the installer opens the new one. If it can't start, the app stays up.
+    #[cfg(windows)]
+    {
+        crate::stop_sidecar(app);
+        if let Err(e) = install(app) {
+            fail(app, e);
+            app.restart();
+        }
+    }
+    #[cfg(not(windows))]
     app.restart();
 }
 
 /// When the app quits: a download that's ready is installed now, so the next launch is the new version.
 pub fn on_exit(app: &AppHandle) {
+    // Windows installs only when asked (see the top of this file).
+    if cfg!(windows) {
+        return;
+    }
     if let Err(e) = install(app) {
         eprintln!("{e}");
     }
@@ -224,7 +246,7 @@ pub fn clean_old(app: &AppHandle) {
     let Ok(entries) = std::fs::read_dir(&dir) else { return };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with("Surfers-") && name.ends_with(".app.tar.gz") {
+        if name.starts_with("Surfers-") && name.ends_with(ENDING) {
             let _ = std::fs::remove_file(e.path());
         }
     }

@@ -23,7 +23,9 @@ import { CheckIns, checkInPrompt, isCheckIn, nativeBackground } from './bg-check
 import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget } from './computer-tools.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
-import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
+import os from 'node:os';
+import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC } from './platform.js';
+import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
@@ -631,7 +633,7 @@ export class Orchestrator {
       else {
         if (!Array.isArray(patch.copyFiles)) throw new HttpError(400, 'copyFiles is a list of paths');
         const list = patch.copyFiles.map((x) => String(x).trim().replace(/^\/+/, '')).filter(Boolean);
-        if (list.some((x) => x.split('/').includes('..') || x.length > 200)) throw new HttpError(400, 'Use paths inside the repo, like .env or app/.env.local');
+        if (list.some((x) => x.split(/[\\/]/).includes('..') || x.length > 200)) throw new HttpError(400, 'Use paths inside the repo, like .env or app/.env.local');
         p.copyFiles = [...new Set(list)];
       }
     }
@@ -1335,7 +1337,7 @@ export class Orchestrator {
           const baseCommit = (await git(f.path, ['rev-parse', 'HEAD'])).trim();
           t.worktrees.push({ folderPath: f.path, folderName: f.name, path: f.path, baseBranch: st.branch, baseCommit, merged: false, inPlace: true });
           const link = path.join(t.dir, f.name);
-          if (!fs.existsSync(link)) fs.symlinkSync(f.path, link, 'dir');
+          if (!fs.existsSync(link)) linkDir(f.path, link);
           continue;
         }
         await ensureExcluded(f.path);
@@ -1345,7 +1347,7 @@ export class Orchestrator {
         t.worktrees.push({ folderPath: f.path, folderName: f.name, path: dest, ...base, merged: false, branch, ...(leftOut.length ? { leftOut } : {}) });
         // The task's folder keeps one entry per repo, pointing at its copy, so the agent sees them side by side.
         const link = path.join(t.dir, f.name);
-        if (!fs.existsSync(link)) fs.symlinkSync(dest, link, 'dir');
+        if (!fs.existsSync(link)) linkDir(dest, link);
       }
     } catch (e) {
       this.setQuestion(t, { kind: 'error', text: 'Could not make its own copy: ' + (e as Error).message, options: [] });
@@ -1492,13 +1494,15 @@ export class Orchestrator {
   private touchesYourFolder(t: Task, command: string): string | undefined {
     if (t.inPlace) return undefined;
     const p = this.store.project(t.projectId);
-    const home = process.env.HOME || '';
+    const home = os.homedir();
     const forms = (x: string) => {
       const out = new Set([x]);
       try {
-        out.add(fs.realpathSync(x));
+        out.add(realPath(x));
       } catch {}
-      for (const v of [...out]) if (home && v.startsWith(home + '/')) out.add('~' + v.slice(home.length));
+      for (const v of [...out]) if (home && v.startsWith(home + path.sep)) out.add('~' + v.slice(home.length));
+      // Windows: the same folder is also written C:/Users/me/repo and, in Git Bash, /c/Users/me/repo.
+      if (isWin) for (const v of [...out]) for (const w of winSpellings(v)) out.add(w);
       return [...out];
     };
     let rest = command;
@@ -1508,7 +1512,7 @@ export class Orchestrator {
         const i = rest.indexOf(form);
         if (i < 0) continue;
         const next = rest[i + form.length];
-        if (next === undefined || /[\s/'"`;&|)]/.test(next)) return f.path;
+        if (next === undefined || /[\s/\\'"`;&|)]/.test(next)) return f.path;
       }
     }
     return undefined;
@@ -2769,10 +2773,10 @@ export class Orchestrator {
     for (const w of t.worktrees) {
       if (w.inPlace) {
         const link = path.join(t.dir, w.folderName);
-        if (!fs.existsSync(link)) fs.symlinkSync(w.path, link, 'dir');
+        if (!fs.existsSync(link)) linkDir(w.path, link);
         continue;
       }
-      if (!w.removed && !w.merged && fs.existsSync(w.path)) continue;
+      if (!w.removed && !w.merged && fs.existsSync(w.path) && ownsGit(w.path)) continue;
       const old = w.branch || t.branch;
       const exists = await branchExists(w.folderPath, old);
       const prMerged = this.prsOf(t).some((r) => r.folderName === w.folderName && r.state === 'merged' && (!r.branch || r.branch === old));
@@ -2782,11 +2786,13 @@ export class Orchestrator {
       try {
         if (!merged && exists) {
           w.path = copyPath(w.folderPath, old);
+          clearLeftover(w.path);
           await addWorktreeOn(w.folderPath, w.path, old);
           lines.push(`${w.folderName}/ is your copy again (a git worktree at ${w.path}), on your branch ${old} as you left it.`);
         } else {
           const branch = merged ? await this.nextBranch(t, w) : old;
           w.path = copyPath(w.folderPath, branch);
+          clearLeftover(w.path);
           const base = await addWorktreeFrom(w.folderPath, w.path, branch, w.baseBranch);
           Object.assign(w, base);
           w.branch = branch;
@@ -2804,7 +2810,7 @@ export class Orchestrator {
       delete w.changed;
       this.changedFull.delete(w.path);
       const link = path.join(t.dir, w.folderName);
-      if (!isLink(link)) fs.symlinkSync(w.path, link, 'dir');
+      if (!isLink(link)) linkDir(w.path, link);
     }
     this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: 'Reopened' + (made ? ` · new branch ${made.branch} from ${made.base}` : '') });
     this.store.changed();
@@ -3098,7 +3104,7 @@ export class Orchestrator {
   /** GET /api/prs/:id/file: one file's diff from the pull request's copy. */
   async prFileDiff(prId: string, file: string): Promise<DiffText> {
     const spot = await this.prSpot(this.prById(prId));
-    if (!spot) throw new HttpError(404, 'This pull request has no copy on this Mac.');
+    if (!spot) throw new HttpError(404, `This pull request has no copy on this ${MAC}.`);
     return fileDiff(spot.cwd, spot.base, file, spot.head);
   }
 
@@ -3790,7 +3796,7 @@ export class Orchestrator {
   private unlinkCopy(t: Task, w: Worktree) {
     const link = path.join(t.dir, w.folderName);
     try {
-      if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
+      if (fs.lstatSync(link).isSymbolicLink()) unlinkDir(link);
     } catch {}
   }
 
@@ -4249,7 +4255,7 @@ export class Orchestrator {
       {
         name: 'make_image',
         description:
-          "Make one image: icons, illustrations, mockups, photos, posters. The owner's chosen image maker draws it (an online service or a model on their Mac). Shows the image in the chat and returns its file path. Online makers take up to a couple of minutes; a model on the Mac can take several.",
+          `Make one image: icons, illustrations, mockups, photos, posters. The owner's chosen image maker draws it (an online service or a model on their ${MAC}). Shows the image in the chat and returns its file path. Online makers take up to a couple of minutes; a model on the ${MAC} can take several.`,
         shape: {
           prompt: z.string().describe('A detailed description: subject, style, colours, composition, and any exact text to show'),
           size: z.enum(['square', 'landscape', 'portrait']).optional().describe('Shape. Empty lets the model choose.'),
@@ -4271,7 +4277,7 @@ export class Orchestrator {
   private readableImage(raw: string, roots: string[]): string {
     const real = (() => {
       try {
-        return fs.realpathSync(path.resolve(roots[0], raw));
+        return realPath(path.resolve(roots[0], raw));
       } catch {
         throw new Error(`${raw} does not exist.`);
       }
@@ -4279,7 +4285,7 @@ export class Orchestrator {
     if (!/\.(png|jpe?g|gif|webp)$/i.test(real)) throw new Error(`${path.basename(real)} is not a PNG, JPEG, GIF or WebP image.`);
     const inside = roots.some((r) => {
       try {
-        const root = fs.realpathSync(r);
+        const root = realPath(r);
         return real === root || real.startsWith(root + path.sep);
       } catch {
         return false;
@@ -4835,7 +4841,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const p = this.store.project(r.projectId);
     const lateNote =
       !eventPrefix && lateByMs > 5 * 60_000
-        ? `[Scheduled for ${resetLabel(scheduledFor)}; running late at ${resetLabel(Date.now())} after the Mac woke.]\n\n`
+        ? `[Scheduled for ${resetLabel(scheduledFor)}; running late at ${resetLabel(Date.now())} after the ${MAC} woke.]\n\n`
         : '';
     const t = await this.startTask(p, {
       title: r.name,
@@ -4855,7 +4861,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       days_of_week: z.array(z.number().int().min(0).max(6)).optional().describe('For weekly: 0=Sun, 1=Mon ... 6=Sat'),
       day_of_month: z.number().int().min(1).max(31).optional().describe('For monthly: day of month (1-31)'),
       every_minutes: z.number().int().min(15).max(10080).optional().describe('For interval: repeat every N minutes (min 15)'),
-      timezone: z.string().optional().describe('IANA timezone, e.g. Asia/Singapore (defaults to this Mac timezone)'),
+      timezone: z.string().optional().describe(`IANA timezone, e.g. Asia/Singapore (defaults to this ${MAC} timezone)`),
     };
     const toSchedule = (a: {
       kind: RoutineSchedule['kind'];
@@ -5806,7 +5812,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** Deletes a folder the app made, never anything outside its data folder. */
   private removeDir(dir: string) {
     if (!inside(this.store.dir, dir) || path.resolve(dir) === path.resolve(this.store.dir)) return;
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, RM_TREE);
   }
 
   // ---------- helpers ----------
@@ -6317,9 +6323,9 @@ function inside(dir: string, file: string): boolean {
   let cur = abs;
   while (!fs.existsSync(cur) && path.dirname(cur) !== cur) cur = path.dirname(cur);
   try {
-    real = path.join(fs.realpathSync(cur), path.relative(cur, abs));
+    real = path.join(realPath(cur), path.relative(cur, abs));
   } catch {}
-  const root = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
+  const root = fs.existsSync(dir) ? realPath(dir) : dir;
   return real === root || real.startsWith(root + path.sep);
 }
 
@@ -6344,7 +6350,7 @@ async function deleteMergedBranchIn(repo: string, branch: string, base: string) 
 /** A path with links resolved (an old data-folder path goes through the link the move left), or as is. */
 function realOr(p: string): string {
   try {
-    return fs.realpathSync(p);
+    return realPath(p);
   } catch {
     return p;
   }
@@ -6472,8 +6478,20 @@ export function prIgnoreKeys(pr: Pick<PullRequest, 'projectId' | 'folderName' | 
 }
 
 /** Commits what a task left uncommitted in its copy. Never in your own folder, and not in a removed copy. */
+/** Clears what is left of an earlier copy at this path (a folder without its .git), so a new copy can go there. */
+function clearLeftover(dir: string) {
+  if (!fs.existsSync(dir) || ownsGit(dir)) return;
+  try {
+    fs.rmSync(dir, RM_TREE);
+  } catch {
+    // Still held by a program: making the copy says so in its own words.
+  }
+}
+
 async function saveWork(w: Worktree, title: string, who: () => Promise<CommitPerson>): Promise<boolean> {
   if (w.inPlace || w.removed || w.merged) return false;
+  // A folder left behind without its .git isn't the copy any more: a commit there would land in your own repo.
+  if (!ownsGit(w.path)) return false;
   return commitAll(w.path, title, who).catch(() => false);
 }
 

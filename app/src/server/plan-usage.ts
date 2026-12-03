@@ -19,6 +19,7 @@
  * wait for the reset and leads hold your message (Orchestrator); the app tells you when it's reached and reset.
  */
 import { execFile } from 'node:child_process';
+import { startLine } from './platform.js';
 import fs from 'node:fs';
 import { AGENTS, limitWarning, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types.js';
 import { claudeControl } from './cli-engine.js';
@@ -251,7 +252,8 @@ export function askAntigravity(bin: string, dir: string, timeout = 20_000): Prom
   for (const k of GOOGLE_ENV) delete env[k];
   return new Promise((resolve, reject) => {
     try {
-      execFile(bin, ['--print', '/usage', '--output-format', 'json', '--print-timeout', '15s'], { cwd: dir, env, timeout, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      const s = startLine(bin, ['--print', '/usage', '--output-format', 'json', '--print-timeout', '15s']);
+      execFile(s.file, s.args, { cwd: dir, env, timeout, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: s.verbatim }, (err, stdout) => {
         if (err) {
           // agy exits with code 2 when connected with an API key (no account quota to show).
           if ((err as { code?: number | string }).code === 2) return resolve(null);

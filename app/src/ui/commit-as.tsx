@@ -3,6 +3,7 @@ import type { CommitAs, CommitAsView, Project } from '../shared/types';
 import type { Ctx } from './App';
 import { api } from './api';
 import { Foam } from './surf';
+import { MAC } from './platform';
 
 /** The project's Commits as, loaded for its Details row and page. Reloads when the setting or its folders change. */
 export function useCommitAs(project: Project): [CommitAsView | null, (v: CommitAsView) => void] {
@@ -77,7 +78,7 @@ export function CommitAsPage({ ctx, project }: { ctx: Ctx; project: Project }) {
         {choice(
           use === 'git',
           'Your git settings',
-          view.git.name || view.git.email ? <Who name={view.git.name || 'No name'} email={view.git.email || 'No email'} /> : <span>Not set on this Mac</span>,
+          view.git.name || view.git.email ? <Who name={view.git.name || 'No name'} email={view.git.email || 'No email'} /> : <span>Not set on this {MAC}</span>,
           () => (setEditing(false), void save({ use: 'git' })),
         )}
         {choice(

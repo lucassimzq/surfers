@@ -5,6 +5,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeProjectName, dataFolders, moveDataFolder, moveScratchRoot, pickDataDir, swapPrefix } from '../src/server/data-move.js';
 
+// Skipped on Windows for now: about the Mac data folder move.
+const WIN = process.platform === 'win32';
+
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
 
 describe('moving the Agent Orchestrator data folder to Surfers', () => {
@@ -22,7 +25,7 @@ describe('moving the Agent Orchestrator data folder to Surfers', () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  it('names the folders per platform', () => {
+  it.skipIf(WIN)('names the folders per platform', () => {
     expect(dataFolders('/Users/me', 'darwin')).toEqual({ from: '/Users/me/Library/Application Support/Agent Orchestrator', to: '/Users/me/Library/Application Support/Surfers' });
     expect(dataFolders('/home/me', 'linux')).toEqual({ from: '/home/me/.agent-orchestrator', to: '/home/me/.surfers' });
   });
@@ -74,7 +77,7 @@ describe('moving the Agent Orchestrator data folder to Surfers', () => {
     expect(pickDataDir({ from, to })).toBe(from);
   });
 
-  it('keeps using the old folder when the rename fails', () => {
+  it.skipIf(WIN)('keeps using the old folder when the rename fails', () => {
     fs.chmodSync(path.dirname(from), 0o500);
     try {
       const r = moveDataFolder({ from, to: path.join(path.dirname(from), 'Surfers'), claudeProjects: claude });
@@ -100,7 +103,7 @@ describe('moving the Agent Orchestrator data folder to Surfers', () => {
     expect(fs.existsSync(path.join(claude, '-Users-me-code'))).toBe(true);
   });
 
-  it('reconnects git copies that lived in the old folder', () => {
+  it.skipIf(WIN)('reconnects git copies that lived in the old folder', () => {
     const repo = path.join(root, 'repo');
     fs.mkdirSync(repo);
     git(repo, 'init', '-q', '-b', 'main');

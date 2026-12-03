@@ -12,6 +12,7 @@ import { z } from 'zod';
 import type { DataMutation, DataStoreSnapshot, Project } from '../shared/types.js';
 import type { ToolSpec } from './engine.js';
 import { HttpError, newId } from './store.js';
+import { RM_TREE } from './platform.js';
 
 export const MAX_COLLECTIONS = 20;
 export const MAX_STORE_BYTES = 5 * 1024 * 1024;
@@ -353,7 +354,7 @@ export class DataStores {
   dropProject(projectId: string): void {
     this.cache.delete(projectId);
     try {
-      fs.rmSync(this.dirOf(projectId), { recursive: true, force: true });
+      fs.rmSync(this.dirOf(projectId), RM_TREE);
     } catch {
       /* already gone */
     }

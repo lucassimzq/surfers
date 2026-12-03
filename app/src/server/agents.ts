@@ -8,6 +8,7 @@
  * your browser itself and keeps the sign-in (antigravity.ts).
  */
 import { execFile } from 'node:child_process';
+import { installDirs, isWin, pathDirs, programFile, startLine, MAC } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,14 +81,22 @@ function readAgentModels(file: string | undefined): Map<AgentId, AgentModels> {
   return out;
 }
 
+/** An install's progress as the row carries it: only while it is still going. */
+function progressOf(s: NonNullable<AgentView['setup']>): Pick<AgentView, 'progress'> {
+  return s.state === 'installing' ? { progress: { percent: s.progress, since: s.since, note: s.note } } : {};
+}
+
 /** The same models, names, efforts and default: nothing to tell anyone about. */
 const sameList = (a: AgentModel[], b: AgentModel[]) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Places installers put a program. Apps opened from Finder don't get your shell's PATH. */
 function candidates(name: string): string[] {
   const home = os.homedir();
-  const fromPath = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, name));
-  return [path.join(home, '.local', 'bin', name), path.join(home, `.${name}`, 'bin', name), '/opt/homebrew/bin/' + name, '/usr/local/bin/' + name, ...fromPath];
+  const fromPath = pathDirs().map((d) => path.join(d, name));
+  const own = [path.join(home, '.local', 'bin', name), path.join(home, `.${name}`, 'bin', name)];
+  // Windows: only real program files (name.exe, or npm's name.cmd), see platform.ts.
+  if (isWin) return [...own, ...installDirs().map((d) => path.join(d, name)), ...fromPath].map((c) => programFile(c)).filter((c): c is string => !!c);
+  return [...own, '/opt/homebrew/bin/' + name, '/usr/local/bin/' + name, ...fromPath];
 }
 
 function isExecutable(p: string) {
@@ -102,7 +111,8 @@ function isExecutable(p: string) {
 function sh(file: string, args: string[], timeout = 10_000, env?: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve) => {
     try {
-      execFile(file, args, { timeout, env, maxBuffer: 1024 * 1024 }, (_e, out, err) => resolve(String(out || '') + String(err || '')));
+      const s = startLine(file, args);
+      execFile(s.file, s.args, { timeout, env, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: s.verbatim }, (_e, out, err) => resolve(String(out || '') + String(err || '')));
     } catch {
       resolve('');
     }
@@ -112,6 +122,8 @@ function sh(file: string, args: string[], timeout = 10_000, env?: NodeJS.Process
 /** Finds a program: the usual install places first, then your login shell's PATH. */
 export async function findProgram(name: string): Promise<string | undefined> {
   for (const c of candidates(name)) if (isExecutable(c)) return c;
+  // Windows has no login shell with a PATH of its own.
+  if (isWin) return undefined;
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
   const p = (await sh(shell, ['-lc', `command -v ${name}`], 8000)).trim().split('\n').pop() || '';
   return p && path.isAbsolute(p) && isExecutable(p) ? p : undefined;
@@ -139,7 +151,7 @@ export interface AgentDeps {
    * Claude's own status, from Accounts. quick: before a turn, where a sign-in seen in the last few seconds is
    * good enough (a stale one fails the turn with its own error); Settings always asks fresh.
    */
-  claude(quick?: boolean): Promise<{ ready: boolean; line: string; tone: AgentView['tone']; plan: boolean; key: boolean; waiting?: 'install'; retry?: boolean; broken?: boolean; error?: string }>;
+  claude(quick?: boolean): Promise<{ ready: boolean; line: string; tone: AgentView['tone']; plan: boolean; key: boolean; waiting?: 'install'; progress?: number; since?: number; retry?: boolean; broken?: boolean; error?: string }>;
   /** Starts the app's own download of Claude Code, for Claude on an API key. */
   claudeDownload?(): Promise<void>;
   find?: (name: string) => Promise<string | undefined>;
@@ -289,7 +301,8 @@ export class MainAgents {
     if (a === 'claude') {
       const c = await this.d.claude(quick);
       const out: AgentView = { ...shown(c.ready ? (c.plan ? 'plan' : 'key') : ''), installed: true, plan: c.plan, key: c.key, ready: c.ready, line: c.line, tone: c.tone, canPlan: true, canKey: true, waiting: c.waiting, retry: c.retry, broken: c.broken, error: c.error };
-      return c.ready || !setup ? out : { ...out, ...this.setupLine(a, setup), setup };
+      if (c.ready || !setup) return c.waiting === 'install' ? { ...out, progress: { percent: c.progress, since: c.since } } : out;
+      return { ...out, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
     }
     if (a === 'codex') {
       const v = await this.d.openai.view();
@@ -301,8 +314,8 @@ export class MainAgents {
       else if (v.codex.state === 'installing') (line = `Downloading Codex… ${v.codex.progress ?? 0}%`), (tone = 'work');
       else if (v.chatgpt) (line = 'Connected · your ChatGPT plan through Codex'), (tone = 'ok');
       else if (key) (line = 'Connected · OpenAI API key, billed per use'), (tone = 'ok');
-      else (line = v.signIn?.error || (installed ? 'Not connected · Codex is on this Mac' : 'Not connected · downloads Codex when you connect')), (tone = v.signIn?.error ? 'need' : '');
-      return { ...base, installed, plan: v.chatgpt, ready, line, tone, canPlan: true, canKey: true, waiting: v.signIn?.status === 'waiting' ? 'sign-in' : v.codex.state === 'installing' ? 'install' : undefined, error: v.signIn?.status === 'error' ? v.signIn.error : undefined };
+      else (line = v.signIn?.error || (installed ? `Not connected · Codex is on this ${MAC}` : 'Not connected · downloads Codex when you connect')), (tone = v.signIn?.error ? 'need' : '');
+      return { ...base, installed, plan: v.chatgpt, ready, line, tone, canPlan: true, canKey: true, waiting: v.signIn?.status === 'waiting' ? 'sign-in' : v.codex.state === 'installing' ? 'install' : undefined, ...(v.signIn?.status !== 'waiting' && v.codex.state === 'installing' ? { progress: { percent: v.codex.progress ?? 0, since: v.codex.since } } : {}), error: v.signIn?.status === 'error' ? v.signIn.error : undefined };
     }
     if (a === 'grok') {
       const bin = this.d.fake ? (this.d.installs?.fakeInstalled('grok') ? '/fake/grok' : undefined) : await this.find('grok');
@@ -311,21 +324,21 @@ export class MainAgents {
       const waiting = this.waitingFor(a);
       const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
       let line: string, tone: AgentView['tone'];
-      if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, installed: false, plan, ready: false, canPlan: true, canKey: true };
+      if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: false, plan, ready: false, canPlan: true, canKey: true };
       if (!bin) (line = 'Not connected · installs Grok Build when you connect'), (tone = '');
       else if (plan) (line = 'Connected · your SuperGrok or X Premium+ plan through Grok Build'), (tone = 'ok');
       else if (key) (line = 'Connected · xAI API key, billed per use'), (tone = 'ok');
-      else (line = waiting === 'sign-in' ? 'Finish signing in, in Terminal' : 'Not connected · Grok Build is on this Mac'), (tone = waiting === 'sign-in' ? 'work' : '');
+      else (line = waiting === 'sign-in' ? 'Finish signing in, in Terminal' : `Not connected · Grok Build is on this ${MAC}`), (tone = waiting === 'sign-in' ? 'work' : '');
       return { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting };
     }
     if (a === 'antigravity') return this.antigravityRow(key, shown, setup);
     const bin = this.d.fake ? (process.env.SURFERS_FAKE_GEMINI !== 'missing' || this.d.installs?.fakeInstalled('gemini') ? '/fake/gemini' : undefined) : (await this.find('gemini')) || this.d.installs?.ownGemini();
     const base = shown(bin && key ? 'key' : '');
     let line: string, tone: AgentView['tone'];
-    if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, installed: false, plan: false, ready: false, canPlan: false, canKey: true };
+    if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: false, plan: false, ready: false, canPlan: false, canKey: true };
     if (!bin) (line = key ? 'Not connected · install Gemini CLI to use your key' : 'Not connected · API key only, installs Gemini CLI'), (tone = key ? 'need' : '');
     else if (key) (line = 'Connected · Gemini API key, billed by Google'), (tone = 'ok');
-    else (line = 'Not connected · Gemini CLI is on this Mac, API key only'), (tone = '');
+    else (line = `Not connected · Gemini CLI is on this ${MAC}, API key only`), (tone = '');
     return { ...base, installed: !!bin, plan: false, ready: !!bin && key, line, tone, canPlan: false, canKey: true };
   }
 
@@ -342,13 +355,13 @@ export class MainAgents {
     const signingIn = !!this.agySignIn;
     const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
     const out = { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), canPlan: true, canKey: true };
-    if (!bin && setup) return { ...out, ...this.setupLine(a, setup), setup };
+    if (!bin && setup) return { ...out, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
     if (signingIn) return { ...out, line: 'Finish signing in, in your browser', tone: 'work', waiting: 'sign-in' };
     if (!bin) return { ...out, line: key ? 'Not connected · installs Antigravity CLI to use your key' : 'Not connected · installs Antigravity CLI when you connect', tone: '' };
     if (plan) return { ...out, line: 'Connected · your Google AI plan through Antigravity CLI', tone: 'ok' };
     if (key) return { ...out, line: 'Connected · Gemini API key, billed by Google', tone: 'ok' };
     if (this.agyError) return { ...out, line: this.agyError, tone: 'need', error: this.agyError };
-    return { ...out, line: 'Not connected · Antigravity CLI is on this Mac', tone: '' };
+    return { ...out, line: `Not connected · Antigravity CLI is on this ${MAC}`, tone: '' };
   }
 
   /** Antigravity's Google sign-in, in the background: agy opens your browser; the row shows it waiting. */
@@ -516,7 +529,7 @@ export class MainAgents {
         if (!this.d.claudeModels) throw new Error("Claude Code can't be asked here");
         got = await this.d.claudeModels.ask();
       } else if (a === 'codex') {
-        if (!this.d.codex || !this.d.openai.codexPath()) throw new Error('Codex isn’t on this Mac yet');
+        if (!this.d.codex || !this.d.openai.codexPath()) throw new Error(`Codex isn’t on this ${MAC} yet`);
         got.list = await this.d.codex.models();
       } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));
       else if (a === 'gemini' && this.d.gemini) got.list = await this.d.gemini.models(await this.key(a));

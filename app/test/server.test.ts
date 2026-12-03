@@ -546,7 +546,8 @@ describe('projects and tasks', () => {
     expect(JSON.stringify(acc) + JSON.stringify(await api('GET', '/api/state'))).not.toContain('sk-ant-secret');
     await expect(api('POST', '/api/accounts', { name: 'claude', value: 'nope' })).rejects.toThrow(/sk-ant-/);
     const mode = fs.statSync(path.join(tmp, 'data', 'secrets.json')).mode & 0o777;
-    expect(mode).toBe(0o600);
+    // Windows has no such file modes; there secrets are sealed for your Windows account instead (secrets.ts).
+    if (process.platform !== 'win32') expect(mode).toBe(0o600);
   });
 
   it('switches between the API key and your own Claude Code sign-in', async () => {
