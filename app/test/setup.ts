@@ -4,6 +4,13 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
+// Everywhere: a git command the app started can still be writing for a moment after a test closes the app
+// (ENOTEMPTY on slow machines), so removing a temp folder tries a few times.
+if (process.platform !== 'win32') {
+  const rm = fs.rmSync;
+  fs.rmSync = ((p: fs.PathLike, o?: fs.RmOptions) => rm(p, o?.recursive ? { maxRetries: 5, retryDelay: 100, ...o } : o)) as typeof fs.rmSync;
+}
+
 if (process.platform === 'win32') {
   const rm = fs.rmSync;
   fs.rmSync = ((p: fs.PathLike, o?: fs.RmOptions) => {
