@@ -81,10 +81,10 @@ jobs:
       - run: npm run build
         working-directory: app
 
-  # The same app on Windows. It has to typecheck and build there. The tests only report for now: many still assume a
-  # Mac (shell scripts as stand-in programs, Mac paths, file modes). Make them required once they pass or skip with a reason.
+  # The same app on Windows: typecheck, build and the tests. Tests that only make sense on a Mac (the Keychain, shell
+  # scripts standing in for programs, Mac paths) skip there, each with its reason at the top of its file.
   app-windows:
-    name: App on Windows (typecheck, build; tests report only)
+    name: App on Windows (typecheck, tests, build)
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -103,14 +103,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - id: tests
-        continue-on-error: true
         run: npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/win-tests.json"
-      # Which files failed and how many tests in each, in the log and on the run's summary page.
+      # Which files failed and how many tests in each, on the run's summary page.
       - name: Failed tests
-        if: steps.tests.outcome == 'failure'
-        run: |
-          echo "::warning::Some app tests failed on Windows (report only, not blocking). The list is in this step's log and the run summary."
-          node ../scripts/ci-test-summary.mjs "$RUNNER_TEMP/win-tests.json" | tee -a "$GITHUB_STEP_SUMMARY"
+        if: failure() && steps.tests.outcome == 'failure'
+        run: node ../scripts/ci-test-summary.mjs "$RUNNER_TEMP/win-tests.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
   relay:
     name: Relay (typecheck, tests, bundle)
