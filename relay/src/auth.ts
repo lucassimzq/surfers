@@ -8,18 +8,26 @@
 // 3. Google -> GET /v1/auth/google/callback (Apple -> POST /v1/auth/apple/callback) -> the relay notes who signed in, then shows "Go back to the app"
 //    (returnTo "page") or redirects to surfers://signed-in?flow=... (returnTo "app").
 // 4. App:    POST /v1/auth/finish { flow, verifier, device }  -> 202 waiting, or the account, device and token.
+//
+// Linking another way in from Settings is the same browser flow, started and finished by a signed-in device:
+// POST /v1/account/link/start { provider, challenge, returnTo }, then POST /v1/account/link/finish { flow, verifier }.
+// The iPhone's native Apple sheet links with POST /v1/account/link/apple { identityToken, nonce }.
 
 import {
+  type AccountRow,
   accountView,
   addDevice,
   type DeviceInput,
+  type DeviceRow,
   deviceView,
-  methodsOf,
+  linkIdentity,
+  loginsOf,
   pairNumber,
   parseDevice,
   placeOf,
   stateOf,
   tellRoom,
+  unlinkProvider,
   upsertAccount,
   type Who,
 } from './accounts';
@@ -47,6 +55,8 @@ interface SignInRow {
   email: string | null;
   name: string | null;
   expires_at: number;
+  /** Set when a signed-in device is linking this way in to its account (Settings), not signing in. */
+  link_account: string | null;
 }
 
 /** The test sign-in skips Google. It needs ALLOW_TEST_SIGN_IN=1 AND a localhost or .test host, so a stray setting in production does nothing. */
@@ -71,6 +81,15 @@ function browserProviders(env: Env, req: Request): string[] {
 }
 
 export async function start(env: Env, req: Request): Promise<Response> {
+  return startFlow(env, req, null);
+}
+
+/** Settings, "Link": the same browser flow, for the signed-in device's account. */
+export async function linkStart(env: Env, me: DeviceRow, req: Request): Promise<Response> {
+  return startFlow(env, req, me.account_id);
+}
+
+async function startFlow(env: Env, req: Request, linkAccount: string | null): Promise<Response> {
   const body = await readJson(req);
   if (!body) return fail(400, 'bad_request', 'Send JSON.');
   const provider = body.provider;
@@ -87,9 +106,9 @@ export async function start(env: Env, req: Request): Promise<Response> {
   const flow = randomId();
   const state = randomId(24);
   await env.DB.prepare(
-    "INSERT INTO sign_ins (id, state, provider, challenge, return_to, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
+    "INSERT INTO sign_ins (id, state, provider, challenge, return_to, status, created_at, expires_at, link_account) VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, ?)",
   )
-    .bind(flow, state, provider, challenge, returnTo, t, t + FLOW_TTL_MS)
+    .bind(flow, state, provider, challenge, returnTo, t, t + FLOW_TTL_MS, linkAccount)
     .run();
 
   const origin = new URL(req.url).origin;
@@ -141,6 +160,12 @@ function backToApp(row: SignInRow, ok: boolean): Response {
     : page('Sign-in stopped', '<h1>Sign-in didn’t finish</h1><p>Go back to Surfers and try again.</p>', 400);
 }
 
+/** The "You're signed in" page says "linked" for a link flow. */
+function backFromLink(row: SignInRow, ok: boolean): Response {
+  if (!row.link_account || row.return_to === 'app' || !ok) return backToApp(row, ok);
+  return page('Linked', '<h1>Done</h1><p>Go back to Surfers to finish linking. You can close this tab.</p>');
+}
+
 /** Google sends the person here after they pick an account. */
 export async function googleCallback(env: Env, req: Request): Promise<Response> {
   const q = new URL(req.url).searchParams;
@@ -164,7 +189,7 @@ export async function googleCallback(env: Env, req: Request): Promise<Response> 
     return backToApp(row, false);
   }
   await markDone(env, row, who);
-  return backToApp(row, true);
+  return backFromLink(row, true);
 }
 
 /** Apple posts here (form_post) after the person signs in on the web. Used by the Mac. */
@@ -180,7 +205,7 @@ export async function appleCallback(env: Env, req: Request, fetcher: typeof fetc
     return backToApp(row, false);
   }
   await markDone(env, row, { id: claims.sub, email: claims.email, name: appleName(form?.get('user')) });
-  return backToApp(row, true);
+  return backFromLink(row, true);
 }
 
 /**
@@ -241,7 +266,7 @@ export async function signedIn(env: Env, req: Request, who: Who, input: DeviceIn
     status: waiting ? 'waiting_for_approval' : 'signed_in',
     newAccount: created,
     token: added.token,
-    account: accountView(account, await methodsOf(env, account.id)),
+    account: accountView(account, await loginsOf(env, account.id)),
     device: deviceView(added.device),
     ...(waiting ? { number } : {}),
   });
@@ -309,7 +334,7 @@ export async function testPage(env: Env, req: Request): Promise<Response> {
     );
   }
   await markDone(env, row, { id: `test:${email.toLowerCase()}`, email: email.toLowerCase(), name: email.split('@')[0] ?? null });
-  return backToApp(row, true);
+  return backFromLink(row, true);
 }
 
 /** The app collects the sign-in with its verifier and registers itself as a device. */
@@ -321,7 +346,8 @@ export async function finish(env: Env, req: Request): Promise<Response> {
   const device = parseDevice(body.device);
   if (typeof device === 'string') return fail(400, 'bad_device', device);
   const row = await env.DB.prepare('SELECT * FROM sign_ins WHERE id = ?').bind(body.flow).first<SignInRow>();
-  if (!row || row.expires_at < now()) return fail(410, 'expired', 'This sign-in expired. Start again.');
+  // A link flow only adds a way in to the account that started it; it never signs a new device in.
+  if (!row || row.expires_at < now() || row.link_account) return fail(410, 'expired', 'This sign-in expired. Start again.');
   if (!sameString(await sha256b64url(body.verifier), row.challenge)) return fail(403, 'wrong_verifier');
   if (row.status === 'waiting') return json({ status: 'waiting' }, 202);
   // Used once, done or failed.
@@ -329,4 +355,62 @@ export async function finish(env: Env, req: Request): Promise<Response> {
   if (row.status === 'failed' || !row.provider_user_id) return fail(400, 'sign_in_failed', 'Sign-in didn’t finish. Try again.');
 
   return signedIn(env, req, { provider: row.provider, providerUserId: row.provider_user_id, email: row.email, name: row.name }, device);
+}
+
+/** Settings, "Link": collects a link flow the same way, then adds that way in to this device's account. */
+export async function linkFinish(env: Env, me: DeviceRow, req: Request): Promise<Response> {
+  const body = await readJson(req);
+  if (!body || typeof body.flow !== 'string' || typeof body.verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(body.verifier)) {
+    return fail(400, 'bad_request', 'Send { flow, verifier }. verifier is 43 to 128 base64url characters.');
+  }
+  const row = await env.DB.prepare('SELECT * FROM sign_ins WHERE id = ?').bind(body.flow).first<SignInRow>();
+  if (!row || row.expires_at < now() || row.link_account !== me.account_id) return fail(410, 'expired', 'This link expired. Start again.');
+  if (!sameString(await sha256b64url(body.verifier), row.challenge)) return fail(403, 'wrong_verifier');
+  if (row.status === 'waiting') return json({ status: 'waiting' }, 202);
+  await env.DB.prepare('DELETE FROM sign_ins WHERE id = ?').bind(row.id).run();
+  if (row.status === 'failed' || !row.provider_user_id) return fail(400, 'link_failed', 'Linking didn’t finish. Try again.');
+  // The local test sign-in stands in for Google (testSignInAllowed: localhost and *.test only).
+  const provider = row.provider === 'test' ? 'google' : row.provider;
+  return linked(env, me, { provider, providerUserId: row.provider_user_id, email: row.email, name: row.name });
+}
+
+/** The iPhone's native Apple sheet, linking: POST /v1/account/link/apple { identityToken, nonce }. */
+export async function linkApple(env: Env, me: DeviceRow, req: Request, fetcher: typeof fetch = fetch): Promise<Response> {
+  if (!env.APPLE_BUNDLE_ID) return fail(400, 'unknown_provider', 'Sign in with Apple is not set up on this relay.');
+  const body = await readJson(req);
+  if (!body || typeof body.identityToken !== 'string' || typeof body.nonce !== 'string' || body.nonce.length < 16 || body.nonce.length > 128) {
+    return fail(400, 'bad_request', 'Send { identityToken, nonce }.');
+  }
+  const claims = await appleClaims(env, body.identityToken, [env.APPLE_BUNDLE_ID], fetcher);
+  const want = [...(await sha256(body.nonce))].map(b => b.toString(16).padStart(2, '0')).join('');
+  if (!claims || claims.nonce !== want) return fail(403, 'bad_token', 'Apple didn’t confirm this. Try again.');
+  return linked(env, me, { provider: 'apple', providerUserId: claims.sub, email: claims.email, name: null });
+}
+
+const PROVIDER_NAME: Record<string, string> = { apple: 'Apple ID', google: 'Google account', email: 'email' };
+
+async function linked(env: Env, me: DeviceRow, who: Who): Promise<Response> {
+  const result = await linkIdentity(env, me.account_id, who);
+  if (result === 'taken') {
+    // 409, never 401: the apps treat any 401 as this device being signed out.
+    const what = who.email ? `${who.email} already has its own Surfers account.` : `That ${PROVIDER_NAME[who.provider] ?? 'account'} already has its own Surfers account.`;
+    return json({ error: 'taken', provider: who.provider, email: who.email, message: `${what} Pick another, or sign in with it and delete that account first.` }, 409);
+  }
+  await tellRoom(env, me.account_id);
+  return accountAnswer(env, me.account_id);
+}
+
+/** Settings, "Remove": DELETE /v1/account/logins/:provider. */
+export async function unlink(env: Env, me: DeviceRow, provider: string): Promise<Response> {
+  const result = await unlinkProvider(env, me.account_id, provider);
+  if (result === 'not_linked') return fail(404, 'not_linked', 'That way in isn’t on your account.');
+  if (result === 'last') return fail(409, 'last_login', 'This is your only way to sign in. Link another one first.');
+  await tellRoom(env, me.account_id);
+  return accountAnswer(env, me.account_id);
+}
+
+async function accountAnswer(env: Env, accountId: string): Promise<Response> {
+  const account = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(accountId).first<AccountRow>();
+  if (!account) return fail(404, 'no_account');
+  return json({ account: accountView(account, await loginsOf(env, accountId)) });
 }

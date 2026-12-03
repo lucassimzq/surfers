@@ -42,7 +42,16 @@ Make a random `nonce` (16 to 128 characters), ask `ASAuthorizationAppleIDProvide
 - `status: "signed_in"`: in.
 - `status: "waiting_for_approval"`: another device of the account must allow this one first. Show `number` (2 digits) and poll `GET /v1/me` every 2 seconds, or after a `{"t":"devices"}`-style nudge, until `status` changes.
 
-`account` is `{ id, email, name, createdAt, methods }`; `methods` lists the ways in linked to it (`apple`, `email`, `google`).
+`account` is `{ id, email, name, createdAt, methods, logins }`; `methods` lists the ways in linked to it (`apple`, `email`, `google`), and `logins` is each one as `{ provider, email }` (the email that way verified, or null), oldest first.
+
+### Ways to sign in (Settings)
+
+A signed-in, allowed device can add another way in to its account, whatever that way's email, or take one off.
+
+- **Google, or Apple on the Mac:** the browser flow above, with the device's token: `POST /v1/account/link/start` `{ provider, challenge, returnTo }` → `{ flow, url }`, then `POST /v1/account/link/finish` `{ flow, verifier }` → `202` waiting, or `200 { account }`. A link flow can't be collected by `/v1/auth/finish`, nor by another account (`410 expired`).
+- **Apple on the iPhone:** `POST /v1/account/link/apple` `{ identityToken, nonce }` → `200 { account }`, `403 bad_token`.
+- **Already its own account:** `409 { error: "taken", provider, email, message }`. Nothing is merged; show `message`. (Never 401: apps treat 401 as signed out.)
+- **Remove:** `DELETE /v1/account/logins/:provider` → `200 { account }`. `404 not_linked`, `409 last_login` (the only way in left). Ways in that share a verified email still join by email at the next sign-in, so the apps offer Remove only on a way in whose email no other one shares.
 
 `device` may also carry `model` ("MacBook Air"), `appVersion` and `osVersion` (each optional, short text).
 
