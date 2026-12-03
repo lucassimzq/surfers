@@ -4,7 +4,7 @@ import { AppAvatar } from './avatar';
 /*
  * The app's waits, Surfers style.
  *
- * PaddleOut: the start screen. The penguin rides a small rolling swell on its board, with spray off the tail, over
+ * PaddleOut: the start screen. The logo rides a small rolling swell on its board, with spray off the tail, over
  * "Surfers" and one quiet line. The shell's own page (src-tauri/loading/index.html) draws the same scene at the same
  * place while the local server starts, so going from one to the other doesn't jump. Keep the two in step.
  *

@@ -44,6 +44,7 @@ jobs:
             shell:
               - 'app/src-tauri/**'
               - 'scripts/fetch-node.sh'
+              - 'scripts/windows-smoke.mjs'
               - 'Makefile'
               - '.github/workflows/ci.yml'
             ios:
@@ -185,6 +186,18 @@ jobs:
           path: app/src-tauri/target/release/bundle/nsis/*.exe
           retention-days: 7
           if-no-files-found: error
+      # Installs it as a person would, starts it and looks at the window: it must leave the loading page and draw
+      # the app. Screenshots and the server's log are kept on the run.
+      - name: The installed app starts
+        shell: bash
+        run: node scripts/windows-smoke.mjs "$(ls app/src-tauri/target/release/bundle/nsis/*.exe | head -1)" "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Surfers-windows-start
+          path: ${{ runner.temp }}/smoke
+          retention-days: 7
+          if-no-files-found: ignore
 
   ios:
     name: iPhone (build; tests report only)
