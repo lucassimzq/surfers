@@ -1,0 +1,141 @@
+// The one-line message box of a crew chat and a task (Composer's NextControls in ui/ui.tsx), on the fake engine:
+// the + wears the plan's usage ring (grey, no % at 34%; bright with a tiny % when SURFERS_FAKE_USAGE=close), and its
+// menu has Attach files, Run later (one step in, once there's text), Model (one step in, the model menu) and the
+// plan's limits. Chrome by default here; BROWSER=webkit for WebKit. Light and dark screenshots go to $SHOTS.
+// Run: npm run build && node test/plus-menu-e2e.mjs   (or make plus-menu-e2e)
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+const pw = createRequire(import.meta.url)('playwright');
+const engine = process.env.BROWSER || 'chrome';
+const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-plus-'));
+const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots, { recursive: true });
+const dir = path.join(root, 'kl'); fs.mkdirSync(dir);
+const g = (...a) => execFileSync('git', a, { cwd: dir });
+g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
+
+async function run(mode) {
+  const port = 7300 + Math.floor(Math.random() * 600);
+  const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data-' + (mode || 'plain')), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1' };
+  if (mode) env.SURFERS_FAKE_USAGE = mode; else delete env.SURFERS_FAKE_USAGE;
+  delete env.SURFERS_PARENT_PIPE;
+  const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('Open:') && r()));
+  const browser = engine === 'chrome' ? await pw.chromium.launch({ channel: 'chrome' }) : await pw[engine].launch();
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'light' })).newPage();
+    const r = await fetch(`http://127.0.0.1:${port}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' }, body: JSON.stringify({ name: 'KL', folders: [dir] }) });
+    assert.ok(r.ok, await r.text());
+    // Plan limits come from the Claude Code sign-in (made-up numbers on the fake engine).
+    const v = await fetch(`http://127.0.0.1:${port}/api/accounts/claude/via`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' }, body: JSON.stringify({ via: 'claude-code' }) });
+    assert.ok(v.ok, await v.text());
+    await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
+    await page.getByRole('button', { name: /^KL\b/ }).first().click();
+    const box = page.getByRole('textbox', { name: 'Message KL' });
+    await box.waitFor();
+    const shoot = async (name) => {
+      for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.waitForTimeout(250);
+        await page.screenshot({ path: path.join(shots, `${name}-${scheme}.png`), clip: { x: 260, y: 300, width: 1020, height: 520 } });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    };
+    const composer = page.locator('.main .composer');
+    const plus = composer.locator('[data-plus]');
+    const ring = composer.locator('[data-plus-ring]');
+
+    // One line: the + sits on the same row as the text and Send, and no model or usage shows in the box.
+    await ring.waitFor({ timeout: 20000 });
+    const [pb, sb, cb] = await Promise.all([plus.boundingBox(), composer.locator('.send').boundingBox(), composer.boundingBox()]);
+    assert.ok(Math.abs(pb.y - sb.y) < 2, 'the + and Send are on one row');
+    assert.ok(cb.height < 60, 'the box is one line: ' + cb.height);
+    assert.equal(await composer.locator('.modeltag, .usage-tag, .composer-bar').count(), 0, 'no model tag or usage tag in the box');
+
+    const pct = Number(await ring.getAttribute('data-pct'));
+    if (!mode) {
+      assert.equal(pct, 61, "the fuller limit (this week)");
+      assert.equal(await ring.evaluate((el) => el.classList.contains('near')), false);
+      assert.equal(await ring.locator('.plus-pct').count(), 0, 'no % while the plan is fine');
+      assert.match(await ring.getAttribute('data-tip'), /^Claude plan: this session 34%, this week 61%/);
+      // The arc has rounded ends.
+      assert.equal(await ring.locator('.arc').evaluate((el) => getComputedStyle(el).strokeLinecap), 'round');
+    } else if (mode === 'close') {
+      assert.equal(pct, 92);
+      assert.equal(await ring.evaluate((el) => el.classList.contains('near')), true);
+      assert.equal(await ring.locator('.plus-pct').innerText(), '92%');
+    } else {
+      assert.equal(pct, 100);
+      assert.equal(await ring.locator('.plus-pct').count(), 0, 'a full ring, no % tag at the limit');
+      assert.match(await ring.getAttribute('data-tip'), /limit reached, back at/);
+    }
+    await shoot('box-' + (mode || 'plain'));
+
+    // The menu.
+    await plus.click();
+    const pop = composer.locator('.plus-pop');
+    await pop.waitFor();
+    assert.equal(await pop.locator('[data-plus-attach]').isDisabled(), false);
+    assert.equal(await pop.locator('[data-plus-later]').isDisabled(), true, 'Run later waits for text');
+    assert.match(await pop.locator('[data-plus-later]').innerText(), /Type a message first/);
+    assert.match(await pop.locator('[data-plus-model]').innerText(), /Model/);
+    const plan = pop.locator('[data-plus-plan="claude"]');
+    assert.match((await plan.innerText()).replace(/\s+/g, ' '), /This session \d+% .* This week 61%/);
+    // It opens upward, above the box.
+    const popBox = await pop.boundingBox();
+    assert.ok(popBox.y + popBox.height <= cb.y + 1, 'the menu sits above the box');
+    await shoot('menu-' + (mode || 'plain'));
+    if (mode) return;
+
+    // Model, one step in, and back.
+    await pop.locator('[data-plus-model]').click();
+    const models = composer.locator('.plus-pop.model-page');
+    await models.waitFor();
+    assert.ok(await models.locator('.tm-models').count(), 'the model menu is one step in');
+    await shoot('model');
+    await models.locator('.plus-back').click();
+    await composer.locator('[data-plus-model]').waitFor();
+
+    // Escape closes it, and so does clicking the + again.
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
+    await plus.click();
+    await pop.waitFor();
+    await plus.click();
+    await pop.waitFor({ state: 'detached' });
+
+    // A task's box is the same one line, with its own model.
+    await box.fill('build the screen fix');
+    await box.press('Enter');
+    // The task opens in the panel beside the chat, from its reply count under the message.
+    await page.getByText(/^1 reply$/).first().click({ timeout: 20000 });
+    const tbox = page.locator('.g-panel .composer');
+    await tbox.locator('[data-plus-ring]').waitFor();
+    await tbox.locator('[data-plus]').click();
+    assert.match(await tbox.locator('[data-plus-model]').innerText(), /Model/);
+    await page.keyboard.press('Escape');
+
+    // Run later, once there's text, one step in.
+    const tfield = tbox.locator('.rich');
+    await tfield.click();
+    await page.keyboard.type('later please');
+    await tbox.locator('[data-plus]').click();
+    await tbox.locator('[data-plus-later]').click();
+    const later = tbox.locator('.plus-pop.later-page');
+    await later.waitFor();
+    await shoot('later');
+    await later.getByRole('button', { name: /Save for later/ }).click();
+    await later.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => ![...document.querySelectorAll('.composer .rich')].some((el) => (el.textContent || '').includes('later please')));
+  } finally {
+    await browser.close();
+    server.kill();
+  }
+}
+
+await run('');
+await run('close');
+await run('limited');
+console.log('plus-menu-e2e: ok. Screenshots in ' + shots);

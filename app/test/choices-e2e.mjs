@@ -72,15 +72,8 @@ try {
   await page.locator('.aw button[aria-label="Close"]').click();
   await page.locator('.aw').waitFor({ state: 'detached' });
 
-  // Clicking empty space on the composer card (bottom toolbar gap or outer padding) focuses the editor immediately.
+  // Clicking empty space on the composer card (its outer padding) focuses the editor immediately.
   const focused = () => box.evaluate((el) => el === document.activeElement || el.contains(document.activeElement));
-  await box.evaluate((el) => el.blur());
-  assert.equal(await focused(), false);
-  const barBox = await page.locator('.composer .composer-bar').boundingBox();
-  if (barBox) {
-    await page.mouse.click(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
-    assert.equal(await focused(), true, 'clicking composer bar gap focuses editor');
-  }
   await box.evaluate((el) => el.blur());
   assert.equal(await focused(), false);
   const compBox = await page.locator('.composer').boundingBox();

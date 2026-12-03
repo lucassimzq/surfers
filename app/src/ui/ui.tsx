@@ -62,6 +62,7 @@ const PATHS: Record<string, ReactNode> = {
   stop: <rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />,
   tick: <path d="M3.5 8.5l3 3 6-6.5" />,
   ticks: <><path d="M1.2 8.5l2.7 3L9.4 5" /><path d="M5.6 8.5l2.7 3L14.5 5" /></>,
+  clip: <path d="M13 7.6 8.1 12.5a3.1 3.1 0 0 1-4.4-4.4l5.1-5.1a2 2 0 0 1 2.9 2.9l-5 5a.9.9 0 0 1-1.3-1.3l4.5-4.5" />,
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2.2 1.3" /></>,
   pip: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><rect x="7.5" y="7" width="4.5" height="4" rx="1" fill="currentColor" stroke="none" /></>,
   dock: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M9.5 2.5v11" /></>,
@@ -641,6 +642,21 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
   );
 }
 
+/**
+ * The model and plan for the next message, in the message box's + menu: the + wears the plan's usage ring, the menu
+ * has a Model row that opens the model menu one step in, and the plan's limits at the bottom.
+ */
+export interface NextControls {
+  /** Drawn around the + (PlusRing): how full the plan is, with the exact numbers on hover. */
+  ring?: ReactNode;
+  /** The Model row's content: the AI's mark and the model's name. */
+  row: ReactNode;
+  /** The model menu, one step in. */
+  menu: (close: () => void) => ReactNode;
+  /** The plan's limits, at the bottom of the menu. */
+  plan?: (close: () => void) => ReactNode;
+}
+
 export function Composer({
   placeholder,
   onSend,
@@ -649,8 +665,7 @@ export function Composer({
   disabled,
   draftKey,
   projectId,
-  tools,
-  beforeSend,
+  next,
   busy,
   onStop,
   mentions,
@@ -667,10 +682,8 @@ export function Composer({
   draftKey: string;
   /** Where attached files go. Without it, the composer takes text only. */
   projectId?: string;
-  /** Controls for the next message (the model picker). With them, the box gets a bar under the text: + and these on the left, Send on the right. */
-  tools?: ReactNode;
-  /** Something quiet just left of Send, on the bar (plan usage). */
-  beforeSend?: ReactNode;
+  /** The model and plan for the next message, kept in the + menu so the box stays one line (see NextControls). */
+  next?: NextControls;
   /** Agent is currently running: empty box offers a round Stop button; typing queues the message next. */
   busy?: boolean;
   onStop?: () => void;
@@ -719,9 +732,12 @@ export function Composer({
   const box = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
-  const [laterOpen, setLaterOpen] = useState(false);
+  // The + menu: its first page (Attach files, Run later, Model, the plan), or one step in at Run later or Model.
+  const [plusAt, setPlusAt] = useState<null | 'main' | 'later' | 'model'>(null);
+  const closePlus = useCallback(() => setPlusAt(null), []);
   const [customTime, setCustomTime] = useState('');
-  const laterRef = useOutside(laterOpen, () => setLaterOpen(false));
+  const plusRef = useOutside(!!plusAt, closePlus);
+  const hasMenu = !!next || !!onSchedule;
   const canAttach = !!projectId && !disabled;
   const attach = (list: File[]) => {
     if (!canAttach || !list.length) return;
@@ -774,11 +790,8 @@ export function Composer({
       throw e;
     }
   };
-  const plus = projectId && (
-    <>
-      <button type="button" className="attach" aria-label="Attach files" data-tip="Attach files" disabled={!canAttach} onClick={() => picker.current?.click()}>
-        <Icon name="plus" size={18} sw={1.6} />
-      </button>
+  const pickFiles = () => picker.current?.click();
+  const fileInput = projectId && (
       <input
         ref={picker}
         type="file"
@@ -790,7 +803,6 @@ export function Composer({
           e.target.value = '';
         }}
       />
-    </>
   );
   const input = (
     <RichBox
@@ -829,7 +841,7 @@ export function Composer({
   );
   const schedule = async (choice: ScheduleChoice) => {
     if (!canSend || !onSchedule) return;
-    setLaterOpen(false);
+    setPlusAt(null);
     const before = getDraft(draftKey);
     const t = text.trim();
     setDraft(draftKey, () => ({ text: '', files: [] }));
@@ -847,58 +859,114 @@ export function Composer({
     d.setHours(9, 0, 0, 0);
     return d.getTime();
   };
-  const laterButton = onSchedule && canSend && (
-    <span className="later-wrap" ref={laterRef}>
+  const laterPage = onSchedule && (
+    <>
+      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 30 * 60_000 })}>
+        <span>In 30 minutes</span><small>{resetLabel(Date.now() + 30 * 60_000)}</small>
+      </button>
+      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 60 * 60_000 })}>
+        <span>In 1 hour</span><small>{resetLabel(Date.now() + 60 * 60_000)}</small>
+      </button>
+      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: tomorrowNine() })}>
+        <span>Tomorrow morning</span><small>9:00 AM</small>
+      </button>
+      <form
+        className="later-custom"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const ms = Date.parse(customTime);
+          if (Number.isFinite(ms) && ms > Date.now()) void schedule({ kind: 'scheduled', runAt: ms });
+        }}
+      >
+        <input type="datetime-local" value={customTime} onChange={(e) => setCustomTime(e.target.value)} aria-label="Pick date and time" />
+        <button type="submit" className="qtray-act strong" disabled={!customTime}>Set</button>
+      </form>
+      {openTasks && openTasks.length > 0 && (
+        <>
+          <div className="later-sep">After a task finishes</div>
+          {openTasks.slice(0, 5).map((t) => (
+            <button key={t.id} type="button" className="later-row" onClick={() => void schedule({ kind: 'after_task', afterTaskId: t.id })}>
+              <span>After “{t.title}”</span>
+            </button>
+          ))}
+        </>
+      )}
+      <div className="later-sep" />
+      <button type="button" className="later-row" onClick={() => void schedule({ kind: 'paused' })}>
+        <span>Save for later (paused)</span>
+      </button>
+    </>
+  );
+  const back = (label: string) => (
+    <button type="button" className="plus-back" onClick={() => setPlusAt('main')} aria-label={`Back from ${label}`}>
+      <Icon name="back" size={14} sw={1.8} /><span>{label}</span>
+    </button>
+  );
+  // Without a menu (group chats, notes) the + attaches at once, as before.
+  const plus = !hasMenu ? (
+    projectId && (
+      <>
+        <button type="button" className="attach" aria-label="Attach files" data-tip="Attach files" disabled={!canAttach} onClick={pickFiles}>
+          <Icon name="plus" size={18} sw={1.6} />
+        </button>
+        {fileInput}
+      </>
+    )
+  ) : (
+    <div className="plus-wrap" ref={plusRef}>
       <button
         type="button"
-        className="later-btn"
-        aria-label="Run later"
-        aria-expanded={laterOpen}
-        data-tip={laterOpen ? undefined : 'Run later'}
-        onClick={() => setLaterOpen((o) => !o)}
+        className={'attach plus-btn' + (plusAt ? ' open' : '')}
+        aria-label="Attach, model and more"
+        aria-haspopup="dialog"
+        aria-expanded={!!plusAt}
+        data-plus
+        data-tip={plusAt || next?.ring ? undefined : 'Attach, model and more'}
+        disabled={disabled}
+        onClick={() => setPlusAt((at) => (at ? null : 'main'))}
       >
-        <Icon name="clock" size={16} sw={1.6} />
+        {next?.ring}
+        <Icon name="plus" size={18} sw={1.6} />
       </button>
-      {laterOpen && (
-        <div className="later-pop" role="dialog" aria-label="Run later">
-          <div className="later-head">Run later</div>
-          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 30 * 60_000 })}>
-            <span>In 30 minutes</span><small>{resetLabel(Date.now() + 30 * 60_000)}</small>
-          </button>
-          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: Date.now() + 60 * 60_000 })}>
-            <span>In 1 hour</span><small>{resetLabel(Date.now() + 60 * 60_000)}</small>
-          </button>
-          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'scheduled', runAt: tomorrowNine() })}>
-            <span>Tomorrow morning</span><small>9:00 AM</small>
-          </button>
-          <form
-            className="later-custom"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const ms = Date.parse(customTime);
-              if (Number.isFinite(ms) && ms > Date.now()) void schedule({ kind: 'scheduled', runAt: ms });
-            }}
-          >
-            <input type="datetime-local" value={customTime} onChange={(e) => setCustomTime(e.target.value)} aria-label="Pick date and time" />
-            <button type="submit" className="qtray-act strong" disabled={!customTime}>Set</button>
-          </form>
-          {openTasks && openTasks.length > 0 && (
+      {fileInput}
+      {plusAt === 'main' && (
+        <div className="plus-pop" role="dialog" aria-label="Attach, model and more">
+          {projectId && (
+            <button type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
+              <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span>
+            </button>
+          )}
+          {onSchedule && (
+            <button type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
+              <Icon name="clock" size={16} sw={1.5} /><span className="plus-name">Run later</span>
+              {canSend ? <Icon name="fwd" size={13} /> : <small>Type a message first</small>}
+            </button>
+          )}
+          {next && (
             <>
-              <div className="later-sep">After a task finishes</div>
-              {openTasks.slice(0, 5).map((t) => (
-                <button key={t.id} type="button" className="later-row" onClick={() => void schedule({ kind: 'after_task', afterTaskId: t.id })}>
-                  <span>After “{t.title}”</span>
-                </button>
-              ))}
+              <div className="plus-sep" />
+              <button type="button" className="plus-row plus-model" onClick={() => setPlusAt('model')} data-plus-model>
+                {next.row}
+                <Icon name="fwd" size={13} />
+              </button>
             </>
           )}
-          <div className="later-sep" />
-          <button type="button" className="later-row" onClick={() => void schedule({ kind: 'paused' })}>
-            <span>Save for later (paused)</span>
-          </button>
+          {next?.plan && next.plan(closePlus)}
         </div>
       )}
-    </span>
+      {plusAt === 'later' && laterPage && (
+        <div className="plus-pop later-page" role="dialog" aria-label="Run later">
+          {back('Run later')}
+          {laterPage}
+        </div>
+      )}
+      {plusAt === 'model' && next && (
+        <div className="menu tm-menu plus-pop model-page" role="dialog" aria-label="Agent and model">
+          {back('Model')}
+          {next.menu(closePlus)}
+        </div>
+      )}
+    </div>
   );
   const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
   const sendButton = showStop ? (
@@ -916,14 +984,14 @@ export function Composer({
     if (disabled || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (!target || target.closest('.rich')) return;
-    if (target.closest('button, a, input, textarea, select, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .pend-item, .later-pop, .tm-menu, .mention-list, .usage-card, .mtag-pop')) return;
+    if (target.closest('button, a, input, textarea, select, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .pend-item, .plus-pop, .tm-menu, .mention-list, .usage-card, .mtag-pop')) return;
     e.preventDefault();
     ref.current?.focusEnd();
   };
   return (
     <div
       ref={box}
-      className={'composer' + (tools ? ' has-bar' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
+      className={'composer' + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
       onMouseDown={focusComposer}
     >
       {dropping && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
@@ -947,25 +1015,11 @@ export function Composer({
           requestAnimationFrame(() => ref.current?.focusEnd());
         }}
       />
-      {tools ? (
-        <>
-          {input}
-          <div className="composer-bar">
-            {plus}
-            {tools}
-            <span className="composer-gap" />
-            {beforeSend}
-            {laterButton}
-            {sendButton}
-          </div>
-        </>
-      ) : (
-        <div className="composer-row">
-          {plus}
-          {input}
-          {sendButton}
-        </div>
-      )}
+      <div className="composer-row">
+        {plus}
+        {input}
+        {sendButton}
+      </div>
       {tagOpen && modelTags && (
         <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
           {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
