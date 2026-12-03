@@ -125,9 +125,13 @@ try {
     const wsBox = await ws.boundingBox();
     assert.ok(wsBox.x >= panelBox.x + panelBox.width - 1, 'workspace sits right of the chat');
 
-    // Tabs: the open PR, the relay work in no PR, the merged one last.
+    // Tabs: rich 2-line pills (title + repo #number) for 2–4 entries: open PR, local relay work, merged PR last.
     await ws.getByRole('tab', { name: /relay · not in a PR/ }).waitFor();
-    assert.deepEqual(await ws.locator('.prw-tab').allInnerTexts(), ['surfers #231', 'relay · not in a PR', 'surfers #229']);
+    const tabTexts = await ws.locator('.prw-tab').allInnerTexts();
+    assert.equal(tabTexts.length, 3);
+    assert.ok(tabTexts[0].includes('Load changes from the local copy') && tabTexts[0].includes('surfers #231'));
+    assert.ok(tabTexts[1].includes('relay · not in a PR'));
+    assert.ok(tabTexts[2].includes('Cache PR status per commit') && tabTexts[2].includes('surfers #229'));
 
     // A failing PR opens on Checks, with the failed one's log.
     await ws.locator('.prw-log', { hasText: 'AssertionError' }).waitFor();
@@ -155,12 +159,12 @@ try {
     await ws.getByRole('option', { name: /FAKE_CHANGE\.md/ }).waitFor();
 
     // A merged one shows its files from the host.
-    await ws.getByRole('tab', { name: 'surfers #229' }).click();
+    await ws.getByRole('tab', { name: /surfers #229/ }).click();
     await ws.getByRole('tab', { name: /^Files/ }).click();
     await ws.locator('.df-line.add', { hasText: 'const c = 4;' }).waitFor();
 
     // Untrack is in the ⋯ menu.
-    await ws.getByRole('tab', { name: 'surfers #231' }).click();
+    await ws.getByRole('tab', { name: /surfers #231/ }).click();
     await ws.getByRole('button', { name: 'More' }).click();
     await page.getByRole('menuitem', { name: 'Untrack' }).click();
     await page.waitForTimeout(200);

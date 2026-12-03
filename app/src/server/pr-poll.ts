@@ -1,11 +1,14 @@
 import type { PullRequest } from '../shared/types.js';
 
 /**
- * How often open pull requests are checked, and what the hosts asked us to slow down to. No webhooks: the app is
- * local only, so it asks. GitHub answers with ETags, so an unchanged pull request costs a 304, which doesn't count
- * against the rate limit when signed in. Bitbucket is checked less often.
+ * How often open pull requests are checked, and what the hosts asked us to slow down to.
+ * Smart adaptive polling: checks faster when CI is running or auto-merge is armed, slows down for
+ * drafts or PRs waiting on review, and uses ETags so unchanged PRs return 304 without spending quota.
  */
+export const GITHUB_ACTIVE_EVERY = 20_000;
 export const GITHUB_EVERY = 45_000;
+export const GITHUB_QUIET_EVERY = 120_000;
+export const BITBUCKET_ACTIVE_EVERY = 60_000;
 export const BITBUCKET_EVERY = 120_000;
 /** With nothing open there is nothing to ask; this only keeps the loop alive. Opening a pull request checks at once. */
 export const IDLE_EVERY = 5 * 60_000;
@@ -77,15 +80,19 @@ export function waitFrom(res: Response, now: number): number | undefined {
   return undefined;
 }
 
-/** How often one pull request is checked. */
-export function everyFor(host: PullRequest['host'], hints?: HostHints): number {
-  if (host === 'bitbucket') return Math.max(BITBUCKET_EVERY, hints?.pollMs || 0);
-  return Math.max(GITHUB_EVERY, hints?.pollMs || 0);
+/** How often one pull request is checked: faster when CI is running or auto-merge is armed, slower for drafts or waiting-on-review. */
+export function everyFor(target: PullRequest['host'] | Pick<PullRequest, 'host' | 'checks' | 'draft' | 'mergeable' | 'autoMerge'>, hints?: HostHints): number {
+  const host = typeof target === 'string' ? target : target.host;
+  const active = typeof target !== 'string' && (target.checks === 'pending' || (!!target.autoMerge && !target.autoMerge.paused));
+  const quiet = typeof target !== 'string' && !active && (!!target.draft || target.mergeable === 'blocked');
+  if (host === 'bitbucket') return Math.max(active ? BITBUCKET_ACTIVE_EVERY : BITBUCKET_EVERY, hints?.pollMs || 0);
+  const base = active ? GITHUB_ACTIVE_EVERY : quiet ? GITHUB_QUIET_EVERY : GITHUB_EVERY;
+  return Math.max(base, hints?.pollMs || 0);
 }
 
 /** When a pull request may next be asked about: its own schedule, or later if its host is rate limiting us. */
 export function dueAt(pr: PullRequest, last: number | undefined, hints?: HostHints): number {
-  const own = last === undefined ? 0 : last + everyFor(pr.host, hints);
+  const own = last === undefined ? 0 : last + everyFor(pr, hints);
   return Math.max(own, hints?.until || 0);
 }
 

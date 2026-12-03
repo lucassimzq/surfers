@@ -33,8 +33,9 @@ import { ArtifactWindow, closeArtifact, openArtifact, useOpenArtifact } from './
 import { MadeImage, SentFiles } from './attach';
 import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
-import { PrsListPill, hasChanges, prLabel } from './task-prs';
-import { PrWorkspaceHost } from './pr-workspace';
+import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
+import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
+import { prOfLink } from '../shared/links';
 import { resolveComputer, useComputers } from './computers';
 import { D, Glide, reduced, usePresence } from './motion';
 import { choiceState } from './reply-format';
@@ -1305,7 +1306,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
     return (
       <div className="g-prs">
         {mine.map((r) => (
-          <button key={r.id} className="g-pr" disabled={!r.url} title={r.url} onClick={() => r.url && ctx.openLink(r.projectId, r.url, 'external', true)}>
+          <button key={r.id} className="g-pr" title={r.title || r.url} onClick={() => openPrWorkspace('thread-prs:' + th.id, r.id)}>
             <Icon name={r.state === 'merged' ? 'merged' : 'pr'} size={15} />
             <b>{prLabel(r)}</b>
             <span className="g-pr-t">{r.title}</span>
@@ -1349,7 +1350,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
             </div>
           )}
           <div className="reply g-reply">
-            <Text text={m.text} reply prs={prs} mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => ctx.openLink(b?.id || members[0]?.id || '', u, w)} />
+            <Text text={m.text} reply prs={prs} mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('thread-prs:' + th.id, hit.id); else ctx.openLink(b?.id || members[0]?.id || '', u, w); }} />
             <MessageActions text={m.text} at={m.at} />
           </div>
           {madeBy(lay.under.get(m.id))}
@@ -1480,11 +1481,13 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           />
         );
       })}
-      {/* The thread's PRs pill: every bot's pull requests here; a request goes to that bot as a thread reply. */}
+      {/* The thread's PRs pill: scoped to this thread by default, with a 1-click toggle to all open PRs in the group. */}
       <PrWorkspaceHost
         ctx={ctx}
         chat={'thread-prs:' + th.id}
         prs={prs}
+        allPrs={groupOpenPrs(ctx.snap, group.members)}
+        scopeLabel="This thread"
         tasks={tasks}
         ask={(taskId, text) => {
           const b = bot(ctx.snap.tasks.find((t) => t.id === taskId)?.projectId || '');

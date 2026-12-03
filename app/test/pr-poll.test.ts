@@ -8,7 +8,7 @@ import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { Bitbucket, GitHub, githubMergeable } from '../src/server/hosts';
-import { BITBUCKET_EVERY, GITHUB_EVERY, HostHints, IDLE_EVERY, RateLimited, nextDelay, pool } from '../src/server/pr-poll';
+import { BITBUCKET_ACTIVE_EVERY, BITBUCKET_EVERY, GITHUB_ACTIVE_EVERY, GITHUB_EVERY, GITHUB_QUIET_EVERY, HostHints, IDLE_EVERY, RateLimited, nextDelay, pool } from '../src/server/pr-poll';
 import type { Folder, PullRequest } from '../src/shared/types';
 
 const folder = { host: 'github', owner: 'me', repo: 'app' } as Folder;
@@ -31,6 +31,14 @@ describe('pull request schedule', () => {
     expect(nextDelay([pr('a')], new Map([['a', now]]), of, now)).toBe(90_000);
     hints.github.until = now + 200_000;
     expect(nextDelay([pr('a')], new Map([['a', now]]), of, now)).toBe(200_000);
+    // Adaptive intervals: faster when CI is pending or auto-merge is armed, slower for drafts or waiting on review.
+    hints.github.pollMs = 0;
+    hints.github.until = 0;
+    expect(nextDelay([{ ...pr('a'), checks: 'pending' }], new Map([['a', now]]), of, now)).toBe(GITHUB_ACTIVE_EVERY);
+    expect(nextDelay([{ ...pr('a'), autoMerge: { mode: 'app', method: 'squash', armedAt: now } }], new Map([['a', now]]), of, now)).toBe(GITHUB_ACTIVE_EVERY);
+    expect(nextDelay([{ ...pr('a'), draft: true }], new Map([['a', now]]), of, now)).toBe(GITHUB_QUIET_EVERY);
+    expect(nextDelay([{ ...pr('a'), mergeable: 'blocked' }], new Map([['a', now]]), of, now)).toBe(GITHUB_QUIET_EVERY);
+    expect(nextDelay([{ ...pr('b', 'bitbucket'), checks: 'pending' }], new Map([['b', now]]), of, now)).toBe(BITBUCKET_ACTIVE_EVERY);
   });
 
   it('runs at most a few at once', async () => {
@@ -46,25 +54,44 @@ describe('pull request schedule', () => {
 });
 
 describe('conditional requests', () => {
-  it('sends the ETag back and uses the old answer on a 304', async () => {
+  it('sends the ETag back and uses the old answer on a 304, including legacy commit statuses', async () => {
     const sent: (string | undefined)[] = [];
     const fake = (async (url: string, init: RequestInit) => {
       const h = init.headers as Record<string, string>;
       const u = String(url);
-      const etag = u.includes('/check-runs') ? '"c1"' : '"p1"';
+      const etag = u.includes('/check-runs') ? '"c1"' : u.includes('/status') ? '"s1"' : '"p1"';
       sent.push(h['If-None-Match']);
       if (h['If-None-Match'] === etag) return new Response(null, { status: 304, headers: { etag } });
-      if (u.includes('/check-runs')) return json({ check_runs: [{ status: 'completed', conclusion: 'success' }] }, { etag });
+      if (u.includes('/check-runs')) return json({ check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'success' }] }, { etag });
+      if (u.includes('/status')) return json({ statuses: [] }, { etag });
       return json({ state: 'open', merged: false, head: { sha: 'abc' }, base: { ref: 'main' }, mergeable: false, mergeable_state: 'dirty' }, { etag });
     }) as never;
     const hints = new HostHints();
     const gh = new GitHub('t', fake, 'https://api', hints);
     const first = await gh.refresh(folder, 1);
     expect(first).toMatchObject({ state: 'open', checks: 'pass', headSha: 'abc', mergeable: 'conflicts' });
-    expect(sent).toEqual([undefined, undefined]);
+    expect(sent).toEqual([undefined, undefined, undefined]);
     const again = await gh.refresh(folder, 1);
     expect(again).toEqual(first);
-    expect(sent.slice(2)).toEqual(['"p1"', '"c1"']);
+    expect(sent.slice(3)).toEqual(['"p1"', '"c1"', '"s1"']);
+  });
+
+  it('catches failing legacy commit statuses and uses the newest check run on re-runs', async () => {
+    const fake = (async (url: string) => {
+      const u = String(url);
+      if (u.includes('/check-runs')) {
+        return json({
+          check_runs: [
+            { id: 1, name: 'test', status: 'completed', conclusion: 'failure', started_at: '2026-12-01T10:00:00Z' },
+            { id: 2, name: 'test', status: 'completed', conclusion: 'success', started_at: '2026-12-01T10:05:00Z' },
+          ],
+        });
+      }
+      if (u.includes('/status')) return json({ statuses: [{ context: 'vercel', state: 'failure' }] });
+      return json({ state: 'open', merged: false, head: { sha: 'abc' }, base: { ref: 'main' }, mergeable_state: 'clean' });
+    }) as never;
+    const gh = new GitHub('t', fake, 'https://api', new HostHints());
+    expect((await gh.refresh(folder, 1)).checks).toBe('fail');
   });
 
   it('reads mergeable_state', () => {

@@ -23,8 +23,9 @@ import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor } from './artifact-window';
 import { OverlapLine } from './copy-ui';
-import { PrsListPill, PrsPill, hasChanges, taskPrs } from './task-prs';
-import { PrWorkspaceHost } from './pr-workspace';
+import { PrsListPill, PrsPill, hasChanges, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
+import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
+import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { checklistCount, nextCardPlace } from '../shared/next-steps';
 import { taskMeta } from '../shared/task-meta';
@@ -227,8 +228,16 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
         />
       </div>
       <ArtifactWindow chat={'lead:' + project.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
-      {/* The bot chat's PRs pill: every open pull request of the bot; a request goes to the task that has it. */}
-      <PrWorkspaceHost ctx={ctx} chat={'lead:' + project.id} prs={ctx.snap.prs.filter((r) => r.projectId === project.id && (r.state === 'open' || r.state === 'untracked'))} tasks={[]} ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))} />
+      {/* The bot chat's PRs pill: direct open pull requests of the bot, with an optional "All open" toggle if group threads have others. */}
+      <PrWorkspaceHost
+        ctx={ctx}
+        chat={'lead:' + project.id}
+        prs={projectDirectPrs(ctx.snap, project.id)}
+        allPrs={projectOpenPrs(ctx.snap, project.id)}
+        scopeLabel="This chat"
+        tasks={[]}
+        ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))}
+      />
     </div>
   );
 });
@@ -1185,7 +1194,7 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   const [shown, closing] = usePresence(open, 100);
   // A bot's work for a group thread shows in that thread only.
   const tasks = ctx.snap.tasks.filter((t) => t.projectId === project.id && t.status !== 'done' && !t.threadId);
-  const prs = ctx.snap.prs.filter((r) => r.projectId === project.id && (r.state === 'open' || r.state === 'untracked'));
+  const prs = projectDirectPrs(ctx.snap, project.id);
   useComputerExpiry(tasks);
   const livePc = !!project.computer && tasks.some((t) => usingComputer(t));
   const needs = tasks.some((t) => t.status === 'needs');
@@ -1351,7 +1360,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
@@ -1407,7 +1416,15 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
           />
         </div>
         <ArtifactWindow chat={'task:' + t.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(t.projectId, u, w, true)} />
-        <PrWorkspaceHost ctx={ctx} chat={'task:' + t.id} prs={prs} tasks={[t]} ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))} />
+        <PrWorkspaceHost
+          ctx={ctx}
+          chat={'task:' + t.id}
+          prs={prs}
+          allPrs={projectOpenPrs(ctx.snap, t.projectId)}
+          scopeLabel="This task"
+          tasks={[t]}
+          ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))}
+        />
       </div>
     </section>
   );
