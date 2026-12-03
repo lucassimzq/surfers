@@ -6,9 +6,24 @@ import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared
 import { pathHit } from './mac-privacy.js';
 import { folderSizeMB, fromGit, isWin, realPath, RM_TREE, MAC } from './platform.js';
 
+/**
+ * Windows: Git's file watcher (core.fsmonitor, a choice in Git for Windows' installer) starts a helper that stays
+ * in a folder and holds it open, so a task copy could never be removed. The app's own git calls go without it.
+ */
+const GIT_FIRST = isWin ? ['-c', 'core.fsmonitor=false'] : [];
+
+/**
+ * Whether a folder is a repo or a copy of one itself: it has its own .git. A copy's folder that was left behind
+ * half removed has none, and git run there would quietly act on the repo around it (yours), so nothing is read
+ * from or saved in such a folder.
+ */
+export function ownsGit(dir: string): boolean {
+  return fs.existsSync(path.join(dir, '.git'));
+}
+
 export function git(cwd: string, args: string[], timeout = 0): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+    execFile('git', [...GIT_FIRST, ...args], { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout);
     });
@@ -165,6 +180,7 @@ export async function forkPoint(worktree: string, baseBranch: string, baseCommit
 
 /** The branch a worktree is on now. The agent may have made its own; null when detached. */
 export async function headBranch(worktree: string): Promise<string | null> {
+  if (!ownsGit(worktree)) return null;
   const b = (await git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD')).trim();
   return b && b !== 'HEAD' ? b : null;
 }
@@ -303,6 +319,8 @@ function conflictText(base: string, e: unknown): string {
 }
 
 export async function removeWorktree(repo: string, wt: string): Promise<void> {
+  // A file watcher someone's own git started there (see GIT_FIRST) is told to stop first.
+  if (isWin && ownsGit(wt)) await git(wt, ['fsmonitor--daemon', 'stop'], 5000).catch(() => undefined);
   await git(repo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
   // Windows won't remove a folder while any program stands in it, and the app's own git calls (a status check
   // for the changes list) stand in a copy for a moment each. So there the removal is tried again a few times,

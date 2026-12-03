@@ -10,6 +10,7 @@ import { AgentRouter, type Engine, type TurnRequest } from '../src/server/engine
 import { TurnToolServer } from '../src/server/turn-tools';
 import { pickEffort, pickModel, type AgentModel } from '../src/shared/types';
 import { FAKE_MODELS } from '../src/server/agents';
+import { MAC } from '../src/server/platform';
 
 // Skipped on Windows for now: expects Mac paths.
 const WIN = process.platform === 'win32';
@@ -169,7 +170,7 @@ describe('Codex (ChatGPT)', { timeout: 30000 }, () => {
   it('lists models from Codex, and says so when Codex is missing', async () => {
     expect(await engine.models()).toEqual([{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', efforts: ['low', 'high', 'ultra'], defaultEffort: 'low', isDefault: true }]);
     const res = await new CodexEngine({ codexPath: () => undefined, home: host.home }, tt).run(request().req);
-    expect(res.error).toMatch(/Codex isn’t on this Mac/);
+    expect(res.error).toContain(`Codex isn’t on this ${MAC}`);
   });
 });
 

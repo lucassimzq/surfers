@@ -6,6 +6,7 @@ import { startApp, checkAgentKey } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { PHONE_ROUTES } from '../src/server/relay-link';
+import { MAC } from '../src/server/platform';
 
 /** The fake engine, remembering every turn it was given. */
 class Spy extends FakeEngine {
@@ -55,7 +56,7 @@ describe('main agents', () => {
     expect(v.agents.map((a: any) => a.id)).toEqual(['claude', 'codex', 'grok', 'gemini', 'antigravity']);
     expect(v.agents.find((a: any) => a.id === 'antigravity')).toMatchObject({ installed: false, canPlan: true, canKey: true, ready: false, line: 'Not connected · installs Antigravity CLI when you connect' });
     const gem = v.agents.find((a: any) => a.id === 'gemini');
-    expect(gem).toMatchObject({ canPlan: false, canKey: true, ready: false, line: 'Not connected · Gemini CLI is on this Mac, API key only', tone: '' });
+    expect(gem).toMatchObject({ canPlan: false, canKey: true, ready: false, line: `Not connected · Gemini CLI is on this ${MAC}, API key only`, tone: '' });
     await expect(api('POST', '/api/agents/gemini/sign-in')).rejects.toMatchObject({ status: 404 });
   });
 
@@ -115,7 +116,7 @@ describe('main agents', () => {
       await expect(api('POST', '/api/agents/antigravity/sign-in')).rejects.toMatchObject({ status: 400 });
       expect(agy(await api('POST', '/api/agents/antigravity/install', { program: true }))).toMatchObject({ waiting: 'install', setup: { state: 'installing', progress: 0 } });
       await until(async () => agy(await api('GET', '/api/agents')).installed);
-      expect(agy(await api('GET', '/api/agents'))).toMatchObject({ ready: false, line: 'Not connected · Antigravity CLI is on this Mac' });
+      expect(agy(await api('GET', '/api/agents'))).toMatchObject({ ready: false, line: `Not connected · Antigravity CLI is on this ${MAC}` });
       // Cancel stops the wait without signing in.
       expect(agy(await api('POST', '/api/agents/antigravity/sign-in'))).toMatchObject({ waiting: 'sign-in', tone: 'work', line: 'Finish signing in, in your browser' });
       expect(agy(await api('DELETE', '/api/agents/antigravity/sign-in')).waiting).toBeUndefined();

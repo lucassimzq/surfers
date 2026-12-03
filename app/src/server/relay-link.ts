@@ -394,7 +394,10 @@ export class RelayLink {
     return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(this.base) ? 'test' : method;
   }
 
-  /** This Mac, as it introduces itself when signing in. */
+  /**
+   * This computer, as it introduces itself when signing in. The kind stays 'mac' on Windows too: to the relay and
+   * the iPhone it means "the desktop app" (the phone looks for it by that word), and 'computer' is a sandbox server.
+   */
   private async device(keys: KeyPair) {
     const c = await this.counts().catch((): RelayCounts => ({}));
     return { name: macName(), kind: 'mac', publicKey: keys.publicKey, ...(c.model ? { model: c.model } : {}), ...(c.appVersion ? { appVersion: c.appVersion } : {}), ...(c.osVersion ? { osVersion: c.osVersion } : {}) };

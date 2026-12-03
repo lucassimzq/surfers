@@ -25,7 +25,7 @@ import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
 import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC } from './platform.js';
-import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
+import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
@@ -2731,7 +2731,7 @@ export class Orchestrator {
         if (!fs.existsSync(link)) linkDir(w.path, link);
         continue;
       }
-      if (!w.removed && !w.merged && fs.existsSync(w.path)) continue;
+      if (!w.removed && !w.merged && fs.existsSync(w.path) && ownsGit(w.path)) continue;
       const old = w.branch || t.branch;
       const exists = await branchExists(w.folderPath, old);
       const prMerged = this.prsOf(t).some((r) => r.folderName === w.folderName && r.state === 'merged' && (!r.branch || r.branch === old));
@@ -2741,11 +2741,13 @@ export class Orchestrator {
       try {
         if (!merged && exists) {
           w.path = copyPath(w.folderPath, old);
+          clearLeftover(w.path);
           await addWorktreeOn(w.folderPath, w.path, old);
           lines.push(`${w.folderName}/ is your copy again (a git worktree at ${w.path}), on your branch ${old} as you left it.`);
         } else {
           const branch = merged ? await this.nextBranch(t, w) : old;
           w.path = copyPath(w.folderPath, branch);
+          clearLeftover(w.path);
           const base = await addWorktreeFrom(w.folderPath, w.path, branch, w.baseBranch);
           Object.assign(w, base);
           w.branch = branch;
@@ -6214,8 +6216,20 @@ export function prIgnoreKeys(pr: Pick<PullRequest, 'projectId' | 'folderName' | 
 }
 
 /** Commits what a task left uncommitted in its copy. Never in your own folder, and not in a removed copy. */
+/** Clears what is left of an earlier copy at this path (a folder without its .git), so a new copy can go there. */
+function clearLeftover(dir: string) {
+  if (!fs.existsSync(dir) || ownsGit(dir)) return;
+  try {
+    fs.rmSync(dir, RM_TREE);
+  } catch {
+    // Still held by a program: making the copy says so in its own words.
+  }
+}
+
 async function saveWork(w: Worktree, title: string, who: () => Promise<CommitPerson>): Promise<boolean> {
   if (w.inPlace || w.removed || w.merged) return false;
+  // A folder left behind without its .git isn't the copy any more: a commit there would land in your own repo.
+  if (!ownsGit(w.path)) return false;
   return commitAll(w.path, title, who).catch(() => false);
 }
 
