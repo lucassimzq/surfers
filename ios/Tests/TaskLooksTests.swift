@@ -49,9 +49,9 @@ final class TaskLooksTests: XCTestCase {
 
     func testWorkingLeavesOutCommandsAndPathsForTheTime() throws {
         for raw in ["Ran `npm test`", "$ git push", "Editing src/ui/app.tsx", "npm ci && npm test"] {
-            XCTAssertEqual(BoardLook.meta(try task("working", line: raw), prs: [], now: now).text, "Started 5 min ago", raw)
+            XCTAssertEqual(BoardLook.meta(try task("working", line: raw), prs: [], now: now).text, "5 min ago", raw)
         }
-        XCTAssertEqual(BoardLook.meta(try task("working"), prs: [], now: now).text, "Started 5 min ago")
+        XCTAssertEqual(BoardLook.meta(try task("working"), prs: [], now: now), BoardLook.Meta(text: "5 min ago", symbol: "timer", spoken: "Started"))
     }
 
     func testNeedsYouShowsTheQuestionShortened() throws {
@@ -80,19 +80,27 @@ final class TaskLooksTests: XCTestCase {
         XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [try pr("open"), try pr("open", number: 9, checks: "pending")], now: now).text, "2 PRs · checks running")
         XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [try pr("untracked", number: nil)], now: now).text, "PR not created yet")
         XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [try pr("untracked", number: nil), try pr("untracked", number: nil)], now: now).text, "2 PRs · 2 not created yet")
-        XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [], now: now).text, "Finished · 1 min ago")
+        XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [], now: now), BoardLook.Meta(text: "1 min ago", symbol: "eye", spoken: "Ready for review"))
     }
 
     func testResolvedSaysHowItEnded() throws {
         let yesterday = nowMs - 86_400_000
-        XCTAssertEqual(BoardLook.meta(try task("done", updated: yesterday), prs: [try pr("merged")], now: now).text, "Merged · yesterday")
+        XCTAssertEqual(BoardLook.meta(try task("done", updated: yesterday), prs: [try pr("merged")], now: now), BoardLook.Meta(text: "yesterday", symbol: "arrow.triangle.merge", spoken: "Merged"))
         let mergedHere = try task("done", extra: #","worktrees":[{"path":"/x","merged":true}]"#, updated: yesterday)
-        XCTAssertEqual(BoardLook.meta(mergedHere, prs: [], now: now).text, "Merged · yesterday")
-        XCTAssertEqual(BoardLook.meta(try task("done", updated: nowMs - 1000), prs: [try pr("closed")], now: now).text, "Closed · today")
-        XCTAssertEqual(BoardLook.meta(try task("done", updated: yesterday), prs: [], now: now).text, "Resolved · yesterday")
+        XCTAssertEqual(BoardLook.meta(mergedHere, prs: [], now: now).label, "Merged, yesterday")
+        XCTAssertEqual(BoardLook.meta(try task("done", updated: nowMs - 1000), prs: [try pr("closed")], now: now), BoardLook.Meta(text: "today", symbol: "xmark.circle", spoken: "Closed"))
+        XCTAssertEqual(BoardLook.meta(try task("done", updated: yesterday), prs: [], now: now), BoardLook.Meta(text: "yesterday", symbol: "checkmark.circle", spoken: "Resolved"))
     }
 
-    func testShortenCutsAtAWord() {
+    func testNextStepsGetTheMacsIcons() {
+        XCTAssertEqual(NextIcon.of("Merge PR #12"), "arrow.triangle.merge")
+        XCTAssertEqual(NextIcon.of("Open a pull request"), "arrow.triangle.pull")
+        XCTAssertEqual(NextIcon.of("Take screenshots"), "camera")
+        XCTAssertEqual(NextIcon.of("Add a test for empty lists"), "flask")
+        XCTAssertNil(NextIcon.of("Deploy to Vercel"))
+    }
+
+        func testShortenCutsAtAWord() {
         XCTAssertEqual(BoardLook.shorten("Short one"), "Short one")
         XCTAssertEqual(BoardLook.shorten("First line\nSecond line"), "First line")
         XCTAssertEqual(BoardLook.shorten("one two three four", max: 10), "one two…")

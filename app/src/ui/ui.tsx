@@ -14,6 +14,8 @@ import type { Attachment, Effort, PullRequest, QueuedPrompt, TaskStatus } from '
 import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, resetLabel } from '../shared/types';
 import { prOfLink, shortLink } from '../shared/links';
 import { prPillTone, prStatus, prTone } from '../shared/pr-status';
+import { LUCIDE } from './lucide';
+import { endLook } from '../shared/task-meta';
 export { prOfLink, shortLink };
 
 const PATHS: Record<string, ReactNode> = {
@@ -71,16 +73,26 @@ const PATHS: Record<string, ReactNode> = {
   video: <><rect x="2" y="4" width="8.5" height="8" rx="1.5" /><path d="M10.5 6.8l3.5-2v6.4l-3.5-2z" /></>,
 };
 
-export function Icon({ name, size = 18, sw = 1.5, className }: { name: keyof typeof PATHS | string; size?: number; sw?: number; className?: string }) {
+/**
+ * One icon, by name: the app's own 16px drawings (PATHS), or a Lucide icon (lucide.ts, 24px grid) drawn at the same
+ * weight. label: the icon stands alone for a word, so it is announced and shows the word as its hover tip.
+ */
+export function Icon({ name, size = 18, sw = 1.5, className, label }: { name: keyof typeof PATHS | string; size?: number; sw?: number; className?: string; label?: string }) {
+  const a11y = label ? { role: 'img', 'aria-label': label, 'data-tip': label } : { 'aria-hidden': true as const };
+  const lucide = LUCIDE[name];
+  if (lucide !== undefined) {
+    // The same stroke on a 24 grid looks 1.5x thinner, so scale it up to match the hand-drawn set.
+    return <svg {...a11y} className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw * 1.4} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }} dangerouslySetInnerHTML={{ __html: lucide }} />;
+  }
   return (
-    <svg aria-hidden="true" className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
+    <svg {...a11y} className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
       {PATHS[name]}
     </svg>
   );
 }
 
 /** A status pill. When the status changes, the pill resizes smoothly and the new word slides in. */
-export function Chip({ status }: { status: TaskStatus }) {
+export function Chip({ status, compact, ended }: { status: TaskStatus; compact?: boolean; ended?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const last = useRef<{ status: TaskStatus; width: number } | null>(null);
   const [moved, setMoved] = useState(false);
@@ -93,6 +105,17 @@ export function Chip({ status }: { status: TaskStatus }) {
     if (!moved) setMoved(true);
     if (!reduced() && Math.abs(was.width - width) > 1) el.animate([{ width: was.width + 'px' }, { width: width + 'px' }], { duration: D.d3, easing: EASE.out });
   }, [status]);
+  // compact (thread status lines): Working and Resolved need no word, their icon and colour say it; the word moves to
+  // the tip and label. Resolved shows how it ended (ended: the task's line). Needs you and Ready keep their words.
+  if (compact && (status === 'working' || status === 'done')) {
+    const end = status === 'done' ? endLook(ended) : null;
+    const word = end ? end.word : STATUS_LABEL[status];
+    return (
+      <span ref={ref} className={'chip chip-ic ' + status} role="img" aria-label={word} data-tip={word}>
+        {end ? <Icon name={end.icon} size={14} sw={1.6} className={'ic-' + end.icon} /> : <StatusIcon status={status} bare />}
+      </span>
+    );
+  }
   return (
     <span ref={ref} className={'chip ' + status}>
       <StatusIcon status={status} bare />

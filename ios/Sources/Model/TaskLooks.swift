@@ -43,6 +43,17 @@ enum BoardLook {
         var ready = false
         /// A pull request needs a fix (failed check or conflicts): the words go red, as on the PRs pill.
         var fail = false
+        /// An SF Symbol that stands for the words left out of text (fewer words, more icons; the Mac's taskMeta icon).
+        var symbol: String? = nil
+        /// The full words for VoiceOver, when the symbol replaced some of them.
+        var spoken: String? = nil
+        /// What VoiceOver reads for the line.
+        var label: String { spoken.map { $0 + ", " + text } ?? text }
+    }
+
+    /// How a Resolved task ended, as a symbol and its word (the Mac's endLook).
+    static func end(merged: Bool, closed: Bool) -> (symbol: String, word: String) {
+        merged ? ("arrow.triangle.merge", "Merged") : closed ? ("xmark.circle", "Closed") : ("checkmark.circle", "Resolved")
     }
 
     /// What it's doing in plain words or the time; the question, shortened; the PR; or how it ended.
@@ -54,7 +65,7 @@ enum BoardLook {
             let line = ReplyWords.line(raw)
             if !line.isEmpty && !looksRaw(raw) { return Meta(text: shorten(line)) }
             if let step = task.workflow?.line { return Meta(text: shorten(step)) }
-            return Meta(text: "Started " + Words.ago(task.createdAt, now: now))
+            return Meta(text: Words.ago(task.createdAt, now: now), symbol: "timer", spoken: "Started")
         case .needs:
             if let q = task.question?.text, !q.isEmpty { return Meta(text: shorten(q.replacingOccurrences(of: "`", with: ""))) }
             return Meta(text: "Waiting for you")
@@ -72,12 +83,12 @@ enum BoardLook {
                 guard let n = pr.number else { return Meta(text: pr.statusWord) }
                 return Meta(text: "#\(n) \(word)", ready: pr.isReady, fail: fails > 0)
             }
-            return Meta(text: "Finished · " + Words.ago(task.readyAt ?? task.updatedAt, now: now))
+            return Meta(text: Words.ago(task.readyAt ?? task.updatedAt, now: now), symbol: "eye", spoken: "Ready for review")
         case .resolved:
             let merged = prs.contains { $0.state == "merged" } || (task.worktrees ?? []).contains { $0.merged == true }
             let closed = !prs.isEmpty && prs.allSatisfy { $0.state == "closed" }
-            let how = merged ? "Merged" : closed ? "Closed" : "Resolved"
-            return Meta(text: how + " · " + Words.day(task.updatedAt, now: now))
+            let how = end(merged: merged, closed: closed)
+            return Meta(text: Words.day(task.updatedAt, now: now), symbol: how.symbol, spoken: how.word)
         case nil:
             return Meta(text: Words.ago(task.updatedAt, now: now))
         }

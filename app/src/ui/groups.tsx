@@ -23,7 +23,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
 import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
-import { ComputerCard, CountPills, LiveChip, PanelComputer, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth, type Counts } from './threads';
+import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth, type Counts } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
 import { onMenu, openMenu, type MenuItem } from './menu';
@@ -1174,7 +1174,7 @@ function Post({ ctx, th, names, open, onOpen, onOpenComputer }: { ctx: Ctx; th: 
         <div className="bubble g-post-text" title={stampLabel(th.createdAt)}><Text text={first ? first.text : th.title} breaks mentions={names} /></div>
         <div className={'g-post-thread' + (open ? ' open' : '')}>
           <div className="g-post-stat" onClick={onOpen}>
-            <span className="g-stat"><Chip status={status} /></span>
+            <span className="g-stat"><Chip status={status} compact /></span>
             {question && <span className="g-post-ask" title={question}>{question}</span>}
             <CountPills c={counts} onOpen={onOpen} onComputer={onComputer ? () => onOpenComputer(onComputer.id) : undefined} />
           </div>
@@ -1539,9 +1539,9 @@ function ThreadPills({ ctx, group, members, th, tasks, prs, onComputer }: { ctx:
       <ArtifactsPill msgs={arts} open={open === 'artifacts'} onToggle={() => toggle('artifacts')} onClose={() => setOpen('')} />
       <PrsListPill prs={prs} chat={'thread-prs:' + th.id} changes={changed} />
       {computerBot && (
-        <button className="pill" data-computer-pill onClick={() => onComputer(computerBot.id)}>
-          {live ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={() => onComputer(computerBot.id)} aria-label={live ? 'Computer, in use now' : 'Computer'} data-tip={live ? 'Computer · in use now' : 'Computer'}>
+          {live && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       {withList.length > 0 && <ProgressPill ctx={ctx} tasks={withList} open={open === 'progress'} onToggle={() => toggle('progress')} />}
@@ -1555,9 +1555,9 @@ function ProgressPill({ ctx, tasks, open, onToggle }: { ctx: Ctx; tasks: Task[];
   const all = tasks.flatMap((t) => t.checklist || []);
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle}>
-        <Icon name="check" size={14} />
-        Progress <b>{all.filter((x) => x.done).length} of {all.length}</b>
+      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
+        <ProgressRing done={all.filter((x) => x.done).length} total={all.length} size={14} />
+        <b>{all.filter((x) => x.done).length}/{all.length}</b>
       </button>
       {shown && (
         <Glide items=".g-progress-bot" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Progress">

@@ -571,9 +571,15 @@ struct JobsPill: View {
                             Text(running.count > 1 ? "\(running.count) jobs running" : first.label)
                                 .lineLimit(1)
                                 .foregroundStyle(Theme.ink)
-                            Text(running.isEmpty ? (first.status == "done" ? "Passed" : first.status == "stopped" ? "Stopped" : "Failed") : elapsed(first, now: ctx.date))
-                                .foregroundStyle(Theme.ink3)
-                                .monospacedDigit()
+                            if running.isEmpty {
+                                // Its result as a symbol: passed green check, stopped grey stop, failed red x.
+                                let end = first.status == "done" ? ("checkmark.circle", "Passed", Theme.add) : first.status == "stopped" ? ("stop.circle", "Stopped", Theme.ink3) : ("xmark.circle", "Failed", Theme.del)
+                                Image(systemName: end.0).foregroundStyle(end.2).accessibilityLabel(end.1)
+                            } else {
+                                Text(elapsed(first, now: ctx.date))
+                                    .foregroundStyle(Theme.ink3)
+                                    .monospacedDigit()
+                            }
                         }
                         .font(.footnote.weight(.medium))
                         .padding(.horizontal, 13)

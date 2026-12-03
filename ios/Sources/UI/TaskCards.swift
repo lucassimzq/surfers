@@ -32,6 +32,9 @@ struct NextStepsCard: View {
                     }
                 } label: {
                     HStack(spacing: 10) {
+                        if let symbol = NextIcon.of(step.label) {
+                            Image(systemName: symbol).font(.subheadline.weight(.semibold)).frame(width: 20).accessibilityHidden(true)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(step.label).font(.subheadline.weight(.semibold))
                             if let line = step.line, !line.isEmpty {

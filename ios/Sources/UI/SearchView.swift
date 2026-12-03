@@ -125,7 +125,7 @@ struct SearchSheet: View {
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.body.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
-                    Text(proj.isEmpty ? meta.text : "\(proj) · \(meta.text)")
+                    Text(proj.isEmpty ? meta.label : "\(proj) · \(meta.label)")
                         .font(.subheadline)
                         .foregroundStyle(meta.fail ? Theme.del : meta.ready ? Theme.add : Theme.ink2)
                         .lineLimit(1)

@@ -298,6 +298,12 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .pill b { color: var(--ink); font-weight: 600; }
 .pill[aria-expanded='true'] { background: var(--hover); }
 .pill > svg { margin-right: -2px; }
+/* Icon and count pills (fewer words, more icons): a touch tighter, the word lives in the tip. */
+.pill:has(> svg:first-child + b:last-child), .pill:has(> .dot:last-child) { padding: 6px 11px; gap: 6px; }
+.pill.pill-ic { padding: 6px 10px; gap: 6px; }
+.pill.pill-ic > svg { margin-right: 0; }
+.pill-job-end { margin-right: 0 !important; }
+.pill-job-end.done { color: var(--add); } .pill-job-end.failed { color: var(--del); } .pill-job-end.stopped { color: var(--ink3); }
 .pill-title { min-width: 0; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill-more { flex: none; color: var(--ink3); }
 .pill[aria-expanded='true'] .pill-more { color: var(--ink2); }
@@ -451,8 +457,8 @@ button.brief-head { margin: -4px -6px -4px 0; padding: 4px 6px 4px 0; border-rad
 .run { display: flex; flex-direction: column; }
 .run-sum { align-self: flex-start; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 0; color: var(--ink2); font-size: 14px; border-radius: 8px; }
 .run-sum:hover { color: var(--ink); }
-.run-sum svg, .run-row > svg { transform: rotate(-90deg); transition: transform var(--d2) var(--e-out); }
-.run-sum[aria-expanded="true"] svg, .run-row[aria-expanded="true"] > svg { transform: none; }
+.run-sum > svg:first-child, .run-row > svg { transform: rotate(-90deg); transition: transform var(--d2) var(--e-out); }
+.run-sum[aria-expanded="true"] > svg:first-child, .run-row[aria-expanded="true"] > svg { transform: none; }
 .run-phases { display: flex; flex-direction: column; }
 .run-ph { position: relative; }
 .run-ph:not(:last-child)::before { content: ""; position: absolute; left: 10px; top: 26px; bottom: -4px; width: 1px; background: var(--line); }
@@ -474,7 +480,8 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 .run-think small { display: block; font-size: 12px; color: var(--ink3); margin-bottom: 2px; }
 .run.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
 /* Progress notes folded into a finished turn (shared/progress.ts): "· 3 updates", then the notes between the phases on a quiet rule. */
-.run-count { color: var(--ink3); }
+.run-count { display: inline-flex; align-items: center; gap: 5px; color: var(--ink3); }
+.run-sum .run-ic { color: var(--ink3); margin-right: -3px; }
 .run-phases.has-notes { margin: 2px 0 4px 8px; padding-left: 14px; border-left: 2px solid var(--raised); animation: msg-in-soft var(--d2) var(--e-out); }
 .run-note { display: flex; gap: 10px; padding: 4px 0; font-size: 14px; color: var(--ink2); min-width: 0; }
 .run-note time { flex: none; min-width: 40px; padding-top: 2px; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
@@ -591,6 +598,10 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .bcard > span:not(.bmeta) { font-size: 14px; color: var(--ink2); overflow-wrap: anywhere; }
 /* The one meta line: ink3, 12px, one line. Ready's pull request is a chip in its PR colour. */
 .bmeta { font-size: 12px; line-height: 16px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.bmeta:has(.bmeta-ic) { display: inline-flex; align-items: center; gap: 4px; }
+.bmeta-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Icons that stand for an ending keep its colour everywhere: merged purple, resolved green, closed grey. */
+.ic-git-merge { color: var(--merge); } .ic-circle-check { color: var(--add); } .ic-circle-x { color: var(--ink3); }
 .bmeta.bpr { align-self: flex-start; padding: 1px 8px; border-radius: 999px; background: var(--hover); font-weight: 600; color: var(--ink2); }
 .bmeta.bpr.pr-ready { color: var(--add); }
 .bmeta.bpr.pr-wait { color: var(--waitink); }
@@ -2750,6 +2761,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .g-post-stat { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; max-width: 560px; cursor: pointer; }
 .g-stat { display: contents; }
 .g-stat .chip { height: 25px; padding: 0 10px 0 8px; font-weight: 560; box-shadow: none; }
+.g-stat .chip.chip-ic { padding: 0 8px; justify-content: center; min-width: 30px; }
+.g-stat .chip.chip-ic.done { background: var(--hover); }
 .g-stat .chip.working { background: color-mix(in srgb, var(--work) 14%, transparent); color: var(--work); }
 .g-stat .chip.done { background: color-mix(in srgb, var(--add) 14%, transparent); color: var(--add); }
 .g-stat .chip.needs { background: var(--signal); color: #1b1406; }
@@ -2850,6 +2863,10 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .usage-dock-pill.limited { background: color-mix(in srgb, var(--del) 12%, transparent); color: var(--del); }
 .usage-dock-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .usage-dock-more { flex: none; font-size: 11px; color: var(--ink3); background: var(--raised); border-radius: 999px; padding: 1px 6px; }
+.next-q { display: flex; align-items: center; gap: 5px; }
+.next-card .choice-name { display: inline-flex; align-items: center; gap: 7px; }
+.next-card .next-ic { opacity: .8; }
+.usage-dock-more.side-logos { background: none; padding: 0; opacity: .7; }
 .usage-dock-pill:hover .usage-dock-more, .usage-dock-pill.open .usage-dock-more { background: var(--hover); }
 
 /* Floating popovers above bottom-left Control Dock */

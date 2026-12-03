@@ -168,10 +168,7 @@ struct ProjectPills: View {
                             Image(systemName: "square.grid.2x2")
                                 .foregroundStyle(Theme.app)
                                 .accessibilityHidden(true)
-                            Text(newest.title).foregroundStyle(Theme.ink).lineLimit(1)
-                            if apps.count > 1 {
-                                Text("+\(apps.count - 1)").foregroundStyle(Theme.ink3).monospacedDigit()
-                            }
+                            Text("\(apps.count)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
                         }
                         .font(.footnote.weight(.medium))
                         .padding(.horizontal, 13)
@@ -186,10 +183,9 @@ struct ProjectPills: View {
                     Button(action: openBoard) {
                         HStack(spacing: 6) {
                             if counts.isEmpty {
-                                Image(systemName: "rectangle.stack")
+                                Image(systemName: "rectangle.split.3x1")
                                     .foregroundStyle(Theme.ink2)
                                     .accessibilityHidden(true)
-                                Text("Board").foregroundStyle(Theme.ink2)
                                 Text("\(tasks.count)").fontWeight(.semibold).foregroundStyle(Theme.ink)
                             } else {
                                 ForEach(counts, id: \.kind) { c in
@@ -198,7 +194,7 @@ struct ProjectPills: View {
                                         Text("\(c.count)").fontWeight(.semibold).monospacedDigit()
                                     }
                                 }
-                                Text("· Board").foregroundStyle(Theme.ink2)
+                                Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.ink2).accessibilityHidden(true)
                             }
                         }
                         .font(.footnote.weight(.medium))
@@ -301,10 +297,19 @@ struct BoardCard: View {
                     .foregroundStyle(resolved ? Theme.ink2 : Theme.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(meta.text)
-                    .font(.footnote.weight(meta.ready || meta.fail ? .semibold : .regular))
-                    .foregroundStyle(meta.fail ? Theme.del : meta.ready ? Theme.add : task.status == "needs" ? Theme.sigInk : Theme.ink3)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if let symbol = meta.symbol {
+                        Image(systemName: symbol)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.symbolTint(symbol) ?? Theme.ink3)
+                    }
+                    Text(meta.text)
+                        .font(.footnote.weight(meta.ready || meta.fail ? .semibold : .regular))
+                        .foregroundStyle(meta.fail ? Theme.del : meta.ready ? Theme.add : task.status == "needs" ? Theme.sigInk : Theme.ink3)
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(meta.label)
             }
             Spacer(minLength: 0)
             if here {
