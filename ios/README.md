@@ -2,7 +2,7 @@
 
 The phone companion to the Surfers Mac app in [../app](../app/README.md). It shows the same projects, bots, tasks and sandboxes in a phone layout, and does most of what the Mac window does: make and change projects and bots, answer when an agent needs you, review and merge. The Mac does the work; the phone reaches it from anywhere through the relay, after you sign in with the same Google account on both.
 
-**Status:** in daily use on a real iPhone with the Mac app. `make test` runs the tests on a simulator (see `SIM_ID` in the Makefile).
+**Status:** in daily use on a real iPhone with the Mac app. `make test` runs the tests on its own simulator, "Surfers test", which it makes, checks, wipes if broken and shuts down afterwards (see `scripts/sim-test.sh`; `SIM_ID=<udid>` picks another).
 
 ## Run it
 
