@@ -1,4 +1,4 @@
-// The Mac window. It starts the Node sidecar (the same server `make start` runs),
+// The app's window, on a Mac and on Windows. It starts the Node sidecar (the same server `make start` runs),
 // waits until the sidecar prints its link, and loads that link in the app's web view.
 // The UI then talks to the sidecar over HTTP on 127.0.0.1, exactly as in the browser.
 // Agents browse in sandbox computers (Docker), not in this window, so a plain Tauri web view is enough.
@@ -23,8 +23,14 @@ mod update;
 
 #[cfg(target_os = "macos")]
 mod notify;
-/// Elsewhere (the shell only ever ran on Linux for tests) there are no notifications.
-#[cfg(not(target_os = "macos"))]
+/// Windows-only pieces: the sidecar's job (everything it starts ends with the app) and no console windows.
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+#[path = "notify_win.rs"]
+mod notify;
+/// Elsewhere (Linux, where the shell only runs for tests) there are no notifications.
+#[cfg(not(any(target_os = "macos", windows)))]
 mod notify {
     pub fn setup(_: Box<dyn Fn(String, bool) + Send + Sync>) {}
     pub fn show(_: &str) {}
@@ -139,29 +145,42 @@ pub fn open_in_default_browser(url: &Url) {
     if url.scheme() != "http" && url.scheme() != "https" {
         return;
     }
-    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = Command::new(cmd).arg(url.as_str()).spawn();
+    // Windows: the same thing Explorer does for a link, without a console window flashing up.
+    #[cfg(windows)]
+    let _ = win::quiet(Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()])).spawn();
+    #[cfg(not(windows))]
+    {
+        let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = Command::new(cmd).arg(url.as_str()).spawn();
+    }
 }
 
 /// Where the Node binary and the built server live.
 /// Release: Node sits in the hidden helper app (Contents/Frameworks/Surfers Helper.app, see
 /// scripts/node-helper.sh) so the dev servers agents run on it never show in the Dock, and the
 /// server in Resources/sidecar.
+/// Windows release: both are plain resources next to Surfers.exe (node\node.exe and sidecar\); Windows has no Dock
+/// to keep Node out of.
 /// Debug (`make app-debug`): Node from PATH and the server straight from app/dist.
 fn sidecar_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     if cfg!(debug_assertions) {
         let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("dist");
         return Ok((PathBuf::from("node"), dist));
     }
+    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let dir = resources.join("sidecar");
+    if cfg!(windows) {
+        return Ok((resources.join("node").join("node.exe"), dir));
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let contents = exe.parent().and_then(|d| d.parent()).ok_or("app binary has no folder")?;
     let node = contents.join("Frameworks").join("Surfers Helper.app").join("Contents").join("MacOS").join("node");
-    let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("sidecar");
     Ok((node, dir))
 }
 
 /// Apps opened from Finder get a bare PATH. Put our Node first (the Agent SDK and git are
 /// found through PATH too), then the usual places Homebrew and Xcode tools live.
+/// Windows apps get the full PATH, so there only our Node is added (the server knows the usual install folders).
 fn path_env(node: &PathBuf) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(dir) = node.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -169,6 +188,9 @@ fn path_env(node: &PathBuf) -> String {
     }
     if let Ok(existing) = std::env::var("PATH") {
         parts.push(existing);
+    }
+    if cfg!(windows) {
+        return parts.join(";");
     }
     parts.push("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into());
     parts.join(":")
@@ -198,10 +220,14 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     let (log, log_path) = open_log(app);
     let server = dir.join("server").join("main.js");
     if !server.exists() {
-        return Err(format!("The server is missing at {}. Rebuild with `make app`.", server.display()));
+        return Err(format!("The server is missing at {}. Rebuild the app (`make app` on a Mac).", server.display()));
     }
 
-    let mut child = Command::new(&node)
+    let mut command = Command::new(&node);
+    // Windows: Node is a console program; without this a black window opens next to the app.
+    #[cfg(windows)]
+    win::quiet(&mut command);
+    let mut child = command
         .arg(&server)
         .current_dir(&dir)
         .env("PATH", path_env(&node))
@@ -214,6 +240,10 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Could not start Node ({}): {e}", node.display()))?;
+    // Windows: whatever the server starts (agents, their dev servers) ends when the app does, even after a crash.
+    // A Mac does this through the parent pipe and the leftovers check at the next start.
+    #[cfg(windows)]
+    win::end_with_app(&child);
 
     // Keep the last lines of stderr for the error screen; everything goes to the log file.
     let tail = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -258,7 +288,11 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     std::thread::spawn(move || {
         for line in lines.map_while(Result::ok) {
             if let (Some(n), Some(w)) = (line.strip_prefix("Badge: ").and_then(|n| n.trim().parse::<i64>().ok()), window.as_ref()) {
+                // A Mac shows the number on the Dock icon; Windows gets a red dot on the taskbar button.
+                #[cfg(not(windows))]
                 let _ = w.set_badge_count(if n > 0 { Some(n) } else { None });
+                #[cfg(windows)]
+                let _ = w.set_overlay_icon(if n > 0 { Some(win::needs_you_dot()) } else { None });
                 continue;
             }
             if let Some(json) = line.strip_prefix("Notify: ") {
@@ -267,6 +301,19 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
             }
             if let Some(json) = line.strip_prefix("Unnotify: ") {
                 notify::hide(json);
+                continue;
+            }
+            // "Pick: {json}" asks for Windows' folder picker; the answer goes back as "Picked: {json}" on stdin.
+            // (A Mac's picker is opened by the server itself, with AppleScript.)
+            #[cfg(windows)]
+            if let Some(json) = line.strip_prefix("Pick: ") {
+                let ask: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let (app, window) = (monitor_handle.clone(), window.clone());
+                std::thread::spawn(move || {
+                    let title = ask["title"].as_str().unwrap_or("Choose a folder");
+                    let path = win::pick_folder(window.as_ref(), title).map(|p| p.display().to_string());
+                    to_sidecar(&app, &format!("Picked: {}\n", serde_json::json!({ "id": ask["id"], "path": path })));
+                });
                 continue;
             }
             // "Update: {json}" asks the shell to check for, download or install a newer Surfers (update.rs).

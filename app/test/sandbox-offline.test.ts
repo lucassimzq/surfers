@@ -4,6 +4,9 @@ import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Sandboxes } from '../src/server/sandboxes.js';
 
+// Skipped on Windows for now: the stand-in docker is a shell script.
+const WIN = process.platform === 'win32';
+
 // A stand-in for the docker CLI: "down" in the state file acts like OrbStack being closed.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-offline-'));
 const data = path.join(root, 'data');
@@ -35,7 +38,7 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 describe('sandboxes stay listed when Docker is closed', () => {
   const s = new Sandboxes(bin, data);
 
-  it('remembers sandboxes it sees, even ones made before it kept a list', async () => {
+  it.skipIf(WIN)('remembers sandboxes it sees, even ones made before it kept a list', async () => {
     docker('up', [container('aaaa1111', 'Linux 1'), container('bbbb2222', 'Linux 2', 'exited')]);
     const rows = await s.list();
     expect(rows.map((r) => [r.name, r.state])).toEqual([['Linux 1', 'running'], ['Linux 2', 'stopped']]);
@@ -43,7 +46,7 @@ describe('sandboxes stay listed when Docker is closed', () => {
     expect(saved.sandboxes.map((k: { id: string }) => k.id)).toEqual(['aaaa1111', 'bbbb2222']);
   });
 
-  it('shows them by name as Offline when OrbStack is closed', async () => {
+  it.skipIf(WIN)('shows them by name as Offline when OrbStack is closed', async () => {
     docker('down');
     const rows = await s.list();
     expect(rows.map((r) => [r.name, r.state, r.step])).toEqual([
@@ -53,12 +56,12 @@ describe('sandboxes stay listed when Docker is closed', () => {
     expect(await s.docker()).toMatchObject({ state: 'stopped', app: 'OrbStack' });
   });
 
-  it('still knows them after the app restarts', async () => {
+  it.skipIf(WIN)('still knows them after the app restarts', async () => {
     const again = new Sandboxes(bin, data);
     expect((await again.list()).map((r) => r.name)).toEqual(['Linux 1', 'Linux 2']);
   });
 
-  it('removing one while Docker is closed deletes its container once Docker is back', async () => {
+  it.skipIf(WIN)('removing one while Docker is closed deletes its container once Docker is back', async () => {
     await s.remove('bbbb2222');
     expect((await s.list()).map((r) => r.name)).toEqual(['Linux 1']);
     docker('up', [container('aaaa1111', 'Linux 1', 'exited'), container('bbbb2222', 'Linux 2', 'exited')]);
@@ -68,7 +71,7 @@ describe('sandboxes stay listed when Docker is closed', () => {
     expect(JSON.parse(fs.readFileSync(path.join(data, 'sandboxes.json'), 'utf8')).toDelete).toEqual([]);
   });
 
-  it('keeps sandboxes made before the rename, renaming their containers to surfers-sbx-', async () => {
+  it.skipIf(WIN)('keeps sandboxes made before the rename, renaming their containers to surfers-sbx-', async () => {
     const old = JSON.stringify({ Names: 'ao-sbx-cccc3333', State: 'running', Labels: 'ao.sandbox=1,ao.sandbox.id=cccc3333,ao.sandbox.name=Old one,ao.sandbox.image=office' });
     docker('up', [container('aaaa1111', 'Linux 1'), old]);
     const fresh = new Sandboxes(bin, path.join(root, 'data-old'));
@@ -81,7 +84,7 @@ describe('sandboxes stay listed when Docker is closed', () => {
     ]);
   });
 
-  it('one deleted outside the app shows as Offline, not gone', async () => {
+  it.skipIf(WIN)('one deleted outside the app shows as Offline, not gone', async () => {
     docker('up', []);
     expect((await s.list()).map((r) => [r.name, r.state, r.step])).toEqual([['Linux 1', 'offline', 'Not found in Docker']]);
     await s.remove('aaaa1111');
@@ -90,7 +93,7 @@ describe('sandboxes stay listed when Docker is closed', () => {
 });
 
 describe('a demo or test data folder', () => {
-  it('lists and controls only the sandboxes it made, never yours', async () => {
+  it.skipIf(WIN)('lists and controls only the sandboxes it made, never yours', async () => {
     const own = path.join(root, 'data-own');
     fs.mkdirSync(own, { recursive: true });
     fs.writeFileSync(path.join(own, 'sandboxes.json'), JSON.stringify({ sandboxes: [{ id: 'dddd4444', name: 'Demo one', image: 'chromium', addedAt: 1 }] }));

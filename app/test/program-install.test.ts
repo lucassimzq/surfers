@@ -8,6 +8,9 @@ import { AGY_MANIFEST, ProgramInstalls, runScript, scriptError, type ScriptRunne
 import { CLAUDE_SCRIPT, GROK_SCRIPT, INSTALL_PLAN } from '../src/shared/install-plan';
 import { tarProgram } from '../src/server/platform.js';
 
+// Skipped on Windows for now: checks the Mac installers (shell launcher, bash installer).
+const WIN = process.platform === 'win32';
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-install-'));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -39,7 +42,7 @@ const done = async (ins: ProgramInstalls, a: 'gemini' | 'grok' | 'claude' | 'ant
 };
 
 describe('Gemini CLI, downloaded by the app', () => {
-  it('downloads the npm package, checks it, and runs it through a launcher on the app’s own Node.js', async () => {
+  it.skipIf(WIN)('downloads the npm package, checks it, and runs it through a launcher on the app’s own Node.js', async () => {
     const data = path.join(tmp, 'd1');
     const ins = new ProgramInstalls(data, { fx: registry(geminiTarball()) });
     expect(ins.ownGemini()).toBeUndefined();
@@ -58,7 +61,7 @@ describe('Gemini CLI, downloaded by the app', () => {
     expect(fs.readFileSync(ins.ownGemini()!, 'utf8')).toContain('0.71.2');
   });
 
-  it('writes the launcher again when the app’s Node.js moved', async () => {
+  it.skipIf(WIN)('writes the launcher again when the app’s Node.js moved', async () => {
     const data = path.join(tmp, 'd2');
     await new ProgramInstalls(data, { fx: registry(geminiTarball()) }).install('gemini');
     const moved = new ProgramInstalls(data, { node: '/Applications/Agent Orchestrator.app/Contents/MacOS/node' });
@@ -99,7 +102,7 @@ function agyServer(tgz: Buffer, o: { badSum?: boolean; url?: string; seen?: stri
 }
 
 describe('Antigravity CLI, downloaded by the app', () => {
-  it('reads Google’s manifest for this chip, checks the sha512 and keeps the binary as agy', async () => {
+  it.skipIf(WIN)('reads Google’s manifest for this chip, checks the sha512 and keeps the binary as agy', async () => {
     const data = path.join(tmp, 'agy-ok');
     const seen: string[] = [];
     const ins = new ProgramInstalls(data, { fx: agyServer(agyTarball(), { seen }), arch: 'arm64' });
@@ -126,7 +129,7 @@ describe('Antigravity CLI, downloaded by the app', () => {
 });
 
 describe('Claude Code and Grok Build, with their makers’ scripts', () => {
-  it('runs the exact command the sheet shows, then checks the program is there', async () => {
+  it.skipIf(WIN)('runs the exact command the sheet shows, then checks the program is there', async () => {
     const ran: string[] = [];
     let have = false;
     const run: ScriptRunner = async (c) => (ran.push(c), (have = true), { code: 0, out: 'Installed' });
@@ -152,7 +155,7 @@ describe('Claude Code and Grok Build, with their makers’ scripts', () => {
     expect(scriptError('', 2, 'x.ai')).toBe('The installer stopped (exit code 2).');
   });
 
-  it('runs a real shell, so a failing download in the pipe counts as failing', async () => {
+  it.skipIf(WIN)('runs a real shell, so a failing download in the pipe counts as failing', async () => {
     expect(await runScript('echo hi | cat', 5000)).toEqual({ code: 0, out: 'hi\n' });
     expect((await runScript('false | cat', 5000)).code).not.toBe(0);
   });

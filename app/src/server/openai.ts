@@ -1,5 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process';
-import { findProgramFile, isWin, spawnProgram, startLine, tarProgram } from './platform.js';
+import { findProgramFile, isWin, RM_TREE, spawnProgram, startLine, tarProgram } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -114,7 +114,7 @@ export class OpenAIImages {
         if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
         const total = Number(res.headers.get('content-length')) || 0;
         const tmp = path.join(this.binRoot, `.download-${process.pid}`);
-        fs.rmSync(tmp, { recursive: true, force: true });
+        fs.rmSync(tmp, RM_TREE);
         fs.mkdirSync(tmp, { recursive: true });
         const tgz = path.join(tmp, 'codex.tgz');
         const out = fs.createWriteStream(tgz);
@@ -132,7 +132,7 @@ export class OpenAIImages {
         fs.rmSync(tgz);
         if (!findOwnBinary(tmp)) throw new Error('Codex was not in the download');
         const dest = path.join(this.binRoot, CODEX_VERSION);
-        fs.rmSync(dest, { recursive: true, force: true });
+        fs.rmSync(dest, RM_TREE);
         fs.renameSync(tmp, dest);
       }
       this.install = null;

@@ -24,7 +24,7 @@ import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget 
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
-import { isWin, linkDir, realPath, unlinkDir, winSpellings } from './platform.js';
+import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings } from './platform.js';
 import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
@@ -5548,7 +5548,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** Deletes a folder the app made, never anything outside its data folder. */
   private removeDir(dir: string) {
     if (!inside(this.store.dir, dir) || path.resolve(dir) === path.resolve(this.store.dir)) return;
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, RM_TREE);
   }
 
   // ---------- helpers ----------

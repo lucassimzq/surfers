@@ -156,6 +156,39 @@ jobs:
       # The everyday ad-hoc signed build, with make's own checks (Node in the helper app, Claude Code left out).
       - run: make app
 
+  # The Windows app: the shell compiles clean and the installer builds, with Node and the server inside. The installer
+  # is kept on the run for a week (unsigned, for trying a pull request on a real PC).
+  shell-windows:
+    name: Windows shell (clippy, installer)
+    needs: changes
+    if: needs.changes.outputs.shell == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      # cargo needs the files the app ships with (the server and Node) in place before it compiles.
+      - run: node app/src-tauri/scripts/build-windows.mjs stage
+      - run: cargo clippy --release --locked
+        working-directory: app/src-tauri
+      - run: node app/src-tauri/scripts/build-windows.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Surfers-windows-installer
+          path: app/src-tauri/target/release/bundle/nsis/*.exe
+          retention-days: 7
+          if-no-files-found: error
+
   ios:
     name: iPhone (build; tests report only)
     needs: changes
@@ -205,7 +238,7 @@ jobs:
 
   ok:
     name: CI ok
-    needs: [changes, app, app-windows, relay, shell, ios, image]
+    needs: [changes, app, app-windows, relay, shell, shell-windows, ios, image]
     if: always()
     runs-on: ubuntu-latest
     steps:

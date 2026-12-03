@@ -285,6 +285,12 @@ export function winSpellings(p: string): string[] {
   return [...new Set([`${m[1]}:/${rest}`, `/${m[1].toLowerCase()}/${rest}`, `${m[1]}:\\${rest.replace(/\//g, '\\')}`])].filter((x) => x !== p);
 }
 
+/**
+ * How to remove a folder and everything in it. Windows won't remove a folder while a program that was just
+ * stopped is still letting go of it (EBUSY), so there the removal is tried again a few times, a moment apart.
+ */
+export const RM_TREE: fs.RmOptions = { recursive: true, force: true, ...(isWin ? { maxRetries: 5, retryDelay: 100 } : {}) };
+
 /** Takes such a link away, leaving what it pointed at alone. */
 export function unlinkDir(link: string) {
   try {

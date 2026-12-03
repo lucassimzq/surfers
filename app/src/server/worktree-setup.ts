@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, isOurFolder } from './git.js';
-import { killTree, realPath, spawnShell } from './platform.js';
+import { killTree, realPath, RM_TREE, spawnShell } from './platform.js';
 
 const LOCKS: [string, string][] = [
   ['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'],
@@ -92,9 +92,9 @@ const exec = (cmd: string, args: string[], timeout: number) =>
 async function cloneTree(from: string, to: string): Promise<boolean> {
   // clonefileat(AT_FDCWD, from, AT_FDCWD, to, 0); 462 is SYS_clonefileat on macOS.
   if (fs.existsSync('/usr/bin/perl') && (await exec('/usr/bin/perl', ['-e', 'exit(syscall(462, -2, $ARGV[0], -2, $ARGV[1], 0) == 0 ? 0 : 1)', from, to], 60_000))) return true;
-  fs.rmSync(to, { recursive: true, force: true });
+  fs.rmSync(to, RM_TREE);
   if (await exec('/bin/cp', ['-cR', from, to], 10 * 60_000)) return true;
-  fs.rmSync(to, { recursive: true, force: true });
+  fs.rmSync(to, RM_TREE);
   return false;
 }
 
@@ -140,7 +140,7 @@ export async function cloneNodeModules(repo: string, dest: string, command: stri
   const done: string[] = [];
   for (const { rel } of dirs) {
     if (!(await cloneTree(path.join(repo, rel, 'node_modules'), path.join(dest, rel, 'node_modules')))) {
-      for (const d of done) fs.rmSync(path.join(dest, d, 'node_modules'), { recursive: true, force: true });
+      for (const d of done) fs.rmSync(path.join(dest, d, 'node_modules'), RM_TREE);
       return null;
     }
     done.push(rel);
@@ -191,7 +191,8 @@ export function copyInto(repo: string, dest: string, patterns: string[]): string
       if (fs.existsSync(to)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
-      done.push(path.join(dir, n).replace(/^\.\//, ''));
+      // Repo paths are written with / on every system, like git writes them.
+      done.push(path.posix.join(dir.split(path.sep).join('/'), n).replace(/^\.\//, ''));
     }
   }
   return done;

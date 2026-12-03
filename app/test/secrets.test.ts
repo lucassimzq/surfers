@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { KeychainSecrets, keychainProblem, splitValue } from '../src/server/secrets.js';
+import { KeychainSecrets, WindowsSecrets, keychainProblem, splitValue } from '../src/server/secrets.js';
 
 describe('splitValue', () => {
   it('keeps every part under the limit once quoted, and joins back to the value', () => {
@@ -144,5 +144,41 @@ describe.skipIf(process.platform !== 'darwin')('KeychainSecrets', () => {
     await new Promise((r) => setTimeout(r, 120));
     expect((fresh as any).cache.size).toBe(0);
     await fresh.remove('gemini');
+  });
+});
+
+describe.runIf(process.platform === 'win32')('WindowsSecrets', () => {
+  const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-winsec-'));
+
+  it('seals values for this Windows account and reads them back, long and non-English ones too', async () => {
+    const d = dir();
+    const s = new WindowsSecrets(d);
+    const long = 'tok_' + 'x'.repeat(6000);
+    await s.set('openai', 'sk-test "quoted" & more');
+    await s.set('mcp:big', long);
+    await s.set('xai', 'ключ 🔑 ñ');
+    // Nothing readable in the file.
+    const raw = fs.readFileSync(path.join(d, 'secrets.win.json'), 'utf8');
+    expect(raw).not.toContain('sk-test');
+    expect(raw).not.toContain('xxxxxxxx');
+    // A new start (nothing in memory) opens them again.
+    const again = new WindowsSecrets(d);
+    expect(await again.get('openai')).toBe('sk-test "quoted" & more');
+    expect(await again.get('mcp:big')).toBe(long);
+    expect(await again.get('xai')).toBe('ключ 🔑 ñ');
+    expect(await again.get('gemini')).toBeUndefined();
+  });
+
+  it('removes one and keeps the others, and treats a value it cannot open as not there', async () => {
+    const d = dir();
+    const s = new WindowsSecrets(d);
+    await s.set('openai', 'one');
+    await s.set('xai', 'two');
+    await s.remove('openai');
+    const again = new WindowsSecrets(d);
+    expect(await again.get('openai')).toBeUndefined();
+    expect(await again.get('xai')).toBe('two');
+    fs.writeFileSync(path.join(d, 'secrets.win.json'), JSON.stringify({ gemini: Buffer.from('not sealed by Windows').toString('base64') }));
+    expect(await new WindowsSecrets(d).get('gemini')).toBeUndefined();
   });
 });

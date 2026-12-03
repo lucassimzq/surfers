@@ -30,5 +30,5 @@ export default defineConfig({
   // never call the real gh CLI (gh-cli.ts); the ones about it pass their own. GitHub's runners (CI=true) are slower
   // than a Mac, and the tests that do real git work go past vitest's 5 s there, so CI gives each test 20 s and one retry
   // (a timing slip on a busy runner shouldn't block a merge; a real break fails twice).
-  test: { root: '.', include: ['test/**/*.test.ts'], testTimeout: process.env.CI ? 20_000 : 5_000, retry: process.env.CI ? 1 : 0, env: { ...tmp, SURFERS_GH: 'off', SURFERS_SCRATCH_DIR: path.join(os.tmpdir(), 'surfers-tests', 'tasks') } },
+  test: { root: '.', include: ['test/**/*.test.ts'], setupFiles: ['test/setup.ts'], testTimeout: process.env.CI ? 20_000 : 5_000, retry: process.env.CI ? 1 : 0, env: { ...tmp, SURFERS_GH: 'off', SURFERS_SCRATCH_DIR: path.join(os.tmpdir(), 'surfers-tests', 'tasks') } },
 } as never);

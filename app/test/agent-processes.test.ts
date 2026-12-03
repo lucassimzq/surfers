@@ -5,6 +5,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AgentProcesses } from '../src/server/agent-processes';
 
+// Skipped on Windows for now: the stand-in is started with bash.
+const WIN = process.platform === 'win32';
+
 describe('agent processes', () => {
   it('keeps the ids of running agents and forgets them when they exit', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-procs-'));
@@ -29,7 +32,7 @@ describe('agent processes', () => {
     child.kill();
   });
 
-  it('stops a Claude Code left over from a launch that was killed', async () => {
+  it.skipIf(WIN)('stops a Claude Code left over from a launch that was killed', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-procs-'));
     // An orphan named like Claude Code, taken over by init, as after the app was force-quit.
     const { execFileSync } = await import('node:child_process');

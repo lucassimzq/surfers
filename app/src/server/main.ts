@@ -813,7 +813,14 @@ export async function startApp(opts: AppOptions = {}) {
       'POST',
       /^\/api\/folders\/pick$/,
       async () => {
-        if (process.platform !== 'darwin') throw new HttpError(501, 'The folder picker needs macOS. Type the path instead.');
+        // Windows: the app's window opens Windows' own picker (the shell's "Pick:" line, answered on stdin).
+        if (isWin && process.env.SURFERS_PARENT_PIPE === '1') {
+          logOpen('a folder picker', '');
+          const picked = await askShell('Pick', { title: 'Add a folder to this project' });
+          if (!picked?.path) return { cancelled: true };
+          return describeFolder(String(picked.path));
+        }
+        if (process.platform !== 'darwin') throw new HttpError(501, 'The folder picker needs the Surfers app. Type the path instead.');
         logOpen('a folder picker', '');
         const p = await new Promise<string>((resolve) =>
           execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Add a folder to this project")'], (err, out) => resolve(err ? '' : out.trim())),
@@ -1549,6 +1556,31 @@ function openTerminal(dir: string) {
 /** VS Code, then VS Code Insiders, by bundle id so it works wherever the app is installed. */
 const VSCODE_IDS = ['com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders'];
 
+/**
+ * Questions the server asks the app's window (the Tauri shell), which only it can answer, like showing Windows'
+ * folder picker. Asked as a "<Kind>: {json}" line on stdout with an id; the answer comes back on stdin with that id.
+ */
+const shellAsks = new Map<string, (answer: any) => void>();
+
+function askShell(kind: 'Pick', body: Record<string, unknown>): Promise<any> {
+  const id = crypto.randomBytes(6).toString('hex');
+  return new Promise((resolve) => {
+    shellAsks.set(id, resolve);
+    console.log(`${kind}: ${JSON.stringify({ id, ...body })}`);
+  });
+}
+
+function answerShell(json: string) {
+  try {
+    const answer = JSON.parse(json);
+    const resolve = shellAsks.get(String(answer.id));
+    shellAsks.delete(String(answer.id));
+    resolve?.(answer);
+  } catch {
+    /* not ours */
+  }
+}
+
 /** Opens a folder in VS Code: by bundle id on a Mac, with the `code` command elsewhere. A 400 when it isn't installed. */
 async function openInVSCode(dir: string) {
   logOpen('in VS Code', dir);
@@ -1788,6 +1820,7 @@ if (isMain) {
           }
           return;
         }
+        if (line.startsWith('Picked: ')) return answerShell(line.slice(8));
         if (!line.startsWith('Action: ')) return;
         try {
           void app.notifyAction(JSON.parse(line.slice(8)));

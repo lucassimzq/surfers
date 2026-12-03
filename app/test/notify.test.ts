@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Notifier, chooseQuestion, groupBody, noteAction, thingsOf, AWAY_CHECK_MS, type NotifySinks } from '../src/server/notify';
-import { awayFromMac, idleSeconds, screenLocked } from '../src/server/away';
+import { askWindowsIdle, awayFromMac, idleSeconds, screenLocked } from '../src/server/away';
 import type { PushNote } from '../src/server/phone-push';
 import type { Message, Project, Snapshot, Task } from '../src/shared/types';
 import { startApp } from '../src/server/main';
@@ -229,6 +229,12 @@ describe('notification buttons', () => {
 });
 
 describe('away from the Mac', () => {
+  it.runIf(process.platform === 'win32')('gets real numbers from Windows', async () => {
+    const now = await askWindowsIdle();
+    expect(now).not.toBeNull();
+    expect(now!.idle).toBeGreaterThanOrEqual(0);
+  });
+
   it('reads idle time and the lock from ioreg', async () => {
     expect(idleSeconds('    | |     "HIDIdleTime" = 301000000000\n')).toBeCloseTo(301);
     expect(idleSeconds('nothing')).toBeNull();
@@ -239,6 +245,12 @@ describe('away from the Mac', () => {
     expect(await awayFromMac(ioreg('"HIDIdleTime" = 300000000000', ''), 'darwin')).toBe(true);
     expect(await awayFromMac(ioreg('"HIDIdleTime" = 1000000000', '"CGSSessionScreenIsLocked"=Yes'), 'darwin')).toBe(true);
     expect(await awayFromMac(ioreg('', ''), 'linux')).toBe(false);
+    // Windows: one line with the idle seconds and whether the lock screen is up.
+    const win = (line: string) => async () => line;
+    expect(await awayFromMac(win('30 0\r\n'), 'win32')).toBe(false);
+    expect(await awayFromMac(win('300 0\r\n'), 'win32')).toBe(true);
+    expect(await awayFromMac(win('2 1\r\n'), 'win32')).toBe(true);
+    expect(await awayFromMac(win(''), 'win32')).toBe(false);
   });
 });
 

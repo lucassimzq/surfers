@@ -702,7 +702,8 @@ function googleSetupHint(s: McpServer): string {
 
 function shortError(msg: string): string {
   const line = msg.split('\n').map((l) => l.trim()).filter(Boolean).pop() || msg;
-  if (/ENOENT/.test(msg)) return "Couldn't find that command on this Mac";
+  // Windows says it in cmd.exe's words when the command went through a .cmd wrapper.
+  if (/ENOENT|is not recognized as an internal or external command/.test(msg)) return "Couldn't find that command on this Mac";
   if (/ECONNREFUSED|ENOTFOUND|fetch failed/i.test(msg)) return "Couldn't reach the server";
   if (/timed out/i.test(msg)) return 'No answer after 20 seconds';
   return line.length > 160 ? line.slice(0, 157) + '…' : line;

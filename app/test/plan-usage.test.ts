@@ -10,6 +10,9 @@ import { FakeEngine, type Engine, type TurnRequest } from '../src/server/engine'
 import { activeLimits, fullestWindow, groupCovers, leftLabel, limitWarning, livePct, usageState } from '../src/shared/types';
 import { taskModelChoices } from '../src/server/prompts';
 
+// Skipped on Windows for now: the stand-in agy is a shell script.
+const WIN = process.platform === 'win32';
+
 const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.mjs');
 const H = 3600_000;
 const tmps: string[] = [];
@@ -189,7 +192,7 @@ describe('askAntigravity', () => {
     return { bin, dir };
   };
 
-  it('runs agy --print /usage --output-format json and parses the reply', async () => {
+  it.skipIf(WIN)('runs agy --print /usage --output-format json and parses the reply', async () => {
     const { bin, dir } = makeFakeAgy(`
       if (process.env.GEMINI_API_KEY) process.exit(9);
       if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true') process.exit(8);
@@ -199,7 +202,7 @@ describe('askAntigravity', () => {
     expect(fromAntigravity(r)?.session?.pct).toBe(60);
   });
 
-  it('returns null when agy exits with code 2 (API key, no plan quota)', async () => {
+  it.skipIf(WIN)('returns null when agy exits with code 2 (API key, no plan quota)', async () => {
     const { bin, dir } = makeFakeAgy('process.exit(2);');
     expect(await askAntigravity(bin, path.join(dir, 'usage'))).toBeNull();
   });

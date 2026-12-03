@@ -26,7 +26,7 @@ import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
-import { installDirs, isWin, killTree, pathDirs, programFile, realPath, spawnProgram, startLine } from './platform.js';
+import { installDirs, isWin, killTree, pathDirs, programFile, realPath, RM_TREE, spawnProgram, startLine } from './platform.js';
 
 const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
@@ -651,7 +651,7 @@ export class CliEngine implements Engine {
       req.signal.removeEventListener('abort', stop);
       if (child && child.exitCode === null) killTree(child);
       turn.close();
-      if (argDir) fs.rm(argDir, { recursive: true, force: true }, () => {});
+      if (argDir) fs.rm(argDir, RM_TREE, () => {});
     }
   }
 }

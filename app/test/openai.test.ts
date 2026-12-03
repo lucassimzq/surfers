@@ -10,6 +10,9 @@ import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { tarProgram } from '../src/server/platform.js';
 
+// Skipped on Windows for now: the stand-in codex is a shell script.
+const WIN = process.platform === 'win32';
+
 let tmp: string;
 let oldPath: string | undefined;
 
@@ -74,7 +77,7 @@ describe('openai helpers', () => {
 });
 
 describe('images through Codex (ChatGPT plan)', () => {
-  it('runs Codex read-only in its own folder, without your API key, and returns the image it saved', async () => {
+  it.skipIf(WIN)('runs Codex read-only in its own folder, without your API key, and returns the image it saved', async () => {
     fakeCodex({ signedIn: true });
     process.env.OPENAI_API_KEY = 'sk-should-not-leak';
     const ai = new OpenAIImages(path.join(tmp, 'data'), new FileSecrets(tmp));
@@ -96,7 +99,7 @@ describe('images through Codex (ChatGPT plan)', () => {
     }
   });
 
-  it('says why when Codex made no image', async () => {
+  it.skipIf(WIN)('says why when Codex made no image', async () => {
     fakeCodex({ signedIn: true, makes: false });
     const ai = new OpenAIImages(path.join(tmp, 'data'), new FileSecrets(tmp));
     await expect(ai.make({ prompt: 'x' })).rejects.toThrow(/image limit/);
@@ -163,7 +166,7 @@ describe('downloading Codex', () => {
     }) as typeof fetch;
   }
 
-  it('unpacks it into the data folder when npm’s checksum matches', async () => {
+  it.skipIf(WIN)('unpacks it into the data folder when npm’s checksum matches', async () => {
     process.env.PATH = ['/usr/bin', '/bin'].join(path.delimiter);
     const tgz = tarball();
     const sum = 'sha512-' + crypto.createHash('sha512').update(tgz).digest('base64');
@@ -183,7 +186,7 @@ describe('downloading Codex', () => {
     expect((await ai.view()).codex).toMatchObject({ state: 'failed' });
   });
 
-  it('downloads once when two callers ask at the same time, and both wait for it', async () => {
+  it.skipIf(WIN)('downloads once when two callers ask at the same time, and both wait for it', async () => {
     process.env.PATH = ['/usr/bin', '/bin'].join(path.delimiter);
     const tgz = tarball();
     const sum = 'sha512-' + crypto.createHash('sha512').update(tgz).digest('base64');

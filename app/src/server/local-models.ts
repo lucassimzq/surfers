@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { CatalogModel, HubModel, InstallStep, LocalModelView, ModelFile } from '../shared/types.js';
 import { CATALOG } from './image-catalog.js';
 import { placeholderPng, type ImageRequest } from './openai.js';
+import { RM_TREE } from './platform.js';
 
 /**
  * Image models that run on this Mac, for make_image.
@@ -285,14 +286,14 @@ export class LocalModels {
       fs.chmodSync(src, 0o755);
       fs.mkdirSync(path.dirname(dir), { recursive: true });
       const stage = dir + '.tmp';
-      fs.rmSync(stage, { recursive: true, force: true });
+      fs.rmSync(stage, RM_TREE);
       fs.mkdirSync(stage);
       fs.renameSync(src, path.join(stage, 'uv'));
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, RM_TREE);
       fs.renameSync(stage, dir);
       return bin;
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 
@@ -371,7 +372,7 @@ export class LocalModels {
       if (!fs.existsSync(output)) throw new Error(`${m.name} made no image.`);
       return fs.readFileSync(output);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 

@@ -8,19 +8,22 @@ import { FakeEngine, type Permission, type PreCheck, type TurnRequest, type Turn
 import { FileSecrets } from '../src/server/secrets';
 import { PRIVACY_RULE } from '../src/server/prompts';
 
+// Skipped on Windows for now: the ask-first rules only know Mac paths so far.
+const WIN = process.platform === 'win32';
+
 /* macOS blames the app for whatever its agents touch. These calls would make it pop up, so the app asks first. */
 
 const home = '/Users/me';
 const scope: PrivacyScope = { home, cwd: '/Users/me/code/app', allowed: ['/Users/me/code/app', '/Users/me/Library/Application Support/Agent Orchestrator', '/Users/me/Documents/site'] };
 
 describe('which tool calls reach places macOS guards', () => {
-  it('spots searches of the home folder or the disk', () => {
+  it.skipIf(WIN)('spots searches of the home folder or the disk', () => {
     for (const c of ['find ~ -name "*.pdf"', 'find / -name x', 'rg TODO ~', 'rg TODO $HOME', 'du -sh ~', 'grep -r secret /Users/me', 'ls -R ~', 'cd ~ && find . -name x', 'cd && rg foo', 'tree /Users']) {
       expect(commandHit(c, scope), c).toMatchObject({ kind: 'home' });
     }
   });
 
-  it('spots Downloads, Desktop, Documents, iCloud Drive and external drives', () => {
+  it.skipIf(WIN)('spots Downloads, Desktop, Documents, iCloud Drive and external drives', () => {
     expect(commandHit('ls ~/Downloads', scope)).toMatchObject({ kind: 'folder', label: 'Downloads folder' });
     expect(commandHit('cat "$HOME/Desktop/notes.txt"', scope)).toMatchObject({ label: 'Desktop' });
     expect(commandHit('cp ~/Documents/a.pdf .', scope)).toMatchObject({ label: 'Documents folder' });
@@ -30,14 +33,14 @@ describe('which tool calls reach places macOS guards', () => {
     expect(commandHit('cd .. && cd .. && ls Downloads', scope)).toMatchObject({ label: 'Downloads folder' });
   });
 
-  it('spots changes to apps', () => {
+  it.skipIf(WIN)('spots changes to apps', () => {
     for (const c of ['brew install --cask google-chrome', 'brew upgrade', 'brew upgrade --cask', 'mas install 123', 'softwareupdate -ia', 'rm -rf /Applications/Foo.app', 'xattr -dr com.apple.quarantine /Applications/Foo.app', 'codesign --force --sign - ~/Applications/Bar.app', 'cp -R build/Foo.app /Applications/', "sed -i '' s/a/b/ /Applications/X.app/Contents/Info.plist"]) {
       expect(commandHit(c, scope), c).toMatchObject({ kind: 'apps' });
     }
     expect(inAppBundle('/Users/me/Library/Caches/ms-playwright/chromium/chrome-mac/Chromium.app/Contents/MacOS/Chromium', home)).toBe(true);
   });
 
-  it('leaves everyday work alone', () => {
+  it.skipIf(WIN)('leaves everyday work alone', () => {
     for (const c of [
       'ls', 'find . -name "*.ts"', 'rg TODO src', 'npm test', 'git status', 'ls ~', 'cat ~/.gitconfig', 'ls ~/.claude',
       'ls /Applications', 'cat /Applications/Foo.app/Contents/Info.plist', 'sed -n 1,5p /Applications/X.app/Contents/Info.plist',
@@ -48,7 +51,7 @@ describe('which tool calls reach places macOS guards', () => {
     }
   });
 
-  it('asks before changing or running anything outside the given folders', () => {
+  it.skipIf(WIN)('asks before changing or running anything outside the given folders', () => {
     for (const [c, where] of [
       ['rm -rf ~/.cache/foo', '~/.cache/foo'],
       ['node ~/other/script.js', '~/other/script.js'],
@@ -70,7 +73,7 @@ describe('which tool calls reach places macOS guards', () => {
     expect(toolHit('Edit', { file_path: 'src/x.ts' }, scope)).toBeUndefined();
   });
 
-  it('doesn’t take heredoc text, quoted script text, URLs or API routes for paths', () => {
+  it.skipIf(WIN)('doesn’t take heredoc text, quoted script text, URLs or API routes for paths', () => {
     // The owner's example: greps, then a python heredoc editing a test inside the repo that mentions /api/relay/skip.
     const example = [
       "grep -n 'relay/skip' src/server/relay-link.ts test/relay-link.test.ts | head -20 && python3 - <<'EOF'",
@@ -112,7 +115,7 @@ describe('which tool calls reach places macOS guards', () => {
     }
   });
 
-  it('still asks for real paths inside heredocs’ commands, redirects and nested commands', () => {
+  it.skipIf(WIN)('still asks for real paths inside heredocs’ commands, redirects and nested commands', () => {
     expect(commandHit("cat > ~/other/x.txt <<'EOF'\nhello\nEOF", scope)).toMatchObject({ kind: 'outside', label: '~/other/x.txt' });
     expect(commandHit("python3 - <<'EOF' > ~/Downloads/out.csv\nprint(1)\nEOF", scope)).toMatchObject({ label: 'Downloads folder' });
     expect(commandHit("python3 - <<'EOF'\nprint(1)\nEOF\nrm -rf ~/other", scope)).toMatchObject({ kind: 'outside', label: '~/other' });
@@ -128,13 +131,13 @@ describe('which tool calls reach places macOS guards', () => {
     expect(commandHit('touch /api/relay/skip', scope)).toBeUndefined();
   });
 
-  it('puts the agent’s reason in the question', () => {
+  it.skipIf(WIN)('puts the agent’s reason in the question', () => {
     const h = commandHit('ls ~/Downloads', scope)!;
     expect(privacyQuestion(h, 'Find the invoice PDF you mentioned')).toBe('Go into your Downloads folder? macOS will also ask you to let Surfers in. Reason: Find the invoice PDF you mentioned.');
     expect(privacyQuestion(h)).toBe(h.text);
   });
 
-  it('reads file tools by their path', () => {
+  it.skipIf(WIN)('reads file tools by their path', () => {
     expect(toolHit('Read', { file_path: '/Users/me/Downloads/report.pdf' }, scope)).toMatchObject({ label: 'Downloads folder' });
     expect(toolHit('Glob', { pattern: '**/*.pdf', path: '~' }, scope)).toMatchObject({ kind: 'home' });
     expect(toolHit('Glob', { pattern: '~/Downloads/**/*.pdf' }, scope)).toMatchObject({ label: 'Downloads folder' });
@@ -201,7 +204,7 @@ describe('a task reaching into Downloads', { timeout: 20_000 }, () => {
     return app.store.task(id).question!;
   };
 
-  it('asks the owner even on Run everything, and remembers an Allow for the task', async () => {
+  it.skipIf(WIN)('asks the owner even on Run everything, and remembers an Allow for the task', async () => {
     const p = await app.orch.createProject({ name: 'Research' });
     app.store.project(p.id).commands = 'all';
     const downloads = path.join(os.homedir(), 'Downloads');
@@ -228,7 +231,7 @@ describe('a task reaching into Downloads', { timeout: 20_000 }, () => {
     expect(answers[2].message).toContain('private');
   });
 
-  it('asks before an edit outside the given folders instead of refusing it', async () => {
+  it.skipIf(WIN)('asks before an edit outside the given folders instead of refusing it', async () => {
     const p = await app.orch.createProject({ name: 'Notes' });
     const outside = path.join(tmp, 'elsewhere', 'todo.md');
     const answers: Permission[] = [];

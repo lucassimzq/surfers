@@ -7,7 +7,7 @@
  * The app's copy is the exact version the SDK was built with, from Anthropic's npm package, checked against npm's checksum.
  */
 import { execFile } from 'node:child_process';
-import { tarProgram } from './platform.js';
+import { RM_TREE, tarProgram } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -126,7 +126,7 @@ export class ClaudeForSdk {
       const res = await this.fx(dist.tarball);
       if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
       st.total = Number(res.headers.get('content-length')) || 0;
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
       fs.mkdirSync(tmp, { recursive: true });
       const tgz = path.join(tmp, 'claude.tgz');
       const out = fs.createWriteStream(tgz);
@@ -145,13 +145,13 @@ export class ClaudeForSdk {
       if (!fs.existsSync(bin)) throw new Error('Claude Code was not in the download');
       fs.chmodSync(bin, 0o755);
       const dest = path.join(this.root, version);
-      fs.rmSync(dest, { recursive: true, force: true });
+      fs.rmSync(dest, RM_TREE);
       fs.renameSync(tmp, dest);
       // Older versions the app no longer uses.
-      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.')) fs.rmSync(path.join(this.root, d), { recursive: true, force: true });
+      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.')) fs.rmSync(path.join(this.root, d), RM_TREE);
       this.state = null;
     } catch (e) {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
       this.state = { ...st, state: 'failed', error: (e as Error).message };
     }
   }

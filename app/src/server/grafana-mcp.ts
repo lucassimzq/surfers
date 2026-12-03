@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { RM_TREE } from './platform.js';
 
 export const GRAFANA_MCP_VERSION = '2.3.0';
 /** From mcp-grafana_<version>_checksums.txt on Grafana's GitHub release. */
@@ -150,7 +151,7 @@ export class GrafanaProgram {
       fs.mkdirSync(dir, { recursive: true });
       fs.renameSync(path.join(tmp, 'mcp-grafana'), this.file);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
     return this.file;
   }

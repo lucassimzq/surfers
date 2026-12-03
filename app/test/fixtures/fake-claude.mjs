@@ -7,6 +7,16 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import readline from 'node:readline';
 
 const args = process.argv.slice(2);
+// Like Claude Code, take the long values from files too (the app passes them that way on Windows, cli-engine.ts).
+{
+  const fs = await import('node:fs');
+  const i = args.indexOf('--append-system-prompt-file');
+  if (i >= 0) args.splice(i, 2, '--append-system-prompt', fs.readFileSync(args[i + 1], 'utf8'));
+  for (const name of ['--mcp-config', '--settings']) {
+    const at = args.indexOf(name);
+    if (at >= 0 && !args[at + 1].trimStart().startsWith('{')) args[at + 1] = fs.readFileSync(args[at + 1], 'utf8');
+  }
+}
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 if (args[0] === '--version') {
   console.log('9.9.9 (Claude Code)');

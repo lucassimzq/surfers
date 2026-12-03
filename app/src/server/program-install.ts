@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentId } from '../shared/types.js';
 import { CLAUDE_SCRIPT, CLAUDE_SCRIPT_WIN, GROK_SCRIPT } from '../shared/install-plan.js';
-import { isWin, tarProgram } from './platform.js';
+import { isWin, RM_TREE, tarProgram } from './platform.js';
 
 export type Installable = 'gemini' | 'grok' | 'claude' | 'antigravity';
 export const isInstallable = (a: AgentId): a is Installable => a === 'gemini' || a === 'grok' || a === 'claude' || a === 'antigravity';
@@ -217,7 +217,7 @@ export class ProgramInstalls {
       const want = String(info?.sha512 || '').toLowerCase();
       const url = String(info?.url || '');
       if (!/^[0-9a-f]{128}$/.test(want) || !url.startsWith(AGY_FROM)) throw new Error('Google’s manifest had no checksum or pointed somewhere unexpected, so nothing was downloaded');
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
       fs.mkdirSync(tmp, { recursive: true });
       const tgz = path.join(tmp, 'agy.tar.gz');
       const got = await this.download('antigravity', url, tgz);
@@ -230,7 +230,7 @@ export class ProgramInstalls {
       fs.renameSync(bin, path.join(this.agyRoot, 'agy'));
       if (info.version) fs.writeFileSync(path.join(this.agyRoot, 'version'), String(info.version));
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 
@@ -252,7 +252,7 @@ export class ProgramInstalls {
       const dist = info?.dist;
       const [algo, want] = String(dist?.integrity || '').split('-');
       if (!/^\d+\.\d+\.\d+/.test(version) || algo !== 'sha512' || !want || !/^https:\/\/registry\.npmjs\.org\//.test(dist?.tarball || '')) throw new Error('npm sent no checksum for Gemini CLI, so nothing was downloaded');
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
       fs.mkdirSync(tmp, { recursive: true });
       const tgz = path.join(tmp, 'gemini.tgz');
       if ((await this.download('gemini', dist.tarball, tgz)).base64 !== want) throw new Error('The download didn’t match npm’s checksum, so it was thrown away.');
@@ -260,13 +260,13 @@ export class ProgramInstalls {
       fs.rmSync(tgz);
       if (!fs.existsSync(path.join(tmp, 'package', 'bundle', 'gemini.js'))) throw new Error('Gemini CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
       const dest = path.join(this.root, version);
-      fs.rmSync(dest, { recursive: true, force: true });
+      fs.rmSync(dest, RM_TREE);
       fs.renameSync(tmp, dest);
       // Older copies the app no longer runs.
-      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.') && d !== 'gemini') fs.rmSync(path.join(this.root, d), { recursive: true, force: true });
+      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.') && d !== 'gemini') fs.rmSync(path.join(this.root, d), RM_TREE);
       if (!this.ownGemini()) throw new Error('Couldn’t set up Gemini CLI in the app’s folder.');
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 }

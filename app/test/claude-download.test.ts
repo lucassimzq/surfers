@@ -7,6 +7,9 @@ import { describe, it, expect } from 'vitest';
 import { ClaudeForSdk, sdkVersion, sizeLine } from '../src/server/claude-download';
 import { tarProgram } from '../src/server/platform.js';
 
+// Skipped on Windows for now: the stand-in claude is a shell script.
+const WIN = process.platform === 'win32';
+
 /** An npm-style tarball with package/claude in it, and its sha512 integrity. */
 function tarball(dir: string, body = '#!/bin/sh\necho 9.9.9\n') {
   const src = path.join(dir, 'src');
@@ -33,7 +36,7 @@ describe('Claude Code for the Agent SDK', () => {
     expect(await c.resolve()).toEqual({ path: '/usr/local/bin/claude', from: 'mac' });
   });
 
-  it('downloads the SDK’s version, checks it, and uses it when none is installed', async () => {
+  it.skipIf(WIN)('downloads the SDK’s version, checks it, and uses it when none is installed', async () => {
     const dir = tmp();
     const { data, integrity } = tarball(dir);
     const c = new ClaudeForSdk(path.join(dir, 'data'), npm(data, integrity), async () => undefined);
