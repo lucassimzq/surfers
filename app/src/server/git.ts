@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
 import { pathHit } from './mac-privacy.js';
-import { folderSizeMB, fromGit, isWin, realPath, RM_TREE } from './platform.js';
+import { folderSizeMB, fromGit, isWin, realPath, RM_TREE, MAC } from './platform.js';
 
 export function git(cwd: string, args: string[], timeout = 0): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -46,7 +46,7 @@ export function listFolders(p: string): FolderList {
   try {
     entries = fs.readdirSync(abs, { withFileTypes: true });
   } catch {
-    throw new Error("This Mac won't let the app read that folder");
+    throw new Error(`This ${MAC} won't let the app read that folder`);
   }
   const openedGuarded = guardedByMac(abs, home);
   const folders = entries

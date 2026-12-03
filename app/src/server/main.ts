@@ -7,7 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { cmdQuote, findProgramFile, isWin, startLine } from './platform.js';
+import { cmdQuote, findProgramFile, isWin, startLine, MAC } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
@@ -226,7 +226,7 @@ export async function startApp(opts: AppOptions = {}) {
     let line = 'Not connected · downloads Claude Code when you connect';
     if (found?.from === 'mac') {
       const st = await claudeCodeNow();
-      line = `Not connected · Claude Code${st.version ? ' ' + st.version : ''} is on this Mac${st.signedIn ? ' and signed in' : ''}`;
+      line = `Not connected · Claude Code${st.version ? ' ' + st.version : ''} is on this ${MAC}${st.signedIn ? ' and signed in' : ''}`;
     } else if (found) line = 'Not connected · Claude Code is downloaded';
     return { ready: false, plan: false, key, line, tone: '' as const };
   }
@@ -246,7 +246,7 @@ export async function startApp(opts: AppOptions = {}) {
     claudeModels: {
       ask: async () => {
         const bin = (await findClaude()) || claudeForSdk.ownPath();
-        if (!bin) throw new Error("Claude Code isn't on this Mac");
+        if (!bin) throw new Error(`Claude Code isn't on this ${MAC}`);
         const [list, version] = await Promise.all([askClaudeModels(bin, path.join(dataDir, 'usage')), claudeVersion(bin)]);
         return { list, version };
       },
@@ -687,7 +687,7 @@ export async function startApp(opts: AppOptions = {}) {
       async () => {
         if (engine.kind === 'fake') return { opened: false };
         const bin = await findClaude();
-        if (!bin) throw new HttpError(400, "Claude Code isn't installed on this Mac yet.");
+        if (!bin) throw new HttpError(400, `Claude Code isn't installed on this ${MAC} yet.`);
         if (process.platform !== 'darwin') throw new HttpError(400, `Run "${bin} auth login" in a terminal, then check again.`);
         await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
         return { opened: true };

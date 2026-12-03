@@ -201,7 +201,7 @@ export class ProgramInstalls {
   }
 
   private async downloadAgy() {
-    if (process.platform !== 'darwin' && !this.o.arch) throw new Error('The app installs Antigravity CLI on a Mac only. Install it yourself from antigravity.google.');
+    if (process.platform !== 'darwin' && !this.o.arch) throw new Error(`The app installs Antigravity CLI on a Mac only. Install it yourself from antigravity.google.`);
     const arch = (this.o.arch || process.arch) === 'arm64' ? 'darwin_arm64' : 'darwin_amd64';
     const fx = this.o.fx || fetch;
     const tmp = path.join(this.agyRoot, `.download-${process.pid}`);

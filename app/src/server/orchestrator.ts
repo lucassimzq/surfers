@@ -24,7 +24,7 @@ import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget 
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
-import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings } from './platform.js';
+import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC } from './platform.js';
 import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
@@ -3057,7 +3057,7 @@ export class Orchestrator {
   /** GET /api/prs/:id/file: one file's diff from the pull request's copy. */
   async prFileDiff(prId: string, file: string): Promise<DiffText> {
     const spot = await this.prSpot(this.prById(prId));
-    if (!spot) throw new HttpError(404, 'This pull request has no copy on this Mac.');
+    if (!spot) throw new HttpError(404, `This pull request has no copy on this ${MAC}.`);
     return fileDiff(spot.cwd, spot.base, file, spot.head);
   }
 
@@ -3991,7 +3991,7 @@ export class Orchestrator {
       {
         name: 'make_image',
         description:
-          "Make one image: icons, illustrations, mockups, photos, posters. The owner's chosen image maker draws it (an online service or a model on their Mac). Shows the image in the chat and returns its file path. Online makers take up to a couple of minutes; a model on the Mac can take several.",
+          `Make one image: icons, illustrations, mockups, photos, posters. The owner's chosen image maker draws it (an online service or a model on their ${MAC}). Shows the image in the chat and returns its file path. Online makers take up to a couple of minutes; a model on the ${MAC} can take several.`,
         shape: {
           prompt: z.string().describe('A detailed description: subject, style, colours, composition, and any exact text to show'),
           size: z.enum(['square', 'landscape', 'portrait']).optional().describe('Shape. Empty lets the model choose.'),
@@ -4577,7 +4577,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const p = this.store.project(r.projectId);
     const lateNote =
       !eventPrefix && lateByMs > 5 * 60_000
-        ? `[Scheduled for ${resetLabel(scheduledFor)}; running late at ${resetLabel(Date.now())} after the Mac woke.]\n\n`
+        ? `[Scheduled for ${resetLabel(scheduledFor)}; running late at ${resetLabel(Date.now())} after the ${MAC} woke.]\n\n`
         : '';
     const t = await this.startTask(p, {
       title: r.name,
@@ -4597,7 +4597,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       days_of_week: z.array(z.number().int().min(0).max(6)).optional().describe('For weekly: 0=Sun, 1=Mon ... 6=Sat'),
       day_of_month: z.number().int().min(1).max(31).optional().describe('For monthly: day of month (1-31)'),
       every_minutes: z.number().int().min(15).max(10080).optional().describe('For interval: repeat every N minutes (min 15)'),
-      timezone: z.string().optional().describe('IANA timezone, e.g. Asia/Singapore (defaults to this Mac timezone)'),
+      timezone: z.string().optional().describe(`IANA timezone, e.g. Asia/Singapore (defaults to this ${MAC} timezone)`),
     };
     const toSchedule = (a: {
       kind: RoutineSchedule['kind'];

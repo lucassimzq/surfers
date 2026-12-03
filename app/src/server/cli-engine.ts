@@ -26,7 +26,7 @@ import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
-import { installDirs, isWin, killTree, pathDirs, programFile, realPath, RM_TREE, spawnProgram, startLine } from './platform.js';
+import { installDirs, isWin, killTree, pathDirs, programFile, realPath, RM_TREE, spawnProgram, startLine, MAC } from './platform.js';
 
 const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
@@ -540,7 +540,7 @@ export class CliEngine implements Engine {
 
   private async once(req: TurnRequest): Promise<TurnResult> {
     const bin = await this.find();
-    if (!bin) return { error: "Claude Code isn't installed on this Mac. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts." };
+    if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
     const auto = req.permissionMode === 'auto' && !!req.preCheck;
     const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER });
     const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers } } };

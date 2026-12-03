@@ -9,6 +9,7 @@ import { forwardMessage, freshFrom, lostSession } from './engine.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
+import { MAC } from './platform.js';
 
 /** Runs the app's own rules before auto mode's check model. No decision leaves it to the check model. */
 function preCheckHook(check: NonNullable<TurnRequest['preCheck']>): HookCallback {
@@ -67,7 +68,7 @@ export class SdkEngine implements Engine {
   private async once(req: TurnRequest): Promise<TurnResult> {
     if (!req.apiKey) return { error: 'Add your Claude API key in Settings first.' };
     const exe = await this.claudePath?.();
-    if (this.claudePath && !exe) return { error: 'Claude Code isn’t on this Mac yet. Settings, Agents and models shows its download.' };
+    if (this.claudePath && !exe) return { error: `Claude Code isn’t on this ${MAC} yet. Settings, Agents and models shows its download.` };
     const { query, createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
     const server = createSdkMcpServer({
       name: TOOLS_SERVER,

@@ -17,6 +17,7 @@ import { alreadyHave, findToolServers, foundView } from './mcp-import.js';
 import { CALLBACK_PORTS, McpOAuth, NeedsSignIn, redirectUri, type SignInTarget } from './mcp-oauth.js';
 import type { GoogleBroker } from './google-relay.js';
 import { GrafanaProgram, checkGrafana, grafanaEnv, grafanaSettings, type GrafanaInput } from './grafana-mcp.js';
+import { MAC } from './platform.js';
 
 const GOOGLE_CLIENT = 'mcp:google-client' as const;
 
@@ -685,7 +686,7 @@ function checkUrl(u: unknown): string {
     throw new HttpError(400, 'Paste the full URL, starting with https://');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname))) {
-    throw new HttpError(400, 'Use an https:// URL (plain http only works for this Mac)');
+    throw new HttpError(400, `Use an https:// URL (plain http only works for this ${MAC})`);
   }
   return url.toString();
 }
@@ -703,7 +704,7 @@ function googleSetupHint(s: McpServer): string {
 function shortError(msg: string): string {
   const line = msg.split('\n').map((l) => l.trim()).filter(Boolean).pop() || msg;
   // Windows says it in cmd.exe's words when the command went through a .cmd wrapper.
-  if (/ENOENT|is not recognized as an internal or external command/.test(msg)) return "Couldn't find that command on this Mac";
+  if (/ENOENT|is not recognized as an internal or external command/.test(msg)) return `Couldn't find that command on this ${MAC}`;
   if (/ECONNREFUSED|ENOTFOUND|fetch failed/i.test(msg)) return "Couldn't reach the server";
   if (/timed out/i.test(msg)) return 'No answer after 20 seconds';
   return line.length > 160 ? line.slice(0, 157) + '…' : line;

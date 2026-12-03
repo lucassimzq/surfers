@@ -301,3 +301,6 @@ export function unlinkDir(link: string) {
     fs.rmdirSync(link);
   }
 }
+
+/** What this computer is called in a sentence the owner reads: "this Mac", "this PC". */
+export const MAC = isWin ? 'PC' : 'Mac';

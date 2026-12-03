@@ -57,7 +57,7 @@ function securityCli(stdin: string): Promise<void> {
 
 /** A plain reason for a failed write, without any of security's own output (which holds the secret). */
 export function keychainProblem(stderr: string): string {
-  if (/interaction is not allowed|-25308/i.test(stderr)) return 'The macOS Keychain is locked. Unlock your Mac and try again.';
+  if (/interaction is not allowed|-25308/i.test(stderr)) return `The macOS Keychain is locked. Unlock your Mac and try again.`;
   return "The macOS Keychain didn't save it. Try again, or open Keychain Access to check your login keychain.";
 }
 

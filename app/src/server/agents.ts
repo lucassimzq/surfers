@@ -8,7 +8,7 @@
  * your browser itself and keeps the sign-in (antigravity.ts).
  */
 import { execFile } from 'node:child_process';
-import { installDirs, isWin, pathDirs, programFile, startLine } from './platform.js';
+import { installDirs, isWin, pathDirs, programFile, startLine, MAC } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -308,7 +308,7 @@ export class MainAgents {
       else if (v.codex.state === 'installing') (line = `Downloading Codex… ${v.codex.progress ?? 0}%`), (tone = 'work');
       else if (v.chatgpt) (line = 'Connected · your ChatGPT plan through Codex'), (tone = 'ok');
       else if (key) (line = 'Connected · OpenAI API key, billed per use'), (tone = 'ok');
-      else (line = v.signIn?.error || (installed ? 'Not connected · Codex is on this Mac' : 'Not connected · downloads Codex when you connect')), (tone = v.signIn?.error ? 'need' : '');
+      else (line = v.signIn?.error || (installed ? `Not connected · Codex is on this ${MAC}` : 'Not connected · downloads Codex when you connect')), (tone = v.signIn?.error ? 'need' : '');
       return { ...base, installed, plan: v.chatgpt, ready, line, tone, canPlan: true, canKey: true, waiting: v.signIn?.status === 'waiting' ? 'sign-in' : v.codex.state === 'installing' ? 'install' : undefined, error: v.signIn?.status === 'error' ? v.signIn.error : undefined };
     }
     if (a === 'grok') {
@@ -322,7 +322,7 @@ export class MainAgents {
       if (!bin) (line = 'Not connected · installs Grok Build when you connect'), (tone = '');
       else if (plan) (line = 'Connected · your SuperGrok or X Premium+ plan through Grok Build'), (tone = 'ok');
       else if (key) (line = 'Connected · xAI API key, billed per use'), (tone = 'ok');
-      else (line = waiting === 'sign-in' ? 'Finish signing in, in Terminal' : 'Not connected · Grok Build is on this Mac'), (tone = waiting === 'sign-in' ? 'work' : '');
+      else (line = waiting === 'sign-in' ? 'Finish signing in, in Terminal' : `Not connected · Grok Build is on this ${MAC}`), (tone = waiting === 'sign-in' ? 'work' : '');
       return { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting };
     }
     if (a === 'antigravity') return this.antigravityRow(key, shown, setup);
@@ -332,7 +332,7 @@ export class MainAgents {
     if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, installed: false, plan: false, ready: false, canPlan: false, canKey: true };
     if (!bin) (line = key ? 'Not connected · install Gemini CLI to use your key' : 'Not connected · API key only, installs Gemini CLI'), (tone = key ? 'need' : '');
     else if (key) (line = 'Connected · Gemini API key, billed by Google'), (tone = 'ok');
-    else (line = 'Not connected · Gemini CLI is on this Mac, API key only'), (tone = '');
+    else (line = `Not connected · Gemini CLI is on this ${MAC}, API key only`), (tone = '');
     return { ...base, installed: !!bin, plan: false, ready: !!bin && key, line, tone, canPlan: false, canKey: true };
   }
 
@@ -355,7 +355,7 @@ export class MainAgents {
     if (plan) return { ...out, line: 'Connected · your Google AI plan through Antigravity CLI', tone: 'ok' };
     if (key) return { ...out, line: 'Connected · Gemini API key, billed by Google', tone: 'ok' };
     if (this.agyError) return { ...out, line: this.agyError, tone: 'need', error: this.agyError };
-    return { ...out, line: 'Not connected · Antigravity CLI is on this Mac', tone: '' };
+    return { ...out, line: `Not connected · Antigravity CLI is on this ${MAC}`, tone: '' };
   }
 
   /** Antigravity's Google sign-in, in the background: agy opens your browser; the row shows it waiting. */
@@ -523,7 +523,7 @@ export class MainAgents {
         if (!this.d.claudeModels) throw new Error("Claude Code can't be asked here");
         got = await this.d.claudeModels.ask();
       } else if (a === 'codex') {
-        if (!this.d.codex || !this.d.openai.codexPath()) throw new Error('Codex isn’t on this Mac yet');
+        if (!this.d.codex || !this.d.openai.codexPath()) throw new Error(`Codex isn’t on this ${MAC} yet`);
         got.list = await this.d.codex.models();
       } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));
       else if (a === 'gemini' && this.d.gemini) got.list = await this.d.gemini.models(await this.key(a));

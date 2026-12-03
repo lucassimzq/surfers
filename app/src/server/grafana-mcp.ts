@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RM_TREE } from './platform.js';
+import { RM_TREE, MAC } from './platform.js';
 
 export const GRAFANA_MCP_VERSION = '2.3.0';
 /** From mcp-grafana_<version>_checksums.txt on Grafana's GitHub release. */
@@ -89,9 +89,9 @@ export async function checkGrafana(s: GrafanaSettings, fetchFn: typeof fetch = f
     res = await fetchFn(s.url + '/api/search?limit=1', { headers, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
   } catch (e) {
     const msg = String((e as Error)?.message || e) + ' ' + String((e as { cause?: { code?: string; message?: string } })?.cause?.code || (e as { cause?: Error })?.cause?.message || '');
-    if (/CERT|certificate|self.signed/i.test(msg)) throw new Error(`${host}'s certificate isn't trusted by this Mac`);
-    if (/timeout|aborted/i.test(msg)) throw new Error(`${host} didn't answer in 15 seconds. Is this Mac on the same network (or Tailscale)?`);
-    throw new Error(`Couldn't reach ${host}. Check the address, and that this Mac can open it.`);
+    if (/CERT|certificate|self.signed/i.test(msg)) throw new Error(`${host}'s certificate isn't trusted by this ${MAC}`);
+    if (/timeout|aborted/i.test(msg)) throw new Error(`${host} didn't answer in 15 seconds. Is this ${MAC} on the same network (or Tailscale)?`);
+    throw new Error(`Couldn't reach ${host}. Check the address, and that this ${MAC} can open it.`);
   }
   if (res.status === 401) throw new Error('token' in s.auth ? 'Grafana didn’t accept the token' : 'Grafana didn’t accept the username or password');
   if (res.status === 403) throw new Error('Signed in, but this account can’t read dashboards. Give the service account the Viewer role or higher.');
@@ -132,7 +132,7 @@ export class GrafanaProgram {
 
   private async install(): Promise<string> {
     const build = this.build;
-    if (!build) throw new Error('Grafana’s server has no build for this Mac');
+    if (!build) throw new Error(`Grafana’s server has no build for this ${MAC}`);
     let data: Buffer;
     try {
       data = await this.get(build.url);

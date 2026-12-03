@@ -4,6 +4,7 @@ import { SHARED_MEMORY } from '../shared/types.js';
 import { cleanPath, fileMarkdown, libraryOf, memoryTree, titleFromPath, type Library } from '../shared/memory.js';
 import type { ToolSpec } from './engine.js';
 import { HttpError, newId } from './store.js';
+import { MAC } from './platform.js';
 
 /**
  * Memory as a library of short files (docs/spec.md, Memory). Each project has its own library and every
@@ -427,7 +428,7 @@ export class MemoryLibrary {
 
   /** What the sorting agent is told. */
   sortSystem(): string {
-    return `You sort an owner's memory notes into a small library of markdown files for Surfers, a Mac app. Sessions will start with only a one-line index of the files (path and summary) and open a file when they need it, so good paths and summaries matter most.
+    return `You sort an owner's memory notes into a small library of markdown files for Surfers, a ${MAC === 'PC' ? 'Windows' : 'Mac'} app. Sessions will start with only a one-line index of the files (path and summary) and open a file when they need it, so good paths and summaries matter most.
 
 Rules:
 - Group the notes by topic into a few files in folders, like git/rules.md, design/rules.md, product/<feature>.md, testing/notes.md. Two to eight notes per file is good; avoid a file for each note. Put notes into a file that already exists when it fits.
