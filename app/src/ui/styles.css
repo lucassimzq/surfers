@@ -159,10 +159,11 @@ button, input, textarea { font: inherit; color: inherit; }
    (dialogs, menus, toasts, z-index 18 and up) still sit above it. */
 .head { position: relative; z-index: 10; }
 .head h1, .head h2 { min-width: 0; margin: 0; font-size: 15px; font-weight: 560; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* Breathable title pill: transparent on the sheet by default, soft tinted capsule on hover or when details are open. */
-.head-pill { position: relative; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px 0 7px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); }
+/* The title pill: always a soft tinted capsule, frosted, because the chat's messages scroll up underneath it (see
+   .main > .col > .chatbody > .scroll). One step brighter on hover or while Details is open. */
+.head-pill { position: relative; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px 0 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 72%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); color: var(--ink); transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
 .head-pill.is-task { padding: 0 14px; }
-.head-pill:hover, .head-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--raised) 72%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent); }
+.head-pill:hover, .head-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 82%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
 .head-pill > :first-child { flex: none; }
 .head-pill > .sicon { margin-left: 2px; }
 .head-at { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 450; color: var(--ink3); white-space: pre; }
@@ -190,8 +191,15 @@ button, input, textarea { font: inherit; color: inherit; }
    column too) and everything inside, including parts the Mac app (WebKit) draws on their own layers, which used to
    show through a painted fade with a hard edge. The right 8px (the scrollbar, see ::-webkit-scrollbar) stays
    unmasked. The column ends with room for the fade, so the last message rests above it, with its Copy card. */
-.chatbody > .scroll { --fade-t: 16px; --fade-b: 32px; -webkit-mask: linear-gradient(#000, #000) right / 8px 100% no-repeat, linear-gradient(to bottom, transparent, #000 var(--fade-t), #000 calc(100% - var(--fade-b)), transparent) left / calc(100% - 8px) 100% no-repeat; mask: linear-gradient(#000, #000) right / 8px 100% no-repeat, linear-gradient(to bottom, transparent, #000 var(--fade-t), #000 calc(100% - var(--fade-b)), transparent) left / calc(100% - 8px) 100% no-repeat; }
+.chatbody > .scroll { --fade-t: 16px; --fade-b: 32px; -webkit-mask: linear-gradient(#000, #000) right / 8px 100% no-repeat, linear-gradient(to bottom, transparent var(--fade-s, 0px), #000 calc(var(--fade-s, 0px) + var(--fade-t)), #000 calc(100% - var(--fade-b)), transparent) left / calc(100% - 8px) 100% no-repeat; mask: linear-gradient(#000, #000) right / 8px 100% no-repeat, linear-gradient(to bottom, transparent var(--fade-s, 0px), #000 calc(var(--fade-s, 0px) + var(--fade-t)), #000 calc(100% - var(--fade-b)), transparent) left / calc(100% - 8px) 100% no-repeat; }
 .chatcol::after { content: ""; flex: none; height: 44px; margin-top: -14px; pointer-events: none; }
+/* In the sheet's own chat (a crew member's or a group's), the messages run up under the header to the top of the
+   sheet, fading out from just below the header up to the pill's middle line (--fade-s), for more reading room. Only the scroll area moves up: the
+   header keeps its place (and the window drag), and .chatbody, which the artifact viewer measures, stays below it.
+   The column starts lower by the same amount, so the first message still opens below the pill; scroll-padding keeps
+   jumps to a message (flashMessage, Find) clear of it. The header passes wheel scrolls on (onWheel in frame.tsx). */
+.main > .col > .chatbody > .scroll { --head-h: 54px; --fade-s: calc(var(--head-h) / 2); --fade-t: 32px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
+.main > .col > .chatbody > .scroll > .chatcol { padding-top: calc(var(--head-h) + 20px); }
 
 /* chat */
 .bubble { align-self: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); background: var(--ink); color: var(--on-ink); border-radius: 18px; padding: 12px 18px; margin: 6px 0 4px; overflow-wrap: anywhere; }
