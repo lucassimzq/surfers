@@ -10,6 +10,7 @@
 | App on Windows | Windows | always | `npm ci`, typecheck, build in `app/`. Tests run too but only report for now (the failed ones are listed on the run's summary page) |
 | Relay | Linux | always | typecheck, tests, and a dry-run bundle of the Worker |
 | Mac shell | macOS | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then `make app` with its bundle checks |
+| Windows shell | Windows | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then the NSIS installer (`node app/src-tauri/scripts/build-windows.mjs`). The unsigned installer stays on the run for a week as **Surfers-windows-installer**, to try on a PC |
 | iPhone | macOS | `ios/**` | `make -C ios test` on the newest Xcode and simulator |
 | Sandbox image | Linux | Dockerfile, server code | `docker build` of `scripts/Dockerfile.node`, no push |
 | **CI ok** | Linux | always | passes when every job above passed or was skipped |

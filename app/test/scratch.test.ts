@@ -155,7 +155,7 @@ describe('the scratch folder itself', () => {
   });
 
   it('is named in one short rule in the task prompt', () => {
-    expect(scratchRule('/x/t_1')).toBe("- Put temporary files (test output, screenshots, downloads, scratch scripts) in $TMPDIR, your own scratch folder at /x/t_1. Don't use /tmp. Don't delete temporary files; the app clears your scratch folder when the task is done.\n");
+    expect(scratchRule('/x/t_1')).toBe(`- Put temporary files (test output, screenshots, downloads, scratch scripts) in $TMPDIR, your own scratch folder at /x/t_1. Don't use ${process.platform === 'win32' ? 'the system temp folder' : '/tmp'}. Don't delete temporary files; the app clears your scratch folder when the task is done.\n`);
   });
 });
 

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
 import { pathHit } from './mac-privacy.js';
-import { folderSizeMB, fromGit, isWin, realPath } from './platform.js';
+import { folderSizeMB, fromGit, isWin, realPath, RM_TREE } from './platform.js';
 
 export function git(cwd: string, args: string[], timeout = 0): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -304,6 +304,20 @@ function conflictText(base: string, e: unknown): string {
 
 export async function removeWorktree(repo: string, wt: string): Promise<void> {
   await git(repo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+  // Windows won't remove a folder while any program stands in it, and the app's own git calls (a status check
+  // for the changes list) stand in a copy for a moment each. So there the removal is tried again a few times,
+  // and what is still left goes with the folder itself; the prune below then drops git's record of it.
+  for (let i = 0; isWin && i < 5 && fs.existsSync(wt); i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    await git(repo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+  }
+  if (isWin && fs.existsSync(wt)) {
+    try {
+      fs.rmSync(wt, RM_TREE);
+    } catch {
+      // Still held: it stays on disk, listed under leftover copies, and can be cleared from there later.
+    }
+  }
   await git(repo, ['worktree', 'prune']).catch(() => undefined);
 }
 
