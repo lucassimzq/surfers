@@ -248,8 +248,11 @@ describe('the PR workspace endpoints', () => {
   });
 
   afterEach(async () => {
+    // A merge resolves the task, which tidies its copy in the background; let that finish before deleting, and retry
+    // the delete in case git is still writing objects (ENOTEMPTY on slow CI runners).
+    await app.orch.idle();
     await app.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   async function taskWithPr() {
