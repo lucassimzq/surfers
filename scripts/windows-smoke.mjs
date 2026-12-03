@@ -103,6 +103,8 @@ async function run(name, env) {
       tools.close();
     }
   } finally {
+    // Quitting from here on is our doing, not the app's.
+    app.removeAllListeners('exit');
     try { execFileSync('taskkill', ['/pid', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already gone */ }
     await sleep(1500);
   }
