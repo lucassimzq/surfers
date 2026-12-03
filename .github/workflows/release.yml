@@ -34,7 +34,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       sha: ${{ steps.v.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -79,10 +79,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.check.outputs.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -92,7 +92,7 @@ jobs:
         with:
           workspaces: app/src-tauri
       - run: node app/src-tauri/scripts/build-windows.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-installer
           path: app/src-tauri/target/release/bundle/nsis/*-setup.exe
@@ -110,13 +110,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
       - name: main is still the commit that was checked
         run: test "$(git rev-parse HEAD)" = "${{ needs.check.outputs.sha }}" || { echo "::error::main moved on while this waited for approval. The newer commit's CI run starts a new release."; exit 1; }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -152,7 +152,7 @@ jobs:
           [ -n "$ASC_KEY_P8" ] || { echo "::error::The ASC_KEY_P8 secret is missing (docs/releasing.md)"; exit 1; }
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/notary.p8"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-installer
           path: ${{ runner.temp }}/windows

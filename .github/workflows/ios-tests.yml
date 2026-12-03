@@ -30,7 +30,7 @@ jobs:
     runs-on: ${{ vars.IOS_RUNNER || vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The newest Xcode on the runner. The tests want the newest iOS runtime (see ios/Makefile).
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
       - run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
@@ -61,7 +61,7 @@ jobs:
               echo "No result bundle was produced (the test step likely timed out before finishing)." | tee -a "$GITHUB_STEP_SUMMARY"
             fi
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.tests.outcome == 'failure'
         with:
           name: ios-tests.xcresult
