@@ -34,7 +34,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       sha: ${{ steps.v.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
@@ -80,13 +80,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
       - name: main is still the commit that was checked
         run: test "$(git rev-parse HEAD)" = "${{ needs.check.outputs.sha }}" || { echo "::error::main moved on while this waited for approval. The newer commit's CI run starts a new release."; exit 1; }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
