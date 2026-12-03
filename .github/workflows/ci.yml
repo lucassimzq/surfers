@@ -130,29 +130,40 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       # The newest Xcode on the runner. The tests want the newest iOS runtime (see ios/Makefile).
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
-      - run: brew install xcodegen
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+      # Build once for the runner's simulator arch (app + tests) before any simulator boots, then run test-without-building
+      # so Xcode doesn't compile the app three times or fight a booting simulator for CPU.
       # The app has to build. The tests only report for now: the layout and smoothness ones are tuned to iOS 27 (Xcode 27.1
       # on your Mac) and GitHub's Macs have older Xcode, so they fail there. Make them required once runners have Xcode 27.
-      - run: make -C ios build
-      - id: tests
+      - name: Build app and tests
+        timeout-minutes: 10
+        run: make -C ios build-tests DERIVED_DATA="$RUNNER_TEMP/ios-dd"
+      - name: Run tests
+        id: tests
         continue-on-error: true
-        run: make -C ios test TEST_FLAGS="-quiet -resultBundlePath $RUNNER_TEMP/ios-tests.xcresult"
-      # -quiet hides which tests failed, so list them from the results, and keep the bundle to open in Xcode.
+        timeout-minutes: 15
+        run: make -C ios test-only DERIVED_DATA="$RUNNER_TEMP/ios-dd" TEST_FLAGS="-resultBundlePath $RUNNER_TEMP/ios-tests.xcresult -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 240"
+      # List failed tests cleanly at the end, and keep the bundle to open in Xcode.
       - name: Failed tests
         if: steps.tests.outcome == 'failure'
         run: |
-          echo "::warning::Some iPhone tests failed on GitHub's older Xcode (report only, not blocking). The list is in this step's log."
-          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ios-tests.xcresult" --compact | jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Failed") | "\(.name): \([.children[]? | select(.nodeType == "Failure Message") | .name] | join(" | "))"' || true
+          echo "::warning::Some iPhone tests failed or timed out on GitHub's older Xcode (report only, not blocking). The list is in this step's log."
+          if [ -d "$RUNNER_TEMP/ios-tests.xcresult" ]; then
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ios-tests.xcresult" --compact | jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Failed") | "\(.name): \([.children[]? | select(.nodeType == "Failure Message") | .name] | join(" | "))"' || true
+          else
+            echo "No result bundle was produced (the test step likely timed out before finishing)."
+          fi
       - uses: actions/upload-artifact@v4
         if: steps.tests.outcome == 'failure'
         with:
           name: ios-tests.xcresult
           path: ${{ runner.temp }}/ios-tests.xcresult
+          if-no-files-found: ignore
           retention-days: 7
 
   image:
