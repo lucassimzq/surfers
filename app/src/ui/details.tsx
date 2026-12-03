@@ -20,7 +20,7 @@ import { memoryTree, memoryUnseen } from '../shared/memory';
 import { snapNow } from './snap-now';
 import { skillsOf, skillsUnseen } from '../shared/skills';
 import { RepoAttachPicker } from './dialogs';
-import { openDiffViewer } from './diff-viewer';
+import { openPrWorkspace } from './pr-workspace';
 import { PrDot, PrWords } from './ui';
 import { prLabel } from './task-prs';
 
@@ -633,7 +633,7 @@ function ReposPage({ ctx, project }: { ctx: Ctx; project: Project }) {
                   <b>{r.title || prLabel(r)}</b>
                   <span className="prrow-st"><PrDot pr={r} /><PrWords pr={r} /><span className="faint">· {prLabel(r)}</span></span>
                 </button>
-                <button type="button" className="btn small quiet" onClick={() => openDiffViewer(r.taskId, r.folderName)}>Diff</button>
+                <button type="button" className="btn small quiet" onClick={() => openPrWorkspace('lead:' + project.id, r.id)}>Open</button>
               </div>
             ))}
           </div>

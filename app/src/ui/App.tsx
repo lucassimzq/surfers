@@ -10,7 +10,6 @@ import { escapeTaken } from './escape';
 import { Icon, StatusIcon, when } from './ui';
 import { ProjectAvatar } from './avatar';
 import { Board, Chat, TaskPanel, deleteTask, editNext, taskMenu } from './views';
-import { DiffViewerHost } from './diff-viewer';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow } from './groups';
@@ -1109,7 +1108,6 @@ export function App() {
       <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => arm(id, 3000)} />
       {signSheet && relayView && <SignInSheet v={relayView} setV={setRelayView} onClose={closeSignSheet} />}
       <ApproveHost v={relayView} setV={setRelayView} />
-      <DiffViewerHost ctx={ctx} />
       <MenuHost />
     </div>
   );

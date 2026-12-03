@@ -1,4 +1,4 @@
-import type { Folder, PullRequest } from '../shared/types.js';
+import type { Folder, HostFile, PrCheck, PrComment, PrDetails, PrReview, PullRequest } from '../shared/types.js';
 import type { Secrets } from './secrets.js';
 import { HostHints, RateLimited, isRateLimit } from './pr-poll.js';
 import { type GhRun, ghFetch } from './gh-cli.js';
@@ -15,7 +15,16 @@ export interface HostApi {
   findPr(f: Folder, branch: string): Promise<FoundPr | undefined>;
   /** Merges an open pull request on the host. Throws with the host's reason when it can't (checks, conflicts, rules). */
   mergePr(f: Folder, number: number, method: MergeMethod): Promise<void>;
+  /** For the PR workspace: checks, reviews and comments. Pieces the host refuses are left empty. */
+  details?(f: Folder, number: number): Promise<HostDetails>;
+  /** The pull request's changed files with their patches, for one with no copy on this Mac. */
+  files?(f: Folder, number: number): Promise<HostFile[]>;
+  /** The end of a CI job's log, around its first error. */
+  jobLog?(f: Folder, job: number): Promise<string>;
+  /** Runs a CI job again. */
+  rerunJob?(f: Folder, job: number): Promise<void>;
 }
+export type HostDetails = Omit<PrDetails, 'prId' | 'at' | 'error'>;
 export type MergeMethod = 'squash' | 'merge' | 'rebase';
 export type PrStatus = { state: PullRequest['state']; checks: PullRequest['checks']; headSha?: string; base?: string; draft?: boolean; mergeable?: PullRequest['mergeable'] };
 export type FoundPr = { number: number; url: string; title: string; state: PullRequest['state']; base: string; draft: boolean; headSha?: string };
@@ -138,6 +147,193 @@ export class GitHub implements HostApi {
       body: JSON.stringify({ merge_method: method }),
     });
   }
+  /**
+   * Everything the PR workspace shows from GitHub, asked at once: the pull request, its latest commit's check runs and
+   * statuses, reviews, line comments, conversation comments, and how far behind its base it is. A piece GitHub
+   * refuses is left empty; a rate limit throws, like refresh.
+   */
+  async details(fo: Folder, number: number): Promise<HostDetails> {
+    const repo = `${this.base}/repos/${fo.owner}/${fo.repo}`;
+    const get = (url: string) => conditional(this.f, url, this.h(), this.hints);
+    const pr = await get(`${repo}/pulls/${number}`);
+    const sha = pr.head?.sha;
+    const [runs, status, reviews, lineNotes, talk, compare] = await Promise.allSettled([
+      sha ? get(`${repo}/commits/${sha}/check-runs?per_page=100`) : Promise.resolve({}),
+      sha ? get(`${repo}/commits/${sha}/status`) : Promise.resolve({}),
+      get(`${repo}/pulls/${number}/reviews?per_page=100`),
+      get(`${repo}/pulls/${number}/comments?per_page=100`),
+      get(`${repo}/issues/${number}/comments?per_page=100`),
+      sha && pr.base?.ref && pr.state === 'open' ? get(`${repo}/compare/${encodeURIComponent(pr.base.ref)}...${sha}`) : Promise.resolve({}),
+    ]);
+    for (const r of [runs, status, reviews, lineNotes, talk, compare]) if (r.status === 'rejected' && r.reason instanceof RateLimited) throw r.reason;
+    const ok = <T>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
+    const checks = [...githubChecks(ok(runs)?.check_runs || []), ...githubStatuses(ok(status)?.statuses || [])];
+    const comments = [...githubLineComments(ok(lineNotes) || []), ...githubTalk(ok(talk) || [])].sort((a, b) => a.at - b.at);
+    return {
+      body: pr.body || undefined,
+      author: pr.user?.login,
+      createdAt: time(pr.created_at),
+      additions: pr.additions,
+      deletions: pr.deletions,
+      changedFiles: pr.changed_files,
+      commits: pr.commits,
+      ...(typeof ok(compare)?.behind_by === 'number' ? { behindBy: ok(compare).behind_by } : {}),
+      checks,
+      reviews: githubReviews(ok(reviews) || []),
+      comments,
+    };
+  }
+  async files(fo: Folder, number: number): Promise<HostFile[]> {
+    const list: any[] = await conditional(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls/${number}/files?per_page=100`, this.h(), this.hints);
+    const st: Record<string, HostFile['status']> = { added: 'A', removed: 'D', renamed: 'R', modified: 'M', changed: 'M', copied: 'A' };
+    return list.map((x) => ({
+      path: x.filename,
+      added: x.additions || 0,
+      removed: x.deletions || 0,
+      status: st[x.status] || 'M',
+      ...(x.previous_filename ? { from: x.previous_filename } : {}),
+      ...(x.patch ? { patch: x.patch } : {}),
+    }));
+  }
+  async jobLog(fo: Folder, job: number): Promise<string> {
+    // GitHub answers with a redirect to the raw log, which gh follows.
+    const res = await this.f(`${this.base}/repos/${fo.owner}/${fo.repo}/actions/jobs/${job}/logs`, { headers: this.h() });
+    const text = await res.text();
+    if (!res.ok) throw new HostError(res.status, res.status === 410 || res.status === 404 ? 'GitHub no longer has this log.' : `${res.status} ${text.slice(0, 200)}`);
+    return logTail(text);
+  }
+  async rerunJob(fo: Folder, job: number): Promise<void> {
+    await call(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/actions/jobs/${job}/rerun`, {
+      method: 'POST',
+      headers: { ...this.h(), 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  }
+}
+
+const time = (s: unknown): number | undefined => {
+  const n = typeof s === 'string' ? Date.parse(s) : NaN;
+  return Number.isFinite(n) ? n : undefined;
+};
+
+/** The first line or two of what a check said about itself. */
+const short = (s: unknown): string | undefined => {
+  const t = String(s || '').replace(/<[^>]+>/g, '').trim();
+  return t ? t.split('\n').filter((l) => l.trim()).slice(0, 2).join(' ').slice(0, 200) : undefined;
+};
+
+/**
+ * GitHub check runs as checks. A re-run makes a new run with the same name, so only the newest of each name counts.
+ * A GitHub Actions run's id is its job's id, so its log can be read and the job re-run.
+ */
+export function githubChecks(runs: any[]): PrCheck[] {
+  const newest = new Map<string, any>();
+  for (const c of runs) {
+    const key = (c.app?.slug || '') + '/' + c.name;
+    const had = newest.get(key);
+    if (!had || (time(c.started_at) || 0) > (time(had.started_at) || 0)) newest.set(key, c);
+  }
+  return [...newest.values()].map((c) => {
+    const state: PrCheck['state'] =
+      c.status !== 'completed'
+        ? c.status === 'queued' || c.status === 'waiting' || c.status === 'pending' || c.status === 'requested'
+          ? 'queued'
+          : 'running'
+        : c.conclusion === 'success'
+          ? 'pass'
+          : c.conclusion === 'skipped'
+            ? 'skipped'
+            : c.conclusion === 'neutral' || c.conclusion === 'stale'
+              ? 'neutral'
+              : 'fail';
+    return {
+      id: String(c.id),
+      name: c.name,
+      ...(c.app?.name ? { app: c.app.name } : {}),
+      state,
+      ...(time(c.started_at) ? { startedAt: time(c.started_at) } : {}),
+      ...(c.status === 'completed' && time(c.completed_at) ? { finishedAt: time(c.completed_at) } : {}),
+      ...(c.html_url || c.details_url ? { url: c.html_url || c.details_url } : {}),
+      ...(c.conclusion === 'cancelled' ? { summary: 'Cancelled' } : short(c.output?.title || c.output?.summary) ? { summary: short(c.output?.title || c.output?.summary) } : {}),
+      ...(c.app?.slug === 'github-actions' ? { job: Number(c.id) } : {}),
+    };
+  });
+}
+
+/** Older commit statuses (CI services that don't use check runs) as checks. */
+export function githubStatuses(list: any[]): PrCheck[] {
+  const seen = new Set<string>();
+  const out: PrCheck[] = [];
+  for (const s of list) {
+    // Newest first already; one per context.
+    if (seen.has(s.context)) continue;
+    seen.add(s.context);
+    const state: PrCheck['state'] = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'running' : 'fail';
+    out.push({
+      id: 'status:' + s.context,
+      name: s.context,
+      state,
+      ...(time(s.created_at) ? { startedAt: time(s.created_at) } : {}),
+      ...(state !== 'running' && time(s.updated_at) ? { finishedAt: time(s.updated_at) } : {}),
+      ...(s.target_url ? { url: s.target_url } : {}),
+      ...(short(s.description) ? { summary: short(s.description) } : {}),
+    });
+  }
+  return out;
+}
+
+const REVIEW_STATE: Record<string, PrReview['state']> = { APPROVED: 'approved', CHANGES_REQUESTED: 'changes', COMMENTED: 'commented', DISMISSED: 'dismissed' };
+
+/** Reviews, newest last. Pending ones (not sent yet) and empty "commented" ones (only line comments) are left out. */
+export function githubReviews(list: any[]): PrReview[] {
+  return list
+    .filter((r) => REVIEW_STATE[r.state] && !(r.state === 'COMMENTED' && !String(r.body || '').trim()))
+    .map((r) => ({
+      id: String(r.id),
+      user: r.user?.login || 'someone',
+      state: REVIEW_STATE[r.state],
+      at: time(r.submitted_at) || 0,
+      ...(String(r.body || '').trim() ? { body: String(r.body).trim() } : {}),
+      ...(r.html_url ? { url: r.html_url } : {}),
+    }));
+}
+
+export function githubLineComments(list: any[]): PrComment[] {
+  return list.map((c) => ({
+    id: String(c.id),
+    user: c.user?.login || 'someone',
+    body: String(c.body || ''),
+    at: time(c.created_at) || 0,
+    path: c.path,
+    ...((c.line ?? c.original_line) ? { line: c.line ?? c.original_line } : {}),
+    side: c.side === 'LEFT' ? ('old' as const) : ('new' as const),
+    ...(c.html_url ? { url: c.html_url } : {}),
+    ...(c.line == null ? { outdated: true } : {}),
+  }));
+}
+
+function githubTalk(list: any[]): PrComment[] {
+  return list.map((c) => ({ id: 'talk:' + c.id, user: c.user?.login || 'someone', body: String(c.body || ''), at: time(c.created_at) || 0, ...(c.html_url ? { url: c.html_url } : {}) }));
+}
+
+const LOG_MAX = 8000;
+
+/**
+ * The part of a CI log worth showing: up to its first error (the 30 lines before, a few after), else its last 40 lines.
+ * Timestamps and GitHub's ##[group] markers come off.
+ */
+export function logTail(raw: string): string {
+  const lines = raw
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((l) => l.replace(/^﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, ''))
+    .filter((l) => !/^##\[(end)?group\]/.test(l) || /^##\[group\]Run /.test(l))
+    .map((l) => l.replace(/^##\[group\]/, ''));
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const err = lines.findIndex((l) => /^##\[error\]/.test(l));
+  const part = err >= 0 ? lines.slice(Math.max(0, err - 30), err + 6) : lines.slice(-40);
+  const text = part.map((l) => l.replace(/^##\[(error|warning|notice)\]/, '$1: ')).join('\n');
+  return text.length > LOG_MAX ? text.slice(-LOG_MAX) : text;
 }
 
 export class Bitbucket implements HostApi {
@@ -185,6 +381,28 @@ export class Bitbucket implements HostApi {
     if (!pr) return undefined;
     const state: PullRequest['state'] = pr.state === 'MERGED' ? 'merged' : pr.state === 'OPEN' ? 'open' : 'closed';
     return { number: pr.id, url: pr.links?.html?.href, title: pr.title, state, base: pr.destination?.branch?.name, draft: !!pr.draft, headSha: pr.source?.commit?.hash };
+  }
+  /** Bitbucket's builds (statuses) and who approved or asked for changes. Comments stay on Bitbucket. */
+  async details(fo: Folder, number: number): Promise<HostDetails> {
+    const repo = `${this.base}/repositories/${fo.owner}/${fo.repo}/pullrequests/${number}`;
+    const pr = await conditional(this.f, repo, this.h(), this.hints);
+    const st = await conditional(this.f, `${repo}/statuses`, this.h(), this.hints).catch((e) => {
+      if (e instanceof RateLimited) throw e;
+      return { values: [] };
+    });
+    const checks: PrCheck[] = (st.values || []).map((s: any) => ({
+      id: 'status:' + (s.key || s.name),
+      name: s.name || s.key,
+      state: s.state === 'SUCCESSFUL' ? 'pass' : s.state === 'INPROGRESS' ? 'running' : 'fail',
+      ...(time(s.created_on) ? { startedAt: time(s.created_on) } : {}),
+      ...(s.state !== 'INPROGRESS' && time(s.updated_on) ? { finishedAt: time(s.updated_on) } : {}),
+      ...(s.url ? { url: s.url } : {}),
+      ...(short(s.description) ? { summary: short(s.description) } : {}),
+    }));
+    const reviews: PrReview[] = (pr.participants || [])
+      .filter((x: any) => x.approved || x.state === 'changes_requested')
+      .map((x: any) => ({ id: x.user?.uuid || x.user?.display_name, user: x.user?.display_name || 'someone', state: x.approved ? 'approved' : 'changes', at: time(x.participated_on) || 0 }));
+    return { body: pr.description || undefined, author: pr.author?.display_name, createdAt: time(pr.created_on), checks, reviews, comments: [] };
   }
   async mergePr(fo: Folder, number: number, method: MergeMethod) {
     const strategy = method === 'squash' ? 'squash' : method === 'rebase' ? 'rebase_merge' : 'merge_commit';

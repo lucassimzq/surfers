@@ -1059,7 +1059,15 @@ export async function startApp(opts: AppOptions = {}) {
     ['GET', /^\/api\/dev\/recordings\/([\w-]+)\/(rec_[0-9a-f]+)$/, async (m) => ({ calls: await dev().read(m[1], m[2]) })],
     ['POST', /^\/api\/projects\/([\w-]+)\/show$/, async (m, b) => showFolder(orch.folderToShow('project', m[1], b.folder ? String(b.folder) : undefined))],
     ['GET', /^\/api\/tasks\/([\w-]+)\/review$/, async (m) => orch.review(m[1])],
-    ['GET', /^\/api\/tasks\/([\w-]+)\/diff$/, async (m) => orch.taskDiff(m[1])],
+    // The PR workspace (pr-workspace.tsx, docs/phone-api.md): changes straight from the task's copy, PR details from the host.
+    ['GET', /^\/api\/tasks\/([\w-]+)\/changes$/, async (m) => orch.taskChanges(m[1])],
+    ['GET', /^\/api\/tasks\/([\w-]+)\/changes\/file$/, async (m, _b, url) => orch.taskFileDiff(m[1], url.searchParams.get('folder') || '', url.searchParams.get('path') || '')],
+    ['GET', /^\/api\/prs\/([\w-]+)\/changes$/, async (m) => orch.prChanges(m[1])],
+    ['GET', /^\/api\/prs\/([\w-]+)\/file$/, async (m, _b, url) => orch.prFileDiff(m[1], url.searchParams.get('path') || '')],
+    ['GET', /^\/api\/prs\/([\w-]+)\/details$/, async (m, _b, url) => orch.prDetails(m[1], url.searchParams.get('fresh') === '1')],
+    ['GET', /^\/api\/prs\/([\w-]+)\/checks\/(\d+)\/log$/, async (m) => orch.prCheckLog(m[1], Number(m[2]))],
+    ['POST', /^\/api\/prs\/([\w-]+)\/checks\/(\d+)\/rerun$/, async (m) => orch.prRerun(m[1], Number(m[2]))],
+    ['POST', /^\/api\/prs\/([\w-]+)\/untrack$/, async (m) => orch.untrackPr(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/merge$/, async (m) => orch.merge(m[1])],
     // Merge on a Ready notification: the same as merge_task (pull requests merged on their host, local repos here).
     ['POST', /^\/api\/tasks\/([\w-]+)\/merge-task$/, async (m) => ({ said: await orch.mergeFromNote(m[1]) })],

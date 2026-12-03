@@ -527,6 +527,8 @@ struct WorktreeRef: Decodable, Hashable {
     var inPlace: Bool?
     /// Files you hadn't committed in your folder when the copy was made. They aren't in the copy.
     var leftOut: [String]?
+    /// Files the task changed so far (the first 300), from the Mac after each turn. Missing on older Macs.
+    @Lenient var changed: [String]? = nil
 }
 
 struct CopySetup: Decodable, Hashable {

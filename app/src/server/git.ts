@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
+import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
 import { pathHit } from './mac-privacy.js';
 
 export function git(cwd: string, args: string[], timeout = 0): Promise<string> {
@@ -391,6 +391,50 @@ export function folderMB(dir: string): Promise<number | undefined> {
   });
 }
 
+/**
+ * What changed since base, for the PR workspace: with head, between two commits (a removed copy's branch); without,
+ * the copy as it is now, uncommitted and new files included, so nothing has to be committed first. Local only:
+ * three quick git commands, no fetch. Paths come NUL-separated so odd names stay whole.
+ */
+export async function copyChanges(cwd: string, base: string, head?: string): Promise<{ files: ChangeFile[]; uncommitted: number }> {
+  const range = head ? [base, head] : [base];
+  const [num, names, status] = await Promise.all([
+    git(cwd, ['diff', '--numstat', '-z', '--no-renames', ...range, '--']),
+    git(cwd, ['diff', '--name-status', '-z', '--no-renames', ...range, '--']),
+    head ? Promise.resolve('') : git(cwd, ['status', '--porcelain', '-z', '--untracked-files=all']).catch(() => ''),
+  ]);
+  const files = new Map<string, ChangeFile>();
+  for (const rec of num.split('\0')) {
+    const m = /^(-|\d+)\t(-|\d+)\t(.+)$/s.exec(rec);
+    if (m) files.set(m[3], { path: m[3], added: m[1] === '-' ? 0 : Number(m[1]), removed: m[2] === '-' ? 0 : Number(m[2]) });
+  }
+  const parts = names.split('\0');
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const f = files.get(parts[i + 1]);
+    const s = parts[i][0];
+    if (f && (s === 'A' || s === 'D' || s === 'M')) f.status = s;
+  }
+  let uncommitted = 0;
+  const recs = status.split('\0');
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i];
+    if (r.length < 4) continue;
+    const p = r.slice(3);
+    if (r[0] === 'R' || r[0] === 'C') i++; // its old path comes next
+    if (isOurFolder(p)) continue;
+    uncommitted++;
+    if (r.startsWith('??') && !files.has(p)) {
+      let n = 0;
+      try {
+        const buf = fs.readFileSync(path.join(cwd, p));
+        n = buf.includes(0) ? 0 : buf.toString('utf8').split('\n').length;
+      } catch {}
+      files.set(p, { path: p, added: n, removed: 0, status: 'A' });
+    }
+  }
+  return { files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)), uncommitted };
+}
+
 const MAX_DIFF_CHARS = 160_000;
 
 /**
@@ -398,6 +442,9 @@ const MAX_DIFF_CHARS = 160_000;
  * Falls back to synthesizing a unified diff for brand-new untracked files when diffing against working tree.
  */
 export async function fileDiff(cwd: string, baseCommit: string, relPath: string, head?: string): Promise<{ diff: string; binary?: boolean; truncated?: boolean }> {
+  // Only files inside the copy: the path comes from a request.
+  const inside = path.resolve(cwd, relPath);
+  if (!relPath || path.isAbsolute(relPath) || (inside !== path.resolve(cwd) && !inside.startsWith(path.resolve(cwd) + path.sep))) throw new Error('That file is outside the copy.');
   const args = ['diff', '--no-color', '-U3', baseCommit, ...(head ? [head] : []), '--', relPath];
   let out = await git(cwd, args, 15_000).catch(() => '');
   if (!out.trim() && !head) {

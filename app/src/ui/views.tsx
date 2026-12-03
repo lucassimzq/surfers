@@ -23,7 +23,8 @@ import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor } from './artifact-window';
 import { OverlapLine } from './copy-ui';
-import { ChangesPill, PrsListPill, PrsPill, taskPrs } from './task-prs';
+import { PrsListPill, PrsPill, hasChanges, taskPrs } from './task-prs';
+import { PrWorkspaceHost } from './pr-workspace';
 import { ChecklistCard, NextCard } from './task-cards';
 import { checklistCount, nextCardPlace } from '../shared/next-steps';
 import { taskMeta } from '../shared/task-meta';
@@ -237,6 +238,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
         />
       </div>
       <ArtifactWindow chat={'lead:' + project.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
+      {/* The bot chat's PRs pill: every open pull request of the bot; a request goes to the task that has it. */}
+      <PrWorkspaceHost ctx={ctx} chat={'lead:' + project.id} prs={ctx.snap.prs.filter((r) => r.projectId === project.id && (r.state === 'open' || r.state === 'untracked'))} tasks={[]} ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))} />
     </div>
   );
 });
@@ -1169,7 +1172,7 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
 
 /** The task's pills over its message box: its pull requests, background jobs, computer, and the artifacts it showed. */
 function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs: Message[]; onComputer?: () => void }) {
-  const [open, setOpen] = useState<'' | 'prs' | 'jobs' | 'artifacts' | 'apps'>('');
+  const [open, setOpen] = useState<'' | 'jobs' | 'artifacts' | 'apps'>('');
   const ref = useOutside(!!open, () => setOpen(''));
   const hasJobs = (ctx.snap.jobs || []).some((j) => j.taskId === task.id);
   const project = ctx.snap.projects.find((p) => p.id === task.projectId);
@@ -1178,13 +1181,12 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
   const livePc = hasComputer && usingComputer(task);
   // A group thread's task shows the thread's pills instead; Apps belong to the bot's own chats.
   const hasApps = !task.threadId && botApps(ctx.snap.messages, task.projectId).length > 0;
-  const hasChanges = task.worktrees.length > 0;
-  if (!taskPrs(ctx.snap, task.id).length && !hasChanges && !hasJobs && !hasApps && !hasComputer && !msgs.some((m) => m.role === 'artifact')) return null;
+  const changed = hasChanges([task]);
+  if (!taskPrs(ctx.snap, task.id).length && !changed && !hasJobs && !hasApps && !hasComputer && !msgs.some((m) => m.role === 'artifact')) return null;
   return (
     <div className="pills" ref={ref}>
       <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />
-      <PrsPill ctx={ctx} task={task} open={open === 'prs'} onToggle={() => setOpen(open === 'prs' ? '' : 'prs')} />
-      <ChangesPill task={task} />
+      <PrsPill ctx={ctx} task={task} />
       {hasComputer && (
         <button className="pill" data-computer-pill onClick={onComputer}>
           {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
@@ -1198,7 +1200,7 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
 }
 
 function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Message[] }) {
-  const [open, setOpen] = useState<'' | 'tasks' | 'prs' | 'artifacts' | 'apps'>('');
+  const [open, setOpen] = useState<'' | 'tasks' | 'artifacts' | 'apps'>('');
   const ref = useOutside(!!open, () => setOpen(''));
   const [shown, closing] = usePresence(open, 100);
   // A bot's work for a group thread shows in that thread only.
@@ -1216,7 +1218,7 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
           {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-label="One needs you" />}
         </button>
       )}
-      <PrsListPill ctx={ctx} prs={prs} open={open === 'prs'} onToggle={() => setOpen(open === 'prs' ? '' : 'prs')} head="Open pull requests" />
+      <PrsListPill prs={prs} chat={'lead:' + project.id} />
       {project.computer && (
         <button className="pill" data-computer-pill onClick={() => ctx.openBrowser()}>
           {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
@@ -1436,6 +1438,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
           />
         </div>
         <ArtifactWindow chat={'task:' + t.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(t.projectId, u, w, true)} />
+        <PrWorkspaceHost ctx={ctx} chat={'task:' + t.id} prs={prs} tasks={[t]} ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))} />
       </div>
     </section>
   );

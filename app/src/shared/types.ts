@@ -1105,6 +1105,11 @@ export interface Snapshot {
   tasks: Task[];
   messages: Message[];
   prs: PullRequest[];
+  /**
+   * Pull requests you untracked (POST /api/prs/:id/untrack), so the app doesn't pick them up again:
+   * "<projectId>:<folderName>#<number>" and "<projectId>:<folderName>@<branch>". Opening a pull request again clears its branch.
+   */
+  prIgnore?: string[];
   notes: Note[];
   /** Memory files of every project and of the shared library. Missing in state saved before the library. */
   memoryFiles?: MemoryFile[];
@@ -1857,22 +1862,117 @@ export interface ReviewView {
   repos: ReviewRepo[];
 }
 
-export interface DiffFileView extends ReviewFile {
-  /** Unified git diff text for this file (truncated cleanly for huge files). */
+/*
+ * The PR workspace (Mac: pr-workspace.tsx, iPhone: PRViews.swift). Changes are read straight from the task's copy on
+ * this Mac (no fetch, no commit, no host call), so they show at once; a file's diff loads when it's opened. What
+ * only the host knows (checks, reviews, comments) comes from GET /api/prs/:id/details.
+ */
+
+/** One changed file. status: A added, M modified, D deleted, R renamed (from: its old path). */
+export interface ChangeFile extends ReviewFile {
+  status?: 'A' | 'M' | 'D' | 'R';
+  from?: string;
+}
+
+/** A task's changes in one repo, from its copy (or its branch once the copy is gone). */
+export interface RepoChanges {
+  taskId: string;
+  folderName: string;
+  /** The task's branch here. Missing for a task working straight in your folder. */
+  branch?: string;
+  /** What the files are compared with: the pull request's base when it has one, else the branch the task came from. */
+  baseBranch: string;
+  files: ChangeFile[];
+  /** Files changed but not committed yet (they're in files too). */
+  uncommitted?: number;
+  /** Commits the base got since this branch left it (local refs only), and which of those files this task changed too. */
+  behind?: number;
+  behindOverlap?: string[];
+  merged?: boolean;
+  removed?: boolean;
+  inPlace?: boolean;
+}
+
+/** GET /api/tasks/:id/changes */
+export interface TaskChanges {
+  taskId: string;
+  repos: RepoChanges[];
+}
+
+/** One file's unified diff (GET /api/tasks/:id/changes/file, GET /api/prs/:id/file). */
+export interface DiffText {
   diff: string;
   binary?: boolean;
   truncated?: boolean;
 }
-export interface DiffRepoView extends Omit<ReviewRepo, 'files'> {
-  files: DiffFileView[];
+
+/** A CI check on a pull request's latest commit. */
+export interface PrCheck {
+  /** The host's id for it (a GitHub check run, or a status context). */
+  id: string;
+  name: string;
+  /** The app or workflow that runs it, like "GitHub Actions" or "CI". */
+  app?: string;
+  state: 'queued' | 'running' | 'pass' | 'fail' | 'skipped' | 'neutral';
+  startedAt?: number;
+  finishedAt?: number;
+  /** Its page on the host. */
+  url?: string;
+  /** What the check itself said (its title or summary), one or two lines. */
+  summary?: string;
+  /** A GitHub Actions job: its log can be read here and it can be re-run (GET .../log, POST .../rerun). */
+  job?: number;
 }
-export interface TaskDiffView {
-  taskId: string;
-  title: string;
-  summary: string;
-  repos: DiffRepoView[];
-  prs: PullRequest[];
-  checklist: ChecklistItem[];
+
+/** A review on a pull request. */
+export interface PrReview {
+  id: string;
+  user: string;
+  state: 'approved' | 'changes' | 'commented' | 'dismissed';
+  at: number;
+  body?: string;
+  url?: string;
+}
+
+/** A comment on a pull request: on a line of a file (path, line), or on the whole of it. */
+export interface PrComment {
+  id: string;
+  user: string;
+  body: string;
+  at: number;
+  path?: string;
+  /** The line in the new file (or the old one for a removed line, with side 'old'). */
+  line?: number;
+  side?: 'old' | 'new';
+  url?: string;
+  /** The line it was on has changed since. */
+  outdated?: boolean;
+}
+
+/** GET /api/prs/:id/details: what the host knows about a pull request beyond Snapshot.prs. */
+export interface PrDetails {
+  prId: string;
+  body?: string;
+  author?: string;
+  createdAt?: number;
+  additions?: number;
+  deletions?: number;
+  changedFiles?: number;
+  commits?: number;
+  /** Commits its base got since it branched, as the host compares them. */
+  behindBy?: number;
+  checks: PrCheck[];
+  reviews: PrReview[];
+  comments: PrComment[];
+  /** When the app asked the host. */
+  at: number;
+  /** Why the host couldn't be asked (no gh sign-in, rate limited); the rest is empty then. */
+  error?: string;
+}
+
+/** A pull request's changed file as the host has it, for one with no copy on this Mac (GET /api/prs/:id/files). */
+export interface HostFile extends ChangeFile {
+  patch?: string;
 }
 
 export interface GitHubRepoItem {
