@@ -449,12 +449,6 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'Also the caret' });
     await app.orch.idle();
     let now = app.store.task(t.id);
-    // TEMP-DEBUG (Windows): what the copy looks like when it didn't come back on the new branch.
-    if (now.worktrees[0].branch !== t.branch + '-2') {
-      const w = now.worktrees[0];
-      const sh = (cwd: string, ...a: string[]) => { try { return execFileSync('git', a, { cwd, encoding: 'utf8' }).trim(); } catch (e) { return 'ERR ' + (e as Error).message.split('\n')[0]; } };
-      console.warn('[dbg]', JSON.stringify({ w, tBranch: t.branch, exists: fs.existsSync(w.path), dotgit: fs.existsSync(path.join(w.path, '.git')), list: sh(w.folderPath, 'worktree', 'list'), branches: sh(w.folderPath, 'branch', '-a'), head: fs.existsSync(w.path) ? sh(w.path, 'rev-parse', '--abbrev-ref', 'HEAD') : '', dir: fs.existsSync(path.dirname(w.path)) ? fs.readdirSync(path.dirname(w.path)) : [], prompt: taskTurns().at(-1)!.prompt.slice(0, 900), sys: (await api('GET', '/api/state')).messages.filter((m: any) => m.taskId === t.id && m.role === 'system').map((m: any) => m.text) }, null, 1));
-    }
     expect(now.worktrees[0].branch).toBe(t.branch + '-2');
     expect(taskTurns().at(-1)!.prompt).toContain('Your earlier work is already merged into main');
 

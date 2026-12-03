@@ -21,9 +21,19 @@ export function ownsGit(dir: string): boolean {
   return fs.existsSync(path.join(dir, '.git'));
 }
 
-export function git(cwd: string, args: string[], timeout = 0): Promise<string> {
+/**
+ * Git for a task's copy, and only for it. A copy sits inside your repo (<repo>/.surfers/worktrees/…), so when its
+ * folder is being removed, or was left half removed, plain git there finds the repo around it and acts on that:
+ * a branch check would answer "main", and a commit would land in your own folder. Here git may not look above
+ * the copy's folder, so it fails instead (callers treat that as "no copy").
+ */
+export function gitIn(copy: string, args: string[], timeout = 0): Promise<string> {
+  return git(copy, args, timeout, { GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(copy)) });
+}
+
+export function git(cwd: string, args: string[], timeout = 0, env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', [...GIT_FIRST, ...args], { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+    execFile('git', [...GIT_FIRST, ...args], { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout);
     });
@@ -152,10 +162,10 @@ function by(who?: { name: string; email: string }): string[] {
 
 /** Commits everything in the worktree. who can be a function, so the identity is only looked up when there is something to commit. */
 export async function commitAll(worktree: string, message: string, who?: { name: string; email: string } | (() => Promise<{ name: string; email: string }>)): Promise<boolean> {
-  await git(worktree, ['add', '-A']);
-  const staged = (await git(worktree, ['diff', '--cached', '--name-only'])).trim();
+  await gitIn(worktree, ['add', '-A']);
+  const staged = (await gitIn(worktree, ['diff', '--cached', '--name-only'])).trim();
   if (!staged) return false;
-  await git(worktree, [...by(typeof who === 'function' ? await who() : who), 'commit', '-q', '-m', message]);
+  await gitIn(worktree, [...by(typeof who === 'function' ? await who() : who), 'commit', '-q', '-m', message]);
   return true;
 }
 
@@ -181,7 +191,7 @@ export async function forkPoint(worktree: string, baseBranch: string, baseCommit
 /** The branch a worktree is on now. The agent may have made its own; null when detached. */
 export async function headBranch(worktree: string): Promise<string | null> {
   if (!ownsGit(worktree)) return null;
-  const b = (await git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD')).trim();
+  const b = (await gitIn(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD')).trim();
   return b && b !== 'HEAD' ? b : null;
 }
 
