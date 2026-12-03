@@ -31,6 +31,11 @@ On your Mac the same checks are `make check`, `make app` and `make ios-test`.
 4. Open the draft, read the notes, press **Publish**. Installed apps see it within 6 hours (or at once with Check
    now), the download link serves the new `.dmg`, and **Sandbox image** pushes `surfers-node` `:0.2.0` and `:latest`.
 
+The same run also builds the Windows installer (`Surfers_0.2.0_x64-setup.exe`) on a Windows machine, signs it with
+the update key and adds it to the draft and to `latest.json` (as `windows-x86_64`), so Windows PCs update from it.
+It is not code signed yet: Windows SmartScreen shows "Windows protected your PC" on install until a certificate is
+chosen and its signing step is added to the **Windows installer** job in `release.yml`.
+
 A failed run can be retried from Actions, Release, Run workflow. A release that's out can't be taken back from
 installed apps: fix it with the next version (0.2.1). Turn a bad release back into a draft so new downloads skip it.
 
