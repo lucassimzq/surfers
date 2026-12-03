@@ -5,7 +5,7 @@ import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { api } from './api';
 import { Avatar } from './avatar';
-import { AgentMark, connectAgent, useAgents } from './agents';
+import { AgentMark, useAgents } from './agents';
 import { SettingsGear } from './app-update';
 import { useEscape } from './escape';
 import { GroupFace } from './groups';
@@ -140,8 +140,9 @@ export function SideDock({
       )}
 
       <div className="side-foot-wrap">
+        {/* Nothing connected yet: the button shows every AI and both ways in (plan or key), not one AI's sign-in. */}
         {view && !ready.length ? (
-          <button className="side-status need" onClick={() => connectAgent(view.default)} data-connect-ai>
+          <button className="side-status need" onClick={() => ctx.openSettings('models')} data-connect-ai>
             <span className="dot" aria-hidden="true" />
             <span style={{ flex: 1 }}>Connect an AI</span>
           </button>
