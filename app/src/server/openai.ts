@@ -1,4 +1,5 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
+import { findProgramFile, isWin, RM_TREE, spawnProgram, startLine, tarProgram } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,7 +51,7 @@ export class OpenAIImages {
   /** Codex's own folder: its sign-in (on a Mac only a pointer; the token is in the Keychain), sessions and images. */
   readonly home: string;
   private binRoot: string;
-  private install: { state: 'installing' | 'failed'; progress?: number; error?: string } | null = null;
+  private install: { state: 'installing' | 'failed'; progress?: number; error?: string; since?: number } | null = null;
   private login: { child?: ChildProcess; url?: string; error?: string; timer?: NodeJS.Timeout } | null = null;
   private signedIn: { at: number; value: boolean } | null = null;
   /** The download under way, so a second caller waits for it instead of going on without Codex. */
@@ -80,6 +81,8 @@ export class OpenAIImages {
     const own = findOwnBinary(path.join(this.binRoot, CODEX_VERSION));
     if (own) return own;
     const dirs = [...(process.env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local', 'bin')];
+    // Windows: codex.exe, or npm's codex.cmd (platform.ts).
+    if (isWin) return findProgramFile('codex');
     for (const d of dirs) {
       const p = path.join(d, 'codex');
       try {
@@ -96,7 +99,7 @@ export class OpenAIImages {
   }
 
   private async downloadCodex(): Promise<void> {
-    this.install = { state: 'installing', progress: 0 };
+    this.install = { state: 'installing', progress: 0, since: Date.now() };
     try {
       if (this.fake) {
         await new Promise((r) => setTimeout(r, 300));
@@ -111,7 +114,7 @@ export class OpenAIImages {
         if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
         const total = Number(res.headers.get('content-length')) || 0;
         const tmp = path.join(this.binRoot, `.download-${process.pid}`);
-        fs.rmSync(tmp, { recursive: true, force: true });
+        fs.rmSync(tmp, RM_TREE);
         fs.mkdirSync(tmp, { recursive: true });
         const tgz = path.join(tmp, 'codex.tgz');
         const out = fs.createWriteStream(tgz);
@@ -125,11 +128,11 @@ export class OpenAIImages {
         }
         await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
         if (hash.digest('base64') !== want) throw new Error('The download did not match npm’s checksum, so it was thrown away');
-        await run('tar', ['-xzf', tgz, '-C', tmp]);
+        await run(tarProgram(), ['-xzf', tgz, '-C', tmp]);
         fs.rmSync(tgz);
         if (!findOwnBinary(tmp)) throw new Error('Codex was not in the download');
         const dest = path.join(this.binRoot, CODEX_VERSION);
-        fs.rmSync(dest, { recursive: true, force: true });
+        fs.rmSync(dest, RM_TREE);
         fs.renameSync(tmp, dest);
       }
       this.install = null;
@@ -199,7 +202,7 @@ export class OpenAIImages {
       }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 2500);
       return;
     }
-    const child = spawn(this.codexPath()!, [...this.config(), 'login'], { env: this.env(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnProgram(this.codexPath()!, [...this.config(), 'login'], { env: this.env(), stdio: ['ignore', 'pipe', 'pipe'] });
     login.child = child;
     let said = '';
     // Codex opens OpenAI's page itself and prints the link too ("If your browser did not open…").
@@ -418,7 +421,8 @@ function mimeOf(p: string): string {
 function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     try {
-      execFile(cmd, args, { env: opts.env, timeout: opts.timeout, signal: opts.signal, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const s = startLine(cmd, args);
+      execFile(s.file, s.args, { env: opts.env, timeout: opts.timeout, signal: opts.signal, maxBuffer: 32 * 1024 * 1024, windowsHide: true, windowsVerbatimArguments: s.verbatim }, (err, stdout, stderr) => {
         const out = String(stdout) + String(stderr);
         if (err) reject(Object.assign(new Error(lastLine(String(stderr)) || err.message), { stdout: String(stdout) }));
         else resolve(out);

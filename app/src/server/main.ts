@@ -7,6 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
+import { cmdQuote, findProgramFile, isWin, startLine, MAC } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
@@ -220,12 +221,12 @@ export async function startApp(opts: AppOptions = {}) {
     if (key) {
       if (!dl) void claudeForSdk.download();
       const st = claudeForSdk.state;
-      return { ready: false, plan: false, key, line: `Downloading Claude Code… ${st?.progress ?? 0}%${st?.got ? ' · ' + sizeLine(st.got, st.total) : ''}`, tone: 'work' as const, waiting: 'install' as const };
+      return { ready: false, plan: false, key, line: `Downloading Claude Code… ${st?.progress ?? 0}%${st?.got ? ' · ' + sizeLine(st.got, st.total) : ''}`, tone: 'work' as const, waiting: 'install' as const, progress: st?.progress ?? 0, since: st?.since };
     }
     let line = 'Not connected · downloads Claude Code when you connect';
     if (found?.from === 'mac') {
       const st = await claudeCodeNow();
-      line = `Not connected · Claude Code${st.version ? ' ' + st.version : ''} is on this Mac${st.signedIn ? ' and signed in' : ''}`;
+      line = `Not connected · Claude Code${st.version ? ' ' + st.version : ''} is on this ${MAC}${st.signedIn ? ' and signed in' : ''}`;
     } else if (found) line = 'Not connected · Claude Code is downloaded';
     return { ready: false, plan: false, key, line, tone: '' as const };
   }
@@ -245,7 +246,7 @@ export async function startApp(opts: AppOptions = {}) {
     claudeModels: {
       ask: async () => {
         const bin = (await findClaude()) || claudeForSdk.ownPath();
-        if (!bin) throw new Error("Claude Code isn't on this Mac");
+        if (!bin) throw new Error(`Claude Code isn't on this ${MAC}`);
         const [list, version] = await Promise.all([askClaudeModels(bin, path.join(dataDir, 'usage')), claudeVersion(bin)]);
         return { list, version };
       },
@@ -693,7 +694,7 @@ export async function startApp(opts: AppOptions = {}) {
       async () => {
         if (engine.kind === 'fake') return { opened: false };
         const bin = await findClaude();
-        if (!bin) throw new HttpError(400, "Claude Code isn't installed on this Mac yet.");
+        if (!bin) throw new HttpError(400, `Claude Code isn't installed on this ${MAC} yet.`);
         if (process.platform !== 'darwin') throw new HttpError(400, `Run "${bin} auth login" in a terminal, then check again.`);
         await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
         return { opened: true };
@@ -819,7 +820,14 @@ export async function startApp(opts: AppOptions = {}) {
       'POST',
       /^\/api\/folders\/pick$/,
       async () => {
-        if (process.platform !== 'darwin') throw new HttpError(501, 'The folder picker needs macOS. Type the path instead.');
+        // Windows: the app's window opens Windows' own picker (the shell's "Pick:" line, answered on stdin).
+        if (isWin && process.env.SURFERS_PARENT_PIPE === '1') {
+          logOpen('a folder picker', '');
+          const picked = await askShell('Pick', { title: 'Add a folder to this project' });
+          if (!picked?.path) return { cancelled: true };
+          return describeFolder(String(picked.path));
+        }
+        if (process.platform !== 'darwin') throw new HttpError(501, 'The folder picker needs the Surfers app. Type the path instead.');
         logOpen('a folder picker', '');
         const p = await new Promise<string>((resolve) =>
           execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Add a folder to this project")'], (err, out) => resolve(err ? '' : out.trim())),
@@ -1574,13 +1582,43 @@ function openTerminal(dir: string) {
 /** VS Code, then VS Code Insiders, by bundle id so it works wherever the app is installed. */
 const VSCODE_IDS = ['com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders'];
 
+/**
+ * Questions the server asks the app's window (the Tauri shell), which only it can answer, like showing Windows'
+ * folder picker. Asked as a "<Kind>: {json}" line on stdout with an id; the answer comes back on stdin with that id.
+ */
+const shellAsks = new Map<string, (answer: any) => void>();
+
+function askShell(kind: 'Pick', body: Record<string, unknown>): Promise<any> {
+  const id = crypto.randomBytes(6).toString('hex');
+  return new Promise((resolve) => {
+    shellAsks.set(id, resolve);
+    console.log(`${kind}: ${JSON.stringify({ id, ...body })}`);
+  });
+}
+
+function answerShell(json: string) {
+  try {
+    const answer = JSON.parse(json);
+    const resolve = shellAsks.get(String(answer.id));
+    shellAsks.delete(String(answer.id));
+    resolve?.(answer);
+  } catch {
+    /* not ours */
+  }
+}
+
 /** Opens a folder in VS Code: by bundle id on a Mac, with the `code` command elsewhere. A 400 when it isn't installed. */
 async function openInVSCode(dir: string) {
   logOpen('in VS Code', dir);
-  const run = (cmd: string, args: string[]) => new Promise<boolean>((resolve) => execFile(cmd, args, (err) => resolve(!err)));
+  const run = (cmd: string, args: string[]) =>
+    new Promise<boolean>((resolve) => {
+      // Windows: `code` is code.cmd, which starts through cmd.exe (platform.ts).
+      const s = startLine(cmd, args);
+      execFile(s.file, s.args, { windowsHide: true, windowsVerbatimArguments: s.verbatim }, (err) => resolve(!err));
+    });
   if (process.platform === 'darwin') {
     for (const id of VSCODE_IDS) if (await run('open', ['-b', id, dir])) return { ok: true };
-  } else if (await run('code', [dir])) return { ok: true };
+  } else if (await run((isWin && findProgramFile('code')) || 'code', [dir])) return { ok: true };
   throw new HttpError(400, "VS Code isn't installed on this computer. Copy the folder path to open it in another editor.");
 }
 
@@ -1721,6 +1759,16 @@ const fakeClaudeUpdate = {
 async function openInTerminal(dataDir: string, argv: string[]) {
   const dir = path.join(dataDir, 'tmp');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (isWin) {
+    // Windows: a console window running the same command, from a small .cmd file that deletes itself at the end.
+    const file = path.join(dir, `sign-in-${crypto.randomBytes(4).toString('hex')}.cmd`);
+    const line = startLine(argv[0], argv.slice(1));
+    const command = line.verbatim ? line.args[3].slice(1, -1) : [line.file, ...line.args].map((a) => cmdQuote(a)).join(' ');
+    fs.writeFileSync(file, `@echo off\r\n${command}\r\necho.\r\necho You can close this window and go back to Surfers.\r\n(goto) 2>nul & del "%~f0"\r\n`);
+    return void (await new Promise<void>((resolve, reject) =>
+      execFile(process.env.comspec || 'cmd.exe', ['/d', '/c', 'start', '"Surfers"', 'cmd.exe', '/k', `"${file}"`], { windowsVerbatimArguments: true }, (e) => (e ? reject(new HttpError(500, "Couldn't open a console window: " + e.message)) : resolve())),
+    ));
+  }
   const file = path.join(dir, `claude-sign-in-${crypto.randomBytes(4).toString('hex')}.command`);
   const q = (a: string) => "'" + a.replace(/'/g, `'\\''`) + "'";
   fs.writeFileSync(file, `#!/bin/zsh -l\nrm -f ${q(file)}\n${argv.map(q).join(' ')}\necho\necho 'You can close this window and go back to Surfers.'\n`, { mode: 0o700 });
@@ -1798,6 +1846,7 @@ if (isMain) {
           }
           return;
         }
+        if (line.startsWith('Picked: ')) return answerShell(line.slice(8));
         if (!line.startsWith('Action: ')) return;
         try {
           void app.notifyAction(JSON.parse(line.slice(8)));

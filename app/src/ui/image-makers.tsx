@@ -7,6 +7,7 @@ import { Icon } from './ui';
 import { confirmFirst, onMenu, openMenu } from './menu';
 import { MainAgentsSection, connectAgent } from './agents';
 import { Foam } from './surf';
+import { SHOW_IN_FINDER, MAC } from './platform';
 
 /**
  * Settings, Agents and models. Models agents can use, by kind; images is the first kind:
@@ -151,14 +152,14 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
           </div>
         )}
         <div>
-          <div className="gcap"><span>On this Mac</span><span>{gb(view.mac.freeBytes)} free</span></div>
-          <div className="group" role="radiogroup" aria-label="Image models on this Mac">
+          <div className="gcap"><span>On this {MAC}</span><span>{gb(view.mac.freeBytes)} free</span></div>
+          <div className="group" role="radiogroup" aria-label={`Image models on this ${MAC}`}>
             {local.map((m) => (
               <LocalRow key={m.id} m={m} radio={radio('local:' + m.id, m.state === 'ready', m.name)} act={act} onResume={() => setInstall(m)} />
             ))}
             {!local.length && (
               <div className="grow">
-                <span className="frow-name"><span>No image models on this Mac yet</span></span>
+                <span className="frow-name"><span>No image models on this {MAC} yet</span></span>
                 <button className="btn small quiet" onClick={() => setPage('browse')}>Browse…</button>
               </div>
             )}
@@ -208,13 +209,13 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
   const remove = () =>
     confirmFirst({
       title: `Remove ${m.name}?`,
-      body: <>Deletes its model files{m.used ? <> (<b>{gb(m.used)}</b>)</> : null} and its Python from this Mac. Projects that use it go back to your Default.</>,
+      body: <>Deletes its model files{m.used ? <> (<b>{gb(m.used)}</b>)</> : null} and its Python from this {MAC}. Projects that use it go back to your Default.</>,
       action: 'Remove',
       run: () => act(() => api('DELETE', `/api/image-models/${m.id}`)),
       done: `${m.name} removed`,
     });
   const menu = (x: number, y: number, el: HTMLElement | null) =>
-    openMenu(x, y, [{ label: 'Show in Finder', run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Remove…', danger: true, run: remove }], el);
+    openMenu(x, y, [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Remove…', danger: true, run: remove }], el);
 
   if (m.state === 'installing') {
     const at = STEPS.findIndex((s) => s.id === m.step);
@@ -335,7 +336,7 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
     : m.state === 'paused' || m.state === 'failed' ? <span className="mcp-tag">Stopped</span>
     : fitsModel(m) ? <span className="mcp-tag im-go">Ready to install</span>
     : m.variants.some((v) => fits(v, view.mac).mem !== false) ? <span className="mcp-tag">Needs more disk</span>
-    : <span className="mcp-tag">Too big for this Mac</span>;
+    : <span className="mcp-tag">Too big for this {MAC}</span>;
 
   return (
     <div className="set-detail im-browse" data-model-browser>
@@ -352,12 +353,12 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
           </label>
           <div className="mcp-cats" role="tablist">
             {(['all', 'fits', 'installed'] as Filter[]).map((f) => (
-              <button key={f} role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'fits' ? 'Fits this Mac' : 'Installed'}</button>
+              <button key={f} role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'fits' ? `Fits this ${MAC}` : 'Installed'}</button>
             ))}
           </div>
           <div className="im-results">
             {(catalog.length > 0 || filter !== 'installed') && (
-              <div className="gcap"><span>{filter === 'installed' ? 'On this Mac' : 'Image models in the app'}</span><span>{filter === 'installed' ? '' : 'one click to install'}</span></div>
+              <div className="gcap"><span>{filter === 'installed' ? `On this ${MAC}` : 'Image models in the app'}</span><span>{filter === 'installed' ? '' : 'one click to install'}</span></div>
             )}
             {catalog.map((m) => (
               <button key={m.id} className="im-item" aria-selected={pick?.kind === 'catalog' && pick.id === m.id} onClick={() => setPick({ kind: 'catalog', id: m.id })} data-catalog-item={m.id}>
@@ -367,7 +368,7 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
               </button>
             ))}
             {catalog.length === 0 && filter !== 'installed' && <p className="faint im-empty">Nothing in the app's list matches.</p>}
-            {filter === 'installed' && catalog.length === 0 && <p className="faint im-empty">No models on this Mac yet.</p>}
+            {filter === 'installed' && catalog.length === 0 && <p className="faint im-empty">No models on this {MAC} yet.</p>}
             {filter !== 'installed' && (
               <>
                 <div className="gcap" style={{ marginTop: 10 }}><span>From Hugging Face</span><span>{searching ? 'Searching…' : q.trim() ? '' : 'Most downloaded'}</span></div>
@@ -424,7 +425,7 @@ function ModelDetail({ m, mac, via, onInstall }: { m: LocalModelView; mac: Image
               <b>{v.name}</b>
               <span>
                 {gb(v.bytes)} download · {v.memoryGB === null ? "memory use not given" : `about ${v.memoryGB} GB memory`} ·{' '}
-                {mine ? (m.state === 'ready' ? 'installed' : 'started') : !f.disk ? 'not enough free disk' : f.mem === false ? 'needs more memory than this Mac has' : f.mem ? <span className="im-ok">fits this Mac</span> : 'should fit on disk'}
+                {mine ? (m.state === 'ready' ? 'installed' : 'started') : !f.disk ? 'not enough free disk' : f.mem === false ? `needs more memory than this ${MAC} has` : f.mem ? <span className="im-ok">fits this {MAC}</span> : 'should fit on disk'}
               </span>
             </div>
           );
@@ -485,7 +486,7 @@ function InstallSheet({ model, mac, onClose, onInstall }: { model: LocalModelVie
                 <span className="cm-radio" />
                 <span>
                   <b>{x.name}</b>
-                  <span>{gb(x.bytes)} · {x.memoryGB === null ? 'memory use not given' : `about ${x.memoryGB} GB memory while drawing`}{!ok.disk ? ' · not enough free disk' : ok.mem === false ? ' · too big for this Mac' : ''}</span>
+                  <span>{gb(x.bytes)} · {x.memoryGB === null ? 'memory use not given' : `about ${x.memoryGB} GB memory while drawing`}{!ok.disk ? ' · not enough free disk' : ok.mem === false ? ` · too big for this ${MAC}` : ''}</span>
                   <span>{x.detail}</span>
                 </span>
               </button>

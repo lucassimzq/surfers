@@ -43,6 +43,7 @@ import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
 import { PanelId, ProjectSettings } from './details';
 import { effortLabel } from './ui';
+import { keys } from './platform';
 
 /*
  * A group works like a team chat: your posts are the chat, each one starts a thread, and a thread opens in a panel on
@@ -1216,7 +1217,7 @@ function ThreadPanel({ ctx, group, thread: th, members, computer, promoted, onCo
               <Icon name="back" size={16} />
             </button>
           ) : promoted ? (
-            <button className="g-back" aria-label={`Back to ${group.name}`} data-tip={`Back to ${group.name}  ⌘[`} onClick={onClose}>
+            <button className="g-back" aria-label={`Back to ${group.name}`} data-tip={`Back to ${group.name}  ${keys('⌘[')}`} onClick={onClose}>
               <Icon name="back" size={16} />
               <span>{group.name}</span>
             </button>

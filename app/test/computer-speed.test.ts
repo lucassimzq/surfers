@@ -8,6 +8,9 @@ import { Desktop, shotScript, type DesktopHost } from '../src/server/desktop.js'
 import { describePage, itemProblem } from '../src/server/sandbox-page.js';
 import { Sandboxes, type ActionResult, type ComputerAction } from '../src/server/sandboxes.js';
 
+// Skipped on Windows for now: the stand-in docker is a shell script.
+const WIN = process.platform === 'win32';
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-speed-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -170,7 +173,7 @@ describe('computer tools', () => {
 });
 
 describe('Sandboxes state check', () => {
-  it('asks Docker if the sandbox runs once, not on every step', async () => {
+  it.skipIf(WIN)('asks Docker if the sandbox runs once, not on every step', async () => {
     const dir = path.join(root, 'docker');
     fs.mkdirSync(dir, { recursive: true });
     const log = path.join(dir, 'log');

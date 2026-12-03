@@ -57,7 +57,7 @@ function securityCli(stdin: string): Promise<void> {
 
 /** A plain reason for a failed write, without any of security's own output (which holds the secret). */
 export function keychainProblem(stderr: string): string {
-  if (/interaction is not allowed|-25308/i.test(stderr)) return 'The macOS Keychain is locked. Unlock your Mac and try again.';
+  if (/interaction is not allowed|-25308/i.test(stderr)) return `The macOS Keychain is locked. Unlock your Mac and try again.`;
   return "The macOS Keychain didn't save it. Try again, or open Keychain Access to check your login keychain.";
 }
 
@@ -239,6 +239,100 @@ export class FileSecrets implements Secrets {
   }
 }
 
+/**
+ * Windows: each value is sealed with Windows' own data protection (DPAPI) for your Windows account, and the sealed
+ * values are kept in secrets.win.json in the data folder. Only your account on this PC can open them: another
+ * user, or the file copied to another computer, gets nothing. It is what Windows' Credential Manager uses
+ * underneath, without its 2.5 KB limit per entry.
+ *
+ * Sealing and opening go through PowerShell (it ships with Windows), with values on stdin and stdout, never on a
+ * command line. Opened values are kept in memory while the app runs, so each is opened once.
+ */
+export class WindowsSecrets implements Secrets {
+  private file: string;
+  private open = new Map<string, string>();
+
+  constructor(dir: string) {
+    this.file = path.join(dir, 'secrets.win.json');
+  }
+
+  private read(): Record<string, string> {
+    try {
+      return JSON.parse(fs.readFileSync(this.file, 'utf8'));
+    } catch {
+      return {};
+    }
+  }
+
+  private write(d: Record<string, string>) {
+    // Written whole to a new file, then swapped in, so a crash mid-write never loses the others.
+    const tmp = this.file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(d));
+    fs.renameSync(tmp, this.file);
+  }
+
+  async get(name: SecretName) {
+    const had = this.open.get(name);
+    if (had !== undefined) return had;
+    const sealed = this.read()[name];
+    if (!sealed) return undefined;
+    let value: string;
+    try {
+      value = await dpapi('open', sealed);
+    } catch {
+      // Sealed by another Windows account or on another PC (a copied data folder): as good as not there.
+      return undefined;
+    }
+    this.open.set(name, value);
+    return value;
+  }
+
+  async set(name: SecretName, value: string) {
+    const sealed = await dpapi('seal', value);
+    this.write({ ...this.read(), [name]: sealed });
+    this.open.set(name, value);
+  }
+
+  async remove(name: SecretName) {
+    this.open.delete(name);
+    const d = this.read();
+    if (!(name in d)) return;
+    delete d[name];
+    this.write(d);
+  }
+}
+
+/** Values cross as base64 of UTF-8 both ways, so no character depends on the console's code page. */
+const DPAPI_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  'Add-Type -AssemblyName System.Security',
+  '$op = [Console]::In.ReadLine()',
+  '$data = [Convert]::FromBase64String([Console]::In.ReadLine())',
+  "$scope = [Security.Cryptography.DataProtectionScope]::CurrentUser",
+  "if ($op -eq 'seal') { $out = [Security.Cryptography.ProtectedData]::Protect($data, $null, $scope) } else { $out = [Security.Cryptography.ProtectedData]::Unprotect($data, $null, $scope) }",
+  '[Console]::Out.Write([Convert]::ToBase64String($out))',
+].join('; ');
+
+function dpapi(op: 'seal' | 'open', value: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', DPAPI_SCRIPT], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.on('error', () => reject(new Error("Couldn't reach Windows' data protection")));
+    p.on('close', (code) => {
+      if (code !== 0 || !out.trim()) return reject(new Error(op === 'seal' ? "Windows didn't seal it. Try again." : "Windows couldn't open it."));
+      // Sealed values stay base64 in the file; opened ones go back to text.
+      resolve(op === 'seal' ? out.trim() : Buffer.from(out.trim(), 'base64').toString('utf8'));
+    });
+    // Sealing takes the text; opening takes what sealing gave.
+    p.stdin.end(`${op}\n${op === 'seal' ? Buffer.from(value, 'utf8').toString('base64') : value}\n`);
+  });
+}
+
+/** The Keychain on a Mac, Windows' data protection on Windows, and a plain file elsewhere (development only). */
 export function makeSecrets(dataDir: string): Secrets {
-  return process.platform === 'darwin' && !process.env.SURFERS_FILE_SECRETS ? new KeychainSecrets() : new FileSecrets(dataDir);
+  if (process.env.SURFERS_FILE_SECRETS) return new FileSecrets(dataDir);
+  if (process.platform === 'darwin') return new KeychainSecrets();
+  if (process.platform === 'win32') return new WindowsSecrets(dataDir);
+  return new FileSecrets(dataDir);
 }

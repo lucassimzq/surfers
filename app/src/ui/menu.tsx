@@ -4,6 +4,7 @@ import { api } from './api';
 import { useEscape } from './escape';
 import { clip } from '../shared/format';
 import { Glide, usePresence } from './motion';
+import { cmd, keys } from './platform';
 
 /**
  * Right-click menus, drawn by the app so they look the same in the Mac app and the browser.
@@ -152,7 +153,7 @@ export function MenuHost() {
       if (!text) return closeMenu();
       openMenu(e.clientX, e.clientY, [
         { head: '“' + clip(text, 32) + '”' },
-        { label: 'Copy', key: '⌘C', run: () => void copyText(text) },
+        { label: 'Copy', key: keys('⌘C'), run: () => void copyText(text) },
         { label: 'Quote in reply', run: () => quoteInReply(text, el) },
         '-',
         { label: 'Search the web', run: () => void api('POST', '/api/open-external', { url: 'https://www.google.com/search?q=' + encodeURIComponent(text) }).catch(() => undefined) },
@@ -165,7 +166,7 @@ export function MenuHost() {
   // ⌘Z takes back the last small removal while its toast still shows. Text boxes keep their own undo.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'z' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || !lastUndo || confirm) return;
+      if (e.key.toLowerCase() !== 'z' || !cmd(e) || e.shiftKey || e.altKey || !lastUndo || confirm) return;
       if ((e.target as Element).closest?.('input, textarea, [contenteditable="true"]')) return;
       e.preventDefault();
       const { id, undo } = lastUndo;
@@ -336,7 +337,7 @@ function ConfirmDialog({ c }: { c: Confirm }) {
         <p className="muted" id="confirm-body">{c.body}</p>
         {err && <p className="confirm-err" role="alert">{err}</p>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <span className="confirm-keys">{c.calm ? 'Esc to cancel' : `Esc to cancel · ⌘⌫ to ${c.action.toLowerCase()}`}</span>
+          <span className="confirm-keys">{c.calm ? 'Esc to cancel' : `Esc to cancel · ${keys('⌘⌫')} to ${c.action.toLowerCase()}`}</span>
           <button ref={cancel} className="btn quiet" disabled={busy} onClick={() => close(true)}>Cancel</button>
           <button ref={ok} className={c.calm ? 'btn' : 'btn danger'} disabled={busy} onClick={() => void go()}>
             {busy ? busyLabel(c.action) : err ? 'Try again' : c.action}

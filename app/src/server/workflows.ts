@@ -13,6 +13,7 @@ import type { Snapshot, StepProof, Task, TaskStep, TaskWorkflow, Workflow, Workf
 import type { ToolSpec } from './engine.js';
 import { HttpError, newId } from './store.js';
 import { runSetup } from './worktree-setup.js';
+import { realPath } from './platform.js';
 
 export const MAX_STEPS = 20;
 const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
@@ -321,13 +322,13 @@ function keepShot(t: Task, s: TaskStep, raw: string, roots: string[], n: number)
   if (!IMAGE_EXT.test(raw)) return `${raw} is not a png or jpg image`;
   let real: string;
   try {
-    real = fs.realpathSync(path.resolve(t.dir, raw));
+    real = realPath(path.resolve(t.dir, raw));
   } catch {
     return `${raw} does not exist`;
   }
   const ok = [t.dir, ...roots].some((r) => {
     try {
-      const rr = fs.realpathSync(r);
+      const rr = realPath(r);
       return real === rr || real.startsWith(rr + path.sep);
     } catch {
       return false;

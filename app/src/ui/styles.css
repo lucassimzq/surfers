@@ -30,7 +30,7 @@
   --sx-kw: #6A2FC2; --sx-str: #8F3E0C; --sx-num: #2448D6; --sx-fn: #2448D6; --sx-type: #0B6A5D; --sx-com: #575B63;
   --shadow: 0 0 0 1px var(--hover), 0 16px 40px rgba(0, 0, 0, 0.18);
   --font: 'Instrument Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --mono: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
   --warn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M8 2.2 14.3 13.3H1.7Z'/%3E%3Cpath d='M8 6.5v3.2M8 11.4v.1'/%3E%3C/svg%3E");
   color-scheme: light dark;
   /* Motion. Appear eases out, move eases in-out, snap uses the spring, leaving is faster than arriving. */
@@ -1622,6 +1622,12 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .ag-wait { display: flex; flex-direction: column; gap: 8px; font-size: 13px; padding: 2px 0; }
 .ag-wait b { font-size: 14px; font-weight: 500; color: var(--ink); }
 .ag-wait .faint { color: var(--ink3); }
+/* An install's bar (InstallBar): full width and easy to see in the sheet, a slim line under the row in Settings. */
+/* The track is a tint of the ink, so it shows on any surface (a sheet's card is the plain track colour in dark mode). */
+.cm-bar.ag-bar { width: 100%; max-width: 220px; margin-top: 5px; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.cm-bar.ag-bar.big { max-width: none; height: 8px; border-radius: 4px; margin-top: 0; }
+.cm-bar.ag-bar.big span { border-radius: 4px; }
+.ag-wait-now { color: var(--ink2); overflow-wrap: anywhere; }
 .ag-fail { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--ink2); animation: fade var(--d2) var(--e-out); }
 .ag-fail b { font-size: 14px; font-weight: 600; color: var(--del); }
 /* Install in the Connect sheet: what will run, the command by hand, and "installed" once it's there. */
@@ -2165,6 +2171,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
    and are centred about 19px down, so the header is 38px tall (centred level with them) and starts 14px after the
    green light instead of touching it. */
 .aw.aw-full .aw-head { background: var(--ground); height: 38px; padding: 0 14px 0 96px; }
+/* Windows has its own title bar above the page, with no traffic lights to leave room for. */
+.not-mac .aw.aw-full .aw-head { padding-left: 14px; }
 .aw-head .iconbtn { width: 28px; height: 28px; }
 .aw-ic { flex: none; color: var(--ink2); display: inline-flex; margin-right: 8px; }
 /* When room runs out, "Page · v1" gives way before the title does, and a gap stays before the buttons. */
@@ -2985,6 +2993,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw { background: var(--bg); }
 .prw-top { position: relative; flex: none; min-height: 48px; display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
 .aw.aw-full .prw-top { background: var(--ground); padding-left: 96px; }
+.not-mac .aw.aw-full .prw-top { padding-left: 14px; }
 .prw-top .iconbtn { width: 28px; height: 28px; flex: none; }
 .prw-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; font-weight: 560; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prw-tabs { flex: 1; min-width: 0; display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); }

@@ -1,0 +1,3 @@
+# Text files keep Unix line endings on every computer, Windows included: shell scripts, the Dockerfiles the server
+# builds from and the tests that read source files line by line all break on CRLF.
+* text=auto eol=lf

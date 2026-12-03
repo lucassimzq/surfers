@@ -1,6 +1,7 @@
 import os from 'node:os';
 import type { CommitAs, CommitAsView, CommitPerson } from '../shared/types.js';
 import { git } from './git.js';
+import { MAC } from './platform.js';
 
 /**
  * Who a project's commits are by. One identity per project (Project.commitAs), used by the app's own
@@ -79,7 +80,7 @@ export function resolveCommitAs(
     const from = gitP.name && gitP.email ? 'git' : !gitP.email && github ? 'github' : gitP.email ? 'git' : 'mac';
     current = { name, email, from };
     if (s.use === 'github') warn = 'Sign in to GitHub in Settings, Accounts to use your GitHub private address. Using your git settings until then.';
-    else if (from === 'mac') warn = 'Git has no email set on this Mac. Type one here, or sign in to GitHub to use your private address.';
+    else if (from === 'mac') warn = `Git has no email set on this ${MAC}. Type one here, or sign in to GitHub to use your private address.`;
   }
   if (opts.refused && opts.refused.toLowerCase() === current.email.toLowerCase()) {
     warn = 'GitHub refused a push with this email, because your account keeps it private. Use your GitHub private address instead.';

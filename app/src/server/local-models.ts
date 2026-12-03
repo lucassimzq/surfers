@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { CatalogModel, HubModel, InstallStep, LocalModelView, ModelFile } from '../shared/types.js';
 import { CATALOG } from './image-catalog.js';
 import { placeholderPng, type ImageRequest } from './openai.js';
+import { RM_TREE, MAC } from './platform.js';
 
 /**
  * Image models that run on this Mac, for make_image.
@@ -168,7 +169,7 @@ export class LocalModels {
     const s = this.saved.models[id];
     if (!accept && !s?.accepted) throw new Error('Accept the licence first.');
     const need = v.files.reduce((n, f) => n + f.bytes, 0) - this.bytesOnDisk(id, v.files);
-    if (need > freeBytes) throw new Error(`Needs ${gb(need)} more free disk. This Mac has ${gb(freeBytes)} free.`);
+    if (need > freeBytes) throw new Error(`Needs ${gb(need)} more free disk. This ${MAC} has ${gb(freeBytes)} free.`);
     this.saved.models[id] = { ...s, variant: v.id, state: 'partial', accepted: s?.accepted || Date.now() };
     delete this.saved.models[id].testSeconds;
     this.save();
@@ -285,14 +286,14 @@ export class LocalModels {
       fs.chmodSync(src, 0o755);
       fs.mkdirSync(path.dirname(dir), { recursive: true });
       const stage = dir + '.tmp';
-      fs.rmSync(stage, { recursive: true, force: true });
+      fs.rmSync(stage, RM_TREE);
       fs.mkdirSync(stage);
       fs.renameSync(src, path.join(stage, 'uv'));
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, RM_TREE);
       fs.renameSync(stage, dir);
       return bin;
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 
@@ -331,7 +332,7 @@ export class LocalModels {
   // ---------- making images ----------
 
   async make(id: string, req: ImageRequest): Promise<Buffer> {
-    if (!this.ready(id)) throw new Error(`${this.model(id).name} isn't installed on this Mac yet.`);
+    if (!this.ready(id)) throw new Error(`${this.model(id).name} isn't installed on this ${MAC} yet.`);
     const [width, height] = req.size === 'landscape' ? [1536, 1024] : req.size === 'portrait' ? [1024, 1536] : [1024, 1024];
     return this.run(this.model(id), this.saved.models[id].variant, { prompt: req.prompt, width, height, references: req.references, signal: req.signal });
   }
@@ -371,7 +372,7 @@ export class LocalModels {
       if (!fs.existsSync(output)) throw new Error(`${m.name} made no image.`);
       return fs.readFileSync(output);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 

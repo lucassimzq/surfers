@@ -14,6 +14,7 @@ import { ClaudeGear } from "./claude-update";
 import { toast } from "./menu";
 import { Icon, useOutside } from "./ui";
 import { usePresence } from "./motion";
+import { isMac } from './platform';
 
 /**
  * The gear at the bottom of the sidebar. A Surfers update waiting for you comes first: an 8px yellow dot, and a
@@ -274,7 +275,7 @@ export function AboutSettings({ ctx }: { ctx: Ctx }) {
       <div className="group" data-about>
         <div className="grow">
           <span className="frow-name">
-            <b>Updates come with the Mac app</b>
+            <b>Updates come with the {isMac ? 'Mac' : 'Windows'} app</b>
             <span>
               This is the browser version, built from your own copy of the code.
               Pull and rebuild to update it.

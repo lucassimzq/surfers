@@ -5,6 +5,9 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Sandboxes, dockerfile } from '../src/server/sandboxes.js';
 import { computerRules, computerTools, type ComputerTarget } from '../src/server/computer-tools.js';
 
+// Skipped on Windows for now: the stand-in docker is a shell script.
+const WIN = process.platform === 'win32';
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-sbx-p2-'));
 const bin = path.join(root, 'docker');
 fs.writeFileSync(
@@ -93,7 +96,7 @@ describe('Sandbox Phase 2: Dev box, custom images, attach, shell/computer_exec, 
     expect(() => dockerfile('custom', 'ubuntu; rm -rf /')).toThrow('valid Docker image name');
   });
 
-  it('lists external containers, attaches without restarting, and detaches on remove without docker rm', async () => {
+  it.skipIf(WIN)('lists external containers, attaches without restarting, and detaches on remove without docker rm', async () => {
     const dir = path.join(root, 'data-attach');
     docker('up', [managed('aaaa1111', 'Dev 1'), external('my-saas-web-1')]);
     const s = new Sandboxes(bin, dir);
@@ -116,7 +119,7 @@ describe('Sandbox Phase 2: Dev box, custom images, attach, shell/computer_exec, 
     expect((await s.list()).some((x) => x.id === id)).toBe(false);
   });
 
-  it('configures shell, localhostBridge, and viewport, and enforces shell toggle on exec action', async () => {
+  it.skipIf(WIN)('configures shell, localhostBridge, and viewport, and enforces shell toggle on exec action', async () => {
     const dir = path.join(root, 'data-cfg');
     docker('up', [managed('bbbb2222', 'Dev Box')]);
     const s = new Sandboxes(bin, dir);
@@ -140,7 +143,7 @@ describe('Sandbox Phase 2: Dev box, custom images, attach, shell/computer_exec, 
     expect(fail.stderr).toContain('boom');
   });
 
-  it('reports storage breakdown and cleans browser cache without touching logins', async () => {
+  it.skipIf(WIN)('reports storage breakdown and cleans browser cache without touching logins', async () => {
     const dir = path.join(root, 'data-storage');
     docker('up', [managed('cccc3333', 'Cache Box')]);
     const s = new Sandboxes(bin, dir);

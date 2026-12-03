@@ -5,6 +5,9 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Sandboxes, parseDockerSize } from '../src/server/sandboxes.js';
 import { computerTools, type ComputerTarget } from '../src/server/computer-tools.js';
 
+// Skipped on Windows for now: the stand-in docker is a shell script.
+const WIN = process.platform === 'win32';
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-sbx-p1-'));
 const data = path.join(root, 'data');
 const bin = path.join(root, 'docker');
@@ -63,7 +66,7 @@ describe('Sandbox Phase 1: rename, size, auto-wake, concurrency lock, handoff', 
     expect(parseDockerSize('not a size')).toBeUndefined();
   });
 
-  it('renames a sandbox in sandboxes.json and keeps the custom name across Docker lists and restarts', async () => {
+  it.skipIf(WIN)('renames a sandbox in sandboxes.json and keeps the custom name across Docker lists and restarts', async () => {
     const dir = path.join(root, 'data-rename');
     docker('up', [container('aaaa1111', 'Linux 1')]);
     const s = new Sandboxes(bin, dir);
@@ -85,7 +88,7 @@ describe('Sandbox Phase 1: rename, size, auto-wake, concurrency lock, handoff', 
     await expect(restarted.rename('missing', 'New name')).rejects.toThrow('No such sandbox');
   });
 
-  it('auto-wakes a stopped sandbox when an agent runs an action', async () => {
+  it.skipIf(WIN)('auto-wakes a stopped sandbox when an agent runs an action', async () => {
     const dir = path.join(root, 'data-wake');
     docker('up', [container('bbbb2222', 'Routine box', 'exited')]);
     const s = new Sandboxes(bin, dir);
@@ -96,7 +99,7 @@ describe('Sandbox Phase 1: rename, size, auto-wake, concurrency lock, handoff', 
     expect(log()).toContain('start surfers-sbx-bbbb2222');
   });
 
-  it('serialises overlapping actions per sandbox and reports active + queued crew', async () => {
+  it.skipIf(WIN)('serialises overlapping actions per sandbox and reports active + queued crew', async () => {
     const dir = path.join(root, 'data-lock');
     docker('up', [container('cccc3333', 'Shared box', 'running')]);
     fs.writeFileSync(path.join(root, 'delay'), '0.12');

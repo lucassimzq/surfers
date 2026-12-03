@@ -45,6 +45,7 @@ import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
+import { keys, SHOW_IN_FINDER, MAC } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
 function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
@@ -283,7 +284,7 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
         {getting
           ? `${getting.line}. Your message is saved and sends by itself when it's done.`
           : b.why === 'off'
-          ? `This crew member runs on ${name}, which isn't set up on this Mac. Your message is saved and sends as soon as an AI is ready.`
+          ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. Your message is saved and sends as soon as an AI is ready.`
           : b.why === 'error'
           ? `${b.error || 'Something went wrong.'} Your message is saved — try again or run it on another AI.`
           : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}Your message is saved${resets ? ' and sends then by itself' : ''}, or run it on another AI now.`}
@@ -1290,7 +1291,7 @@ export function BackButton({ ctx, project, leadNew, onBack, toChat }: { ctx: Ctx
         {leadNew > 0 && <span key={leadNew} className="nb">{leadNew > 99 ? '99+' : leadNew}</span>}
       </span>
       <span className="task-peek" role="tooltip">
-        <small>{project.name}{leadNew ? ` · ${leadNew} new` : ''} · ⌘[ to go back</small>
+        <small>{project.name}{leadNew ? ` · ${leadNew} new` : ''} · {keys('⌘[')} to go back</small>
         {peek && <span>{peek.length > 240 ? peek.slice(0, 240).trimEnd() + '…' : peek}</span>}
       </span>
     </button>
@@ -1476,7 +1477,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
             <Icon name="back" size={16} />
           </button>
         ) : promoted && project ? (
-          <button className="g-back" aria-label={`Back to ${project.name}`} data-tip={`Back to ${project.name}  ⌘[`} onClick={onClose}>
+          <button className="g-back" aria-label={`Back to ${project.name}`} data-tip={`Back to ${project.name}  ${keys('⌘[')}`} onClick={onClose}>
             <Icon name="back" size={16} />
             <span>{project.name}</span>
           </button>
@@ -1908,14 +1909,14 @@ export function taskMenu(ctx: Ctx, t: Task): MenuItem[] {
     { label: 'Open', run: () => ctx.openTask(t.id) },
     '-',
     ...(t.worktrees.length ? [{ label: 'Copy branch name', run: () => void copyText(live?.branch || t.worktrees.find((w) => !w.inPlace)?.branch || t.branch) }] : []),
-    ...(hasFolder ? [{ label: 'Show in Finder', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
+    ...(hasFolder ? [{ label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
     // Was under the branch chip in the task header, which now shows the task's pull requests.
     ...(live ? [{ label: 'Open in VS Code', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/editor`, { folder: live.folderName })) }] : []),
     ...(live ? [{ label: 'Open in Terminal', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/terminal`, { folder: live.folderName })) }] : []),
     '-',
     ...(t.status !== 'done' ? [{ label: 'Mark as resolved', run: () => resolveTask(ctx, t) }] : []),
     { label: 'Stop task', disabled: !running, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/stop`)) },
-    { label: 'Delete task…', key: '⌘⌫', danger: true, run: () => deleteTask(ctx, t) },
+    { label: 'Delete task…', key: keys('⌘⌫'), danger: true, run: () => deleteTask(ctx, t) },
   ];
 }
 

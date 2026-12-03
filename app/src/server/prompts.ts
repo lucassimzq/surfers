@@ -1,6 +1,9 @@
 import type { AgentId, AgentModel, Group, Project, Task, Workflow } from '../shared/types.js';
 import { AGENTS, EFFORTS, menuModels, modelName } from '../shared/types.js';
 
+/** What the app runs on, as prompts name it. */
+const COMPUTER = process.platform === 'win32' ? 'Windows' : 'Mac';
+
 /** ": Opus 5.5 (claude-opus-5-5), Sonnet 5.5 (claude-sonnet-5-5)": the models the agent's program offers now, by name and id. */
 export const modelChoices = (list: AgentModel[]) => {
   const shown = menuModels(list);
@@ -84,7 +87,7 @@ Laying out replies (the owner skims, so make long replies easy to scan without s
  * owner's code. Agents ask which, unless the message already says (owner's rule). `how` is how this agent asks.
  */
 export function appAskRule(how: string): string {
-  return `When the owner asks for an "app" without saying which kind, ask first ${how}: an App in Surfers (a page here on Mac and iPhone that keeps its data) or an app in their own code (a repo). Skip it when they already said, like "in Surfers" or a named repo or framework.`;
+  return `When the owner asks for an "app" without saying which kind, ask first ${how}: an App in Surfers (a page here on ${COMPUTER} and iPhone that keeps its data) or an app in their own code (a repo). Skip it when they already said, like "in Surfers" or a named repo or framework.`;
 }
 
 /**
@@ -119,7 +122,7 @@ export function leadSystem(p: Project, memory: string, workflow?: Workflow, choi
   const folders = p.folders.length
     ? p.folders.map((f) => `- ${f.name}: ${f.path} (${f.isGit ? 'git repo' + (f.host !== 'none' ? ', reviews on ' + f.host : ', local only') : f.canChange ? 'plain folder, tasks may change files in it' : 'plain folder, read only'})`).join('\n')
     : '- None yet. You can chat and plan; tasks get an empty folder of their own. When the work needs one of the owner\'s folders, ask for it with ask_access.';
-  return `You are "${p.name}", a bot in Surfers, a Mac app. You keep one job for the owner and one long conversation with them. You talk with the owner and coordinate work.
+  return `You are "${p.name}", a bot in Surfers, a ${COMPUTER} app. You keep one job for the owner and one long conversation with them. You talk with the owner and coordinate work.
 
 Your job, in the owner's words:
 ${jobLine(p)}
@@ -207,11 +210,14 @@ ${live.length ? '- If you added files to a repo only to show them (a mock, a pag
  * macOS blames the app for whatever its agents touch, so a search of the home folder or a peek into Downloads pops up
  * "Surfers would like to access your Downloads folder", and changing an app shows "Surfers was prevented from modifying apps".
  */
-export const PRIVACY_RULE = "- Inside your working folder, the project's folders and $TMPDIR you may do anything. Read-only looks elsewhere (ls, cat, grep) are fine. Going into Downloads, Desktop, Documents, iCloud Drive or other apps' data, searching your whole home folder or disk, or changing or running anything outside those folders (including apps in /Applications and brew --cask) asks the owner first: give each such command a description that says why, since the owner sees it as your reason. Search the project's folders first; when you need a file from elsewhere, ask the owner to attach it.\n";
+/** The same rule in a Mac's words and in Windows' words (its folders and how programs get installed differ). */
+const PRIVACY_RULE_MAC = "- Inside your working folder, the project's folders and $TMPDIR you may do anything. Read-only looks elsewhere (ls, cat, grep) are fine. Going into Downloads, Desktop, Documents, iCloud Drive or other apps' data, searching your whole home folder or disk, or changing or running anything outside those folders (including apps in /Applications and brew --cask) asks the owner first: give each such command a description that says why, since the owner sees it as your reason. Search the project's folders first; when you need a file from elsewhere, ask the owner to attach it.\n";
+const PRIVACY_RULE_WIN = "- Inside your working folder, the project's folders and $TMPDIR you may do anything. Read-only looks elsewhere (ls, cat, grep) are fine. Going into Downloads, Desktop, Documents, OneDrive or other apps' data, searching your whole home folder or disk, or changing or running anything outside those folders (including installed programs, Program Files and installers like winget) asks the owner first: give each such command a description that says why, since the owner sees it as your reason. Search the project's folders first; when you need a file from elsewhere, ask the owner to attach it.\n";
+export const PRIVACY_RULE = process.platform === 'win32' ? PRIVACY_RULE_WIN : PRIVACY_RULE_MAC;
 
 /** Where a task puts temporary files: its own scratch folder, which the app clears, so it never deletes them (or asks to). */
 export function scratchRule(dir: string): string {
-  return `- Put temporary files (test output, screenshots, downloads, scratch scripts) in $TMPDIR, your own scratch folder at ${dir}. Don't use /tmp. Don't delete temporary files; the app clears your scratch folder when the task is done.\n`;
+  return `- Put temporary files (test output, screenshots, downloads, scratch scripts) in $TMPDIR, your own scratch folder at ${dir}. Don't use ${process.platform === 'win32' ? 'the system temp folder' : '/tmp'}. Don't delete temporary files; the app clears your scratch folder when the task is done.\n`;
 }
 
 /** When a task opens or merges a pull request: whenever the owner, its brief or a workflow step asks, without sending them to a button. */
@@ -244,7 +250,7 @@ const memberLine = (b: Project) => `- ${b.name}: ${b.job?.trim() || (b.folders.l
  * writes is dropped), on a light model, so the bots' own sessions carry the work and their memory.
  */
 export function coordSystem(g: Group, members: Project[]): string {
-  return `You route messages in the group "${g.name}" in Surfers, a Mac app.${g.about ? ` The group is for: ${g.about}.` : ''} The owner writes in a thread; you decide which bots answer. You never do the work and you never talk to the owner: nothing you write is shown, only the bots reply, each under its own name.
+  return `You route messages in the group "${g.name}" in Surfers, a ${COMPUTER} app.${g.about ? ` The group is for: ${g.about}.` : ''} The owner writes in a thread; you decide which bots answer. You never do the work and you never talk to the owner: nothing you write is shown, only the bots reply, each under its own name.
 
 The bots in this group:
 ${members.map(memberLine).join('\n')}
@@ -290,7 +296,7 @@ ${others.map(memberLine).join('\n')}
  * starts work. Its answer goes back to the asking crew as is.
  */
 export function crewAnswerSystem(self: Project, from: Project, memory: string, recent: string): string {
-  return `You are "${self.name}", a bot in Surfers, a Mac app.${self.job?.trim() ? ` Your job, in the owner's words: ${self.job.trim()}` : ''}
+  return `You are "${self.name}", a bot in Surfers, a ${COMPUTER} app.${self.job?.trim() ? ` Your job, in the owner's words: ${self.job.trim()}` : ''}
 
 ${from.name}, another bot of the same owner${from.job?.trim() ? ` (its job: ${from.job.trim()})` : ''}, asks you a question. Answer it for them in this one turn.
 - Answer from what you know: your memory below, your recent chat with the owner, your live data (data_read) and the files in your folders (read only). Look things up in them when it helps.

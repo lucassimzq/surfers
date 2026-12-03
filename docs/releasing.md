@@ -7,8 +7,10 @@
 | Job | Runs on | When | What |
 | --- | --- | --- | --- |
 | App | macOS | always | `npm ci`, typecheck, tests, build in `app/` |
+| App on Windows | Windows | always | `npm ci`, typecheck, build and tests in `app/`. Tests that only make sense on a Mac skip there |
 | Relay | Linux | always | typecheck, tests, and a dry-run bundle of the Worker |
 | Mac shell | macOS | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then `make app` with its bundle checks |
+| Windows shell | Windows | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then the NSIS installer (`node app/src-tauri/scripts/build-windows.mjs`). The unsigned installer stays on the run for a week as **Surfers-windows-installer**, to try on a PC |
 | iPhone | macOS | `ios/**` | `make -C ios test` on the newest Xcode and simulator |
 | Sandbox image | Linux | Dockerfile, server code | `docker build` of `scripts/Dockerfile.node`, no push |
 | **CI ok** | Linux | always | passes when every job above passed or was skipped |
@@ -28,6 +30,14 @@ On your Mac the same checks are `make check`, `make app` and `make ios-test`.
    `latest.json` and `SHA256SUMS.txt`. Notes come from the merged pull requests.
 4. Open the draft, read the notes, press **Publish**. Installed apps see it within 6 hours (or at once with Check
    now), the download link serves the new `.dmg`, and **Sandbox image** pushes `surfers-node` `:0.2.0` and `:latest`.
+
+The same run also builds the Windows installer (`Surfers_0.2.0_x64-setup.exe`) on a Windows machine, signs it with
+the update key and adds it to the draft and to `latest.json` (as `windows-x86_64`), so Windows PCs update from it.
+The installer is not code signed during the beta (a choice, to keep it free of cost and setup): Windows SmartScreen
+shows "Windows protected your PC" on install, and people get past it with **More info**, then **Run anyway**. Say so
+next to the download link. Updates are still checked against the update key, so an installed app only takes updates
+from this repo's releases. To sign later, add the certificate's signing step to the **Windows installer** job in
+`release.yml`.
 
 A failed run can be retried from Actions, Release, Run workflow. A release that's out can't be taken back from
 installed apps: fix it with the next version (0.2.1). Turn a bad release back into a draft so new downloads skip it.

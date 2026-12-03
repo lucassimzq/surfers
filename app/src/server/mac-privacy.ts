@@ -31,6 +31,67 @@ const HOME_FOLDERS: [string, string][] = [
   ['Library/Group Containers', "other apps' data"],
 ];
 
+/**
+ * Windows. The rules read every path in one spelling, the one Git Bash uses: C:\Users\me\repo, C:/Users/me/repo
+ * and /c/Users/me/repo are all /c/Users/me/repo here, so the same checks work on both systems. Windows has its own
+ * list of folders to ask about and of places programs live, and it has no prompts of its own to warn about.
+ */
+let WIN = process.platform === 'win32';
+
+/** For tests: read paths the Windows way (or not), whatever this computer is. Returns what it was. */
+export function windowsRules(on: boolean): boolean {
+  const was = WIN;
+  WIN = on;
+  return was;
+}
+
+/** A Windows path in the rules' spelling; anything else as it is. */
+export function unixPath(p: string): string {
+  if (!WIN) return p;
+  const m = /^([A-Za-z]):(?:[\\/](.*))?$/.exec(p);
+  if (m) return ('/' + m[1].toLowerCase() + '/' + (m[2] || '').replace(/\\/g, '/')).replace(/\/+$/, '') || '/';
+  // \\server\share\folder, and relative paths written with backslashes.
+  return /^\\\\/.test(p) || (!p.includes('/') && /^[\w.-]+\\/.test(p)) ? p.replace(/\\/g, '/') : p;
+}
+
+/** The rules' spelling back as Windows writes it, for what the owner reads: /c/Users/me becomes C:\Users\me. */
+function shown(p: string): string {
+  const m = WIN ? /^\/([a-z])(\/.*)?$/.exec(p) : null;
+  return m ? `${m[1].toUpperCase()}:${(m[2] || '/').replace(/\//g, '\\')}` : p;
+}
+
+const homeDir = () => unixPath(os.homedir());
+const tempDir = () => unixPath(os.tmpdir());
+
+/** A command's name without its folder, or .exe on Windows. */
+const program = (w: string) => {
+  const name = path.posix.basename(unixPath(w));
+  return WIN ? name.replace(/\.(exe|cmd|bat)$/i, '') : name;
+};
+
+/** The scope with its folders in the rules' spelling. */
+function scoped(scope: PrivacyScope): PrivacyScope {
+  if (!WIN) return scope;
+  return { ...scope, allowed: scope.allowed.map(unixPath), cwd: unixPath(scope.cwd), ...(scope.home ? { home: unixPath(scope.home) } : {}) };
+}
+
+/** Folders under your home to ask about on Windows. */
+const HOME_FOLDERS_WIN: [string, string][] = [
+  ['Downloads', 'Downloads folder'],
+  ['Desktop', 'Desktop'],
+  ['Documents', 'Documents folder'],
+  ['Pictures', 'Pictures folder'],
+  ['Videos', 'Videos folder'],
+  ['Music', 'Music folder'],
+  ['OneDrive', 'OneDrive'],
+];
+
+/** Where Windows keeps installed programs, on any drive. */
+const WIN_PROGRAMS = /^\/[a-z]\/(Program Files|Program Files \(x86\))(\/|$)/i;
+/** The system, installed programs and Git Bash's own folders: reads and runs there are everyday. */
+const WIN_EVERYDAY = /^\/[a-z]\/(Windows|Program Files|Program Files \(x86\)|ProgramData)(\/|$)/i;
+const BASH_FOLDERS = ['/usr', '/bin', '/etc', '/dev', '/tmp', '/proc', '/mingw64', '/mingw32', '/clangarm64'];
+
 export interface PrivacyScope {
   /** Folders the owner gave or the app owns: project folders, the task's copies and scratch, uploads, the data folder. */
   allowed: string[];
@@ -48,31 +109,44 @@ export interface PrivacyHit {
   text: string;
 }
 
-const within = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/');
+const within = (dir: string, p: string) => {
+  // Windows doesn't tell upper from lower case in file names.
+  if (WIN) [dir, p] = [dir.toLowerCase(), p.toLowerCase()];
+  return p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/');
+};
 
 /** Inside an app bundle, or in /Applications or ~/Applications. */
-export function inAppBundle(p: string, home = os.homedir()): boolean {
-  return within('/Applications', p) || within(path.join(home, 'Applications'), p) || p.split('/').some((s) => /\.app$/i.test(s));
+export function inAppBundle(p: string, home = homeDir()): boolean {
+  if (WIN) return WIN_PROGRAMS.test(p) || within(path.posix.join(home, 'AppData/Local/Programs'), p);
+  return within('/Applications', p) || within(path.posix.join(home, 'Applications'), p) || p.split('/').some((s) => /\.app$/i.test(s));
 }
 
 /** The protected folder p is in, if any. */
 function protectedFolder(p: string, home: string): string | undefined {
-  for (const [rel, label] of HOME_FOLDERS) if (within(path.join(home, rel), p)) return label;
-  if (within('/Volumes', p) && p !== '/Volumes') return 'external drives';
+  for (const [rel, label] of WIN ? HOME_FOLDERS_WIN : HOME_FOLDERS) if (within(path.posix.join(home, rel), p)) return label;
+  if (!WIN && within('/Volumes', p) && p !== '/Volumes') return 'external drives';
   return undefined;
 }
 
 /** A folder whose search walks into protected folders: your home, ~/Library, /Users or the whole disk. */
 function holdsProtected(p: string, home: string): boolean {
-  return p === '/' || p === '/Users' || p === '/Volumes' || p === home || p === path.join(home, 'Library');
+  if (WIN) return p === '/' || /^\/[a-z]$/.test(p) || /^\/[a-z]\/users$/i.test(p) || within(p, home);
+  return p === '/' || p === '/Users' || p === '/Volumes' || p === home || p === path.posix.join(home, 'Library');
 }
 
 /** "~/code/x" for a path under your home. */
-export function tilde(p: string, home = os.homedir()): string {
+export function tilde(p: string, home = homeDir()): string {
+  // Windows has no ~ of its own: the owner reads the whole path, the way Explorer shows it.
+  if (WIN) return shown(p);
   return p === home ? '~' : p.startsWith(home + '/') ? '~' + p.slice(home.length) : p;
 }
 
 function hit(kind: PrivacyHit['kind'], label: string, write = false): PrivacyHit {
+  if (WIN) {
+    if (kind === 'apps') return { kind, label, text: 'Change programs installed on your PC?' };
+    if (kind === 'home') return { kind, label, text: `Search ${label}? It reaches Downloads, Desktop and Documents.` };
+    if (kind === 'folder') return { kind, label, text: `Go into your ${label}?` };
+  }
   if (kind === 'apps') return { kind, label, text: 'Change apps on your Mac? macOS will also ask you to let Surfers modify apps.' };
   if (kind === 'home') return { kind, label, text: `Search ${label}? It reaches Downloads, Desktop and Documents, so macOS will also ask you about each.` };
   if (kind === 'outside') return { kind, label, text: `${write ? 'Change or run something' : 'Work'} outside the folders you gave, in ${label}?` };
@@ -80,28 +154,31 @@ function hit(kind: PrivacyHit['kind'], label: string, write = false): PrivacyHit
 }
 
 /** Places reads and runs go every day: the system, installed tools, temp folders and Xcode's build output. Never "outside" in the asking sense. */
-function everyday(p: string, home = os.homedir()): boolean {
-  if (within(path.join(home, 'Library/Developer/Xcode/DerivedData'), p)) return true;
+function everyday(p: string, home = homeDir()): boolean {
+  if (WIN) return WIN_EVERYDAY.test(p) || BASH_FOLDERS.some((d) => within(d, p)) || within(tempDir(), p);
+  if (within(path.posix.join(home, 'Library/Developer/Xcode/DerivedData'), p)) return true;
   if (['/usr', '/bin', '/sbin', '/System', '/Library', '/etc', '/private/etc', '/opt', '/dev', '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'].some((d) => within(d, p))) return true;
-  return within(os.tmpdir(), p);
+  return within(tempDir(), p);
 }
 
 /** Installed tools under your home (~/.local/bin, ~/.nvm, ~/.cargo…): running them is everyday, changing them isn't. */
-const toolDir = (p: string, home: string) => /^\/\.[^/]+\//.test(p.slice(home.length)) && p.startsWith(home + '/');
+const toolDir = (p: string, home: string) =>
+  within(home, p) && p !== home && (/^\/\.[^/]+\//.test(p.slice(home.length)) || (WIN && /^\/AppData\//i.test(p.slice(home.length))));
 
 /** A word as the path it names: ~ and $HOME expanded, relative to cwd. Undefined for anything that isn't plainly a path. */
 export function pathOf(word: string, scope: PrivacyScope): string | undefined {
-  const home = scope.home ?? os.homedir();
+  scope = scoped(scope);
+  const home = scope.home ?? homeDir();
   let w = word.replace(/^['"]|['"]$/g, '');
   const eq = /^--?[A-Za-z][\w-]*=(.+)$/.exec(w);
   if (eq) w = eq[1];
-  w = w.replace(/^~(?=\/|$)/, home).replace(/^\$(HOME|\{HOME\})(?=\/|$)/, home);
+  w = unixPath(w).replace(/^~(?=\/|$)/, home).replace(/^\$(HOME|\{HOME\}|USERPROFILE|\{USERPROFILE\}|env:USERPROFILE)(?=\/|$)/, home);
   if (!w || w.includes('$') || w.includes('`') || w.startsWith('~') || w.startsWith('-')) return undefined;
   // A glob only counts up to the folder it sits in.
   const parts = w.split('/');
   const g = parts.findIndex((x) => /[*?[\]{}]/.test(x));
   const fixed = g < 0 ? w : parts.slice(0, g).join('/') || (w.startsWith('/') ? '/' : '.');
-  return path.resolve(scope.cwd, fixed);
+  return path.posix.resolve(scope.cwd, fixed);
 }
 
 /**
@@ -109,11 +186,13 @@ export function pathOf(word: string, scope: PrivacyScope): string | undefined {
  * something on it. Inside the folders you gave, anything goes. Reads go anywhere except the folders macOS guards.
  */
 export function pathHit(p: string, how: 'read' | 'search' | 'write', scope: PrivacyScope): PrivacyHit | undefined {
-  const home = scope.home ?? os.homedir();
+  scope = scoped(scope);
+  p = unixPath(p);
+  const home = scope.home ?? homeDir();
   if (scope.allowed.some((a) => within(a, p))) return undefined;
   // A freshly built .app in a temp folder or Xcode's DerivedData isn't an installed app.
-  const built = within(path.join(home, 'Library/Developer'), p) || /^\/(private\/)?(tmp|var\/folders)\//.test(p) || within(os.tmpdir(), p);
-  if (how === 'write' && inAppBundle(p, home) && !built) return hit('apps', 'apps on your Mac');
+  const built = within(path.posix.join(home, 'Library/Developer'), p) || /^\/(private\/)?(tmp|var\/folders)\//.test(p) || within(tempDir(), p);
+  if (how === 'write' && inAppBundle(p, home) && !built) return hit('apps', APPS());
   const f = protectedFolder(p, home);
   if (f) return hit('folder', f);
   // Searching a folder that only holds one of yours (a project inside ~/Documents) is still inside what you gave.
@@ -121,6 +200,9 @@ export function pathHit(p: string, how: 'read' | 'search' | 'write', scope: Priv
   if (how === 'write' && !everyday(p, home)) return hit('outside', tilde(p, home), true);
   return undefined;
 }
+
+/** What the card calls installed software, also the key for "Allow for this task". */
+const APPS = () => (WIN ? 'programs on your PC' : 'apps on your Mac');
 
 /** Commands that walk every folder under the ones they're given. */
 const SEARCHES = new Set(['find', 'fd', 'fdfind', 'rg', 'ag', 'ack', 'du', 'tree', 'rsync']);
@@ -136,6 +218,9 @@ function installsApps(w: string[]): boolean {
     return rest.includes('--cask') || rest.includes('--casks') || (sub === 'upgrade' && !rest.some((x) => !x.startsWith('-')));
   }
   if (cmd === 'mas') return ['install', 'upgrade', 'uninstall', 'purchase'].includes(sub);
+  // Windows: winget, Chocolatey and Scoop install programs for the whole PC; msiexec runs an installer.
+  if (cmd === 'winget' || cmd === 'choco' || cmd === 'scoop') return ['install', 'upgrade', 'uninstall', 'update', 'remove'].includes(sub);
+  if (cmd === 'msiexec') return true;
   if (cmd === 'softwareupdate') return [sub, ...rest].some((x) => /^(-[a-zA-Z]*[ia][a-zA-Z]*|--install|--all)$/.test(x));
   return false;
 }
@@ -193,6 +278,8 @@ export function shellCommands(line: string): { commands: ShellCommand[]; exact: 
       const after = line[i + 1];
       if (inDouble) {
         if (c === '"') inDouble = false;
+        // Windows: "C:\Users\me" keeps its backslashes (bash keeps them too, before anything but " $ ` and \).
+        else if (c === '\\' && after !== undefined && WIN && !'"$`\\'.includes(after)) word += c;
         else if (c === '\\' && after !== undefined) word += line[++i];
         else if (c === '$' && after === '(') {
           i += 2;
@@ -216,6 +303,11 @@ export function shellCommands(line: string): { commands: ShellCommand[]; exact: 
         i = end < 0 ? line.length : end;
       } else if (c === '"') {
         inDouble = true;
+        inWord = true;
+      } else if (c === '\\' && WIN && after !== undefined && /[\w.]/.test(after)) {
+        // Windows: a backslash before a name is a path's (C:\Users, as PowerShell and cmd write it). Bash would
+        // drop it; reading it as a path asks once too often there, never once too few.
+        word += c;
         inWord = true;
       } else if (c === '\\') {
         if (after !== '\n' && after !== undefined) {
@@ -302,6 +394,12 @@ function couldBeReal(p: string, home: string): boolean {
   if (within(home, p)) return true;
   const top = '/' + (p.split('/')[1] ?? '');
   try {
+    if (WIN) {
+      // /c/… is a drive: real when the folder under it exists (C:\Users). Anything else must be one of Git Bash's own folders.
+      const drive = /^\/([a-z])(?:\/([^/]+))?/.exec(p);
+      if (drive && (p.split('/')[1] ?? '').length === 1) return fs.existsSync(`${drive[1]}:/${drive[2] ?? ''}`);
+      return BASH_FOLDERS.includes(top);
+    }
     return fs.existsSync(top);
   } catch {
     return false;
@@ -315,7 +413,7 @@ const PREFIX = /^(sudo|env|command|nohup|time|exec|xargs|caffeinate|if|then|else
 
 /** Commands that run inside a container or on another machine: their paths aren't on this Mac. */
 function elsewhere(w: string[]): boolean {
-  const [cmd, sub] = [path.basename(w[0]), w[1]];
+  const [cmd, sub] = [program(w[0]), w[1]];
   if (cmd === 'ssh') return true;
   return ['docker', 'podman', 'nerdctl', 'kubectl'].includes(cmd) && ['exec', 'run'].includes(sub) && !w.some((x) => /^(-v|--volume|--mount)(=|$)/.test(x));
 }
@@ -334,13 +432,15 @@ function bare(words: string[]): string[] {
 
 /** The first protected place a shell command reaches. Best effort: it reads words, not what the shell expands. */
 export function commandHit(command: string, scope: PrivacyScope): PrivacyHit | undefined {
+  scope = scoped(scope);
   const { commands: parts, exact } = shellCommands(command);
   // A line we can't fully read is never taken as read-only.
   const parsed = exact;
-  const home = scope.home ?? os.homedir();
+  const home = scope.home ?? homeDir();
   let cwd = scope.cwd;
   for (const part of parts) {
-    const w = bare(part.words);
+    // Windows: C:\… and C:/… words read as /c/…, so the checks below see one spelling.
+    const w = bare(part.words).map((x) => (WIN && /^[A-Za-z]:[\\/]/.test(x) ? unixPath(x) : x));
     const here = { ...scope, cwd };
     // Files a redirect reads or writes: > out.txt changes it, whatever the command is.
     for (const [list, how] of [[part.reads, 'read'], [part.writes, 'write']] as const) {
@@ -351,14 +451,21 @@ export function commandHit(command: string, scope: PrivacyScope): PrivacyHit | u
       }
     }
     if (!w.length) continue;
-    const cmd = path.basename(w[0]);
+    const cmd = program(w[0]);
+    // PowerShell and cmd take the line they run the same way: powershell -Command "…", cmd /c "…".
+    const inner = /^(powershell|pwsh)$/i.test(cmd) ? w.findIndex((x) => /^-(c|command)$/i.test(x)) : /^cmd$/i.test(cmd) ? w.findIndex((x) => /^\/[ck]$/i.test(x)) : -1;
+    if (inner > 0 && w[inner + 1] !== undefined) {
+      const h = commandHit(w.slice(inner + 1).join(' '), here);
+      if (h) return h;
+      continue;
+    }
     if (SHELLS.has(cmd) && /^-[a-z]*c[a-z]*$/.test(w[1] ?? '') && w[2] !== undefined) {
       const h = commandHit(w[2], here);
       if (h) return h;
       continue;
     }
     if (cmd === 'cd') {
-      const to = w[1] ? pathOf(w[1], here) : (scope.home ?? os.homedir());
+      const to = w[1] ? pathOf(w[1], here) : (scope.home ?? homeDir());
       if (to) {
         const h = pathHit(to, 'read', here);
         if (h) return h;
@@ -366,7 +473,7 @@ export function commandHit(command: string, scope: PrivacyScope): PrivacyHit | u
       }
       continue;
     }
-    if (installsApps([cmd, ...w.slice(1)])) return hit('apps', 'apps on your Mac');
+    if (installsApps([cmd, ...w.slice(1)])) return hit('apps', APPS());
     if (elsewhere(w)) continue;
     // Read-only commands (ls, cat, grep, git log…) go anywhere but the guarded folders. Anything else is a change or a run.
     // `for f in a b` only lists words; what the loop does comes in its own commands.
@@ -400,6 +507,7 @@ export function commandHit(command: string, scope: PrivacyScope): PrivacyHit | u
 
 /** The first protected place an agent's tool call reaches: file tools by their path, Bash by its command. */
 export function toolHit(name: string, input: Record<string, unknown>, scope: PrivacyScope): PrivacyHit | undefined {
+  scope = scoped(scope);
   const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
   if (name === 'Bash') return commandHit(str('command'), scope);
   if (name === 'Read' || name === 'NotebookRead' || name === 'LS') {
@@ -412,7 +520,7 @@ export function toolHit(name: string, input: Record<string, unknown>, scope: Pri
     if (fromDir) return fromDir;
     // A pattern can carry its own folder: "~/Downloads/**/*.pdf".
     const pat = name === 'Glob' ? str('pattern') : str('glob');
-    if (/^(\/|~|\$HOME)/.test(pat)) {
+    if (/^(\/|~|\$HOME)/.test(unixPath(pat))) {
       const p = pathOf(pat, scope);
       return p ? pathHit(p, 'search', scope) : undefined;
     }
@@ -424,13 +532,14 @@ export function toolHit(name: string, input: Record<string, unknown>, scope: Pri
     // A file tool's edit outside the folders you gave always asks, system folders included.
     // Keyed by its folder, so "Allow for this task" covers the files next to it.
     const h = pathHit(p, 'write', scope);
-    return h && h.kind !== 'outside' ? h : hit('outside', tilde(path.dirname(p), scope.home ?? os.homedir()), true);
+    return h && h.kind !== 'outside' ? h : hit('outside', tilde(path.posix.dirname(p), scope.home ?? homeDir()), true);
   }
   return undefined;
 }
 
 /** What the agent hears when the owner says no (or the lead can't ask). */
 export function privacyRefusal(h: PrivacyHit): string {
+  if (h.kind === 'apps' && WIN) return "The owner didn't allow changing programs installed on their PC (Program Files, winget, installers). Leave them as they are, or tell the owner what to run themselves.";
   if (h.kind === 'apps') return "The owner didn't allow changing apps on their Mac (/Applications, .app bundles, Homebrew casks). Leave apps as they are, or tell the owner what to run themselves.";
   if (h.kind === 'outside') return `The owner didn't allow changing or running things in ${h.label}, outside the folders they gave. Work in your folders instead, or tell the owner what you need there and why.`;
   return `The owner keeps their ${h.label.replace(/^your /, '')} private. Stay in your working folders and the project's folders; if you need a file from there, ask the owner to attach it.`;

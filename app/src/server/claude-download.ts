@@ -7,6 +7,7 @@
  * The app's copy is the exact version the SDK was built with, from Anthropic's npm package, checked against npm's checksum.
  */
 import { execFile } from 'node:child_process';
+import { RM_TREE, tarProgram } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -21,6 +22,8 @@ export interface ClaudeDownloadState {
   /** Bytes so far and in all, when npm said how big it is. */
   got: number;
   total: number;
+  /** When it started (ms). */
+  since?: number;
   error?: string;
 }
 
@@ -34,9 +37,12 @@ export function sdkVersion(): string {
   }
 }
 
+/** The program's file name inside the package. */
+const CLAUDE_FILE = process.platform === 'win32' ? 'claude.exe' : 'claude';
+
 function platformPackage(): string {
   const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : '';
-  if (!['darwin', 'linux'].includes(process.platform) || !arch) throw new Error(`Claude Code has no build for ${process.platform} ${process.arch}`);
+  if (!['darwin', 'linux', 'win32'].includes(process.platform) || !arch) throw new Error(`Claude Code has no build for ${process.platform} ${process.arch}`);
   return `@anthropic-ai/claude-agent-sdk-${process.platform}-${arch}`;
 }
 
@@ -65,14 +71,14 @@ export class ClaudeForSdk {
 
   /** The app's own copy, once downloaded. */
   ownPath(): string | undefined {
-    const p = path.join(this.root, sdkVersion(), 'package', 'claude');
+    const p = path.join(this.root, sdkVersion(), 'package', CLAUDE_FILE);
     return isExecutable(p) ? p : undefined;
   }
 
   /** The one npm installed next to the SDK. The Mac app leaves it out; a source checkout has it. */
   private besideSdk(): string | undefined {
     try {
-      const p = path.join(path.dirname(require.resolve(platformPackage() + '/package.json')), 'claude');
+      const p = path.join(path.dirname(require.resolve(platformPackage() + '/package.json')), CLAUDE_FILE);
       return isExecutable(p) ? p : undefined;
     } catch {
       return undefined;
@@ -110,7 +116,7 @@ export class ClaudeForSdk {
   /** Downloads the app's own copy. Returns at once when one is already downloading. */
   async download(): Promise<void> {
     if (this.state?.state === 'downloading') return;
-    const st: ClaudeDownloadState = (this.state = { state: 'downloading', progress: 0, got: 0, total: 0 });
+    const st: ClaudeDownloadState = (this.state = { state: 'downloading', progress: 0, got: 0, total: 0, since: Date.now() });
     const version = sdkVersion();
     const tmp = path.join(this.root, `.download-${process.pid}`);
     try {
@@ -122,7 +128,7 @@ export class ClaudeForSdk {
       const res = await this.fx(dist.tarball);
       if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
       st.total = Number(res.headers.get('content-length')) || 0;
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
       fs.mkdirSync(tmp, { recursive: true });
       const tgz = path.join(tmp, 'claude.tgz');
       const out = fs.createWriteStream(tgz);
@@ -135,19 +141,19 @@ export class ClaudeForSdk {
       }
       await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
       if (hash.digest('base64') !== want) throw new Error('The download did not match npm’s checksum, so it was thrown away');
-      await new Promise<void>((resolve, reject) => execFile('tar', ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(e) : resolve())));
+      await new Promise<void>((resolve, reject) => execFile(tarProgram(), ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(e) : resolve())));
       fs.rmSync(tgz);
-      const bin = path.join(tmp, 'package', 'claude');
+      const bin = path.join(tmp, 'package', CLAUDE_FILE);
       if (!fs.existsSync(bin)) throw new Error('Claude Code was not in the download');
       fs.chmodSync(bin, 0o755);
       const dest = path.join(this.root, version);
-      fs.rmSync(dest, { recursive: true, force: true });
+      fs.rmSync(dest, RM_TREE);
       fs.renameSync(tmp, dest);
       // Older versions the app no longer uses.
-      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.')) fs.rmSync(path.join(this.root, d), { recursive: true, force: true });
+      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.')) fs.rmSync(path.join(this.root, d), RM_TREE);
       this.state = null;
     } catch (e) {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
       this.state = { ...st, state: 'failed', error: (e as Error).message };
     }
   }

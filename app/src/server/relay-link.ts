@@ -25,6 +25,7 @@ import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
 import type { GitHubAppInstallation, GitHubAppStatus, RelayCounts, RelayDeviceView, RelayMethod, RelayView } from '../shared/types.js';
+import { MAC } from './platform.js';
 
 export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurfers.com';
 
@@ -379,7 +380,7 @@ export class RelayLink {
 
   /** Opens Apple or Google in the browser, then asks the relay every 2 seconds whether you finished. */
   async signIn(method: 'apple' | 'google' = 'google'): Promise<void> {
-    if (this.token) throw new HttpError(400, 'This Mac is already signed in.');
+    if (this.token) throw new HttpError(400, `This ${MAC} is already signed in.`);
     this.cancelSignIn();
     this.email = null;
     const verifier = crypto.randomBytes(32).toString('base64url');
@@ -400,7 +401,10 @@ export class RelayLink {
     return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(this.base) ? 'test' : method;
   }
 
-  /** This Mac, as it introduces itself when signing in. */
+  /**
+   * This computer, as it introduces itself when signing in. The kind stays 'mac' on Windows too: to the relay and
+   * the iPhone it means "the desktop app" (the phone looks for it by that word), and 'computer' is a sandbox server.
+   */
   private async device(keys: KeyPair) {
     const c = await this.counts().catch((): RelayCounts => ({}));
     return { name: macName(), kind: 'mac', publicKey: keys.publicKey, ...(c.model ? { model: c.model } : {}), ...(c.appVersion ? { appVersion: c.appVersion } : {}), ...(c.osVersion ? { osVersion: c.osVersion } : {}) };
@@ -408,7 +412,7 @@ export class RelayLink {
 
   /** Emails a 6-digit code (Continue with email). The code is typed on the next screen. */
   async emailStart(address: string): Promise<void> {
-    if (this.token) throw new HttpError(400, 'This Mac is already signed in.');
+    if (this.token) throw new HttpError(400, `This ${MAC} is already signed in.`);
     const email = address.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'That doesn’t look like an email address.');
     this.cancelSignIn();
@@ -846,7 +850,7 @@ export class RelayLink {
     }
     if (r.status === 401 && this.token) {
       await this.forget();
-      throw new HttpError(401, 'This Mac was signed out. Sign in again.');
+      throw new HttpError(401, `This ${MAC} was signed out. Sign in again.`);
     }
     if (r.status === 204) return null;
     const out = (await r.json().catch(() => ({}))) as { message?: string; error?: string };
@@ -895,7 +899,7 @@ export class RelayLink {
       this.onChange();
       if (code === 4001) return void this.forget();
       if (code === 4002) {
-        this.problem = 'This Mac connected from another copy of the app. Quit the other one.';
+        this.problem = `This ${MAC} connected from another copy of the app. Quit the other one.`;
         return;
       }
       if (this.token && !this.stopped) {
@@ -1071,7 +1075,7 @@ export class RelayLink {
       return await this.local(method, p + url.search, pass, method === 'GET' ? null : body);
     } catch (e) {
       console.error(e);
-      return json(500, { error: 'Something went wrong on the Mac' });
+      return json(500, { error: `Something went wrong on the ${MAC}` });
     }
   }
 
@@ -1147,5 +1151,5 @@ export function macName(): string {
       /* fall through */
     }
   }
-  return os.hostname().replace(/\.local$/, '').slice(0, 80) || 'Mac';
+  return os.hostname().replace(/\.local$/, '').slice(0, 80) || `${MAC}`;
 }

@@ -6,7 +6,10 @@ import './styles.css';
 import { watchScrolling } from './scrollbars';
 import { watchTooltips } from './tooltip';
 import { guardDrops } from './attach';
+import { isMac } from './platform';
 
+// Styles that only fit a Mac window (room for the traffic lights) are undone under this class elsewhere.
+if (!isMac) document.documentElement.classList.add('not-mac');
 watchScrolling();
 watchTooltips();
 guardDrops();

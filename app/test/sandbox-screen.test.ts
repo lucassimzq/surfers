@@ -5,6 +5,9 @@ import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { KEEP_SCREEN_UP, SCREEN_STOPPED, Sandboxes, displayGone, dockerfile } from '../src/server/sandboxes.js';
 
+// Skipped on Windows for now: the stand-in docker is a shell script.
+const WIN = process.platform === 'win32';
+
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-screen-'));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 const tool = (dir: string, name: string, body: string) => fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
@@ -179,28 +182,28 @@ exit 0`,
     expect(displayGone({ stderr: 'No such file' })).toBe(false);
   });
 
-  it('heals the screen and retries a screenshot once', async () => {
+  it.skipIf(WIN)('heals the screen and retries a screenshot once', async () => {
     fs.writeFileSync(path.join(dir, 'healable'), '');
     const r = await s.act('aaaa1111', { action: 'screenshot' });
     expect(r.image).toBe(Buffer.from('JPEG').toString('base64'));
     expect(calls()).toEqual(['heal', 'shot']);
   });
 
-  it('retries only the step that failed, so a click happens once', async () => {
+  it.skipIf(WIN)('retries only the step that failed, so a click happens once', async () => {
     fs.writeFileSync(path.join(dir, 'healable'), '');
     const r = await s.act('aaaa1111', { action: 'click', x: 10, y: 20 });
     expect(r.text).toBe('Clicked at 10, 20.');
     expect(calls()).toEqual(['heal', 'xdotool', 'shot']);
   });
 
-  it("says plainly that the screen stopped when it can't be restarted", async () => {
+  it.skipIf(WIN)("says plainly that the screen stopped when it can't be restarted", async () => {
     await expect(s.act('aaaa1111', { action: 'screenshot' })).rejects.toThrow(SCREEN_STOPPED);
     await expect(s.act('aaaa1111', { action: 'screenshot' })).rejects.not.toThrow(/scrot/);
     // One heal per try, then it gives up.
     expect(calls()).toEqual(['heal', 'heal']);
   });
 
-  it('shares one heal between calls that overlap, and checks at most every 3 s unless asked', async () => {
+  it.skipIf(WIN)('shares one heal between calls that overlap, and checks at most every 3 s unless asked', async () => {
     fs.writeFileSync(path.join(dir, 'healable'), '');
     const [a, b] = await Promise.all([s.healScreen('aaaa1111'), s.healScreen('aaaa1111')]);
     expect(a).toEqual({ ok: true, restarted: ['the display (Xvfb) had stopped, started it again'] });
@@ -211,7 +214,7 @@ exit 0`,
     expect(calls()).toEqual(['heal', 'heal']);
   });
 
-  it('Restart screen fails with a plain sentence', async () => {
+  it.skipIf(WIN)('Restart screen fails with a plain sentence', async () => {
     await expect(s.restartScreen('aaaa1111')).rejects.toThrow(SCREEN_STOPPED);
     fs.writeFileSync(path.join(dir, 'healable'), '');
     await expect(s.restartScreen('aaaa1111')).resolves.toEqual({ restarted: ['the display (Xvfb) had stopped, started it again'] });
