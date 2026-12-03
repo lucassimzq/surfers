@@ -23,6 +23,7 @@ import { RepoAttachPicker } from './dialogs';
 import { openPrWorkspace } from './pr-workspace';
 import { PrDot, PrWords } from './ui';
 import { prLabel } from './task-prs';
+import { SHOW_IN_FINDER } from './platform';
 
 // Settings, Memory and Skills are in their own files (lazy-screen.tsx, M16); these pages reuse parts of them.
 const ProjectMcp = lazyScreen(() => import('./settings').then((m) => m.ProjectMcp));
@@ -447,7 +448,7 @@ function FolderChips({ ctx, project }: { ctx: Ctx; project: Project }) {
           className="ps-chip"
           title={f.path.replace(/^\/(Users|home)\/[^/]+/, '~')}
           onContextMenu={onMenu(() => [
-            { label: 'Show in Finder', run: () => void ctx.run(() => api('POST', `/api/projects/${project.id}/show`, { folder: f.path })) },
+            { label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/projects/${project.id}/show`, { folder: f.path })) },
             '-',
             ...(f.isGit
               ? []

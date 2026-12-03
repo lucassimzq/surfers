@@ -12,6 +12,7 @@ import { ClaudeCodeUpdate } from './dialogs';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
 import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
 import { Foam } from './surf';
+import { vault } from './platform';
 
 /**
  * Main agents in the UI: who does a project's work. Claude, ChatGPT (through Codex), Grok (Grok Build), Gemini
@@ -261,7 +262,7 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
         </div>
         {view.agents.find((a) => a.id === 'claude' && a.plan) && <ClaudeUpdateRow ctx={ctx} />}
       </div>
-      <p className="ag-foot">Keys stay in your Mac Keychain. Plan sign-ins stay inside each AI's own program; Surfers never sees them.</p>
+      <p className="ag-foot">Keys stay in {vault('your Mac Keychain')}. Plan sign-ins stay inside each AI's own program; Surfers never sees them.</p>
     </section>
   );
 }
@@ -295,7 +296,7 @@ function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload
     const sharedGemini = a.id === 'gemini' || a.id === 'antigravity';
     confirmFirst({
       title: `Remove the ${KEY_HELP[a.id].maker} API key?`,
-      body: <>It's deleted from your Keychain.{sharedGemini ? ' Gemini and Antigravity share this key, so removing it affects both.' : ''}{a.id === 'codex' && ctx.acc.images ? ' Images that use the OpenAI key stop too.' : ''}{a.plan ? '' : ` Messages to projects on ${name} wait until you connect it again or switch them.`}</>,
+      body: <>It's deleted from {vault('your Keychain')}.{sharedGemini ? ' Gemini and Antigravity share this key, so removing it affects both.' : ''}{a.id === 'codex' && ctx.acc.images ? ' Images that use the OpenAI key stop too.' : ''}{a.plan ? '' : ` Messages to projects on ${name} wait until you connect it again or switch them.`}</>,
       action: 'Remove',
       run: async () => {
         await api('DELETE', `/api/accounts/${k}`);
@@ -562,11 +563,11 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
               </button>
               <button role="radio" aria-checked={!onPlan} className="im-opt" disabled={stage === 'starting'} onClick={() => setPick('key')}>
                 <span className="cm-radio" />
-                <span><b>{keyName}</b><span>Pay per use, billed by {help.maker}. Saved in your Mac's Keychain.</span></span>
+                <span><b>{keyName}</b><span>Pay per use, billed by {help.maker}. Saved in {vault('your Mac’s Keychain')}.</span></span>
               </button>
             </div>
           ) : (
-            <p style={{ fontSize: 13, margin: 0 }}>Paste a {keyName}. It's billed by {help.maker} and saved in your Mac's Keychain.{a.id === 'gemini' && ' Google no longer lets Gemini CLI use a Google AI Pro or Ultra plan, so a key is the only way here. Antigravity can use your plan.'}{a.id === 'antigravity' && ' It’s the same key Gemini uses.'}</p>
+            <p style={{ fontSize: 13, margin: 0 }}>Paste a {keyName}. It's billed by {help.maker} and saved in {vault('your Mac’s Keychain')}.{a.id === 'gemini' && ' Google no longer lets Gemini CLI use a Google AI Pro or Ultra plan, so a key is the only way here. Antigravity can use your plan.'}{a.id === 'antigravity' && ' It’s the same key Gemini uses.'}</p>
           )}
           {showRisk && (
             <div className="ag-risk" role="note" data-plan-risk>

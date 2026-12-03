@@ -38,6 +38,7 @@ import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
+import { cmd, keys as shortcut, SHOW_IN_FINDER } from './platform';
 
 // Rare screens in their own files, fetched just after the first paint (lazy-screen.tsx, M16).
 const Memory = lazyScreen(() => import('./memory').then((m) => m.Memory));
@@ -389,25 +390,25 @@ export function App() {
   const nav = useRef<{ step: (by: number) => void; needs: () => void } | null>(null);
   keys.current = (e: KeyboardEvent) => {
     const typing = !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]');
-    if (e.metaKey && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
+    if (cmd(e) && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
       e.preventDefault();
       nav.current?.step(e.key === 'ArrowUp' ? -1 : 1);
-    } else if (e.metaKey && e.altKey && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
+    } else if (cmd(e) && e.altKey && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
       e.preventDefault();
       nav.current?.needs();
-    } else if (e.metaKey && e.key.toLowerCase() === 'i') {
+    } else if (cmd(e) && e.key.toLowerCase() === 'i') {
       if (!modal && group) toggleGroupPanel();
       else if (!modal && project) togglePanel('details');
-    } else if (e.metaKey && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
+    } else if (cmd(e) && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
       const tab = panelTabs()[Number(e.key) - 1];
       if (!tab) return;
       e.preventDefault();
       togglePanel(tab);
-    } else if (e.metaKey && e.key === '[' && !modal && gid && threadId) {
+    } else if (cmd(e) && e.key === '[' && !modal && gid && threadId) {
       e.preventDefault();
       closeArtifact();
       setThreadId(null);
-    } else if (e.metaKey && e.key === '[' && !modal && (taskId || browser || view !== 'chat')) {
+    } else if (cmd(e) && e.key === '[' && !modal && (taskId || browser || view !== 'chat')) {
       e.preventDefault();
       if (taskId) (closeArtifact(), setTaskId(null));
       else ctxRef.current?.openChat();
@@ -431,20 +432,20 @@ export function App() {
   const ctxRef = useRef<Ctx | null>(null);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === 'k') {
+      if (cmd(e) && e.key === 'k') {
         e.preventDefault();
         setPalette((o) => !o);
-      } else if (e.metaKey && !e.altKey && e.key === 'n') {
+      } else if (cmd(e) && !e.altKey && e.key === 'n') {
         e.preventDefault();
         setModal('newbot');
-      } else if (e.metaKey && e.key === ',') {
+      } else if (cmd(e) && e.key === ',') {
         e.preventDefault();
         setModal('settings');
       } else keys.current(e);
     };
     // ⌘I toggles Details from anywhere, the message box too: caught before the box's own ⌘I (italic) sees it.
     const details = (e: KeyboardEvent) => {
-      if (!(e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i')) return;
+      if (!(cmd(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i')) return;
       e.preventDefault();
       e.stopPropagation();
       keys.current(e);
@@ -724,24 +725,24 @@ export function App() {
   const projectMenu = (p: Project, isOpen: boolean): MenuItem[] => {
     const show: MenuItem[] =
       p.folders.length === 1
-        ? [{ label: 'Show in Finder', run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, {})) }]
+        ? [{ label: SHOW_IN_FINDER, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, {})) }]
         : p.folders.length > 1
-          ? [{ head: 'Show in Finder' }, ...p.folders.map((f) => ({ label: f.name, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, { folder: f.path })) }))]
+          ? [{ head: SHOW_IN_FINDER }, ...p.folders.map((f) => ({ label: f.name, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, { folder: f.path })) }))]
           : [];
     return [
       ...(!isOpen ? [{ label: 'Open', run: () => pick(p) }, '-' as const] : []),
       { label: 'Rename…', run: () => setRenaming(p.id) },
-      { label: 'Crew member settings…', key: '⌘I', run: () => (pick(p), showPanel('details')) },
+      { label: 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showPanel('details')) },
       ...(show.length ? ['-' as const, ...show] : []),
       '-',
       { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)) },
       { label: 'Hide from sidebar', run: () => hideProject(p) },
       '-',
-      { label: 'Delete crew member…', key: '⌘⌫', danger: true, run: () => del(p) },
+      { label: 'Delete crew member…', key: shortcut('⌘⌫'), danger: true, run: () => del(p) },
     ];
   };
   const delKey = (fn: () => void) => (e: React.KeyboardEvent) => {
-    if (e.metaKey && e.key === 'Backspace') {
+    if (cmd(e) && e.key === 'Backspace') {
       e.preventDefault();
       fn();
     }
@@ -772,7 +773,7 @@ export function App() {
     ...(!isOpen ? [{ label: 'Open', run: () => pickGroup(g) }] : []),
     {
       label: 'Group details…',
-      key: '⌘I',
+      key: shortcut('⌘I'),
       run: () => {
         if (gid !== g.id) pickGroup(g, null);
         else setThreadId(null);
@@ -883,7 +884,7 @@ export function App() {
       {sideItems.length > 0 ? (
         <LatestList items={sideItems} row={sideRow} />
       ) : projects.length > 0 ? (
-        <p className="side-empty">No active chats in your sidebar. Click + or press ⌘K to start a group or message any crew member.</p>
+        <p className="side-empty">No active chats in your sidebar. Click + or press {shortcut('⌘K')} to start a group or message any crew member.</p>
       ) : (
         <p className="side-empty">Add a crew member or create a group to get started.</p>
       )}
@@ -895,7 +896,7 @@ export function App() {
       <nav className="side" aria-label="Active chats">
         {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
         <div className="side-bar" data-tauri-drag-region="deep">
-          <button className="iconbtn" aria-label="Search" data-tip="Search  ⌘K" onClick={() => setPalette(true)}>
+          <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
           <button
@@ -919,7 +920,7 @@ export function App() {
                 r.bottom + 6,
                 [
                   { label: 'New group', run: () => setModal('newgroup') },
-                  { label: 'New crew member', key: '⌘N', run: () => setModal('newbot') },
+                  { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') },
                   ...dmItems,
                 ],
                 e.currentTarget,
@@ -1152,7 +1153,7 @@ function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismi
             <button
               type="button"
               className="toast-undo"
-              title="Undo  ⌘Z"
+              title={`Undo  ${shortcut('⌘Z')}`}
               onClick={(e) => {
                 e.stopPropagation();
                 t.undo!();

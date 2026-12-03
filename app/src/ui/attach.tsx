@@ -6,6 +6,7 @@ import { api, fileUrl, uploadFile } from './api';
 import { useEscape } from './escape';
 import { copyText } from './menu';
 import { Icon } from './ui';
+import { SHOW_IN_FINDER } from './platform';
 
 // ---------- drafts ----------
 
@@ -507,7 +508,7 @@ export function MadeImage({ m, run, className = '' }: { m: Message; run: (fn: ()
             <button type="button" aria-label={copied ? 'Copied' : 'Copy image'} data-tip={copied ? 'Copied' : 'Copy'} className={copied ? 'ok' : undefined} onClick={() => void copy()}>
               <Icon name={copied ? 'check' : 'copy'} size={15} sw={copied ? 1.8 : 1.5} />
             </button>
-            <button type="button" aria-label="Show in Finder" data-tip="Show in Finder" onClick={() => void run(() => api('POST', `/api/images/${m.id}/reveal`))}>
+            <button type="button" aria-label={SHOW_IN_FINDER} data-tip={SHOW_IN_FINDER} onClick={() => void run(() => api('POST', `/api/images/${m.id}/reveal`))}>
               <Icon name="folder" size={15} />
             </button>
             <button type="button" aria-label="Try again" data-tip="Try again" disabled={again} onClick={() => void retry()}>

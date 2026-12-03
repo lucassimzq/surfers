@@ -5,6 +5,7 @@ import { Icon } from './ui';
 import { onMenu } from './menu';
 import { formatBytes, timeOf } from '../shared/format';
 import { FileViewer, openOutside, showInFinder, taskSource, viewsInApp } from './file-viewer';
+import { SHOW_IN_FINDER } from './platform';
 
 /** A task with no repo has no diff, so you check and close it here, at the end of its thread. */
 /** Also a code task that ended without changing anything, or that only made something to look at: there is nothing to merge. */
@@ -42,7 +43,7 @@ export function TaskReport({ ctx, task: t }: { ctx: Ctx; task: Task }) {
               onContextMenu={onMenu(() => [
                 ...(viewsInApp(f.path) ? [{ label: 'View', run: () => setViewing(i) }] : []),
                 { label: 'Open in another app', run: () => outside(f.path) },
-                { label: 'Show in Finder', run: () => reveal(f.path) },
+                { label: SHOW_IN_FINDER, run: () => reveal(f.path) },
               ])}
             >
               <span className="report-ico"><Icon name="file" size={14} /></span>

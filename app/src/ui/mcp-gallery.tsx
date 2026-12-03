@@ -11,6 +11,7 @@ import { Icon } from './ui';
 import { confirmFirst, copyText } from './menu';
 import { BRAND_ICONS } from './brand-icons';
 import { Foam } from './surf';
+import { vault } from './platform';
 
 export type AddKind = 'url' | 'cmd' | 'json';
 const CATS = ['All', 'Dev', 'Docs', 'Design', 'Data', 'Money', 'Google', 'Other'] as const;
@@ -424,7 +425,7 @@ export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ct
         {busy ? (
           <div className="mcp-bar"><span /></div>
         ) : (
-          <p>Works with Grafana Cloud and your own Grafana. {basic ? 'Your password' : 'The token'} is kept in your Keychain. Agents never see it.</p>
+          <p>Works with Grafana Cloud and your own Grafana. {basic ? 'Your password' : 'The token'} is kept in {vault('your Keychain')}. Agents never see it.</p>
         )}
         <div className="group">
           {field('g-url', 'Grafana URL', url, setUrl, { placeholder: 'https://your-org.grafana.net', auto: true })}
@@ -534,7 +535,7 @@ export function GoogleSetup({ ctx, entry, onBack, onSignIn }: { ctx: Ctx; entry:
           </ol>
         </div>
         <div>
-          <div className="gcap"><span>Your Google client</span><span>Saved in your Keychain</span></div>
+          <div className="gcap"><span>Your Google client</span><span>Saved in {vault('your Keychain')}</span></div>
           <div className="group">
             {has ? (
               <div className="grow">
@@ -546,8 +547,8 @@ export function GoogleSetup({ ctx, entry, onBack, onSignIn }: { ctx: Ctx; entry:
                     confirmFirst({
                       title: 'Remove your Google client?',
                       body: relay
-                        ? <>It's deleted from your Keychain. Gmail, Calendar and Drive sign in with Surfers' Google client next time.</>
-                        : <>It's deleted from your Keychain. <b>Gmail, Calendar and Drive servers stop signing in</b> until you add it again.</>,
+                        ? <>It's deleted from {vault('your Keychain')}. Gmail, Calendar and Drive sign in with Surfers' Google client next time.</>
+                        : <>It's deleted from {vault('your Keychain')}. <b>Gmail, Calendar and Drive servers stop signing in</b> until you add it again.</>,
                       action: 'Remove',
                       done: 'Removed Google client',
                       run: async () => {

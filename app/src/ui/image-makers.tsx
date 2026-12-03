@@ -7,6 +7,7 @@ import { Icon } from './ui';
 import { confirmFirst, onMenu, openMenu } from './menu';
 import { MainAgentsSection, connectAgent } from './agents';
 import { Foam } from './surf';
+import { SHOW_IN_FINDER } from './platform';
 
 /**
  * Settings, Agents and models. Models agents can use, by kind; images is the first kind:
@@ -214,7 +215,7 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
       done: `${m.name} removed`,
     });
   const menu = (x: number, y: number, el: HTMLElement | null) =>
-    openMenu(x, y, [{ label: 'Show in Finder', run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Remove…', danger: true, run: remove }], el);
+    openMenu(x, y, [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Remove…', danger: true, run: remove }], el);
 
   if (m.state === 'installing') {
     const at = STEPS.findIndex((s) => s.id === m.step);

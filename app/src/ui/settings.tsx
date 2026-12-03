@@ -16,6 +16,7 @@ import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { AgentMark } from './agents';
 import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
 import { Foam } from './surf';
+import { SHOW_IN_FINDER, vault } from './platform';
 
 export type SettingsSection = 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
@@ -506,7 +507,7 @@ function SecretRow({ label, saved, onSave, onRemove, placeholder }: { label: str
   return (
     <div className="grow">
       <span className={'lbl' + (label === 'Token' ? '' : ' mono')} style={label === 'Token' ? undefined : { fontSize: 13 }}>{label}</span>
-      <span style={{ flex: 1, color: 'var(--ink2)', fontSize: 14 }}>{saved ? 'Saved in Keychain' : 'Not set'}</span>
+      <span style={{ flex: 1, color: 'var(--ink2)', fontSize: 14 }}>{saved ? `Saved in ${vault('Keychain')}` : 'Not set'}</span>
       {saved && onRemove && <button className="btn small quiet" onClick={onRemove}>Remove</button>}
       <button className={'btn small' + (saved ? ' quiet' : '')} onClick={() => setEditing(true)}>{saved ? 'Change' : 'Add'}</button>
     </div>
@@ -653,7 +654,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
             )}
           </div>
           {s.kind === 'local' && <p className="faint set-note">Secrets are passed to the program as environment variables.</p>}
-          {s.auth === 'oauth' && <p className="faint set-note">Your sign-in is kept in the macOS Keychain. Agents never see it. Signing out removes it from this Mac.</p>}
+          {s.auth === 'oauth' && <p className="faint set-note">Your sign-in is kept in {vault('the macOS Keychain')}. Agents never see it. Signing out removes it from this Mac.</p>}
         </div>
         <div className="set-two">
           <div>
@@ -794,7 +795,7 @@ function AddServer({ ctx, initial, onBack, onAdded }: { ctx: Ctx; initial: AddKi
                 <span className="faint" style={{ fontSize: 13 }}>Optional</span>
               </div>
             </div>
-            <p className="faint set-note">Leave the token empty if the server has a sign-in: you can sign in after adding it. A token is saved in your Keychain and sent as the Authorization header. Agents never see it.</p>
+            <p className="faint set-note">Leave the token empty if the server has a sign-in: you can sign in after adding it. A token is saved in {vault('your Keychain')} and sent as the Authorization header. Agents never see it.</p>
           </>
         )}
         {kind === 'cmd' && (
@@ -842,7 +843,7 @@ function AddServer({ ctx, initial, onBack, onAdded }: { ctx: Ctx; initial: AddKi
               </div>
             </div>
             <p className="faint set-note">
-              {json.trim() && found === null ? "That isn't valid JSON yet." : 'The format most MCP servers show in their setup steps. Env and header values go to your Keychain.'}
+              {json.trim() && found === null ? "That isn't valid JSON yet." : `The format most MCP servers show in their setup steps. Env and header values go to ${vault('your Keychain')}.`}
             </p>
           </>
         )}
@@ -969,7 +970,7 @@ function DeveloperSettings({ ctx }: { ctx: Ctx }) {
                 {v.recording && v.until ? ' · ' + stopsIn(v.until) : ''}
               </span>
             </span>
-            <button className="btn small quiet" onClick={() => void ctx.run(() => api('POST', '/api/dev/show'))}>Show in Finder</button>
+            <button className="btn small quiet" onClick={() => void ctx.run(() => api('POST', '/api/dev/show'))}>{SHOW_IN_FINDER}</button>
             {v.runs > 0 && (
               <button
                 className="btn small quiet danger-text"

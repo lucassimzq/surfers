@@ -14,6 +14,7 @@ import { useEscape } from './escape';
 import { copyText, openMenu, toast } from './menu';
 import { Picture } from './file-viewer';
 import { Icon, Text } from './ui';
+import { SHOW_IN_FINDER } from './platform';
 
 /*
  * The artifact viewer: a page, document or picture an agent showed you.
@@ -332,7 +333,7 @@ function Viewer({ m, snap, mode, prevMode, version, reply, onSend, onLink }: {
     const r = e.currentTarget.getBoundingClientRect();
     openMenu(r.right - 220, r.bottom + 6, [
       { label: kind === 'html' ? 'Open in browser' : 'Open in another app', run: () => run(() => api('POST', `/api/artifacts/${m.id}/open`)) },
-      { label: 'Show in Finder', run: () => run(() => api('POST', `/api/artifacts/${m.id}/reveal`)) },
+      { label: SHOW_IN_FINDER, run: () => run(() => api('POST', `/api/artifacts/${m.id}/reveal`)) },
       ...(text !== null ? ['-' as const, { label: kind === 'html' ? 'Copy source' : 'Copy text', run: () => void copyText(text) }] : []),
     ], e.currentTarget);
   };

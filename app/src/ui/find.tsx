@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { FIND_HIGHLIGHT, FIND_HIGHLIGHT_NOW, makeFinder, type Finder, type FindState } from '../shared/find';
 import { useEscape } from './escape';
 import { Icon } from './ui';
+import { cmd, isMac, keys as shortcut } from './platform';
 
 /**
  * Where ⌘F looks: a part of the app (a chat, a thread, a Markdown artifact, a file) or an HTML page in its frame.
@@ -129,7 +130,7 @@ export function FindBar() {
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e: KeyboardEvent) => {
     const k = e.key.toLowerCase();
-    if (!e.metaKey || e.altKey || e.ctrlKey) return;
+    if (!cmd(e) || e.altKey || (isMac && e.ctrlKey)) return;
     if (k === 'f' && !e.shiftKey) {
       e.preventDefault();
       e.stopPropagation();
@@ -230,7 +231,7 @@ export function FindBar() {
         }}
       />
       <span className={'findbar-n' + (q && found.n === 0 ? ' none' : '')} aria-live="polite">{count}</span>
-      <button className="iconbtn" aria-label="Previous match" data-tip="Previous  ⇧↩" disabled={found.n < 2} onClick={() => step(-1)}><Icon name="up" size={14} /></button>
+      <button className="iconbtn" aria-label="Previous match" data-tip={`Previous  ${shortcut('⇧↩')}`} disabled={found.n < 2} onClick={() => step(-1)}><Icon name="up" size={14} /></button>
       <button className="iconbtn" aria-label="Next match" data-tip="Next  ↩" disabled={found.n < 2} onClick={() => step(1)}><Icon name="down" size={14} /></button>
       <button className="iconbtn" aria-label="Close find" data-tip="Close  Esc" onClick={close}><Icon name="close" size={14} /></button>
     </div>,

@@ -11,6 +11,7 @@ import { confirmFirst, toast } from './menu';
 import { Icon } from './ui';
 import { AgentMark, AgentModelFields, modelsOf, useAgents } from './agents';
 import { DevicesSettings, YourAccount } from './devices-settings';
+import { keys, vault } from './platform';
 
 const HOST_LABEL: Record<Folder['host'], string> = { github: 'GitHub', bitbucket: 'Bitbucket', other: 'Other host', none: 'Local only' };
 
@@ -558,8 +559,8 @@ export function DeleteGroupDialog({
                 <b>Keep crew</b>
                 <span>
                   {unassigned.length === 1
-                    ? `${unassigned[0].name} stays out of your sidebar, with its memory intact. Reach it anytime in + New, Add crew, or ⌘K.`
-                    : `${unassigned.map((p) => p.name).join(', ')} stay out of your sidebar, with their memory intact. Reach them anytime in + New, Add crew, or ⌘K.`}
+                    ? `${unassigned[0].name} stays out of your sidebar, with its memory intact. Reach it anytime in + New, Add crew, or ${keys('⌘K')}.`
+                    : `${unassigned.map((p) => p.name).join(', ')} stay out of your sidebar, with their memory intact. Reach them anytime in + New, Add crew, or ${keys('⌘K')}.`}
                 </span>
               </span>
             </button>
@@ -662,7 +663,7 @@ function Account({ ctx, k, name, state }: { ctx: Ctx; k: AccountKey; name: strin
   }, [editing]);
   const login = 'login' in state ? state.login : undefined;
   const isKey = k === 'claude' || k === 'openai';
-  const sub = !state.set ? (isKey ? 'Not set' : 'Not signed in') : isKey ? (k === 'openai' ? 'Saved in Keychain · billed per image' : 'Saved in Keychain') : login ? 'Signed in as ' + login : 'Token saved in Keychain';
+  const sub = !state.set ? (isKey ? 'Not set' : 'Not signed in') : isKey ? (k === 'openai' ? `Saved in ${vault('Keychain')} · billed per image` : `Saved in ${vault('Keychain')}`) : login ? 'Signed in as ' + login : 'Token saved in Keychain';
   const save = async () => {
     setBusy(true);
     const ok = await ctx.run(async () => {

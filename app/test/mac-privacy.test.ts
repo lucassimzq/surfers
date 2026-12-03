@@ -161,6 +161,8 @@ describe('the app’s own current folder', () => {
     const dir = path.join(fs.realpathSync(os.tmpdir()), 'ao-cwd-' + process.pid, 'data');
     moveOutOfAppBundle(dir);
     expect(fs.realpathSync(process.cwd())).toBe(fs.realpathSync(dir));
+    // Step out first: Windows won't remove the folder a program is standing in.
+    process.chdir(was);
     fs.rmSync(path.dirname(dir), { recursive: true, force: true });
   });
 });
