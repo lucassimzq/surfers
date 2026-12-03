@@ -11,7 +11,7 @@ import { confirmFirst, toast } from './menu';
 import { Icon } from './ui';
 import { AgentMark, AgentModelFields, modelsOf, useAgents } from './agents';
 import { DevicesSettings, YourAccount } from './devices-settings';
-import { keys, vault } from './platform';
+import { keys, vault, MAC } from './platform';
 
 const HOST_LABEL: Record<Folder['host'], string> = { github: 'GitHub', bitbucket: 'Bitbucket', other: 'Other host', none: 'Local only' };
 
@@ -681,8 +681,8 @@ function Account({ ctx, k, name, state }: { ctx: Ctx; k: AccountKey; name: strin
       title: k === 'openai' ? 'Remove the OpenAI API key?' : `Sign out of ${name}?`,
       body:
         k === 'openai'
-          ? 'The key is deleted from this Mac. Images then need your ChatGPT sign-in, or a key pasted again.'
-          : `The saved ${name} token is deleted from this Mac. To use ${name} again, you paste a token again.`,
+          ? `The key is deleted from this ${MAC}. Images then need your ChatGPT sign-in, or a key pasted again.`
+          : `The saved ${name} token is deleted from this ${MAC}. To use ${name} again, you paste a token again.`,
       action: k === 'openai' ? 'Remove' : 'Sign out',
       done: k === 'openai' ? 'Removed the OpenAI API key' : `Signed out of ${name}`,
       run: async () => {

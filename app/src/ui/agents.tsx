@@ -12,7 +12,7 @@ import { ClaudeCodeUpdate } from './dialogs';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
 import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
 import { Foam } from './surf';
-import { vault } from './platform';
+import { vault, MAC } from './platform';
 
 /**
  * Main agents in the UI: who does a project's work. Claude, ChatGPT (through Codex), Grok (Grok Build), Gemini
@@ -30,7 +30,7 @@ const KEY_HELP: Record<AgentId, { href: string; label: string; placeholder: stri
 };
 /** What the plan sign-in uses, in the maker's words. */
 const PLAN: Partial<Record<AgentId, { button: string; text: string }>> = {
-  claude: { button: 'Sign in with Claude Code', text: 'Uses your Pro or Max plan through Claude Code on this Mac. You sign in to Claude Code in Terminal; the app never sees it.' },
+  claude: { button: 'Sign in with Claude Code', text: `Uses your Pro or Max plan through Claude Code on this ${MAC}. You sign in to Claude Code in Terminal; the app never sees it.` },
   codex: { button: 'Sign in with ChatGPT', text: 'Uses your ChatGPT plan. Codex opens your browser and keeps the sign-in itself; the app never sees it.' },
   grok: { button: 'Sign in with Grok', text: 'Uses your SuperGrok or X Premium+ plan. Grok Build signs you in, in Terminal, and keeps the sign-in itself.' },
   antigravity: { button: 'Sign in with Google', text: 'Uses your Google AI Pro or Ultra plan. Antigravity CLI opens your browser and keeps the sign-in itself; the app never sees it.' },
@@ -516,7 +516,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
     else void go(() => api('DELETE', `/api/agents/${a.id}/sign-in`));
   };
   const keyName = help.keyName || help.maker + ' API key';
-  const planText = claude && cc?.signedIn ? 'Claude Code on this Mac is already signed in. Projects on Claude use your plan from now on.' : PLAN[a.id]?.text;
+  const planText = claude && cc?.signedIn ? `Claude Code on this ${MAC} is already signed in. Projects on Claude use your plan from now on.` : PLAN[a.id]?.text;
   const onPlan = pick === 'plan';
   const risk = PLAN_RISK[a.id];
   const [riskSeen] = useState(() => !!risk && localStorage.getItem(planRiskSeenKey(a.id)) === '1');
@@ -593,7 +593,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
           )}
           {claude && !onPlan && cc && (
             <p className={'ag-cc-note' + (cc.path || cc.appCopy ? ' found' : '')}>
-              {cc.path ? `Uses Claude Code already on this Mac${cc.version ? ` (${cc.version})` : ''}.` : cc.appCopy ? 'Uses the copy of Claude Code the app downloaded.' : 'Claude Code isn’t on this Mac. The app downloads it (about 140 MB) after you save the key.'}
+              {cc.path ? `Uses Claude Code already on this ${MAC}${cc.version ? ` (${cc.version})` : ''}.` : cc.appCopy ? 'Uses the copy of Claude Code the app downloaded.' : `Claude Code isn’t on this ${MAC}. The app downloads it (about 140 MB) after you save the key.`}
             </p>
           )}
         </>
@@ -677,7 +677,7 @@ function InstallStep({ id, plan, installing, failed, error, progress }: { id: Ag
   return (
     <>
       <div className="ag-connect" data-install-needed>
-        <span className="t">{program} isn’t on this Mac yet. {agentLabel(id)} needs it to run.</span>
+        <span className="t">{program} isn’t on this {MAC} yet. {agentLabel(id)} needs it to run.</span>
       </div>
       <div className="ag-what" data-install-plan>
         <b>What Install does</b>

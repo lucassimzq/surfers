@@ -39,3 +39,6 @@ export const SHOW_IN_FINDER = `Show in ${FINDER}`;
 export function vault(mac: string): string {
   return isMac ? mac : 'this PC’s protected storage';
 }
+
+/** What this computer is called in a sentence: "this Mac", "this PC". */
+export const MAC = isMac ? 'Mac' : 'PC';

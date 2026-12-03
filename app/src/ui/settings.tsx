@@ -16,7 +16,7 @@ import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { AgentMark } from './agents';
 import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
 import { Foam } from './surf';
-import { SHOW_IN_FINDER, vault } from './platform';
+import { SHOW_IN_FINDER, vault, MAC } from './platform';
 
 export type SettingsSection = 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
@@ -197,7 +197,7 @@ function ImportSheet({ ctx, found, onClose }: { ctx: Ctx; found: FoundMcpView; o
     <div className="mcp-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="mcp-sheet im-sheet" role="dialog" aria-modal="true" aria-label="Import from your AI tools" data-import-sheet>
         <h2>Import from your AI tools</h2>
-        <p style={{ margin: 0, fontSize: 14, color: 'var(--ink2)' }}>Found on this Mac. Pick what to bring. Nothing changes in those tools, and every AI here can use what you import.</p>
+        <p style={{ margin: 0, fontSize: 14, color: 'var(--ink2)' }}>Found on this {MAC}. Pick what to bring. Nothing changes in those tools, and every AI here can use what you import.</p>
         {found.tools.map((t) => (
           <div key={t.tool}>
             <div className="gcap"><span className="row" style={{ gap: 6 }}><AgentMark id={TOOL_AGENT[t.tool]} />{t.label}</span><span title={t.file}>{t.servers.length} {t.servers.length === 1 ? 'server' : 'servers'}</span></div>
@@ -454,7 +454,7 @@ function removeServer(s: McpServer, then?: () => void) {
   confirmFirst({
     title: `Remove ${s.name}?`,
     body:
-      s.auth === 'oauth' ? <>It's removed from every crew member, and <b>your sign-in is deleted from this Mac</b>.</>
+      s.auth === 'oauth' ? <>It's removed from every crew member, and <b>your sign-in is deleted from this {MAC}</b>.</>
       : s.secrets.length ? <>It's removed from every crew member, and <b>its saved {s.secrets.length === 1 ? 'secret is' : 'secrets are'} deleted</b>.</>
       : "It's removed from every crew member.",
     action: 'Remove',
@@ -578,7 +578,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
           </div>
         )}
         <div>
-          <div className="gcap"><span>Connection</span>{s.kind === 'local' && <span>Runs on this Mac</span>}</div>
+          <div className="gcap"><span>Connection</span>{s.kind === 'local' && <span>Runs on this {MAC}</span>}</div>
           <div className="group">
             {s.kind === 'remote' && s.auth ? (
               <>
@@ -593,7 +593,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
                       onClick={() =>
                         confirmFirst({
                           title: `Sign out of ${s.name}?`,
-                          body: `Your sign-in is deleted from this Mac. Agents can't use ${s.name} until you sign in again.`,
+                          body: `Your sign-in is deleted from this ${MAC}. Agents can't use ${s.name} until you sign in again.`,
                           action: 'Sign out',
                           done: `Signed out of ${s.name}`,
                           run: () => api('POST', `/api/mcp/${s.id}/sign-out`),
@@ -822,7 +822,7 @@ function AddServer({ ctx, initial, onBack, onAdded }: { ctx: Ctx; initial: AddKi
                 <span>Add a secret</span>
               </button>
             </div>
-            <p className="muted set-note">This runs on your Mac with your access to files. Only add commands you trust.</p>
+            <p className="muted set-note">This runs on your {MAC} with your access to files. Only add commands you trust.</p>
           </>
         )}
         {kind === 'json' && (
@@ -940,7 +940,7 @@ function DeveloperSettings({ ctx }: { ctx: Ctx }) {
           <label className="grow cm-share">
             <span className="frow-name">
               <b>Record raw requests</b>
-              <span className="dev-wrap">Saves every request the app sends to Claude and every reply, on this Mac only. Turns itself off after 24 hours.{ctx.acc.claude.via === 'claude-code' ? ' Runs on your Claude Code sign-in are not recorded.' : ''}</span>
+              <span className="dev-wrap">Saves every request the app sends to Claude and every reply, on this {MAC} only. Turns itself off after 24 hours.{ctx.acc.claude.via === 'claude-code' ? ' Runs on your Claude Code sign-in are not recorded.' : ''}</span>
             </span>
             <input type="checkbox" role="switch" className="cm-switch" checked={v.recording} onChange={(e) => patch({ recording: e.target.checked })} />
           </label>
@@ -977,7 +977,7 @@ function DeveloperSettings({ ctx }: { ctx: Ctx }) {
                 onClick={() =>
                   confirmFirst({
                     title: 'Delete all recordings?',
-                    body: <>Every saved request and reply is deleted from this Mac. <b>Your chats stay.</b></>,
+                    body: <>Every saved request and reply is deleted from this {MAC}. <b>Your chats stay.</b></>,
                     action: 'Delete',
                     done: 'Deleted recordings',
                     run: async () => setV(await api<DevView>('DELETE', '/api/dev/recordings')),
@@ -1019,7 +1019,7 @@ function YourData({ ctx }: { ctx: Ctx }) {
           <button className="btn small" onClick={exportAll}>Export</button>
         </div>
         <div className="grow">
-          <span className="frow-name"><b>Delete everything</b><span>Removes your whole crew from this Mac. Your folders and branches stay.</span></span>
+          <span className="frow-name"><b>Delete everything</b><span>Removes your whole crew from this {MAC}. Your folders and branches stay.</span></span>
           <button className="btn small quiet danger-text" disabled={n === 0} onClick={deleteAll}>Delete…</button>
         </div>
       </div>

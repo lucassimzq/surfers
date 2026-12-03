@@ -10,6 +10,7 @@ import { confirmFirst } from './menu';
 import { CountsList, METHOD_NAME, joinLine, openSignIn, reviewDevice, useRelay } from './sign-in';
 import { Icon, when } from './ui';
 import { Foam } from './surf';
+import { MAC } from './platform';
 
 /**
  * Settings, Accounts: the "Your Surfers account" group, above Git accounts. Who you are, how you sign in and Sign out,
@@ -54,7 +55,7 @@ export function YourAccount({ ctx }: { ctx: Ctx }) {
           <div className="grow dv-row" data-account-state="signed-out">
             <span className="frow-name dv-text">
               <b>Not signed in</b>
-              <span>{v.reachable === false ? "You're offline. Everything on this Mac still works." : 'Sign in to use Surfers on your iPhone too.'}</span>
+              <span>{v.reachable === false ? `You're offline. Everything on this ${MAC} still works.` : 'Sign in to use Surfers on your iPhone too.'}</span>
             </span>
             <button className="btn small" disabled={v.reachable === false} onClick={openSignIn} data-sign-in-open>Sign in</button>
           </div>
@@ -111,7 +112,7 @@ export function DevicesSettings({ ctx, inline }: { ctx: Ctx; inline?: boolean })
     if (inline) return null;
     return (
       <div className="dv-empty" data-devices="signed-out">
-        <b className="dv-big">Use your iPhone with this Mac</b>
+        <b className="dv-big">Use your iPhone with this {MAC}</b>
         <p className="muted">Sign in under Accounts first. Then sign in on your iPhone with the same account, and allow it here.</p>
         <button className="btn small" onClick={() => ctx.openSettings('accounts')}>Go to Accounts</button>
       </div>
@@ -161,7 +162,7 @@ export function DevicesSettings({ ctx, inline }: { ctx: Ctx; inline?: boolean })
 }
 
 function line(d: RelayDeviceView, connected: boolean) {
-  if (d.me) return connected ? 'This Mac' : 'This Mac · connecting';
+  if (d.me) return connected ? `This ${MAC}` : `This ${MAC} · connecting`;
   if (d.waiting) return joinLine(d);
   // Notifications need nothing set up: the phone signs up with the relay when you allow them there.
   const push = d.push ? ' · Notifications on' : '';
@@ -184,7 +185,7 @@ function remove(d: RelayDeviceView, done: (v: RelayView) => void) {
   if (d.waiting) return void api<RelayView>('POST', `/api/relay/devices/${d.id}/deny`).then(done);
   confirmFirst({
     title: `Remove ${d.name}?`,
-    body: <>It's signed out and can't reach this Mac until it signs in and you allow it again.</>,
+    body: <>It's signed out and can't reach this {MAC} until it signs in and you allow it again.</>,
     action: 'Remove',
     done: `Removed ${d.name}`,
     run: () => api<RelayView>('DELETE', `/api/relay/devices/${d.id}`).then(done),
@@ -194,7 +195,7 @@ function remove(d: RelayDeviceView, done: (v: RelayView) => void) {
 function signOut(done: (v: RelayView) => void) {
   confirmFirst({
     title: 'Sign out of Surfers?',
-    body: <>Your iPhone stops reaching this Mac. Your projects stay here. You'll sign in again to keep using Surfers.</>,
+    body: <>Your iPhone stops reaching this {MAC}. Your projects stay here. You'll sign in again to keep using Surfers.</>,
     action: 'Sign out',
     done: 'Signed out',
     run: () => api<RelayView>('POST', '/api/relay/sign-out').then(done),
@@ -205,7 +206,7 @@ function deleteAccount(v: RelayView, done: (v: RelayView) => void) {
   const others = v.devices.some((d) => !d.me);
   confirmFirst({
     title: 'Delete your Surfers account?',
-    body: <>This signs out {others ? 'your other devices and this Mac' : 'this Mac'} and erases your account from our servers. Your projects and chats stay on this Mac.</>,
+    body: <>This signs out {others ? `your other devices and this ${MAC}` : `this ${MAC}`} and erases your account from our servers. Your projects and chats stay on this {MAC}.</>,
     action: 'Delete account',
     done: 'Deleted your Surfers account',
     run: () => api<RelayView>('DELETE', '/api/relay/account').then(done),

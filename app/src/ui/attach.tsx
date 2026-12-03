@@ -6,7 +6,7 @@ import { api, fileUrl, uploadFile } from './api';
 import { useEscape } from './escape';
 import { copyText } from './menu';
 import { Icon } from './ui';
-import { SHOW_IN_FINDER } from './platform';
+import { SHOW_IN_FINDER, MAC } from './platform';
 
 // ---------- drafts ----------
 
@@ -536,6 +536,6 @@ export function MadeImage({ m, run, className = '' }: { m: Message; run: (fn: ()
 export function madeByLabel(m: { madeBy?: string; madeByName?: string }): string {
   if (m.madeBy === 'key') return 'OpenAI image · API key';
   if (!m.madeBy || m.madeBy === 'chatgpt') return 'OpenAI image';
-  if (m.madeBy.startsWith('local:')) return `${m.madeByName || 'Image'} · this Mac`;
+  if (m.madeBy.startsWith('local:')) return `${m.madeByName || 'Image'} · this ${MAC}`;
   return `${m.madeByName || 'Your server'} image`;
 }

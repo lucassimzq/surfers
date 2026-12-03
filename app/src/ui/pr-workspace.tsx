@@ -12,7 +12,7 @@ import { colourFile } from './review-colour';
 import { copyText, openMenu, toast, type MenuItem } from './menu';
 import { Icon, PrDot, PrWords, Text } from './ui';
 import { openCopyInEditor, prLabel } from './task-prs';
-import { FINDER, SHOW_IN_FINDER } from './platform';
+import { FINDER, SHOW_IN_FINDER, MAC } from './platform';
 
 /*
  * The PR workspace: every pull request of a task (or a bot's chat, or a group thread) beside the chat, in the
@@ -703,7 +703,7 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
           </div>
         </div>
         <div className="prw-meta">
-          <span className="prw-chip draft">{repo.inPlace ? 'In your folder' : repo.removed ? 'Copy removed' : 'On this Mac'}</span>
+          <span className="prw-chip draft">{repo.inPlace ? 'In your folder' : repo.removed ? 'Copy removed' : `On this ${MAC}`}</span>
           {repo.branch && <span className="mono">{repo.branch} → {repo.baseBranch}</span>}
           <span>· {repo.files.length} file{repo.files.length === 1 ? '' : 's'}, <span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></span>
           {repo.uncommitted ? <span>· {repo.uncommitted} not committed</span> : null}

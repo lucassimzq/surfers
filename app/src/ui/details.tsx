@@ -23,7 +23,7 @@ import { RepoAttachPicker } from './dialogs';
 import { openPrWorkspace } from './pr-workspace';
 import { PrDot, PrWords } from './ui';
 import { prLabel } from './task-prs';
-import { SHOW_IN_FINDER } from './platform';
+import { SHOW_IN_FINDER, MAC } from './platform';
 
 // Settings, Memory and Skills are in their own files (lazy-screen.tsx, M16); these pages reuse parts of them.
 const ProjectMcp = lazyScreen(() => import('./settings').then((m) => m.ProjectMcp));
@@ -561,7 +561,7 @@ function ProjectImages({ ctx, project }: { ctx: Ctx; project: Project }) {
               <select id="ps-madeby" className="select" value={project.madeBy || ''} onChange={(e) => void patch({ madeBy: e.target.value || null })} data-made-by>
                 <option value="">Default{fallback ? ` (${fallback.name})` : ''}</option>
                 {makers.filter((m) => m.ready || m.id === project.madeBy).map((m) => (
-                  <option key={m.id} value={m.id} disabled={!m.ready}>{m.name}{m.kind === 'local' ? ' · this Mac' : ''}{m.ready ? '' : ' (not ready)'}</option>
+                  <option key={m.id} value={m.id} disabled={!m.ready}>{m.name}{m.kind === 'local' ? ` · this ${MAC}` : ''}{m.ready ? '' : ' (not ready)'}</option>
                 ))}
               </select>
               <Icon name="chev" size={14} />

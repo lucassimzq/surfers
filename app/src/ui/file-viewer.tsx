@@ -8,7 +8,7 @@ import { useEscape } from './escape';
 import { colourFile } from './review-colour';
 import { copyText, openMenu, toast } from './menu';
 import { Icon, Text } from './ui';
-import { SHOW_IN_FINDER } from './platform';
+import { SHOW_IN_FINDER, MAC } from './platform';
 
 export interface ViewFile {
   path: string;
@@ -184,7 +184,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
           {error ? (
             <Cannot title="Couldn't open this file" line={error} onOpen={() => run(() => source.open(f.path))} />
           ) : shown === 'external' ? (
-            <Cannot title="The app can't show this file" line={`It opens in the app your Mac uses for ${extOf(f.path)} files.`} onOpen={() => run(() => source.open(f.path))} onReveal={() => run(() => source.reveal(f.path))} />
+            <Cannot title="The app can't show this file" line={`It opens in the app your ${MAC} uses for ${extOf(f.path)} files.`} onOpen={() => run(() => source.open(f.path))} onReveal={() => run(() => source.reveal(f.path))} />
           ) : kind === 'image' ? (
             <Picture key={f.path} src={source.raw(f.path)} alt={base(f.path)} />
           ) : kind === 'pdf' ? (

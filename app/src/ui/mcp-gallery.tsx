@@ -11,7 +11,7 @@ import { Icon } from './ui';
 import { confirmFirst, copyText } from './menu';
 import { BRAND_ICONS } from './brand-icons';
 import { Foam } from './surf';
-import { vault } from './platform';
+import { vault, MAC } from './platform';
 
 export type AddKind = 'url' | 'cmd' | 'json';
 const CATS = ['All', 'Dev', 'Docs', 'Design', 'Data', 'Money', 'Google', 'Other'] as const;
@@ -602,7 +602,7 @@ export function LaterPage({ entry, onBack, onOwn }: { entry: McpCatalogEntry; on
         </p>
         <div className="group">
           <div className="grow">
-            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>What you can do now</b><span>Run a community {entry.name} server on your Mac with a token you make yourself.</span></span>
+            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>What you can do now</b><span>Run a community {entry.name} server on your {MAC} with a token you make yourself.</span></span>
             <button className="btn small quiet" onClick={() => onOwn('cmd')}>Run a command</button>
           </div>
         </div>
