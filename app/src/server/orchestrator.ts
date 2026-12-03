@@ -44,6 +44,7 @@ import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
 import { orderByIds, sideIds } from '../shared/order.js';
 import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
+import type { PrNudge } from './relay-crypto.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
@@ -419,10 +420,24 @@ export class Orchestrator {
     this.checkScheduled();
   }
 
+  /** Returns true when this GitHub repo is covered by live GitHub App webhooks via Relay (drops poll to 10-min safety net). */
+  isWebhookCovered: (owner: string, repo: string) => boolean = () => false;
+
+  /** Re-evaluates the PR poll timer after webhook coverage changes (Relay connect/disconnect or GitHub App install/remove). */
+  reschedulePrs() {
+    this.schedulePrs();
+  }
+
+  private prHasWebhook(pr: PullRequest): boolean {
+    if (pr.host !== 'github') return false;
+    const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
+    return !!(folder?.owner && folder?.repo && this.isWebhookCovered(folder.owner, folder.repo));
+  }
+
   private schedulePrs(ms?: number) {
     if (!this.polling) return;
     if (this.prTimer) clearTimeout(this.prTimer);
-    const wait = ms ?? nextDelay(this.livePrs(), this.prChecked, (h) => this.hints[h], Date.now());
+    const wait = ms ?? nextDelay(this.livePrs(), this.prChecked, (h) => this.hints[h], Date.now(), (pr) => this.prHasWebhook(pr));
     this.prTimer = setTimeout(() => void this.refreshPrs(false).catch(() => undefined), wait);
     this.prTimer.unref();
   }
@@ -3903,10 +3918,44 @@ export class Orchestrator {
     const due = live.filter((pr) => {
       const h = this.hints[pr.host];
       if (h && h.until > now) return false;
-      return force || dueAt(pr, this.prChecked.get(pr.id), h) <= now;
+      return force || dueAt(pr, this.prChecked.get(pr.id), h, this.prHasWebhook(pr)) <= now;
     });
     await pool(due, IN_FLIGHT, (pr) => this.checkPr(pr, true, force));
     await this.settleReady();
+  }
+
+  /**
+   * Handles an E2E-sealed PR webhook nudge from Relay: immediately refreshes ONLY the matching PR(s) (and clears
+   * their details cache so an open PR workspace updates right away), or links newly opened PRs on that repo.
+   */
+  async handlePrNudge(nudge: PrNudge): Promise<{ checked: number }> {
+    const targetRepo = nudge.repo.toLowerCase();
+    const repoMatches = (pr: PullRequest): boolean => {
+      if (pr.host !== 'github') return false;
+      const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
+      return !!(folder?.owner && folder?.repo && `${folder.owner}/${folder.repo}`.toLowerCase() === targetRepo);
+    };
+    const live = this.livePrs().filter(repoMatches);
+    const matched = live.filter((pr) => {
+      if (nudge.prNumber !== undefined) return pr.number === nudge.prNumber;
+      if (nudge.headSha) return pr.headSha === nudge.headSha;
+      return true;
+    });
+    if (matched.length) {
+      for (const pr of matched) this.prDetailCache.delete(pr.id);
+      await pool(matched, IN_FLIGHT, (pr) => this.checkPr(pr, true, false));
+      return { checked: matched.length };
+    }
+    // If a new PR was opened on a tracked repo (e.g. by hand or gh CLI), link Ready tasks right away.
+    if (nudge.event === 'pull_request') {
+      const tasks = this.data.tasks.filter((t) => {
+        if (t.status !== 'ready') return false;
+        const p = this.data.projects.find((x) => x.id === t.projectId);
+        return !!p?.folders.some((f) => f.host === 'github' && f.owner && f.repo && `${f.owner}/${f.repo}`.toLowerCase() === targetRepo);
+      });
+      for (const t of tasks) await this.linkPrs(t).catch(() => undefined);
+    }
+    return { checked: 0 };
   }
 
   /**
@@ -3935,16 +3984,26 @@ export class Orchestrator {
    * shown: someone is waiting on this check (you asked to check now, the app just pushed or merged, or a task is
    * settling), so its card shows a spinner and "Checking…" meanwhile. The timer's quiet checks don't.
    */
+  private prCheckInFlight = new Map<string, Promise<void>>();
+
   private async checkPr(pr: PullRequest, settle = true, shown = false): Promise<void> {
-    if (!shown) return this.checkPrInner(pr, settle);
-    pr.checking = true;
-    this.store.changed();
-    try {
-      await this.checkPrInner(pr, settle);
-    } finally {
-      delete pr.checking;
+    const running = this.prCheckInFlight.get(pr.id);
+    if (running) await running;
+    const job = (async () => {
+      if (!shown) return this.checkPrInner(pr, settle);
+      pr.checking = true;
       this.store.changed();
-    }
+      try {
+        await this.checkPrInner(pr, settle);
+      } finally {
+        delete pr.checking;
+        this.store.changed();
+      }
+    })().finally(() => {
+      if (this.prCheckInFlight.get(pr.id) === job) this.prCheckInFlight.delete(pr.id);
+    });
+    this.prCheckInFlight.set(pr.id, job);
+    return job;
   }
 
   private async checkPrInner(pr: PullRequest, settle: boolean): Promise<void> {

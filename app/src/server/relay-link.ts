@@ -20,11 +20,11 @@ import zlib from 'node:zlib';
 import WebSocket from 'ws';
 import { HttpError } from './store.js';
 import type { Secrets } from './secrets.js';
-import { type KeyPair, Parts, newKeyPair, open, seal, sharedKey, split } from './relay-crypto.js';
+import { type KeyPair, type PrNudge, Parts, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
-import type { RelayCounts, RelayDeviceView, RelayMethod, RelayView } from '../shared/types.js';
+import type { GitHubAppInstallation, GitHubAppStatus, RelayCounts, RelayDeviceView, RelayMethod, RelayView } from '../shared/types.js';
 
 export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurfers.com';
 
@@ -671,6 +671,58 @@ export class RelayLink {
   /** Called when a remote webhook delivery arrives from the Relay Room (live or queued while Mac slept). */
   onHook: (ev: { routineId: string; token?: string; event?: string; body?: string; at?: number }) => void = () => {};
 
+  /** Called when an E2E-sealed GitHub App PR webhook nudge arrives from Relay (live or queued while Mac slept). */
+  onPrNudge: (nudge: PrNudge) => void = () => {};
+
+  /** Called when this account's GitHub App installations change (installed, repos updated, or removed). */
+  onGitHubAppChange: () => void = () => {};
+
+  private ghAppCache: { configured: boolean; slug?: string; installations: GitHubAppInstallation[] } = { configured: false, installations: [] };
+
+  /** Fetches this account's linked GitHub App installations from Relay and caches them for poll scheduling. */
+  async refreshGitHubApp(): Promise<GitHubAppStatus> {
+    if (!this.signedInReady()) {
+      this.ghAppCache = { configured: false, installations: [] };
+      return { relaySignedIn: false, relayConnected: false, configured: false, installations: [] };
+    }
+    try {
+      const res = (await this.call('GET', '/v1/github/app')) as { configured?: boolean; slug?: string; installations?: GitHubAppInstallation[] };
+      this.ghAppCache = {
+        configured: !!res?.configured,
+        ...(res?.slug ? { slug: res.slug } : {}),
+        installations: Array.isArray(res?.installations) ? res.installations : [],
+      };
+      this.onGitHubAppChange();
+    } catch {
+      // Relay unreachable or older relay without /v1/github/app: keep smart polling cleanly.
+    }
+    return {
+      relaySignedIn: this.signedInReady(),
+      relayConnected: this.connected,
+      ...this.ghAppCache,
+    };
+  }
+
+  /** Starts the 1-click GitHub App installation flow on Relay and returns the GitHub install URL. */
+  async startGitHubAppInstall(): Promise<{ state: string; url: string; expiresAt?: number }> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Account first.');
+    return (await this.call('POST', '/v1/github/app/install')) as { state: string; url: string; expiresAt?: number };
+  }
+
+  /** Unlinks a GitHub App installation from this Surfers account so Relay stops forwarding webhooks for it. */
+  async removeGitHubAppInstall(installationId: string): Promise<GitHubAppStatus> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Account first.');
+    await this.call('DELETE', `/v1/github/app/${encodeURIComponent(installationId)}`);
+    return this.refreshGitHubApp();
+  }
+
+  /** True only while Relay WS is connected AND this GitHub repo is covered by a linked GitHub App installation. */
+  isRepoCoveredByWebhook(owner: string, repo: string): boolean {
+    if (!this.connected || !this.ghAppCache.configured || !this.ghAppCache.installations.length) return false;
+    const full = `${owner}/${repo}`.toLowerCase();
+    return this.ghAppCache.installations.some((inst) => inst.repos === '*' || inst.repos.some((r) => r.toLowerCase() === full));
+  }
+
   /** Registers a personal webhook URL for a routine on the Relay. Best effort; undefined if not signed in. */
   async registerWebhook(routineId: string, token: string): Promise<string | undefined> {
     if (!this.signedInReady()) return undefined;
@@ -866,7 +918,9 @@ export class RelayLink {
     this.retry = this.pinger = null;
     const ws = this.ws;
     this.ws = null;
+    const wasConnected = this.connected;
     this.connected = false;
+    if (wasConnected) this.onGitHubAppChange();
     this.streams.keepOnly(new Set());
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
@@ -898,11 +952,21 @@ export class RelayLink {
         this.problem = '';
         this.reachable = true;
         await this.refreshDevices();
+        void this.refreshGitHubApp();
         void this.report();
       }
       return this.onChange();
     }
     if (m.t === 'devices') return void this.refreshDevices();
+    if (m.t === 'github_app') return void this.refreshGitHubApp();
+    if (m.t === 'pr_nudge') {
+      const n = m as unknown as { id?: unknown; epk?: unknown; sealed?: unknown };
+      if (this.keys && typeof n.id === 'string' && typeof n.epk === 'string' && typeof n.sealed === 'string') {
+        const plain = openPrNudge(this.keys, n.id, n.epk, n.sealed);
+        if (plain) this.onPrNudge(plain);
+      }
+      return;
+    }
     if (m.t === 'hook' && typeof (m as { routineId?: unknown }).routineId === 'string') {
       return void this.onHook(m as unknown as { routineId: string; token?: string; event?: string; body?: string; at?: number });
     }

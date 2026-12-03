@@ -69,6 +69,9 @@ const PATHS: Record<string, ReactNode> = {
   down: <path d="M8 3.5v9M4 8.5l4 4 4-4" />,
   info: <><circle cx="8" cy="8" r="5.5" /><path d="M8 7.2v3.6" /><circle cx="8" cy="5.1" r=".7" fill="currentColor" stroke="none" /></>,
   video: <><rect x="2" y="4" width="8.5" height="8" rx="1.5" /><path d="M10.5 6.8l3.5-2v6.4l-3.5-2z" /></>,
+  github: <path fill="currentColor" stroke="none" d="M8 .6A7.4 7.4 0 0 0 5.66 15c.37.07.5-.16.5-.35v-1.26c-2.06.45-2.5-.99-2.5-.99-.34-.86-.82-1.09-.82-1.09-.67-.46.05-.45.05-.45.75.05 1.14.77 1.14.77.66 1.13 1.74.81 2.17.62.07-.48.26-.81.47-1-1.65-.19-3.38-.82-3.38-3.67 0-.81.29-1.47.76-1.99-.08-.19-.33-.94.07-1.96 0 0 .62-.2 2.04.76a7.1 7.1 0 0 1 3.7 0c1.42-.96 2.04-.76 2.04-.76.4 1.02.15 1.77.07 1.96.48.52.76 1.18.76 1.99 0 2.86-1.74 3.48-3.4 3.66.27.23.51.68.51 1.38v2.05c0 .2.13.43.51.35A7.4 7.4 0 0 0 8 .6z" />,
+  bitbucket: <path fill="currentColor" stroke="none" d="M2.2 2.5a.6.6 0 0 0-.6.7l1.6 9.8a.8.8 0 0 0 .8.65h7.95a.6.6 0 0 0 .6-.5l1.6-9.95a.6.6 0 0 0-.6-.7H2.2zm7.25 7.45H6.55l-.75-3.9h4.4l-.75 3.9z" />,
+  wrap: <path d="M2.5 4h11M2.5 8h8.5a2 2 0 1 1 0 4H8.5M10 10.5 8.5 12 10 13.5M2.5 12h3" />,
 };
 
 export function Icon({ name, size = 18, sw = 1.5, className }: { name: keyof typeof PATHS | string; size?: number; sw?: number; className?: string }) {

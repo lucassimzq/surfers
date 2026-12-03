@@ -30,6 +30,9 @@ export interface Env {
   /** Cloudflare Access in front of /admin: the team domain (me.cloudflareaccess.com) and the app's AUD tag. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
+  /** Official Surfers GitHub App for instant E2E-sealed PR webhooks (github-app.ts). */
+  GITHUB_APP_SLUG?: string;
+  GITHUB_WEBHOOK_SECRET?: string;
 }
 
 export const now = () => Date.now();

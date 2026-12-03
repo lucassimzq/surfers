@@ -8,6 +8,7 @@ import { emailStart, emailVerify } from './email';
 import { googleFinish, googleRefresh, googleStart } from './google';
 import { claimPair, createPair } from './pair';
 import { deleteWebhook, receiveWebhook, registerWebhook } from './webhooks';
+import { githubAppStatus, githubInstallCallback, githubInstallStart, githubUninstall, receiveGitHubWebhook } from './github-app';
 import { type Env, fail, json, now, readJson } from './util';
 
 export { Room } from './room';
@@ -41,6 +42,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/pair/claim' && method === 'POST') return claimPair(env, req);
   const hook = /^\/v1\/hook\/([A-Za-z0-9_-]+)$/.exec(pathname);
   if (hook && method === 'POST') return receiveWebhook(env, req, hook[1]!);
+  // Official Surfers GitHub App webhooks (HMAC-SHA256 verified) & 1-click install callback.
+  if (pathname === '/v1/webhooks/github' && method === 'POST') return receiveGitHubWebhook(env, req);
+  if (pathname === '/v1/github/callback' && method === 'GET') return githubInstallCallback(env, req);
 
   if (pathname === '/admin' && method === 'GET') return admin(env, req);
 
@@ -93,6 +97,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/webhooks' && method === 'PUT') return registerWebhook(env, me, req);
   const delHook = /^\/v1\/webhooks\/([\w-]+)$/.exec(pathname);
   if (delHook && method === 'DELETE') return deleteWebhook(env, me, delHook[1]!);
+
+  // Instant GitHub PR webhooks via the official Surfers GitHub App (github-app.ts).
+  if (pathname === '/v1/github/app' && method === 'GET') return githubAppStatus(env, me);
+  if (pathname === '/v1/github/app/install' && method === 'POST') return githubInstallStart(env, me);
+  const delGh = /^\/v1\/github\/app\/(\d{1,20})$/.exec(pathname);
+  if (delGh && method === 'DELETE') return githubUninstall(env, me, delGh[1]!);
 
   const m = /^\/v1\/devices\/([A-Za-z0-9_-]+)$/.exec(pathname);
   if (m && method === 'DELETE') {
@@ -165,6 +175,8 @@ async function deleteAccount(env: Env, me: DeviceRow): Promise<Response> {
     ...emails.results.map(r => env.DB.prepare('DELETE FROM email_codes WHERE email = ?').bind(r.email)),
     env.DB.prepare('DELETE FROM computer_pairs WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM webhooks WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM github_install_flows WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM github_installations WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM google_links WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM active_days WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM identities WHERE account_id = ?').bind(me.account_id),

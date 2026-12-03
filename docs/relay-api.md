@@ -183,3 +183,17 @@ All three need an allowed device's token.
 **Sealing.** X25519 between `epk` and `publicKey`, then HKDF-SHA256 (salt `surfers-google-v1`, info the flow id) to an AES-256-GCM key. `sealed` is base64url(12-byte IV ‖ ciphertext ‖ 16-byte tag), with the flow id as additional data. Inside: `{ access_token, refresh_token, expires_in, scope, token_type }`.
 
 **Google Cloud setup, once.** On the Google client the relay uses: tick "Use this client for an AI-powered agent"; in its project turn on `gmail.googleapis.com`, `gmailmcp.googleapis.com`, `calendar-json.googleapis.com`, `calendarmcp.googleapis.com`, `drive.googleapis.com` and `drivemcp.googleapis.com`; add the scopes from `app/src/server/mcp-catalog.ts` to the consent screen (Data access). Gmail and Drive read scopes are restricted: until Google verifies the app, only test users on the consent screen can connect, and they see an unverified-app warning.
+
+## Instant GitHub PR webhooks (`relay/src/github-app.ts`)
+
+Optional 1-click GitHub App webhooks so the Mac learns about CI checks, reviews and merges in under a second without users managing keys.
+
+| Call | Behaviour |
+|---|---|
+| `GET /v1/github/app` | `200 { configured, slug?, installations: [{ installationId, accountLogin?, repos: "*" \| string[], updatedAt }] }` |
+| `POST /v1/github/app/install` | `200 { state, url, expiresAt }`. Opens GitHub's 1-click App install page; `503 github_app_not_set_up` if unset on the relay |
+| `GET /v1/github/callback?installation_id=&state=` | GitHub Setup URL redirect. Links the installation to the account and notifies its Room (`{ t: "github_app" }`) |
+| `DELETE /v1/github/app/:installationId` | `204`. Unlinks the installation and stops forwarding webhooks for this account |
+| `POST /v1/webhooks/github` | Public GitHub webhook receiver verified via `X-Hub-Signature-256` (`GITHUB_WEBHOOK_SECRET`). Handles `installation`, `installation_repositories`, and PR/CI events (`pull_request`, `check_run`, `check_suite`, `status`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`) |
+
+**Sealing & offline queueing.** For each approved `mac` device on the account, Relay seals `{ repo, prNumber?, headSha?, event, action?, at }` with ephemeral X25519 → HKDF-SHA256 (salt `surfers-pr-nudge-v1`, info `id`) → AES-256-GCM (AAD `id`) and pushes `{ t: "pr_nudge", id, epk, sealed, at }` over the Room WebSocket. When a Mac is offline, the Room DO queues only the sealed ciphertexts coalesced by `sha256(accountId:repo:prNumber|headSha)` (up to 40 entries, 24h TTL) and flushes them on reconnect. Plaintext never enters the Room DO or storage.
