@@ -59,7 +59,7 @@ export function planLook(usage: PlanUsage | undefined, now: number, agent: Agent
 
 /**
  * The ring around the message box's +: a thin arc that fills clockwise with the AI's plan use, grey while it's fine,
- * bright once the AI says you're close (with the % in a tiny tag under the +), full at the limit. Never yellow,
+ * bright once the AI says you're close, full at the limit. No percent on it (hover for the numbers). Never yellow,
  * which only means needs you. Nothing when the AI reports no limits.
  */
 export function PlusRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
@@ -74,7 +74,6 @@ export function PlusRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
         <circle className="track" cx="16" cy="16" r={r} />
         {look.pct > 0 && <circle className="arc" cx="16" cy="16" r={r} strokeDasharray={`${(c * Math.min(100, look.pct)) / 100} ${c}`} />}
       </svg>
-      {look.near && !look.limited && <span className="plus-pct">{look.pct}%</span>}
     </span>
   );
 }

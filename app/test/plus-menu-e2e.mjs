@@ -1,5 +1,5 @@
 // The one-line message box of a crew chat and a task (Composer's NextControls in ui/ui.tsx), on the fake engine:
-// the + wears the plan's usage ring (grey, no % at 34%; bright with a tiny % when SURFERS_FAKE_USAGE=close), and its
+// the + wears the plan's usage ring (grey while fine, bright when SURFERS_FAKE_USAGE=close, never a %), and its
 // menu has Attach files, Run later (one step in, once there's text), Model (one step in, the model menu) and the
 // plan's limits. Chrome by default here; BROWSER=webkit for WebKit. Light and dark screenshots go to $SHOTS.
 // Run: npm run build && node test/plus-menu-e2e.mjs   (or make plus-menu-e2e)
@@ -65,7 +65,7 @@ async function run(mode) {
     } else if (mode === 'close') {
       assert.equal(pct, 92);
       assert.equal(await ring.evaluate((el) => el.classList.contains('near')), true);
-      assert.equal(await ring.locator('.plus-pct').innerText(), '92%');
+      assert.equal(await ring.locator('.plus-pct').count(), 0, 'no % even when close');
     } else {
       assert.equal(pct, 100);
       assert.equal(await ring.locator('.plus-pct').count(), 0, 'a full ring, no % tag at the limit');

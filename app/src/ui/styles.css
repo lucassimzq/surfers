@@ -318,7 +318,6 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .plus-ring .track { stroke: color-mix(in srgb, var(--edge) 85%, transparent); stroke-width: 1.6; }
 .plus-ring .arc { stroke: var(--ink3); stroke-width: 1.6; stroke-linecap: round; transition: stroke-dasharray var(--d3) var(--e-io), stroke var(--d2) var(--e-io); }
 .plus-ring.near .arc { stroke: var(--ink); stroke-width: 2; }
-.plus-pct { position: absolute; left: 50%; bottom: -4px; transform: translateX(-50%); padding: 1px 3px; border-radius: 5px; background: var(--bg); box-shadow: 0 0 0 1px var(--edge); color: var(--ink); font-size: 9.5px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none; }
 .composer .plus-pop { position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 8px); width: min(340px, 100%); max-height: min(560px, 70vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); z-index: 10; text-align: left; color: var(--ink); animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 .composer .plus-pop.model-page { width: min(380px, 100%); padding: 10px 14px 14px; gap: 12px; }
 .plus-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; text-align: left; }
