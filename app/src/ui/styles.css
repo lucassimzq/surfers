@@ -24,7 +24,7 @@
 :root {
   --bg: #FAFAF9; --raised: #EFEFEC; --hover: #E2E2DE; --line: #E6E6E2; --card: #FFFFFF; --edge: #D6D6D1;
   --ink: #141518; --ink2: #50545C; --ink3: #666A73; --on-ink: #FFFFFF;
-  --work: #2F5BFF; --motto: #C2501A; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
+  --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
   --sea: #2F8FCB; --sea-deep: #7CC3EA; --foam: #FFFFFF;
   --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --backdrop: rgba(214, 214, 210, 0.7);
   --sx-kw: #6A2FC2; --sx-str: #8F3E0C; --sx-num: #2448D6; --sx-fn: #2448D6; --sx-type: #0B6A5D; --sx-com: #575B63;
@@ -46,7 +46,7 @@
   :root {
     --bg: #16171A; --raised: #212327; --hover: #2B2E33; --line: #26282C; --card: #2B2E33; --edge: #3A3D43;
     --ink: #F2F3F5; --ink2: #A9ADB6; --ink3: #8A8F99; --on-ink: #141518;
-    --work: #8FA8FF; --motto: #FF8A4F; --sigsoft: #3A3211; --sigink: #FFE27A;
+    --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6; --sea-deep: #2A5F8A; --foam: #E8F4FF;
     --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --backdrop: rgba(11, 12, 14, 0.7);
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
@@ -2529,24 +2529,28 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .faces > * + * { margin-left: -6px; }
 .group-back { gap: 6px; }
 
-.g-feed { gap: 2px; }
+.g-feed { gap: 14px; }
 .g-empty { align-items: center; text-align: center; margin: auto 0; }
 .g-empty p { max-width: 460px; }
 
-/* A group is a team chat (groups.tsx): your posts, each opening its thread in .g-panel on the right. */
-.g-post { display: flex; gap: 12px; padding: 10px 12px; margin: 0 -12px; border-radius: 14px; transition: background var(--d1) var(--e-io); }
-.g-post:hover { background: var(--raised); }
-.g-post.open { background: color-mix(in srgb, var(--work) 9%, transparent); }
-.g-post-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-/* Same row as a crew member's feed (.feed-head, .feed .user-msg): 28px face, name 14px 650, time 12px, text 16px. */
-.g-post-top { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
-.g-post-top b { font-size: 14px; font-weight: 580; }
-.g-post-text { font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+/* A group is a team chat (groups.tsx): your posts sit on the right as ink bubbles, with thread status and replies
+   docked directly underneath on a quiet 2px right rail (owner's pick, 2026-12-03). */
+.g-post { display: flex; flex-direction: column; align-items: flex-end; padding: 8px 10px; margin: 0 -10px; border-radius: 14px; transition: background var(--d1) var(--e-io); }
+.g-post:hover { background: color-mix(in srgb, var(--raised) 50%, transparent); }
+.g-post.open { background: color-mix(in srgb, var(--work) 7%, transparent); }
+.g-post-body { min-width: 0; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.g-post-body > .bubble { max-width: 100%; margin: 0; }
+.g-post-text { overflow-wrap: anywhere; }
 .g-post-text p, .g-text p { margin: 0; }
+.g-post-thread { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 100%; margin: 4px 4px 0 0; padding-right: 10px; border-right: 2px solid color-mix(in srgb, var(--edge) 85%, transparent); transition: border-color var(--d1) var(--e-io); }
+.g-post-thread.open { border-right-color: var(--work); }
+.g-post-thread .g-post-stat { justify-content: flex-end; margin-top: 2px; }
+.g-post-thread .g-post-ask { text-align: right; }
+.g-post-thread .g-replies { align-self: flex-end; margin: 2px 0 0; }
 .g-tag { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px 0 7px; border-radius: 999px; background: var(--raised); color: var(--ink2); font-size: 12px; font-weight: 600; }
 .g-post:hover .g-tag { background: var(--hover); }
 .g-tag.needs { background: var(--sigsoft); color: var(--sigink); }
-.g-replies { align-self: flex-start; max-width: 100%; display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 0 -4px; padding: 3px 10px 3px 4px; border: 0; border-radius: 10px; background: none; color: var(--work); font: inherit; font-size: 13px; cursor: pointer; }
+.g-replies { align-self: flex-start; max-width: 100%; display: inline-flex; align-items: center; gap: 8px; margin: 4px 0 0 -4px; padding: 3px 10px 3px 6px; border: 0; border-radius: 10px; background: none; color: var(--work); font: inherit; font-size: 13px; cursor: pointer; }
 .g-replies b { font-weight: 600; white-space: nowrap; }
 .g-replies .faint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-replies .faces > * { box-shadow: 0 0 0 2px var(--bg); }
@@ -2586,7 +2590,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .g-text { position: relative; }
 .g-text > .mact { left: 0; }
 .g-text:hover > .mact { opacity: 1; pointer-events: auto; }
-.g-body > .sent-files, .g-post-body > .sent-files { margin: 4px 0; align-items: flex-start; }
+.g-body > .sent-files { margin: 4px 0; align-items: flex-start; }
+.g-post-body > .sent-files { margin: 0 0 2px; align-items: flex-end; }
 .g-prs { display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
 .g-pr { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; border: 0; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .g-pr:hover { box-shadow: 0 0 0 1px var(--edge); }
@@ -2611,8 +2616,9 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .g-progress-name .faint { margin-left: auto; }
 
 /* @mentions: orange text in group messages and in the message box while you type; the "@" list over the box. */
-/* Orange text only, no tinted box (owner's pick, 2026-11-25), mentions of you included. */
+/* Orange text only, no tinted box (owner's pick, 2026-11-25), mentions of you included. Inverted inside your ink bubble for contrast. */
 .mention { color: var(--motto); font-weight: 600; }
+.bubble .mention { color: var(--motto-on-ink); }
 /* The model a mentioned bot will run on, right after its name: a small logo and word, part of the text. Grey: its own; blue: you changed it. */
 .rich .mtag { display: inline-flex; align-items: center; gap: 4px; margin: 0 1px 0 5px; padding: 0 4px; height: 20px; vertical-align: 0; border: 0; border-radius: 5px; background: transparent; color: var(--ink3); font: 500 13px/1 var(--font); cursor: pointer; user-select: none; white-space: nowrap; }
 .rich .mtag svg { width: 12px; height: 12px; flex: none; }
@@ -2638,6 +2644,9 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 
 .g-threadcol { gap: 14px; }
 .g-msg { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
+.g-msg.grouped { margin-top: -10px; }
+.g-msg.grouped .g-reply > .ab:first-child { border-top-left-radius: 6px; }
+.g-msg:has(+ .g-msg.grouped) .g-reply > .ab:last-of-type { border-bottom-left-radius: 6px; }
 .g-who { flex: none; width: 28px; padding-top: 2px; display: flex; justify-content: center; }
 .g-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 /* A thread's names, replies and Next cards read as in a task's feed (.feed-head, .feed .reply, .reply .choose). */
@@ -2702,27 +2711,16 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .ca-warn .btn { padding: 6px 12px; font-size: 13px; }
 .ca-warn-mark { width: 14px; height: 14px; flex: none; background: var(--wait); -webkit-mask: var(--warn-icon) center / contain no-repeat; mask: var(--warn-icon) center / contain no-repeat; }
 
-/* One feed for bot chats and group threads (threads.tsx): everyone posts from the left, with a face and a name over the
-   first of their messages in a row. The column makes room on its left for the faces. */
-.chatcol.feed { padding-left: 64px; }
-.g-panel .chatcol.feed { padding-left: 54px; }
+/* Classic Split Bubbles + Right Rail (owner's pick, 2026-12-03): your messages sit on the right in the ink bubble,
+   crew replies sit on the left in split raised bubbles, and thread replies dock right-aligned directly under your
+   bubble with a quiet 2px right rail. Multi-crew threads keep a 28px cat face in the left gutter on each bot's burst. */
 .feed-head { position: relative; display: flex; align-items: baseline; gap: 8px; min-height: 28px; padding-top: 4px; margin: 6px 0 -10px; font-size: 14px; }
 .feed-head b { font-weight: 580; }
 .feed-head .faint { font-size: 12px; }
 .feed-face { position: absolute; left: -40px; top: 0; display: flex; }
-.feed > .stamp + .feed-head, .feed > .newline + .feed-head { margin-top: 0; }
-.feed .user-msg { align-self: stretch; align-items: flex-start; max-width: var(--text-w); margin: 0; }
-.feed .user-msg > .bubble { --on-ink: var(--ink); align-self: flex-start; max-width: 100%; margin: 0; padding: 0; border-radius: 0; background: none; color: var(--ink); font-size: 16px; line-height: 1.6; }
-.feed .user-msg .msg-time { display: none; }
-.feed .user-msg .msg-meta { margin-top: 0; padding: 0; }
-/* Hover actions in a feed sit at the row's right end, never over its own text or the next sender's name: on the name
-   row when the message has one (which already shows the time), else beside the first line, where text stops at --text-w. */
-.feed .user-msg { position: relative; max-width: none; }
-.feed .user-msg > .bubble { position: static; max-width: var(--text-w); }
-.feed .reply > .mact, .feed .user-msg > .bubble > .mact { top: -4px; right: 0; left: auto; }
-.feed .feed-head + .reply > .mact, .feed .feed-head + .user-msg > .bubble > .mact { top: -33px; }
-.feed .user-msg:hover .mact { opacity: 1; pointer-events: auto; }
-.feed .feed-head + .reply > .mact :is(.mact-time, .sep:has(+ .mact-time)) { display: none; }
+.chatcol .user-msg:not(.has-thread):has(+ .user-msg) > .bubble { border-bottom-right-radius: 6px; }
+.chatcol .user-msg:not(.has-thread) + .user-msg { margin-top: -8px; }
+.chatcol .user-msg:not(.has-thread) + .user-msg > .bubble { border-top-right-radius: 6px; }
 /* Your message on its way (pending-send.ts): there at once, a little faint until it is saved. */
 :is(.user-msg.pending > .bubble, .g-post.pending .g-post-text, .g-msg.pending .g-text) { opacity: .6; }
 
@@ -2760,14 +2758,17 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .g-stat .chip.ready .sicon i { box-shadow: inset 0 0 0 2px currentColor; }
 .g-post-ask { flex: 1 1 220px; min-width: 0; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-post-stat .cpill { height: 25px; }
-/* A bot chat's thread (views.tsx TaskThread): work hangs under the message of yours that asked for it, like a group post. */
-.feed .user-msg > .bthread { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; margin: 2px 0 2px; }
+/* A bot chat's thread (views.tsx TaskThread): docked directly under your right-aligned bubble with a quiet 2px right rail. */
+.feed .user-msg > .bthread { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 100%; margin: 5px 4px 2px 0; padding-right: 10px; border-right: 2px solid color-mix(in srgb, var(--edge) 85%, transparent); transition: border-color var(--d1) var(--e-io); }
 .feed .user-msg > .bthread + .bthread { margin-top: 8px; }
+.feed .user-msg > .bthread .g-post-stat { justify-content: flex-end; margin-top: 2px; }
+.feed .user-msg > .bthread .g-replies { align-self: flex-end; margin: 2px 0 0; }
 .feed .user-msg.has-thread { margin-bottom: 6px; }
-.bthread-title { border: 0; padding: 0; background: none; font: inherit; font-size: 13.5px; font-weight: 580; color: var(--ink); cursor: pointer; margin-top: 4px; }
+.bthread-title { border: 0; padding: 0; background: none; font: inherit; font-size: 13.5px; font-weight: 580; color: var(--ink); cursor: pointer; margin-top: 2px; text-align: right; }
 .bthread-title:hover { text-decoration: underline; }
-.bthread-live { color: var(--ink2); font-size: 13.5px; }
-.bthread-ask { display: flex; flex-direction: column; gap: 8px; max-width: 560px; margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--raised); font-size: 14px; }
+.bthread-live { color: var(--ink2); font-size: 13.5px; text-align: right; }
+.bthread-ask { display: flex; flex-direction: column; gap: 8px; max-width: 560px; margin-top: 6px; padding: 10px 12px; border-radius: 12px; background: var(--raised); font-size: 14px; text-align: left; }
+.bthread.open { border-right-color: var(--work); }
 .bthread.open .g-replies { background: var(--raised); }
 .bthread.done .g-stat .chip { opacity: .8; }
 
@@ -2777,13 +2778,6 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .g-panel.dragging { transition: none; }
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .task-panel .col.task-focus { flex: 1; min-height: 0; }
-/* In the feed, replies read as plain text under the bot's name, like Slack; warnings, code and tables keep their box. */
-.feed .reply > .ab:not(.warn, .wide), .g-reply > .ab:not(.warn, .wide) { background: none; padding: 0; border-radius: 0; line-height: 1.6; }
-.feed .reply > .ab:not(.warn, .wide) code, .g-reply > .ab:not(.warn, .wide) code { background: var(--raised); }
-.feed .reply > .ab:not(.warn, .wide) pre, .g-reply > .ab:not(.warn, .wide) pre { background: var(--raised); }
-.feed .reply + .reply { margin-top: 0; }
-.g-post.open { background: none; }
-.g-post.open:hover { background: var(--raised); }
 
 /* Apps: artifacts you come back to (shared/apps.ts). The icon is an emoji or letter on the App's own colour. */
 .app-ic { flex: none; display: grid; place-items: center; color: #fff; font-weight: 700; line-height: 1; user-select: none; }

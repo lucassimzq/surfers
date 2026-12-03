@@ -252,7 +252,6 @@ struct ThreadScreen: View, Equatable {
             }
         }
         .environment(\.mentionNames, look.mentionNames)
-        .environment(\.feed, true)
         .screenBackground()
         .navigationTitle(th.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -399,13 +398,16 @@ struct ThreadRows: View, Equatable {
         // Each bot's latest reply, found once rather than by looking through the thread again for every row.
         var latestOf: [String: String] = [:]
         for m in msgs where m.role == "assistant" { if let b = m.botId { latestOf[b] = m.id } }
+        let groupedIds = Self.groupedIds(msgs: msgs, from: from, under: under)
         return ForEach(Array(msgs.enumerated().dropFirst(from)), id: \.element.id) { i, m in
             if let stamp = Stamp.before(msgs, i) {
                 Text(stamp).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
             }
             let bit = under[m.id]
-            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, bit: bit, marks: ThreadMarks(bit, version: version, older: older))
+            let isGrouped = groupedIds.contains(m.id)
+            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, bit: bit, marks: ThreadMarks(bit, version: version, older: older))
                 .equatable()
+                .padding(.top, isGrouped ? -14 : 0)
                 .background {
                     // Neutral, since yellow means "needs you".
                     if found == m.id {
@@ -414,6 +416,26 @@ struct ThreadRows: View, Equatable {
                 }
                 .id(m.id)
         }
+    }
+
+    private static func groupedIds(msgs: [Message], from: Int, under: [String: ThreadPlace.Bit]) -> Set<String> {
+        var out: Set<String> = []
+        var prev: (bot: String, at: Double)?
+        for i in from..<msgs.count {
+            let m = msgs[i]
+            if Stamp.before(msgs, i) != nil { prev = nil }
+            if m.role == "assistant" {
+                let who = m.botId ?? "__group__"
+                if let p = prev, p.bot == who, m.at - p.at <= 10 * 60 * 1000 {
+                    out.insert(m.id)
+                }
+                let hasTail = under[m.id].map { !$0.isEmpty } ?? false
+                prev = hasTail ? nil : (who, out.contains(m.id) ? (prev?.at ?? m.at) : m.at)
+            } else {
+                prev = nil
+            }
+        }
+        return out
     }
 
     nonisolated static func == (a: ThreadRows, b: ThreadRows) -> Bool {
@@ -435,6 +457,7 @@ struct ThreadRow: View, Equatable {
     let quoteKey: String
     let pickable: Bool
     let latest: Bool
+    var grouped = false
     let bit: ThreadPlace.Bit?
     let marks: ThreadMarks
 
@@ -442,7 +465,7 @@ struct ThreadRow: View, Equatable {
         let _ = Redraws.note("ThreadRow")
         let _ = Redraws.note("ThreadRow#" + message.id)
         VStack(alignment: .leading, spacing: 8) {
-            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest)
+            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest, grouped: grouped)
             if let bit, !bit.isEmpty {
                 ThreadBits(bit: bit, thread: thread, marks: marks)
                     .padding(.leading, ThreadView.indent)
@@ -454,7 +477,7 @@ struct ThreadRow: View, Equatable {
     /// where to send a tap, for the group's faces and name, and for the plan on the plan card.
     nonisolated static func == (a: ThreadRow, b: ThreadRow) -> Bool {
         MainActor.assumeIsolated {
-            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest
+            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest && a.grouped == b.grouped
                 && a.bit == b.bit && a.marks == b.marks && same(a.thread, b.thread) && same(a.group, b.group)
         }
     }
@@ -476,17 +499,19 @@ struct ThreadItem: View {
     var pickable = false
     /// This is its bot's latest reply in the thread: its model sheet offers a change.
     var latest = false
+    /// Consecutive reply from the same crew member: skips repeated face and name.
+    var grouped = false
     @State private var showModel = false
 
     var body: some View {
         let bot = message.botId.flatMap { store.project($0) }
         switch message.role {
         case "assistant":
-            Speaker(bot: bot, group: group, at: message.at, model: bot == nil ? nil : message.by, onModel: { showModel = true }) {
+            Speaker(bot: bot, group: group, at: message.at, model: bot == nil ? nil : message.by, onModel: { showModel = true }, grouped: grouped) {
                 // A pick goes to that bot, like a Next step: "@Bot the option".
                 ReplyText(text: message.text, onPick: pickable ? { pick in
                     Task { @MainActor in await store.reply(in: thread, bot.map { Groups.stepMessage($0.name, pick) } ?? pick) }
-                } : nil, quoteKey: quoteKey)
+                } : nil, quoteKey: quoteKey, groupedTop: grouped)
             }
             .sheet(isPresented: $showModel) {
                 if let bot, let by = message.by {
@@ -505,18 +530,8 @@ struct ThreadItem: View {
         case "system":
             Text(message.text).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: .infinity)
         case "user":
-            // You, on the left like everyone else, under your face and name.
-            HStack(alignment: .top, spacing: 8) {
-                YouFace()
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Text(youName).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
-                        Text(Stamp.message(message.at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3)
-                    }
-                    MessageRow(message: message, quoteKey: quoteKey)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Your messages sit on the right in the ink bubble, matching 1-on-1 chats and the Mac (owner's pick, 2026-12-03).
+            MessageRow(message: message, quoteKey: quoteKey)
         default:
             MessageRow(message: message, quoteKey: nil)
         }

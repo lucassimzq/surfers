@@ -270,35 +270,41 @@ struct GroupPost: View {
         let fresh = slice.unread
         let text = first.map(\.text) ?? thread.title
         let question: String? = status == "needs" ? ReplyWords.line(asking?.question?.text ?? thread.question?.text ?? "Waiting on you") : nil
-        return VStack(alignment: .leading, spacing: 6) {
-            FeedHead(name: youName, at: stamped ? nil : thread.createdAt, timeOnly: true) { YouFace() }
-            VStack(alignment: .leading, spacing: 8) {
-                let files = first?.attachments ?? []
-                if !files.isEmpty {
-                    Label(files.count == 1 ? files[0].name : "\(files.count) files", systemImage: "paperclip")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                }
-                Text(MentionTags.tag(AttributedString(text), names: mentionNames))
-                    .font(.callout)
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(6)
-                    .multilineTextAlignment(.leading)
-                // No card (owner's pick, 2026-11-26, as on the Mac): a filled status pill and the count pills. The one
-                // line kept is a bot's question while it waits on you.
+        return VStack(alignment: .trailing, spacing: 6) {
+            let files = first?.attachments ?? []
+            if !files.isEmpty {
+                Label(files.count == 1 ? files[0].name : "\(files.count) files", systemImage: "paperclip")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(1)
+            }
+            Text(MentionTags.tag(AttributedString(text), names: mentionNames, onInk: true))
+                .font(.callout)
+                .foregroundStyle(Theme.onInk)
+                .lineLimit(6)
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 10)
+                .background(Theme.ink, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            // Thread status, count pills and replies docked directly under your bubble with a quiet 2pt right rail (owner's pick, 2026-12-03).
+            VStack(alignment: .trailing, spacing: 6) {
                 if let question {
-                    HStack(spacing: 8) {
-                        StatusChip(status: status, filled: true)
+                    HStack(spacing: 6) {
                         Text(question).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1)
+                        StatusChip(status: status, filled: true)
                     }
                 }
-                CountPills(counts: counts, status: question == nil ? status : nil)
-                RepliesLine(bots: bots, replies: said.count, lastAt: said.last?.at ?? 0, fresh: fresh)
+                CountPills(counts: counts, status: question == nil ? status : nil, trailing: true)
+                RepliesLine(bots: bots, replies: said.count, lastAt: said.last?.at ?? 0, fresh: fresh, trailing: true)
             }
-            .padding(.leading, FeedHead<EmptyView>.indent)
+            .padding(.trailing, 10)
+            .overlay(alignment: .trailing) {
+                Capsule().fill(Theme.edge.opacity(0.85)).frame(width: 2)
+            }
+            .padding(.trailing, 4)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 44)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("You: \(ReplyWords.line(text)). \(Words.status(status)). \(question.map { "\($0). " } ?? "")\(said.count) \(said.count == 1 ? "reply" : "replies")")
@@ -329,17 +335,16 @@ extension EnvironmentValues {
     @Entry var mentionNames: [String] = []
 }
 
-/// "@Name" in group posts and thread messages: the motto's orange, semibold, on a soft orange ground. "@you" a bit stronger.
+/// "@Name" in group posts and thread messages: the motto's orange, semibold (inverted inside your ink bubble).
 enum MentionTags {
-    static func tag(_ s: AttributedString, names: [String]) -> AttributedString {
+    static func tag(_ s: AttributedString, names: [String], onInk: Bool = false) -> AttributedString {
         guard !names.isEmpty else { return s }
         let spans = Groups.mentionSpans(String(s.characters), names: names)
         guard !spans.isEmpty else { return s }
         var out = s
         for span in spans {
             guard let r = Range(span.range, in: out) else { continue }
-            out[r].foregroundColor = Theme.motto
-            out[r].backgroundColor = Theme.motto.opacity(span.owner ? 0.26 : 0.13)
+            out[r].foregroundColor = onInk ? Theme.mottoOnInk : Theme.motto
             out[r].inlinePresentationIntent = .stronglyEmphasized
         }
         return out
@@ -435,30 +440,40 @@ struct Speaker<Content: View>: View {
     /// The AI that wrote this reply: its logo goes by the name, and a tap shows the model.
     var model: ModelStamp? = nil
     var onModel: (() -> Void)? = nil
+    /// Consecutive message from the same bot: hides repeated face & name while keeping the left gutter aligned.
+    var grouped = false
     @ViewBuilder var content: Content
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            if let bot { AvatarView(id: bot.avatarId, accessory: bot.avatarAccessoryId, size: 28) } else { GroupFace(group: group, size: 28) }
+            if grouped {
+                Color.clear.frame(width: 28, height: 1)
+            } else if let bot {
+                AvatarView(id: bot.avatarId, accessory: bot.avatarAccessoryId, size: 28)
+            } else {
+                GroupFace(group: group, size: 28)
+            }
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Text(bot?.name ?? group.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
-                    if let model {
-                        Button { onModel?() } label: {
-                            // A 44 pt target that takes no more room in the line than the mark (P25).
-                            AgentMark(id: model.agent, size: 13)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
+                if !grouped {
+                    HStack(spacing: 5) {
+                        Text(bot?.name ?? group.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
+                        if let model {
+                            Button { onModel?() } label: {
+                                // A 44 pt target that takes no more room in the line than the mark (P25).
+                                AgentMark(id: model.agent, size: 13)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.horizontal, -15)
+                            .padding(.vertical, -12)
+                            .accessibilityLabel("Written with \(Words.agent(model.agent)). Model details")
                         }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, -15)
-                        .padding(.vertical, -12)
-                        .accessibilityLabel("Written with \(Words.agent(model.agent)). Model details")
+                        if let note { Text(note).font(.footnote).foregroundStyle(Theme.ink3) }
+                        if let at { Text(Stamp.message(at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3) }
                     }
-                    if let note { Text(note).font(.footnote).foregroundStyle(Theme.ink3) }
-                    if let at { Text(Stamp.message(at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3) }
+                    .lineLimit(1)
                 }
-                .lineLimit(1)
                 content
             }
         }

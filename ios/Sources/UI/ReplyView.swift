@@ -19,6 +19,8 @@ struct ReplyText: View {
     var flat = false
     /// In a bot's chat: Move to a thread, which starts a thread on the message of yours this reply answered.
     var onThread: (() -> Void)? = nil
+    /// Tightens the top-left corner when grouped directly under another reply from the same crew member.
+    var groupedTop = false
     @State private var showTime = false
     /// In a group: the bots' names, for the orange @mention tags. Empty everywhere else.
     @Environment(\.mentionNames) private var mentionNames
@@ -71,7 +73,7 @@ struct ReplyText: View {
     }
 
     private func bubbleView(_ bubble: ReplyBubble, top: Bool, bottom: Bool) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: top ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
         let plain = feed && bubble.kind != .wide && bubble.kind != .warn
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(bubble.blocks.enumerated()), id: \.offset) { index, block in

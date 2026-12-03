@@ -20,6 +20,8 @@ enum Theme {
     static let appSoft = pair(0xDDF2EC, 0x173A33)
     /// The welcome motto's initials and wave: the penguin's beak orange (the Mac's --motto).
     static let motto = pair(0xC2501A, 0xFF8A4F)
+    /// Inverted motto orange for @mentions inside your ink bubble (light on dark bubble, dark on light bubble).
+    static let mottoOnInk = pair(0xFF8A4F, 0xC2501A)
     static let signal = pair(0xFFD60A, 0xFFD60A)
     static let sigSoft = pair(0xFFF4C2, 0x3A3211)
     static let sigInk = pair(0x5C4600, 0xFFE27A)

@@ -149,8 +149,8 @@ part('rows', async () => {
     await call('PATCH', `/api/projects/${pid}`, { name: 'Kuala' });
     await page.waitForTimeout(1500);
     r.rename = {
-      lead: await page.locator(`${lead} .feed-head b`).evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]),
-      task: await page.locator('[aria-label="Task"] .feed-head b').evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]),
+      lead: await page.locator('.head-pill h1').evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]),
+      side: await page.locator('.prow-name').evaluateAll((els) => [...new Set(els.map((e) => e.textContent))]),
     };
     r.errors = errors;
   } finally { await stop(); }
@@ -162,8 +162,8 @@ part('rows', async () => {
   assert.deepEqual([r.memory.before, r.memory.after], [1, 0], 'the memory line drops Edit when its note goes');
   assert.notEqual(r.pill.after, r.pill.before, 'the PR pill shows conflicts');
   assert.notEqual(r.dot.pass, r.dot.conflicts, 'the PR dot in the task chat follows its PR');
-  assert.ok(!r.rename.lead.includes('KL') && r.rename.lead.includes('Kuala'), `lead heads show the new name (${r.rename.lead})`);
-  assert.ok(!r.rename.task.includes('KL'), `task heads show the new name (${r.rename.task})`);
+  assert.ok(!r.rename.lead.includes('KL') && r.rename.lead.includes('Kuala'), `lead header shows the new name (${r.rename.lead})`);
+  assert.ok(!r.rename.side.includes('KL') && r.rename.side.includes('Kuala'), `sidebar shows the new name (${r.rename.side})`);
   assert.deepEqual(r.errors, [], 'no page errors');
 });
 

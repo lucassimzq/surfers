@@ -34,7 +34,7 @@ import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
 import { replyText, chooseQuestion } from '../shared/reply-text';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
-import { CountPills, ComputerCard, FeedHead, PanelComputer, RepliesLine, SplitGutter, YOU_NAME, YouFace, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth, type Sender } from './threads';
+import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { resolveComputer, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads } from '../shared/bot-threads';
@@ -163,11 +163,6 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
     return [...base, project, m.id === resumeId];
   };
-  // Slack-like: a face and a name over the first of each sender's messages in a row.
-  let prev: { who: Sender; at: number } | null = null;
-  const headFor = (who: Sender, at: number, id: string) =>
-    who === 'you' ? <FeedHead key={'h-' + id} face={<YouFace />} name={YOU_NAME} at={at} />
-    : <FeedHead key={'h-' + id} face={<ProjectAvatar project={project} size={28} />} name={project.name} at={at || undefined} />;
   // The working line under the chat. A live bubble says it is writing by itself: the line shows again under it only
   // when the AI is slow or retrying, so the saved message takes the bubble's place without the chat moving.
   const special = !!project.leadHealth && project.leadHealth.phase !== 'active';
@@ -184,15 +179,9 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
             const stamp = stampBefore(arts.order, i);
             const line = m.id === lineBefore ? <div key={'new-' + m.id} className="newline" role="separator">{newCount} new</div> : null;
             const item = msgItem(m);
-            if (stamp || line) prev = null;
-            const who = item ? senderOf(m) : null;
-            const head = item && needsHead(prev, who, m.at) ? headFor(who, m.at, m.id) : null;
-            if (item) prev = who ? { who, at: head ? m.at : prev?.at ?? m.at } : null;
-            return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, line, head, item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
+            return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, line, item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
           }).flat()}
-          {live.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live-text')}
           {live.on && <LiveReply chatKey={chatKey} />}
-          {working && !live.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live')}
           {working && (
             <Activity
               project={project}
@@ -935,15 +924,6 @@ export function useScrollbarWidth(box: { current: HTMLDivElement | null }) {
   }, [box]);
 }
 
-/** Who a chat item is from, for the feed's heads: you, the bot, or nobody (a line from the app). */
-function senderOf(m: Message): Sender {
-  if (m.role === 'user') return 'you';
-  // Another bot's question to this one stands on its own, without this bot's face over it.
-  if (m.role === 'talk') return m.talk?.side === 'asked' ? null : 'bot';
-  if (m.role === 'system') return m.handoff ? 'bot' : null;
-  return 'bot';
-}
-
 /** The agent's reply, when it is the last thing said in the chat. Only it shows follow-up buttons. */
 function lastReplyId(msgs: Message[]): string {
   const last = [...msgs].reverse().find((m) => m.role === 'user' || m.role === 'assistant');
@@ -1330,24 +1310,16 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
     const n = prog.notes.get(m.id);
     return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
-  // The same feed as the chat: a face and a name over the first of each sender's messages in a row.
-  let prev: { who: Sender; at: number } | null = null;
-  const headFor = (who: Sender, at: number, id: string) =>
-    who === 'you' ? <FeedHead key={'h-' + id} face={<YouFace />} name={YOU_NAME} at={at} />
-    : project ? <FeedHead key={'h-' + id} face={<ProjectAvatar project={project} size={28} />} name={project.name} at={at || undefined} /> : null;
-  const withHead = (m: Message, stamp: string, item: React.ReactNode) => {
-    if (stamp) prev = null;
-    const who = item ? senderOf(m) : null;
-    const head = item && needsHead(prev, who, m.at) ? headFor(who, m.at, m.id) : null;
-    if (item) prev = who ? { who, at: head ? m.at : prev?.at ?? m.at } : null;
-    return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, head, item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
-  };
+  const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
+    stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
+    item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>,
+  ];
   const live = t.busy && !t.question && (prog.live || writingNote || !runShowsAtEnd(msgs) || (t.liveHealth && t.liveHealth.phase !== 'active')) && project;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
         <div ref={box} className="scroll">
-          <div className="chatcol feed" style={{ gap: 16 }}>
+          <div className="chatcol feed" style={{ gap: 14 }}>
             <StillFaces>
             <BriefCard taskId={t.id} text={t.brief} from={project?.name} />
             {t.workflow && <TaskSteps ctx={ctx} task={t} />}
@@ -1359,7 +1331,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 ))}
               </div>
             )}
-            {arts.order.slice(from).flatMap((m, j) => withHead(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
+            {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
                 m.run ? <RunBlock key={m.id} run={m.run} notes={prog.notes.get(m.id)} /> : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
@@ -1384,9 +1356,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
             {reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && t.report && <TaskReport ctx={ctx} task={t} />}
-            {writing.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live-text')}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
-            {live && !writing.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live')}
             {live && (!writing.on || (t.liveHealth && t.liveHealth.phase !== 'active')) && (
               <Activity
                 project={project}
