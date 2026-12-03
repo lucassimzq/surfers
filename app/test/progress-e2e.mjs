@@ -1,6 +1,6 @@
 // Progress notes fold away (shared/progress.ts), on the fake engine: a lead turn and a task turn that write a note
 // before each step. While working no note ever becomes a bubble (checked on every change) and the newest is the live
-// line; after the turn they fold into "Worked for … · 5 updates", which opens to show them with their times.
+// line; after the turn they fold into a timer row ("Worked for …, 5 updates" in its label), which opens to show them with their times.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
 // Run: npm run build && node test/progress-e2e.mjs   (or make progress-e2e)
 import assert from 'node:assert/strict';
@@ -57,8 +57,8 @@ try {
   assert.ok(!(await live.innerText()).endsWith('.'), 'the live line drops the full stop for its …');
   await shoot('lead-working');
   const sum = page.locator('.run-sum').last();
-  await sum.filter({ hasText: '5 updates' }).waitFor({ timeout: 30000 });
-  assert.match(await sum.innerText(), /^Worked for .+ · 5 updates$/);
+  await page.locator('.run-sum[aria-label$="5 updates"]').last().waitFor({ timeout: 30000 });
+  assert.match(await sum.getAttribute('aria-label'), /^Worked for .+, 5 updates$/);
   await page.locator('.reply', { hasText: 'Fixed: the screen heals itself now.' }).waitFor();
   assert.equal(await live.count(), 0, 'no live line once the turn ends');
   assert.deepEqual(await page.evaluate(() => window.__bubbled), [], 'no note became a bubble');

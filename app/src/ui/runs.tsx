@@ -85,12 +85,19 @@ export function RunBlock({ run, fresh, notes = [] }: { run: Run; fresh?: boolean
   return (
     <div className={'run' + (fresh ? ' fresh' : '')}>
       {!run.live && (
-        <button className="run-sum" aria-expanded={!folded} onClick={() => setFolded((f) => !f)}>
+        <button
+          className="run-sum"
+          aria-expanded={!folded}
+          onClick={() => setFolded((f) => !f)}
+          aria-label={`${run.cut ? 'Stopped after' : 'Worked for'} ${duration(total)}${notes.length ? ', ' + updatesLabel(notes.length) : ''}`}
+          data-tip={`${run.cut ? 'Stopped after' : 'Worked for'} ${duration(total)}${notes.length ? ' · ' + updatesLabel(notes.length) : ''}`}
+        >
           <Icon name="chev" size={14} sw={1.6} />
-          <span>
-            {run.cut ? 'Stopped after' : 'Worked for'} {duration(total)}
-            {notes.length > 0 && <span className="run-count"> · {updatesLabel(notes.length)}</span>}
-          </span>
+          <Icon name={run.cut ? 'circle-stop' : 'timer'} size={13} className="run-ic" />
+          <span>{duration(total)}</span>
+          {notes.length > 0 && (
+            <span className="run-count"><span aria-hidden="true">·</span><Icon name="message-square-text" size={13} className="run-ic" />{notes.length}</span>
+          )}
         </button>
       )}
       {(run.live || !folded) && (

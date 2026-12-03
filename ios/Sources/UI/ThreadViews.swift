@@ -789,8 +789,7 @@ struct ThreadPills: View {
                         Button { sheet = .apps } label: {
                             pill {
                                 Image(systemName: "square.grid.2x2").foregroundStyle(Theme.app)
-                                Text("Apps").foregroundStyle(Theme.ink)
-                                Text("\(appCount)").fontWeight(.semibold).foregroundStyle(Theme.ink3).monospacedDigit()
+                                Text("\(appCount)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
                             }
                         }
                         .buttonStyle(GlassPillPress())
@@ -799,9 +798,8 @@ struct ThreadPills: View {
                     if !made.isEmpty {
                         Button { sheet = .artifacts } label: {
                             pill {
-                                Image(systemName: "square.on.square").foregroundStyle(Theme.ink2)
-                                Text("Artifacts").foregroundStyle(Theme.ink2)
-                                Text("\(made.count)").fontWeight(.semibold).foregroundStyle(Theme.ink)
+                                Image(systemName: "doc.text").foregroundStyle(Theme.ink2)
+                                Text("\(made.count)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
                             }
                         }
                         .buttonStyle(GlassPillPress())
@@ -812,8 +810,8 @@ struct ThreadPills: View {
                     if let progress {
                         Button { sheet = .progress } label: {
                             pill {
-                                Image(systemName: "checklist").foregroundStyle(Theme.ink2)
-                                Text("\(progress.done) of \(progress.total)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
+                                ProgressRing(part: Double(progress.done) / Double(max(progress.total, 1)), tint: progress.done == progress.total ? Theme.add : Theme.ink2, size: 13)
+                                Text("\(progress.done)/\(progress.total)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
                             }
                         }
                         .buttonStyle(GlassPillPress())
@@ -850,7 +848,6 @@ struct ThreadPills: View {
             pill {
                 Image(systemName: tone == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
                     .foregroundStyle(tone == nil ? Theme.ink2 : Theme.pr(tone))
-                Text("PRs").foregroundStyle(Theme.ink2)
                 Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
                 if fails > 0 {
                     Text("· \(fails) failing").fontWeight(.semibold).foregroundStyle(Theme.del)
@@ -866,9 +863,8 @@ struct ThreadPills: View {
     @ViewBuilder
     private var computerPill: some View {
         let label = pill {
-            Image(systemName: "display").foregroundStyle(Theme.ink2)
-            Text("Computer").foregroundStyle(Theme.ink)
             if computerLive { Circle().fill(Theme.add).frame(width: 7, height: 7).accessibilityHidden(true) }
+            Image(systemName: "display").foregroundStyle(Theme.ink2)
         }
         if computers.count == 1, let b = computers.first {
             Button { openRoute(.sandbox(b.id)) } label: { label }

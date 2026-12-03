@@ -801,7 +801,7 @@ struct TaskCard: View {
 }
 
 /// What the agent did during one turn: its phases, each one line. Tap a phase for its steps.
-/// When the turn ends the block folds into "Worked for 4m 12s · 9 updates": unfolded, its progress notes show
+/// When the turn ends the block folds into a timer row ("Worked for 4m 12s · 9 updates" for VoiceOver): unfolded, its progress notes show
 /// in order among the phases, on a quiet rule.
 @MainActor
 struct RunBlock: View {
@@ -828,7 +828,15 @@ struct RunBlock: View {
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.bold))
                                 .rotationEffect(.degrees(unfolded ? 90 : 0))
-                            Text(title)
+                            // Fewer words, more icons: a timer (or stop) and the time, a bubble and the note count.
+                            // The words stay in the VoiceOver label (title).
+                            Image(systemName: run.cut == nil ? "timer" : "stop.circle")
+                            Text(Words.duration(ms: (run.endedAt ?? run.startedAt) - run.startedAt))
+                            if !notes.isEmpty {
+                                Text("·")
+                                Image(systemName: "text.bubble")
+                                Text("\(notes.count)")
+                            }
                         }
                         .font(.footnote)
                         .foregroundStyle(Theme.ink3)
@@ -836,6 +844,9 @@ struct RunBlock: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityHint(unfolded ? "Hides what it did" : "Shows what it did")
                 }
                 // While the turn runs, its notes stay out: the newest is the working line at the end of the chat.

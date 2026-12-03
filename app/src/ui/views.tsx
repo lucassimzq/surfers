@@ -1021,7 +1021,7 @@ export function TaskThread({ ctx, task, titled }: { ctx: Ctx; task: Task; titled
     <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
       {titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
       <div className="g-post-stat" onClick={openIt}>
-        <span className="g-stat"><Chip status={task.status} /></span>
+        <span className="g-stat"><Chip status={task.status} compact ended={task.line} /></span>
         {live && (task.status === 'working' || task.appStep) && <span className={'g-post-ask bthread-live' + (task.appStep ? ' app-step' : '')} title={live}>{live}</span>}
         <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
       </div>
@@ -1110,6 +1110,9 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
 }
 
 /** Live pill for app-managed background jobs in a task. Hidden when there are none. */
+/** A finished job's result as an icon: passed green check, stopped grey stop, failed red x. */
+const JOB_END_ICON: Record<string, string> = { done: 'circle-check', stopped: 'circle-stop', failed: 'circle-x' };
+
 function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: boolean; onToggle: () => void }) {
   const jobs = (ctx.snap.jobs || []).filter((j) => j.taskId === task.id);
   const running = jobs.filter((j) => j.status === 'running');
@@ -1123,12 +1126,13 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
   const first = running[0] || jobs[jobs.length - 1];
   const label = running.length === 1 ? first.label : running.length > 1 ? `${running.length} jobs running` : jobs.length === 1 ? first.label : `${jobs.length} jobs`;
   const elapsed = waitDuration((first.endedAt || now) - first.startedAt);
+  const ended = first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle}>
-        {running.length > 0 ? <WorkDots /> : <Icon name="term" size={14} />}
+      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${running.length > 0 ? elapsed : ended}`}>
+        {running.length > 0 ? <WorkDots /> : <Icon name="terminal" size={14} />}
         <span className="pill-job-label">{label}</span>
-        <span className="pill-job-t">{running.length > 0 ? elapsed : first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed'}</span>
+        {running.length > 0 ? <span className="pill-job-t">{elapsed}</span> : <Icon name={JOB_END_ICON[first.status] || 'circle-x'} size={14} className={'pill-job-end ' + first.status} label={ended} />}
       </button>
       {open && (
         <div className="pop jobs-pop" role="group" aria-label="Background jobs">
@@ -1177,9 +1181,9 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
       <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />
       <PrsPill ctx={ctx} task={task} />
       {hasComputer && (
-        <button className="pill" data-computer-pill onClick={onComputer}>
-          {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
+          {livePc && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       {hasApps && <AppsPill messages={ctx.snap.messages} projectId={task.projectId} chat={'task:' + task.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />}
@@ -1201,17 +1205,23 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   return (
     <div className="pills" ref={ref}>
       {tasks.length > 0 && (
-        <button className="pill" aria-expanded={open === 'tasks'} onClick={() => setOpen(open === 'tasks' ? '' : 'tasks')}>
-          <Icon name="board" size={14} />
-          Tasks <b>{tasks.length}</b>
-          {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-label="One needs you" />}
+        <button
+          className="pill"
+          aria-expanded={open === 'tasks'}
+          onClick={() => setOpen(open === 'tasks' ? '' : 'tasks')}
+          aria-label={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}${needs ? ', one needs you' : ''}`}
+          data-tip={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}`}
+        >
+          <Icon name="square-kanban" size={14} />
+          <b>{tasks.length}</b>
+          {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-hidden="true" />}
         </button>
       )}
       <PrsListPill prs={prs} chat={'lead:' + project.id} />
       {project.computer && (
-        <button className="pill" data-computer-pill onClick={() => ctx.openBrowser()}>
-          {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={() => ctx.openBrowser()} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
+          {livePc && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       <AppsPill messages={ctx.snap.messages} projectId={project.id} chat={'lead:' + project.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />
@@ -1793,6 +1803,7 @@ function ColHead({ c, n, as: Tag }: { c: TaskStatus; n: number; as: 'h2' | 'h3' 
 function CardMeta({ ctx, t, now }: { ctx: Ctx; t: Task; now: number }) {
   const m = taskMeta(t, { prs: ctx.snap.prs, msgs: ctx.snap.messages, now });
   if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{m.pr.text}</span>;
+  if (m.icon) return <span className="bmeta" data-tip={m.tip} aria-label={m.tip + ' · ' + m.text}><Icon name={m.icon} size={13} className={'bmeta-ic ic-' + m.icon} /><span className="bmeta-t">{m.text}</span></span>;
   return <span className="bmeta" title={m.text}>{m.text}</span>;
 }
 

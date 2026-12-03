@@ -261,14 +261,14 @@ struct HomeView: View {
                         HStack(spacing: 6) {
                             if working > 0 {
                                 StatusIcon(status: "working")
-                                Text("\(working) working")
+                                Text("\(working)").monospacedDigit()
                             }
                             if working > 0 && ready > 0 {
                                 Text("·").foregroundStyle(Theme.ink3)
                             }
                             if ready > 0 {
                                 StatusIcon(status: "ready")
-                                Text("\(ready) ready")
+                                Text("\(ready)").monospacedDigit()
                             }
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.bold))
@@ -282,6 +282,9 @@ struct HomeView: View {
                         .overlay { Capsule().strokeBorder(Theme.line) }
                     }
                     .buttonStyle(CardPress(radius: 14))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel([working > 0 ? "\(working) working" : nil, ready > 0 ? "\(ready) ready" : nil].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens the Tasks tab")
                 } else {
                     Text("Nothing is running")

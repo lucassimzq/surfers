@@ -346,7 +346,9 @@ describe('the chat folds notes into their turn', () => {
     g.sessionStorage ??= g.localStorage;
     const { RunBlock, interleave } = await import('../src/ui/runs');
     const html = renderToStaticMarkup(createElement(RunBlock, { run: r, notes }));
-    expect(html.replace(/<[^>]+>/g, '')).toBe('Worked for 27m 0s · 3 updates');
+    // Icons stand for the words; the words stay in the label and tip.
+    expect(html.replace(/<[^>]+>/g, '')).toBe('27m 0s·3');
+    expect(html).toContain('aria-label="Worked for 27m 0s, 3 updates"');
     // Folded by default: the notes aren't shown until you open it.
     expect(html).not.toContain('One.');
     const phases = [{ startedAt: 10 }, { startedAt: 30 }, {}];

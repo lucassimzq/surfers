@@ -87,15 +87,15 @@ function prTip(prs: PullRequest[]): string {
  */
 export function CountPills({ c, onOpen, onComputer }: { c: Counts; onOpen: () => void; onComputer?: () => void }) {
   const items: { key: string; tip: string; cls?: string; body: ReactNode; onClick?: () => void }[] = [];
-  if (c.asks) items.push({ key: 'ask', cls: 'ask', tip: c.asks, body: <><Icon name="warn" size={13} />Asks you</> });
+  if (c.asks) items.push({ key: 'ask', cls: 'ask', tip: c.asks, body: <><Icon name="circle-help" size={13} />Asks you</> });
   if (c.prs.length) {
     const tone = prPillTone(c.prs);
     items.push({ key: 'pr', tip: prTip(c.prs), body: <><Icon name={tone === 'merged' ? 'merged' : 'pr'} size={13} className={tone ? 'pr-ic-' + tone : undefined} />{c.prs.length}</> });
   }
   if (c.artifacts) items.push({ key: 'art', cls: 'art', tip: plural(c.artifacts, 'artifact'), body: <><Icon name="page" size={13} />{c.artifacts}</> });
   if (c.images) items.push({ key: 'img', cls: 'img', tip: plural(c.images, 'image'), body: <><Icon name="image" size={13} />{c.images}</> });
-  if (c.total) items.push({ key: 'done', cls: c.done === c.total ? 'done' : '', tip: c.done === c.total ? 'All done' : `Progress ${c.done} of ${c.total}`, body: <><Icon name="check" size={13} />{c.done}/{c.total}</> });
-  if (c.computer) items.push({ key: 'pc', tip: `On ${c.computer} now · watch`, body: <><span className="g-livedot" aria-hidden="true" />{c.computer}</>, onClick: onComputer });
+  if (c.total) items.push({ key: 'done', cls: c.done === c.total ? 'done' : '', tip: c.done === c.total ? 'All done' : `Progress ${c.done} of ${c.total}`, body: <><ProgressRing done={c.done} total={c.total} />{c.done}/{c.total}</> });
+  if (c.computer) items.push({ key: 'pc', tip: `On ${c.computer} now · watch`, body: <><span className="g-livedot" aria-hidden="true" /><Icon name="monitor" size={13} /></>, onClick: onComputer });
   if (!items.length) return null;
   return (
     <span className="cpills">
@@ -116,14 +116,32 @@ export function CountPills({ c, onOpen, onComputer }: { c: Counts; onOpen: () =>
   );
 }
 
-/** "3 replies · Last reply 2m ago" under a card, opening it. */
+/** How far a checklist is, as a small ring that fills (decorative: the pill's label says the numbers). */
+export function ProgressRing({ done, total, size = 13 }: { done: number; total: number; size?: number }) {
+  const r = 6;
+  const len = 2 * Math.PI * r;
+  return (
+    <svg className="pring" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity=".22" strokeWidth="2" />
+      {done > 0 && <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${(len * done) / Math.max(total, 1)} ${len}`} transform="rotate(-90 8 8)" />}
+    </svg>
+  );
+}
+
+/** A speech bubble with the reply count and when the last one came, under a card, opening it. Words in the tip. */
 export function RepliesLine({ faces, replies, lastAt, fresh, open, onOpen }: { faces?: ReactNode; replies: number; lastAt: number; fresh?: number; open?: boolean; onOpen: () => void }) {
   return (
-    <button className="g-replies" onClick={onOpen} aria-expanded={open} aria-label={`${plural(replies, 'reply', 'replies')}, open`}>
+    <button
+      className="g-replies"
+      onClick={onOpen}
+      aria-expanded={open}
+      aria-label={`${plural(replies, 'reply', 'replies')}${fresh ? `, ${fresh} new` : ''}${lastAt > 0 ? `, last ${when(lastAt)}` : ''}, open`}
+      data-tip={replies ? `${plural(replies, 'reply', 'replies')}${lastAt > 0 ? ` · last ${when(lastAt)}` : ''}` : undefined}
+    >
       {faces}
-      <b>{replies ? plural(replies, 'reply', 'replies') : 'Open'}</b>
+      {replies ? <><Icon name="message-square" size={14} className="g-replies-ic" /><b>{replies}</b></> : <b>Open</b>}
       {fresh ? <span className="nb">{fresh}</span> : null}
-      {lastAt > 0 && <span className="faint">Last reply {when(lastAt)}</span>}
+      {lastAt > 0 && <span className="faint">{when(lastAt)}</span>}
       <Icon name="fwd" size={14} className="g-replies-chev" />
     </button>
   );
