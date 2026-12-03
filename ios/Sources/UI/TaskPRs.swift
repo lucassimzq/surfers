@@ -1,7 +1,8 @@
 import SwiftUI
 
-// A task's pull requests, as on the Mac: a PRs pill over the message box opens a sheet
-// (one tappable row per PR: title, status, short name, branch). There is no Review screen and no fixed Ready buttons:
+// A task's pull requests, as on the Mac: a PRs pill over the message box opens a sheet (one row per PR: title, status,
+// short name, branch, and what's failing or waiting), and a row opens the PR's own page (PRViews.swift) with its checks,
+// files and reviews. Work no pull request has yet shows as "Not in a PR yet". There are no fixed Ready buttons:
 // the Mac decides when a task is done, the agent suggests next steps, and Open pull request, Merge here and Update from
 // main wait in the task's … menu (RepoPlan).
 
@@ -29,7 +30,8 @@ struct PrDot: View {
     }
 }
 
-/// Over the task's message box, like the Mac's PRs pill. Shows once the task has a pull request.
+/// Over the task's message box, like the Mac's PRs pill. Shows once the task has a pull request, or as Changes once it
+/// changed files in a copy that no pull request has yet.
 struct PrsPill: View {
     @Environment(AppStore.self) private var store
     let task: AgentTask
@@ -41,16 +43,21 @@ struct PrsPill: View {
         let fails = live.filter { $0.tone == "fail" }.count
         let ready = live.filter(\.isReady).count
         let tone = PullRequest.pillTone(prs)
-        if !prs.isEmpty {
+        let changed = (task.worktrees ?? []).contains { $0.merged != true && !($0.changed ?? []).isEmpty }
+        if !prs.isEmpty || changed {
             HStack {
                 Button { open = true } label: {
                     HStack(spacing: 6) {
                         // Coloured from all the PRs: red, else amber, else green, else purple (all merged).
-                        Image(systemName: tone == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
+                        Image(systemName: prs.isEmpty ? "chevron.left.forwardslash.chevron.right" : tone == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
                             .foregroundStyle(tone == nil ? Theme.ink2 : Theme.pr(tone))
                             .accessibilityHidden(true)
-                        Text("PRs").foregroundStyle(Theme.ink2)
-                        Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
+                        if prs.isEmpty {
+                            Text("Changes").foregroundStyle(Theme.ink2)
+                        } else {
+                            Text("PRs").foregroundStyle(Theme.ink2)
+                            Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
+                        }
                         if fails > 0 {
                             Text("· \(fails) failing").fontWeight(.semibold).foregroundStyle(Theme.del)
                         } else if ready > 0 {
@@ -72,11 +79,12 @@ struct PrsPill: View {
     }
 }
 
-/// The list the pill opens: one tappable row per pull request, merged ones below a line.
+/// The list the pill opens: one row per pull request (a tap opens its page), work in no pull request yet, merged ones below a line.
 struct PrsSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var local: TaskChanges?
     let taskId: String
     /// A group thread's: every pull request of its bots' hidden tasks.
     var threadId: String? = nil
@@ -95,12 +103,17 @@ struct PrsSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(open) { row($0) }
+                    ForEach(localRepos(prs), id: \.folderName) { localRow($0) }
                     if !open.isEmpty && !done.isEmpty { Theme.line.frame(height: 1).padding(.vertical, 6) }
                     ForEach(done) { row($0) }
                 }
                 .padding(16)
             }
             .screenBackground()
+            .task(id: taskId) {
+                guard !taskId.isEmpty, let api = store.api else { return }
+                local = try? await api.get("/api/tasks/\(taskId)/changes")
+            }
             .navigationTitle("Pull requests")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -112,11 +125,37 @@ struct PrsSheet: View {
         .presentationDragIndicator(.visible)
     }
 
+    /// Repos of this task's copies with changes no open pull request has.
+    private func localRepos(_ prs: [PullRequest]) -> [RepoChanges] {
+        (local?.repos ?? []).filter { r in
+            !r.files.isEmpty && r.merged != true && !prs.contains { $0.isOpen && $0.folderName == r.folderName && ($0.branch == nil || r.branch == nil || $0.branch == r.branch) }
+        }
+    }
+
+    private func localRow(_ r: RepoChanges) -> some View {
+        NavigationLink { LocalChangesView(taskId: taskId, repo: r) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right").font(.subheadline).foregroundStyle(Theme.ink2).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Not in a PR yet").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+                    Text("\(r.folderName) · \(r.files.count) file\(r.files.count == 1 ? "" : "s")\(r.uncommitted.map { " · \($0) not committed" } ?? "")")
+                        .font(.footnote).foregroundStyle(Theme.ink3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.ink3).padding(.top, 4)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     /// One row per pull request: title, status with its short name ("slowjar #214"), branch.
-    /// Tap opens it in the browser; press and hold to copy the link or branch name.
+    /// Tap opens its page (checks, files, reviews); press and hold to open it in the browser or copy the link or branch name.
     private func row(_ pr: PullRequest) -> some View {
         let url = URL(string: pr.url).flatMap { $0.scheme == "https" ? $0 : nil }
-        return Button { if let url { openURL(url) } } label: {
+        return NavigationLink { PRDetailView(pr: pr) } label: {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: pr.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
                     .font(.subheadline)
@@ -141,13 +180,13 @@ struct PrsSheet: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.ink3).padding(.top, 4)
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(url == nil)
         .contextMenu {
             if let url {
                 Button(pr.state == "untracked" ? "Create pull request in browser" : "Open in browser", systemImage: "safari") { openURL(url) }

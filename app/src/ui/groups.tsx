@@ -33,7 +33,8 @@ import { ArtifactWindow, closeArtifact, openArtifact, useOpenArtifact } from './
 import { MadeImage, SentFiles } from './attach';
 import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
-import { ChangesPill, PrsListPill, prLabel } from './task-prs';
+import { PrsListPill, hasChanges, prLabel } from './task-prs';
+import { PrWorkspaceHost } from './pr-workspace';
 import { resolveComputer, useComputers } from './computers';
 import { D, Glide, reduced, usePresence } from './motion';
 import { choiceState } from './reply-format';
@@ -540,7 +541,7 @@ export function GroupMain({
   const openArt = useOpenArtifact();
   const thTasks = th ? threadTasks(th, ctx.snap.tasks) : [];
   // Opening an artifact in split mode promotes the thread to the left pane so you can read and reply beside it.
-  const promoted = !!th && openArt?.mode === 'split' && (thTasks.some((t) => openArt.chat === 'task:' + t.id) || openArt.chat.startsWith('thread-app:' + th.id + ':'));
+  const promoted = !!th && openArt?.mode === 'split' && (thTasks.some((t) => openArt.chat === 'task:' + t.id) || openArt.chat.startsWith('thread-app:' + th.id + ':') || openArt.chat === 'thread-prs:' + th.id);
   const [panelShown] = usePresence(panelOpen, D.d3);
   useEffect(() => {
     if (promoted) setView(null);
@@ -1478,6 +1479,17 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           />
         );
       })}
+      {/* The thread's PRs pill: every bot's pull requests here; a request goes to that bot as a thread reply. */}
+      <PrWorkspaceHost
+        ctx={ctx}
+        chat={'thread-prs:' + th.id}
+        prs={prs}
+        tasks={tasks}
+        ask={(taskId, text) => {
+          const b = bot(ctx.snap.tasks.find((t) => t.id === taskId)?.projectId || '');
+          return send(b ? stepMessage(b.name, text) : text);
+        }}
+      />
       {/* Apps opened from the thread's Apps pill: notes go to the bot that made the App, in this thread. */}
       {members.map((b) => (
         <ArtifactWindow
@@ -1498,7 +1510,7 @@ const appChat = (threadId: string, botId: string) => `thread-app:${threadId}:${b
 
 /** Over the thread's message box: its artifacts, pull requests, the computer and every bot's progress. */
 function ThreadPills({ ctx, group, members, th, tasks, prs, onComputer }: { ctx: Ctx; group: Group; members: Project[]; th: Thread; tasks: Task[]; prs: PullRequest[]; onComputer: (botId: string) => void }) {
-  const [open, setOpen] = useState<'' | 'prs' | 'artifacts' | 'progress' | 'apps'>('');
+  const [open, setOpen] = useState<'' | 'artifacts' | 'progress' | 'apps'>('');
   const ref = useOutside(!!open, () => setOpen(''));
   const arts = tasks.flatMap((t) => taskMessages(ctx.snap.messages, t.id)).filter((m) => m.role === 'artifact').sort((a, b) => a.at - b.at);
   const hasApps = ctx.snap.messages.some((m) => m.role === 'artifact' && m.artifact?.app && !m.groupId && (m.artifact.groupId === group.id || (!m.artifact.groupId && group.members.includes(m.projectId))));
@@ -1506,9 +1518,9 @@ function ThreadPills({ ctx, group, members, th, tasks, prs, onComputer }: { ctx:
   const live = liveComputer(ctx, tasks);
   const withComputer = tasks.map((t) => ctx.snap.projects.find((p) => p.id === t.projectId)).find((p) => p?.computer);
   const computerBot = live || withComputer;
-  const wtTask = tasks.find((t) => t.worktrees.length > 0);
+  const changed = hasChanges(tasks);
   const toggle = (k: typeof open) => setOpen(open === k ? '' : k);
-  if (!arts.length && !prs.length && !wtTask && !withList.length && !computerBot && !hasApps) return null;
+  if (!arts.length && !prs.length && !changed && !withList.length && !computerBot && !hasApps) return null;
   return (
     <div className="pills" ref={ref} key={th.id}>
       <GroupAppsPill
@@ -1521,8 +1533,7 @@ function ThreadPills({ ctx, group, members, th, tasks, prs, onComputer }: { ctx:
         onClose={() => setOpen('')}
       />
       <ArtifactsPill msgs={arts} open={open === 'artifacts'} onToggle={() => toggle('artifacts')} onClose={() => setOpen('')} />
-      <PrsListPill ctx={ctx} prs={prs} open={open === 'prs'} onToggle={() => toggle('prs')} head="Pull requests in this thread" />
-      {wtTask && <ChangesPill task={wtTask} />}
+      <PrsListPill prs={prs} chat={'thread-prs:' + th.id} changes={changed} />
       {computerBot && (
         <button className="pill" data-computer-pill onClick={() => onComputer(computerBot.id)}>
           {live ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}

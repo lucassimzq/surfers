@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { AccessKind, DiffFileView, DiffRepoView, Group, PlanItem, RoutineGithubEvent, SessionTokens, TaskDiffView, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
@@ -23,7 +23,7 @@ import { CheckIns, checkInPrompt, isCheckIn, nativeBackground } from './bg-check
 import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget } from './computer-tools.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
-import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
+import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
@@ -43,7 +43,7 @@ import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from 
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask } from '../shared/pr-status.js';
 import { orderByIds, sideIds } from '../shared/order.js';
-import { HostHints, IN_FLIGHT, dueAt, nextDelay, pool } from './pr-poll.js';
+import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
@@ -2959,43 +2959,179 @@ export class Orchestrator {
     return { taskId, summary: t.summary || t.line, repos };
   }
 
-  /**
-   * Read-only Diff Quick Look & PR Evidence payload for a task: file list with unified git diffs,
-   * PR statuses/checks, and checklist items. Never mutates git state.
-   */
-  async taskDiff(taskId: string): Promise<TaskDiffView> {
-    const t = this.store.task(taskId);
-    const rev = await this.review(taskId);
-    const repos: DiffRepoView[] = [];
-    for (const r of rev.repos) {
-      const w = t.worktrees.find((x) => x.folderName === r.folderName);
-      const files: DiffFileView[] = [];
-      if (w && !r.merged) {
-        const live = !w.removed && !w.inPlace;
-        const cwd = w.removed ? w.folderPath : w.path;
-        const head = w.removed ? (r.branch || t.branch) : undefined;
-        const pr = this.trackedPr(t, w.folderName, r.branch);
-        const prBase = live && pr?.base ? await prForkPoint(w.path, pr.base) : null;
-        const baseRef = prBase
-          ? prBase
-          : w.inPlace
-            ? w.baseCommit
-            : await forkPoint(cwd, w.baseBranch, w.baseCommit, head);
-        for (const f of r.files.slice(0, 40)) {
-          const d = await fileDiff(cwd, baseRef, f.path, head).catch(() => ({ diff: '' }));
-          files.push({ ...f, ...d });
-        }
-      }
-      repos.push({ ...r, files });
+  // ---------- PR workspace ----------
+  // Reads only: never commits, fetches or asks the host on the way, so changes show at once (they used to wait on
+  // linkPrs, saveWork and two fetches). The base is fetched in the background now and then for the next look.
+
+  /** Where a copy's changes are read: the folder, what they're compared with, and a branch for a copy that's gone or moved on. */
+  private async changeSpot(t: Task, w: Worktree, prBase?: string, branch?: string): Promise<{ cwd: string; base: string; head?: string; baseBranch: string }> {
+    if (w.inPlace) return { cwd: w.path, base: w.baseCommit, baseBranch: w.baseBranch };
+    const baseBranch = prBase || w.baseBranch;
+    if (w.removed) {
+      const head = branch || w.branch || t.branch;
+      return { cwd: w.folderPath, head, baseBranch, base: await forkPoint(w.folderPath, baseBranch, w.baseCommit, head) };
     }
+    const head = branch && branch !== (await this.branchOf(t, w)) ? branch : undefined;
+    this.fetchBaseSoon(t, w, baseBranch);
+    return { cwd: w.path, head, baseBranch, base: await forkPoint(w.path, baseBranch, w.baseCommit, head) };
+  }
+
+  private fetchedBase = new Map<string, number>();
+  /** Brings origin's base up to date at most every 10 minutes per copy, without waiting, so the next look compares with it. */
+  private fetchBaseSoon(t: Task, w: Worktree, base: string) {
+    const host = this.data.projects.find((p) => p.id === t.projectId)?.folders.find((f) => f.path === w.folderPath)?.host;
+    if (!host || host === 'none' || !base || base === 'HEAD' || this.engine.kind === 'fake') return;
+    const key = w.path + '\0' + base;
+    if (Date.now() - (this.fetchedBase.get(key) ?? 0) < 10 * 60_000) return;
+    this.fetchedBase.set(key, Date.now());
+    void git(w.path, ['fetch', '--quiet', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], 15000).catch(() => undefined);
+  }
+
+  private async repoChanges(t: Task, w: Worktree): Promise<RepoChanges> {
+    const branch = w.inPlace ? undefined : await this.branchOf(t, w);
+    const pr = this.trackedPr(t, w.folderName, branch);
+    const head: RepoChanges = { taskId: t.id, folderName: w.folderName, ...(branch ? { branch } : {}), baseBranch: pr?.base || w.baseBranch, files: [], ...(w.inPlace ? { inPlace: true } : {}), ...(w.removed ? { removed: true } : {}) };
+    if (w.merged) return { ...head, merged: true };
+    const at = await this.changeSpot(t, w, pr?.state === 'open' ? pr.base : undefined);
+    const { files, uncommitted } = await copyChanges(at.cwd, at.base, at.head);
+    const behind = !w.removed && !w.inPlace ? await behindBase(w.path, at.baseBranch).catch(() => ({ commits: 0, files: [] })) : { commits: 0, files: [] };
+    const mine = new Set(files.map((f) => f.path));
     return {
-      taskId,
-      title: t.title,
-      summary: rev.summary,
-      repos,
-      prs: this.prsOf(t).filter((x) => x.state !== 'closed'),
-      checklist: t.checklist || [],
+      ...head,
+      baseBranch: at.baseBranch,
+      files,
+      ...(uncommitted ? { uncommitted } : {}),
+      ...(behind.commits ? { behind: behind.commits, behindOverlap: behind.files.filter((f) => mine.has(f)) } : {}),
     };
+  }
+
+  /** GET /api/tasks/:id/changes: the task's changes in each repo, from its copies. */
+  async taskChanges(taskId: string): Promise<TaskChanges> {
+    const t = this.store.task(taskId);
+    const repos = await Promise.all(t.worktrees.map((w) => this.repoChanges(t, w).catch((): RepoChanges => ({ taskId, folderName: w.folderName, baseBranch: w.baseBranch, files: [] }))));
+    return { taskId, repos };
+  }
+
+  /** GET /api/tasks/:id/changes/file: one file's diff in one of the task's copies. */
+  async taskFileDiff(taskId: string, folder: string, file: string): Promise<DiffText> {
+    const t = this.store.task(taskId);
+    const w = t.worktrees.find((x) => x.folderName === folder);
+    if (!w || w.merged) throw new HttpError(404, 'No copy of ' + folder);
+    const branch = w.inPlace ? undefined : await this.branchOf(t, w);
+    const pr = this.trackedPr(t, w.folderName, branch);
+    const at = await this.changeSpot(t, w, pr?.state === 'open' ? pr.base : undefined);
+    return fileDiff(at.cwd, at.base, file, at.head);
+  }
+
+  /** The copy a pull request's branch can be read from on this Mac: its task's, on that branch or with it locally. */
+  private async prSpot(pr: PullRequest): Promise<{ t: Task; w: Worktree; cwd: string; base: string; head?: string; baseBranch: string } | undefined> {
+    if (pr.state === 'merged' || pr.state === 'closed') return undefined;
+    for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
+      const t = this.data.tasks.find((x) => x.id === id);
+      const w = t?.worktrees.find((x) => x.folderName === pr.folderName && !x.merged && !x.inPlace);
+      if (!t || !w) continue;
+      const on = w.removed ? w.branch || t.branch : await this.branchOf(t, w);
+      const cwd = w.removed ? w.folderPath : w.path;
+      if (pr.branch && on !== pr.branch && !(await branchExists(cwd, pr.branch))) continue;
+      return { t, w, ...(await this.changeSpot(t, w, pr.base, pr.branch)) };
+    }
+    return undefined;
+  }
+
+  /**
+   * GET /api/prs/:id/changes: a pull request's files. From its copy while there is one (source 'copy', uncommitted
+   * work included, diffs from /api/prs/:id/file), else from the host with each file's patch (source 'host').
+   */
+  async prChanges(prId: string): Promise<RepoChanges & { source: 'copy' | 'host'; files: HostFile[] }> {
+    const pr = this.prById(prId);
+    const spot = await this.prSpot(pr);
+    if (spot) {
+      const { files, uncommitted } = await copyChanges(spot.cwd, spot.base, spot.head);
+      return { source: 'copy', taskId: spot.t.id, folderName: pr.folderName, branch: pr.branch, baseBranch: spot.baseBranch, files, ...(uncommitted ? { uncommitted } : {}) };
+    }
+    const { folder, api } = await this.prHost(pr);
+    const files = api?.files && pr.number ? await api.files(folder, pr.number) : [];
+    return { source: 'host', taskId: pr.taskId, folderName: pr.folderName, branch: pr.branch, baseBranch: pr.base || '', files, ...(pr.state === 'merged' ? { merged: true } : {}) };
+  }
+
+  /** GET /api/prs/:id/file: one file's diff from the pull request's copy. */
+  async prFileDiff(prId: string, file: string): Promise<DiffText> {
+    const spot = await this.prSpot(this.prById(prId));
+    if (!spot) throw new HttpError(404, 'This pull request has no copy on this Mac.');
+    return fileDiff(spot.cwd, spot.base, file, spot.head);
+  }
+
+  private prById(id: string): PullRequest {
+    const pr = this.data.prs.find((r) => r.id === id);
+    if (!pr) throw new HttpError(404, 'No such pull request');
+    return pr;
+  }
+
+  private async prHost(pr: PullRequest): Promise<{ folder: Folder; api?: HostApi }> {
+    const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
+    if (!folder) throw new HttpError(404, 'Its repo is no longer in this project.');
+    return { folder, api: await this.host(folder, this.hints[folder.host]).catch(() => undefined) };
+  }
+
+  private prDetailCache = new Map<string, PrDetails>();
+  /** GET /api/prs/:id/details: checks, reviews and comments from the host, kept 15 seconds (fresh=1 asks again). */
+  async prDetails(prId: string, fresh = false): Promise<PrDetails> {
+    const pr = this.prById(prId);
+    const had = this.prDetailCache.get(prId);
+    if (had && !fresh && Date.now() - had.at < 15_000) return had;
+    const empty = { prId, checks: [], reviews: [], comments: [], at: Date.now() };
+    if (!pr.number) return { ...empty, error: 'Not opened yet, so there is nothing on the host to show.' };
+    const { folder, api } = await this.prHost(pr);
+    if (!api?.details) return { ...empty, error: folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in, so checks and reviews can't be read. Sign in under Settings, Accounts." : 'This host has no checks or reviews to show here.' };
+    try {
+      const d: PrDetails = { ...(await api.details(folder, pr.number)), prId, at: Date.now() };
+      this.prDetailCache.set(prId, d);
+      return d;
+    } catch (e) {
+      if (had) return had;
+      return { ...empty, error: e instanceof RateLimited ? 'GitHub asked us to slow down. Try again in a minute.' : (e as Error).message };
+    }
+  }
+
+  /** GET /api/prs/:id/checks/:job/log: the end of a CI job's log, around its first error. */
+  async prCheckLog(prId: string, job: number): Promise<{ text: string }> {
+    const { folder, api } = await this.prHost(this.prById(prId));
+    if (!api?.jobLog) throw new HttpError(400, "This host's logs can't be read here. Open the check on the host.");
+    return { text: await api.jobLog(folder, job) };
+  }
+
+  /** POST /api/prs/:id/checks/:job/rerun: runs a CI job again; the PR's status follows on its next check. */
+  async prRerun(prId: string, job: number): Promise<{ ok: true }> {
+    const pr = this.prById(prId);
+    const { folder, api } = await this.prHost(pr);
+    if (!api?.rerunJob) throw new HttpError(400, "This host's checks can't be re-run from here.");
+    await api.rerunJob(folder, job);
+    this.prDetailCache.delete(prId);
+    setTimeout(() => this.checkPrsSoon(), 5000).unref?.();
+    return { ok: true };
+  }
+
+  /**
+   * POST /api/prs/:id/untrack: Surfers stops following a pull request. It stays on the host as it is; linkPrs won't
+   * pick it up again (prIgnore), until a task opens a pull request from that branch again.
+   */
+  untrackPr(prId: string): { ok: true } {
+    const pr = this.prById(prId);
+    const keys = prIgnoreKeys(pr);
+    this.data.prIgnore = [...new Set([...(this.data.prIgnore || []), ...keys])].slice(-500);
+    this.data.prs = this.data.prs.filter((r) => r !== pr);
+    this.prDetailCache.delete(prId);
+    this.prChecked.delete(prId);
+    for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
+      if (this.data.tasks.some((t) => t.id === id)) this.addMessage({ projectId: pr.projectId, taskId: id, role: 'system', text: `Stopped following ${pr.number ? 'pull request #' + pr.number : 'the pushed branch ' + (pr.branch || '')}. It stays on ${pr.host === 'bitbucket' ? 'Bitbucket' : 'GitHub'} as it is.` });
+    }
+    this.store.changed();
+    return { ok: true };
+  }
+
+  private ignoredPr(projectId: string, folderName: string, x: { number?: number; branch?: string }): boolean {
+    const keys = new Set(this.data.prIgnore || []);
+    return (x.number !== undefined && keys.has(`${projectId}:${folderName}#${x.number}`)) || (!!x.branch && keys.has(`${projectId}:${folderName}@${x.branch}`));
   }
 
   /** The pull request a task tracks for a repo, from the given branch when there is one (older ones have no branch), open first. */
@@ -3017,7 +3153,7 @@ export class Orchestrator {
       if (!w.inPlace) await this.branchOf(t, w);
       // A task can open more than one pull request from the same repo, one per branch it pushed. Track each of them.
       // One pushed but never opened by the app (untracked) is looked for too: the agent may have opened, even merged, it with gh.
-      const known = (branch: string) => this.prsOf(t).some((r) => r.folderName === w.folderName && r.branch === branch && r.state !== 'closed' && r.state !== 'untracked');
+      const known = (branch: string) => this.ignoredPr(p.id, w.folderName, { branch }) || this.prsOf(t).some((r) => r.folderName === w.folderName && r.branch === branch && r.state !== 'closed' && r.state !== 'untracked');
       // Your own folder (same-folder tasks) has your whole history, so only its pushed branch counts there.
       const branches = [...new Set(w.inPlace ? [...(await pushedBranches(w.path)), t.branch] : await worktreeBranches(w.path, [t.branch, w.branch || t.branch]))].filter((b) => b && b !== w.baseBranch && !known(b));
       if (!branches.length) continue;
@@ -3027,7 +3163,7 @@ export class Orchestrator {
       const now = w.inPlace || w.removed ? [] : await pushedBranches(w.path);
       for (const branch of branches) {
         const found = await api.findPr(folder, branch).catch(() => undefined);
-        if (!found) continue;
+        if (!found || this.ignoredPr(p.id, w.folderName, found)) continue;
         const pushed = this.prsOf(t).find((r) => r.folderName === w.folderName && r.branch === branch && r.state === 'untracked');
         if (pushed && !this.data.prs.some((r) => r !== pushed && r.projectId === p.id && r.folderName === w.folderName && r.number === found.number)) {
           Object.assign(pushed, { number: found.number, url: found.url, title: found.title || pushed.title, state: found.state, headSha: found.headSha, base: found.base, draft: found.draft, updatedAt: Date.now() });
@@ -3272,6 +3408,8 @@ export class Orchestrator {
         errors.push('Could not push ' + w.folderName + ': ' + this.notePushRefusal(p, (e as Error).message, await this.whoOf(p.id)));
         continue;
       }
+      // Opening one again from an untracked branch follows it again.
+      if (this.data.prIgnore) this.data.prIgnore = this.data.prIgnore.filter((k) => k !== `${p.id}:${w.folderName}@${branch}`);
       const api = await this.host(folder);
       const body = (t.summary || '') + '\n\nOpened from Surfers.';
       const pr: PullRequest = { id: newId('pr'), projectId: p.id, taskId: t.id, folderName: w.folderName, host: folder.host, url: compareUrl(folder, branch, w.baseBranch), title: t.title, state: 'untracked', checks: 'none', branch, base: w.baseBranch, updatedAt: Date.now() };
@@ -6068,6 +6206,11 @@ async function changedFiles(w: Worktree): Promise<ReviewFile[]> {
     return changedSince(w.folderPath, await forkPoint(w.folderPath, w.baseBranch, w.baseCommit, branch), branch);
   }
   return changedSince(w.path, await forkPoint(w.path, w.baseBranch, w.baseCommit));
+}
+
+/** The prIgnore keys that untracking a pull request adds: its number and its branch. */
+export function prIgnoreKeys(pr: Pick<PullRequest, 'projectId' | 'folderName' | 'number' | 'branch'>): string[] {
+  return [...(pr.number !== undefined ? [`${pr.projectId}:${pr.folderName}#${pr.number}`] : []), ...(pr.branch ? [`${pr.projectId}:${pr.folderName}@${pr.branch}`] : [])];
 }
 
 /** Commits what a task left uncommitted in its copy. Never in your own folder, and not in a removed copy. */

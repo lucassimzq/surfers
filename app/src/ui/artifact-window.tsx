@@ -59,6 +59,15 @@ export const openArtifact = (m: Message, chat = chatOf(m)) => {
 
 export const closeArtifact = () => set(null);
 
+/**
+ * The PR workspace (pr-workspace.tsx) opens in the artifact's place, under this id: the same split beside the chat,
+ * so one thing shows there at a time and the chat makes room (or promotes) the same way.
+ */
+export const PR_VIEW = 'prs';
+export const openPrView = (chat: string) => set({ id: PR_VIEW, chat, mode: open?.id === PR_VIEW && open.chat === chat ? open.mode : 'split', prevMode: 'split' });
+/** What's open beside a chat right now, outside React. */
+export const openNow = () => open;
+
 /** Closes the open artifact only when it belongs to a matching chat (so closing a task keeps a lead App open). */
 export const closeArtifactFor = (match: string | ((chat: string) => boolean)) => {
   if (!open) return;

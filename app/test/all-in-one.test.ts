@@ -149,11 +149,9 @@ describe('Diff Quick Look & Repo Clone safety', () => {
     await expect(cloneRepo('file:///etc/passwd')).rejects.toThrow(/valid git URL/i);
   });
 
-  it('mounts DiffViewerSheet on the fixed fv-dim backdrop inside .app', () => {
-    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/ui/diff-viewer.tsx'), 'utf8');
-    const css = fs.readFileSync(path.resolve(import.meta.dirname, '../src/ui/styles.css'), 'utf8');
-    expect(src).toContain('className="fv-dim"');
-    expect(src).toContain("document.querySelector('.app') || document.body");
-    expect(css).toMatch(/\.fv-dim\s*\{[^}]*position:\s*fixed/);
+  it('opens changes in the PR workspace beside the chat, not in a sheet over the window', () => {
+    const src = fs.readFileSync(path.resolve(import.meta.dirname, '../src/ui/pr-workspace.tsx'), 'utf8');
+    expect(src).toContain("document.getElementById('artifact-split-slot')");
+    expect(fs.existsSync(path.resolve(import.meta.dirname, '../src/ui/diff-viewer.tsx'))).toBe(false);
   });
 });

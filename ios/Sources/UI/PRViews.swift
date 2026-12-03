@@ -1,0 +1,502 @@
+import SwiftUI
+
+// A pull request's own page on the phone, pushed from the PRs sheet: Checks, Files and Reviews, with Merge and
+// "Ask crew" at the bottom where the thumb is, and Open, Copy and Untrack in the ⋯ menu. Like the Mac's PR workspace,
+// safe things happen at once (re-run a check, untrack, open, copy) and git or host actions go to the crew as a
+// message in the task (or the thread): merge, close, update from the base, fix a check, answer a review.
+
+extension AppStore {
+    /// Sends a request to the crew member that works on a task: in its chat, or as a thread reply to its bot.
+    @discardableResult
+    func askCrew(taskId: String, _ text: String) async -> Bool {
+        guard let task = snap.tasks.first(where: { $0.id == taskId }) else { notice = "That task is gone."; return false }
+        let ok: Bool
+        if let thId = task.threadId, let th = thread(thId) {
+            ok = await reply(in: th, Groups.stepMessage(project(task.projectId)?.name ?? "", text))
+        } else {
+            ok = await message(task: task, text)
+        }
+        if ok { notice = "Sent to the crew" }
+        return ok
+    }
+}
+
+/// Loads something from the Mac when its key changes, keeping the last answer meanwhile.
+@MainActor @Observable
+final class Loader<T: Decodable & Sendable> {
+    var data: T?
+    var error: String?
+    var loading = false
+    func get(_ store: AppStore, _ path: String) async {
+        guard let api = store.api else { error = "Can't reach \(store.macName)"; return }
+        loading = true
+        defer { loading = false }
+        do {
+            data = try await api.get(path, as: T.self)
+            error = nil
+        } catch {
+            if data == nil { self.error = MacAPI.why(error) }
+        }
+    }
+}
+
+struct PRDetailView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
+    let pr: PullRequest
+    @State private var details = Loader<PrDetails>()
+    @State private var changes = Loader<RepoChanges>()
+    @State private var tab: Tab?
+    @State private var untracking = false
+
+    enum Tab: String, CaseIterable { case checks = "Checks", files = "Files", reviews = "Reviews" }
+
+    var body: some View {
+        let d = details.data
+        let checks = d?.checks ?? []
+        let fails = checks.filter { $0.state == "fail" }
+        let shown = tab ?? (fails.isEmpty && pr.checks != "fail" ? .files : .checks)
+        let base = pr.base ?? changes.data?.baseBranch ?? "main"
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    head(d, base: base)
+                    Picker("Show", selection: Binding(get: { shown }, set: { tab = $0 })) {
+                        ForEach(Tab.allCases, id: \.self) { t in Text(label(t, d)).tag(t) }
+                    }
+                    .pickerStyle(.segmented)
+                    if let e = d?.error ?? details.error, shown != .files { note(e) }
+                    switch shown {
+                    case .checks: checksList(checks, loading: d == nil && pr.number != nil)
+                    case .files: filesList(base: base)
+                    case .reviews: reviewsList(d)
+                    }
+                }
+                .padding(16)
+            }
+            .refreshable { await load(fresh: true) }
+            if pr.isOpen { bar(fails: fails, base: base) }
+        }
+        .screenBackground()
+        .navigationTitle(pr.label)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .primaryAction) { menu } }
+        .task(id: "\(pr.id):\(pr.checks ?? ""):\(pr.state)") { await load(fresh: false) }
+        .task(id: checks.contains(where: \.isRunning)) {
+            // While checks run, ask again every 20 seconds.
+            guard checks.contains(where: \.isRunning) else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                await details.get(store, "/api/prs/\(pr.id)/details")
+            }
+        }
+    }
+
+    private func load(fresh: Bool) async {
+        async let a: Void = pr.number == nil ? () : details.get(store, "/api/prs/\(pr.id)/details" + (fresh ? "?fresh=1" : ""))
+        async let b: Void = changes.get(store, "/api/prs/\(pr.id)/changes")
+        _ = await (a, b)
+    }
+
+    private func label(_ t: Tab, _ d: PrDetails?) -> String {
+        switch t {
+        case .checks: return d.map { $0.checks.isEmpty ? "Checks" : "Checks \($0.checks.count)" } ?? "Checks"
+        case .files: return changes.data.map { "Files \($0.files.count)" } ?? "Files"
+        case .reviews: return d.map { $0.reviews.count + $0.comments.count > 0 ? "Reviews \($0.reviews.count + $0.comments.count)" : "Reviews" } ?? "Reviews"
+        }
+    }
+
+    private func head(_ d: PrDetails?, base: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(pr.title ?? pr.label).font(.headline).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                PrDot(pr: pr)
+                Text(pr.statusWord).fontWeight(.semibold).foregroundStyle(Theme.pr(pr.tone, words: true))
+                if let b = pr.branch { Text("· \(b) → \(base)").font(.caption.monospaced()).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.middle) }
+            }
+            .font(.footnote)
+            let behind = d?.behindBy ?? changes.data?.behind
+            let verdict = PRView.verdict(d?.reviews ?? [])
+            VStack(alignment: .leading, spacing: 3) {
+                if let d, !d.checks.isEmpty { line(d.checks.contains { $0.state == "fail" } ? "xmark" : d.checks.contains(where: \.isRunning) ? "clock" : "checkmark", PRView.checkCounts(d.checks)) }
+                if d != nil { line("person", verdict.text) }
+                if pr.mergeable == .conflicts { line("exclamationmark.triangle", "Has conflicts with \(base)") } else if let behind, behind > 0 { line("arrow.down", "\(behind) behind \(base)") }
+                if let n = changes.data?.uncommitted, n > 0 { line("pencil", "\(n) not committed yet") }
+            }
+            .font(.caption)
+            .foregroundStyle(Theme.ink2)
+        }
+    }
+
+    private func line(_ icon: String, _ text: String) -> some View {
+        Label(text, systemImage: icon).labelStyle(.titleAndIcon)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.footnote).foregroundStyle(Theme.ink2).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    // MARK: Checks
+
+    @ViewBuilder private func checksList(_ checks: [PrCheck], loading: Bool) -> some View {
+        if loading {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+        } else if checks.isEmpty {
+            Text(pr.number == nil ? "Checks run once the pull request is opened." : "No checks ran on the latest commit.").font(.footnote).foregroundStyle(Theme.ink3)
+        } else {
+            let order = ["fail", "running", "queued", "pass", "neutral", "skipped"]
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(checks.sorted { (order.firstIndex(of: $0.state) ?? 9, $0.name) < (order.firstIndex(of: $1.state) ?? 9, $1.name) }) { c in
+                    CheckRowView(pr: pr, check: c, onRerun: { Task { await details.get(store, "/api/prs/\(pr.id)/details?fresh=1") } })
+                }
+            }
+        }
+    }
+
+    // MARK: Files
+
+    @ViewBuilder private func filesList(base: String) -> some View {
+        if let c = changes.data {
+            FilesListView(files: c.files, comments: details.data?.comments ?? [], empty: pr.state == "merged" ? "Merged. The host has no files to show." : "No file changes yet.") { f in
+                if c.source == "host" { return DiffText(diff: f.patch ?? "", binary: f.patch == nil && f.added + f.removed == 0) }
+                guard let api = store.api else { throw URLError(.notConnectedToInternet) }
+                return try await api.get("/api/prs/\(pr.id)/file?" + MacAPI.query(["path": f.path]))
+            } ask: { c in Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.answer(pr, user: c.user, body: c.body, path: c.path, line: c.line)) } }
+        } else if let e = changes.error {
+            note(e)
+        } else {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+        }
+    }
+
+    // MARK: Reviews
+
+    @ViewBuilder private func reviewsList(_ d: PrDetails?) -> some View {
+        if d == nil && pr.number != nil {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+        } else if let d, !(d.reviews.isEmpty && d.comments.isEmpty) {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(d.reviews) { r in
+                    VStack(alignment: .leading, spacing: 5) {
+                        (Text(r.user).bold() + Text(" ") + Text(Self.reviewWord(r.state)).foregroundColor(r.state == "approved" ? Theme.add : r.state == "changes" ? Theme.del : Theme.ink3).bold()).font(.footnote)
+                        if let b = r.body { bubble(b) }
+                        if r.state == "changes" { askButton("Ask crew: answer") { PRView.Ask.answer(pr, user: r.user, body: r.body) } }
+                    }
+                }
+                ForEach(d.comments) { c in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 4) {
+                            Text(c.user).bold()
+                            if let p = c.path { Text("on").foregroundStyle(Theme.ink3); Text(p + (c.line.map { ":\($0)" } ?? "")).font(.caption.monospaced()).foregroundStyle(Theme.ink2).lineLimit(1).truncationMode(.head) }
+                        }
+                        .font(.footnote)
+                        bubble(c.body)
+                        askButton("Ask crew: answer") { PRView.Ask.answer(pr, user: c.user, body: c.body, path: c.path, line: c.line) }
+                    }
+                }
+            }
+        } else {
+            Text("No reviews or comments yet.").font(.footnote).foregroundStyle(Theme.ink3)
+        }
+    }
+
+    static func reviewWord(_ s: String) -> String {
+        switch s {
+        case "approved": return "approved"
+        case "changes": return "asked for changes"
+        case "dismissed": return "review dismissed"
+        default: return "commented"
+        }
+    }
+
+    private func bubble(_ text: String) -> some View {
+        Text(text).font(.subheadline).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func askButton(_ title: String, _ text: @escaping () -> String) -> some View {
+        Button(title) { Task { await store.askCrew(taskId: pr.taskId, text()) } }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.work)
+            .buttonStyle(.plain)
+    }
+
+    // MARK: Bottom bar and menu
+
+    private func bar(fails: [PrCheck], base: String) -> some View {
+        let stage = pr.stage
+        return HStack(spacing: 8) {
+            if pr.state == "open" {
+                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.merge(pr)) } } label: {
+                    Label("Merge", systemImage: "arrow.triangle.merge").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.add)
+                .disabled(stage == "fail" || stage == "conflicts" || stage == "draft")
+            }
+            if stage == "fail" {
+                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.fix(pr, nil, failing: fails)) } } label: { Text("Ask crew: fix").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered).tint(Theme.work)
+            } else if stage == "conflicts" {
+                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.conflicts(pr, base: base)) } } label: { Text("Ask crew: fix conflicts").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered).tint(Theme.work)
+            } else if let behind = details.data?.behindBy ?? changes.data?.behind, behind > 0 {
+                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.update(pr, base: base)) } } label: { Text("Ask crew: update").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered).tint(Theme.work)
+            } else if pr.state == "untracked" {
+                Button { Task { await store.askCrew(taskId: pr.taskId, "Open the pull request for \(pr.branch ?? pr.label).") } } label: { Text("Ask crew: open it").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered).tint(Theme.work)
+            }
+        }
+        .controlSize(.large)
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Theme.bg)
+        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
+    }
+
+    private var menu: some View {
+        let url = URL(string: pr.url).flatMap { $0.scheme == "https" ? $0 : nil }
+        return Menu {
+            if let url {
+                Button(pr.state == "untracked" ? "Create in browser" : "Open in browser", systemImage: "safari") { openURL(url) }
+                Button("Copy link", systemImage: "link") { store.copy(pr.url, said: "Link copied") }
+            }
+            if let b = pr.branch { Button("Copy branch name", systemImage: "doc.on.doc") { store.copy(b, said: "Branch name copied") } }
+            Divider()
+            Button("Untrack", systemImage: "eye.slash") {
+                Task {
+                    untracking = true
+                    if await store.run({ try await $0.send("POST", "/api/prs/\(pr.id)/untrack") }) {
+                        store.notice = "Stopped following \(pr.label)"
+                        dismiss()
+                    }
+                    untracking = false
+                }
+            }
+            if pr.state == "open" {
+                Button("Ask crew to close it", systemImage: "xmark.circle") { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.close(pr)) } }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle").accessibilityLabel("More")
+        }
+        .disabled(untracking)
+    }
+}
+
+/// One check: its icon, name and time, Re-run for an Actions job, and for a failed one the end of its log.
+struct CheckRowView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    let pr: PullRequest
+    let check: PrCheck
+    let onRerun: () -> Void
+    @State private var open = false
+    @State private var log: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                icon
+                Button { withAnimation(.snappy) { open.toggle() } } label: {
+                    Text(check.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                Text(check.took()).font(.caption.monospacedDigit()).foregroundStyle(Theme.ink3)
+                if check.job != nil && !check.isRunning {
+                    Button(busy ? "Starting…" : "Re-run") { Task { await rerun() } }.font(.caption.weight(.semibold)).buttonStyle(.bordered).controlSize(.mini).disabled(busy)
+                }
+            }
+            if open && check.state == "fail" {
+                if check.job != nil {
+                    Text(log ?? "Reading the log…").font(.caption2.monospaced()).foregroundStyle(Theme.ink2).padding(9).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 8)).textSelection(.enabled)
+                } else if let s = check.summary {
+                    Text(s).font(.caption).foregroundStyle(Theme.ink3)
+                }
+                HStack(spacing: 12) {
+                    if let u = check.url, let url = URL(string: u), url.scheme == "https" { Button("Full log") { openURL(url) }.font(.caption.weight(.semibold)).buttonStyle(.plain) }
+                    if pr.state == "open" {
+                        Button("Ask crew: fix it") { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.fix(pr, check, failing: [])) } }.font(.caption.weight(.semibold)).foregroundStyle(Theme.work).buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .onAppear { if check.state == "fail" { open = true } }
+        .task(id: open) {
+            guard open, check.state == "fail", let job = check.job, log == nil, let api = store.api else { return }
+            struct LogText: Decodable { let text: String }
+            do { log = try await api.get("/api/prs/\(pr.id)/checks/\(job)/log", as: LogText.self).text } catch { log = MacAPI.why(error) }
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch check.state {
+        case "running": ProgressView().controlSize(.mini).frame(width: 16)
+        case "pass": Image(systemName: "checkmark").foregroundStyle(Theme.add).frame(width: 16)
+        case "fail": Image(systemName: "xmark").foregroundStyle(Theme.del).frame(width: 16)
+        case "queued": Image(systemName: "clock").foregroundStyle(Theme.wait).frame(width: 16)
+        default: Image(systemName: "minus").foregroundStyle(Theme.ink3).frame(width: 16)
+        }
+    }
+
+    private func rerun() async {
+        guard let job = check.job else { return }
+        busy = true
+        if await store.run({ try await $0.send("POST", "/api/prs/\(pr.id)/checks/\(job)/rerun") }) {
+            store.notice = "Running \"\(check.name)\" again"
+            onRerun()
+        }
+        busy = false
+    }
+}
+
+/// Changed files grouped by folder; a tap opens that file's diff.
+struct FilesListView: View {
+    let files: [ChangeFile]
+    let comments: [PrComment]
+    let empty: String
+    let diff: (ChangeFile) async throws -> DiffText
+    var ask: ((PrComment) -> Void)? = nil
+
+    var body: some View {
+        if files.isEmpty {
+            Text(empty).font(.footnote).foregroundStyle(Theme.ink3)
+        } else {
+            let groups = Dictionary(grouping: files, by: \.folder).sorted { $0.key < $1.key }
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(groups, id: \.key) { g in
+                    if !g.key.isEmpty { Text(g.key).font(.caption).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.head).padding(.top, 8) }
+                    ForEach(g.value) { f in
+                        NavigationLink {
+                            FileDiffView(file: f, comments: comments.filter { $0.path == f.path }, load: diff, ask: ask)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(f.status ?? "M").font(.caption2.weight(.bold)).frame(width: 16).foregroundStyle(f.status == "A" ? Theme.add : f.status == "D" ? Theme.del : Theme.waitInk)
+                                Text(f.name).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                let n = comments.filter { $0.path == f.path }.count
+                                if n > 0 { Label("\(n)", systemImage: "bubble.left").font(.caption2).foregroundStyle(Theme.waitInk) }
+                                if f.added > 0 { Text("+\(f.added)").font(.caption.monospacedDigit()).foregroundStyle(Theme.add) }
+                                if f.removed > 0 { Text("−\(f.removed)").font(.caption.monospacedDigit()).foregroundStyle(Theme.del) }
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Theme.ink3)
+                            }
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One file's diff, comments under their lines. Long lines scroll sideways inside the diff.
+struct FileDiffView: View {
+    let file: ChangeFile
+    let comments: [PrComment]
+    let load: (ChangeFile) async throws -> DiffText
+    var ask: ((PrComment) -> Void)? = nil
+    @State private var text: DiffText?
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(Theme.ink2).padding(16)
+                } else if let text {
+                    if text.binary == true {
+                        Text("A binary file. Open it on the Mac to look at it.").font(.footnote).foregroundStyle(Theme.ink2).padding(16)
+                    } else {
+                        let lines = PRView.parse(text.diff)
+                        ScrollView(.horizontal) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(lines) { l in
+                                    row(l)
+                                    ForEach(PRView.comments(at: l, comments)) { c in note(c) }
+                                }
+                            }
+                            .padding(.vertical, 6)
+                        }
+                        if text.truncated == true { Text("Cut at 160 KB.").font(.caption).foregroundStyle(Theme.ink3).padding(16) }
+                    }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+                }
+            }
+        }
+        .screenBackground()
+        .navigationTitle(file.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: file.path) {
+            do { text = try await load(file) } catch { self.error = MacAPI.why(error) }
+        }
+    }
+
+    private func row(_ l: DiffLine) -> some View {
+        let sign = l.kind == .add ? "+" : l.kind == .del ? "−" : " "
+        let bg: Color = l.kind == .add ? Theme.add.opacity(0.13) : l.kind == .del ? Theme.del.opacity(0.12) : l.kind == .hunk ? Theme.raised : .clear
+        return HStack(spacing: 6) {
+            Text(l.kind == .hunk || l.kind == .meta ? "" : "\(l.kind == .del ? l.oldNo ?? 0 : l.newNo ?? 0)").frame(width: 34, alignment: .trailing).foregroundStyle(Theme.ink3)
+            Text(sign).foregroundStyle(l.kind == .add ? Theme.add : l.kind == .del ? Theme.del : Theme.ink3)
+            Text(l.text.isEmpty ? " " : l.text).foregroundStyle(l.kind == .hunk ? Theme.ink3 : Theme.ink).fixedSize()
+        }
+        .font(.caption2.monospaced())
+        .padding(.trailing, 12)
+        .padding(.vertical, 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(bg)
+    }
+
+    private func note(_ c: PrComment) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(c.user).font(.caption.bold())
+            Text(c.body).font(.footnote).fixedSize(horizontal: false, vertical: true)
+            if let ask { Button("Ask crew: answer") { ask(c) }.font(.caption.weight(.semibold)).foregroundStyle(Theme.work).buttonStyle(.plain) }
+        }
+        .padding(9)
+        .frame(width: 300, alignment: .leading)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(alignment: .leading) { Theme.wait.frame(width: 3) }
+        .padding(.leading, 44)
+        .padding(.vertical, 4)
+    }
+}
+
+/// Work in a task's copy that no pull request has yet: its files, and a button to ask for one.
+struct LocalChangesView: View {
+    @Environment(AppStore.self) private var store
+    let taskId: String
+    let repo: RepoChanges
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(repo.folderName): not in a pull request yet").font(.headline)
+                        Text([repo.branch.map { "\($0) → \(repo.baseBranch)" }, repo.uncommitted.map { "\($0) not committed" }, repo.behind.map { "\($0) behind \(repo.baseBranch)" }].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(Theme.ink3)
+                    }
+                    FilesListView(files: repo.files, comments: [], empty: "No file changes yet.") { f in
+                        guard let api = store.api else { throw URLError(.notConnectedToInternet) }
+                        return try await api.get("/api/tasks/\(taskId)/changes/file?" + MacAPI.query(["folder": repo.folderName, "path": f.path]))
+                    }
+                }
+                .padding(16)
+            }
+            if repo.inPlace != true {
+                Button { Task { await store.askCrew(taskId: taskId, PRView.Ask.openPr(folder: repo.folderName)) } } label: { Text("Ask crew: open a PR").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered).tint(Theme.work).controlSize(.large)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .overlay(alignment: .top) { Theme.line.frame(height: 1) }
+            }
+        }
+        .screenBackground()
+        .navigationTitle(repo.folderName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

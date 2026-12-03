@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key help app-dev app dmg release version app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e artifact-window-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e plus-menu-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
+.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key help app-dev app dmg release version app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e choices-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e plus-menu-e2e drop-e2e connect-e2e icons clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -193,6 +193,9 @@ choices-e2e: build ## Decision buttons and the Artifacts pill on the fake engine
 
 artifact-window-e2e: build ## The floating artifact window (move, fold, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/artifact-window-e2e.mjs
+
+pr-workspace-e2e: build ## The PR workspace beside a task (checks and a failed log, files from the copy with review comments, untrack, full screen) on the fake engine; BROWSER=chrome, screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && node test/pr-workspace-e2e.mjs
 
 find-e2e: build ## ⌘F find bar in the chat and in an HTML artifact on the fake engine, screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/find-e2e.mjs
