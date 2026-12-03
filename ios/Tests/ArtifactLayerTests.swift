@@ -78,11 +78,26 @@ final class ArtifactLayerTests: XCTestCase {
         config.userContentController.add(c, name: PageFrame.handler)
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: config)
         web.navigationDelegate = c
-        web.loadHTMLString(PageFrame.framed("<!doctype html><html><head></head><body style='margin:0'><p style='margin:0;height:40px'>Hi</p><button id=b style='width:120px;height:40px' onclick='window.pressed=1'>Save</button></body></html>"), baseURL: nil)
-        for _ in 0..<100 where !c.loaded { try await Task.sleep(for: .milliseconds(50)) }
+        // In a window, as in the app. On GitHub's slow Macs, in no window and with only 5 s for the page to load, its
+        // script calls failed (InvalidTransition idle → failed(deinit)): WebKit can hold back a page that isn't shown.
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let w = UIWindow(windowScene: scene)
+        w.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        let host = UIViewController()
+        host.view.addSubview(web)
+        w.rootViewController = host
+        w.makeKeyAndVisible()
+        defer { w.isHidden = true }
+        // Kept until the end: the load's navigation goes when nothing holds it.
+        let navigation = web.loadHTMLString(PageFrame.framed("<!doctype html><html><head></head><body style='margin:0'><p style='margin:0;height:40px'>Hi</p><button id=b style='width:120px;height:40px' onclick='window.pressed=1'>Save</button></body></html>"), baseURL: nil)
+        defer { withExtendedLifetime(navigation) {} }
+        // Up to 60 s: a cold web process on a slow Mac took far longer than the 5 s this used to allow.
+        let loaded = await Wait.until(60) { c.loaded }
+        XCTAssertTrue(loaded, "the page loaded")
+        guard loaded else { return }
         _ = try await web.evaluateJavaScript(PageFrame.marks(commenting: true, pins: [ArtifactPin(n: 1, x: 0.5, y: 100, what: "", note: "")]))
         _ = try await web.evaluateJavaScript("document.getElementById('b').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 })); 1")
-        for _ in 0..<40 where c.got.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        await Wait.until(10) { !c.got.isEmpty }
         let pin = try XCTUnwrap(c.got.first { $0["surfersPage"] as? String == "pin" })
         XCTAssertEqual(pin["what"] as? String, "the \"Save\" button")
         XCTAssertEqual((pin["x"] as? NSNumber)?.doubleValue ?? 0, 0.15, accuracy: 0.01)

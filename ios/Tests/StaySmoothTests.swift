@@ -83,6 +83,10 @@ final class StaySmoothTests: XCTestCase {
         defer { Redraws.on = false }
         let w = try window(view, store)
         try await Task.sleep(for: .seconds(1.2))
+        // Settled first: on a slow Mac the chat's look (worked out off the main thread) and its rows land well after
+        // 1.2 s, and counting then measured the first drawing, not the steps.
+        let settled = await Wait.quiet(30, still: 0.8) { Redraws.counts }
+        XCTAssertTrue(settled, "the screen never stopped drawing: \(Redraws.counts)")
         XCTAssertFalse(Redraws.counts.isEmpty, "the screen drew")
         Redraws.reset()
         for n in 1...5 {
@@ -90,6 +94,8 @@ final class StaySmoothTests: XCTestCase {
             w.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(60))
         }
+        // Whatever the steps draw counts, however late it lands.
+        await Wait.quiet(10, still: 0.5) { Redraws.counts }
         w.isHidden = true
         return Redraws.counts
     }
@@ -181,6 +187,10 @@ final class StaySmoothTests: XCTestCase {
         defer { Redraws.on = false }
         let w = try window(view, store)
         try await Task.sleep(for: .seconds(1.2))
+        // Settled first: on a slow Mac the chat's look (worked out off the main thread) and its rows land well after
+        // 1.2 s, and counting then measured the first drawing, not the steps.
+        let settled = await Wait.quiet(30, still: 0.8) { Redraws.counts }
+        XCTAssertTrue(settled, "the screen never stopped drawing: \(Redraws.counts)")
         XCTAssertFalse(Redraws.counts.isEmpty, "the screen drew")
         Redraws.reset()
         for n in 1...5 {
@@ -188,6 +198,8 @@ final class StaySmoothTests: XCTestCase {
             w.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(60))
         }
+        // Whatever the steps draw counts, however late it lands.
+        await Wait.quiet(10, still: 0.5) { Redraws.counts }
         w.isHidden = true
         print("SMOOTH redraws, \(String(describing: V.self).prefix(60)) on \(step): \(Redraws.counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
         return Redraws.counts
