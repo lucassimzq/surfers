@@ -106,6 +106,7 @@ final class AppStore {
             if let mac = relay.mac?.id { startFromKept(mac: mac) }
             relay.connect()
         }
+        Task { await checkPrimer() }
     }
 
     /// Set while the kept state (with its delta cursor) is being read at launch: the first fetch waits for it.
@@ -414,6 +415,54 @@ final class AppStore {
     func review(device id: String) {
         reviewDevice = id
         Task { await relay.refreshDevices() }
+    }
+
+    // MARK: Joining from the Mac's QR code
+
+    /// Claiming a code from the Mac's QR code. The welcome shows a spinner meanwhile, and stays up until the Mac is
+    /// known, so "Now set up your Mac" never flashes by.
+    private(set) var joining = false
+    /// Why the last join didn't work, for the welcome. Cleared by the next try.
+    var joinFailed: String?
+
+    /// surfers://join?c=<code> opened the app. Only a signed-out phone joins: signed in, the link is ignored.
+    func join(code: String) {
+        guard !relay.signedIn, !joining else { return }
+        joining = true
+        joinFailed = nil
+        Task {
+            do {
+                try await relay.join(code: code)
+            } catch {
+                joinFailed = MacAPI.why(error)
+            }
+            joining = false
+        }
+    }
+
+    // MARK: Notifications primer
+
+    static let primerKey = "surfers.notifyPrimerAnswered"
+
+    /// Whether to show "Know when your crew needs you" once this iPhone is in: iOS hasn't asked yet and the primer
+    /// wasn't answered. Nil until iOS says, a moment after launch.
+    private(set) var primerDue: Bool? = UserDefaults.standard.bool(forKey: AppStore.primerKey) ? false : nil
+
+    /// Asks iOS where notifications stand. Already decided (asked before this screen existed, or in iOS Settings)
+    /// counts as answered, so the question is never put again.
+    func checkPrimer() async {
+        guard primerDue == nil else { return }
+        if await AppDelegate.standing() == .notAsked {
+            primerDue = true
+        } else {
+            primerAnswered()
+        }
+    }
+
+    /// Turn on or Not now: never shown again.
+    func primerAnswered() {
+        UserDefaults.standard.set(true, forKey: Self.primerKey)
+        primerDue = false
     }
 
     /// What the phone kept of an account, gone on sign-out, so a different account never sees it or replays its

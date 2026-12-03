@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AGENTS, agentLabel, fullestWindow, livePct, resetLabel, usageState, type AgentId, type Group, type PlanUsage, type Project } from '../shared/types';
 import { liveActivityItems, type LiveActivityItem } from '../shared/active-chats';
 import { accessoryOf, avatarOf } from '../shared/avatars';
@@ -26,8 +26,11 @@ export function SideDock({
   onSettings,
   onOpenGroup,
   onOpenProject,
+  top,
 }: {
   ctx: Ctx;
+  /** Shown above the dock's own rows: the setup ring (setup.tsx). */
+  top?: ReactNode;
   down: boolean;
   onSettings: () => void;
   onOpenGroup: (g: Group, threadId?: string | null) => void;
@@ -110,6 +113,7 @@ export function SideDock({
 
   return (
     <div className="side-dock" ref={dockRef}>
+      {top}
       {items.length > 0 && (
         <button
           type="button"

@@ -80,8 +80,9 @@ Every call below sends `Authorization: Bearer <token>`. A removed device gets `4
 | `DELETE /v1/account` | Delete the account from any device: every device is signed out (connections close with 4001) and the account, its ways in and its counts are erased. Projects and chats stay on the Mac. `204` |
 | `DELETE /v1/devices/:id` | Remove a device of your account, from any of your devices (the phone can remove the Mac too). Its connection drops at once (close code 4001). `204` |
 | `POST /v1/signout` | Remove this device. `204` |
-| `POST /v1/pair` `{ name? }` | Mint a single-use 10-minute 6-digit code (`{ code: "849-201", expiresAt }`) for pairing a remote computer (`surfers-node` on a BYO VPS or Surfers Cloud) |
-| `POST /v1/pair/claim` `{ code, device }` | Unauthenticated. Consumes the pairing code once and adds `device` (`kind: "computer"` only) to the account. Returns the same `{ status, token, account, device, number? }` shape as sign-in (`waiting_for_approval` when `DEVICE_APPROVAL=1`) |
+| `POST /v1/pair` `{ name?, for? }` | Mint a single-use 10-minute code. Without `for`: a 6-digit code (`{ code: "849-201", expiresAt }`) for pairing a remote computer (`surfers-node` on a BYO VPS or Surfers Cloud). With `for: "iphone"`: a 32-character base64url code for your iPhone, which the Mac shows as a QR code of `<relay>/join#c=<code>` |
+| `POST /v1/pair/claim` `{ code, device }` | Unauthenticated. Consumes the code once and adds `device` to the account; each code adds only the kind it was made for (`computer` or `iphone`, else `400 bad_device`, and the code stays). Returns the same `{ status, token, account, device, number? }` shape as sign-in. A computer gets `waiting_for_approval` when `DEVICE_APPROVAL=1`; an iPhone is in at once, because a device that is in made its code |
+| `GET /join` | Public page the iPhone Camera opens from the Mac's QR code. Its own script reads `#c=<code>` (never sent to the relay) and its Open Surfers button hands it to the app as `surfers://join?c=<code>`; it links `IPHONE_APP_URL` (TestFlight, later the App Store) when set |
 
 Connected devices are told when the list changes (`{"t":"devices"}` on the room) so their lists update.
 

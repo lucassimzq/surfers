@@ -1,3 +1,4 @@
+import type { SetupState } from './setup.js';
 // Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -1445,6 +1446,8 @@ export interface AppSettings {
   autoStartDocker?: boolean;
   /** How the Mac app updates itself (app-update.ts). Missing means 'download'. */
   appUpdates?: AppUpdateMode;
+  /** First-run setup: the one screen and the sidebar's ring (shared/setup.ts). */
+  setup?: SetupState;
 }
 
 /**
@@ -1847,6 +1850,8 @@ export interface AccountsView {
   engine: 'sdk' | 'fake';
   /** True when the Mac app started the server, false in a browser. */
   inApp: boolean;
+  /** First-run setup shows on an empty Mac (shared/setup.ts). Off on the fake engine unless SURFERS_SETUP=1, so e2e scripts keep working. */
+  setup?: boolean;
   /** Developer mode is in this build (builds from source only). */
   devTools: boolean;
   /** Image making is shown. Hidden for now unless the server runs with SURFERS_IMAGES=1. */

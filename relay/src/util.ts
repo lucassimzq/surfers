@@ -33,6 +33,8 @@ export interface Env {
   /** Official Surfers GitHub App for instant E2E-sealed PR webhooks (github-app.ts). */
   GITHUB_APP_SLUG?: string;
   GITHUB_WEBHOOK_SECRET?: string;
+  /** Where to get Surfers for iPhone (the TestFlight invite, later the App Store), linked from the /join page. */
+  IPHONE_APP_URL?: string;
 }
 
 export const now = () => Date.now();

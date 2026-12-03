@@ -1,12 +1,18 @@
-// One-time pairing codes for connecting a remote computer (BYO VPS or Surfers Cloud) to an account.
-// An approved device asks POST /v1/pair for a short-lived 6-digit code ("849-201"); the remote
-// surfers-node claims it once with POST /v1/pair/claim and its X25519 public key.
+// One-time pairing codes that add a device to an account without signing in on it.
+// - A remote computer (BYO VPS or Surfers Cloud): an approved device asks POST /v1/pair for a short-lived 6-digit
+//   code ("849-201"); the remote surfers-node claims it once with POST /v1/pair/claim and its X25519 public key.
+// - Your iPhone: the Mac's Setup asks POST /v1/pair { for: "iphone" } for a long random code and shows
+//   <relay>/join#c=<code> as a QR code. The phone's Camera opens that page, which hands the code to the app
+//   (surfers://join?c=<code>), and the app claims it. The code comes from a device that's already in, so the phone
+//   is in at once: no sign-in and no number to check. The code sits after # so it never reaches the relay's logs.
 
-import { accountView, addDevice, type AccountRow, type DeviceRow, deviceView, loginsOf, pairNumber, parseDevice, placeOf, stateOf, tellRoom } from './accounts';
-import { type Env, fail, json, now, rateLimit, readJson, sha256b64url } from './util';
+import { accountView, addDevice, type AccountRow, type DeviceKind, type DeviceRow, deviceView, loginsOf, pairNumber, parseDevice, placeOf, stateOf, tellRoom } from './accounts';
+import { type Env, esc, fail, json, now, page, randomId, rateLimit, readJson, sha256b64url } from './util';
 
 export const PAIR_MS = 10 * 60 * 1000;
 const MAX_ACTIVE_PAIRS = 5;
+/** The iPhone's code: 24 random bytes, base64url (32 characters). Too long to guess, so it only travels by QR. */
+const JOIN_CODE = /^[A-Za-z0-9_-]{20,64}$/;
 
 interface PairRow {
   code_hash: string;
@@ -15,6 +21,7 @@ interface PairRow {
   created_by: string;
   created_at: number;
   expires_at: number;
+  kind: DeviceKind;
 }
 
 /** 6-digit numeric code formatted as "849-201" using unbiased random bytes. */
@@ -25,19 +32,23 @@ function generateCode(): string {
   return `${s.slice(0, 3)}-${s.slice(3)}`;
 }
 
-/** Strips spaces/dashes and validates a 6-digit pairing code. */
+/** The code as it's stored (hashed): 6 digits without the dash, or the iPhone's long code as is. Null when neither. */
 function cleanCode(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const digits = raw.replace(/[\s-]/g, '');
-  return /^\d{6}$/.test(digits) ? digits : null;
+  if (/^\d{6}$/.test(digits)) return digits;
+  const long = raw.trim();
+  return JOIN_CODE.test(long) && !/^\d+$/.test(long) ? long : null;
 }
 
-/** POST /v1/pair { name? }: mints a single-use 10-minute code for pairing a remote computer. */
+/** POST /v1/pair { name?, for? }: mints a single-use 10-minute code for a remote computer, or for your iPhone. */
 export async function createPair(env: Env, me: DeviceRow, req: Request): Promise<Response> {
   const body = (await readJson(req)) || {};
+  const kind: DeviceKind = body.for === 'iphone' ? 'iphone' : 'computer';
   const rawName = typeof body.name === 'string' ? body.name.trim() : '';
   if (rawName.length > 80) return fail(400, 'bad_name', 'Name must be 80 characters or fewer.');
-  const name = rawName || null;
+  // The phone names itself ("My iPhone"), so only a computer's code carries a name.
+  const name = kind === 'computer' ? rawName || null : null;
 
   const t = now();
   await env.DB.prepare('DELETE FROM computer_pairs WHERE expires_at <= ?').bind(t).run();
@@ -51,17 +62,21 @@ export async function createPair(env: Env, me: DeviceRow, req: Request): Promise
       .run();
   }
 
-  const code = generateCode();
-  const codeHash = await sha256b64url(code.replace('-', ''));
+  const code = kind === 'iphone' ? randomId(24) : generateCode();
+  // Hashed as claim looks it up: the 6 digits without their dash, the long code as is (it can hold dashes).
+  const codeHash = await sha256b64url(kind === 'iphone' ? code : code.replace('-', ''));
   const expiresAt = t + PAIR_MS;
-  await env.DB.prepare('INSERT INTO computer_pairs (code_hash, account_id, name, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(codeHash, me.account_id, name, me.id, t, expiresAt)
+  await env.DB.prepare('INSERT INTO computer_pairs (code_hash, account_id, name, created_by, created_at, expires_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(codeHash, me.account_id, name, me.id, t, expiresAt, kind)
     .run();
 
   return json({ code, expiresAt });
 }
 
-/** POST /v1/pair/claim { code, device }: called by surfers-node on a VPS to join the account as kind 'computer'. */
+/**
+ * POST /v1/pair/claim { code, device }: surfers-node on a VPS joins as kind 'computer' with a 6-digit code, or the
+ * iPhone joins as kind 'iphone' with the code from the Mac's QR. Each code adds only the kind it was made for.
+ */
 export async function claimPair(env: Env, req: Request): Promise<Response> {
   const ip = req.headers.get('cf-connecting-ip') || 'unknown';
   if (!(await rateLimit(env, `pair:ip:${ip}`, 20, 60 * 60 * 1000))) {
@@ -70,27 +85,30 @@ export async function claimPair(env: Env, req: Request): Promise<Response> {
 
   const body = await readJson(req);
   if (!body) return fail(400, 'bad_request', 'Send JSON.');
-  const digits = cleanCode(body.code);
-  if (!digits) return fail(400, 'bad_code', 'Give the 6-digit pairing code.');
+  const clean = cleanCode(body.code);
+  if (!clean) return fail(400, 'bad_code', 'Give the pairing code.');
 
   const parsed = parseDevice(body.device);
   if (typeof parsed === 'string') return fail(400, 'bad_device', parsed);
-  if (parsed.kind !== 'computer') return fail(400, 'bad_device', 'Pairing codes are only for computer devices.');
+  if (parsed.kind === 'mac') return fail(400, 'bad_device', 'A Mac signs in instead.');
 
-  const codeHash = await sha256b64url(digits);
+  const codeHash = await sha256b64url(clean);
   const t = now();
   const pair = await env.DB.prepare('SELECT * FROM computer_pairs WHERE code_hash = ?').bind(codeHash).first<PairRow>();
-  if (!pair) return fail(404, 'invalid_code', 'That pairing code is invalid or was already used.');
+  if (!pair) return fail(404, 'invalid_code', 'That code is invalid or was already used.');
   if (pair.expires_at <= t) {
     await env.DB.prepare('DELETE FROM computer_pairs WHERE code_hash = ?').bind(codeHash).run();
-    return fail(410, 'expired', 'That pairing code expired. Generate a new one on your Mac.');
+    return fail(410, 'expired', 'That code expired. Show a new one on your Mac.');
   }
+  // Checked before the code is used up, so a wrong app can't waste it.
+  if ((pair.kind || 'computer') !== parsed.kind) return fail(400, 'bad_device', `That code is for ${pair.kind === 'iphone' ? 'an iPhone' : 'a computer'}.`);
 
   // Consume the code atomically before creating the device so two callers can never claim it twice.
   const del = await env.DB.prepare('DELETE FROM computer_pairs WHERE code_hash = ?').bind(codeHash).run();
-  if (!del.meta.changes) return fail(410, 'expired', 'That pairing code was already used.');
+  if (!del.meta.changes) return fail(410, 'expired', 'That code was already used.');
 
-  const added = await addDevice(env, pair.account_id, { ...parsed, name: pair.name || parsed.name }, placeOf(req));
+  const phone = parsed.kind === 'iphone';
+  const added = await addDevice(env, pair.account_id, { ...parsed, name: pair.name || parsed.name }, placeOf(req), phone);
   if (added === 'too_many_devices') return fail(409, 'too_many_devices', 'Remove an old device first.');
 
   const account = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(pair.account_id).first<AccountRow>();
@@ -102,5 +120,35 @@ export async function claimPair(env: Env, req: Request): Promise<Response> {
     account: account ? accountView(account, await loginsOf(env, account.id)) : null,
     device: deviceView(added.device),
     ...(waiting ? { number: await pairNumber(added.device.public_key) } : {}),
+  });
+}
+
+/**
+ * GET /join: what the iPhone's Camera opens from the Mac's QR code. A button hands the code (after #, read by the
+ * page's own script) to Surfers on the phone, with a link to get the app first. It never opens the app by itself:
+ * Safari shows an error when the app isn't there yet.
+ */
+export function joinPage(env: Env): Response {
+  const nonce = randomId(16);
+  const get = env.IPHONE_APP_URL && /^https:\/\//.test(env.IPHONE_APP_URL) ? env.IPHONE_APP_URL : '';
+  const body = `<style>
+.btn{display:block;text-align:center;background:var(--fg);color:var(--bg);border-radius:12px;padding:14px 18px;font-weight:600;text-decoration:none}
+a{color:var(--accent)}.fine{font-size:14px}
+</style>
+<h1>Add this iPhone to Surfers</h1>
+<p id="lede">Open Surfers to join the account on your Mac. No sign-in needed.</p>
+<a class="btn" id="open" href="surfers://join">Open Surfers</a>
+<p class="fine">No Surfers yet? ${get ? `<a href="${esc(get)}">Get Surfers for iPhone</a>` : 'Get Surfers for iPhone'}, then scan the code on your Mac again.</p>
+<p class="fine">The code works once, for 10 minutes.</p>
+<script nonce="${nonce}">
+var c = new URLSearchParams(location.hash.slice(1)).get('c') || '';
+if (/^[A-Za-z0-9_-]{20,64}$/.test(c)) document.getElementById('open').href = 'surfers://join?c=' + c;
+else {
+  document.getElementById('open').remove();
+  document.getElementById('lede').textContent = 'This link is missing its code. Scan the QR code on your Mac again.';
+}
+</script>`;
+  return page('Add this iPhone to Surfers', body, 200, {
+    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'`,
   });
 }

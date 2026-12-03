@@ -13,6 +13,8 @@ import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, Sandbo
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
+import { recentRepos } from './setup.js';
+import { SETUP_ITEMS, type SetupItemId, type SetupState } from '../shared/setup.js';
 import { StateDeltaTracker } from './state-delta.js';
 import { dataFolders, moveDataFolder, moveScratchRoot, pickDataDir } from './data-move.js';
 import type { FileInput } from './memory.js';
@@ -557,6 +559,7 @@ export async function startApp(opts: AppOptions = {}) {
       canPickFolder: process.platform === 'darwin',
       engine: engine.kind,
       inApp: process.env.SURFERS_PARENT_PIPE === '1',
+      setup: engine.kind !== 'fake' || process.env.SURFERS_SETUP === '1',
       devTools: recorder.built,
       images: imagesOn(),
     };
@@ -581,6 +584,25 @@ export async function startApp(opts: AppOptions = {}) {
       },
     ],
     ['GET', /^\/api\/accounts$/, async () => accounts()],
+    // First-run setup (shared/setup.ts): git repos you worked on lately, and where setup stands on this Mac.
+    ['GET', /^\/api\/setup\/repos$/, async () => recentRepos(process.env.SURFERS_SETUP_HOME || os.homedir())],
+    [
+      'PUT',
+      /^\/api\/setup$/,
+      async (_m, b) => {
+        const was = store.data.settings?.setup || {};
+        const at = Date.now();
+        const next: SetupState = { ...was };
+        if (b?.shown && !was.shownAt) next.shownAt = at;
+        if (b?.done && !was.doneAt) next.doneAt = at;
+        if (b?.hidden) next.hiddenAt = at;
+        if (typeof b?.skip === 'string' && (SETUP_ITEMS as readonly string[]).includes(b.skip)) next.skipped = [...new Set([...(was.skipped || []), b.skip as SetupItemId])];
+        store.data.settings = { ...store.data.settings, setup: next };
+        store.changed();
+        return next;
+      },
+    ],
+
     [
       'POST',
       /^\/api\/accounts$/,
@@ -1231,6 +1253,8 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/start-over$/, async () => (await relayLink.startOver(), relayLink.view())],
     ['POST', /^\/api\/relay\/devices\/([\w-]+)\/(allow|deny)$/, async (m) => (await relayLink.answerDevice(m[1], m[2] === 'allow'), relayLink.view())],
     ['DELETE', /^\/api\/relay\/account$/, async () => (await relayLink.deleteAccount(), relayLink.view())],
+    // Your iPhone joins this account from a QR code in Setup: a single-use 10-minute code, no sign-in on the phone.
+    ['POST', /^\/api\/relay\/iphone-code$/, async () => relayLink.createPhoneCode()],
     ['POST', /^\/api\/relay\/sign-in\/reopen$/, async () => (relayLink.reopen(), relayLink.view())],
     ['POST', /^\/api\/relay\/sign-in\/cancel$/, async () => (relayLink.cancelSignIn(), relayLink.view())],
     ['POST', /^\/api\/relay\/reconnect$/, async () => (relayLink.reconnect(), relayLink.view())],
@@ -1733,10 +1757,10 @@ function fakeClaudeUsage(): ClaudeUsageReply {
   };
 }
 
-/** The fake engine's stand-in for your installed Claude Code, so Settings can be tried without one. */
+/** The fake engine's stand-in for your installed Claude Code, so Settings can be tried without one. SURFERS_FAKE_CLAUDE_CODE=signed-out signs it out. */
 let fakeClaudeVersion = '2.5.3';
 function fakeClaudeCode(): ClaudeCodeView {
-  return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn: true };
+  return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn: process.env.SURFERS_FAKE_CLAUDE_CODE !== 'signed-out' };
 }
 /** On the fake engine a newer version is out until you update, which takes two seconds. */
 const fakeClaudeUpdate = {

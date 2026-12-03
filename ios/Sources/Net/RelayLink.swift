@@ -323,6 +323,19 @@ final class RelayLink {
         try signedIn(data, key: newKey)
     }
 
+    /// The QR code in the Mac's Setup (JoinLink): joins the Mac's account at once, already allowed, with no sign-in of
+    /// its own. Sent without a token: only a signed-out phone joins. A used or expired code throws the relay's words.
+    func join(code: String) async throws {
+        guard token == nil else { return }
+        let newKey = Curve25519.KeyAgreement.PrivateKey()
+        let (status, data) = try await raw("POST", "/v1/pair/claim", ["code": code, "device": Self.device(newKey)])
+        guard (200..<300).contains(status) else { throw Self.failure(status, data) }
+        try signedIn(data, key: newKey)
+        // The answer names only this iPhone. Reading the devices now finds the Mac, so the app goes straight on rather
+        // than showing "Now set up your Mac" until the room says hello.
+        if standing == .approved { await refreshDevices() }
+    }
+
     /// What this iPhone tells the relay about itself when it signs in.
     private static func device(_ key: Curve25519.KeyAgreement.PrivateKey) -> [String: Any] {
         var d: [String: Any] = ["name": UIDevice.current.name, "kind": "iphone", "publicKey": B64URL.encode(key.publicKey.rawRepresentation)]

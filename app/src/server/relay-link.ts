@@ -757,6 +757,16 @@ export class RelayLink {
     return (await this.call('POST', '/v1/pair', body)) as { code: string; expiresAt: number };
   }
 
+  /**
+   * A single-use 10-minute code your iPhone joins this account with, as the link its Camera opens from the QR code in
+   * Setup: <relay>/join#c=<code>. The code sits after #, so the page reads it and the relay never logs it.
+   */
+  async createPhoneCode(): Promise<{ url: string; expiresAt: number }> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers first.');
+    const r = (await this.call('POST', '/v1/pair', { for: 'iphone' })) as { code: string; expiresAt: number };
+    return { url: `${this.relayUrl.replace(/\/+$/, '')}/join#c=${encodeURIComponent(r.code)}`, expiresAt: r.expiresAt };
+  }
+
   /** Every remote computer device on this account (approved or waiting for approval). */
   computerDevices(): Array<{ id: string; name: string; online: boolean; waiting: boolean; number?: string; place?: string | null; osVersion?: string | null; model?: string | null }> {
     return this.devices
