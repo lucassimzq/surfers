@@ -388,9 +388,9 @@ final class StateIndex {
             } else if let thId = m.threadId, !thId.isEmpty {
                 threadMessages[thId, default: []].append(m)
             } else {
-                // Lead chat: exclude hidden thread-task cards
+                // Lead chat: exclude hidden thread-task cards, and a turn that only started tasks (their cards say so).
                 let hiddenCard = m.role == "card" && m.cardTaskId.flatMap { tasksById[$0] }?.threadId != nil
-                if !hiddenCard {
+                if !hiddenCard && m.quiet != true {
                     let key = "p:" + m.projectId
                     chatMessages[key, default: []].append(m)
                     if m.role == "artifact" {

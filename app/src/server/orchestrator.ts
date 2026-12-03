@@ -47,7 +47,7 @@ import { HostHints, IN_FLIGHT, dueAt, nextDelay, pool } from './pr-poll.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
-import { askedBy, botThreads, threadBrief } from '../shared/bot-threads.js';
+import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
@@ -854,6 +854,7 @@ export class Orchestrator {
     this.aborts.set('lead:' + p.id, abort);
     // Its words show live in its own chat (M06). Side turns (a crew member answering another) have no live key.
     this.liveKeyOf.set(abort.signal, 'lead:' + p.id);
+    const turnStart = Date.now();
     const run = this.startRun({ projectId: p.id });
     const notes = new TurnNotes();
     let answer = undefined as Message | undefined;
@@ -922,6 +923,7 @@ export class Orchestrator {
     });
     const halted = this.halted.get('lead:' + p.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
+    if (!halted && !res.error) this.quietIfOnlyStarted(p, turnStart);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
     if (res.sessionId) {
@@ -966,6 +968,22 @@ export class Orchestrator {
     p.leadBusy = this.leadTurnQueued(p);
     p.leadStep = '';
     this.store.changed();
+  }
+
+  /**
+   * A lead turn that only started tasks under your message adds nothing to its chat: the task cards there say it
+   * all, so its "Worked for …" row and its "I started a task …" line go quiet (quietTurn).
+   */
+  private quietIfOnlyStarted(p: Project, since: number) {
+    const started = this.data.tasks.filter((t) => t.projectId === p.id && t.createdAt >= since);
+    if (!started.length) return;
+    // A task on another model or effort than the default: the lead says which, and the card doesn't show it.
+    const own: AgentId = p.agent || 'claude';
+    const def = this.chooseModel(own, p.model, p.effort);
+    if (started.some((t) => (t.agent || 'claude') !== own || (t.model || '') !== (def.model || '') || t.effort !== def.effort)) return;
+    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.at >= since && m.role !== 'user');
+    if (!quietTurn(turn, started)) return;
+    for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
 
   /** from: your message this turn answers, so a task it starts hangs under it in the chat as a thread. */
