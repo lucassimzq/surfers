@@ -144,6 +144,70 @@ describe('linking', () => {
   });
 });
 
+describe('linking from Settings', () => {
+  /** Links a "Google" account (the test sign-in stands in for it) with any email to the signed-in device's account. */
+  async function link(token: string, email: string) {
+    const verifier = randomId(32);
+    const start = await post('/v1/account/link/start', { provider: 'test', challenge: await sha256b64url(verifier) }, token);
+    expect(start.status).toBe(200);
+    const { flow, url } = (await start.json()) as Json;
+    expect((await post('/v1/account/link/finish', { flow, verifier }, token)).status).toBe(202);
+    const page = await worker.fetch(new Request(`${url}&email=${email}`) as never, env as never);
+    expect(await page.text()).toContain('finish linking');
+    return post('/v1/account/link/finish', { flow, verifier }, token);
+  }
+
+  it('adds Google with a different email, and that Google then signs in to the same account', async () => {
+    const me = await emailSignIn('owner@example.com');
+    const res = await link(me.token, 'Owner.Work@Gmail.com');
+    expect(res.status).toBe(200);
+    const { account } = (await res.json()) as Json;
+    expect(account).toMatchObject({ id: me.account.id, methods: ['email', 'google'] });
+    expect(account.logins).toEqual([
+      { provider: 'email', email: 'owner@example.com' },
+      { provider: 'google', email: 'owner.work@gmail.com' },
+    ]);
+    const who = (await (await call('/v1/me', {}, me.token)).json()) as Json;
+    expect(who.account.methods).toEqual(['email', 'google']);
+  });
+
+  it('never merges a Google account that already has its own Surfers account', async () => {
+    const other = await emailSignIn('other@example.com');
+    const taken = await link(other.token, 'shared@gmail.com');
+    expect(taken.status).toBe(200);
+    const me = await emailSignIn('me2@example.com');
+    const res = await link(me.token, 'shared@gmail.com');
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'taken', message: expect.stringContaining('shared@gmail.com already has its own Surfers account') });
+    const who = (await (await call('/v1/me', {}, me.token)).json()) as Json;
+    expect(who.account.methods).toEqual(['email']);
+  });
+
+  it('keeps a link flow from signing a device in, and another account from collecting it', async () => {
+    const me = await emailSignIn('flow@example.com');
+    const someone = await emailSignIn('someone@example.com');
+    const verifier = randomId(32);
+    const { flow, url } = (await (await post('/v1/account/link/start', { provider: 'test', challenge: await sha256b64url(verifier) }, me.token)).json()) as Json;
+    await worker.fetch(new Request(`${url}&email=flow@gmail.com`) as never, env as never);
+    expect((await post('/v1/auth/finish', { flow, verifier, device: device() })).status).toBe(410);
+    expect((await post('/v1/account/link/finish', { flow, verifier }, someone.token)).status).toBe(410);
+    expect((await post('/v1/account/link/finish', { flow, verifier }, me.token)).status).toBe(200);
+  });
+
+  it('removes a way in, but never the last one', async () => {
+    const me = await emailSignIn('remove@example.com');
+    expect(await (await call('/v1/account/logins/email', { method: 'DELETE' }, me.token)).json()).toMatchObject({ error: 'last_login' });
+    await link(me.token, 'remove.work@gmail.com');
+    expect((await call('/v1/account/logins/apple', { method: 'DELETE' }, me.token)).status).toBe(404);
+    const res = await call('/v1/account/logins/email', { method: 'DELETE' }, me.token);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as Json).account.methods).toEqual(['google']);
+    // The account was made with email; a later email sign-in makes a new account instead of finding this one.
+    const again = await emailSignIn('remove@example.com');
+    expect(again.account.id).not.toBe(me.account.id);
+  });
+});
+
 // ---- Sign in with Apple, against a stand-in for Apple's key set ----
 
 async function appleKeys() {

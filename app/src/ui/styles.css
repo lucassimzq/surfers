@@ -1077,6 +1077,9 @@ input.rename { font: inherit; font-weight: 600; color: var(--ink); background: v
 .dv-empty p { margin: 0; }
 .dv-big { font-size: 15px; font-weight: 600; }
 .dv-problem { color: var(--del); font-size: 14px; }
+.ws-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line); display: grid; place-items: center; flex: none; color: var(--ink); }
+.ws-ico svg { width: 16px; height: 16px; }
+.ws-ico.apple svg { fill: currentColor; }
 .dv-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--hover); border-top-color: var(--work); flex: none; animation: dv-turn 0.9s linear infinite; }
 @keyframes dv-turn { to { transform: rotate(360deg); } }
 .dv-row { min-height: 56px; }

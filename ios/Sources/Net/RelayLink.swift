@@ -36,6 +36,14 @@ struct RelayAccount: Codable, Equatable {
     var createdAt: Double? = nil
     /// The ways in: "apple", "google", "email".
     var methods: [String]? = nil
+    /// Each way in with the email it verified, oldest first (Settings, Ways to sign in). Older relays leave it out.
+    var logins: [RelayLogin]? = nil
+}
+
+/// One way into the account: "apple", "google" or "email", and the email that way verified.
+struct RelayLogin: Codable, Equatable {
+    let provider: String
+    let email: String?
 }
 
 /// Where this device stands with the account (docs/relay-api.md, "Allowing a new device").
@@ -204,18 +212,7 @@ final class RelayLink {
         let started: Started = try await post("/v1/auth/start", ["provider": Self.local ? "test" : provider, "challenge": challenge, "returnTo": "app"])
         guard let url = URL(string: started.url) else { throw RelayError(message: "The sign-in server sent a link this phone can't open.") }
 
-        let back: URL = try await withCheckedThrowingContinuation { done in
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "surfers") { url, error in
-                if let url { done.resume(returning: url) } else { done.resume(throwing: error ?? RelayError(message: "Sign-in stopped.")) }
-            }
-            session.presentationContextProvider = anchor
-            signInSession = session
-            if !session.start() { done.resume(throwing: RelayError(message: "Couldn't open the sign-in sheet.")) }
-        }
-        signInSession = nil
-        if URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "error" }) == true {
-            throw RelayError(message: "Sign-in didn't finish. Try again.")
-        }
+        try await webSheet(url)
 
         let newKey = Curve25519.KeyAgreement.PrivateKey()
         // The relay usually has the answer already; if not, it says to wait, so ask again a few times.
@@ -229,6 +226,66 @@ final class RelayLink {
             return try signedIn(data, key: newKey)
         }
         throw RelayError(message: "Sign-in didn't finish. Try again.")
+    }
+
+    /// The sign-in sheet: Google (or Apple) on the web, until the relay sends it back to surfers://.
+    private func webSheet(_ url: URL) async throws {
+        let back: URL = try await withCheckedThrowingContinuation { done in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "surfers") { url, error in
+                if let url { done.resume(returning: url) } else { done.resume(throwing: error ?? RelayError(message: "Sign-in stopped.")) }
+            }
+            session.presentationContextProvider = anchor
+            signInSession = session
+            if !session.start() { done.resume(throwing: RelayError(message: "Couldn't open the sign-in sheet.")) }
+        }
+        signInSession = nil
+        if URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "error" }) == true {
+            throw RelayError(message: "Sign-in didn't finish. Try again.")
+        }
+    }
+
+    // MARK: Ways to sign in (Settings)
+
+    /// Settings, "Link": Google in the sign-in sheet, joined to this account whatever its email. A Google account that
+    /// already has its own Surfers account throws the relay's words (409, never a sign-out).
+    func link(provider: String) async throws {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let verifier = B64URL.encode(Data(bytes))
+        let challenge = B64URL.encode(Data(SHA256.hash(data: Data(verifier.utf8))))
+        struct Started: Decodable { let flow: String; let url: String }
+        let started: Started = try await post("/v1/account/link/start", ["provider": Self.local ? "test" : provider, "challenge": challenge, "returnTo": "app"])
+        guard let url = URL(string: started.url) else { throw RelayError(message: "The sign-in server sent a link this phone can't open.") }
+        try await webSheet(url)
+        for _ in 0..<5 {
+            let (status, data) = try await raw("POST", "/v1/account/link/finish", ["flow": started.flow, "verifier": verifier])
+            if status == 202 {
+                try await Task.sleep(for: .seconds(1))
+                continue
+            }
+            return try accountChanged(status, data)
+        }
+        throw RelayError(message: "Linking didn't finish. Try again.")
+    }
+
+    /// Settings, "Link" for Apple: Apple's own sheet, then its token (asked with hex(SHA-256(nonce))).
+    func linkApple(identityToken: String, nonce: String) async throws {
+        let (status, data) = try await raw("POST", "/v1/account/link/apple", ["identityToken": identityToken, "nonce": nonce])
+        try accountChanged(status, data)
+    }
+
+    /// Settings, "Remove". The relay refuses the last way in.
+    func unlink(provider: String) async throws {
+        let (status, data) = try await raw("DELETE", "/v1/account/logins/\(provider)", nil)
+        try accountChanged(status, data)
+    }
+
+    private func accountChanged(_ status: Int, _ data: Data) throws {
+        guard (200..<300).contains(status) else { throw Self.failure(status, data) }
+        struct Answer: Decodable { let account: RelayAccount }
+        account = try JSONDecoder().decode(Answer.self, from: data).account
+        save()
+        onChange()
     }
 
     /// Sign in with Apple's own sheet: the app asked Apple with hex(SHA-256(nonce)) and sends the token it got back.
@@ -677,6 +734,51 @@ final class RelayLink {
 /// Where the Google sign-in sheet is shown: the app's own window.
 final class SignInAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
+        }
+    }
+}
+
+/// Apple's own sheet without its button, for "Link" in Settings: asks for nothing but who you are.
+@MainActor
+final class AppleSheet: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    private var done: CheckedContinuation<String?, Error>?
+    private var keep: AppleSheet?
+
+    /// Apple's ID token, or nil when you closed the sheet.
+    static func token(nonce hashed: String) async throws -> String? {
+        let sheet = AppleSheet()
+        sheet.keep = sheet
+        defer { sheet.keep = nil }
+        return try await withCheckedThrowingContinuation { done in
+            sheet.done = done
+            let request = ASAuthorizationAppleIDProvider().createRequest()
+            request.nonce = hashed
+            let c = ASAuthorizationController(authorizationRequests: [request])
+            c.delegate = sheet
+            c.presentationContextProvider = sheet
+            c.performRequests()
+        }
+    }
+
+    nonisolated func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        let token = (authorization.credential as? ASAuthorizationAppleIDCredential)?.identityToken.flatMap { String(data: $0, encoding: .utf8) }
+        MainActor.assumeIsolated {
+            if let token { done?.resume(returning: token) } else { done?.resume(throwing: RelayError(message: "Apple didn't send anything. Try again.")) }
+            done = nil
+        }
+    }
+
+    nonisolated func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        let canceled = (error as? ASAuthorizationError)?.code == .canceled
+        MainActor.assumeIsolated {
+            if canceled { done?.resume(returning: nil) } else { done?.resume(throwing: RelayError(message: "Sign in with Apple didn't finish. Try again.")) }
+            done = nil
+        }
+    }
+
+    nonisolated func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
         }

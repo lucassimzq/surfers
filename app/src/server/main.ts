@@ -1207,6 +1207,12 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/sign-in\/cancel$/, async () => (relayLink.cancelSignIn(), relayLink.view())],
     ['POST', /^\/api\/relay\/reconnect$/, async () => (relayLink.reconnect(), relayLink.view())],
     ['POST', /^\/api\/relay\/sign-out$/, async () => (await relayLink.signOut(), relayLink.view())],
+    // Settings, Account, Ways to sign in: link Google or Apple to this account, or remove a way in.
+    ['POST', /^\/api\/relay\/link$/, async (_m, b) => (await relayLink.link(b?.method === 'apple' ? 'apple' : 'google'), relayLink.view())],
+    ['POST', /^\/api\/relay\/link\/reopen$/, async () => (relayLink.linkReopen(), relayLink.view())],
+    ['POST', /^\/api\/relay\/link\/cancel$/, async () => (relayLink.cancelLink(), relayLink.view())],
+    ['POST', /^\/api\/relay\/link\/dismiss$/, async () => (relayLink.dismissLinkProblem(), relayLink.view())],
+    ['DELETE', /^\/api\/relay\/logins\/(apple|google|email)$/, async (m) => (await relayLink.unlink(m[1] as 'apple' | 'google' | 'email'), relayLink.view())],
     ['DELETE', /^\/api\/relay\/devices\/([\w-]+)$/, async (m) => (await relayLink.removeDevice(m[1]), relayLink.view())],
   ];
 
