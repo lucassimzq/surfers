@@ -27,7 +27,7 @@ That builds, installs and opens the app on the first iPhone it finds (`PHONE_ID=
 
 Push notifications need a paid Apple Developer Program team (a free team can't sign the Push Notifications capability) and an APNs key added on the Mac (see `docs/phone-api.md` in the Mac repo). Debug builds register with Apple's sandbox push service and release builds with production; the app tells the Mac which. Without a paid team, remove the `CODE_SIGN_ENTITLEMENTS` lines from `project.yml` to build; everything else works, without notifications.
 
-Other commands: `make build` (build for the simulator), `make build-tests` (build app and tests without booting a simulator), `make test` (run the tests), `make test-only` (run already-built tests), `make clean`, `make help`.
+Other commands: `make build` (build for the simulator), `make build-tests` (build app and tests without booting a simulator; run on PRs in CI), `make test` (run the tests), `make test-only` (run already-built tests; run on `main` and nightly in CI), `make clean`, `make help`.
 
 ## Link it to your Mac
 
