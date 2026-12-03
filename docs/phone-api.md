@@ -207,6 +207,12 @@ Since 2026-11-22 (docs/decisions.md, "Progress notes"). One new field: **`Messag
 - **When the turn is done:** the run's fold row reads "Worked for 27m · 9 updates" ("1 update"), the count in `ink3`. Opened, it shows the notes in order with their times (12px `ink3`), mixed with the phases (each note before the first phase whose `startedAt` is after its `at`), on a 2px left rule in the bubble colour. Closed by default; remember open or closed per run.
 - **Elsewhere.** Notifications, unread counts, the sidebar line (`project.lastLine`), a task's `summary`, the Next card and choice cards all go by the answer: a note never notifies, counts as unread, closes a choice card or carries the Next card. Copying a reply copies the answer only, since notes are their own messages.
 
+## Quiet turns
+
+Since 2026-12-03. One new field: **`Message.quiet?: true`**, on `role: "run"` and `role: "assistant"` messages in a lead or bot chat. The Mac sets it when a lead turn ends having only started tasks that hang under your message (`quietTurn` in `app/src/shared/bot-threads.ts`): the task card under your message already says what happened, so the turn's "Worked for …" row and its "I started a task …" line stay out of the chat. A turn keeps everything when it also asks something, warns, offers a choice or next steps, shows an artifact or form, or puts the task on a model or effort other than the default.
+
+- **Leave them out** of the chat list, and never count them as unread. The Mac doesn't notify them either.
+
 ## Requests a task passes to the lead
 
 Since 2026-11-22 (docs/decisions.md, "Tasks hand requests to the lead"). When you ask a task for something outside its brief or folders, it passes your request to its lead (or bot) with the `hand_to_lead` tool, and the lead decides what to do. The Mac does all of it; the phone only shows the result. Two new optional fields:

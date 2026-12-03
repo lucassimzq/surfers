@@ -15,3 +15,23 @@ enum Redraws {
 
     static func reset() { counts = [:] }
 }
+
+/// How many chats are putting an older page in right now, for tests (ChatRealOpenTests): a finger on the chat stops a
+/// page from going in, a scroll by code doesn't, so a test waits for one to land before it scrolls again.
+enum OlderPages {
+    nonisolated(unsafe) private(set) static var loading = 0
+
+    @inline(__always)
+    static func began() {
+        #if DEBUG
+        loading += 1
+        #endif
+    }
+
+    @inline(__always)
+    static func ended() {
+        #if DEBUG
+        loading -= 1
+        #endif
+    }
+}

@@ -47,7 +47,7 @@ import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
-import { askedBy, botThreads, threadBrief } from '../shared/bot-threads.js';
+import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
@@ -84,6 +84,8 @@ type ArtifactWhere = { projectId: string; taskId?: string; groupId?: string };
 
 export class Orchestrator {
   private chains = new Map<string, Promise<unknown>>();
+  /** Work started without awaiting it (a thread message finding its bots and starting their tasks), for idle(). */
+  private loose = new Set<Promise<unknown>>();
   private waiters = new Map<string, Waiter>();
   /** Protected places ("Downloads folder") the owner allowed for a task, until the app restarts. */
   private privacyAllowed = new Map<string, Set<string>>();
@@ -438,10 +440,20 @@ export class Orchestrator {
   /** Resolves once every queued turn has finished. Used by tests. */
   async idle(): Promise<void> {
     for (let i = 0; i < 50; i++) {
-      const all = [...this.chains.values()];
+      const all = [...this.chains.values(), ...this.loose];
       await Promise.allSettled(all);
-      if ([...this.chains.values()].every((c) => all.includes(c))) return;
+      if ([...this.chains.values(), ...this.loose].every((c) => all.includes(c))) return;
     }
+  }
+
+  /** Keeps a promise nobody awaits in loose until it settles, so idle() waits for it (and the turns it queues). */
+  private loosely<T>(p: Promise<T>): Promise<T> {
+    this.loose.add(p);
+    void p.then(
+      () => this.loose.delete(p),
+      () => this.loose.delete(p),
+    );
+    return p;
   }
 
   // ---------- projects ----------
@@ -842,6 +854,7 @@ export class Orchestrator {
     this.aborts.set('lead:' + p.id, abort);
     // Its words show live in its own chat (M06). Side turns (a crew member answering another) have no live key.
     this.liveKeyOf.set(abort.signal, 'lead:' + p.id);
+    const turnStart = Date.now();
     const run = this.startRun({ projectId: p.id });
     const notes = new TurnNotes();
     let answer = undefined as Message | undefined;
@@ -910,6 +923,7 @@ export class Orchestrator {
     });
     const halted = this.halted.get('lead:' + p.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
+    if (!halted && !res.error) this.quietIfOnlyStarted(p, turnStart);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
     if (res.sessionId) {
@@ -954,6 +968,22 @@ export class Orchestrator {
     p.leadBusy = this.leadTurnQueued(p);
     p.leadStep = '';
     this.store.changed();
+  }
+
+  /**
+   * A lead turn that only started tasks under your message adds nothing to its chat: the task cards there say it
+   * all, so its "Worked for …" row and its "I started a task …" line go quiet (quietTurn).
+   */
+  private quietIfOnlyStarted(p: Project, since: number) {
+    const started = this.data.tasks.filter((t) => t.projectId === p.id && t.createdAt >= since);
+    if (!started.length) return;
+    // A task on another model or effort than the default: the lead says which, and the card doesn't show it.
+    const own: AgentId = p.agent || 'claude';
+    const def = this.chooseModel(own, p.model, p.effort);
+    if (started.some((t) => (t.agent || 'claude') !== own || (t.model || '') !== (def.model || '') || t.effort !== def.effort)) return;
+    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.at >= since && m.role !== 'user');
+    if (!quietTurn(turn, started)) return;
+    for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
 
   /** from: your message this turn answers, so a task it starts hangs under it in the chat as a thread. */
@@ -4942,7 +4972,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return msg;
   }
 
-  private async routeOwner(g: Group, th: Thread, text: string, first: boolean, models?: unknown) {
+  private routeOwner(g: Group, th: Thread, text: string, first: boolean, models?: unknown): Promise<void> {
+    return this.loosely(this.routeOwnerInner(g, th, text, first, models));
+  }
+
+  private async routeOwnerInner(g: Group, th: Thread, text: string, first: boolean, models?: unknown) {
     const members = membersOf(g, this.data.projects);
     // The model you picked for each bot, by words ("@Dev on Opus") or by a tap on its tag; words win.
     const words = modelWords(text.replace(FILES_NOTE_RE, ''), members, await this.modelSources());
@@ -4981,7 +5015,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
    * Gives a bot its part in a thread: starts its task for this thread (or this plan step), or sends the message to the
    * one it already has. A bot's ask names the bot, so the receiving task knows who wants what.
    */
-  private async wakeBot(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
+  private wakeBot(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
+    return this.loosely(this.wakeBotInner(g, th, botId, text, from, item, said, note));
+  }
+
+  private async wakeBotInner(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
     const bot = this.data.projects.find((p) => p.id === botId);
     if (!bot) return undefined;
     // Your pick for this bot: your words for it, then the coordinator's reading of them, then words for everyone, then your tap.

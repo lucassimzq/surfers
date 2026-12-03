@@ -2,8 +2,6 @@ import { useEffect, useState } from 'react';
 import { AGENTS, fullestWindow, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
 import type { Ctx } from './App';
 import { AgentMark } from './agents';
-import { useOutside } from './ui';
-import { usePresence } from './motion';
 
 /** The time now, again every 30 seconds, so a warning or limit goes away by itself when its time passes. */
 export function useNow(): number {
@@ -34,7 +32,7 @@ export function Bar({ pct }: { pct: number }) {
 const resets = (w: PlanWindow, now: number, relative = false) =>
   !w.resetsAt || w.resetsAt <= now ? 'Reset' : relative ? 'Resets in ' + leftLabel(w.resetsAt, now) : 'Resets ' + resetLabel(w.resetsAt, now);
 
-/** Each limit of a plan: name, how full, when it resets. Shared by the card beside Send, bottom dock and Settings. */
+/** Each limit of a plan: name, how full, when it resets. Shared by the + menu, bottom dock and Settings. */
 export function limitRows(u: PlanUsage, now: number, agent?: AgentId): { name: string; sub: string; pct: number }[] {
   const out: { name: string; sub: string; pct: number }[] = [];
   if (u.session) out.push({ name: 'This session', sub: resets(u.session, now, true), pct: livePct(u.session, now) });
@@ -46,56 +44,60 @@ export function limitRows(u: PlanUsage, now: number, agent?: AgentId): { name: s
   return out;
 }
 
-/**
- * Plan usage beside Send, for the AI this chat runs on, when its program reports limits (Claude on Claude Code,
- * ChatGPT on a ChatGPT plan, Antigravity on a Google AI plan): a ring for the fuller window and its percent.
- * "92% · resets 4:10 PM" once the AI says you're close, "Back at 4:10 PM" while a limit is reached. Click for every limit.
- */
-export function UsageTag({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
-  const usage = ctx.snap.usage?.[agent];
-  const now = useNow();
-  const [open, setOpen] = useState(false);
-  const ref = useOutside(open, () => setOpen(false));
-  const [shown, leaving] = usePresence(open);
+/** How full this AI's plan is, for the ring around the message box's +: null when its program reports no limits. */
+export function planLook(usage: PlanUsage | undefined, now: number, agent: AgentId): { pct: number; near: boolean; limited: boolean; tip: string } | null {
   const w = fullestWindow(usage, now);
   if (!usage || !w) return null;
   const state = usageState(usage, now);
-  const pct = state === 'limited' ? 100 : livePct(w, now);
-  const label = state === 'limited' ? `Back at ${resetLabel(usage.limitedUntil!, now)}` : state === 'warning' && w.resetsAt && w.resetsAt > now ? `${pct}% · resets ${resetLabel(w.resetsAt, now)}` : `${pct}%`;
+  const limited = state === 'limited';
   const name = AGENTS[agent].label;
-  const rows = limitRows(usage, now, agent);
-  const tip = rows.map((r) => `${r.name.toLowerCase()} ${r.pct}%`).join(', ');
+  const tip = limited
+    ? `${name} plan: limit reached, back at ${resetLabel(usage.limitedUntil!, now)}`
+    : `${name} plan: ` + limitRows(usage, now, agent).map((r) => `${r.name.toLowerCase()} ${r.pct}%`).join(', ');
+  return { pct: limited ? 100 : livePct(w, now), near: state === 'warning' || limited, limited, tip };
+}
+
+/**
+ * The ring around the message box's +: a thin arc that fills clockwise with the AI's plan use, grey while it's fine,
+ * bright once the AI says you're close, full at the limit. No percent on it (hover for the numbers). Never yellow,
+ * which only means needs you. Nothing when the AI reports no limits.
+ */
+export function PlusRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
+  const now = useNow();
+  const look = planLook(ctx.snap.usage?.[agent], now, agent);
+  if (!look) return null;
+  const r = 15;
+  const c = 2 * Math.PI * r;
   return (
-    <div className="usage-wrap" ref={ref}>
-      <button
-        type="button"
-        className={'usage-tag' + (state === 'limited' ? ' limited' : state === 'warning' ? ' near' : '') + (open ? ' open' : '')}
-        aria-expanded={open}
-        aria-label={`${name} plan: ${tip}`}
-        data-tip={open ? undefined : `${name} plan: ${tip}`}
-        data-usage={agent}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <Ring pct={pct} />
-        <span>{label}</span>
-      </button>
-      {shown && (
-        <div className={'usage-pop' + (leaving ? ' leaving' : '')} role="dialog" aria-label={`${name} plan`}>
-          <h4><AgentMark id={agent} />{name} plan</h4>
-          {state === 'limited' && <p className="usage-note">Limit reached. Work waits and picks up at {resetLabel(usage.limitedUntil!, now)}.</p>}
-          {rows.map((r) => (
-            <div className="u" key={r.name}>
-              <div className="u-top"><span>{r.name}</span><b>{r.pct}%</b></div>
-              <Bar pct={r.pct} />
-              <small>{r.sub}</small>
-            </div>
-          ))}
-          <div className="u-foot">
-            <span>{usage.checkedAt ? 'Checked ' + resetLabel(usage.checkedAt, now) : ''}</span>
-            <button type="button" className="linkbtn" onClick={() => (setOpen(false), ctx.openSettings('models'))}>Settings</button>
-          </div>
+    <span className={'plus-ring' + (look.near ? ' near' : '')} data-tip={look.tip} data-plus-ring={agent} data-pct={look.pct}>
+      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <circle className="track" cx="16" cy="16" r={r} />
+        {look.pct > 0 && <circle className="arc" cx="16" cy="16" r={r} strokeDasharray={`${(c * Math.min(100, look.pct)) / 100} ${c}`} />}
+      </svg>
+    </span>
+  );
+}
+
+/** The plan's limits at the bottom of the + menu: each limit with its bar and reset time. */
+export function PlanLimits({ ctx, agent, onSettings }: { ctx: Ctx; agent: AgentId; onSettings: () => void }) {
+  const now = useNow();
+  const usage = ctx.snap.usage?.[agent];
+  if (!usage || !fullestWindow(usage, now)) return null;
+  const limited = usageState(usage, now) === 'limited';
+  return (
+    <div className="plus-plan" data-plus-plan={agent}>
+      <div className="plus-cap">
+        <span><AgentMark id={agent} />{AGENTS[agent].label} plan</span>
+        <button type="button" className="linkbtn" onClick={onSettings}>Settings</button>
+      </div>
+      {limited && <p className="usage-note">Limit reached. Work waits and picks up at {resetLabel(usage.limitedUntil!, now)}.</p>}
+      {limitRows(usage, now, agent).map((r) => (
+        <div className="u" key={r.name}>
+          <div className="u-top"><span>{r.name}</span><b>{r.pct}%</b></div>
+          <Bar pct={r.pct} />
+          <small>{r.sub}</small>
         </div>
-      )}
+      ))}
     </div>
   );
 }

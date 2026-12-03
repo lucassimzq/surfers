@@ -42,6 +42,25 @@ export function botThreads(msgs: Message[], tasks: Task[]): BotThreads {
   return out;
 }
 
+/** A choice card, next steps or a warning. */
+const SAYS_MORE = /^[ \t]*(?:>[ \t]?)*\[!(?:CHOOSE|CHOICE|NEXT|WARNING)\]/im;
+
+/**
+ * Whether a lead turn only started tasks, so its run and replies stay out of the chat: the tasks hang under your
+ * message (started: tasks this turn started with Task.fromMessageId), and their cards already say what happened.
+ * turn: the messages the turn added to the lead chat. Anything besides its run, its texts and the task cards (an
+ * artifact, a form, an image) keeps the turn, and so does a text that asks something, warns or offers a choice.
+ */
+export function quietTurn(turn: Message[], started: Task[]): boolean {
+  if (!started.some((t) => t.fromMessageId && !t.threadId)) return false;
+  return turn.every((m) => m.role === 'run' || m.role === 'card' || (m.role === 'assistant' && !m.fromTask && (m.progress || plainLine(m.text))));
+}
+
+/** Text that only reports, with no question, warning or choice in it. */
+function plainLine(text: string): boolean {
+  return !SAYS_MORE.test(text) && !/\?(?:\s|$|\*|_|\))/.test(text);
+}
+
 /**
  * Your message a bot reply answered: the last message of yours before it. "Move to a thread" on a reply starts the
  * thread on that message.

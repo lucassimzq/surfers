@@ -5,7 +5,8 @@ import path from 'node:path';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { askedBy, botThreads, threadBrief } from '../src/shared/bot-threads';
+import { askedBy, botThreads, quietTurn, threadBrief } from '../src/shared/bot-threads';
+import { leadUnread } from '../src/shared/unread';
 import type { Message, Task } from '../src/shared/types';
 
 const msg = (id: string, role: Message['role'], text = '', extra: Partial<Message> = {}): Message => ({ id, projectId: 'p', role, text, at: 0, ...extra }) as Message;
@@ -41,6 +42,37 @@ describe('bot chat threads', () => {
   });
 });
 
+describe('a lead turn that only started tasks', () => {
+  const under = [task('t1', { fromMessageId: 'u1' })];
+  const run = msg('r', 'run');
+  const card = msg('c', 'card', '', { cardTaskId: 't1' });
+
+  it('goes quiet when it only reports', () => {
+    expect(quietTurn([run, msg('n', 'assistant', 'Let me start it.', { progress: true }), card, msg('a', 'assistant', 'I started a task to mock it. It will show you the mocks in its chat.')], under)).toBe(true);
+    expect(quietTurn([run, card], under)).toBe(true);
+  });
+
+  it('keeps a turn that says more or did more', () => {
+    expect(quietTurn([run, card, msg('a', 'assistant', 'Started it. Should it cover the phone too?')], under)).toBe(false);
+    expect(quietTurn([run, card, msg('a', 'assistant', '> [!WARNING] Heads up\n> It touches the relay.')], under)).toBe(false);
+    expect(quietTurn([run, card, msg('a', 'assistant', 'Started.\n\n> [!NEXT]\n> - Add a test')], under)).toBe(false);
+    expect(quietTurn([run, card, msg('f', 'artifact', 'Mock')], under)).toBe(false);
+    expect(quietTurn([run, card, msg('a', 'assistant', 'Started.', { fromTask: { id: 'x', title: 'x' } })], under)).toBe(false);
+  });
+
+  it('keeps a turn whose task has a card of its own', () => {
+    expect(quietTurn([run, card, msg('a', 'assistant', 'Started it.')], [task('t1', { routineId: 'r' })])).toBe(false);
+    expect(quietTurn([run, card], [])).toBe(false);
+  });
+
+  it('does not count quiet replies as unread', () => {
+    const p = { id: 'p', seenAt: 0 } as any;
+    const at = (m: Message) => ({ ...m, at: 5 });
+    expect(leadUnread(p, [at(msg('a', 'assistant', 'I started a task.', { quiet: true }))])).toBe(0);
+    expect(leadUnread(p, [at(msg('a', 'assistant', 'Here is the answer.'))])).toBe(1);
+  });
+});
+
 describe('bot chat threads on the server', () => {
   let tmp: string;
   let app: Awaited<ReturnType<typeof startApp>>;
@@ -69,6 +101,20 @@ describe('bot chat threads on the server', () => {
     const mine = st.messages.find((m: any) => m.projectId === p.id && m.role === 'user');
     const t = st.tasks.find((x: any) => x.projectId === p.id);
     expect(t.fromMessageId).toBe(mine.id);
+    // The card under your message says it all: the lead's "I started a task" line stays out of the chat.
+    const said = st.messages.filter((m: any) => m.projectId === p.id && !m.taskId && (m.role === 'assistant' || m.role === 'run'));
+    expect(said.length).toBeGreaterThan(0);
+    expect(said.every((m: any) => m.quiet)).toBe(true);
+  });
+
+  it('keeps the lead reply when it did not start a task', async () => {
+    const p = await api('POST', '/api/projects', { name: 'P' });
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'hello there' });
+    await app.orch.idle();
+    const st = await api('GET', '/api/state');
+    const said = st.messages.filter((m: any) => m.projectId === p.id && m.role === 'assistant');
+    expect(said.length).toBe(1);
+    expect(said[0].quiet).toBeUndefined();
   });
 
   it('starts a thread from a message once, and from a reply on the message it answered', async () => {

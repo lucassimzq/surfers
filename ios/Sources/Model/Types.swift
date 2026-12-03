@@ -656,6 +656,9 @@ struct Message: Decodable, Identifiable, Hashable {
     /// For role "assistant": a progress note, text the agent wrote between tool calls in a turn ("Now the pane UI.").
     /// It folds into the turn's worked row instead of showing as a bubble. Missing on older Macs: a normal message.
     @Lenient var progress: Bool?
+    /// For role "run" or "assistant" in a bot chat: part of a turn that only started tasks under your message, whose
+    /// cards already say so. Left out of the chat and never unread (Message.quiet on the Mac). Missing on older Macs.
+    @Lenient var quiet: Bool?
     /// For role "access": the bot asked for a folder, an app, a computer or images, and what you did about it.
     @Lenient var access: AccessAsk? = nil
     /// For role "talk": one bot asked another bot a question (ask_crew), and its answer. Shows in both bots' chats.

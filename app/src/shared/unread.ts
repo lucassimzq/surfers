@@ -2,7 +2,8 @@ import type { Message, Project, Snapshot, Task } from './types.js';
 
 /**
  * Unread badges: finished work you haven't looked at yet.
- * A lead (or bot) reply counts once per reply, even when it came in several text blocks. Progress notes don't count.
+ * A lead (or bot) reply counts once per reply, even when it came in several text blocks. Progress notes and quiet
+ * replies (a turn that only started tasks) don't count.
  * A task counts once it is Ready and you haven't opened it since.
  * "Needs you" is not counted: it has its own yellow dot.
  */
@@ -15,7 +16,7 @@ export function leadUnread(p: Project, messages: Message[]): number {
   let n = 0;
   let prev: Message['role'] | '' = '';
   for (const m of messages) {
-    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress) continue;
+    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet) continue;
     if (m.role === 'assistant' && m.at >= from) continue;
     if (m.role === 'assistant' && m.at > seen && prev !== 'assistant') n++;
     prev = m.role;

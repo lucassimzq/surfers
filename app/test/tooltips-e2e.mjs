@@ -155,7 +155,7 @@ try {
       box: at(c),
       host: at(c.querySelector('.rich-host')),
       attach: c.querySelector('.attach') ? at(c.querySelector('.attach')) : 'pointer',
-      model: c.querySelector('.modeltag') ? at(c.querySelector('.modeltag')) : 'pointer',
+      model: c.querySelector('.plus-btn') ? at(c.querySelector('.plus-btn')) : 'pointer',
     };
   });
   if (cur.box !== 'text' || cur.host !== 'text') problems.push(`[composer] cursor is ${cur.box}/${cur.host}, not text`);

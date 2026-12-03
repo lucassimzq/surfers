@@ -230,7 +230,11 @@ struct MessageList: View {
     private func loadOlder() async {
         guard !older.loading else { return }
         older.loading = true
-        defer { older.loading = false }
+        OlderPages.began()
+        defer {
+            older.loading = false
+            OlderPages.ended()
+        }
         while nearTop, idle, !Task.isCancelled {
             guard let messages = (chat.map { store.chatLook($0) } ?? look)?.rows else { return }
             let first = Self.first(firstShown, in: messages)

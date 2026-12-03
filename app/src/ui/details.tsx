@@ -244,7 +244,6 @@ export function ProjectSettings({
       <div className="group ps-list">
         <ModelPicker
           ctx={ctx}
-          row
           agent={agent}
           model={project.model}
           effort={project.effort}

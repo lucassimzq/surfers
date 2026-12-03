@@ -27,6 +27,7 @@ import { ComputerCard, CountPills, LiveChip, PanelComputer, RepliesLine, SplitGu
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
 import { onMenu, openMenu, type MenuItem } from './menu';
+import { wheelToChat } from './frame';
 import { AppIcon, ArtifactCard, ArtifactsPill, GroupAppsPill } from './artifact';
 import { ArtifactWindow, closeArtifact, openArtifact, useOpenArtifact } from './artifact-window';
 import { MadeImage, SentFiles } from './attach';
@@ -643,7 +644,7 @@ function GroupHead({
   live?: { bot: Project; onOpen: () => void };
 }) {
   return (
-    <header className="head" data-tauri-drag-region="deep">
+    <header className="head" data-tauri-drag-region="deep" onWheel={wheelToChat}>
       <div className="head-side" />
       <button
         className="head-pill"

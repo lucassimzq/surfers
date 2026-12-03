@@ -6,9 +6,9 @@ import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
-import { UsageTag } from './usage';
+import { PlanLimits, PlusRing } from './usage';
 import { api } from './api';
-import { AppStepLine, Chip, Composer, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
+import { AppStepLine, Chip, Composer, type NextControls, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyText, onMenu, openMenu, toast, type MenuItem } from './menu';
@@ -59,7 +59,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // Your messages on their way show at the end at once (pending-send.ts).
   const chatKey = 'lead:' + project.id;
   const sending = usePendingSends(chatKey, ctx.snap);
-  const all = withPending(leadMessages(ctx.snap.messages, project.id), sending.pending, project.id, { delivery: 'queued' });
+  // A turn that only started tasks stays out: their cards under your message already say so (Message.quiet).
+  const all = withPending(leadMessages(ctx.snap.messages, project.id).filter((m) => !m.quiet), sending.pending, project.id, { delivery: 'queued' });
   // Progress notes never enter the list: they fold into their turn's run, and the running turn's newest is the live line.
   const prog = progressLayout(all, !!project.leadBusy);
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
@@ -227,8 +228,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           busy={project.leadBusy}
           openTasks={ctx.snap.tasks.filter((x) => x.projectId === project.id && x.status !== 'done' && x.status !== 'ready')}
           onStop={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/stop`))}
-          tools={<LeadModel ctx={ctx} project={project} />}
-          beforeSend={<UsageTag ctx={ctx} agent={project.agent || 'claude'} />}
+          next={leadNext(ctx, project)}
           onSend={(text, attachments) => {
             const go = () => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text, attachments }));
             // While it works, a message waits in the queue above the box instead, so nothing shows in the chat yet.
@@ -1428,8 +1428,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             busy={t.busy || t.status === 'working'}
             openTasks={ctx.snap.tasks.filter((x) => x.projectId === t.projectId && x.id !== t.id && x.status !== 'done' && x.status !== 'ready')}
             onStop={() => void ctx.run(() => api('POST', `/api/tasks/${t.id}/stop`))}
-            tools={<TaskModel ctx={ctx} task={t} />}
-            beforeSend={<UsageTag ctx={ctx} agent={t.agent || 'claude'} />}
+            next={taskNext(ctx, t)}
             onSend={(text, attachments) => {
               const go = () => ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text, attachments }));
               return t.busy || t.status === 'working' ? go() : sendShown(ctx.snap, 'task:' + t.id, text, attachments, go);
@@ -1577,11 +1576,23 @@ function BriefCard({ taskId, text, from }: { taskId: string; text: string; from?
   );
 }
 
+/** The model a chat or task runs on: its name (with effort), whether its AI is connected, and how to change it. */
+function useModelChoice(ctx: Ctx, agent: AgentId, model: string, effort: Effort, path: string) {
+  const agents = useAgents();
+  const list = modelsOf(agents.view, agent);
+  const m = model ? list.find((x) => x.id === model) : defaultModel(list);
+  const v = agents.view?.agents.find((x) => x.id === agent);
+  const patch = (b: object) => ctx.run(() => api('PATCH', path, b));
+  const pick = (a: AgentId, id: string) => void patch(a === agent ? { model: id, effort: pickEffort(list.find((x) => x.id === id), effort) } : { agent: a, model: id });
+  const name = modelName(agent, model, list) + (m && m.efforts.length > 0 ? ` · ${effortLabel(effort)}` : '');
+  return { name, off: !!v && !v.ready, patch, pick };
+}
+
 /**
- * Agent, model and effort for the next message, in the message box so it can be changed mid-sentence.
- * The menu opens upward and lists the connected AIs' models, grouped (see ModelMenu).
+ * Agent, model and effort, as the Agent row of the side panel's Details: the menu opens down under the row.
+ * (In the message box the same menu sits one step into the + menu, see ModelStep.)
  */
-export function ModelPicker({ ctx, agent, model, effort, path, note, row }: {
+export function ModelPicker({ ctx, agent, model, effort, path, note }: {
   ctx: Ctx;
   agent: AgentId;
   model: string;
@@ -1589,63 +1600,66 @@ export function ModelPicker({ ctx, agent, model, effort, path, note, row }: {
   /** Where the change is saved: the project (lead and bot chat) or the task. */
   path: string;
   note: string;
-  /** As the Agent row of the side panel's Details: the same menu, opening down under the row. */
-  row?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   // Fixed to the window under the row, so the panel's scrolling doesn't clip the menu.
   const [at, setAt] = useState<React.CSSProperties | undefined>();
   const ref = useOutside(open, () => setOpen(false));
   const [shown, closing] = usePresence(open, 100);
-  const agents = useAgents();
-  const list = modelsOf(agents.view, agent);
-  const m = model ? list.find((x) => x.id === model) : defaultModel(list);
-  const v = agents.view?.agents.find((x) => x.id === agent);
-  const patch = (b: object) => ctx.run(() => api('PATCH', path, b));
-  const pick = (a: AgentId, id: string) => void patch(a === agent ? { model: id, effort: pickEffort(list.find((x) => x.id === id), effort) } : { agent: a, model: id });
-  const effortShown = m && m.efforts.length > 0;
-  const name = modelName(agent, model, list) + (effortShown ? ` · ${effortLabel(effort)}` : '');
+  const { name, off, patch, pick } = useModelChoice(ctx, agent, model, effort, path);
   return (
-    <div ref={ref} className={row ? 'ps-cell' : 'modeltag-wrap'}>
-      {row ? (
-        <button
-          type="button"
-          className="grow ps-row"
-          aria-expanded={open}
-          aria-label={`Agent: ${agentLabel(agent)}, ${name}. Change`}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setAt({ position: 'fixed', top: r.bottom + 6, right: window.innerWidth - r.right, left: 'auto', width: Math.min(380, r.width) });
-            setOpen(!open);
-          }}
-          data-model-picker={agent}
-        >
-          <span className="lbl">Agent</span>
-          <span className={'ps-val' + (v && !v.ready ? ' off' : '')}><AgentMark id={agent} /><span>{name}</span></span>
-          <Icon name="chev" size={14} />
-        </button>
-      ) : (
-        <button
-          type="button"
-          className={'modeltag' + (v && !v.ready ? ' off' : '')}
-          aria-expanded={open}
-          aria-label={`Model: ${agentLabel(agent)}, ${name}. Change`}
-          data-tip={open ? undefined : 'Change model'}
-          onClick={() => setOpen(!open)}
-          data-model-picker={agent}
-        >
-          <AgentMark id={agent} />
-          <span>{name}</span>
-          <Icon name="chev" size={14} />
-        </button>
-      )}
+    <div ref={ref} className="ps-cell">
+      <button
+        type="button"
+        className="grow ps-row"
+        aria-expanded={open}
+        aria-label={`Agent: ${agentLabel(agent)}, ${name}. Change`}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt({ position: 'fixed', top: r.bottom + 6, right: window.innerWidth - r.right, left: 'auto', width: Math.min(380, r.width) });
+          setOpen(!open);
+        }}
+        data-model-picker={agent}
+      >
+        <span className="lbl">Agent</span>
+        <span className={'ps-val' + (off ? ' off' : '')}><AgentMark id={agent} /><span>{name}</span></span>
+        <Icon name="chev" size={14} />
+      </button>
       {shown && (
-        <div className={'menu tm-menu' + (closing ? ' closing' : '')} role="dialog" aria-label="Agent and model" style={row ? at : undefined}>
+        <div className={'menu tm-menu' + (closing ? ' closing' : '')} role="dialog" aria-label="Agent and model" style={at}>
           <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={() => setOpen(false)} />
         </div>
       )}
     </div>
   );
+}
+
+/** The + menu's Model row: the AI's mark and the model, with effort. */
+function ModelRow({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
+  const { name, off } = useModelChoice(ctx, agent, model, effort, path);
+  return (
+    <>
+      <AgentMark id={agent} />
+      <span className="plus-name">Model</span>
+      <span className={'plus-val' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
+    </>
+  );
+}
+
+/** The model menu, one step into the + menu. */
+function ModelStep({ ctx, agent, model, effort, path, note, onClose }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string; note: string; onClose: () => void }) {
+  const { patch, pick } = useModelChoice(ctx, agent, model, effort, path);
+  return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
+}
+
+/** The message box's model and plan (its + menu and the usage ring around the +). */
+function nextControls(ctx: Ctx, agent: AgentId, model: string, effort: Effort, path: string, note: string): NextControls {
+  return {
+    ring: <PlusRing ctx={ctx} agent={agent} />,
+    row: <ModelRow ctx={ctx} agent={agent} model={model} effort={effort} path={path} />,
+    menu: (close) => <ModelStep ctx={ctx} agent={agent} model={model} effort={effort} path={path} note={note} onClose={close} />,
+    plan: (close) => <PlanLimits ctx={ctx} agent={agent} onSettings={() => (close(), ctx.openSettings('models'))} />,
+  };
 }
 
 /**
@@ -1757,34 +1771,18 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
 }
 
 /** The lead's (or bot's) model, saved on the project, so new tasks start on it too unless the lead picks another. */
-function LeadModel({ ctx, project }: { ctx: Ctx; project: Project }) {
+function leadNext(ctx: Ctx, project: Project): NextControls {
   const agent = project.agent || 'claude';
   const moved = !!project.leadSessionId && (project.leadSessionAgent || 'claude') !== agent;
-  return (
-    <ModelPicker
-      ctx={ctx}
-      agent={agent}
-      model={project.model}
-      effort={project.effort}
-      path={`/api/projects/${project.id}`}
-      note={moved ? `The next message starts on ${agentLabel(agent)}, with the conversation so far.` : 'Applies from your next message. New tasks start on it too.'}
-    />
-  );
+  const note = moved ? `The next message starts on ${agentLabel(agent)}, with the conversation so far.` : 'Applies from your next message. New tasks start on it too.';
+  return nextControls(ctx, agent, project.model, project.effort, `/api/projects/${project.id}`, note);
 }
 
 /** The task's own model. */
-function TaskModel({ ctx, task }: { ctx: Ctx; task: Task }) {
+function taskNext(ctx: Ctx, task: Task): NextControls {
   const agent = task.agent || 'claude';
-  return (
-    <ModelPicker
-      ctx={ctx}
-      agent={agent}
-      model={task.model}
-      effort={task.effort}
-      path={`/api/tasks/${task.id}`}
-      note={!task.sessionId || agent === (task.sessionAgent || 'claude') ? 'Applies from the task’s next turn.' : `Its next turn starts on ${agentLabel(agent)}, with the conversation so far.`}
-    />
-  );
+  const note = !task.sessionId || agent === (task.sessionAgent || 'claude') ? 'Applies from the task’s next turn.' : `Its next turn starts on ${agentLabel(agent)}, with the conversation so far.`;
+  return nextControls(ctx, agent, task.model, task.effort, `/api/tasks/${task.id}`, note);
 }
 
 // ---------- board ----------

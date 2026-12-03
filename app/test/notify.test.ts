@@ -246,7 +246,7 @@ describe('the app', () => {
   let tmp: string;
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-  it('notifies a finished reply and a Ready task, and puts the needs-you count on the badge', { timeout: 20_000 }, async () => {
+  it('notifies a Ready task but not a quiet "started a task" reply, and puts the needs-you count on the badge', { timeout: 20_000 }, async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-notify-'));
     const shown: PushNote[] = [];
     const badges: number[] = [];
@@ -268,9 +268,11 @@ describe('the app', () => {
       await api('POST', `/api/projects/${p.id}/seen`);
       await api('POST', `/api/projects/${p.id}/messages`, { text: 'design a feature' });
       await app.orch.idle();
-      for (let i = 0; i < 50 && shown.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 50 && !shown.some((n) => n.kind === 'ready'); i++) await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 100));
       const s = await api('GET', '/api/state');
-      expect(shown.map((n) => n.kind).sort()).toEqual(['done', 'ready']);
+      // The lead's "I started a task" line is quiet (the card says it), so only the Ready task pings.
+      expect(shown.map((n) => n.kind).sort()).toEqual(['ready']);
       expect(shown.find((n) => n.kind === 'ready')).toMatchObject({ category: 'READY', taskId: s.tasks[0].id, title: s.tasks[0].title });
       expect(badges.every((b) => b === 0)).toBe(true);
       // Looking at that task in a focused window, a new one for it isn't shown; the viewing call is local only.

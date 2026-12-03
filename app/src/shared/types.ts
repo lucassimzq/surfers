@@ -649,6 +649,12 @@ export interface Message {
    */
   progress?: true;
   /**
+   * For role 'run' or 'assistant' in a lead or bot chat: part of a turn that only started tasks hanging under your
+   * message, whose cards already say so (quietTurn in shared/bot-threads.ts). Chats leave it out; it never counts as
+   * unread or notifies. Kept for the record.
+   */
+  quiet?: true;
+  /**
    * For role 'system' in a task chat: a line about a request the task passed to its lead (hand_to_lead).
    * 'passed' when it went; then 'started' (taskId: the task the lead started) or 'replied' (the lead answered in its chat).
    * A tap opens that task, or the lead chat.

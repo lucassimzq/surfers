@@ -1,7 +1,7 @@
 # One command each. `make dev` is the one you want.
-# The iPhone simulator on the newest runtime, by id. simctl lists runtimes oldest first, and Xcode 27 would not run
-# tests on older ones (17.5 was refused, 26.5 hung at launch), so take the last one. Override with SIM_ID=<udid>. No parentheses in the patterns: make would read them as the end of $(shell).
-SIM_ID ?= $(shell xcrun simctl list devices available 2>/dev/null | grep -E '^ +iPhone ' | tail -1 | grep -oE '[0-9A-F-]{36}')
+# make test runs on its own simulator, "Surfers test (iOS <newest>)", made on first use (see scripts/sim-test.sh).
+# Override with SIM_ID=<udid>.
+export SIM_ID
 
 # Your iPhone, for `make phone`: the first one plugged in or on the same Wi-Fi. Override with PHONE_ID=<udid>.
 PHONE_ID ?= $(shell xcrun devicectl list devices 2>/dev/null | grep -E 'available.*iPhone.*physical' | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}|[0-9a-f]{40}')
@@ -24,16 +24,13 @@ project: ## Make the Xcode project from project.yml (installs XcodeGen with Home
 build: project ## Build for the simulator, without opening Xcode
 	xcodebuild -project Surfers.xcodeproj -scheme Surfers -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO
 
-# Shuts the simulator down afterwards (pass or fail) if the test run booted it: simulators left running for hours
-# can stop the Mac's speakers until coreaudiod restarts.
+# scripts/sim-test.sh checks the simulator first (a broken one crash-loops PosterBoard and fills the Mac with crash
+# reports; the test simulator gets wiped then), runs one test run at a time on it, and shuts it down afterwards even
+# when stopped: simulators left running for hours can also stop the Mac's speakers until coreaudiod restarts.
 # TEST_FLAGS: CI passes -resultBundlePath <path> to keep the results, so failures can be listed afterwards.
 TEST_FLAGS ?= -quiet
-test: project ## Run the tests on a simulator
-	@was=$$(xcrun simctl list devices booted | grep -c '$(SIM_ID)'); \
-	xcodebuild -project Surfers.xcodeproj -scheme Surfers -destination 'platform=iOS Simulator,id=$(SIM_ID)' $(TEST_FLAGS) test CODE_SIGNING_ALLOWED=NO; \
-	code=$$?; \
-	if [ "$$was" = 0 ]; then xcrun simctl shutdown '$(SIM_ID)' 2>/dev/null; fi; \
-	exit $$code
+test: project ## Run the tests on the test simulator (SIM_ID=<udid> for another)
+	@scripts/sim-test.sh $(TEST_FLAGS)
 
 # Optimized, because the unoptimized build was 2 to 5 times slower at taking the Mac's updates and felt choppy while
 # bots worked (2026-11-27). Still the Debug configuration, so signing, the APNs sandbox and the bundle stay as they
