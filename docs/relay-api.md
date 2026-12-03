@@ -32,7 +32,7 @@ Make a random `nonce` (16 to 128 characters), ask `ASAuthorizationAppleIDProvide
 
 ### Email code
 
-1. `POST /v1/auth/email/start` `{ email }` → `200 { sent: true, expiresAt }`. `400 bad_email`, `429 slow_down` (5 codes an hour per address, 20 per IP), `502 email_failed`, `503 email_not_set_up`. The test relay adds `testCode`.
+1. `POST /v1/auth/email/start` `{ email }` → `200 { sent: true, expiresAt }`. `400 bad_email`, `429 slow_down` (5 codes an hour per address, 20 per IP), `502 email_failed`, `503 email_not_set_up`, `503 email_busy` (500 codes a day for everyone, or the sending quota is used up; try later). Show the `message`. The test relay adds `testCode` and sends nothing.
 2. `POST /v1/auth/email/verify` `{ email, code, device }` → `200` signed in. `400 wrong_code` with `triesLeft`; `410 expired` (10 minutes, 5 wrong tries, or used). Send the code as soon as the 6th digit is typed. On the iPhone, mark the field `.oneTimeCode` so "From Mail" fills it.
 
 ### Signed in

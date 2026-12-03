@@ -102,7 +102,7 @@ dev: install ## Hot reload while coding the UI or server (browser on 5173)
 ##@ Relay server (accounts and devices, replaces Tailscale; see relay/README.md)
 
 relay-dev: relay/node_modules/.installed relay/.dev.vars ## Run the relay on this computer (localhost:8787) with a test sign-in
-	cd relay && npx wrangler d1 migrations apply DB --local && npx wrangler dev --ip 127.0.0.1 --port 8787
+	cd relay && npx wrangler d1 migrations apply DB --local && npx wrangler dev --ip 127.0.0.1 --port 8787 --local-upstream 127.0.0.1:8787
 
 relay-e2e: build ## Mac and a stand-in iPhone through the relay running from `make relay-dev` (needs Playwright)
 	cd $(APP) && node test/relay-e2e.mjs

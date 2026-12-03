@@ -107,7 +107,8 @@ describe('sign-in', () => {
 
   it('does not offer the test sign-in on a real host', async () => {
     const res = await SELF.fetch('https://relay.example.com/');
-    expect(((await res.json()) as { signIn: string[] }).signIn).toEqual([]);
+    // Only what wrangler.jsonc sets up for real: email codes through the send_email binding.
+    expect(((await res.json()) as { signIn: string[] }).signIn).toEqual(['email']);
     const start = await SELF.fetch('https://relay.example.com/v1/auth/start', {
       method: 'POST',
       body: JSON.stringify({ provider: 'test', challenge: 'a'.repeat(43) }),

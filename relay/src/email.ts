@@ -4,7 +4,9 @@
 // 2. The person types the 6-digit code from the email (the iPhone fills it from Mail).
 // 3. App: POST /v1/auth/email/verify { email, code, device }    -> same answer as /v1/auth/finish
 //
-// A code lasts 10 minutes and allows 5 tries. Only a salted hash is kept. Sending is limited per address and per IP.
+// A code lasts 10 minutes and allows 5 tries. Only a salted hash is kept. Sending is limited per address, per IP and
+// per day for everyone together (EMAIL_DAILY_LIMIT), so a script can't spend the domain's sending reputation.
+// The test sign-in (localhost, *.test) answers the code instead of sending it, even with a way to send set up.
 
 import { parseDevice } from './accounts';
 import { signedIn, testSignInAllowed } from './auth';
@@ -13,6 +15,10 @@ import { type Env, fail, ipOf, json, now, randomId, rateLimit, readJson, sameStr
 export const CODE_TTL_MS = 10 * 60 * 1000;
 export const MAX_TRIES = 5;
 const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** Codes emailed per day across all addresses, unless EMAIL_DAILY_LIMIT says otherwise. */
+export const DAILY_LIMIT = 500;
+const BUSY = 'Email sign-in is busy right now. Try again in a little while.';
 
 /** Lower-cased, trimmed, and roughly the shape of an address. Null when it isn't. */
 export function cleanEmail(v: unknown): string | null {
@@ -38,6 +44,10 @@ export async function emailStart(env: Env, req: Request): Promise<Response> {
   if (!(await rateLimit(env, `send:email:${email}`, 5, HOUR)) || !(await rateLimit(env, `send:ip:${ip}`, 20, HOUR))) {
     return fail(429, 'slow_down', 'Too many codes sent. Wait a few minutes and try again.');
   }
+  if (!test && !(await rateLimit(env, 'send:all', dailyLimit(env), DAY))) {
+    console.error('email daily limit reached', dailyLimit(env));
+    return fail(503, 'email_busy', BUSY);
+  }
   const code = sixDigits();
   const salt = randomId(12);
   const t = now();
@@ -48,13 +58,19 @@ export async function emailStart(env: Env, req: Request): Promise<Response> {
     .bind(email, await hashCode(email, code, salt), salt, t, t + CODE_TTL_MS)
     .run();
   await env.DB.prepare('DELETE FROM email_codes WHERE expires_at < ?').bind(t).run();
-  if (test && !env.EMAIL && !env.RESEND_API_KEY) return json({ sent: true, expiresAt: t + CODE_TTL_MS, testCode: code });
+  if (test) return json({ sent: true, expiresAt: t + CODE_TTL_MS, testCode: code });
   const sent = await sendCode(env, email, code);
-  if (!sent) {
+  if (sent !== 'sent') {
     await env.DB.prepare('DELETE FROM email_codes WHERE email = ?').bind(email).run();
+    if (sent === 'busy') return fail(503, 'email_busy', BUSY);
     return fail(502, 'email_failed', 'We couldn’t send the email. Check the address and try again.');
   }
   return json({ sent: true, expiresAt: t + CODE_TTL_MS });
+}
+
+function dailyLimit(env: Env): number {
+  const n = Number(env.EMAIL_DAILY_LIMIT);
+  return Number.isInteger(n) && n > 0 ? n : DAILY_LIMIT;
 }
 
 export async function emailVerify(env: Env, req: Request): Promise<Response> {
@@ -96,24 +112,29 @@ export function codeEmail(code: string) {
   return { subject, text, html };
 }
 
-async function sendCode(env: Env, to: string, code: string, fetcher: typeof fetch = fetch): Promise<boolean> {
+/** Cloudflare's answers that mean "not now" rather than "not this address". */
+const BUSY_CODES = new Set(['E_DAILY_LIMIT_EXCEEDED', 'E_RATE_LIMIT_EXCEEDED']);
+
+async function sendCode(env: Env, to: string, code: string, fetcher: typeof fetch = fetch): Promise<'sent' | 'busy' | 'failed'> {
   const from = env.EMAIL_FROM || 'Surfers <hello@heysurfers.com>';
   const { subject, text, html } = codeEmail(code);
   try {
     if (env.EMAIL) {
       const m = /^(.*)<([^>]+)>$/.exec(from);
       await env.EMAIL.send({ to, from: m ? { name: m[1]!.trim(), email: m[2]!.trim() } : from, subject, text, html });
-      return true;
+      return 'sent';
     }
     const res = await fetcher('https://api.resend.com/emails', {
       method: 'POST',
       headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
       body: JSON.stringify({ from, to: [to], subject, text, html }),
     });
-    if (!res.ok) console.error('resend refused', res.status, await res.text().catch(() => ''));
-    return res.ok;
+    if (res.ok) return 'sent';
+    console.error('resend refused', res.status, await res.text().catch(() => ''));
+    return res.status === 429 ? 'busy' : 'failed';
   } catch (err) {
-    console.error('email send failed', (err as { code?: string }).code ?? err);
-    return false;
+    const c = (err as { code?: string }).code;
+    console.error('email send failed', c ?? err);
+    return c && BUSY_CODES.has(c) ? 'busy' : 'failed';
   }
 }

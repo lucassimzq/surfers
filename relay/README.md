@@ -56,13 +56,15 @@ It stores `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` as secrets. The topic is 
 
 ## Email codes
 
-The relay emails 6-digit sign-in codes (`src/email.ts`). Codes last 10 minutes and allow 5 tries; one address gets at most 5 codes an hour and one IP 20. It needs a domain on Cloudflare DNS:
+The relay emails 6-digit sign-in codes (`src/email.ts`) through Cloudflare Email Service; the `send_email` binding `EMAIL` is on in `wrangler.jsonc`. Codes last 10 minutes and allow 5 tries; one address gets at most 5 codes an hour, one IP 20, and everyone together 500 a day (`vars.EMAIL_DAILY_LIMIT` changes it). Past that, or when Cloudflare says its own daily quota is used up, the apps show "busy" (`503 email_busy`).
 
-1. Cloudflare dashboard, Email, Email Service: onboard the domain (it adds the DNS records). Needs the Workers Paid plan.
-2. In `wrangler.jsonc`, uncomment `"send_email": [{ "name": "EMAIL" }]`; it uses `vars.EMAIL_FROM` (already `"Surfers <hello@heysurfers.com>"`).
-3. `make relay-deploy`. `GET /` now lists `email`.
+Once, before the first deploy with the binding:
 
-Fallback: `npx wrangler secret put RESEND_API_KEY` sends through Resend instead (still needs a domain verified there). Locally, the test relay answers `testCode` instead of sending.
+1. **Workers Paid** (Workers & Pages, Plans). The free plan only emails verified destination addresses, so strangers would get nothing. Paid includes 3,000 emails a month, then $0.35 per 1,000.
+2. Compute, Email Service, Email Sending, **Onboard Domain**, pick the domain, Done. It adds MX and SPF on `cf-bounce.<domain>`, DKIM on `cf-bounce._domainkey.<domain>`, and `_dmarc` (`p=reject`) if there's none. The root MX and SPF (forwarding) stay as they are.
+3. `make relay-deploy`. `GET /` now lists `email`. Codes come from `vars.EMAIL_FROM` (`"Surfers <hello@heysurfers.com>"`).
+
+No secret is needed. Fallback: `npx wrangler secret put RESEND_API_KEY` sends through Resend when there's no binding (still needs a domain verified there). Locally (`make relay-dev`) and in tests, the test relay answers `testCode` instead of sending, even with the binding.
 
 ## Sign in with Apple
 

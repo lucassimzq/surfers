@@ -23,6 +23,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** The address codes come from, like "Surfers <hello@heysurfers.com>". */
   EMAIL_FROM?: string;
+  /** Codes emailed per day across everyone (default 500 in email.ts). A guard against scripts, not a quota. */
+  EMAIL_DAILY_LIMIT?: string;
   /** "1": a new device waits until a device already on the account allows it. Off until the new apps are out. */
   DEVICE_APPROVAL?: string;
   /** Cloudflare Access in front of /admin: the team domain (me.cloudflareaccess.com) and the app's AUD tag. */
