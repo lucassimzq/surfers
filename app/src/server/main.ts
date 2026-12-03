@@ -407,6 +407,13 @@ export async function startApp(opts: AppOptions = {}) {
   relayLink.onHook = (ev) => {
     void orch.fireWebhook({ routineId: ev.routineId, event: ev.event, body: ev.body }).catch((e) => console.error('[webhook]', e));
   };
+  relayLink.onPrNudge = (nudge) => {
+    void orch.handlePrNudge(nudge).catch((e) => console.error('[pr-nudge]', e));
+  };
+  relayLink.onGitHubAppChange = () => {
+    orch.reschedulePrs();
+  };
+  orch.isWebhookCovered = (owner, repo) => relayLink.isRepoCoveredByWebhook(owner, repo);
   // Tasks get computer_ tools when their project uses a sandbox, here or on a paired remote server.
   orch.computerFor = async (p, task) => {
     const [kind, a] = (p.computer || '').split(':');
@@ -1120,6 +1127,16 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/projects\/([\w-]+)\/data\/mutate$/, async (m, b) => orch.mutateData(m[1], b as unknown as import('../shared/types.js').DataMutation)],
     ['POST', /^\/api\/messages\/([\w-]+)\/undo-data$/, async (m) => orch.undoData(m[1])],
     ['POST', /^\/api\/prs\/refresh$/, async () => orch.refreshPrs()],
+    // Instant GitHub PR webhooks via the official Surfers GitHub App on Relay.
+    ['GET', /^\/api\/github\/app$/, async () => relayLink.refreshGitHubApp()],
+    ['POST', /^\/api\/github\/app\/install$/, async () => {
+      const r = await relayLink.startGitHubAppInstall();
+      try {
+        openExternal(r.url);
+      } catch {}
+      return r;
+    }],
+    ['DELETE', /^\/api\/github\/app\/(\d{1,20})$/, async (m) => relayLink.removeGitHubAppInstall(m[1])],
     ['POST', /^\/api\/open-external$/, async (_m, b) => openExternal(String(b.url || ''))],
     // Sandbox computers, through Docker on this Mac.
     ['GET', /^\/api\/computers$/, async () => computers()],

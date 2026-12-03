@@ -362,4 +362,27 @@ describe('the PR workspace endpoints', () => {
     expect(s.prs[0].autoMerge).toBeUndefined();
     expect(s.tasks.find((t: any) => t.id === task.id).status).toBe('done');
   });
+
+  it('handles a targeted PR webhook nudge immediately without waiting for the poll timer', async () => {
+    checkRunState = 'pending';
+    nativeAutoMergeOk = false;
+    const { task, pr } = await taskWithPr();
+    await app.orch.refreshPrs();
+    await api('POST', `/api/prs/${pr.id}/auto-merge`, { method: 'squash' });
+
+    // Unrelated repo nudge does nothing.
+    calls = [];
+    const miss = await app.orch.handlePrNudge({ repo: 'other/repo', prNumber: 7, event: 'check_run', action: 'completed', at: Date.now() });
+    expect(miss).toEqual({ checked: 0 });
+    expect(calls).toEqual([]);
+
+    // Matching PR nudge immediately checks ONLY this PR and fires app-side auto-merge.
+    checkRunState = 'pass';
+    const hit = await app.orch.handlePrNudge({ repo: 'me/app', prNumber: 7, headSha: 'abc', event: 'check_run', action: 'completed', at: Date.now() });
+    expect(hit).toEqual({ checked: 1 });
+    const s = await api('GET', '/api/state');
+    expect(mergedViaApi).toBe(true);
+    expect(s.prs[0].state).toBe('merged');
+    expect(s.tasks.find((t: any) => t.id === task.id).status).toBe('done');
+  });
 });

@@ -977,6 +977,24 @@ export interface PrAutoMerge {
   paused?: string;
 }
 
+/** Linked Surfers GitHub App installation on the Relay for instant E2E-sealed PR webhooks. */
+export interface GitHubAppInstallation {
+  installationId: string;
+  accountLogin?: string;
+  /** '*' when installed on all repositories, or an array of lowercase 'owner/repo' strings. */
+  repos: '*' | string[];
+  updatedAt: number;
+}
+
+/** GET /api/github/app */
+export interface GitHubAppStatus {
+  relaySignedIn: boolean;
+  relayConnected: boolean;
+  configured: boolean;
+  slug?: string;
+  installations: GitHubAppInstallation[];
+}
+
 export interface PullRequest {
   id: string;
   projectId: string;

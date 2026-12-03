@@ -60,7 +60,7 @@ export type AskCrew = (taskId: string, text: string) => Promise<unknown> | void;
 
 // ---------- diff ----------
 
-function DiffCode({ path, diff, comments, onAsk, flash }: { path: string; diff: DiffText; comments: PrComment[]; onAsk?: (c: PrComment) => void; flash?: number }) {
+function DiffCode({ path, diff, comments, onAsk, flash, wrap = true }: { path: string; diff: DiffText; comments: PrComment[]; onAsk?: (c: PrComment) => void; flash?: number; wrap?: boolean }) {
   const lines = useMemo(() => parseUnifiedDiff(diff.diff), [diff.diff]);
   const [coloured, setColoured] = useState<(string | null)[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -82,7 +82,7 @@ function DiffCode({ path, diff, comments, onAsk, flash }: { path: string; diff: 
   if (!lines.length) return <div className="df-empty">No line changes in this file.</div>;
   const placed = new Set<string>();
   return (
-    <div className="df-code mono" role="region" aria-label={`Diff of ${path}`} ref={box}>
+    <div className={'df-code mono ' + (wrap ? 'wrap' : 'nowrap')} role="region" aria-label={`Diff of ${path}`} ref={box}>
       {lines.map((l, i) => {
         const notes = commentsAt(l, comments);
         notes.forEach((c) => placed.add(c.id));
@@ -151,6 +151,33 @@ function CheckIcon({ state }: { state: PrCheck['state'] }) {
   if (state === 'running') return <i className="prw-spin" aria-label="Running" />;
   return <span className={'prw-ck ' + k.cls} aria-label={state}><Icon name={k.icon} size={13} sw={1.9} /></span>;
 }
+
+function hostIcon(host: PullRequest['host']): 'github' | 'bitbucket' | null {
+  return host === 'github' ? 'github' : host === 'bitbucket' ? 'bitbucket' : null;
+}
+
+function hostName(host: PullRequest['host']): string {
+  return host === 'bitbucket' ? 'Bitbucket' : 'GitHub';
+}
+
+function BranchPill({ branch, base }: { branch: string; base: string }) {
+  return (
+    <button
+      type="button"
+      className="prw-branch-pill mono"
+      data-tip="Copy branch name"
+      aria-label={`Branch ${branch} into ${base}`}
+      onClick={() => void copyText(branch).then((ok) => ok && toast('Copied branch name'))}
+    >
+      <Icon name="git" size={12} />
+      <span className="prw-branch-src" title={branch}>{branch}</span>
+      <span className="prw-branch-arr" aria-hidden="true">→</span>
+      <span className="prw-branch-tgt">{base}</span>
+    </button>
+  );
+}
+
+const DIFF_WRAP_KEY = 'surfers.prDiffWrap';
 
 const STATUS_LETTER: Record<string, string> = { A: 'Added', M: 'Changed', D: 'Deleted', R: 'Renamed' };
 
@@ -334,27 +361,34 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
         ) : navMode === 'single' ? (
           <div className="prw-crumb">
             {entry.kind === 'pr' ? <PrDot pr={entry.pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
+            {entry.kind === 'pr' && hostIcon(entry.pr.host) && <Icon name={hostIcon(entry.pr.host)!} size={13} className="prw-host-ic" />}
             <span className="mono">{entry.kind === 'pr' ? prLabel(entry.pr) : `${entry.repo.folderName} · not in a PR`}</span>
           </div>
         ) : navMode === 'pills' ? (
           <div className="prw-tabs" role="tablist" aria-label="Pull requests">
-            {entries.map((x) => (
-              <button
-                key={x.key}
-                type="button"
-                role="tab"
-                aria-selected={x === entry}
-                className={'prw-tab rich' + (x === entry ? ' on' : '') + (x.kind === 'pr' && x.pr.state === 'merged' ? ' merged' : '')}
-                onClick={() => setKey(x.key)}
-                title={x.kind === 'pr' ? `${x.pr.title || prLabel(x.pr)} (${prLabel(x.pr)})` : `${x.repo.folderName}: not in a pull request yet`}
-              >
-                {x.kind === 'pr' ? <PrDot pr={x.pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
-                <span className="prw-tab-txt">
-                  <span className="prw-tab-title">{x.kind === 'pr' ? x.pr.title || prLabel(x.pr) : `${x.repo.folderName} · not in a PR`}</span>
-                  <span className="prw-tab-sub mono">{x.kind === 'pr' ? prLabel(x.pr) : 'Local changes'}</span>
-                </span>
-              </button>
-            ))}
+            {entries.map((x) => {
+              const hi = x.kind === 'pr' ? hostIcon(x.pr.host) : null;
+              return (
+                <button
+                  key={x.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={x === entry}
+                  className={'prw-tab rich' + (x === entry ? ' on' : '') + (x.kind === 'pr' && x.pr.state === 'merged' ? ' merged' : '')}
+                  onClick={() => setKey(x.key)}
+                  title={x.kind === 'pr' ? `${x.pr.title || prLabel(x.pr)} (${prLabel(x.pr)})` : `${x.repo.folderName}: not in a pull request yet`}
+                >
+                  {x.kind === 'pr' ? <PrDot pr={x.pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
+                  <span className="prw-tab-txt">
+                    <span className="prw-tab-title">{x.kind === 'pr' ? x.pr.title || prLabel(x.pr) : `${x.repo.folderName} · not in a PR`}</span>
+                    <span className="prw-tab-sub mono">
+                      {hi && <Icon name={hi} size={11} className="prw-host-ic" />}
+                      {x.kind === 'pr' ? prLabel(x.pr) : 'Local changes'}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="prw-sw-wrap">
@@ -404,12 +438,14 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
                       <div className="prw-pop-glbl">{g.label} · {g.prs.length}</div>
                       {g.prs.map((r) => {
                         const k = 'pr:' + r.id;
+                        const hi = hostIcon(r.host);
                         return (
                           <button key={k} type="button" role="option" aria-selected={entry?.key === k} className={'prw-pop-row' + (entry?.key === k ? ' on' : '')} onClick={() => pickEntry(k)}>
                             <PrDot pr={r} />
                             <span className="prw-pop-main">
                               <span className="prw-pop-t">{r.title || prLabel(r)}</span>
                               <span className="prw-pop-m">
+                                {hi && <Icon name={hi} size={11} className="prw-host-ic" />}
                                 <span className="mono">{prLabel(r)}</span>
                                 <span>· {prStatus(r)}</span>
                                 {r.autoMerge && !r.autoMerge.paused && <span>· Auto-merge</span>}
@@ -582,6 +618,9 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const askAnswer = (c: { user: string; body?: string; path?: string; line?: number }) =>
     send(`Answer ${c.user}'s review on ${label}${c.path ? ` (${c.path}${c.line ? ':' + c.line : ''})` : ''}: "${(c.body || '').replace(/\s+/g, ' ').slice(0, 400)}". Make the change if it's right, and reply on the pull request either way.`);
 
+  const hi = hostIcon(pr.host);
+  const hName = hostName(pr.host);
+
   return (
     <div className="prw-pane">
       <div className="prw-head">
@@ -590,60 +629,110 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
           <div className="prw-acts">
             {opened && pr.number && amArmed ? (
               <button type="button" className="btn small prw-auto armed" disabled={amBusy} onClick={() => void cancelAutoMerge()}>
-                {amBusy ? 'Cancelling…' : 'Cancel auto-merge'}
+                <Icon name="close" size={13} /> {amBusy ? 'Cancelling…' : 'Cancel auto-merge'}
               </button>
             ) : opened && pr.number && (stage === 'run' || stage === 'blocked') ? (
               <button type="button" className="btn small prw-auto" disabled={amBusy} data-tip="Enables GitHub auto-merge, or merges from Surfers once CI passes" onClick={() => void armAutoMerge()}>
-                {amBusy ? 'Arming…' : 'Merge when CI passes'}
+                <Icon name="clock" size={13} /> {amBusy ? 'Arming…' : 'Auto-merge'}
               </button>
             ) : opened ? (
               <button type="button" className="btn small prw-merge" disabled={stage === 'fail' || stage === 'conflicts' || stage === 'draft'} data-tip="Asks the crew to merge it" onClick={() => send(`Merge ${label} (${pr.url}).`)}>
                 <Icon name="merged" size={14} /> Merge
               </button>
             ) : null}
-            {opened && stage === 'fail' && <button type="button" className="btn small prw-crew" onClick={() => askFix()}>Ask crew: fix checks</button>}
-            {opened && stage === 'conflicts' && <button type="button" className="btn small prw-crew" onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`)}>Ask crew: fix conflicts</button>}
-            {pr.state === 'untracked' && <button type="button" className="btn small prw-crew" onClick={() => send(`Open the pull request for ${pr.branch || label}.`)}>Ask crew: open it</button>}
+            {opened && stage === 'fail' && (
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to fix failing checks" onClick={() => askFix()}>
+                <Icon name="reload" size={13} /> Fix checks
+              </button>
+            )}
+            {opened && stage === 'conflicts' && (
+              <button type="button" className="btn small prw-crew" data-tip={`Asks the crew to fix conflicts with ${base}`} onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`)}>
+                <Icon name="git" size={13} /> Fix conflicts
+              </button>
+            )}
+            {pr.state === 'untracked' && (
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open this pull request" onClick={() => send(`Open the pull request for ${pr.branch || label}.`)}>
+                <Icon name="pr" size={13} /> Open PR
+              </button>
+            )}
+            {pr.url && (
+              <button
+                type="button"
+                className="iconbtn prw-host-btn"
+                aria-label={`Open on ${hName}`}
+                data-tip={`Open on ${hName}`}
+                onClick={() => ctx.openLink(pr.projectId, pr.url, 'external', true)}
+              >
+                <Icon name={hi || 'link'} size={15} />
+              </button>
+            )}
             <button type="button" className="iconbtn" aria-label="More" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
           </div>
         </div>
         <div className="prw-meta">
           <span className={'prw-chip ' + stage}><PrWords pr={pr} /></span>
           {am && <span className={'prw-chip ' + (am.paused ? 'fail' : 'auto')}>{autoMergeLabel(am)}</span>}
-          {pr.branch && <span className="mono">{pr.branch} → {base}</span>}
-          {d?.commits !== undefined && <span>· {d.commits} commit{d.commits === 1 ? '' : 's'}</span>}
-          {d?.createdAt && <span>· opened {ago(d.createdAt)}{d.author ? ` by ${d.author}` : ''}</span>}
-          {showTask && task && <span>· {task.title}</span>}
-          {pr.url && (
-            <button type="button" className="linkbtn inline prw-gh" onClick={() => ctx.openLink(pr.projectId, pr.url, 'external', true)}>
-              {pr.host === 'bitbucket' ? 'Bitbucket' : 'GitHub'} <Icon name="link" size={12} />
-            </button>
-          )}
+          {pr.branch && <BranchPill branch={pr.branch} base={base} />}
+          {d?.commits !== undefined && <span>{d.commits} commit{d.commits === 1 ? '' : 's'}</span>}
+          {d?.createdAt && <span>· {ago(d.createdAt)}{d.author ? ` by ${d.author}` : ''}</span>}
+          {showTask && task && task.title.trim() !== (pr.title || '').trim() && <span>· {task.title}</span>}
         </div>
       </div>
 
       <div className="prw-strip">
-        <button type="button" className="prw-s" onClick={() => setSub('checks')}>
-          <b>{fails.length ? <CheckIcon state="fail" /> : running ? <CheckIcon state="running" /> : checks.length ? <CheckIcon state="pass" /> : null}Checks</b>
-          <span>{d ? checkCounts(checks) : pr.number ? 'Asking…' : 'Not opened yet'}</span>
+        <button
+          type="button"
+          className={'prw-sp ' + (fails.length ? 'fail' : running ? 'wait' : checks.length ? 'ok' : 'quiet')}
+          onClick={() => setSub('checks')}
+          data-tip="View checks"
+        >
+          {fails.length ? <CheckIcon state="fail" /> : running ? <CheckIcon state="running" /> : checks.length ? <CheckIcon state="pass" /> : <Icon name="check" size={13} />}
+          <span>{d ? (checks.length ? checkCounts(checks) : 'No checks') : pr.number ? 'Checking…' : 'No checks'}</span>
         </button>
-        <button type="button" className="prw-s" onClick={() => setSub('reviews')}>
-          <b><i className={'pr-dot ' + verdict.tone} aria-hidden="true" />Review</b>
-          <span>{d ? verdict.text : pr.number ? 'Asking…' : '—'}</span>
+        <button
+          type="button"
+          className={'prw-sp ' + (d ? verdict.tone : 'quiet')}
+          onClick={() => setSub('reviews')}
+          data-tip="View reviews"
+        >
+          <Icon name="chat" size={13} />
+          <span>{d ? verdict.text : pr.number ? 'Checking…' : 'No reviews'}</span>
         </button>
-        <div className="prw-s">
-          <b><i className={'pr-dot ' + (pr.mergeable === 'conflicts' ? 'fail' : behind ? 'wait' : pr.state === 'merged' ? 'merged' : 'ready')} aria-hidden="true" />Merge</b>
-          <span>{pr.state === 'merged' ? 'Merged' : pr.mergeable === 'conflicts' ? 'Has conflicts' : behind ? `${behind} behind ${base}` : pr.mergeable === 'blocked' ? 'Blocked by rules' : 'Up to date'}</span>
-        </div>
-        <button type="button" className="prw-s" onClick={() => setSub('files')}>
-          <b>{changes.data ? `${files.length} file${files.length === 1 ? '' : 's'}` : 'Files'}</b>
-          <span>{changes.data ? <><span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></> : 'Looking…'}</span>
+        <button
+          type="button"
+          className={'prw-sp ' + (pr.mergeable === 'conflicts' ? 'fail' : behind || pr.mergeable === 'blocked' ? 'wait' : pr.state === 'merged' ? 'merged' : 'ok')}
+          onClick={() => setSub('overview')}
+          data-tip="Merge status"
+        >
+          <Icon name={pr.mergeable === 'conflicts' ? 'warn' : 'merged'} size={13} />
+          <span>{pr.state === 'merged' ? 'Merged' : pr.mergeable === 'conflicts' ? 'Conflicts' : behind ? `${behind} behind ${base}` : pr.mergeable === 'blocked' ? 'Blocked' : 'Up to date'}</span>
+        </button>
+        <button
+          type="button"
+          className="prw-sp quiet"
+          onClick={() => setSub('files')}
+          data-tip="View changed files"
+        >
+          <Icon name="file" size={13} />
+          <span>
+            {changes.data ? (
+              <>
+                {files.length} {files.length === 1 ? 'file' : 'files'} <span className="df-add mono">+{added}</span> <span className="df-del mono">−{removed}</span>
+              </>
+            ) : (
+              'Files…'
+            )}
+          </span>
         </button>
       </div>
 
       <div className="prw-subs" role="tablist">
         {(['overview', 'checks', 'files', 'reviews'] as Sub[]).map((s) => (
           <button key={s} type="button" role="tab" aria-selected={tab === s} className={'prw-sub' + (tab === s ? ' on' : '')} onClick={() => setSub(s)}>
+            {s === 'overview' && <Icon name="note" size={13} />}
+            {s === 'checks' && (fails.length ? <CheckIcon state="fail" /> : running ? <CheckIcon state="running" /> : <Icon name="check" size={13} />)}
+            {s === 'files' && <Icon name="file" size={13} />}
+            {s === 'reviews' && <Icon name="chat" size={13} />}
             {s[0].toUpperCase() + s.slice(1)}
             {s === 'checks' && checks.length > 0 && <span>{checks.length}</span>}
             {s === 'files' && changes.data && <span>{files.length}</span>}
@@ -831,6 +920,9 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
   note?: string;
 }) {
   const [pick, setPick] = useState<string>(show?.path || '');
+  const [wrap, setWrap] = useState<boolean>(() => localStorage.getItem(DIFF_WRAP_KEY) !== '0');
+  const [ov, setOv] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (show) setPick(show.path);
   }, [show?.n]);
@@ -838,6 +930,39 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
   const diff = useLoad<DiffText>(file ? `f:${file.path}|${sig}` : null, () => diffOf(file!));
   const tree = useMemo(() => fileTree(files), [files]);
   const notes = (path: string) => comments.filter((c) => c.path === path).length;
+
+  const toggleWrap = () => {
+    setWrap((w) => {
+      const next = !w;
+      localStorage.setItem(DIFF_WRAP_KEY, next ? '1' : '0');
+      return next;
+    });
+  };
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || wrap) {
+      setOv({ left: false, right: false });
+      return;
+    }
+    const measure = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+      setOv((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    measure();
+    const raf = requestAnimationFrame(measure);
+    el.addEventListener('scroll', measure, { passive: true });
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener('scroll', measure);
+      ro.disconnect();
+    };
+  }, [wrap, file?.path, diff.data]);
+
   if (loading) return <div className="df-empty">Reading the changes…</div>;
   if (error) return <div className="df-empty">{error}</div>;
   if (!files.length) return <div className="df-empty">{empty}</div>;
@@ -873,14 +998,36 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
               {file.from && <span className="faint mono">from {file.from}</span>}
               <span className="df-add mono">+{file.added}</span>
               <span className="df-del mono">−{file.removed}</span>
+              <button
+                type="button"
+                className={'prw-wrap-btn' + (wrap ? ' on' : '')}
+                aria-pressed={wrap}
+                data-tip={wrap ? 'Switch to horizontal scroll' : 'Wrap long lines'}
+                onClick={toggleWrap}
+              >
+                <Icon name="wrap" size={13} /> {wrap ? 'Wrap' : 'Scroll'}
+              </button>
             </div>
-            {diff.error ? (
-              <div className="df-empty">{diff.error}</div>
-            ) : diff.data && diff.key?.startsWith(`f:${file.path}|`) ? (
-              <DiffCode path={file.path} diff={diff.data} comments={comments.filter((c) => c.path === file.path)} onAsk={onAsk} flash={show?.path === file.path ? show.line : undefined} />
-            ) : (
-              <div className="df-empty">Loading…</div>
-            )}
+            <div className={'prw-diff-body' + (ov.left ? ' ov-l' : '') + (ov.right ? ' ov-r' : '')}>
+              <div className="prw-diff-scroll" ref={scrollRef}>
+                {diff.error ? (
+                  <div className="df-empty">{diff.error}</div>
+                ) : diff.data && diff.key?.startsWith(`f:${file.path}|`) ? (
+                  <DiffCode path={file.path} diff={diff.data} comments={comments.filter((c) => c.path === file.path)} onAsk={onAsk} flash={show?.path === file.path ? show.line : undefined} wrap={wrap} />
+                ) : (
+                  <div className="df-empty">Loading…</div>
+                )}
+              </div>
+              {!wrap && ov.right && (
+                <button
+                  type="button"
+                  className="prw-overflow-cue"
+                  onClick={() => scrollRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+                >
+                  Scroll right →
+                </button>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -901,7 +1048,11 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
         <div className="prw-title">
           <b>{repo.folderName}: not in a pull request yet</b>
           <div className="prw-acts">
-            {!repo.inPlace && <button type="button" className="btn small prw-crew" onClick={() => send(`Open a pull request for your changes in ${repo.folderName}.`)}>Ask crew: open a PR</button>}
+            {!repo.inPlace && (
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open a pull request" onClick={() => send(`Open a pull request for your changes in ${repo.folderName}.`)}>
+                <Icon name="pr" size={13} /> Open PR
+              </button>
+            )}
             {w && !w.removed && (
               <button type="button" className="iconbtn" aria-label="Open in VS Code" data-tip="Open in VS Code" onClick={() => void ctx.run(() => openCopyInEditor(task.id, w))}>
                 <Icon name="code" size={16} />
@@ -911,8 +1062,8 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
         </div>
         <div className="prw-meta">
           <span className="prw-chip draft">{repo.inPlace ? 'In your folder' : repo.removed ? 'Copy removed' : 'On this Mac'}</span>
-          {repo.branch && <span className="mono">{repo.branch} → {repo.baseBranch}</span>}
-          <span>· {repo.files.length} file{repo.files.length === 1 ? '' : 's'}, <span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></span>
+          {repo.branch && <BranchPill branch={repo.branch} base={repo.baseBranch} />}
+          <span>{repo.files.length} file{repo.files.length === 1 ? '' : 's'}, <span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></span>
           {repo.uncommitted ? <span>· {repo.uncommitted} not committed</span> : null}
           {repo.behind ? <span>· {repo.behind} behind {repo.baseBranch}{repo.behindOverlap?.length ? `, ${repo.behindOverlap.length} of the same files` : ''}</span> : null}
           <span className="faint">· {task.title}</span>

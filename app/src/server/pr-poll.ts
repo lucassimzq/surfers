@@ -8,6 +8,9 @@ import type { PullRequest } from '../shared/types.js';
 export const GITHUB_ACTIVE_EVERY = 20_000;
 export const GITHUB_EVERY = 45_000;
 export const GITHUB_QUIET_EVERY = 120_000;
+/** Safety-net reconciliation interval when a GitHub repo is covered by live GitHub App webhooks via Relay. */
+export const GITHUB_WEBHOOK_EVERY = 10 * 60_000;
+export const GITHUB_WEBHOOK_AUTOMERGE_EVERY = 60_000;
 export const BITBUCKET_ACTIVE_EVERY = 60_000;
 export const BITBUCKET_EVERY = 120_000;
 /** With nothing open there is nothing to ask; this only keeps the loop alive. Opening a pull request checks at once. */
@@ -80,26 +83,40 @@ export function waitFrom(res: Response, now: number): number | undefined {
   return undefined;
 }
 
-/** How often one pull request is checked: faster when CI is running or auto-merge is armed, slower for drafts or waiting-on-review. */
-export function everyFor(target: PullRequest['host'] | Pick<PullRequest, 'host' | 'checks' | 'draft' | 'mergeable' | 'autoMerge'>, hints?: HostHints): number {
+/** How often one pull request is checked: 10-min safety net when covered by live GitHub webhooks, else faster when CI/auto-merge is active and slower for drafts/blocked. */
+export function everyFor(
+  target: PullRequest['host'] | Pick<PullRequest, 'host' | 'checks' | 'draft' | 'mergeable' | 'autoMerge'>,
+  hints?: HostHints,
+  opts?: { webhook?: boolean },
+): number {
   const host = typeof target === 'string' ? target : target.host;
   const active = typeof target !== 'string' && (target.checks === 'pending' || (!!target.autoMerge && !target.autoMerge.paused));
   const quiet = typeof target !== 'string' && !active && (!!target.draft || target.mergeable === 'blocked');
   if (host === 'bitbucket') return Math.max(active ? BITBUCKET_ACTIVE_EVERY : BITBUCKET_EVERY, hints?.pollMs || 0);
+  if (opts?.webhook) {
+    const appAutoMerge = typeof target !== 'string' && target.autoMerge?.mode === 'app' && !target.autoMerge.paused;
+    return Math.max(appAutoMerge ? GITHUB_WEBHOOK_AUTOMERGE_EVERY : GITHUB_WEBHOOK_EVERY, hints?.pollMs || 0);
+  }
   const base = active ? GITHUB_ACTIVE_EVERY : quiet ? GITHUB_QUIET_EVERY : GITHUB_EVERY;
   return Math.max(base, hints?.pollMs || 0);
 }
 
 /** When a pull request may next be asked about: its own schedule, or later if its host is rate limiting us. */
-export function dueAt(pr: PullRequest, last: number | undefined, hints?: HostHints): number {
-  const own = last === undefined ? 0 : last + everyFor(pr, hints);
+export function dueAt(pr: PullRequest, last: number | undefined, hints?: HostHints, webhook = false): number {
+  const own = last === undefined ? 0 : last + everyFor(pr, hints, { webhook });
   return Math.max(own, hints?.until || 0);
 }
 
 /** How long to wait before the next round: until the first open pull request is due, else IDLE_EVERY. */
-export function nextDelay(open: PullRequest[], last: Map<string, number>, hintsOf: (h: PullRequest['host']) => HostHints | undefined, now: number): number {
+export function nextDelay(
+  open: PullRequest[],
+  last: Map<string, number>,
+  hintsOf: (h: PullRequest['host']) => HostHints | undefined,
+  now: number,
+  isWebhook?: (pr: PullRequest) => boolean,
+): number {
   if (!open.length) return IDLE_EVERY;
-  const first = Math.min(...open.map((pr) => dueAt(pr, last.get(pr.id), hintsOf(pr.host))));
+  const first = Math.min(...open.map((pr) => dueAt(pr, last.get(pr.id), hintsOf(pr.host), isWebhook ? isWebhook(pr) : false)));
   return Math.min(IDLE_EVERY, Math.max(1000, first - now));
 }
 

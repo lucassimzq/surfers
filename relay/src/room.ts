@@ -34,8 +34,42 @@ export class Room extends DurableObject<Env> {
     if (url.pathname === '/notify' && req.method === 'POST') {
       const kick = url.searchParams.get('kick');
       if (kick) for (const ws of kick === '*' ? this.ctx.getWebSockets() : this.ctx.getWebSockets(kick)) ws.close(4001, 'removed');
-      this.broadcast({ t: 'devices' });
+      const event = url.searchParams.get('event');
+      this.broadcast({ t: event === 'github_app' ? 'github_app' : 'devices' });
       return new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/pr-nudge' && req.method === 'POST') {
+      const body = (await req.json().catch(() => null)) as {
+        id?: string;
+        coalesceKey?: string;
+        byDevice?: Record<string, { epk: string; sealed: string }>;
+        at?: number;
+      } | null;
+      if (!body?.id || !body.coalesceKey || !body.byDevice) return new Response('bad request', { status: 400 });
+      const at = typeof body.at === 'number' ? body.at : Date.now();
+      const remaining: Record<string, { epk: string; sealed: string }> = { ...body.byDevice };
+      let delivered = false;
+      for (const [deviceId, box] of Object.entries(body.byDevice)) {
+        const sockets = this.ctx.getWebSockets(deviceId).filter((ws) => this.isOpen(ws));
+        if (!sockets.length) continue;
+        const out = JSON.stringify({ t: 'pr_nudge', id: body.id, epk: box.epk, sealed: box.sealed, at });
+        for (const ws of sockets) ws.send(out);
+        delete remaining[deviceId];
+        delivered = true;
+      }
+      // Queue only for offline Mac(s), coalesced by hashed repo#pr key so sleeping Macs don't accumulate spam.
+      if (Object.keys(remaining).length) {
+        const stored = (await this.ctx.storage.get<Record<string, { id: string; byDevice: Record<string, { epk: string; sealed: string }>; at: number }>>('pending_pr_nudges')) || {};
+        stored[body.coalesceKey] = { id: body.id, byDevice: remaining, at };
+        // Keep the 40 newest coalesced entries (drop entries older than 24h).
+        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        const kept = Object.entries(stored)
+          .filter(([, v]) => v.at >= cutoff)
+          .sort((a, b) => a[1].at - b[1].at)
+          .slice(-40);
+        await this.ctx.storage.put('pending_pr_nudges', Object.fromEntries(kept));
+      }
+      return new Response(null, { status: 204, headers: { 'x-delivered': delivered ? '1' : '0' } });
     }
     if (url.pathname === '/hook' && req.method === 'POST') {
       const payload = (await req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -71,6 +105,29 @@ export class Room extends DurableObject<Env> {
     if (queued?.length) {
       await this.ctx.storage.delete('pending_hooks');
       for (const q of queued) server.send(JSON.stringify(q));
+    }
+    // Flush any E2E-sealed PR nudges queued for this Mac while it slept.
+    const nudges = await this.ctx.storage.get<Record<string, { id: string; byDevice: Record<string, { epk: string; sealed: string }>; at: number }>>('pending_pr_nudges');
+    if (nudges) {
+      let dirty = false;
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      for (const [k, entry] of Object.entries(nudges)) {
+        if (entry.at < cutoff) {
+          delete nudges[k];
+          dirty = true;
+          continue;
+        }
+        const box = entry.byDevice[deviceId];
+        if (!box) continue;
+        server.send(JSON.stringify({ t: 'pr_nudge', id: entry.id, epk: box.epk, sealed: box.sealed, at: entry.at }));
+        delete entry.byDevice[deviceId];
+        if (!Object.keys(entry.byDevice).length) delete nudges[k];
+        dirty = true;
+      }
+      if (dirty) {
+        if (Object.keys(nudges).length) await this.ctx.storage.put('pending_pr_nudges', nudges);
+        else await this.ctx.storage.delete('pending_pr_nudges');
+      }
     }
     return new Response(null, { status: 101, webSocket: client });
   }
