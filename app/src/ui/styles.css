@@ -130,16 +130,22 @@ button, input, textarea { font: inherit; color: inherit; }
 .pgroup { display: flex; flex-direction: column; }
 .plist { overflow: visible; }
 /* Sub sessions under the open project or bot, joined by a thin rail. */
-.subs { position: relative; display: flex; flex-direction: column; margin: 2px 0 4px; }
-.subs::before { content: ''; position: absolute; left: 25px; top: 0; bottom: 14px; width: 1px; background: var(--line); }
-.srow { position: relative; display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 48px; border: 0; border-radius: 10px; background: transparent; text-align: left; width: 100%; font-size: 13px; color: var(--ink2); }
-.srow::before { content: ''; position: absolute; left: 28px; top: 50%; width: 10px; height: 1px; background: var(--line); }
+.subs { position: relative; display: flex; flex-direction: column; margin: 0 0 4px; }
+/* A task under its crew (option C, 2026-12-03): no tree line and a small indent, the status icon in front, the title
+   with its time (or a new-reply dot), and the board's line under it. The face above already says whose tasks they are. */
+.srow { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px 6px 18px; border: 0; border-radius: 10px; background: transparent; text-align: left; width: 100%; font-size: 13px; color: var(--ink2); }
+.srow > .sicon { width: 18px; margin-top: 2px; }
 .srow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink); }
 .srow[aria-current='page'] { background: var(--raised); color: var(--ink); }
+.srow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.srow-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* When any task under a bot has an unread badge, every row keeps that badge's column, so status icons line up. */
-.subs:has(.srow > .nb) .srow:not(:has(> .nb))::after { content: ''; flex: none; width: 18px; }
-/* No resize grip: the field grows with what you type (rows stay the minimum where field-sizing isn't supported). */
+.srow:has(.srow-new) .srow-name { color: var(--ink); font-weight: 560; }
+.srow-when { flex: none; font-size: 11.5px; color: var(--ink3); }
+.srow-new { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--work); }
+.srow .bmeta { font-size: 11.5px; line-height: 15px; }
+.srow .bmeta.bpr { padding: 0; background: none; font-weight: 500; display: inline-flex; align-items: center; gap: 3px; }
+.srow.app-row { align-items: center; }
 .grow textarea { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none; resize: none; field-sizing: content; min-height: 3lh; max-height: 50vh; font: inherit; line-height: 1.45; }
 #ps-job { min-height: 6lh; }
 .iconbtn { width: 30px; height: 30px; border: 0; border-radius: 10px; background: transparent; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
@@ -1261,9 +1267,9 @@ button.set-li:hover { background: var(--hover); }
 
 /* Sub sessions open downward along the rail, and close when they finish. */
 .srow { animation: row-in var(--d3) var(--e-out); }
-@keyframes row-in { from { max-height: 0; opacity: 0; transform: translateX(-8px); padding-block: 0; } to { max-height: 40px; } }
+@keyframes row-in { from { max-height: 0; opacity: 0; transform: translateX(-8px); padding-block: 0; } to { max-height: 52px; } }
 .srow.leaving { animation: row-out var(--d2) var(--e-in) forwards; pointer-events: none; }
-@keyframes row-out { from { max-height: 40px; } to { max-height: 0; opacity: 0; transform: translateX(-8px); padding-block: 0; } }
+@keyframes row-out { from { max-height: 52px; } to { max-height: 0; opacity: 0; transform: translateX(-8px); padding-block: 0; } }
 
 /* New messages settle in; older ones loaded on open do not animate. */
 .bubble.fresh { animation: msg-in var(--d2) var(--e-out); }

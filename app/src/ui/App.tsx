@@ -9,7 +9,7 @@ import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, StatusIcon, when } from './ui';
 import { ProjectAvatar } from './avatar';
-import { Board, Chat, TaskPanel, deleteTask, editNext, taskMenu } from './views';
+import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow } from './groups';
@@ -596,6 +596,8 @@ export function App() {
   const chatCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => leadScope(s, scopePid), [scopePid]));
   const scopeTask = taskId || '';
   const taskCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => taskScope(s, scopeTask), [scopeTask]));
+  // For "· 12m" on a working task's line under its crew in the sidebar.
+  const now = useMinute();
 
   if (!token) {
     return (
@@ -760,9 +762,15 @@ export function App() {
       onKeyDown={delKey(() => deleteTask(ctx, t))}
       tabIndex={leaving ? -1 : undefined}
     >
-      <span className="srow-name">{t.title}</span>
+      {/* Option C of the denser rows mock (2026-12-03): no tree line, status in front, and a second line with what it's doing, asks, its PR, or how it ended. */}
       <StatusIcon status={t.status} />
-      {taskUnread(t) && taskId !== t.id && <Badge n={1} />}
+      <span className="srow-main">
+        <span className="srow-top">
+          <span className="srow-name">{t.title}</span>
+          {taskUnread(t) && taskId !== t.id ? <span className="srow-new" aria-label="New reply" /> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
+        </span>
+        <CardMeta ctx={ctx} t={t} now={now} prIcon />
+      </span>
     </button>
   );
 

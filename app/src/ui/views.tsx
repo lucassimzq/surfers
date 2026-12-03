@@ -1800,10 +1800,10 @@ function ColHead({ c, n, as: Tag }: { c: TaskStatus; n: number; as: 'h2' | 'h3' 
   );
 }
 
-/** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. */
-function CardMeta({ ctx, t, now }: { ctx: Ctx; t: Task; now: number }) {
+/** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. The sidebar's task rows use it too. */
+export function CardMeta({ ctx, t, now, prIcon }: { ctx: Ctx; t: Task; now: number; prIcon?: boolean }) {
   const m = taskMeta(t, { prs: ctx.snap.prs, msgs: ctx.snap.messages, now });
-  if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{m.pr.text}</span>;
+  if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{prIcon && <Icon name="git-pull-request" size={12} className="bpr-ic" />}{m.pr.text}</span>;
   if (m.icon) return <span className="bmeta" data-tip={m.tip} aria-label={m.tip + ' · ' + m.text}><Icon name={m.icon} size={13} className={'bmeta-ic ic-' + m.icon} /><span className="bmeta-t">{m.text}</span></span>;
   return <span className="bmeta" title={m.text}>{m.text}</span>;
 }
@@ -1822,7 +1822,7 @@ function useColumns(ctx: Ctx, project: Project) {
 }
 
 /** The time now, updated each minute, for "· 12m" on working cards. */
-function useMinute() {
+export function useMinute() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 60_000);
