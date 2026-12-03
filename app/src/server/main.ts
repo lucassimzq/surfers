@@ -221,7 +221,7 @@ export async function startApp(opts: AppOptions = {}) {
     if (key) {
       if (!dl) void claudeForSdk.download();
       const st = claudeForSdk.state;
-      return { ready: false, plan: false, key, line: `Downloading Claude Code… ${st?.progress ?? 0}%${st?.got ? ' · ' + sizeLine(st.got, st.total) : ''}`, tone: 'work' as const, waiting: 'install' as const };
+      return { ready: false, plan: false, key, line: `Downloading Claude Code… ${st?.progress ?? 0}%${st?.got ? ' · ' + sizeLine(st.got, st.total) : ''}`, tone: 'work' as const, waiting: 'install' as const, progress: st?.progress ?? 0, since: st?.since };
     }
     let line = 'Not connected · downloads Claude Code when you connect';
     if (found?.from === 'mac') {

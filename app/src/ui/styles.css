@@ -1599,6 +1599,12 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .ag-wait { display: flex; flex-direction: column; gap: 8px; font-size: 13px; padding: 2px 0; }
 .ag-wait b { font-size: 14px; font-weight: 500; color: var(--ink); }
 .ag-wait .faint { color: var(--ink3); }
+/* An install's bar (InstallBar): full width and easy to see in the sheet, a slim line under the row in Settings. */
+/* The track is a tint of the ink, so it shows on any surface (a sheet's card is the plain track colour in dark mode). */
+.cm-bar.ag-bar { width: 100%; max-width: 220px; margin-top: 5px; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.cm-bar.ag-bar.big { max-width: none; height: 8px; border-radius: 4px; margin-top: 0; }
+.cm-bar.ag-bar.big span { border-radius: 4px; }
+.ag-wait-now { color: var(--ink2); overflow-wrap: anywhere; }
 .ag-fail { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--ink2); animation: fade var(--d2) var(--e-out); }
 .ag-fail b { font-size: 14px; font-weight: 600; color: var(--del); }
 /* Install in the Connect sheet: what will run, the command by hand, and "installed" once it's there. */

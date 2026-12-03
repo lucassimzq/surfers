@@ -531,6 +531,13 @@ export interface ChecklistItem {
   done: boolean;
 }
 
+/** How far an AI's program has got while it installs. */
+export interface InstallProgress {
+  percent?: number;
+  since?: number;
+  note?: string;
+}
+
 /** One step on a task's Next card. Tapping it sends label as the owner's message. At most one is recommended: the first. */
 export interface NextStep {
   label: string;
@@ -1504,7 +1511,12 @@ export interface AgentView {
   /** The program is on disk but couldn't start (e.g. ENOEXEC after a broken update): offer Try again and Reinstall. */
   broken?: boolean;
   /** The app is installing the agent's program from the Connect sheet (Claude Code, Grok Build, Gemini CLI), or it failed. */
-  setup?: { state: 'installing' | 'failed'; progress?: number; error?: string };
+  setup?: { state: 'installing' | 'failed'; progress?: number; error?: string; since?: number; note?: string };
+  /**
+   * While waiting is 'install', whichever way the program arrives (the app's own download, or the maker's installer):
+   * percent when the size is known (0 to 99), when it started (ms), and the installer's latest line when it says one.
+   */
+  progress?: InstallProgress;
   /** Why the last plan sign-in didn't work (ChatGPT: Codex couldn't download or start, or the sign-in failed). */
   error?: string;
   /** The models your sign-in can use, as the AI's own program last said. Empty until it has answered. */
@@ -1676,7 +1688,7 @@ export interface OpenAIView {
   chatgpt: boolean;
   key: boolean;
   /** Codex, the OpenAI app that signs in with ChatGPT. The app downloads its own copy unless you have one. */
-  codex: { state: 'missing' | 'installing' | 'ready' | 'failed'; progress?: number; error?: string };
+  codex: { state: 'missing' | 'installing' | 'ready' | 'failed'; progress?: number; error?: string; since?: number };
   /** A ChatGPT sign-in in progress in your browser, or the last one that failed. */
   signIn?: { status: 'waiting'; url?: string } | { status: 'error'; error: string };
 }

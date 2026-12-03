@@ -81,6 +81,11 @@ function readAgentModels(file: string | undefined): Map<AgentId, AgentModels> {
   return out;
 }
 
+/** An install's progress as the row carries it: only while it is still going. */
+function progressOf(s: NonNullable<AgentView['setup']>): Pick<AgentView, 'progress'> {
+  return s.state === 'installing' ? { progress: { percent: s.progress, since: s.since, note: s.note } } : {};
+}
+
 /** The same models, names, efforts and default: nothing to tell anyone about. */
 const sameList = (a: AgentModel[], b: AgentModel[]) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -146,7 +151,7 @@ export interface AgentDeps {
    * Claude's own status, from Accounts. quick: before a turn, where a sign-in seen in the last few seconds is
    * good enough (a stale one fails the turn with its own error); Settings always asks fresh.
    */
-  claude(quick?: boolean): Promise<{ ready: boolean; line: string; tone: AgentView['tone']; plan: boolean; key: boolean; waiting?: 'install'; retry?: boolean; broken?: boolean; error?: string }>;
+  claude(quick?: boolean): Promise<{ ready: boolean; line: string; tone: AgentView['tone']; plan: boolean; key: boolean; waiting?: 'install'; progress?: number; since?: number; retry?: boolean; broken?: boolean; error?: string }>;
   /** Starts the app's own download of Claude Code, for Claude on an API key. */
   claudeDownload?(): Promise<void>;
   find?: (name: string) => Promise<string | undefined>;
@@ -296,7 +301,8 @@ export class MainAgents {
     if (a === 'claude') {
       const c = await this.d.claude(quick);
       const out: AgentView = { ...shown(c.ready ? (c.plan ? 'plan' : 'key') : ''), installed: true, plan: c.plan, key: c.key, ready: c.ready, line: c.line, tone: c.tone, canPlan: true, canKey: true, waiting: c.waiting, retry: c.retry, broken: c.broken, error: c.error };
-      return c.ready || !setup ? out : { ...out, ...this.setupLine(a, setup), setup };
+      if (c.ready || !setup) return c.waiting === 'install' ? { ...out, progress: { percent: c.progress, since: c.since } } : out;
+      return { ...out, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
     }
     if (a === 'codex') {
       const v = await this.d.openai.view();
@@ -309,7 +315,7 @@ export class MainAgents {
       else if (v.chatgpt) (line = 'Connected · your ChatGPT plan through Codex'), (tone = 'ok');
       else if (key) (line = 'Connected · OpenAI API key, billed per use'), (tone = 'ok');
       else (line = v.signIn?.error || (installed ? `Not connected · Codex is on this ${MAC}` : 'Not connected · downloads Codex when you connect')), (tone = v.signIn?.error ? 'need' : '');
-      return { ...base, installed, plan: v.chatgpt, ready, line, tone, canPlan: true, canKey: true, waiting: v.signIn?.status === 'waiting' ? 'sign-in' : v.codex.state === 'installing' ? 'install' : undefined, error: v.signIn?.status === 'error' ? v.signIn.error : undefined };
+      return { ...base, installed, plan: v.chatgpt, ready, line, tone, canPlan: true, canKey: true, waiting: v.signIn?.status === 'waiting' ? 'sign-in' : v.codex.state === 'installing' ? 'install' : undefined, ...(v.signIn?.status !== 'waiting' && v.codex.state === 'installing' ? { progress: { percent: v.codex.progress ?? 0, since: v.codex.since } } : {}), error: v.signIn?.status === 'error' ? v.signIn.error : undefined };
     }
     if (a === 'grok') {
       const bin = this.d.fake ? (this.d.installs?.fakeInstalled('grok') ? '/fake/grok' : undefined) : await this.find('grok');
@@ -318,7 +324,7 @@ export class MainAgents {
       const waiting = this.waitingFor(a);
       const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
       let line: string, tone: AgentView['tone'];
-      if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, installed: false, plan, ready: false, canPlan: true, canKey: true };
+      if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: false, plan, ready: false, canPlan: true, canKey: true };
       if (!bin) (line = 'Not connected · installs Grok Build when you connect'), (tone = '');
       else if (plan) (line = 'Connected · your SuperGrok or X Premium+ plan through Grok Build'), (tone = 'ok');
       else if (key) (line = 'Connected · xAI API key, billed per use'), (tone = 'ok');
@@ -329,7 +335,7 @@ export class MainAgents {
     const bin = this.d.fake ? (process.env.SURFERS_FAKE_GEMINI !== 'missing' || this.d.installs?.fakeInstalled('gemini') ? '/fake/gemini' : undefined) : (await this.find('gemini')) || this.d.installs?.ownGemini();
     const base = shown(bin && key ? 'key' : '');
     let line: string, tone: AgentView['tone'];
-    if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, installed: false, plan: false, ready: false, canPlan: false, canKey: true };
+    if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: false, plan: false, ready: false, canPlan: false, canKey: true };
     if (!bin) (line = key ? 'Not connected · install Gemini CLI to use your key' : 'Not connected · API key only, installs Gemini CLI'), (tone = key ? 'need' : '');
     else if (key) (line = 'Connected · Gemini API key, billed by Google'), (tone = 'ok');
     else (line = `Not connected · Gemini CLI is on this ${MAC}, API key only`), (tone = '');
@@ -349,7 +355,7 @@ export class MainAgents {
     const signingIn = !!this.agySignIn;
     const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
     const out = { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), canPlan: true, canKey: true };
-    if (!bin && setup) return { ...out, ...this.setupLine(a, setup), setup };
+    if (!bin && setup) return { ...out, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
     if (signingIn) return { ...out, line: 'Finish signing in, in your browser', tone: 'work', waiting: 'sign-in' };
     if (!bin) return { ...out, line: key ? 'Not connected · installs Antigravity CLI to use your key' : 'Not connected · installs Antigravity CLI when you connect', tone: '' };
     if (plan) return { ...out, line: 'Connected · your Google AI plan through Antigravity CLI', tone: 'ok' };

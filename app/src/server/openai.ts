@@ -51,7 +51,7 @@ export class OpenAIImages {
   /** Codex's own folder: its sign-in (on a Mac only a pointer; the token is in the Keychain), sessions and images. */
   readonly home: string;
   private binRoot: string;
-  private install: { state: 'installing' | 'failed'; progress?: number; error?: string } | null = null;
+  private install: { state: 'installing' | 'failed'; progress?: number; error?: string; since?: number } | null = null;
   private login: { child?: ChildProcess; url?: string; error?: string; timer?: NodeJS.Timeout } | null = null;
   private signedIn: { at: number; value: boolean } | null = null;
   /** The download under way, so a second caller waits for it instead of going on without Codex. */
@@ -99,7 +99,7 @@ export class OpenAIImages {
   }
 
   private async downloadCodex(): Promise<void> {
-    this.install = { state: 'installing', progress: 0 };
+    this.install = { state: 'installing', progress: 0, since: Date.now() };
     try {
       if (this.fake) {
         await new Promise((r) => setTimeout(r, 300));

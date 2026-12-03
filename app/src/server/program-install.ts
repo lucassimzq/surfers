@@ -29,19 +29,42 @@ export interface InstallState {
   /** 0 to 99 while a download knows its size; missing for installers that don't say. */
   progress?: number;
   error?: string;
+  /** When it started (ms), so the sheet can say how long it has been going. */
+  since?: number;
+  /** The installer's latest line, for installers that talk while they work. */
+  note?: string;
 }
 
-/** Runs a shell command, resolving with its exit code and output. */
-export type ScriptRunner = (command: string, timeoutMs: number) => Promise<{ code: number; out: string }>;
+/** Runs a shell command, resolving with its exit code and output. onLine gets each line it prints, as it prints it. */
+export type ScriptRunner = (command: string, timeoutMs: number, onLine?: (line: string) => void) => Promise<{ code: number; out: string }>;
 
-export const runScript: ScriptRunner = (command, timeout) =>
+/** A line an installer printed, as a person would read it: no colours, no spinner frames, not too long. Empty when it says nothing. */
+export function installerLine(raw: string): string {
+  const line = raw
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+    .split(/[\r\n]/)
+    .map((l) => l.replace(/[^\P{C}\t]/gu, '').trim())
+    .filter((l) => /[\p{L}\p{N}]{2}/u.test(l))
+    .pop();
+  return line ? line.slice(0, 120) : '';
+}
+
+export const runScript: ScriptRunner = (command, timeout, onLine) =>
   new Promise((resolve) => {
     const done = (e: unknown, out: unknown, err: unknown) => resolve({ code: e ? (typeof (e as any).code === 'number' ? (e as any).code : 1) : 0, out: String(out || '') + String(err || '') });
-    // Windows: the makers' installers there are PowerShell scripts.
-    if (isWin) return void execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], { timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, done);
     // Apps opened from Finder get a bare PATH; the installers need curl, bash and the usual tools.
     const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', process.env.PATH || ''].filter(Boolean).join(':');
-    execFile('/bin/bash', ['-c', `set -o pipefail; ${command}`], { timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, PATH } }, done);
+    // Windows: the makers' installers there are PowerShell scripts.
+    const child = isWin
+      ? execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], { timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, done)
+      : execFile('/bin/bash', ['-c', `set -o pipefail; ${command}`], { timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, PATH } }, done);
+    if (!onLine) return;
+    const say = (b: Buffer | string) => {
+      const line = installerLine(String(b));
+      if (line) onLine(line);
+    };
+    child.stdout?.on('data', say);
+    child.stderr?.on('data', say);
   });
 
 const SCRIPTS: Record<'grok' | 'claude', { command: string; host: string }> = {
@@ -135,7 +158,7 @@ export class ProgramInstalls {
   install(a: Installable): Promise<void> {
     let p = this.running.get(a);
     if (!p) {
-      this.states.set(a, { state: 'installing', ...(a === 'gemini' || a === 'antigravity' ? { progress: 0 } : {}) });
+      this.states.set(a, { state: 'installing', since: Date.now(), ...(a === 'gemini' || a === 'antigravity' ? { progress: 0 } : {}) });
       p = this.work(a)
         .then(() => void this.states.delete(a))
         .catch((e) => void this.states.set(a, { state: 'failed', error: (e as Error).message || 'Something went wrong.' }))
@@ -152,7 +175,8 @@ export class ProgramInstalls {
     // Grok's installer is a bash script, with none for Windows that the app knows of.
     if (isWin && a === 'grok' && !this.o.run) throw new Error('The app can’t install Grok on Windows yet. Install it yourself from x.ai/cli, then check again.');
     const s = SCRIPTS[a];
-    const r = await (this.o.run || runScript)(s.command, 10 * 60 * 1000);
+    const st = this.states.get(a)!;
+    const r = await (this.o.run || runScript)(s.command, 10 * 60 * 1000, (line) => (st.note = line));
     if (r.code !== 0) throw new Error(scriptError(r.out, r.code, s.host));
     if (this.o.find && !(await this.o.find(a))) throw new Error(`The installer finished, but the app can’t find ${a === 'grok' ? 'grok' : 'claude'}. Open a new Terminal and run it once, then check again.`);
   }

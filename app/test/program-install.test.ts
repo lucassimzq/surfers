@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { AGY_MANIFEST, ProgramInstalls, runScript, scriptError, type ScriptRunner } from '../src/server/program-install';
+import { AGY_MANIFEST, installerLine, ProgramInstalls, runScript, scriptError, type ScriptRunner } from '../src/server/program-install';
 import { CLAUDE_SCRIPT, GROK_SCRIPT, INSTALL_PLAN } from '../src/shared/install-plan';
 import { tarProgram } from '../src/server/platform.js';
 
@@ -153,6 +153,39 @@ describe('Claude Code and Grok Build, with their makers’ scripts', () => {
     expect(scriptError('curl: (22) The requested URL returned error: 404', 22, 'claude.ai')).toBe('claude.ai didn’t send the installer. Try again later.');
     expect(scriptError('Downloading…\n\x1b[31mError: unsupported platform darwin-ppc\x1b[0m\nbye\n', 1, 'x.ai')).toBe('Error: unsupported platform darwin-ppc');
     expect(scriptError('', 2, 'x.ai')).toBe('The installer stopped (exit code 2).');
+  });
+
+  it('says when it started and passes on the installer’s latest line while it runs', async () => {
+    let go!: () => void;
+    const run: ScriptRunner = (_c, _t, onLine) => new Promise((resolve) => ((onLine?.('Downloading Claude Code 3.1.0…'), (go = () => resolve({ code: 0, out: '' })))));
+    const ins = new ProgramInstalls(path.join(tmp, 'd6'), { run, find: async () => '/x' });
+    const before = Date.now();
+    const p = ins.install('claude');
+    await new Promise((r) => setTimeout(r, 10));
+    const st = ins.state('claude')!;
+    expect(st.state).toBe('installing');
+    expect(st.since).toBeGreaterThanOrEqual(before);
+    expect(st.note).toBe('Downloading Claude Code 3.1.0…');
+    // A script doesn't know how far it is: no percent.
+    expect(st.progress).toBeUndefined();
+    go();
+    await p;
+    expect(ins.state('claude')).toBeUndefined();
+  });
+
+  it('reads an installer’s line the way a person would', () => {
+    expect(installerLine('\x1b[32mInstalling Claude Code…\x1b[0m\n')).toBe('Installing Claude Code…');
+    // The last line that says something; spinner frames and bare progress marks say nothing.
+    expect(installerLine('Setting up\r\n⠋\r\n')).toBe('Setting up');
+    expect(installerLine('#=#=#   \r###   \r')).toBe('');
+    expect(installerLine('x'.repeat(400)).length).toBe(120);
+  });
+
+  it.skipIf(WIN)('passes a real script’s lines on as it prints them', async () => {
+    const lines: string[] = [];
+    const r = await runScript('echo one; sleep 0.2; echo two >&2', 5000, (l) => lines.push(l));
+    expect(r.code).toBe(0);
+    expect(lines).toEqual(['one', 'two']);
   });
 
   it.skipIf(WIN)('runs a real shell, so a failing download in the pipe counts as failing', async () => {

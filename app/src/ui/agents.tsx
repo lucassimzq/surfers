@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort } from '../shared/types';
+import type { AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort, InstallProgress } from '../shared/types';
 import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, menuModels, pickEffort, pickModel } from '../shared/types';
 import { PlanUsageGroups } from './usage';
 import type { Ctx } from './App';
@@ -7,6 +7,7 @@ import { api } from './api';
 import { useEscape } from './escape';
 import { confirmFirst, copyText, openMenu, toast } from './menu';
 import { INSTALL_PLAN, type InstallPlan } from '../shared/install-plan';
+import { InstallBar, InstallWait } from './install-bar';
 import { EffortSlider, Icon, effortLabel } from './ui';
 import { ClaudeCodeUpdate } from './dialogs';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
@@ -257,7 +258,7 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
         <div className="gcap"><span>Connected AIs</span><span>Default</span></div>
         <div className="group" role="radiogroup" aria-label="Your AI">
           {view.agents.map((a) => (
-            <AgentRow key={a.id} ctx={ctx} a={a} isDefault={view.default === a.id} recommend={view.default === a.id && !view.agents.some((x) => x.ready)} onDefault={() => void setDefault(a.id)} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />
+            <AgentRow key={a.id} ctx={ctx} a={a} isDefault={view.default === a.id} onDefault={() => void setDefault(a.id)} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />
           ))}
         </div>
         {view.agents.find((a) => a.id === 'claude' && a.plan) && <ClaudeUpdateRow ctx={ctx} />}
@@ -267,7 +268,7 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; isDefault: boolean; recommend?: boolean; onDefault: () => void; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
+function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; isDefault: boolean; onDefault: () => void; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
   const name = agentLabel(a.id);
   const install = () => act(() => api('POST', `/api/agents/${a.id}/install`));
   const reinstall = () => act(() => api('POST', `/api/agents/${a.id}/install`, { program: true }));
@@ -321,11 +322,11 @@ function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload
   else if (a.retry) buttons = <button className="btn small" onClick={() => void install()}>Try again</button>;
   else
     // Same two ways in for every AI: your plan, or an API key. Connect installs the program first when it's missing.
-    // Quiet on every row (one primary per group): filled only on the default while nothing is connected yet.
+    // The same quiet buttons on every row: no AI is put ahead of the others (the owner's pick, 2026-12-03).
     buttons = (
       <>
-        {a.canKey && <button className={'btn small' + (recommend && !a.canPlan ? '' : ' quiet')} onClick={() => onConnect('key')}>Add API key</button>}
-        {a.canPlan && <button className={'btn small' + (recommend ? '' : ' quiet')} onClick={() => onConnect('plan')}>Use my plan</button>}
+        {a.canKey && <button className="btn small quiet" onClick={() => onConnect('key')}>Add API key</button>}
+        {a.canPlan && <button className="btn small quiet" onClick={() => onConnect('plan')}>Use my plan</button>}
       </>
     );
   const hasMenu = a.ready;
@@ -335,6 +336,7 @@ function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload
       <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
         <b>{name}</b>
         <StatusLine a={a} />
+        {a.waiting === 'install' && <InstallBar p={a.progress} label={`Installing ${AGENTS[a.id].program}`} />}
       </span>
       {buttons}
       {hasMenu && (
@@ -476,12 +478,8 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
       await ctx.refreshAcc();
       return (next = await api<AgentsView>('GET', '/api/agents'));
     });
-    if (ok && wasReady) done();
-    // Claude Code is downloading: the row shows how far, and Claude connects by itself when it's done.
-    else if (ok && next?.agents.find((x) => x.id === a.id)?.waiting === 'install') {
-      toast('Downloading Claude Code. Claude connects when it’s done.');
-      onClose();
-    }
+    // Claude Code downloading after the key: the sheet stays open on its bar (fetching) and closes when Claude connects.
+    if (ok && wasReady && next?.agents.find((x) => x.id === a.id)?.waiting !== 'install') done();
   };
   // Busy from the click on, before the server answers; clicks while busy or waiting do nothing.
   const signIn = async () => {
@@ -520,6 +518,15 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   const onPlan = pick === 'plan';
   const risk = PLAN_RISK[a.id];
   const [riskSeen] = useState(() => !!risk && localStorage.getItem(planRiskSeenKey(a.id)) === '1');
+  // The app is downloading the program itself (Codex before ChatGPT's sign-in, Claude Code after you save a key):
+  // the sheet stays on the bar until it's there, then goes on (to the browser, or to "connected").
+  const fetching = a.waiting === 'install' && !showInstall;
+  // Already connected and changing the key: nothing else closes the sheet once the download is in.
+  const [fetched, setFetched] = useState(false);
+  useEffect(() => {
+    if (fetching) setFetched(true);
+    else if (fetched && a.ready && wasReady) done();
+  }, [fetching, a.ready]);
   const showRisk = !!risk && !riskSeen && onPlan && !showInstall && stage !== 'waiting' && !(claude && cc?.signedIn && a.plan);
 
   if (stage === 'connected')
@@ -539,7 +546,9 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   return (
     <ConnectLayer onClose={onClose} name={name} id={a.id} stage={onPlan ? stage : 'choose'}>
       <h2 className="ag-sheet-h"><AgentMark id={a.id} big />Connect {name}</h2>
-      {onPlan && stage === 'waiting' ? (
+      {fetching ? (
+        <InstallWait program={AGENTS[a.id].program} p={a.progress} from={a.id === 'codex' ? 'From OpenAI’s releases on GitHub' : 'From registry.npmjs.org'} />
+      ) : onPlan && stage === 'waiting' ? (
         <div className="ag-wait" data-sign-in-wait>
           <b>{waitLine(a.id)}</b>
           <span className="cm-bar indet" style={{ width: '100%' }} role="progressbar" aria-label="Waiting for sign-in"><span /></span>
@@ -554,7 +563,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
             </div>
           )}
           {showInstall && !claude ? (
-            <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.setup?.progress} />
+            <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.progress} />
           ) : a.canPlan ? (
             <div className="im-opts" role="radiogroup" aria-label="How to connect">
               <button role="radio" aria-checked={onPlan} className="im-opt" disabled={stage === 'starting'} onClick={() => setPick('plan')}>
@@ -575,7 +584,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
               <span>{risk!.text}</span>
             </div>
           )}
-          {showInstall && claude && <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.setup?.progress} />}
+          {showInstall && claude && <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.progress} />}
           {!showInstall && !onPlan && (
             <div className="group">
               <div className="grow">
@@ -599,7 +608,9 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
         </>
       )}
       <div className="mcp-sheet-foot">
-        {onPlan && stage === 'waiting' ? (
+        {fetching ? (
+          <button className="btn small quiet" onClick={onClose}>Close</button>
+        ) : onPlan && stage === 'waiting' ? (
           <>
             <button className="btn small quiet" onClick={cancelSignIn}>Cancel</button>
             {a.id === 'codex' && <button className="btn small" onClick={() => void ctx.run(() => api('POST', '/api/accounts/openai/open'))}>Open browser again</button>}
@@ -642,21 +653,10 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
  * click), then a progress bar while the app installs it, or why it couldn't with the maker's command to run by hand
  * and their install guide. The sheet's foot holds the Install / Try again button.
  */
-function InstallStep({ id, plan, installing, failed, error, progress }: { id: AgentId; plan: InstallPlan; installing: boolean; failed: boolean; error?: string; progress?: number }) {
+function InstallStep({ id, plan, installing, failed, error, progress }: { id: AgentId; plan: InstallPlan; installing: boolean; failed: boolean; error?: string; progress?: InstallProgress }) {
   const [yourself, setYourself] = useState(false);
   const program = AGENTS[id].program;
-  if (installing)
-    return (
-      <div className="ag-wait" data-install-progress>
-        <b>{progress !== undefined ? `Downloading ${program}… ${progress}%` : `Installing ${program}…`}</b>
-        {progress !== undefined ? (
-          <span className="cm-bar" style={{ width: '100%' }} role="progressbar" aria-label={`Installing ${program}`} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></span>
-        ) : (
-          <span className="cm-bar indet" style={{ width: '100%' }} role="progressbar" aria-label={`Installing ${program}`}><span /></span>
-        )}
-        <span className="faint">{plan.from}. You can close this: it keeps going, and Settings shows how far it’s got.</span>
-      </div>
-    );
+  if (installing) return <InstallWait program={program} p={progress} from={plan.from} />;
   const byHand = (
     <div className="ag-byhand">
       <span>{failed ? 'Or install it yourself in Terminal, then come back:' : 'Run this in Terminal, then come back:'}</span>

@@ -22,6 +22,8 @@ export interface ClaudeDownloadState {
   /** Bytes so far and in all, when npm said how big it is. */
   got: number;
   total: number;
+  /** When it started (ms). */
+  since?: number;
   error?: string;
 }
 
@@ -114,7 +116,7 @@ export class ClaudeForSdk {
   /** Downloads the app's own copy. Returns at once when one is already downloading. */
   async download(): Promise<void> {
     if (this.state?.state === 'downloading') return;
-    const st: ClaudeDownloadState = (this.state = { state: 'downloading', progress: 0, got: 0, total: 0 });
+    const st: ClaudeDownloadState = (this.state = { state: 'downloading', progress: 0, got: 0, total: 0, since: Date.now() });
     const version = sdkVersion();
     const tmp = path.join(this.root, `.download-${process.pid}`);
     try {
