@@ -21,6 +21,16 @@ const exe = fs.readdirSync(home).find((f) => /\.exe$/i.test(f) && !/uninstall/i.
 if (!exe) throw new Error(`No program in ${home}: ${fs.readdirSync(home).join(', ')}`);
 console.log(`Installed: ${fs.readdirSync(home).join(', ')}`);
 
+/** Ends every copy of the app that is running, with what it started, and forgets the logs so far. */
+async function clean() {
+  try {
+    execFileSync('taskkill', ['/im', exe, '/T', '/F'], { stdio: 'pipe' });
+    console.log('(a copy of the app was running; stopped it)');
+  } catch { /* none running */ }
+  await sleep(1500);
+  for (const dir of fs.readdirSync(local).filter((d) => /heysurfers/i.test(d))) fs.rmSync(path.join(local, dir, 'logs'), { recursive: true, force: true });
+}
+
 /** One DevTools connection to a page: send(method, params) and the events it reports. */
 async function devtools(wsUrl) {
   const ws = new WebSocket(wsUrl);
@@ -46,6 +56,7 @@ async function pages(port) {
 
 /** Starts the app with its own data folder, waits for it to draw, and says what it saw. */
 async function run(name, env) {
+  await clean();
   const debugPort = 9333 + Math.floor(Math.random() * 500);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-smoke-data-'));
   const app = spawn(path.join(home, exe), [], {
@@ -53,11 +64,12 @@ async function run(name, env) {
     stdio: 'ignore',
   });
   const seen = { name, urls: [], errors: [], text: '', drawn: false };
+  app.on('exit', (code) => (seen.exit = code));
   try {
     const until = Date.now() + 90_000;
     let page;
     let tools;
-    while (Date.now() < until && !seen.drawn) {
+    while (Date.now() < until && !seen.drawn && seen.exit === undefined) {
       await sleep(1000);
       const now = (await pages(debugPort))[0];
       if (!now) continue;
@@ -118,6 +130,7 @@ for (const [name, env] of [['as-installed', {}], ['demo', { SURFERS_ENGINE: 'fak
   console.log(`\n== ${name}: ${seen.drawn ? 'the app drew' : 'THE APP DID NOT DRAW'}`);
   console.log(`pages: ${seen.urls.map((u) => u.replace(/[?&]t=[^&]+/, '?t=…')).join(' -> ') || '(the window never showed a page)'}`);
   console.log(`text: ${JSON.stringify(seen.text.slice(0, 200))}`);
+  if (seen.exit !== undefined) console.log(`the app quit by itself, exit code ${seen.exit}`);
   if (seen.errors.length) console.log(`page errors:\n  ${[...new Set(seen.errors)].join('\n  ')}`);
   if (!seen.drawn) {
     failed = true;
