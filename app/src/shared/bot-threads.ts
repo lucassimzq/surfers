@@ -56,6 +56,33 @@ export function quietTurn(turn: Message[], started: Task[]): boolean {
   return turn.every((m) => m.role === 'run' || m.role === 'card' || (m.role === 'assistant' && !m.fromTask && (m.progress || plainLine(m.text))));
 }
 
+/**
+ * Marks quiet the turns in saved history that only started tasks (quietTurn), from before the flag. A turn is your
+ * message's lead run and everything the lead added to its chat from your message until that run ended; lead turns
+ * after it (news about the task) are other turns and stay. Returns how many messages it marked.
+ */
+export function markOldQuiet(messages: Message[], tasks: Task[]): number {
+  const started = new Map<string, Task[]>();
+  for (const t of tasks) if (t.fromMessageId && !t.threadId) started.set(t.fromMessageId, [...(started.get(t.fromMessageId) || []), t]);
+  const chats = new Map<string, Message[]>();
+  for (const m of messages) if (!m.taskId && !m.threadId && !m.groupId) chats.set(m.projectId, [...(chats.get(m.projectId) || []), m]);
+  let n = 0;
+  for (const chat of chats.values()) {
+    chat.forEach((u, i) => {
+      const mine = u.role === 'user' ? started.get(u.id) : undefined;
+      if (!mine) return;
+      const next = chat.findIndex((m, j) => j > i && m.role === 'user');
+      const after = chat.slice(i + 1, next < 0 ? chat.length : next);
+      const run = after.find((m) => m.role === 'run' && m.run?.endedAt);
+      if (!run) return;
+      const turn = after.filter((m) => m.at <= run.run!.endedAt!);
+      if (turn.some((m) => m.quiet) || !quietTurn(turn, mine)) return;
+      for (const m of turn) if (m.role === 'run' || m.role === 'assistant') ((m.quiet = true), n++);
+    });
+  }
+  return n;
+}
+
 /** Text that only reports, with no question, warning or choice in it. */
 function plainLine(text: string): boolean {
   return !SAYS_MORE.test(text) && !/\?(?:\s|$|\*|_|\))/.test(text);

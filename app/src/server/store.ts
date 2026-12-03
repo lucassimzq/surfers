@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import type { Message, Snapshot } from '../shared/types.js';
 import { giveFaces } from '../shared/avatars.js';
 import { markOldProgress } from '../shared/progress.js';
+import { markOldQuiet } from '../shared/bot-threads.js';
 import { pickDataDir } from './data-move.js';
 
 /** Where the app keeps its state, worktrees and (off macOS) secrets: the Surfers folder (data-move.ts moves the old one). */
@@ -101,6 +102,11 @@ export class Store {
     if (!(this.data.migrated || []).includes('progress-notes')) {
       markOldProgress(this.data.messages);
       this.data.migrated = [...(this.data.migrated || []), 'progress-notes'];
+    }
+    // Lead turns that only started tasks under your message go quiet (shared/bot-threads.ts): old chats too, once.
+    if (!(this.data.migrated || []).includes('quiet-turns')) {
+      markOldQuiet(this.data.messages, this.data.tasks);
+      this.data.migrated = [...(this.data.migrated || []), 'quiet-turns'];
     }
     // Resolved tasks drop the history nobody is shown: their step list (every step is in their runs) and file lists
     // past CHANGED_MAX. Once; running it again would change nothing.

@@ -209,7 +209,7 @@ Since 2026-11-22 (docs/decisions.md, "Progress notes"). One new field: **`Messag
 
 ## Quiet turns
 
-Since 2026-12-03. One new field: **`Message.quiet?: true`**, on `role: "run"` and `role: "assistant"` messages in a lead or bot chat. The Mac sets it when a lead turn ends having only started tasks that hang under your message (`quietTurn` in `app/src/shared/bot-threads.ts`): the task card under your message already says what happened, so the turn's "Worked for …" row and its "I started a task …" line stay out of the chat. A turn keeps everything when it also asks something, warns, offers a choice or next steps, shows an artifact or form, or puts the task on a model or effort other than the default.
+Since 2026-12-03. One new field: **`Message.quiet?: true`**, on `role: "run"` and `role: "assistant"` messages in a lead or bot chat. The Mac sets it when a lead turn ends having only started tasks that hang under your message (`quietTurn` in `app/src/shared/bot-threads.ts`): the task card under your message already says what happened, so the turn's "Worked for …" row and its "I started a task …" line stay out of the chat. A turn keeps everything when it also asks something, warns, offers a choice or next steps, or shows an artifact or form. Chats saved before the flag are marked once when the Mac loads them (`markOldQuiet`).
 
 - **Leave them out** of the chat list, and never count them as unread. The Mac doesn't notify them either.
 
