@@ -49,7 +49,7 @@ async function run(name, env) {
   const debugPort = 9333 + Math.floor(Math.random() * 500);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-smoke-data-'));
   const app = spawn(path.join(home, exe), [], {
-    env: { ...process.env, SURFERS_DATA_DIR: data, SURFERS_PORT: String(4400 + Math.floor(Math.random() * 500)), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort}`, ...env },
+    env: { ...process.env, SURFERS_DATA_DIR: data, SURFERS_PORT: String(4400 + Math.floor(Math.random() * 500)), SURFERS_WEBVIEW_ARGS: `--remote-debugging-port=${debugPort}`, ...env },
     stdio: 'ignore',
   });
   const seen = { name, urls: [], errors: [], text: '', drawn: false };
@@ -74,6 +74,8 @@ async function run(name, env) {
       seen.text = at.text || '';
       // On the server's page (not the shell's loading page) with the app drawn into #root.
       seen.drawn = /^http:\/\/127\.0\.0\.1:\d+\//.test(at.url || '') && at.kids > 0 && seen.text.trim().length > 0;
+      // The shell's own "could not start" page: no point waiting longer.
+      if (/[?&]error=/.test(at.url || '')) break;
     }
     if (tools) {
       await sleep(1500);

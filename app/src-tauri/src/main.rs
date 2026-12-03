@@ -62,6 +62,15 @@ fn main() {
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(22.0, 22.0));
+            // Windows, for the start-up check (scripts/windows-smoke.mjs): extra switches for the web view, like a
+            // DevTools port, on top of the ones Tauri sets itself. Nothing sets this in normal use.
+            #[cfg(windows)]
+            let builder = match std::env::var("SURFERS_WEBVIEW_ARGS") {
+                Ok(extra) if !extra.trim().is_empty() => {
+                    builder.additional_browser_args(&format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"))
+                }
+                _ => builder,
+            };
             let window = builder
                 // Let the page get dropped files (attach to chat) instead of Tauri's own drop events.
                 .disable_drag_drop_handler()
@@ -91,7 +100,9 @@ fn main() {
                 to_sidecar(&on_action, &line);
             }));
             let handle = app.handle().clone();
-            let loading_url = window.url().ok();
+            // The loading page's own address, to come back to with an error. Windows is asked by name: its web view
+            // still says about:blank this early, and an error sent there showed as an empty white window.
+            let loading_url = if cfg!(windows) { Url::parse("http://tauri.localhost/index.html").ok() } else { window.url().ok() };
             std::thread::spawn(move || match start_sidecar(&handle, loading_url.clone()) {
                 Ok((child, url)) => {
                     *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
@@ -167,7 +178,7 @@ fn sidecar_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
         let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("dist");
         return Ok((PathBuf::from("node"), dist));
     }
-    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let resources = plain_path(app.path().resource_dir().map_err(|e| e.to_string())?);
     let dir = resources.join("sidecar");
     if cfg!(windows) {
         return Ok((resources.join("node").join("node.exe"), dir));
@@ -176,6 +187,19 @@ fn sidecar_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     let contents = exe.parent().and_then(|d| d.parent()).ok_or("app binary has no folder")?;
     let node = contents.join("Frameworks").join("Surfers Helper.app").join("Contents").join("MacOS").join("node");
     Ok((node, dir))
+}
+
+/// Windows hands out the app's folder in its long form (\\?\C:\Users\…), which Node cannot start a script from
+/// ("EISDIR: lstat 'C:'"). This is the same folder written the everyday way. Other paths come back as they are.
+fn plain_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().into_owned();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => path,
+    }
 }
 
 /// Apps opened from Finder get a bare PATH. Put our Node first (the Agent SDK and git are
