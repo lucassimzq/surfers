@@ -69,7 +69,8 @@ where they need your approval and never reach pull requests or forks.
 ### Relay deploys
 
 Environment **relay** (no reviewers needed) with `CLOUDFLARE_API_TOKEN` (Cloudflare, My Profile, API Tokens,
-template *Edit Cloudflare Workers*, plus D1 Edit) and `CLOUDFLARE_ACCOUNT_ID`. Without them the workflow only warns.
+template *Edit Cloudflare Workers*, plus D1 Edit) and `CLOUDFLARE_ACCOUNT_ID`. Without them the workflow only warns
+and still shows green, so check the Deploy step says `Uploaded surfers-relay`, not the "wasn't deployed" warning.
 
 ### Sandbox image
 
