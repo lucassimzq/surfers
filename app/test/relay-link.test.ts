@@ -78,7 +78,10 @@ function fakeRelay() {
   const pushes: any[] = [];
   const sockets = new Map<string, WebSocket>();
   // Sign-up: email codes, a Mac that waits to be allowed, a phone that asks to join, counts and deleted accounts.
-  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, counts: [] as any[], deleted: 0, offline: false };
+  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0 };
+  // Ways in on the account (Settings, Ways to sign in).
+  let logins: { provider: string; email: string | null }[] = [{ provider: 'email', email: 'lucas@example.com' }];
+  const account = () => ({ id: 'acc', email: 'lucas@example.com', name: 'Lucas', methods: [...new Set(logins.map((l) => l.provider))].sort(), logins });
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const c of req) body += c;
@@ -106,10 +109,23 @@ function fakeRelay() {
     }
     if (!who || removed.has(who)) return json(401, { error: 'signed_out' });
     if (req.url === '/v1/me' && req.method === 'PUT') return o.counts.push(JSON.parse(body)), json(204);
+    if (req.url === '/v1/account/link/start') return json(200, { flow: 'l1', url: 'https://accounts.example/link', expiresAt: Date.now() + 60_000 });
+    if (req.url === '/v1/account/link/finish') {
+      if (++o.linkAsks < 2) return json(202, { status: 'waiting' });
+      if (o.linkTaken) return json(409, { error: 'taken', message: 'work@gmail.com already has its own Surfers account. Pick another, or sign in with it and delete that account first.' });
+      logins = [...logins, { provider: 'google', email: 'work@gmail.com' }];
+      return json(200, { account: account() });
+    }
+    const unlink = /^\/v1\/account\/logins\/(\w+)$/.exec(req.url || '');
+    if (unlink && req.method === 'DELETE') {
+      if (logins.length < 2) return json(409, { error: 'last_login', message: 'This is your only way to sign in. Link another one first.' });
+      logins = logins.filter((l) => l.provider !== unlink[1]);
+      return json(200, { account: account() });
+    }
     if (req.url === '/v1/me' && o.macWaits && o.macState !== 'approved') return json(200, { status: o.macState, account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' } });
     if (req.url === '/v1/me') {
       return json(200, {
-        account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' },
+        account: account(),
         devices: [
           { id: 'mac1', name: 'MacBook Pro', kind: 'mac', publicKey: macKey, createdAt: 1, lastSeenAt: 1 },
           ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: 'iphone', publicKey: phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore' }]),
@@ -566,6 +582,34 @@ describe('signing up', () => {
     expect(signed).toMatchObject({ signedIn: true });
     expect(signed.skipped).toBeUndefined();
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).local).toBeUndefined();
+  });
+
+  it('links Google from Settings, says when it already has its own account, and removes a way in', { timeout: 20_000 }, async () => {
+    await api('POST', '/api/relay/email', { email: 'lucas@example.com' });
+    await api('POST', '/api/relay/email/verify', { code: '123456' });
+    await until(async () => (await api('GET', '/api/relay')).connected);
+    relay.o.linkTaken = true;
+    const started = await api('POST', '/api/relay/link', { method: 'google' });
+    expect(started.linking).toEqual({ url: 'https://accounts.example/link', method: 'google' });
+    expect(opened).toContain('https://accounts.example/link');
+    const taken = await until(async () => (await api('GET', '/api/relay')).linkProblem);
+    expect(taken).toEqual({ method: 'google', message: expect.stringContaining('work@gmail.com already has its own Surfers account') });
+    // Still signed in: a refused link is a 409, never a sign-out.
+    expect((await api('GET', '/api/relay')).signedIn).toBe(true);
+
+    relay.o.linkTaken = false;
+    relay.o.linkAsks = 0;
+    const again = await api('POST', '/api/relay/link', { method: 'google' });
+    expect(again.linkProblem).toBeUndefined();
+    const v = await until(async () => {
+      const x = await api('GET', '/api/relay');
+      return !x.linking && x.account.logins.length === 2 && x;
+    });
+    expect(v.account.logins).toEqual([{ method: 'email', email: 'lucas@example.com' }, { method: 'google', email: 'work@gmail.com' }]);
+
+    const removed = await api('DELETE', '/api/relay/logins/email');
+    expect(removed.account.logins).toEqual([{ method: 'google', email: 'work@gmail.com' }]);
+    await expect(api('DELETE', '/api/relay/logins/google')).rejects.toThrow();
   });
 
   it('works out the same number as the relay', () => {

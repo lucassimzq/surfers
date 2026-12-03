@@ -197,7 +197,7 @@ struct ReplyText: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(s):
-            CodeBlockView(code: s)
+            CodeBlock(code: s)
         case let .table(s):
             // Laid out as a grid, as the file viewer does, not as its pipes.
             MarkdownTable(rows: DocumentText.tableRows(s))
@@ -221,55 +221,52 @@ struct ReplyText: View {
     }
 }
 
-/// A code block inside a reply, with a compact header bar and a one-tap Copy button.
-@MainActor
-private struct CodeBlockView: View {
-    @Environment(AppStore.self) private var store
-    let code: String
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Spacer(minLength: 0)
-                Button {
-                    store.copy(code)
-                    withAnimation(.easeOut(duration: 0.15)) { copied = true }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1.5))
-                        withAnimation(.easeOut(duration: 0.15)) { copied = false }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        Text(copied ? "Copied" : "Copy")
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(copied ? Theme.add : Theme.ink2)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(copied ? "Copied code" : "Copy code")
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 3)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(code).font(.system(.footnote, design: .monospaced)).padding(12)
-            }
-        }
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Theme.edge.opacity(0.55), lineWidth: 0.5) }
-    }
-}
-
 extension AppStore {
     /// Quote in reply: adds the text to the message box's draft as a "> " block, after anything already typed.
     func quote(_ text: String, into key: String) {
         let quoted = text.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n"
         let draft = drafts[key] ?? ""
         drafts[key] = draft.isEmpty ? quoted : draft + "\n\n" + quoted
+    }
+}
+
+/// A reply's code block, with a small copy button always in its top right corner (no hover on a phone).
+/// It copies the code as written, without the fence or language, and shows a check with "Copied" for a moment.
+struct CodeBlock: View {
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(code).font(.system(.footnote, design: .monospaced)).padding(12).padding(.trailing, 34)
+        }
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            Button {
+                UIPasteboard.general.string = code
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                copied = true
+                UIAccessibility.post(notification: .announcement, argument: "Copied")
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.4))
+                    copied = false
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(copied ? .bold : .regular))
+                    if copied { Text("Copied").font(.caption.weight(.medium)) }
+                }
+                .foregroundStyle(copied ? Theme.add : Theme.ink3)
+                .padding(.horizontal, 7)
+                .frame(minWidth: 28, minHeight: 28)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle().inset(by: -8))
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .accessibilityLabel(copied ? "Copied" : "Copy code")
+            .animation(.easeOut(duration: 0.15), value: copied)
+        }
     }
 }

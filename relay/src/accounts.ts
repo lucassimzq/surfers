@@ -157,10 +157,62 @@ export async function upsertAccount(env: Env, who: Who): Promise<{ account: Acco
   return { account: row!, created: row!.id === account.id };
 }
 
+/** One way into an account: the provider and the email it verified (null for Hide My Email-less Apple, say). */
+export interface Login {
+  provider: string;
+  email: string | null;
+}
+
+/** The ways this account can sign in, oldest first. */
+export async function loginsOf(env: Env, accountId: string): Promise<Login[]> {
+  const rows = await env.DB.prepare('SELECT provider, email FROM identities WHERE account_id = ? ORDER BY created_at').bind(accountId).all<Login>();
+  return rows.results.map(r => ({ provider: r.provider, email: r.email ?? null }));
+}
+
 /** The ways this account can sign in, like ["apple", "email"]. */
 export async function methodsOf(env: Env, accountId: string): Promise<string[]> {
-  const rows = await env.DB.prepare('SELECT DISTINCT provider FROM identities WHERE account_id = ? ORDER BY provider').bind(accountId).all<{ provider: string }>();
-  return rows.results.map(r => r.provider);
+  return [...new Set((await loginsOf(env, accountId)).map(l => l.provider))].sort();
+}
+
+/**
+ * Settings, "Link": adds a way in to an account that's signed in, whatever its email. A way in that already has its
+ * own account is never merged ('taken'); one already on this account is fine as it is.
+ */
+export async function linkIdentity(env: Env, accountId: string, who: Who): Promise<'linked' | 'taken'> {
+  const email = who.email?.trim().toLowerCase() || null;
+  const known = await env.DB.prepare('SELECT account_id FROM identities WHERE provider = ? AND subject = ?')
+    .bind(who.provider, who.providerUserId)
+    .first<{ account_id: string }>();
+  if (known) return known.account_id === accountId ? 'linked' : 'taken';
+  const owner = await env.DB.prepare('SELECT id FROM accounts WHERE provider = ? AND provider_user_id = ?')
+    .bind(who.provider, who.providerUserId)
+    .first<{ id: string }>();
+  if (owner && owner.id !== accountId) return 'taken';
+  await env.DB.prepare('INSERT OR IGNORE INTO identities (provider, subject, account_id, email, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(who.provider, who.providerUserId, accountId, email, now())
+    .run();
+  await env.DB.prepare('UPDATE accounts SET email = COALESCE(email, ?), name = COALESCE(name, ?) WHERE id = ?').bind(email, who.name, accountId).run();
+  return 'linked';
+}
+
+/**
+ * Settings, "Remove": takes one provider off the account. Never the last one, so nobody locks themselves out.
+ * When it was the way the account was made, the account row points at a way that stays, or the next sign-in with
+ * the removed one would quietly find the account again.
+ */
+export async function unlinkProvider(env: Env, accountId: string, provider: string): Promise<'removed' | 'not_linked' | 'last'> {
+  const logins = await env.DB.prepare('SELECT provider, subject FROM identities WHERE account_id = ? ORDER BY created_at')
+    .bind(accountId)
+    .all<{ provider: string; subject: string }>();
+  const keep = logins.results.filter(l => l.provider !== provider);
+  if (keep.length === logins.results.length) return 'not_linked';
+  if (!keep.length) return 'last';
+  const stmts = [env.DB.prepare('DELETE FROM identities WHERE account_id = ? AND provider = ?').bind(accountId, provider)];
+  stmts.push(
+    env.DB.prepare('UPDATE accounts SET provider = ?, provider_user_id = ? WHERE id = ? AND provider = ?').bind(keep[0]!.provider, keep[0]!.subject, accountId, provider),
+  );
+  await env.DB.batch(stmts);
+  return 'removed';
 }
 
 /**
@@ -258,8 +310,9 @@ export function deviceView(d: DeviceRow) {
   };
 }
 
-export function accountView(a: AccountRow, methods: string[] = []) {
-  return { id: a.id, email: a.email, name: a.name, createdAt: a.created_at, methods };
+export function accountView(a: AccountRow, logins: Login[] = []) {
+  const methods = [...new Set(logins.map(l => l.provider))].sort();
+  return { id: a.id, email: a.email, name: a.name, createdAt: a.created_at, methods, logins };
 }
 
 /** Tells the account's room that its device list changed, and optionally drops one device's connection ("*": all). */

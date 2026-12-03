@@ -52,6 +52,12 @@ final class ReplyFormatTests: XCTestCase {
         XCTAssertEqual(ReplyFormat.blocks("```\n## not a heading\n```"), [.code("## not a heading")])
     }
 
+    /// The copy button on a code block (CodeBlock) copies this: no fence, no language tag, indents kept.
+    func testCodeBlockCopiesRawCode() {
+        let blocks = ReplyFormat.blocks("Run this:\n\n```sh\ncd app\n  npm ci && npm run build\n```\n\nThen open it.")
+        XCTAssertEqual(blocks.compactMap { if case let .code(c) = $0 { return c } else { return nil } }, ["cd app\n  npm ci && npm run build"])
+    }
+
     // Bubbles: the same rules as the Mac (replyBubbles).
 
     func testShortReplyIsOneBubble() {

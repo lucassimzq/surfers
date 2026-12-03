@@ -5,7 +5,7 @@ import path from 'node:path';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { askedBy, botThreads, quietTurn, threadBrief } from '../src/shared/bot-threads';
+import { askedBy, botThreads, markOldQuiet, quietTurn, threadBrief } from '../src/shared/bot-threads';
 import { leadUnread } from '../src/shared/unread';
 import type { Message, Task } from '../src/shared/types';
 
@@ -63,6 +63,23 @@ describe('a lead turn that only started tasks', () => {
   it('keeps a turn whose task has a card of its own', () => {
     expect(quietTurn([run, card, msg('a', 'assistant', 'Started it.')], [task('t1', { routineId: 'r' })])).toBe(false);
     expect(quietTurn([run, card], [])).toBe(false);
+  });
+
+  it('quiets old turns once, and leaves later news and questions alone', () => {
+    const at = (m: Message, t: number) => ({ ...m, at: t });
+    const msgs = [
+      at(msg('u1', 'user', 'mock it'), 1),
+      at(msg('r1', 'run', '', { run: { endedAt: 4 } as any }), 2),
+      at(msg('c1', 'card', '', { cardTaskId: 't1' }), 3),
+      at(msg('a1', 'assistant', 'I started a task to mock it.'), 4),
+      at(msg('n1', 'assistant', 'The mock task is ready.'), 9),
+      at(msg('u2', 'user', 'plan it'), 10),
+      at(msg('r2', 'run', '', { run: { endedAt: 13 } as any }), 11),
+      at(msg('c2', 'card', '', { cardTaskId: 't2' }), 12),
+      at(msg('a2', 'assistant', 'Started. Should it cover the phone too?'), 13),
+    ];
+    expect(markOldQuiet(msgs, [task('t1', { fromMessageId: 'u1' }), task('t2', { fromMessageId: 'u2' })])).toBe(2);
+    expect(msgs.filter((m) => m.quiet).map((m) => m.id)).toEqual(['r1', 'a1']);
   });
 
   it('does not count quiet replies as unread', () => {

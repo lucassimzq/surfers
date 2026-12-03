@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import UIKit
 
@@ -13,6 +14,10 @@ struct SettingsSheet: View {
     @State private var signingOut = false
     @State private var deleting = false
     @State private var counts = false
+    /// Ways to sign in: the provider being linked, the one waiting for "Remove?", and what went wrong.
+    @State private var linking: String?
+    @State private var removing: String?
+    @State private var linkProblem: (provider: String, message: String)?
 
     var body: some View {
         let relay = store.relay
@@ -106,6 +111,8 @@ struct SettingsSheet: View {
                             .buttonStyle(InkButton(wide: true))
                     }
 
+                    waysToSignIn
+
                     // Plan limits from the Mac, one row per AI. The pill itself stays plain (Lucas, 2026-11-24).
                     let usageAgents = store.live.usageAgents(ready: store.readyAgents)
                     if !usageAgents.isEmpty {
@@ -168,6 +175,18 @@ struct SettingsSheet: View {
         .onChange(of: phase) { _, now in
             if now == .active { Task { standing = await AppDelegate.standing() } }
         }
+        .confirmationDialog(
+            "Remove \(Self.methodNames[removing ?? ""] ?? "it")?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                if let p = removing { Task { await unlink(p) } }
+            }
+        } message: {
+            Text("You won't be able to sign in with \(Self.methodNames[removing ?? ""] ?? "it") anymore. Devices already signed in stay signed in.")
+        }
+        .task { await store.relay.loadOffers() }
         .confirmationDialog("Sign out of this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task { @MainActor in
@@ -204,11 +223,127 @@ struct SettingsSheet: View {
 
     static let methodNames = ["apple": "Apple", "google": "Google", "email": "Email"]
 
-    /// "you@example.com · Apple, Email": the email under the name, and the ways in.
+    /// The email under the name. The ways in have their own rows (Ways to sign in).
     static func accountLine(_ a: RelayAccount?) -> String {
-        guard let a else { return "" }
-        let methods = (a.methods ?? []).compactMap { methodNames[$0] }.joined(separator: ", ")
-        return [a.name != nil ? a.email : nil, methods.isEmpty ? nil : methods].compactMap { $0 }.joined(separator: " · ")
+        guard let a, a.name != nil else { return "" }
+        return a.email ?? ""
+    }
+
+    /// One row of Ways to sign in, the same rows as the Mac's Settings (WaysToSignIn in devices-settings.tsx).
+    struct WayIn: Equatable {
+        enum Action: Equatable { case none, link, remove }
+        let provider: String
+        let detail: String
+        let action: Action
+    }
+
+    /// Email, then Google and Apple when the relay offers them (or they're linked already). Remove shows once there are
+    /// two ways in, and never on one whose email another shares: the relay joins those by email anyway. Email codes
+    /// work for any address a way in verified, so Email shows even before it was used.
+    static func waysIn(_ a: RelayAccount?, offers: [String]) -> [WayIn] {
+        guard let a else { return [] }
+        let logins = a.logins ?? (a.methods ?? []).map { RelayLogin(provider: $0, email: nil) }
+        func removable(_ l: RelayLogin) -> Bool {
+            logins.count > 1 && !logins.contains { $0 != l && $0.email != nil && $0.email == l.email }
+        }
+        var rows: [WayIn] = []
+        if let l = logins.first(where: { $0.provider == "email" }) {
+            rows.append(WayIn(provider: "email", detail: l.email ?? a.email ?? "Linked", action: removable(l) ? .remove : .none))
+        } else if let address = logins.compactMap(\.email).first ?? a.email {
+            rows.append(WayIn(provider: "email", detail: "Codes to \(address) work too", action: .none))
+        }
+        for p in ["google", "apple"] {
+            if let l = logins.first(where: { $0.provider == p }) {
+                rows.append(WayIn(provider: p, detail: l.email ?? "Linked", action: removable(l) ? .remove : .none))
+            } else if offers.contains(p) {
+                rows.append(WayIn(provider: p, detail: "Not linked", action: .link))
+            }
+        }
+        return rows
+    }
+
+    @ViewBuilder private var waysToSignIn: some View {
+        let rows = Self.waysIn(store.relay.account, offers: store.relay.offers)
+        if !rows.isEmpty {
+            label("Ways to sign in")
+            group {
+                ForEach(Array(rows.enumerated()), id: \.element.provider) { i, row in
+                    if i > 0 { Divider().padding(.leading, 56) }
+                    wayRow(row)
+                }
+            }
+            Text("Use any of these on a new Mac or iPhone. Linked ways in are one account.")
+                .font(.footnote)
+                .foregroundStyle(Theme.ink3)
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+        }
+    }
+
+    private func wayRow(_ row: WayIn) -> some View {
+        let problem = linkProblem?.provider == row.provider ? linkProblem?.message : nil
+        return HStack(spacing: 12) {
+            Group {
+                switch row.provider {
+                case "google": Image("google-g").resizable().frame(width: 18, height: 18)
+                case "apple": Image(systemName: "apple.logo").font(.system(size: 17))
+                default: Image(systemName: "envelope").font(.system(size: 15))
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            .frame(width: 30, height: 30)
+            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Self.methodNames[row.provider] ?? row.provider).font(.body.weight(.semibold))
+                Text(problem ?? row.detail)
+                    .font(.subheadline)
+                    .foregroundStyle(problem == nil ? Theme.ink2 : Theme.del)
+                    .lineLimit(problem == nil ? 1 : nil)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: problem != nil)
+            }
+            Spacer(minLength: 8)
+            if linking == row.provider {
+                ProgressView()
+            } else if row.action == .link {
+                Button(problem == nil ? "Link" : "Try another") { Task { await link(row.provider) } }
+                    .buttonStyle(InkButton())
+                    .disabled(linking != nil)
+            } else if row.action == .remove {
+                Button("Remove") { removing = row.provider }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+            }
+        }
+        .padding(14)
+    }
+
+    private func link(_ provider: String) async {
+        linking = provider
+        linkProblem = nil
+        defer { linking = nil }
+        do {
+            if provider == "apple", !RelayLink.local {
+                let nonce = SignInView.randomNonce()
+                guard let token = try await AppleSheet.token(nonce: SignInView.sha256(nonce)) else { return }
+                try await store.relay.linkApple(identityToken: token, nonce: nonce)
+            } else {
+                try await store.relay.link(provider: provider)
+            }
+        } catch {
+            // Closing the sheet yourself isn't worth a red line.
+            if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin { return }
+            linkProblem = (provider, error.localizedDescription)
+        }
+    }
+
+    private func unlink(_ provider: String) async {
+        do {
+            try await store.relay.unlink(provider: provider)
+            linkProblem = nil
+        } catch {
+            linkProblem = (provider, error.localizedDescription)
+        }
     }
 
     private var macLine: String {

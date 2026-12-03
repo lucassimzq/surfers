@@ -2,7 +2,7 @@
 // An approved device asks POST /v1/pair for a short-lived 6-digit code ("849-201"); the remote
 // surfers-node claims it once with POST /v1/pair/claim and its X25519 public key.
 
-import { accountView, addDevice, type AccountRow, type DeviceRow, deviceView, methodsOf, pairNumber, parseDevice, placeOf, stateOf, tellRoom } from './accounts';
+import { accountView, addDevice, type AccountRow, type DeviceRow, deviceView, loginsOf, pairNumber, parseDevice, placeOf, stateOf, tellRoom } from './accounts';
 import { type Env, fail, json, now, rateLimit, readJson, sha256b64url } from './util';
 
 export const PAIR_MS = 10 * 60 * 1000;
@@ -99,7 +99,7 @@ export async function claimPair(env: Env, req: Request): Promise<Response> {
   return json({
     status: waiting ? 'waiting_for_approval' : 'signed_in',
     token: added.token,
-    account: account ? accountView(account, await methodsOf(env, account.id)) : null,
+    account: account ? accountView(account, await loginsOf(env, account.id)) : null,
     device: deviceView(added.device),
     ...(waiting ? { number: await pairNumber(added.device.public_key) } : {}),
   });

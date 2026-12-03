@@ -2121,6 +2121,11 @@ export interface RelayDeviceView {
 }
 /** The ways into a Surfers account. */
 export type RelayMethod = 'apple' | 'google' | 'email';
+/** One way into your Surfers account, with the email it verified (Settings, Account, Ways to sign in). */
+export interface RelayLogin {
+  method: RelayMethod;
+  email: string | null;
+}
 /** What Surfers counts about this Mac (PUT /v1/me). Never chats, files, prompts or projects. */
 export interface RelayCounts {
   appVersion?: string;
@@ -2149,7 +2154,11 @@ export interface RelayView {
   waiting?: { number: string };
   /** Another device said no, or nobody answered in 30 minutes. */
   refused?: 'denied' | 'expired';
-  account?: { id: string; email: string | null; name: string | null; methods?: RelayMethod[] };
+  account?: { id: string; email: string | null; name: string | null; methods?: RelayMethod[]; logins?: RelayLogin[] };
+  /** Settings, "Link": Google or Apple is open in the browser to join this account. */
+  linking?: { url: string; method: 'apple' | 'google' };
+  /** The last link didn't work, like a Google account that already has its own Surfers account. */
+  linkProblem?: { method: 'apple' | 'google'; message: string };
   /** This Mac holds a live connection to the relay. */
   connected: boolean;
   /** Something to say: a sign-in that didn't finish, or another copy of the app took over. */

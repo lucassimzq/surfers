@@ -9,10 +9,16 @@ PHONE_ID ?= $(shell xcrun devicectl list devices 2>/dev/null | grep -E 'availabl
 TEAM ?= $(shell cat .team 2>/dev/null)
 BUNDLE_ID = com.heysurfers.ios
 
-.PHONY: help dev project build test phone icon clean
+HOST_ARCH := $(shell uname -m)
+DERIVED_DATA ?=
+DERIVED_DATA_FLAGS := $(if $(DERIVED_DATA),-derivedDataPath "$(DERIVED_DATA)")
+BUILD_FLAGS ?= -quiet
+TEST_FLAGS ?= -quiet
+
+.PHONY: help dev project build build-tests test test-only phone icon clean
 
 help: ## Show this list
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-9s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
 
 dev: project ## Make the Xcode project and open it. Pick your iPhone at the top, then press Run
 	open Surfers.xcodeproj
@@ -22,15 +28,20 @@ project: ## Make the Xcode project from project.yml (installs XcodeGen with Home
 	xcodegen generate
 
 build: project ## Build for the simulator, without opening Xcode
-	xcodebuild -project Surfers.xcodeproj -scheme Surfers -destination 'generic/platform=iOS Simulator' -quiet build CODE_SIGNING_ALLOWED=NO
+	xcodebuild -project Surfers.xcodeproj -scheme Surfers -destination 'generic/platform=iOS Simulator' $(DERIVED_DATA_FLAGS) ARCHS=$(HOST_ARCH) ONLY_ACTIVE_ARCH=YES $(BUILD_FLAGS) build CODE_SIGNING_ALLOWED=NO
+
+build-tests: project ## Build the app and tests once for the simulator (without booting one)
+	xcodebuild -project Surfers.xcodeproj -scheme Surfers -destination 'generic/platform=iOS Simulator' $(DERIVED_DATA_FLAGS) ARCHS=$(HOST_ARCH) ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO $(BUILD_FLAGS) build-for-testing CODE_SIGNING_ALLOWED=NO
 
 # scripts/sim-test.sh checks the simulator first (a broken one crash-loops PosterBoard and fills the Mac with crash
 # reports; the test simulator gets wiped then), runs one test run at a time on it, and shuts it down afterwards even
 # when stopped: simulators left running for hours can also stop the Mac's speakers until coreaudiod restarts.
 # TEST_FLAGS: CI passes -resultBundlePath <path> to keep the results, so failures can be listed afterwards.
-TEST_FLAGS ?= -quiet
 test: project ## Run the tests on the test simulator (SIM_ID=<udid> for another)
-	@scripts/sim-test.sh $(TEST_FLAGS)
+	@scripts/sim-test.sh $(DERIVED_DATA_FLAGS) $(TEST_FLAGS)
+
+test-only: ## Run already-built tests on the simulator (after `make build-tests`)
+	@SIM_ACTION=test-without-building scripts/sim-test.sh $(DERIVED_DATA_FLAGS) $(TEST_FLAGS)
 
 # Optimized, because the unoptimized build was 2 to 5 times slower at taking the Mac's updates and felt choppy while
 # bots worked (2026-11-27). Still the Debug configuration, so signing, the APNs sandbox and the bundle stay as they

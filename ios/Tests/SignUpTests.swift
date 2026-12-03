@@ -30,9 +30,32 @@ final class SignUpTests: XCTestCase {
 
     func testReadsTheAccountWithItsWaysIn() throws {
         let a = try JSONDecoder().decode(RelayAccount.self, from: Data(#"{"id":"a","email":"you@example.com","name":"Alex","createdAt":5,"methods":["apple","email"]}"#.utf8))
-        XCTAssertEqual(SettingsSheet.accountLine(a), "you@example.com · Apple, Email")
+        XCTAssertEqual(SettingsSheet.accountLine(a), "you@example.com")
         let old = try JSONDecoder().decode(RelayAccount.self, from: Data(#"{"id":"a","email":"you@example.com","name":null}"#.utf8))
         XCTAssertEqual(SettingsSheet.accountLine(old), "", "the email is already the name")
+    }
+
+    func testWaysToSignIn() throws {
+        typealias W = SettingsSheet.WayIn
+        let json = #"{"id":"a","email":"you@example.com","name":null,"methods":["email"],"logins":[{"provider":"email","email":"you@example.com"}]}"#
+        let one = try JSONDecoder().decode(RelayAccount.self, from: Data(json.utf8))
+        XCTAssertEqual(SettingsSheet.waysIn(one, offers: ["google", "email"]), [
+            W(provider: "email", detail: "you@example.com", action: .none),
+            W(provider: "google", detail: "Not linked", action: .link),
+        ], "the only way in can't be removed; Apple isn't offered")
+
+        let two = RelayAccount(id: "a", email: "you@example.com", name: nil, logins: [RelayLogin(provider: "email", email: "you@example.com"), RelayLogin(provider: "google", email: "work@gmail.com")])
+        XCTAssertEqual(SettingsSheet.waysIn(two, offers: ["apple", "google", "email"]), [
+            W(provider: "email", detail: "you@example.com", action: .remove),
+            W(provider: "google", detail: "work@gmail.com", action: .remove),
+            W(provider: "apple", detail: "Not linked", action: .link),
+        ])
+
+        let sameEmail = RelayAccount(id: "a", email: "you@gmail.com", name: nil, logins: [RelayLogin(provider: "google", email: "you@gmail.com"), RelayLogin(provider: "email", email: "you@gmail.com")])
+        XCTAssertEqual(SettingsSheet.waysIn(sameEmail, offers: ["google", "email"]).map(\.action), [.none, .none], "the relay joins ways in that share an email anyway")
+
+        let googleOnly = RelayAccount(id: "a", email: "you@gmail.com", name: "You", logins: [RelayLogin(provider: "google", email: "you@gmail.com")])
+        XCTAssertEqual(SettingsSheet.waysIn(googleOnly, offers: ["google", "email"]).first, W(provider: "email", detail: "Codes to you@gmail.com work too", action: .none))
     }
 
     func testJoinLine() {

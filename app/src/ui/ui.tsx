@@ -2,7 +2,7 @@ import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { choiceText, matchChoice, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
-import { createContext, isValidElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { D, EASE, Glide, reduced, usePresence } from './motion';
 import { copyText, onMenu, quoteInReply } from './menu';
@@ -431,43 +431,51 @@ function MdLink({ href, children }: Tag<'a'>) {
   return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
 }
 
+/** The code inside a rendered code block, as written: no fence, no language tag, no trailing newline. */
+export const codeOf = (pre: HTMLElement | null) => (pre?.textContent || '').replace(/\n$/, '');
+
 function MdPre({ children }: Tag<'pre'>) {
-  const preRef = useRef<HTMLPreElement>(null);
-  const [copied, setCopied] = useState(false);
-  const langMatch = isValidElement<{ className?: string }>(children) ? /language-([\w#+.-]+)/.exec(children.props?.className || '') : null;
-  const lang = langMatch ? langMatch[1] : '';
-  const copy = () => {
-    const code = (preRef.current?.innerText || '').replace(/\n$/, '');
-    if (!code) return;
-    void copyText(code).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
-  };
+  const { reply } = useContext(TextCtx);
+  const ref = useRef<HTMLPreElement>(null);
+  const pre = (
+    <pre
+      ref={ref}
+      onContextMenu={(e) => {
+        const code = codeOf(e.currentTarget);
+        onMenu(() => [{ label: 'Copy code', run: () => void copyText(code) }])(e);
+      }}
+    >
+      {children}
+    </pre>
+  );
+  if (!reply) return pre;
   return (
     <div className="code-box">
-      <div className="code-bar">
-        <span className="code-lang">{lang}</span>
-        <button
-          type="button"
-          className={'code-copy' + (copied ? ' copied' : '')}
-          aria-label={copied ? 'Copied code' : 'Copy code'}
-          onClick={copy}
-        >
-          <Icon name={copied ? 'check' : 'copy'} size={13} sw={copied ? 1.9 : 1.5} />
-          <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
-      </div>
-      <pre
-        ref={preRef}
-        onContextMenu={(e) => {
-          const code = e.currentTarget.innerText.replace(/\n$/, '');
-          onMenu(() => [{ label: 'Copy code', run: () => void copyText(code) }])(e);
-        }}
-      >
-        {children}
-      </pre>
+      {pre}
+      <CopyCode get={() => codeOf(ref.current)} />
     </div>
+  );
+}
+
+/** A small copy button in a reply's code block: shows on hover or keyboard focus, then "Copied" with a check for a moment. */
+function CopyCode({ get }: { get: () => string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1400);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      className={'code-copy' + (copied ? ' ok' : '')}
+      aria-label={copied ? 'Copied' : 'Copy code'}
+      data-tip={copied ? undefined : 'Copy code'}
+      onClick={() => void copyText(get()).then(setCopied)}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={14} sw={copied ? 1.8 : 1.5} />
+      <span role="status">{copied ? 'Copied' : ''}</span>
+    </button>
   );
 }
 

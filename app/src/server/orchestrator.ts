@@ -977,10 +977,6 @@ export class Orchestrator {
   private quietIfOnlyStarted(p: Project, since: number) {
     const started = this.data.tasks.filter((t) => t.projectId === p.id && t.createdAt >= since);
     if (!started.length) return;
-    // A task on another model or effort than the default: the lead says which, and the card doesn't show it.
-    const own: AgentId = p.agent || 'claude';
-    const def = this.chooseModel(own, p.model, p.effort);
-    if (started.some((t) => (t.agent || 'claude') !== own || (t.model || '') !== (def.model || '') || t.effort !== def.effort)) return;
     const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.at >= since && m.role !== 'user');
     if (!quietTurn(turn, started)) return;
     for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;

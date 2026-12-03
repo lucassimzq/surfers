@@ -210,6 +210,15 @@ button, input, textarea { font: inherit; color: inherit; }
 .reply pre { background: var(--raised); border-radius: 12px; padding: 12px 14px; overflow-x: auto; font: 13px/1.6 var(--mono); }
 .reply code { font: 13px var(--mono); background: var(--raised); border-radius: 6px; padding: 1px 5px; }
 .reply pre code { background: none; padding: 0; }
+/* A reply's code block with a small copy button in its top right corner: quiet until you hover the block or tab to it. */
+.code-box { position: relative; }
+.code-box > pre { padding-right: 44px; }
+.code-copy { position: absolute; top: 6px; right: 6px; height: 26px; min-width: 26px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 0; border-radius: 8px; background: var(--card); color: var(--ink3); font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink3) 22%, transparent); opacity: 0; transition: opacity var(--d1) var(--e-out), color var(--d1) var(--e-out); user-select: none; -webkit-user-select: none; }
+.code-box:hover > .code-copy, .code-copy:focus-visible, .code-copy.ok { opacity: 1; }
+.code-copy:hover { color: var(--ink); }
+.code-copy.ok { color: var(--add); }
+.code-copy > span:empty { display: none; }
+@media (hover: none) { .code-copy { opacity: 1; } }
 .reply ul, .reply ol { margin: 0 0 16px; padding-left: 22px; }
 .reply li { margin: 0 0 8px; } .reply li:last-child { margin-bottom: 0; }
 .reply li > ul, .reply li > ol { margin: 8px 0 0; }
@@ -1077,6 +1086,9 @@ input.rename { font: inherit; font-weight: 600; color: var(--ink); background: v
 .dv-empty p { margin: 0; }
 .dv-big { font-size: 15px; font-weight: 600; }
 .dv-problem { color: var(--del); font-size: 14px; }
+.ws-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line); display: grid; place-items: center; flex: none; color: var(--ink); }
+.ws-ico svg { width: 16px; height: 16px; }
+.ws-ico.apple svg { fill: currentColor; }
 .dv-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--hover); border-top-color: var(--work); flex: none; animation: dv-turn 0.9s linear infinite; }
 @keyframes dv-turn { to { transform: rotate(360deg); } }
 .dv-row { min-height: 56px; }
@@ -1778,21 +1790,6 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .reply .ab > .lead-label:first-child { margin-top: 0; }
 .reply .ab code, .reply .ab pre { background: var(--bg); }
 .reply .ab pre code { background: none; }
-/* Code blocks with language label and Copy button (MdPre in ui.tsx). */
-.code-box { margin: 4px 0 10px; background: var(--bg); border-radius: 12px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent); overflow: hidden; max-width: 100%; }
-.code-box:last-child { margin-bottom: 0; }
-.code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px 5px 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, transparent); font-size: 12px; color: var(--ink3); user-select: none; -webkit-user-select: none; }
-.code-lang { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--ink3); }
-.code-copy { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 7px; padding: 3px 8px; background: transparent; color: var(--ink2); font-size: 12px; font-weight: 500; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out); }
-.code-copy:hover { background: var(--raised); color: var(--ink); }
-.code-copy.copied { color: var(--add); }
-.code-box > pre { margin: 0 !important; background: transparent !important; border-radius: 0 !important; padding: 10px 13px; overflow-x: auto; font: 13px/1.6 var(--mono); }
-.reply .ab.wide .code-box { margin: 0; border-radius: 13px; }
-.bubble .code-box { background: color-mix(in srgb, var(--on-ink) 10%, transparent); box-shadow: none; margin: 6px 0 6px; }
-.bubble .code-bar { border-bottom-color: color-mix(in srgb, var(--on-ink) 16%, transparent); color: color-mix(in srgb, var(--on-ink) 70%, transparent); }
-.bubble .code-lang, .bubble .code-copy { color: color-mix(in srgb, var(--on-ink) 78%, transparent); }
-.bubble .code-copy:hover { background: color-mix(in srgb, var(--on-ink) 14%, transparent); color: var(--on-ink); }
-.bubble .code-copy.copied { color: var(--on-ink); }
 .reply .ab pre { margin: 4px 0 10px; }
 .reply > .ab.wide { width: 100%; max-width: 100%; padding: 6px; }
 .reply .ab.wide pre { margin: 0; border-radius: 13px; }

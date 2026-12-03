@@ -162,7 +162,7 @@ export interface LocalAnswer {
 }
 
 interface Saved {
-  account?: { id: string; email: string | null; name: string | null; methods?: string[] };
+  account?: { id: string; email: string | null; name: string | null; methods?: string[]; logins?: { provider: string; email: string | null }[] };
   deviceId?: string;
   /** Signed in, but another device of the account hasn't allowed this Mac yet. */
   waiting?: boolean;
@@ -192,6 +192,7 @@ interface SignedIn {
   device?: { id: string };
   message?: string;
 }
+const isMethod = (m: string): m is RelayMethod => m === 'apple' || m === 'google' || m === 'email';
 /** A device that may hear from this Mac: allowed on the account (an older relay has no states, so all are). */
 const allowed = (d: RelayDevice) => !d.state || d.state === 'approved';
 interface SigningIn {
@@ -216,6 +217,9 @@ export class RelayLink {
   private pinger: NodeJS.Timeout | null = null;
   private backoff = 1000;
   private signingIn: SigningIn | null = null;
+  /** Settings, "Link": a way in open in the browser to join this account, and what went wrong last time. */
+  private linking: Omit<SigningIn, 'keys'> | null = null;
+  private linkProblem: { method: 'apple' | 'google'; message: string } | null = null;
   private problem = '';
   private stopped = false;
   private parts = new Parts();
@@ -299,6 +303,7 @@ export class RelayLink {
   stop() {
     this.stopped = true;
     this.cancelSignIn();
+    this.cancelLink();
     this.hangUp();
     if (this.checker) clearTimeout(this.checker);
     if (this.waitTimer) clearTimeout(this.waitTimer);
@@ -345,7 +350,9 @@ export class RelayLink {
       email: this.email && !this.token ? { ...this.email } : undefined,
       waiting: this.waitNumber ? { number: this.waitNumber } : undefined,
       refused: this.refused || undefined,
-      account: this.token && a ? { id: a.id, email: a.email, name: a.name, methods: (a.methods || []).filter((m): m is RelayMethod => m === 'apple' || m === 'google' || m === 'email') } : undefined,
+      account: this.token && a ? { id: a.id, email: a.email, name: a.name, methods: (a.methods || []).filter(isMethod), logins: (a.logins || []).flatMap((l) => (isMethod(l.provider) ? [{ method: l.provider, email: l.email ?? null }] : [])) } : undefined,
+      linking: this.linking ? { url: this.linking.url, method: this.linking.method } : undefined,
+      linkProblem: this.linkProblem && signedIn ? { ...this.linkProblem } : undefined,
       connected: this.connected,
       problem: this.problem || undefined,
       devices: signedIn
@@ -549,6 +556,76 @@ export class RelayLink {
     }, POLL_MS);
   }
 
+  /* ───────────── Linking another way in (Settings, Account, Ways to sign in) ───────────── */
+
+  /** Opens Google or Apple in the browser to join this account, then asks every 2 seconds whether it's done. */
+  async link(method: 'apple' | 'google'): Promise<void> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in first.');
+    this.cancelLink();
+    this.linkProblem = null;
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const res = (await this.call('POST', '/v1/account/link/start', { provider: this.provider(method), challenge, returnTo: 'page' })) as { flow: string; url: string; expiresAt?: number };
+    this.linking = { method, flow: res.flow, verifier, url: res.url, timer: null, until: res.expiresAt || Date.now() + 10 * 60_000 };
+    this.openUrl(res.url);
+    this.onChange();
+    this.pollLink();
+  }
+
+  linkReopen() {
+    if (this.linking) this.openUrl(this.linking.url);
+  }
+
+  cancelLink() {
+    if (!this.linking) return;
+    if (this.linking.timer) clearTimeout(this.linking.timer);
+    this.linking = null;
+    this.onChange();
+  }
+
+  private pollLink() {
+    const l = this.linking;
+    if (!l) return;
+    l.timer = setTimeout(async () => {
+      if (this.linking !== l) return;
+      if (Date.now() > l.until) {
+        this.linkProblem = { method: l.method, message: 'Linking ran out of time. Try again.' };
+        return this.cancelLink();
+      }
+      try {
+        const out = (await this.call('POST', '/v1/account/link/finish', { flow: l.flow, verifier: l.verifier })) as { status?: string; account?: Saved['account'] };
+        if (this.linking !== l) return;
+        if (out?.status === 'waiting') return this.pollLink();
+        if (out?.account) this.saved.account = out.account;
+        this.save();
+        this.linking = null;
+        this.onChange();
+      } catch (e) {
+        if (this.linking !== l) return;
+        const err = e as HttpError;
+        // The network blinked: keep asking until it runs out. Anything the relay said (taken, expired) ends it.
+        if (err.status === 502 && /reach/.test(err.message)) return this.pollLink();
+        this.linkProblem = { method: l.method, message: err.message || 'Linking didn’t finish. Try again.' };
+        this.cancelLink();
+      }
+    }, POLL_MS);
+  }
+
+  /** Takes a way in off the account. The relay refuses the last one. */
+  async unlink(method: RelayMethod): Promise<void> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in first.');
+    const out = (await this.call('DELETE', `/v1/account/logins/${method}`)) as { account?: Saved['account'] };
+    if (out?.account) this.saved.account = out.account;
+    this.linkProblem = null;
+    this.save();
+    this.onChange();
+  }
+
+  dismissLinkProblem() {
+    this.linkProblem = null;
+    this.onChange();
+  }
+
   async signOut() {
     if (this.token) await this.call('POST', '/v1/signout').catch(() => undefined);
     await this.forget();
@@ -684,6 +761,8 @@ export class RelayLink {
 
   private async forget() {
     this.hangUp();
+    this.cancelLink();
+    this.linkProblem = null;
     this.token = undefined;
     this.keys = undefined;
     this.devices = [];

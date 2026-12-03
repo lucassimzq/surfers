@@ -3,11 +3,11 @@
  * Your iPhone signs in with the same account and reaches this Mac from anywhere, through the relay. Signing in itself
  * (the welcome, the sheet, allowing a new device) lives in sign-in.tsx.
  */
-import type { RelayDeviceView, RelayView } from '../shared/types';
+import type { RelayDeviceView, RelayLogin, RelayMethod, RelayView } from '../shared/types';
 import type { Ctx } from './App';
 import { api } from './api';
 import { confirmFirst } from './menu';
-import { CountsList, METHOD_NAME, joinLine, openSignIn, reviewDevice, useRelay } from './sign-in';
+import { APPLE, CountsList, GOOGLE, MAIL, METHOD_NAME, joinLine, openSignIn, reviewDevice, useRelay } from './sign-in';
 import { Icon, when } from './ui';
 import { Foam } from './surf';
 
@@ -37,8 +37,7 @@ export function YourAccount({ ctx }: { ctx: Ctx }) {
   }
   const send = (path: string) => void ctx.run(() => api<RelayView>('POST', path).then(setV));
   const name = v.account?.name || v.account?.email || 'Your account';
-  const methods = (v.account?.methods || []).map((m) => METHOD_NAME[m]).join(', ');
-  const sub = [v.account?.name ? v.account.email : '', methods].filter(Boolean).join(' · ');
+  const sub = v.account?.name ? v.account.email : '';
   return (
     <div>
       {cap}
@@ -71,15 +70,18 @@ export function YourAccount({ ctx }: { ctx: Ctx }) {
             {v.signedIn && <button className="btn small quiet" onClick={() => send('/api/relay/reconnect')}>Try again</button>}
           </div>
         )}
-        {v.signedIn && (
+      </div>
+      {v.signedIn && <WaysToSignIn ctx={ctx} v={v} setV={setV} />}
+      {v.signedIn && (
+        <div className="group" style={{ marginTop: 22 }}>
           <div className="grow dv-row">
             <span className="frow-name dv-text">
               <b>What Surfers counts</b>
               <CountsList />
             </span>
           </div>
-        )}
-      </div>
+        </div>
+      )}
       {v.signedIn && (
         <p className="faint set-note">
           <button className="linkbtn inline au-red" onClick={() => deleteAccount(v, setV)}>Delete account…</button>
@@ -87,6 +89,82 @@ export function YourAccount({ ctx }: { ctx: Ctx }) {
       )}
     </div>
   );
+}
+
+const LOGIN_ICON: Record<RelayMethod, JSX.Element> = { email: MAIL, google: GOOGLE, apple: APPLE };
+
+/**
+ * Settings, Account, "Ways to sign in": email, Google and Apple, each on its own row. Link opens the browser and joins
+ * that way in to this account, whatever its email; Remove shows once there are two, and never for a way in whose email
+ * another one shares (the relay joins those by email anyway). Google and Apple show only when the relay offers them.
+ */
+function WaysToSignIn({ ctx, v, setV }: { ctx: Ctx; v: RelayView; setV: (v: RelayView) => void }) {
+  const logins = v.account?.logins || [];
+  const send = (method: string, path: string, body?: unknown) => void ctx.run(() => api<RelayView>(method, path, body).then(setV));
+  const offered = (m: RelayMethod) => !!v.offers?.includes(m) || logins.some((l) => l.method === m);
+  const shown = (['email', 'google', 'apple'] as const).filter((m) => m === 'email' || offered(m));
+  const removable = (l: RelayLogin) => logins.length > 1 && !logins.some((o) => o !== l && o.email && o.email === l.email);
+  return (
+    <div style={{ marginTop: 22 }} data-ways-to-sign-in>
+      <div className="gcap"><span>Ways to sign in</span><span>Use any of these on a new Mac or iPhone</span></div>
+      <div className="group">
+        {shown.map((method) => {
+          const login = logins.find((l) => l.method === method);
+          const icon = <span className={'ws-ico ' + method} aria-hidden="true">{LOGIN_ICON[method]}</span>;
+          if (method === 'email') {
+            // Email codes work for any address a way in verified, so it shows even before it was used.
+            const address = login?.email || logins.find((l) => l.email)?.email || v.account?.email;
+            if (!address) return null;
+            return (
+              <div key={method} className="grow dv-row" data-login="email">
+                {icon}
+                <span className="frow-name dv-text"><b>Email</b><span>{login ? address : `Codes to ${address} work too`}</span></span>
+                {login && removable(login) && <button className="btn small quiet" onClick={() => unlink(method, setV)}>Remove</button>}
+              </div>
+            );
+          }
+          if (v.linking?.method === method) {
+            return (
+              <div key={method} className="grow dv-row" data-login={method} data-linking>
+                <span className="dv-spin" aria-hidden="true" />
+                <span className="frow-name dv-text"><b>Finish in your browser</b><span>Pick your {METHOD_NAME[method]} account in the window that just opened.</span></span>
+                <button className="btn small quiet" onClick={() => send('POST', '/api/relay/link/reopen')}>Open it again</button>
+                <button className="btn small quiet" onClick={() => send('POST', '/api/relay/link/cancel')}>Cancel</button>
+              </div>
+            );
+          }
+          const problem = v.linkProblem?.method === method ? v.linkProblem.message : '';
+          return (
+            <div key={method} className="grow dv-row" data-login={method}>
+              {icon}
+              <span className="frow-name dv-text">
+                <b>{METHOD_NAME[method]}</b>
+                {problem ? <span className="dv-problem" role="alert">{problem}</span> : <span>{login ? login.email || 'Linked' : 'Not linked'}</span>}
+              </span>
+              {login ? (
+                removable(login) && <button className="btn small quiet" onClick={() => unlink(method, setV)}>Remove</button>
+              ) : (
+                <button className="btn small" disabled={!!v.linking || v.reachable === false} onClick={() => send('POST', '/api/relay/link', { method })}>
+                  {problem ? 'Try another' : 'Link'}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <p className="faint set-note">Linked ways in are one account: the same devices and the same iPhone.</p>
+    </div>
+  );
+}
+
+function unlink(method: RelayMethod, done: (v: RelayView) => void) {
+  confirmFirst({
+    title: `Remove ${METHOD_NAME[method]}?`,
+    body: <>You won't be able to sign in with {METHOD_NAME[method]} anymore. Devices already signed in stay signed in.</>,
+    action: 'Remove',
+    done: `Removed ${METHOD_NAME[method]}`,
+    run: () => api<RelayView>('DELETE', `/api/relay/logins/${method}`).then(done),
+  });
 }
 
 /** Settings, Devices: every device on your account, with Remove. Signing in lives in Accounts. */
