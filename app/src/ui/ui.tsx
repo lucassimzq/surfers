@@ -431,16 +431,51 @@ function MdLink({ href, children }: Tag<'a'>) {
   return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
 }
 
+/** The code inside a rendered code block, as written: no fence, no language tag, no trailing newline. */
+export const codeOf = (pre: HTMLElement | null) => (pre?.textContent || '').replace(/\n$/, '');
+
 function MdPre({ children }: Tag<'pre'>) {
-  return (
+  const { reply } = useContext(TextCtx);
+  const ref = useRef<HTMLPreElement>(null);
+  const pre = (
     <pre
+      ref={ref}
       onContextMenu={(e) => {
-        const code = e.currentTarget.innerText.replace(/\n$/, '');
+        const code = codeOf(e.currentTarget);
         onMenu(() => [{ label: 'Copy code', run: () => void copyText(code) }])(e);
       }}
     >
       {children}
     </pre>
+  );
+  if (!reply) return pre;
+  return (
+    <div className="code-box">
+      {pre}
+      <CopyCode get={() => codeOf(ref.current)} />
+    </div>
+  );
+}
+
+/** A small copy button in a reply's code block: shows on hover or keyboard focus, then "Copied" with a check for a moment. */
+function CopyCode({ get }: { get: () => string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1400);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      className={'code-copy' + (copied ? ' ok' : '')}
+      aria-label={copied ? 'Copied' : 'Copy code'}
+      data-tip={copied ? undefined : 'Copy code'}
+      onClick={() => void copyText(get()).then(setCopied)}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={14} sw={copied ? 1.8 : 1.5} />
+      <span role="status">{copied ? 'Copied' : ''}</span>
+    </button>
   );
 }
 
