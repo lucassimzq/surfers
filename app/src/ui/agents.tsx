@@ -6,14 +6,14 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { confirmFirst, copyText, openMenu, toast } from './menu';
-import { INSTALL_PLAN, type InstallPlan } from '../shared/install-plan';
+import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
 import { InstallBar, InstallWait } from './install-bar';
 import { EffortSlider, Icon, effortLabel } from './ui';
 import { ClaudeCodeUpdate } from './dialogs';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
 import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
 import { Foam } from './surf';
-import { vault, MAC } from './platform';
+import { isWindows, vault, MAC, TERMINAL } from './platform';
 
 /**
  * Main agents in the UI: who does a project's work. Claude, ChatGPT (through Codex), Grok (Grok Build), Gemini
@@ -31,9 +31,9 @@ const KEY_HELP: Record<AgentId, { href: string; label: string; placeholder: stri
 };
 /** What the plan sign-in uses, in the maker's words. */
 const PLAN: Partial<Record<AgentId, { button: string; text: string }>> = {
-  claude: { button: 'Sign in with Claude Code', text: `Uses your Pro or Max plan through Claude Code on this ${MAC}. You sign in to Claude Code in Terminal; the app never sees it.` },
+  claude: { button: 'Sign in with Claude Code', text: `Uses your Pro or Max plan through Claude Code on this ${MAC}. You sign in to Claude Code in ${TERMINAL}; the app never sees it.` },
   codex: { button: 'Sign in with ChatGPT', text: 'Uses your ChatGPT plan. Codex opens your browser and keeps the sign-in itself; the app never sees it.' },
-  grok: { button: 'Sign in with Grok', text: 'Uses your SuperGrok or X Premium+ plan. Grok Build signs you in, in Terminal, and keeps the sign-in itself.' },
+  grok: { button: 'Sign in with Grok', text: `Uses your SuperGrok or X Premium+ plan. Grok Build signs you in, in ${TERMINAL}, and keeps the sign-in itself.` },
   antigravity: { button: 'Sign in with Google', text: 'Uses your Google AI Pro or Ultra plan. Antigravity CLI opens your browser and keeps the sign-in itself; the app never sees it.' },
 };
 
@@ -431,7 +431,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   };
   const needsInstall = claude ? !!cc && (!cc.path || !!cc.broken) : !a.installed && a.id !== 'codex';
   // Claude on an API key needs no Claude Code of yours (the app downloads its own), so only the plan asks to install.
-  const installPlan = INSTALL_PLAN[a.id];
+  const installPlan = installPlans(isWindows)[a.id];
   const showInstall = needsInstall && !!installPlan && (!claude || pick === 'plan');
   const [installClicked, setInstallClicked] = useState(false);
   const installing = installClicked || a.setup?.state === 'installing';
@@ -659,7 +659,7 @@ function InstallStep({ id, plan, installing, failed, error, progress }: { id: Ag
   if (installing) return <InstallWait program={program} p={progress} from={plan.from} />;
   const byHand = (
     <div className="ag-byhand">
-      <span>{failed ? 'Or install it yourself in Terminal, then come back:' : 'Run this in Terminal, then come back:'}</span>
+      <span>{failed ? `Or install it yourself in ${installShell(isWindows)}, then come back:` : `Run this in ${installShell(isWindows)}, then come back:`}</span>
       <CommandLine text={plan.yourself} />
       <a className="faint" href={plan.docs} target="_blank" rel="noreferrer">{AGENTS[id].maker}’s install guide</a>
     </div>

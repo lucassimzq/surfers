@@ -73,6 +73,7 @@ export class ImageMakers {
       local: await this.local.view(),
       servers: this.cfg.servers,
       mac: this.mac(),
+      ...(this.local.unsupported() ? { localUnsupported: this.local.unsupported() } : {}),
     };
   }
 

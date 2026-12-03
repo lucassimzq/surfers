@@ -8,7 +8,7 @@
  * your browser itself and keeps the sign-in (antigravity.ts).
  */
 import { execFile } from 'node:child_process';
-import { installDirs, isWin, pathDirs, programFile, startLine, MAC } from './platform.js';
+import { installDirs, isWin, pathDirs, programFile, startLine, MAC, TERMINAL } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -328,7 +328,7 @@ export class MainAgents {
       if (!bin) (line = 'Not connected · installs Grok Build when you connect'), (tone = '');
       else if (plan) (line = 'Connected · your SuperGrok or X Premium+ plan through Grok Build'), (tone = 'ok');
       else if (key) (line = 'Connected · xAI API key, billed per use'), (tone = 'ok');
-      else (line = waiting === 'sign-in' ? 'Finish signing in, in Terminal' : `Not connected · Grok Build is on this ${MAC}`), (tone = waiting === 'sign-in' ? 'work' : '');
+      else (line = waiting === 'sign-in' ? `Finish signing in, in ${TERMINAL}` : `Not connected · Grok Build is on this ${MAC}`), (tone = waiting === 'sign-in' ? 'work' : '');
       return { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting };
     }
     if (a === 'antigravity') return this.antigravityRow(key, shown, setup);

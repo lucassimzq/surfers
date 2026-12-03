@@ -128,7 +128,8 @@ export function foundView(have: McpServer[], home?: string, env?: NodeJS.Process
   const tools = findToolServers(home, env).map((t) => ({
     tool: t.tool,
     label: LABEL[t.tool],
-    file: t.file.replace(os.homedir(), '~'),
+    // Short on a Mac (~/.claude.json); Windows has no ~ of its own, so the whole path is shown there.
+    file: process.platform === 'win32' ? t.file : t.file.replace(os.homedir(), '~'),
     servers: t.servers.map((s) => {
       const id = s.kind === 'remote' ? s.url! : [s.command, ...(s.args || [])].join(' ');
       const dup = seen.has(id);

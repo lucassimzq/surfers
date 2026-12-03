@@ -244,13 +244,19 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     let (log, log_path) = open_log(app);
     let server = dir.join("server").join("main.js");
     if !server.exists() {
-        return Err(format!("The server is missing at {}. Rebuild the app (`make app` on a Mac).", server.display()));
+        let how = if cfg!(windows) { "node app/src-tauri/scripts/build-windows.mjs" } else { "make app" };
+        return Err(format!("The server is missing at {}. Rebuild the app (`{how}`).", server.display()));
     }
 
     let mut command = Command::new(&node);
     // Windows: Node is a console program; without this a black window opens next to the app.
     #[cfg(windows)]
     win::quiet(&mut command);
+    // Windows: a word only the server knows, which its "Launch:" lines must carry (see below).
+    #[cfg(windows)]
+    let launch_key = win::new_key();
+    #[cfg(windows)]
+    command.env("SURFERS_SHELL_KEY", &launch_key);
     let mut child = command
         .arg(&server)
         .current_dir(&dir)
@@ -338,6 +344,19 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
                     let path = win::pick_folder(window.as_ref(), title).map(|p| p.display().to_string());
                     to_sidecar(&app, &format!("Picked: {}\n", serde_json::json!({ "id": ask["id"], "path": path })));
                 });
+                continue;
+            }
+            // "Launch: {json}" asks the shell to start something you keep using after the app quits: a console
+            // window, Docker Desktop, your editor. Started by the server they would sit in its job (win.rs) and close
+            // with the app. The line must carry the key given to the server, so text that merely got logged can't ask.
+            #[cfg(windows)]
+            if let Some(json) = line.strip_prefix("Launch: ") {
+                let ask: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                if ask["key"].as_str() == Some(launch_key.as_str()) {
+                    if let Err(e) = win::launch(&ask) {
+                        log_line(&log, &format!("could not launch: {e}"));
+                    }
+                }
                 continue;
             }
             // "Update: {json}" asks the shell to check for, download or install a newer Surfers (update.rs).

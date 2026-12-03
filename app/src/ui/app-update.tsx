@@ -14,7 +14,7 @@ import { ClaudeGear } from "./claude-update";
 import { toast } from "./menu";
 import { Icon, useOutside } from "./ui";
 import { usePresence } from "./motion";
-import { isMac } from './platform';
+import { isMac, isWindows } from "./platform";
 
 /**
  * The gear at the bottom of the sidebar. A Surfers update waiting for you comes first: an 8px yellow dot, and a
@@ -29,7 +29,7 @@ export function SettingsGear({
   onSettings: () => void;
 }) {
   const u = ctx.snap.appUpdate;
-  const mode = appUpdateMode(ctx.snap.settings);
+  const mode = appUpdateMode(ctx.snap.settings, isWindows);
   useUpdatedNote(u);
   const card = appUpdateCard(u, mode);
   // The card stays once it's open (downloading, restarting, an error) even though the dot has gone.
@@ -265,7 +265,7 @@ function statusLine(
 /** Settings, About: the version, how updates come, and Check now. */
 export function AboutSettings({ ctx }: { ctx: Ctx }) {
   const u = ctx.snap.appUpdate;
-  const mode = appUpdateMode(ctx.snap.settings);
+  const mode = appUpdateMode(ctx.snap.settings, isWindows);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (busy && u?.state !== "checking") setBusy(false);
@@ -331,7 +331,7 @@ export function AboutSettings({ ctx }: { ctx: Ctx }) {
           <span>Updates</span>
         </div>
         <div className="group" role="radiogroup" aria-label="Updates">
-          {APP_UPDATE_MODES.map((m) => (
+          {APP_UPDATE_MODES.filter((m) => m.id !== 'auto' || !isWindows).map((m) => (
             <button
               key={m.id}
               className="grow cp-choice"

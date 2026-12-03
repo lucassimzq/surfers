@@ -160,8 +160,19 @@ export class LocalModels {
 
   // ---------- installing ----------
 
+  /**
+   * Why models can't run on this computer, when they can't: they run on MLX, which is built for Macs, and the
+   * install uses a Mac's tools. Windows gets told so instead of an install that fails halfway. Never on the fake engine.
+   */
+  unsupported(): string | undefined {
+    if (this.opts.fake || this.opts.uv || process.platform !== 'win32') return undefined;
+    return 'Image models that run on your own computer need a Mac for now. On Windows, use OpenAI or your own image server.';
+  }
+
   /** Starts installing in the background. Picks up a stopped install where it left off. */
   install(id: string, variantId: string, accept: boolean, freeBytes: number): void {
+    const no = this.unsupported();
+    if (no) throw new Error(no);
     const m = this.model(id);
     const v = m.variants.find((x) => x.id === variantId);
     if (!v) throw new Error('No such size');

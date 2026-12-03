@@ -17,7 +17,7 @@ import { alreadyHave, findToolServers, foundView } from './mcp-import.js';
 import { CALLBACK_PORTS, McpOAuth, NeedsSignIn, redirectUri, type SignInTarget } from './mcp-oauth.js';
 import type { GoogleBroker } from './google-relay.js';
 import { GrafanaProgram, checkGrafana, grafanaEnv, grafanaSettings, type GrafanaInput } from './grafana-mcp.js';
-import { MAC } from './platform.js';
+import { findProgramFile, MAC } from './platform.js';
 
 const GOOGLE_CLIENT = 'mcp:google-client' as const;
 
@@ -115,6 +115,17 @@ function cleanKey(k: string): string {
 export function parseToolName(name: string): { key: string; tool: string } | null {
   const m = name.match(/^mcp__([a-z0-9_-]+?)__(.+)$/);
   return m ? { key: m[1], tool: m[2] } : null;
+}
+
+/**
+ * A local server's command as an agent's program can start it. On Windows npx, uvx and friends are script wrappers
+ * (npx.cmd), which nothing starts by a bare name: they go through cmd.exe, by their full path. Unchanged on a Mac.
+ */
+export function winCommand(command: string, args: string[], find: (name: string) => string | undefined = findProgramFile, win = process.platform === 'win32'): { command: string; args: string[] } {
+  if (!win) return { command, args };
+  const file = /[\\/]/.test(command) ? command : find(command);
+  if (!file) return { command, args };
+  return /\.(cmd|bat)$/i.test(file) ? { command: process.env.comspec || 'cmd.exe', args: ['/d', '/c', file, ...args] } : { command: file, args };
 }
 
 export class McpLibrary {
@@ -660,7 +671,7 @@ export class McpLibrary {
       if (v !== undefined) values[k] = v;
     }
     // Apps opened from Finder get a bare PATH, so add the usual places for npx, uvx and friends.
-    if (s.kind === 'local') return { type: 'stdio', command: s.command!, args: s.args || [], env: { PATH: toolEnv().PATH || '', ...values } };
+    if (s.kind === 'local') return { type: 'stdio', ...winCommand(s.command!, s.args || []), env: { PATH: toolEnv().PATH || '', ...values } };
     return { type: s.transport || 'http', url: s.url!, headers: values };
   }
 

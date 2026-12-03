@@ -1,3 +1,4 @@
+import { isMac, TERMINAL } from './platform';
 import type { AgentId } from '../shared/types';
 
 /**
@@ -40,11 +41,11 @@ export function busyLabel(id: AgentId, o: { downloading?: boolean; signedIn?: bo
   if (id === 'codex') return o.downloading ? 'Downloading Codex…' : 'Opening your browser…';
   if (id === 'antigravity') return 'Opening your browser…';
   if (id === 'claude' && o.signedIn) return 'Connecting…';
-  return 'Opening Terminal…';
+  return isMac ? 'Opening Terminal…' : 'Opening a console window…';
 }
 
 /** "Finish signing in, in your browser": where the agent's program waits for you. */
-export const waitLine = (id: AgentId) => (id === 'codex' || id === 'antigravity' ? 'Finish signing in, in your browser' : 'Finish signing in, in Terminal');
+export const waitLine = (id: AgentId) => (id === 'codex' || id === 'antigravity' ? 'Finish signing in, in your browser' : `Finish signing in, in ${TERMINAL}`);
 
 /**
  * The plans whose makers' terms don't clearly allow other apps to run their program on your plan: the sheet says

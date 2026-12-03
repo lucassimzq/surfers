@@ -3185,7 +3185,7 @@ export class Orchestrator {
       if (native.enabled) {
         pr.autoMerge = { mode: 'host', method, headSha: pr.headSha, armedAt: Date.now() };
         pr.updatedAt = Date.now();
-        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your Mac sleeps.`;
+        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your ${MAC} sleeps.`;
         this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
         this.store.changed();
         this.schedulePrs();
@@ -3203,7 +3203,7 @@ export class Orchestrator {
         return { pr, mode: 'merged', note: `All checks already passed — merged pull request #${pr.number} (${method}).` };
       }
     }
-    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your Mac is awake.`;
+    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your ${MAC} is awake.`;
     this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
     this.store.changed();
     this.schedulePrs();
@@ -6306,7 +6306,8 @@ function writtenFiles(t: Task): { path: string; size: number }[] {
       } else if (d.isFile() && out.length < 200) {
         try {
           const st = fs.statSync(abs);
-          out.push({ path: path.relative(t.dir, abs), size: st.size, at: st.mtimeMs });
+          // Always with forward slashes, as the window and the iPhone split them (Windows reads them back fine).
+          out.push({ path: path.relative(t.dir, abs).split(path.sep).join('/'), size: st.size, at: st.mtimeMs });
         } catch {}
       }
     }

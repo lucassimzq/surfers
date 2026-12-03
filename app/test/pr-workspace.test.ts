@@ -156,7 +156,7 @@ describe('the diff and its comments', () => {
     expect(groupPrsForNav(list, 'ready').map((g) => g.prs.map((r) => r.number))).toEqual([[10]]);
 
     expect(autoMergeLabel({ mode: 'host', method: 'squash', armedAt: 0 })).toBe('Auto-merge on (squash · GitHub)');
-    expect(autoMergeLabel({ mode: 'app', method: 'rebase', armedAt: 0 })).toBe('Auto-merge on (rebase · while Mac is awake)');
+    expect(autoMergeLabel({ mode: 'app', method: 'rebase', armedAt: 0 })).toBe('Auto-merge on (rebase · while this computer is awake)');
     expect(autoMergeLabel({ mode: 'app', method: 'squash', armedAt: 0, paused: 'A check failed.' })).toBe('Auto-merge paused: A check failed.');
   });
 });

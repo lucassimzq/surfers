@@ -1463,8 +1463,13 @@ export const APP_UPDATE_MODES: { id: AppUpdateMode; label: string; line: string 
   { id: 'download', label: 'Download first', line: 'Downloads updates in the background, then asks you to restart.' },
 ];
 
-export function appUpdateMode(s: AppSettings | undefined): AppUpdateMode {
-  return s?.appUpdates === 'auto' || s?.appUpdates === 'ask' ? s.appUpdates : 'download';
+/**
+ * The update setting in use. Windows can't install while you quit (its installer opens the app again), so Auto
+ * isn't offered there and a saved Auto counts as Download first: it downloads, then asks you to restart.
+ */
+export function appUpdateMode(s: AppSettings | undefined, win = false): AppUpdateMode {
+  const mode = s?.appUpdates === 'auto' || s?.appUpdates === 'ask' ? s.appUpdates : 'download';
+  return win && mode === 'auto' ? 'download' : mode;
 }
 
 /** The Mac app's own updates, as the shell last reported them (app-update.ts). */
@@ -1836,6 +1841,8 @@ export interface ImageMakersView {
   local: LocalModelView[];
   servers: ImageServer[];
   mac: { memoryGB: number; freeBytes: number };
+  /** Why models can't run on this computer (Windows, for now): shown in place of Browse. */
+  localUnsupported?: string;
 }
 
 export interface AccountsView {
