@@ -81,6 +81,37 @@ jobs:
       - run: npm run build
         working-directory: app
 
+  # The same app on Windows. It has to typecheck and build there. The tests only report for now: many still assume a
+  # Mac (shell scripts as stand-in programs, Mac paths, file modes). Make them required once they pass or skip with a reason.
+  app-windows:
+    name: App on Windows (typecheck, build; tests report only)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: git config --global user.name "Surfers CI" && git config --global user.email "ci@users.noreply.github.com" && git config --global init.defaultBranch main
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+      - id: tests
+        continue-on-error: true
+        run: npx vitest run --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/win-tests.json"
+      # Which files failed and how many tests in each, in the log and on the run's summary page.
+      - name: Failed tests
+        if: steps.tests.outcome == 'failure'
+        run: |
+          echo "::warning::Some app tests failed on Windows (report only, not blocking). The list is in this step's log and the run summary."
+          node ../scripts/ci-test-summary.mjs "$RUNNER_TEMP/win-tests.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
   relay:
     name: Relay (typecheck, tests, bundle)
     runs-on: ubuntu-latest
@@ -174,7 +205,7 @@ jobs:
 
   ok:
     name: CI ok
-    needs: [changes, app, relay, shell, ios, image]
+    needs: [changes, app, app-windows, relay, shell, ios, image]
     if: always()
     runs-on: ubuntu-latest
     steps:
