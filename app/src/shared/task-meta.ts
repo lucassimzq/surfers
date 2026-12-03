@@ -14,6 +14,10 @@ import type { Message, Project, PullRequest, Task } from './types.js';
 
 export interface TaskMeta {
   text: string;
+  /** A Lucide icon name that stands for the words left out of text (see stepLook, endLook). */
+  icon?: string;
+  /** The full words, for the hover tip and screen readers, when the icon replaced some of them. */
+  tip?: string;
   /** Ready with a pull request: shown as a chip, green when it is ready to merge. */
   pr?: { text: string; tone: PrTone };
 }
@@ -40,6 +44,46 @@ export function activityOf(step: string): string {
   if (/^(Searched for|Looked for)\b/.test(s)) return 'Searching the code';
   if (/^Setting up its copy\b/.test(s)) return 'Setting up its copy';
   return s;
+}
+
+/*
+ * Fewer words, more icons (owner's pick, 2026-12-03): a step in plain words (activityOf) becomes an icon and a short
+ * rest, like "Editing styles.css" → pencil + "styles.css". Steps with no fitting icon (a set_plan phase the agent
+ * named itself) keep their words. The phone's TaskLooks.stepLook is the same table: keep them in step.
+ */
+const STEP_LOOKS: [RegExp, string, string | null][] = [
+  [/^Running tests$/, 'flask-conical', 'Tests'],
+  [/^Using git$/, 'git-branch', 'Git'],
+  [/^Installing packages$/, 'package', 'Packages'],
+  [/^Building$/, 'hammer', 'Build'],
+  [/^Checking the code$/, 'list-checks', 'Checks'],
+  [/^Running commands$/, 'terminal', 'Commands'],
+  [/^Reading a web page$/, 'globe', 'Web page'],
+  [/^Reading memory$/, 'bookmark', 'Memory'],
+  [/^Reading files$/, 'book-open', 'Files'],
+  [/^Editing (.+)$/, 'pencil', null],
+  [/^Writing (.+)$/, 'file-plus', null],
+  [/^Searching the web$/, 'globe', 'Search'],
+  [/^Searching the code$/, 'search', 'Code'],
+  [/^Setting up its copy$/, 'wrench', 'Setup'],
+];
+
+/** A step in plain words as an icon and what is left: "Editing styles.css" → { icon: 'pencil', text: 'styles.css' }. */
+export function stepLook(doing: string): { icon?: string; text: string } {
+  for (const [re, icon, short] of STEP_LOOKS) {
+    const m = doing.match(re);
+    if (m) return { icon, text: short ?? m[1] };
+  }
+  return { text: doing };
+}
+
+/** How a Resolved task ended, as an icon and its word: merged, closed or just resolved. */
+export function endLook(line: string | undefined): { icon: string; word: string } {
+  const how = (line || '').trim();
+  if (/^Merged\b/.test(how)) return { icon: 'git-merge', word: 'Merged' };
+  if (/^Closed without merging\b/.test(how)) return { icon: 'circle-x', word: 'Closed without merging' };
+  if (/^Closed\b/.test(how)) return { icon: 'circle-x', word: 'Closed' };
+  return { icon: 'circle-check', word: 'Resolved' };
 }
 
 /** "now", "5m", "2h", "3d". */
@@ -93,18 +137,19 @@ export function taskMeta(t: Task, ctx: { prs: PullRequest[]; msgs: Message[]; no
     const plan = livePlan(ctx.msgs, t.id);
     const last = t.steps[t.steps.length - 1];
     const doing = plan.phase || (last ? activityOf(last) : '') || activityOf(replyText(t.line || '')) || 'Starting';
-    return { text: clip(doing, 60) + ' · ' + since(plan.startedAt || t.createdAt, now) };
+    const look = stepLook(doing);
+    const ago = since(plan.startedAt || t.createdAt, now);
+    return look.icon ? { icon: look.icon, text: clip(look.text, 60) + ' · ' + ago, tip: doing } : { text: clip(doing, 60) + ' · ' + ago };
   }
   if (t.status === 'needs') return { text: askOf(t) };
   if (t.status === 'ready') {
     const mine = ctx.prs.filter((r) => prOfTask(r, t.id) && r.state === 'open');
     const pr = mine[0];
     if (pr) return { text: '', pr: { text: (pr.number ? '#' + pr.number + ' ' : '') + prStatus(pr).toLowerCase(), tone: prTone(pr) } };
-    return { text: 'Ready for review' };
+    return { icon: 'eye', text: 'Review', tip: 'Ready for review' };
   }
-  const how = (t.line || '').trim();
-  const word = /^Merged\b/.test(how) ? 'Merged' : /^Closed without merging\b/.test(how) ? 'Closed without merging' : /^Closed\b/.test(how) ? 'Closed' : 'Resolved';
-  return { text: word + ' · ' + endedLabel(t.updatedAt, now) };
+  const end = endLook(t.line);
+  return { icon: end.icon, text: endedLabel(t.updatedAt, now), tip: end.word };
 }
 
 /** Whether a project or bot is running: its lead is busy or any of its tasks is working. The sidebar's green dot and Stop all work use it (the phone's AppStore.busy is the same rule). */

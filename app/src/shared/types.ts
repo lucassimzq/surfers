@@ -973,6 +973,35 @@ export interface SessionTokens extends TokenUse {
   sessionId: string;
 }
 
+/** Hybrid auto-merge state on an open pull request: GitHub native ('host') or Surfers watcher fallback ('app'). */
+export interface PrAutoMerge {
+  mode: 'host' | 'app';
+  method: 'squash' | 'merge' | 'rebase';
+  /** The commit SHA armed for app-side auto-merge, so an unexpected push won't merge unreviewed commits. */
+  headSha?: string;
+  armedAt: number;
+  /** Set when app-side auto-merge paused due to a failed check, conflicts, new commits, or a merge error. */
+  paused?: string;
+}
+
+/** Linked Surfers GitHub App installation on the Relay for instant E2E-sealed PR webhooks. */
+export interface GitHubAppInstallation {
+  installationId: string;
+  accountLogin?: string;
+  /** '*' when installed on all repositories, or an array of lowercase 'owner/repo' strings. */
+  repos: '*' | string[];
+  updatedAt: number;
+}
+
+/** GET /api/github/app */
+export interface GitHubAppStatus {
+  relaySignedIn: boolean;
+  relayConnected: boolean;
+  configured: boolean;
+  slug?: string;
+  installations: GitHubAppInstallation[];
+}
+
 export interface PullRequest {
   id: string;
   projectId: string;
@@ -994,6 +1023,8 @@ export interface PullRequest {
   draft?: boolean;
   /** Whether it can merge, from GitHub's mergeable_state. Not set for Bitbucket, or once it isn't open. */
   mergeable?: 'clean' | 'conflicts' | 'blocked' | 'unknown';
+  /** Armed to merge automatically once all checks pass and the pull request is clean. */
+  autoMerge?: PrAutoMerge;
   updatedAt: number;
   /** The app is asking the host about it right now: its card shows a spinner and "Checking…". */
   checking?: boolean;
@@ -2133,6 +2164,11 @@ export interface RelayDeviceView {
 }
 /** The ways into a Surfers account. */
 export type RelayMethod = 'apple' | 'google' | 'email';
+/** One way into your Surfers account, with the email it verified (Settings, Account, Ways to sign in). */
+export interface RelayLogin {
+  method: RelayMethod;
+  email: string | null;
+}
 /** What Surfers counts about this Mac (PUT /v1/me). Never chats, files, prompts or projects. */
 export interface RelayCounts {
   appVersion?: string;
@@ -2161,7 +2197,11 @@ export interface RelayView {
   waiting?: { number: string };
   /** Another device said no, or nobody answered in 30 minutes. */
   refused?: 'denied' | 'expired';
-  account?: { id: string; email: string | null; name: string | null; methods?: RelayMethod[] };
+  account?: { id: string; email: string | null; name: string | null; methods?: RelayMethod[]; logins?: RelayLogin[] };
+  /** Settings, "Link": Google or Apple is open in the browser to join this account. */
+  linking?: { url: string; method: 'apple' | 'google' };
+  /** The last link didn't work, like a Google account that already has its own Surfers account. */
+  linkProblem?: { method: 'apple' | 'google'; message: string };
   /** This Mac holds a live connection to the relay. */
   connected: boolean;
   /** Something to say: a sign-in that didn't finish, or another copy of the app took over. */

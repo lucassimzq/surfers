@@ -245,10 +245,9 @@ export function ArtifactsPill({ msgs, open, onToggle, onClose }: {
   const latest = list[list.length - 1];
   return (
     <>
-      <button className="pill" aria-expanded={open} aria-label={`Artifacts: ${latest.m.text}${list.length > 1 ? `, ${list.length - 1} more` : ''}`} onClick={onToggle}>
-        <Icon name="page" size={14} />
-        <span className="pill-title">{latest.m.text}</span>
-        {list.length > 1 && <span className="pill-more">+{list.length - 1}</span>}
+      <button className="pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'artifact' : 'artifacts'}, newest ${latest.m.text}`} data-tip={`${list.length === 1 ? 'Artifact' : list.length + ' artifacts'} · newest: ${latest.m.text}`} onClick={onToggle}>
+        <Icon name="file-text" size={14} />
+        <b>{list.length}</b>
       </button>
       {shown && (
         <div ref={popRef} className={'pop art-pop' + (closing ? ' closing' : '')} role="group" aria-label="Artifacts in this chat">
@@ -323,10 +322,9 @@ export function GroupAppsPill({ messages, groupId, members, chatOf, open, onTogg
   );
   return (
     <>
-      <button className="pill app-pill" aria-expanded={open} aria-label={`Apps: ${all.length}`} onClick={onToggle}>
-        <Icon name="apps" size={14} />
-        <span className="pill-title">Apps</span>
-        <span className="pill-more">{all.length}</span>
+      <button className="pill app-pill" aria-expanded={open} aria-label={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} data-tip={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} onClick={onToggle}>
+        <Icon name="layout-grid" size={14} />
+        <b>{all.length}</b>
       </button>
       {shown && (
         <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps in this group">
@@ -354,10 +352,9 @@ export function AppsPill({ messages, projectId, chat, open, onToggle, onClose }:
   if (!list.length) return null;
   return (
     <>
-      <button className="pill app-pill" aria-expanded={open} aria-label={`Apps: ${list[0].m.text}${list.length > 1 ? `, ${list.length - 1} more` : ''}`} onClick={onToggle}>
-        <Icon name="apps" size={14} />
-        <span className="pill-title">{list[0].m.text}</span>
-        {list.length > 1 && <span className="pill-more">+{list.length - 1}</span>}
+      <button className="pill app-pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'App' : 'Apps'}, newest ${list[0].m.text}`} data-tip={`${list.length === 1 ? 'App' : list.length + ' Apps'} · newest: ${list[0].m.text}`} onClick={onToggle}>
+        <Icon name="layout-grid" size={14} />
+        <b>{list.length}</b>
       </button>
       {shown && (
         <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Apps from this crew member">

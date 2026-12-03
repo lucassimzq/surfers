@@ -45,3 +45,21 @@ export function checklistCount(t: Pick<Task, 'checklist'>): string {
   const list = t.checklist || [];
   return list.length ? `${list.filter((x) => x.done).length} of ${list.length}` : '';
 }
+
+/*
+ * A next step's icon, from its words, so Merge or Take screenshots stand out at a glance. The label always stays
+ * (it is what gets sent); steps that match nothing get no icon rather than a wrong one. The phone's NextIcon.of is
+ * the same table: keep them in step.
+ */
+const NEXT_ICONS: [RegExp, string][] = [
+  [/^merge\b/i, 'git-merge'],
+  [/\b(pull request|pr)\b/i, 'git-pull-request'],
+  [/\bscreenshots?\b/i, 'camera'],
+  [/\btests?\b/i, 'flask-conical'],
+  [/^(fix|repair)\b/i, 'wrench'],
+  [/^(search|find|look up|research)\b/i, 'search'],
+];
+
+export function nextIcon(label: string): string | undefined {
+  return NEXT_ICONS.find(([re]) => re.test(label))?.[1];
+}

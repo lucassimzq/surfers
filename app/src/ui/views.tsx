@@ -23,8 +23,9 @@ import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor } from './artifact-window';
 import { OverlapLine } from './copy-ui';
-import { PrsListPill, PrsPill, hasChanges, taskPrs } from './task-prs';
-import { PrWorkspaceHost } from './pr-workspace';
+import { PrsListPill, PrsPill, hasChanges, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
+import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
+import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { checklistCount, nextCardPlace } from '../shared/next-steps';
 import { taskMeta } from '../shared/task-meta';
@@ -34,7 +35,7 @@ import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
 import { replyText, chooseQuestion } from '../shared/reply-text';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
-import { CountPills, ComputerCard, FeedHead, PanelComputer, RepliesLine, SplitGutter, YOU_NAME, YouFace, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth, type Sender } from './threads';
+import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { resolveComputer, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads } from '../shared/bot-threads';
@@ -164,11 +165,6 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
     return [...base, project, m.id === resumeId];
   };
-  // Slack-like: a face and a name over the first of each sender's messages in a row.
-  let prev: { who: Sender; at: number } | null = null;
-  const headFor = (who: Sender, at: number, id: string) =>
-    who === 'you' ? <FeedHead key={'h-' + id} face={<YouFace />} name={YOU_NAME} at={at} />
-    : <FeedHead key={'h-' + id} face={<ProjectAvatar project={project} size={28} />} name={project.name} at={at || undefined} />;
   // The working line under the chat. A live bubble says it is writing by itself: the line shows again under it only
   // when the AI is slow or retrying, so the saved message takes the bubble's place without the chat moving.
   const special = !!project.leadHealth && project.leadHealth.phase !== 'active';
@@ -185,15 +181,9 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
             const stamp = stampBefore(arts.order, i);
             const line = m.id === lineBefore ? <div key={'new-' + m.id} className="newline" role="separator">{newCount} new</div> : null;
             const item = msgItem(m);
-            if (stamp || line) prev = null;
-            const who = item ? senderOf(m) : null;
-            const head = item && needsHead(prev, who, m.at) ? headFor(who, m.at, m.id) : null;
-            if (item) prev = who ? { who, at: head ? m.at : prev?.at ?? m.at } : null;
-            return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, line, head, item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
+            return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, line, item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
           }).flat()}
-          {live.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live-text')}
           {live.on && <LiveReply chatKey={chatKey} />}
-          {working && !live.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live')}
           {working && (
             <Activity
               project={project}
@@ -239,8 +229,16 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
         />
       </div>
       <ArtifactWindow chat={'lead:' + project.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
-      {/* The bot chat's PRs pill: every open pull request of the bot; a request goes to the task that has it. */}
-      <PrWorkspaceHost ctx={ctx} chat={'lead:' + project.id} prs={ctx.snap.prs.filter((r) => r.projectId === project.id && (r.state === 'open' || r.state === 'untracked'))} tasks={[]} ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))} />
+      {/* The bot chat's PRs pill: direct open pull requests of the bot, with an optional "All open" toggle if group threads have others. */}
+      <PrWorkspaceHost
+        ctx={ctx}
+        chat={'lead:' + project.id}
+        prs={projectDirectPrs(ctx.snap, project.id)}
+        allPrs={projectOpenPrs(ctx.snap, project.id)}
+        scopeLabel="This chat"
+        tasks={[]}
+        ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))}
+      />
     </div>
   );
 });
@@ -936,15 +934,6 @@ export function useScrollbarWidth(box: { current: HTMLDivElement | null }) {
   }, [box]);
 }
 
-/** Who a chat item is from, for the feed's heads: you, the bot, or nobody (a line from the app). */
-function senderOf(m: Message): Sender {
-  if (m.role === 'user') return 'you';
-  // Another bot's question to this one stands on its own, without this bot's face over it.
-  if (m.role === 'talk') return m.talk?.side === 'asked' ? null : 'bot';
-  if (m.role === 'system') return m.handoff ? 'bot' : null;
-  return 'bot';
-}
-
 /** The agent's reply, when it is the last thing said in the chat. Only it shows follow-up buttons. */
 function lastReplyId(msgs: Message[]): string {
   const last = [...msgs].reverse().find((m) => m.role === 'user' || m.role === 'assistant');
@@ -1033,7 +1022,7 @@ export function TaskThread({ ctx, task, titled }: { ctx: Ctx; task: Task; titled
     <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
       {titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
       <div className="g-post-stat" onClick={openIt}>
-        <span className="g-stat"><Chip status={task.status} /></span>
+        <span className="g-stat"><Chip status={task.status} compact ended={task.line} /></span>
         {live && (task.status === 'working' || task.appStep) && <span className={'g-post-ask bthread-live' + (task.appStep ? ' app-step' : '')} title={live}>{live}</span>}
         <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
       </div>
@@ -1122,6 +1111,9 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
 }
 
 /** Live pill for app-managed background jobs in a task. Hidden when there are none. */
+/** A finished job's result as an icon: passed green check, stopped grey stop, failed red x. */
+const JOB_END_ICON: Record<string, string> = { done: 'circle-check', stopped: 'circle-stop', failed: 'circle-x' };
+
 function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: boolean; onToggle: () => void }) {
   const jobs = (ctx.snap.jobs || []).filter((j) => j.taskId === task.id);
   const running = jobs.filter((j) => j.status === 'running');
@@ -1135,12 +1127,13 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
   const first = running[0] || jobs[jobs.length - 1];
   const label = running.length === 1 ? first.label : running.length > 1 ? `${running.length} jobs running` : jobs.length === 1 ? first.label : `${jobs.length} jobs`;
   const elapsed = waitDuration((first.endedAt || now) - first.startedAt);
+  const ended = first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle}>
-        {running.length > 0 ? <WorkDots /> : <Icon name="term" size={14} />}
+      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${running.length > 0 ? elapsed : ended}`}>
+        {running.length > 0 ? <WorkDots /> : <Icon name="terminal" size={14} />}
         <span className="pill-job-label">{label}</span>
-        <span className="pill-job-t">{running.length > 0 ? elapsed : first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed'}</span>
+        {running.length > 0 ? <span className="pill-job-t">{elapsed}</span> : <Icon name={JOB_END_ICON[first.status] || 'circle-x'} size={14} className={'pill-job-end ' + first.status} label={ended} />}
       </button>
       {open && (
         <div className="pop jobs-pop" role="group" aria-label="Background jobs">
@@ -1189,9 +1182,9 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
       <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />
       <PrsPill ctx={ctx} task={task} />
       {hasComputer && (
-        <button className="pill" data-computer-pill onClick={onComputer}>
-          {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
+          {livePc && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       {hasApps && <AppsPill messages={ctx.snap.messages} projectId={task.projectId} chat={'task:' + task.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />}
@@ -1206,24 +1199,30 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   const [shown, closing] = usePresence(open, 100);
   // A bot's work for a group thread shows in that thread only.
   const tasks = ctx.snap.tasks.filter((t) => t.projectId === project.id && t.status !== 'done' && !t.threadId);
-  const prs = ctx.snap.prs.filter((r) => r.projectId === project.id && (r.state === 'open' || r.state === 'untracked'));
+  const prs = projectDirectPrs(ctx.snap, project.id);
   useComputerExpiry(tasks);
   const livePc = !!project.computer && tasks.some((t) => usingComputer(t));
   const needs = tasks.some((t) => t.status === 'needs');
   return (
     <div className="pills" ref={ref}>
       {tasks.length > 0 && (
-        <button className="pill" aria-expanded={open === 'tasks'} onClick={() => setOpen(open === 'tasks' ? '' : 'tasks')}>
-          <Icon name="board" size={14} />
-          Tasks <b>{tasks.length}</b>
-          {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-label="One needs you" />}
+        <button
+          className="pill"
+          aria-expanded={open === 'tasks'}
+          onClick={() => setOpen(open === 'tasks' ? '' : 'tasks')}
+          aria-label={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}${needs ? ', one needs you' : ''}`}
+          data-tip={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}`}
+        >
+          <Icon name="square-kanban" size={14} />
+          <b>{tasks.length}</b>
+          {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-hidden="true" />}
         </button>
       )}
       <PrsListPill prs={prs} chat={'lead:' + project.id} />
       {project.computer && (
-        <button className="pill" data-computer-pill onClick={() => ctx.openBrowser()}>
-          {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={() => ctx.openBrowser()} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
+          {livePc && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       <AppsPill messages={ctx.snap.messages} projectId={project.id} chat={'lead:' + project.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />
@@ -1331,24 +1330,16 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
     const n = prog.notes.get(m.id);
     return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
-  // The same feed as the chat: a face and a name over the first of each sender's messages in a row.
-  let prev: { who: Sender; at: number } | null = null;
-  const headFor = (who: Sender, at: number, id: string) =>
-    who === 'you' ? <FeedHead key={'h-' + id} face={<YouFace />} name={YOU_NAME} at={at} />
-    : project ? <FeedHead key={'h-' + id} face={<ProjectAvatar project={project} size={28} />} name={project.name} at={at || undefined} /> : null;
-  const withHead = (m: Message, stamp: string, item: React.ReactNode) => {
-    if (stamp) prev = null;
-    const who = item ? senderOf(m) : null;
-    const head = item && needsHead(prev, who, m.at) ? headFor(who, m.at, m.id) : null;
-    if (item) prev = who ? { who, at: head ? m.at : prev?.at ?? m.at } : null;
-    return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, head, item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
-  };
+  const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
+    stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
+    item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>,
+  ];
   const live = t.busy && !t.question && (prog.live || writingNote || !runShowsAtEnd(msgs) || (t.liveHealth && t.liveHealth.phase !== 'active')) && project;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
         <div ref={box} className="scroll">
-          <div className="chatcol feed" style={{ gap: 16 }}>
+          <div className="chatcol feed" style={{ gap: 14 }}>
             <StillFaces>
             <BriefCard taskId={t.id} text={t.brief} from={project?.name} />
             {t.workflow && <TaskSteps ctx={ctx} task={t} />}
@@ -1360,7 +1351,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 ))}
               </div>
             )}
-            {arts.order.slice(from).flatMap((m, j) => withHead(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
+            {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
                 m.run ? <RunBlock key={m.id} run={m.run} notes={prog.notes.get(m.id)} /> : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
@@ -1380,14 +1371,12 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
             {reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && t.report && <TaskReport ctx={ctx} task={t} />}
-            {writing.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live-text')}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
-            {live && !writing.on && (prev as { who: Sender } | null)?.who !== 'bot' && headFor('bot', 0, 'live')}
             {live && (!writing.on || (t.liveHealth && t.liveHealth.phase !== 'active')) && (
               <Activity
                 project={project}
@@ -1438,7 +1427,15 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
           />
         </div>
         <ArtifactWindow chat={'task:' + t.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(t.projectId, u, w, true)} />
-        <PrWorkspaceHost ctx={ctx} chat={'task:' + t.id} prs={prs} tasks={[t]} ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))} />
+        <PrWorkspaceHost
+          ctx={ctx}
+          chat={'task:' + t.id}
+          prs={prs}
+          allPrs={projectOpenPrs(ctx.snap, t.projectId)}
+          scopeLabel="This task"
+          tasks={[t]}
+          ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))}
+        />
       </div>
     </section>
   );
@@ -1807,6 +1804,7 @@ function ColHead({ c, n, as: Tag }: { c: TaskStatus; n: number; as: 'h2' | 'h3' 
 function CardMeta({ ctx, t, now }: { ctx: Ctx; t: Task; now: number }) {
   const m = taskMeta(t, { prs: ctx.snap.prs, msgs: ctx.snap.messages, now });
   if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{m.pr.text}</span>;
+  if (m.icon) return <span className="bmeta" data-tip={m.tip} aria-label={m.tip + ' · ' + m.text}><Icon name={m.icon} size={13} className={'bmeta-ic ic-' + m.icon} /><span className="bmeta-t">{m.text}</span></span>;
   return <span className="bmeta" title={m.text}>{m.text}</span>;
 }
 

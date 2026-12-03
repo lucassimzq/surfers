@@ -12,6 +12,11 @@ import { findProgramFile, isWin, killTree, spawnProgram } from './platform.js';
 /** Runs gh with these arguments (and stdin), giving back what it printed. Rejects only when gh couldn't run at all. */
 export type GhRun = (args: string[], input?: string) => Promise<{ code: number; stdout: string }>;
 
+const REAL_GH = Symbol('real-gh');
+
+/** True when run is the real gh CLI runner from ghRunner(), eligible for pooled token fetch instead of spawning gh per call. */
+export const isRealGh = (run: GhRun | undefined): boolean => !!(run && (run as GhRun & { [REAL_GH]?: boolean })[REAL_GH]);
+
 /** Said when gh isn't on this Mac. */
 export const NO_GH = "The GitHub CLI (gh) isn't installed. Install it from cli.github.com, then sign in under Settings, Accounts.";
 
@@ -37,7 +42,7 @@ export function ghPath(): string | undefined {
  */
 export function ghRunner(): GhRun | undefined {
   if (process.env.SURFERS_GH === 'off') return undefined;
-  return (args, input) =>
+  const run: GhRun & { [REAL_GH]?: boolean } = (args, input) =>
     new Promise((resolve, reject) => {
       const bin = ghPath();
       if (!bin) return reject(new Error(NO_GH));
@@ -55,6 +60,8 @@ export function ghRunner(): GhRun | undefined {
       });
       child.stdin!.end(input ?? '');
     });
+  run[REAL_GH] = true;
+  return run;
 }
 
 /** Splits `gh api --include` output into a Response. Undefined when gh printed no HTTP answer (not signed in, no network). */
@@ -100,6 +107,62 @@ export async function ghToken(run: GhRun | undefined): Promise<string | undefine
   const r = await run(['auth', 'token']).catch(() => undefined);
   const t = r?.code === 0 ? r.stdout.trim() : '';
   return t || undefined;
+}
+
+const POOLED_CACHE = new WeakMap<GhRun, typeof fetch>();
+
+/**
+ * Direct HTTP fetch to GitHub using gh's own auth token cached in memory (default 10 min TTL), avoiding a fresh
+ * `gh api` subprocess spawn on every poll. Concurrent token lookups coalesce; a 401 refreshes the token once;
+ * if `gh auth token` returns nothing, falls back to ghFetch(run).
+ */
+export function ghPooledFetch(run: GhRun, fx: typeof fetch = fetch, ttlMs = 10 * 60_000, now: () => number = Date.now): typeof fetch {
+  if (fx === fetch && ttlMs === 10 * 60_000 && now === Date.now) {
+    const cached = POOLED_CACHE.get(run);
+    if (cached) return cached;
+  }
+  const fallback = ghFetch(run);
+  let token: string | undefined;
+  let expiresAt = 0;
+  let inflight: Promise<string | undefined> | null = null;
+
+  const getToken = async (force = false): Promise<string | undefined> => {
+    if (!force && token && now() < expiresAt) return token;
+    if (!force && inflight) return inflight;
+    inflight = ghToken(run)
+      .then((t) => {
+        token = t;
+        expiresAt = t ? now() + ttlMs : 0;
+        return t;
+      })
+      .finally(() => {
+        inflight = null;
+      });
+    return inflight;
+  };
+
+  const withAuth = (init: RequestInit | undefined, tok: string): RequestInit => {
+    const headers = new Headers(init?.headers);
+    headers.set('Authorization', 'Bearer ' + tok);
+    if (!headers.has('Accept')) headers.set('Accept', 'application/vnd.github+json');
+    if (!headers.has('X-GitHub-Api-Version')) headers.set('X-GitHub-Api-Version', '2022-11-28');
+    if (!headers.has('User-Agent')) headers.set('User-Agent', 'Surfers');
+    return { ...init, headers };
+  };
+
+  const fn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const tok = await getToken(false);
+    if (!tok) return fallback(input, init);
+    const res = await fx(input, withAuth(init, tok));
+    if (res.status !== 401) return res;
+    // Token may have been refreshed or re-logged in via gh auth login: try a fresh token once.
+    const next = await getToken(true);
+    if (!next || next === tok) return res;
+    return fx(input, withAuth(init, next));
+  }) as typeof fetch;
+
+  if (fx === fetch && ttlMs === 10 * 60_000 && now === Date.now) POOLED_CACHE.set(run, fn);
+  return fn;
 }
 
 /** Lists recent GitHub repos the signed-in gh user can access, for the 1-step Clone & Attach picker. */

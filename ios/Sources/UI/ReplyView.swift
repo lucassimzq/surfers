@@ -19,6 +19,8 @@ struct ReplyText: View {
     var flat = false
     /// In a bot's chat: Move to a thread, which starts a thread on the message of yours this reply answered.
     var onThread: (() -> Void)? = nil
+    /// Tightens the top-left corner when grouped directly under another reply from the same crew member.
+    var groupedTop = false
     @State private var showTime = false
     /// In a group: the bots' names, for the orange @mention tags. Empty everywhere else.
     @Environment(\.mentionNames) private var mentionNames
@@ -71,7 +73,7 @@ struct ReplyText: View {
     }
 
     private func bubbleView(_ bubble: ReplyBubble, top: Bool, bottom: Bool) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: top ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
         let plain = feed && bubble.kind != .wide && bubble.kind != .warn
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(bubble.blocks.enumerated()), id: \.offset) { index, block in
@@ -195,10 +197,7 @@ struct ReplyText: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(s):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(s).font(.system(.footnote, design: .monospaced)).padding(12)
-            }
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            CodeBlock(code: s)
         case let .table(s):
             // Laid out as a grid, as the file viewer does, not as its pipes.
             MarkdownTable(rows: DocumentText.tableRows(s))
@@ -228,5 +227,46 @@ extension AppStore {
         let quoted = text.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n"
         let draft = drafts[key] ?? ""
         drafts[key] = draft.isEmpty ? quoted : draft + "\n\n" + quoted
+    }
+}
+
+/// A reply's code block, with a small copy button always in its top right corner (no hover on a phone).
+/// It copies the code as written, without the fence or language, and shows a check with "Copied" for a moment.
+struct CodeBlock: View {
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(code).font(.system(.footnote, design: .monospaced)).padding(12).padding(.trailing, 34)
+        }
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            Button {
+                UIPasteboard.general.string = code
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                copied = true
+                UIAccessibility.post(notification: .announcement, argument: "Copied")
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1.4))
+                    copied = false
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(copied ? .bold : .regular))
+                    if copied { Text("Copied").font(.caption.weight(.medium)) }
+                }
+                .foregroundStyle(copied ? Theme.add : Theme.ink3)
+                .padding(.horizontal, 7)
+                .frame(minWidth: 28, minHeight: 28)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle().inset(by: -8))
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .accessibilityLabel(copied ? "Copied" : "Copy code")
+            .animation(.easeOut(duration: 0.15), value: copied)
+        }
     }
 }

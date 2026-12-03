@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activityOf, askOf, endedLabel, projectRunning, taskMeta } from '../src/shared/task-meta';
+import { activityOf, askOf, endedLabel, endLook, projectRunning, stepLook, taskMeta } from '../src/shared/task-meta';
 import type { Message, PullRequest, Task } from '../src/shared/types';
 
 const NOW = new Date(2026, 10, 21, 15, 0).getTime();
@@ -20,7 +20,15 @@ describe('board card meta', () => {
     expect(activityOf('Read views.tsx')).toBe('Reading files');
     expect(activityOf('Edited styles.css')).toBe('Editing styles.css');
     expect(activityOf('Setting up its copy: npm ci.')).toBe('Setting up its copy');
-    expect(meta(task({ steps: ['Read a.ts', 'Ran make check'] })).text).toBe('Running tests · 12m');
+    expect(meta(task({ steps: ['Read a.ts', 'Ran make check'] }))).toEqual({ icon: 'flask-conical', text: 'Tests · 12m', tip: 'Running tests' });
+  });
+
+  it('turns known steps into an icon and keeps unknown ones as words', () => {
+    expect(stepLook('Editing styles.css')).toEqual({ icon: 'pencil', text: 'styles.css' });
+    expect(stepLook('Searching the web')).toEqual({ icon: 'globe', text: 'Search' });
+    expect(stepLook('Building it')).toEqual({ text: 'Building it' });
+    expect(endLook('Merged on github.')).toEqual({ icon: 'git-merge', word: 'Merged' });
+    expect(endLook(undefined)).toEqual({ icon: 'circle-check', word: 'Resolved' });
   });
 
   it('prefers the set_plan phase of the running turn', () => {
@@ -35,13 +43,13 @@ describe('board card meta', () => {
 
   it('shows a Ready task’s pull request in its status words, or Ready for review', () => {
     expect(meta(task({ status: 'ready' }), [pr({})])).toEqual({ text: '', pr: { text: '#111 ready to merge', tone: 'ready' } });
-    expect(meta(task({ status: 'ready' }), [pr({ state: 'merged' })]).text).toBe('Ready for review');
+    expect(meta(task({ status: 'ready' }), [pr({ state: 'merged' })])).toEqual({ icon: 'eye', text: 'Review', tip: 'Ready for review' });
   });
 
   it('says how and when a Resolved task ended', () => {
-    expect(meta(task({ status: 'done', line: 'Merged on github.', updatedAt: NOW - 864e5 })).text).toBe('Merged · yesterday');
-    expect(meta(task({ status: 'done', line: 'Closed without merging.', updatedAt: NOW - 2 * 3600e3 })).text).toBe('Closed without merging · 2h');
-    expect(meta(task({ status: 'done', line: 'Finished.', updatedAt: NOW - 2 * 3600e3 })).text).toBe('Resolved · 2h');
+    expect(meta(task({ status: 'done', line: 'Merged on github.', updatedAt: NOW - 864e5 }))).toEqual({ icon: 'git-merge', text: 'yesterday', tip: 'Merged' });
+    expect(meta(task({ status: 'done', line: 'Closed without merging.', updatedAt: NOW - 2 * 3600e3 }))).toEqual({ icon: 'circle-x', text: '2h', tip: 'Closed without merging' });
+    expect(meta(task({ status: 'done', line: 'Finished.', updatedAt: NOW - 2 * 3600e3 }))).toEqual({ icon: 'circle-check', text: '2h', tip: 'Resolved' });
     expect(endedLabel(new Date(2026, 10, 18, 9).getTime(), NOW)).toBe('Wed');
   });
 });

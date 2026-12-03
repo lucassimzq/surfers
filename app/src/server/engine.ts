@@ -273,6 +273,14 @@ const FAKE_CHOOSE = `There are three ways to close the sheet. This is the fake e
 > - A · Drag only: Only a drag up closes. A tap just bounces the handle.
 > - B · Close at the top: A button in the top right. The handle goes.
 > - B and C · Close at the top and keep the chat: Both together. (recommended)`;
+const FAKE_CODE = `Run this in the app folder to build and start it:
+
+\`\`\`sh
+cd app
+npm ci && npm run build
+\`\`\`
+
+Then open the page it prints.`;
 const ARTIFACT_ASK = /\b(artifact|mock ?up|mock page|html page|web page)\b/i;
 
 /** The page the fake engine shows: some layout, a script that runs, a web link and a #link. */
@@ -461,6 +469,11 @@ export class FakeEngine implements Engine {
           return { sessionId };
         }
         await say(req, out.startsWith('Failed') ? out : 'This is the fake engine, so the mock is a placeholder: a list of servers with a weight slider and a Save button that works. Want a different layout?');
+        return { sessionId };
+      }
+      // "show a command": a reply with a fenced code block (the copy button on code blocks).
+      if (/\bshow a command\b/i.test(req.prompt) && !work) {
+        await say(req, FAKE_CODE);
         return { sessionId };
       }
       // "which way", "choose": a reply that ends on options the owner taps (> [!CHOOSE]).

@@ -121,7 +121,7 @@ struct MessageList: View {
                     if lastReply == nil, let aboveLatestReply { aboveLatestReply }
                     ForEach(messages[first...], id: \.id) { m in row(look, m) }
                     if lastReply == nil, let belowLatestReply { belowLatestReply }
-                    if let chat { SendingRows(key: chat, style: speaker != nil ? .feed : .chat) }
+                    if let chat { SendingRows(key: chat, style: .chat) }
                     if let label = live ?? working ?? (health != nil && health?.phase != "active" ? "Working" : nil) {
                         WorkingLine(label: label, health: health, agentId: agentId, onRetry: onRetryStalled, onSwitch: onSwitchStalled)
                     }
@@ -139,10 +139,9 @@ struct MessageList: View {
                             }
                         }
                 }
-                .padding(.horizontal, speaker == nil ? 20 : 16)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 16)
             }
-            .environment(\.feed, speaker != nil)
             .modifier(ChatAnchor(
                 atEnd: atEnd,
                 opening: opening,
@@ -260,16 +259,8 @@ struct MessageList: View {
             Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
         }
         if m.id == rows.lastReply, let aboveLatestReply { aboveLatestReply }
-        if let speaker, rows.heads.contains(m.id) {
-            if Feed.sender(m) == .you {
-                FeedHead(name: youName, at: m.at, timeOnly: true) { YouFace() }.padding(.bottom, -14)
-            } else {
-                FeedHead(name: speaker.name, at: m.at, timeOnly: true) { AvatarView(id: speaker.avatarId, accessory: speaker.accessoryId, size: 28) }.padding(.bottom, -14)
-            }
-        }
         SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id)))
             .equatable()
-            .padding(.leading, speaker != nil && Feed.sender(m) != nil ? FeedHead<EmptyView>.indent : 0)
             .background {
                 // Neutral, since yellow means "needs you".
                 if found == m.id {
@@ -572,7 +563,7 @@ struct MessageRow: View {
                     SnippetCard(projectId: message.projectId, file: file)
                 }
                 if !message.text.isEmpty {
-                    Text(mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames))
+                    Text(mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames, onInk: !feed))
                         .textSelection(.enabled)
                         .padding(.horizontal, feed ? 0 : 15)
                         .padding(.vertical, feed ? 0 : 10)
@@ -678,10 +669,10 @@ struct ThreadsUnder: View {
         let ids = store.index.chat("p:" + message.projectId).threadsUnder[message.id] ?? []
         let tasks = ids.compactMap { store.task($0) }
         if !tasks.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .trailing, spacing: 10) {
                 ForEach(tasks) { t in BotThreadRow(task: t, titled: tasks.count > 1) }
             }
-            .padding(.top, 4)
+            .padding(.top, 2)
         }
     }
 }
@@ -698,19 +689,21 @@ struct BotThreadRow: View {
         let counts = WorkCounts.of(task: task, made: made, prs: slice.prs)
         let bot = store.project(task.projectId)
         let live = task.appStep.map { $0 + "…" } ?? (task.status == "working" ? (task.workflow?.line ?? ReplyWords.line(task.line)) : "")
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .trailing, spacing: 6) {
             NavigationLink(value: Route.task(task.id)) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .trailing, spacing: 6) {
                     if titled {
-                        Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                        Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).multilineTextAlignment(.trailing)
                     }
-                    HStack(spacing: 8) {
-                        StatusChip(status: task.status, filled: true)
-                        if !live.isEmpty { Text(live).font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1) }
+                    if !live.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(live).font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
+                            StatusChip(status: task.status, filled: true)
+                        }
                     }
-                    CountPills(counts: counts)
+                    CountPills(counts: counts, status: live.isEmpty ? task.status : nil, trailing: true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -722,10 +715,15 @@ struct BotThreadRow: View {
             }
             OverlapLine(task: task)
             NavigationLink(value: Route.task(task.id)) {
-                RepliesLine(bots: bot.map { [$0] } ?? [], replies: made.replies, lastAt: made.lastReplyAt, fresh: Unread.task(task) ? 1 : 0)
+                RepliesLine(bots: bot.map { [$0] } ?? [], replies: made.replies, lastAt: made.lastReplyAt, fresh: Unread.task(task) ? 1 : 0, trailing: true)
             }
             .buttonStyle(.plain)
         }
+        .padding(.trailing, 10)
+        .overlay(alignment: .trailing) {
+            Capsule().fill(Theme.edge.opacity(0.85)).frame(width: 2)
+        }
+        .padding(.trailing, 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Thread: \(task.title). \(Words.status(task.status)). \(made.replies) \(made.replies == 1 ? "reply" : "replies")")
     }
@@ -803,7 +801,7 @@ struct TaskCard: View {
 }
 
 /// What the agent did during one turn: its phases, each one line. Tap a phase for its steps.
-/// When the turn ends the block folds into "Worked for 4m 12s · 9 updates": unfolded, its progress notes show
+/// When the turn ends the block folds into a timer row ("Worked for 4m 12s · 9 updates" for VoiceOver): unfolded, its progress notes show
 /// in order among the phases, on a quiet rule.
 @MainActor
 struct RunBlock: View {
@@ -830,7 +828,15 @@ struct RunBlock: View {
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.bold))
                                 .rotationEffect(.degrees(unfolded ? 90 : 0))
-                            Text(title)
+                            // Fewer words, more icons: a timer (or stop) and the time, a bubble and the note count.
+                            // The words stay in the VoiceOver label (title).
+                            Image(systemName: run.cut == nil ? "timer" : "stop.circle")
+                            Text(Words.duration(ms: (run.endedAt ?? run.startedAt) - run.startedAt))
+                            if !notes.isEmpty {
+                                Text("·")
+                                Image(systemName: "text.bubble")
+                                Text("\(notes.count)")
+                            }
                         }
                         .font(.footnote)
                         .foregroundStyle(Theme.ink3)
@@ -838,6 +844,9 @@ struct RunBlock: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityHint(unfolded ? "Hides what it did" : "Shows what it did")
                 }
                 // While the turn runs, its notes stay out: the newest is the working line at the end of the chat.
@@ -1930,37 +1939,25 @@ struct SendingRows: View {
         ForEach(store.sending(in: key)) { s in
             let m = s.message
             switch style {
-            case .chat:
+            case .chat, .feed, .thread:
                 MessageRow(message: m)
-            case .feed:
-                // The same 8 pt under the head as a sent message gets in the chat (22 pt between rows, less 14). With
-                // no spacing here, the head's -14 drew the name and time over the message's first line.
-                VStack(alignment: .leading, spacing: 8) {
-                    FeedHead(name: youName, at: m.at, timeOnly: true) { YouFace() }
-                    MessageRow(message: m).padding(.leading, FeedHead<EmptyView>.indent)
-                }
-            case .thread:
-                HStack(alignment: .top, spacing: 8) {
-                    YouFace()
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 5) {
-                            Text(youName).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
-                            Text(Stamp.message(m.at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3)
-                        }
-                        MessageRow(message: m)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
             case .post:
-                VStack(alignment: .leading, spacing: 6) {
-                    FeedHead(name: youName, at: m.at) { YouFace() }
-                    HStack(alignment: .lastTextBaseline, spacing: 6) {
-                        Text(m.text).font(.callout).foregroundStyle(Theme.ink).lineLimit(6).multilineTextAlignment(.leading)
-                        DeliveryTicks(read: false)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !m.text.isEmpty {
+                        Text(m.text)
+                            .font(.callout)
+                            .foregroundStyle(Theme.onInk)
+                            .lineLimit(6)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 10)
+                            .background(Theme.ink, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     }
-                    .padding(.leading, FeedHead<EmptyView>.indent)
+                    DeliveryTicks(read: false).padding(.trailing, 4)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 44)
+                .opacity(0.65)
             }
         }
     }

@@ -1,13 +1,14 @@
 // The relay's front door. Contract: docs/relay-api.md.
 
-import { accountView, authDevice, type AccountRow, type DeviceRow, deviceView, markActive, methodsOf, pairNumber, stateOf, tellRoom, WAIT_MS } from './accounts';
+import { accountView, authDevice, type AccountRow, type DeviceRow, deviceView, markActive, loginsOf, pairNumber, stateOf, tellRoom, WAIT_MS } from './accounts';
 import { admin } from './admin';
 import { clearToken, send, setToken } from './push';
-import { appleCallback, appleNative, finish, googleCallback, providers, start, testPage } from './auth';
+import { appleCallback, appleNative, finish, googleCallback, linkApple, linkFinish, linkStart, providers, start, testPage, unlink } from './auth';
 import { emailStart, emailVerify } from './email';
 import { googleFinish, googleRefresh, googleStart } from './google';
 import { claimPair, createPair } from './pair';
 import { deleteWebhook, receiveWebhook, registerWebhook } from './webhooks';
+import { githubAppStatus, githubInstallCallback, githubInstallStart, githubUninstall, receiveGitHubWebhook } from './github-app';
 import { type Env, fail, json, now, readJson } from './util';
 
 export { Room } from './room';
@@ -41,6 +42,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/pair/claim' && method === 'POST') return claimPair(env, req);
   const hook = /^\/v1\/hook\/([A-Za-z0-9_-]+)$/.exec(pathname);
   if (hook && method === 'POST') return receiveWebhook(env, req, hook[1]!);
+  // Official Surfers GitHub App webhooks (HMAC-SHA256 verified) & 1-click install callback.
+  if (pathname === '/v1/webhooks/github' && method === 'POST') return receiveGitHubWebhook(env, req);
+  if (pathname === '/v1/github/callback' && method === 'GET') return githubInstallCallback(env, req);
 
   if (pathname === '/admin' && method === 'GET') return admin(env, req);
 
@@ -59,6 +63,13 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   if (pathname === '/v1/me' && method === 'PUT') return tellAboutMe(env, me, req);
   if (pathname === '/v1/account' && method === 'DELETE') return deleteAccount(env, me);
+
+  // Settings: link another way in (Google, Apple) to this account, or remove one.
+  if (pathname === '/v1/account/link/start' && method === 'POST') return linkStart(env, me, req);
+  if (pathname === '/v1/account/link/finish' && method === 'POST') return linkFinish(env, me, req);
+  if (pathname === '/v1/account/link/apple' && method === 'POST') return linkApple(env, me, req);
+  const login = /^\/v1\/account\/logins\/([a-z]+)$/.exec(pathname);
+  if (login && method === 'DELETE') return unlink(env, me, login[1]!);
 
   if (pathname === '/v1/connect' && method === 'GET') {
     if (req.headers.get('upgrade') !== 'websocket') return fail(426, 'expected_websocket');
@@ -86,6 +97,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/webhooks' && method === 'PUT') return registerWebhook(env, me, req);
   const delHook = /^\/v1\/webhooks\/([\w-]+)$/.exec(pathname);
   if (delHook && method === 'DELETE') return deleteWebhook(env, me, delHook[1]!);
+
+  // Instant GitHub PR webhooks via the official Surfers GitHub App (github-app.ts).
+  if (pathname === '/v1/github/app' && method === 'GET') return githubAppStatus(env, me);
+  if (pathname === '/v1/github/app/install' && method === 'POST') return githubInstallStart(env, me);
+  const delGh = /^\/v1\/github\/app\/(\d{1,20})$/.exec(pathname);
+  if (delGh && method === 'DELETE') return githubUninstall(env, me, delGh[1]!);
 
   const m = /^\/v1\/devices\/([A-Za-z0-9_-]+)$/.exec(pathname);
   if (m && method === 'DELETE') {
@@ -158,6 +175,8 @@ async function deleteAccount(env: Env, me: DeviceRow): Promise<Response> {
     ...emails.results.map(r => env.DB.prepare('DELETE FROM email_codes WHERE email = ?').bind(r.email)),
     env.DB.prepare('DELETE FROM computer_pairs WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM webhooks WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM github_install_flows WHERE account_id = ?').bind(me.account_id),
+    env.DB.prepare('DELETE FROM github_installations WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM google_links WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM active_days WHERE account_id = ?').bind(me.account_id),
     env.DB.prepare('DELETE FROM identities WHERE account_id = ?').bind(me.account_id),
@@ -174,7 +193,7 @@ async function deleteAccount(env: Env, me: DeviceRow): Promise<Response> {
  */
 async function whoAmI(env: Env, me: DeviceRow): Promise<Response> {
   const account = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(me.account_id).first<AccountRow>();
-  const accountOut = account ? accountView(account, await methodsOf(env, account.id)) : null;
+  const accountOut = account ? accountView(account, await loginsOf(env, account.id)) : null;
   if (stateOf(me) !== 'approved') {
     // Nobody answered in time: the app offers to try again.
     const status = stateOf(me) === 'waiting' && me.created_at < now() - WAIT_MS ? 'expired' : stateOf(me);

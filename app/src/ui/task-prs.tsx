@@ -15,6 +15,23 @@ export function taskPrs(snap: Snapshot, taskId: string): PullRequest[] {
   return mine.sort((a, b) => rank(a) - rank(b) || (a.number || 0) - (b.number || 0));
 }
 
+/** Open or untracked pull requests belonging to a bot's direct tasks (leaving out group-thread work, like the Tasks pill). */
+export function projectDirectPrs(snap: Snapshot, projectId: string): PullRequest[] {
+  const threadTasks = new Set(snap.tasks.filter((t) => t.projectId === projectId && t.threadId).map((t) => t.id));
+  return snap.prs.filter((r) => r.projectId === projectId && isOpen(r) && !threadTasks.has(r.taskId));
+}
+
+/** Every open or untracked pull request in a project (for the optional "All open" scope toggle). */
+export function projectOpenPrs(snap: Snapshot, projectId: string): PullRequest[] {
+  return snap.prs.filter((r) => r.projectId === projectId && isOpen(r));
+}
+
+/** Every open or untracked pull request across a group's member bots (for a group thread's "All open" toggle). */
+export function groupOpenPrs(snap: Snapshot, memberIds: string[]): PullRequest[] {
+  const set = new Set(memberIds);
+  return snap.prs.filter((r) => set.has(r.projectId) && isOpen(r));
+}
+
 /** Opens the copy in VS Code (the app says so if VS Code isn't installed). */
 export const openCopyInEditor = (taskId: string, w: Worktree) => api('POST', `/api/tasks/${taskId}/copy/editor`, { folder: w.folderName });
 
@@ -42,9 +59,9 @@ export function PrsListPill({ prs, chat, changes }: { prs: PullRequest[]; chat: 
   const live = prs.filter(isOpen);
   const note = prPillNote(prs);
   return (
-    <button className="pill" aria-expanded={open} aria-label={prs.length ? 'Pull requests' : 'Changes'} onClick={() => togglePrWorkspace(chat)}>
+    <button className="pill" aria-expanded={open} aria-label={prs.length ? `${live.length || prs.length} pull requests${note ? ', ' + note.text : ''}` : 'Changes'} data-tip={prs.length ? 'Pull requests' : undefined} onClick={() => togglePrWorkspace(chat)}>
       {prs.length ? <PrPillIcon prs={prs} /> : <Icon name="code" size={14} />}
-      {prs.length ? <>PRs <b>{live.length || prs.length}</b></> : 'Changes'}
+      {prs.length ? <b>{live.length || prs.length}</b> : 'Changes'}
       {note && <span className={'pill-' + note.tone}>{note.text}</span>}
     </button>
   );

@@ -20,6 +20,8 @@ enum Theme {
     static let appSoft = pair(0xDDF2EC, 0x173A33)
     /// The welcome motto's initials and wave: the penguin's beak orange (the Mac's --motto).
     static let motto = pair(0xC2501A, 0xFF8A4F)
+    /// Inverted motto orange for @mentions inside your ink bubble (light on dark bubble, dark on light bubble).
+    static let mottoOnInk = pair(0xFF8A4F, 0xC2501A)
     static let signal = pair(0xFFD60A, 0xFFD60A)
     static let sigSoft = pair(0xFFF4C2, 0x3A3211)
     static let sigInk = pair(0x5C4600, 0xFFE27A)
@@ -30,6 +32,17 @@ enum Theme {
     static let wait = pair(0xE8930C, 0xF5A623)
     static let waitInk = pair(0x8A4B00, 0xFFC266)
     static let merge = pair(0x8250DF, 0xA371F7)
+
+    /// Symbols that stand for an ending keep its colour everywhere (the Mac's .ic-git-merge and friends): merged purple,
+    /// resolved or passed green, closed grey. Nil: the caller's own colour.
+    static func symbolTint(_ symbol: String) -> Color? {
+        switch symbol {
+        case "arrow.triangle.merge": return merge
+        case "checkmark.circle", "checkmark.circle.fill": return add
+        case "xmark.circle": return ink3
+        default: return nil
+        }
+    }
 
     /// A pull request tone's colour (PullRequest.tone): the dot and icon one, or with words the readable one.
     static func pr(_ tone: String?, words: Bool = false) -> Color {
@@ -190,13 +203,18 @@ struct StatusChip: View {
 
     var body: some View {
         if filled {
+            // Fewer words, more icons: Working and Resolved need no word, their icon and colour say it (the word is
+            // the VoiceOver label). Needs you and Ready keep theirs.
+            let iconOnly = status == "working" || status == "done"
             HStack(spacing: 5) {
                 if status == "done" { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
-                Text(Words.status(status))
+                if !iconOnly { Text(Words.status(status)) }
                 if status == "working" { WorkDots() }
             }
             .font(.caption.weight(.bold))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, iconOnly ? 8 : 10)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Words.status(status))
             .frame(height: 22)
             .foregroundStyle(status == "needs" ? Color(red: 0.106, green: 0.078, blue: 0.024) : status == "working" ? Theme.work : status == "done" ? Theme.add : Theme.onInk)
             .background(status == "needs" ? Theme.signal : status == "working" ? Theme.work.opacity(0.16) : status == "done" ? Theme.add.opacity(0.16) : Theme.ink, in: Capsule())

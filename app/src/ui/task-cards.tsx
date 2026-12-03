@@ -1,5 +1,5 @@
 import type { NextStep, Task } from '../shared/types';
-import { checklistCount, type NextCardPlace } from '../shared/next-steps';
+import { checklistCount, nextIcon, type NextCardPlace } from '../shared/next-steps';
 import { Icon } from './ui';
 
 /* Two cards in a task's chat that the agent keeps up to date: what it fixed and what is left (update_checklist),
@@ -32,11 +32,11 @@ export function NextCard({ steps, place, onPick, quiet }: { steps: NextStep[]; p
   const { open, picked } = place;
   return (
     <nav className={'choose next-card' + (open ? ' open' : '')} aria-label="Next">
-      <div className="choose-q">Next</div>
+      <div className="choose-q next-q"><Icon name="corner-down-right" size={13} sw={1.7} />Next</div>
       {steps.map((s, i) => (
         <button key={i} type="button" className={'choice' + (open && s.recommended && !quiet ? ' rec' : '') + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onPick(s.label)}>
           <span className="choice-top">
-            <span className="choice-name"><b>{s.label}</b></span>
+            <span className="choice-name">{nextIcon(s.label) && <Icon name={nextIcon(s.label)!} size={14} className="next-ic" />}<b>{s.label}</b></span>
             {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={15} sw={1.8} /></span>}
           </span>
           {s.line && <span className="choice-line">{s.line}</span>}

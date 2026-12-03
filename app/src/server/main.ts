@@ -408,6 +408,13 @@ export async function startApp(opts: AppOptions = {}) {
   relayLink.onHook = (ev) => {
     void orch.fireWebhook({ routineId: ev.routineId, event: ev.event, body: ev.body }).catch((e) => console.error('[webhook]', e));
   };
+  relayLink.onPrNudge = (nudge) => {
+    void orch.handlePrNudge(nudge).catch((e) => console.error('[pr-nudge]', e));
+  };
+  relayLink.onGitHubAppChange = () => {
+    orch.reschedulePrs();
+  };
+  orch.isWebhookCovered = (owner, repo) => relayLink.isRepoCoveredByWebhook(owner, repo);
   // Tasks get computer_ tools when their project uses a sandbox, here or on a paired remote server.
   orch.computerFor = async (p, task) => {
     const [kind, a] = (p.computer || '').split(':');
@@ -1073,8 +1080,11 @@ export async function startApp(opts: AppOptions = {}) {
     ['GET', /^\/api\/prs\/([\w-]+)\/changes$/, async (m) => orch.prChanges(m[1])],
     ['GET', /^\/api\/prs\/([\w-]+)\/file$/, async (m, _b, url) => orch.prFileDiff(m[1], url.searchParams.get('path') || '')],
     ['GET', /^\/api\/prs\/([\w-]+)\/details$/, async (m, _b, url) => orch.prDetails(m[1], url.searchParams.get('fresh') === '1')],
+    ['GET', /^\/api\/prs\/([\w-]+)\/checks$/, async (m) => orch.prChecks(m[1])],
     ['GET', /^\/api\/prs\/([\w-]+)\/checks\/(\d+)\/log$/, async (m) => orch.prCheckLog(m[1], Number(m[2]))],
     ['POST', /^\/api\/prs\/([\w-]+)\/checks\/(\d+)\/rerun$/, async (m) => orch.prRerun(m[1], Number(m[2]))],
+    ['POST', /^\/api\/prs\/([\w-]+)\/auto-merge$/, async (m, b) => orch.enableAutoMerge(m[1], b?.method === 'merge' || b?.method === 'rebase' ? b.method : 'squash')],
+    ['DELETE', /^\/api\/prs\/([\w-]+)\/auto-merge$/, async (m) => orch.disableAutoMerge(m[1])],
     ['POST', /^\/api\/prs\/([\w-]+)\/untrack$/, async (m) => orch.untrackPr(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/merge$/, async (m) => orch.merge(m[1])],
     // Merge on a Ready notification: the same as merge_task (pull requests merged on their host, local repos here).
@@ -1125,6 +1135,16 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/projects\/([\w-]+)\/data\/mutate$/, async (m, b) => orch.mutateData(m[1], b as unknown as import('../shared/types.js').DataMutation)],
     ['POST', /^\/api\/messages\/([\w-]+)\/undo-data$/, async (m) => orch.undoData(m[1])],
     ['POST', /^\/api\/prs\/refresh$/, async () => orch.refreshPrs()],
+    // Instant GitHub PR webhooks via the official Surfers GitHub App on Relay.
+    ['GET', /^\/api\/github\/app$/, async () => relayLink.refreshGitHubApp()],
+    ['POST', /^\/api\/github\/app\/install$/, async () => {
+      const r = await relayLink.startGitHubAppInstall();
+      try {
+        openExternal(r.url);
+      } catch {}
+      return r;
+    }],
+    ['DELETE', /^\/api\/github\/app\/(\d{1,20})$/, async (m) => relayLink.removeGitHubAppInstall(m[1])],
     ['POST', /^\/api\/open-external$/, async (_m, b) => openExternal(String(b.url || ''))],
     // Sandbox computers, through Docker on this Mac.
     ['GET', /^\/api\/computers$/, async () => computers()],
@@ -1215,6 +1235,12 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/sign-in\/cancel$/, async () => (relayLink.cancelSignIn(), relayLink.view())],
     ['POST', /^\/api\/relay\/reconnect$/, async () => (relayLink.reconnect(), relayLink.view())],
     ['POST', /^\/api\/relay\/sign-out$/, async () => (await relayLink.signOut(), relayLink.view())],
+    // Settings, Account, Ways to sign in: link Google or Apple to this account, or remove a way in.
+    ['POST', /^\/api\/relay\/link$/, async (_m, b) => (await relayLink.link(b?.method === 'apple' ? 'apple' : 'google'), relayLink.view())],
+    ['POST', /^\/api\/relay\/link\/reopen$/, async () => (relayLink.linkReopen(), relayLink.view())],
+    ['POST', /^\/api\/relay\/link\/cancel$/, async () => (relayLink.cancelLink(), relayLink.view())],
+    ['POST', /^\/api\/relay\/link\/dismiss$/, async () => (relayLink.dismissLinkProblem(), relayLink.view())],
+    ['DELETE', /^\/api\/relay\/logins\/(apple|google|email)$/, async (m) => (await relayLink.unlink(m[1] as 'apple' | 'google' | 'email'), relayLink.view())],
     ['DELETE', /^\/api\/relay\/devices\/([\w-]+)$/, async (m) => (await relayLink.removeDevice(m[1]), relayLink.view())],
   ];
 

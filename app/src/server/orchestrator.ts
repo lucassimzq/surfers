@@ -28,7 +28,7 @@ import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC } from 
 import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
-import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
+import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
 import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
@@ -43,9 +43,10 @@ import { MemoryLibrary } from './memory.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
-import { prOfTask } from '../shared/pr-status.js';
+import { prOfTask, prStage } from '../shared/pr-status.js';
 import { orderByIds, sideIds } from '../shared/order.js';
 import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
+import type { PrNudge } from './relay-crypto.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
@@ -421,10 +422,24 @@ export class Orchestrator {
     this.checkScheduled();
   }
 
+  /** Returns true when this GitHub repo is covered by live GitHub App webhooks via Relay (drops poll to 10-min safety net). */
+  isWebhookCovered: (owner: string, repo: string) => boolean = () => false;
+
+  /** Re-evaluates the PR poll timer after webhook coverage changes (Relay connect/disconnect or GitHub App install/remove). */
+  reschedulePrs() {
+    this.schedulePrs();
+  }
+
+  private prHasWebhook(pr: PullRequest): boolean {
+    if (pr.host !== 'github') return false;
+    const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
+    return !!(folder?.owner && folder?.repo && this.isWebhookCovered(folder.owner, folder.repo));
+  }
+
   private schedulePrs(ms?: number) {
     if (!this.polling) return;
     if (this.prTimer) clearTimeout(this.prTimer);
-    const wait = ms ?? nextDelay(this.livePrs(), this.prChecked, (h) => this.hints[h], Date.now());
+    const wait = ms ?? nextDelay(this.livePrs(), this.prChecked, (h) => this.hints[h], Date.now(), (pr) => this.prHasWebhook(pr));
     this.prTimer = setTimeout(() => void this.refreshPrs(false).catch(() => undefined), wait);
     this.prTimer.unref();
   }
@@ -1062,11 +1077,16 @@ export class Orchestrator {
       },
       {
         name: 'merge_task',
-        description: "Merge one of this project's tasks when the owner asks: merges its pull requests on GitHub or Bitbucket (opening them first if it has none yet), and merges repos without a remote into the owner's folder, like the Merge here button. The task is done after. Returns what happened.",
-        shape: { task_id: z.string(), method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.') },
+        description: "Merge one of this project's tasks when the owner asks: merges its pull requests on GitHub or Bitbucket (opening them first if it has none yet), and merges repos without a remote into the owner's folder, like the Merge here button. Pass when='checks_pass' to arm auto-merge when CI passes instead of merging immediately. Returns what happened.",
+        shape: {
+          task_id: z.string(),
+          method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.'),
+          when: z.enum(['now', 'checks_pass']).optional().describe('Use checks_pass when the owner asks to merge once CI checks pass (auto-merge).'),
+        },
         run: async (a) => {
           const t = this.store.task(a.task_id);
           if (t.projectId !== p.id) throw new Error('That task belongs to another project');
+          if (a.when === 'checks_pass') return this.armTaskAutoMerge(t, a.method || 'squash');
           return this.mergeTask(t, a.method || 'squash', this.running(t));
         },
       },
@@ -1902,10 +1922,35 @@ export class Orchestrator {
   private mergeTool(t: Task): ToolSpec {
     return {
       name: 'merge',
-      description: "Merge your work when the owner or your brief asks: merges your pull requests on GitHub or Bitbucket (opening them first if there are none yet), and merges repos without a remote into the owner's folder once this turn ends, like the Merge here button. Saves your work first. The task is done after, so call it last.",
-      shape: { method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.') },
-      run: async (a) => this.mergeTask(t, a.method || 'squash', true),
+      description: "Merge your work when the owner or your brief asks: merges your pull requests on GitHub or Bitbucket (opening them first if there are none yet), and merges repos without a remote into the owner's folder once this turn ends, like the Merge here button. Pass when='checks_pass' when the owner asks to merge automatically once all CI checks pass. Saves your work first.",
+      shape: {
+        method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.'),
+        when: z.enum(['now', 'checks_pass']).optional().describe('Use checks_pass to arm auto-merge when all CI checks pass instead of merging immediately.'),
+      },
+      run: async (a) => (a.when === 'checks_pass' ? this.armTaskAutoMerge(t, a.method || 'squash') : this.mergeTask(t, a.method || 'squash', true)),
     };
+  }
+
+  /** Arms hybrid auto-merge on a task's open pull requests (opening them first when needed). */
+  private async armTaskAutoMerge(t: Task, method: MergeMethod): Promise<string> {
+    if (t.status === 'done') return 'That task is already done.';
+    await this.linkPrs(t).catch(() => {});
+    const live = t.worktrees.filter((w) => !w.merged && !w.removed);
+    if (live.length && !this.prsOf(t).some((r) => r.state === 'open' && r.number)) {
+      await this.openPrs(t.id, true).catch(() => {});
+    }
+    const open = this.prsOf(t).filter((r) => r.state === 'open' && r.number);
+    if (!open.length) return 'No open pull request to arm auto-merge on.';
+    const out: string[] = [];
+    for (const pr of open) {
+      try {
+        const res = await this.enableAutoMerge(pr.id, method);
+        out.push(res.note);
+      } catch (e) {
+        out.push(`#${pr.number}: ${(e as Error).message}`);
+      }
+    }
+    return out.join(' ');
   }
 
   /**
@@ -3095,6 +3140,161 @@ export class Orchestrator {
     }
   }
 
+  /** GET /api/prs/:id/checks: lighter CI-only poll (2 GitHub calls vs 7) for active workspace watching. */
+  async prChecks(prId: string): Promise<{ checks: import('../shared/types.js').PrCheck[]; summary: PullRequest['checks']; at: number }> {
+    const pr = this.prById(prId);
+    const now = Date.now();
+    if (!pr.number) return { checks: [], summary: 'none', at: now };
+    const { folder, api } = await this.prHost(pr);
+    if (!api?.checksOnly) {
+      const d = await this.prDetails(prId, true);
+      return { checks: d.checks, summary: rollupChecks(d.checks), at: d.at };
+    }
+    const r = await api.checksOnly(folder, pr.number, pr.headSha);
+    const summary = rollupChecks(r.checks);
+    const had = this.prDetailCache.get(prId);
+    if (had) this.prDetailCache.set(prId, { ...had, checks: r.checks, at: now });
+    if (pr.state === 'open' && pr.checks !== summary) {
+      pr.checks = summary;
+      if (r.headSha) pr.headSha = r.headSha;
+      pr.updatedAt = now;
+      this.store.changed();
+      void this.evaluateAutoMerge(pr).catch(() => undefined);
+    }
+    return { checks: r.checks, summary, at: now };
+  }
+
+  private autoMerging = new Set<string>();
+
+  /**
+   * POST /api/prs/:id/auto-merge: Hybrid auto-merge. Tries GitHub native auto-merge first (merges even when the Mac
+   * sleeps); falls back cleanly to a Surfers app-side watcher pinned to headSha (works on Bitbucket and GitHub repos
+   * without branch-protection auto-merge).
+   */
+  async enableAutoMerge(prId: string, method: MergeMethod = 'squash'): Promise<{ pr: PullRequest; mode: 'host' | 'app' | 'merged'; note: string }> {
+    const pr = this.prById(prId);
+    if (pr.state !== 'open' || !pr.number) throw new HttpError(400, 'Only open pull requests can use auto-merge.');
+    if (pr.draft) throw new HttpError(400, 'This pull request is still a draft. Mark it ready before enabling auto-merge.');
+    if (pr.mergeable === 'conflicts') throw new HttpError(400, 'This pull request has conflicts. Resolve them first.');
+    const { folder, api } = await this.prHost(pr);
+    if (!api) throw new HttpError(400, folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in. Sign in under Settings, Accounts." : `Not signed in to ${folder.host}.`);
+
+    // Try GitHub's native auto-merge first so it still merges if the Mac goes to sleep.
+    if (api.enableAutoMerge) {
+      const native = await api.enableAutoMerge(folder, pr.number, method).catch((e) => ({ enabled: false, reason: (e as Error).message }));
+      if (native.enabled) {
+        pr.autoMerge = { mode: 'host', method, headSha: pr.headSha, armedAt: Date.now() };
+        pr.updatedAt = Date.now();
+        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your Mac sleeps.`;
+        this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
+        this.store.changed();
+        this.schedulePrs();
+        return { pr, mode: 'host', note };
+      }
+    }
+
+    // Fallback: Surfers app-side watcher (works on Bitbucket and GitHub repos without branch rules).
+    pr.autoMerge = { mode: 'app', method, headSha: pr.headSha, armedAt: Date.now() };
+    pr.updatedAt = Date.now();
+    // If checks already passed and PR is clean right now, merge immediately.
+    if (prStage(pr) === 'ready' && pr.checks === 'pass') {
+      const merged = await this.tryAppAutoMerge(pr);
+      if (merged) {
+        return { pr, mode: 'merged', note: `All checks already passed — merged pull request #${pr.number} (${method}).` };
+      }
+    }
+    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your Mac is awake.`;
+    this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
+    this.store.changed();
+    this.schedulePrs();
+    return { pr, mode: 'app', note };
+  }
+
+  /** DELETE /api/prs/:id/auto-merge: cancels GitHub native or Surfers watcher auto-merge. */
+  async disableAutoMerge(prId: string): Promise<{ ok: true }> {
+    const pr = this.prById(prId);
+    const prev = pr.autoMerge;
+    if (prev?.mode === 'host' && pr.number) {
+      const { folder, api } = await this.prHost(pr).catch(() => ({ folder: undefined, api: undefined }));
+      if (folder && api?.disableAutoMerge) await api.disableAutoMerge(folder, pr.number).catch(() => undefined);
+    }
+    delete pr.autoMerge;
+    pr.updatedAt = Date.now();
+    if (prev && pr.number) {
+      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge cancelled for pull request #${pr.number}.` });
+    }
+    this.store.changed();
+    this.schedulePrs();
+    return { ok: true };
+  }
+
+  /** Evaluates app-side auto-merge safety guardrails and merges when ready. */
+  private async evaluateAutoMerge(pr: PullRequest): Promise<void> {
+    if (pr.state !== 'open') {
+      if (pr.autoMerge) {
+        delete pr.autoMerge;
+        this.store.changed();
+      }
+      return;
+    }
+    const am = pr.autoMerge;
+    if (!am || am.mode !== 'app' || am.paused) return;
+    // Safety guardrail #1: new commits pushed after arming pause auto-merge so unreviewed commits aren't merged.
+    if (am.headSha && pr.headSha && am.headSha !== pr.headSha) {
+      am.paused = 'New commits were pushed after auto-merge was armed.';
+      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${am.paused}` });
+      this.store.changed();
+      return;
+    }
+    // Safety guardrail #2: failed checks or conflicts pause auto-merge and notify.
+    if (pr.checks === 'fail' || pr.mergeable === 'conflicts') {
+      am.paused = pr.checks === 'fail' ? 'A check failed.' : 'Pull request has conflicts.';
+      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${am.paused}` });
+      this.store.changed();
+      return;
+    }
+    // Merge once ready: immediately if checks passed, or after a 30s grace window if the repo has no CI checks.
+    const readyNow = prStage(pr) === 'ready' && (pr.checks === 'pass' || (pr.checks === 'none' && Date.now() - am.armedAt >= 30_000));
+    if (readyNow) await this.tryAppAutoMerge(pr);
+  }
+
+  private async tryAppAutoMerge(pr: PullRequest): Promise<boolean> {
+    const am = pr.autoMerge;
+    if (!am || pr.state !== 'open' || !pr.number || this.autoMerging.has(pr.id)) return false;
+    this.autoMerging.add(pr.id);
+    try {
+      const { folder, api } = await this.prHost(pr);
+      if (!api) return false;
+      await api.mergePr(folder, pr.number, am.method);
+      pr.state = 'merged';
+      delete pr.mergeable;
+      delete pr.autoMerge;
+      pr.updatedAt = Date.now();
+      const msg = `Auto-merged pull request #${pr.number} (${am.method}) after checks passed.`;
+      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: msg });
+      const p = this.data.projects.find((x) => x.id === pr.projectId);
+      if (p) p.pending.push(`"${pr.title}" ${msg}`);
+      for (const t of this.data.tasks.filter((x) => prOfTask(pr, x.id))) {
+        if (t.id !== pr.taskId) this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: msg });
+        if (t.status === 'done') continue;
+        const how = await this.doneBy(t);
+        if (how) this.markDone(t, how);
+        else await this.pruneSteps(t);
+      }
+      this.store.changed();
+      return true;
+    } catch (e) {
+      if (pr.autoMerge) {
+        pr.autoMerge.paused = 'Could not auto-merge: ' + (e as Error).message;
+        this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${pr.autoMerge.paused}` });
+        this.store.changed();
+      }
+      return false;
+    } finally {
+      this.autoMerging.delete(pr.id);
+    }
+  }
+
   /** GET /api/prs/:id/checks/:job/log: the end of a CI job's log, around its first error. */
   async prCheckLog(prId: string, job: number): Promise<{ text: string }> {
     const { folder, api } = await this.prHost(this.prById(prId));
@@ -3724,10 +3924,44 @@ export class Orchestrator {
     const due = live.filter((pr) => {
       const h = this.hints[pr.host];
       if (h && h.until > now) return false;
-      return force || dueAt(pr, this.prChecked.get(pr.id), h) <= now;
+      return force || dueAt(pr, this.prChecked.get(pr.id), h, this.prHasWebhook(pr)) <= now;
     });
     await pool(due, IN_FLIGHT, (pr) => this.checkPr(pr, true, force));
     await this.settleReady();
+  }
+
+  /**
+   * Handles an E2E-sealed PR webhook nudge from Relay: immediately refreshes ONLY the matching PR(s) (and clears
+   * their details cache so an open PR workspace updates right away), or links newly opened PRs on that repo.
+   */
+  async handlePrNudge(nudge: PrNudge): Promise<{ checked: number }> {
+    const targetRepo = nudge.repo.toLowerCase();
+    const repoMatches = (pr: PullRequest): boolean => {
+      if (pr.host !== 'github') return false;
+      const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
+      return !!(folder?.owner && folder?.repo && `${folder.owner}/${folder.repo}`.toLowerCase() === targetRepo);
+    };
+    const live = this.livePrs().filter(repoMatches);
+    const matched = live.filter((pr) => {
+      if (nudge.prNumber !== undefined) return pr.number === nudge.prNumber;
+      if (nudge.headSha) return pr.headSha === nudge.headSha;
+      return true;
+    });
+    if (matched.length) {
+      for (const pr of matched) this.prDetailCache.delete(pr.id);
+      await pool(matched, IN_FLIGHT, (pr) => this.checkPr(pr, true, false));
+      return { checked: matched.length };
+    }
+    // If a new PR was opened on a tracked repo (e.g. by hand or gh CLI), link Ready tasks right away.
+    if (nudge.event === 'pull_request') {
+      const tasks = this.data.tasks.filter((t) => {
+        if (t.status !== 'ready') return false;
+        const p = this.data.projects.find((x) => x.id === t.projectId);
+        return !!p?.folders.some((f) => f.host === 'github' && f.owner && f.repo && `${f.owner}/${f.repo}`.toLowerCase() === targetRepo);
+      });
+      for (const t of tasks) await this.linkPrs(t).catch(() => undefined);
+    }
+    return { checked: 0 };
   }
 
   /**
@@ -3756,16 +3990,26 @@ export class Orchestrator {
    * shown: someone is waiting on this check (you asked to check now, the app just pushed or merged, or a task is
    * settling), so its card shows a spinner and "Checking…" meanwhile. The timer's quiet checks don't.
    */
+  private prCheckInFlight = new Map<string, Promise<void>>();
+
   private async checkPr(pr: PullRequest, settle = true, shown = false): Promise<void> {
-    if (!shown) return this.checkPrInner(pr, settle);
-    pr.checking = true;
-    this.store.changed();
-    try {
-      await this.checkPrInner(pr, settle);
-    } finally {
-      delete pr.checking;
+    const running = this.prCheckInFlight.get(pr.id);
+    if (running) await running;
+    const job = (async () => {
+      if (!shown) return this.checkPrInner(pr, settle);
+      pr.checking = true;
       this.store.changed();
-    }
+      try {
+        await this.checkPrInner(pr, settle);
+      } finally {
+        delete pr.checking;
+        this.store.changed();
+      }
+    })().finally(() => {
+      if (this.prCheckInFlight.get(pr.id) === job) this.prCheckInFlight.delete(pr.id);
+    });
+    this.prCheckInFlight.set(pr.id, job);
+    return job;
   }
 
   private async checkPrInner(pr: PullRequest, settle: boolean): Promise<void> {
@@ -3782,28 +4026,45 @@ export class Orchestrator {
       return; // A rate limit already made the host wait (its hints); anything else is tried again next round.
     }
     if (pr.state !== 'open') return; // Merged from the app while we were asking.
-    if (r.state === pr.state && r.checks === pr.checks) {
-      const quiet = { base: r.base || pr.base, draft: r.draft ?? pr.draft, headSha: r.headSha || pr.headSha, mergeable: r.mergeable ?? pr.mergeable };
-      if (quiet.base !== pr.base || quiet.draft !== pr.draft || quiet.headSha !== pr.headSha || quiet.mergeable !== pr.mergeable) {
+    const { hostAutoMerge, ...fields } = r;
+    let amChanged = false;
+    if (fields.state !== 'open') {
+      if (pr.autoMerge) {
+        delete pr.autoMerge;
+        amChanged = true;
+      }
+    } else if (hostAutoMerge !== undefined) {
+      if (hostAutoMerge && (!pr.autoMerge || pr.autoMerge.mode !== 'host' || pr.autoMerge.method !== hostAutoMerge)) {
+        pr.autoMerge = { mode: 'host', method: hostAutoMerge, headSha: fields.headSha || pr.headSha, armedAt: pr.autoMerge?.armedAt ?? Date.now() };
+        amChanged = true;
+      } else if (hostAutoMerge === null && pr.autoMerge?.mode === 'host') {
+        delete pr.autoMerge;
+        amChanged = true;
+      }
+    }
+    if (fields.state === pr.state && fields.checks === pr.checks) {
+      const quiet = { base: fields.base || pr.base, draft: fields.draft ?? pr.draft, headSha: fields.headSha || pr.headSha, mergeable: fields.mergeable ?? pr.mergeable };
+      if (amChanged || quiet.base !== pr.base || quiet.draft !== pr.draft || quiet.headSha !== pr.headSha || quiet.mergeable !== pr.mergeable) {
         Object.assign(pr, quiet, { updatedAt: Date.now() });
         this.store.changed();
       }
+      await this.evaluateAutoMerge(pr);
       return;
     }
     const prevChecks = pr.checks;
     const prevMergeable = pr.mergeable;
-    const news = prNews(pr, r.state, r.checks);
-    Object.assign(pr, r, { updatedAt: Date.now() });
-    if (r.mergeable === undefined) delete pr.mergeable;
+    const news = prNews(pr, fields.state, fields.checks);
+    Object.assign(pr, fields, { updatedAt: Date.now() });
+    if (fields.mergeable === undefined) delete pr.mergeable;
     if (news) {
       this.addMessage({ projectId: p.id, taskId: pr.taskId, role: 'system', text: news });
       p.pending.push(`"${pr.title}" ${news}`);
     }
     // Fire event-driven GitHub Loop routines when PR checks or review state transition.
-    if (r.state === 'open') {
-      if (r.checks === 'fail' && prevChecks !== 'fail') this.fireGithubEvent(p.id, pr, 'ci_failed');
-      else if (r.checks === 'pass' && prevChecks !== 'pass') this.fireGithubEvent(p.id, pr, 'pr_ready');
-      if (r.mergeable === 'blocked' && prevMergeable !== 'blocked') this.fireGithubEvent(p.id, pr, 'changes_requested');
+    if (fields.state === 'open') {
+      if (fields.checks === 'fail' && prevChecks !== 'fail') this.fireGithubEvent(p.id, pr, 'ci_failed');
+      else if (fields.checks === 'pass' && prevChecks !== 'pass') this.fireGithubEvent(p.id, pr, 'pr_ready');
+      if (fields.mergeable === 'blocked' && prevMergeable !== 'blocked') this.fireGithubEvent(p.id, pr, 'changes_requested');
     }
     // Every task tracking it: the one that opened it, and any that pushed to its branch.
     for (const t of settle ? this.data.tasks.filter((x) => prOfTask(pr, x.id)) : []) {
@@ -3817,6 +4078,7 @@ export class Orchestrator {
       }
     }
     this.store.changed();
+    if (pr.state === 'open') await this.evaluateAutoMerge(pr);
   }
 
   /**

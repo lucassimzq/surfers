@@ -23,9 +23,9 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
 import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
-import { ComputerCard, CountPills, LiveChip, PanelComputer, RepliesLine, SplitGutter, YOU_NAME, YouFace, countsOf, panelStyle, useComputerExpiry, usePanelWidth, type Counts } from './threads';
+import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth, type Counts } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
-import { JumpDown, LiveReply, QuestionBody, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
+import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
 import { onMenu, openMenu, type MenuItem } from './menu';
 import { wheelToChat } from './frame';
 import { AppIcon, ArtifactCard, ArtifactsPill, GroupAppsPill } from './artifact';
@@ -33,8 +33,9 @@ import { ArtifactWindow, closeArtifact, openArtifact, useOpenArtifact } from './
 import { MadeImage, SentFiles } from './attach';
 import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
-import { PrsListPill, hasChanges, prLabel } from './task-prs';
-import { PrWorkspaceHost } from './pr-workspace';
+import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
+import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
+import { prOfLink } from '../shared/links';
 import { resolveComputer, useComputers } from './computers';
 import { D, Glide, reduced, usePresence } from './motion';
 import { choiceState } from './reply-format';
@@ -1122,14 +1123,9 @@ function Feed({ ctx, group, members, threads, open, onThread, onOpenComputer }: 
           })}
           {posting.map((p) => (
             <div key={p.id} className="g-post pending" data-msg={p.id}>
-              <YouFace size={28} />
               <div className="g-post-body">
-                <div className="g-post-top">
-                  <b>{YOU_NAME}</b>
-                  <span className="faint">{clockTime(p.at)}</span>
-                </div>
                 {p.attachments?.length ? <SentFiles projectId={group.id} files={p.attachments} /> : null}
-                <div className="g-post-text"><Text text={p.text} breaks mentions={names} /></div>
+                {p.text ? <div className="bubble g-post-text"><Text text={p.text} breaks mentions={names} /></div> : null}
               </div>
             </div>
           ))}
@@ -1174,20 +1170,17 @@ function Post({ ctx, th, names, open, onOpen, onOpenComputer }: { ctx: Ctx; th: 
   };
   return (
     <div className={'g-post' + (open ? ' open' : '')} data-thread={th.title}>
-      <YouFace size={28} />
       <div className="g-post-body">
-        <div className="g-post-top">
-          <b>{YOU_NAME}</b>
-          <span className="faint" title={stampLabel(th.createdAt)}>{clockTime(th.createdAt)}</span>
-        </div>
         {first?.attachments?.length ? <SentFiles projectId={first.projectId} files={first.attachments} /> : null}
-        <div className="g-post-text"><Text text={first ? first.text : th.title} breaks mentions={names} /></div>
-        <div className="g-post-stat" onClick={onOpen}>
-          <span className="g-stat"><Chip status={status} /></span>
-          {question && <span className="g-post-ask" title={question}>{question}</span>}
-          <CountPills c={counts} onOpen={onOpen} onComputer={onComputer ? () => onOpenComputer(onComputer.id) : undefined} />
+        <div className="bubble g-post-text" title={stampLabel(th.createdAt)}><Text text={first ? first.text : th.title} breaks mentions={names} /></div>
+        <div className={'g-post-thread' + (open ? ' open' : '')}>
+          <div className="g-post-stat" onClick={onOpen}>
+            <span className="g-stat"><Chip status={status} compact /></span>
+            {question && <span className="g-post-ask" title={question}>{question}</span>}
+            <CountPills c={counts} onOpen={onOpen} onComputer={onComputer ? () => onOpenComputer(onComputer.id) : undefined} />
+          </div>
+          <RepliesLine faces={<Faces bots={botsIn(th, ctx)} size={20} />} replies={replies} lastAt={lastAt} fresh={fresh} open={open} onOpen={onOpen} />
         </div>
-        <RepliesLine faces={<Faces bots={botsIn(th, ctx)} size={20} />} replies={replies} lastAt={lastAt} fresh={fresh} open={open} onOpen={onOpen} />
       </div>
     </div>
   );
@@ -1314,7 +1307,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
     return (
       <div className="g-prs">
         {mine.map((r) => (
-          <button key={r.id} className="g-pr" disabled={!r.url} title={r.url} onClick={() => r.url && ctx.openLink(r.projectId, r.url, 'external', true)}>
+          <button key={r.id} className="g-pr" title={r.title || r.url} onClick={() => openPrWorkspace('thread-prs:' + th.id, r.id)}>
             <Icon name={r.state === 'merged' ? 'merged' : 'pr'} size={15} />
             <b>{prLabel(r)}</b>
             <span className="g-pr-t">{r.title}</span>
@@ -1324,20 +1317,16 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
       </div>
     );
   };
-  const item = (m: Message) => {
+  const item = (m: Message, showHead: boolean) => {
     if (m.role === 'user') {
       return (
-        <div key={m.id} className={'g-msg' + (isPendingId(m.id) ? ' pending' : '')} data-msg={m.id}>
-          <span className="g-who"><YouFace /></span>
-          <div className="g-body">
-            <div className="g-name">{YOU_NAME} <span className="faint" title={stampLabel(m.at)}>{clockTime(m.at)}</span></div>
-            {m.attachments?.length ? <SentFiles projectId={m.projectId} files={m.attachments} /> : null}
-            <div className="g-text">
-              <Text text={m.text} breaks mentions={names} onLink={(u, w) => ctx.openLink(members[0]?.id || '', u, w)} />
-              <MessageActions text={m.text} at={m.at} />
-            </div>
-          </div>
-        </div>
+        <UserMessage
+          key={m.id}
+          m={m}
+          className={isPendingId(m.id) ? ' pending' : ''}
+          mentions={names}
+          onLink={(u, w) => ctx.openLink(members[0]?.id || '', u, w)}
+        />
       );
     }
     if (m.role === 'system') return m.switched ? <SwitchLine key={m.id} ctx={ctx} m={m} /> : <p key={m.id} className="sys sys-mid">{m.text}</p>;
@@ -1351,16 +1340,18 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
     if (choice?.kind === 'answered' && b && choice.answer.startsWith('@' + b.name + ' ')) choice = { kind: 'answered', answer: choice.answer.slice(b.name.length + 2) };
     const choose = (text: string) => void send(b ? stepMessage(b.name, text) : text);
     return (
-      <div key={m.id} className="g-msg" data-msg={m.id}>
-        <span className="g-who">{b ? <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} /> : <GroupFace ctx={ctx} group={group} size={28} />}</span>
+      <div key={m.id} className={'g-msg' + (showHead ? '' : ' grouped')} data-msg={m.id}>
+        <span className="g-who">{showHead ? (b ? <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} /> : <GroupFace ctx={ctx} group={group} size={28} />) : null}</span>
         <div className="g-body">
-          <div className="g-name">
-            {b ? b.name : group.name}
-            {b && m.by && <ReplyModel ctx={ctx} m={m} bot={b} task={tasks.filter((t) => t.projectId === b.id).pop()} latest={lastOf.get(b.id) === m.id} chat={msgs} />}
-            <span className="faint" title={stampLabel(m.at)}>{clockTime(m.at)}</span>
-          </div>
+          {showHead && (
+            <div className="g-name">
+              {b ? b.name : group.name}
+              {b && m.by && <ReplyModel ctx={ctx} m={m} bot={b} task={tasks.filter((t) => t.projectId === b.id).pop()} latest={lastOf.get(b.id) === m.id} chat={msgs} />}
+              <span className="faint" title={stampLabel(m.at)}>{clockTime(m.at)}</span>
+            </div>
+          )}
           <div className="reply g-reply">
-            <Text text={m.text} reply prs={prs} mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => ctx.openLink(b?.id || members[0]?.id || '', u, w)} />
+            <Text text={m.text} reply prs={prs} mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('thread-prs:' + th.id, hit.id); else ctx.openLink(b?.id || members[0]?.id || '', u, w); }} />
             <MessageActions text={m.text} at={m.at} />
           </div>
           {madeBy(lay.under.get(m.id))}
@@ -1370,6 +1361,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
       </div>
     );
   };
+  let prevBot: { who: string; at: number } | null = null;
   return (
     <div className="chatbody g-thread-body">
       <div ref={box} className="scroll">
@@ -1378,7 +1370,17 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           {msgs.slice(shownFrom).flatMap((m, j) => {
             const i = shownFrom + j;
             const stamp = stampBefore(msgs, i);
-            return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, item(m)];
+            if (stamp) prevBot = null;
+            let showHead = true;
+            if (m.role === 'assistant') {
+              const who = m.botId || '__group__';
+              showHead = needsHead(prevBot, who, m.at);
+              const hasTail = !!(lay.under.get(m.id)?.length || (m.botId && lastOf.get(m.botId) === m.id && prRows(m.botId, m.id)) || next.some((x) => x.replyId === m.id));
+              prevBot = hasTail ? null : { who, at: showHead ? m.at : prevBot?.at ?? m.at };
+            } else {
+              prevBot = null;
+            }
+            return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, item(m, showHead)];
           })}
           {lay.tail.map(({ botId, msgs: made }) => {
             const b = bot(botId);
@@ -1480,11 +1482,13 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           />
         );
       })}
-      {/* The thread's PRs pill: every bot's pull requests here; a request goes to that bot as a thread reply. */}
+      {/* The thread's PRs pill: scoped to this thread by default, with a 1-click toggle to all open PRs in the group. */}
       <PrWorkspaceHost
         ctx={ctx}
         chat={'thread-prs:' + th.id}
         prs={prs}
+        allPrs={groupOpenPrs(ctx.snap, group.members)}
+        scopeLabel="This thread"
         tasks={tasks}
         ask={(taskId, text) => {
           const b = bot(ctx.snap.tasks.find((t) => t.id === taskId)?.projectId || '');
@@ -1536,9 +1540,9 @@ function ThreadPills({ ctx, group, members, th, tasks, prs, onComputer }: { ctx:
       <ArtifactsPill msgs={arts} open={open === 'artifacts'} onToggle={() => toggle('artifacts')} onClose={() => setOpen('')} />
       <PrsListPill prs={prs} chat={'thread-prs:' + th.id} changes={changed} />
       {computerBot && (
-        <button className="pill" data-computer-pill onClick={() => onComputer(computerBot.id)}>
-          {live ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={() => onComputer(computerBot.id)} aria-label={live ? 'Computer, in use now' : 'Computer'} data-tip={live ? 'Computer · in use now' : 'Computer'}>
+          {live && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       {withList.length > 0 && <ProgressPill ctx={ctx} tasks={withList} open={open === 'progress'} onToggle={() => toggle('progress')} />}
@@ -1552,9 +1556,9 @@ function ProgressPill({ ctx, tasks, open, onToggle }: { ctx: Ctx; tasks: Task[];
   const all = tasks.flatMap((t) => t.checklist || []);
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle}>
-        <Icon name="check" size={14} />
-        Progress <b>{all.filter((x) => x.done).length} of {all.length}</b>
+      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
+        <ProgressRing done={all.filter((x) => x.done).length} total={all.length} size={14} />
+        <b>{all.filter((x) => x.done).length}/{all.length}</b>
       </button>
       {shown && (
         <Glide items=".g-progress-bot" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Progress">

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChangeFile, DiffText, HostFile, PrCheck, PrComment, PrDetails, PrReview, PullRequest, RepoChanges, Task, TaskChanges } from '../shared/types';
-import { prCopy, prOfTask, prStage } from '../shared/pr-status';
-import { checkCounts, commentsAt, fileTree, parseUnifiedDiff, reviewVerdict, took } from '../shared/pr-view';
+import { prCopy, prOfTask, prStage, prStatus } from '../shared/pr-status';
+import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took } from '../shared/pr-view';
 import { api } from './api';
 import type { Ctx } from './App';
 import { PR_VIEW, closeArtifact, openNow, openPrView, setArtifactMode, useOpenArtifact } from './artifact-window';
@@ -61,7 +61,7 @@ export type AskCrew = (taskId: string, text: string) => Promise<unknown> | void;
 
 // ---------- diff ----------
 
-function DiffCode({ path, diff, comments, onAsk, flash }: { path: string; diff: DiffText; comments: PrComment[]; onAsk?: (c: PrComment) => void; flash?: number }) {
+function DiffCode({ path, diff, comments, onAsk, flash, wrap = true }: { path: string; diff: DiffText; comments: PrComment[]; onAsk?: (c: PrComment) => void; flash?: number; wrap?: boolean }) {
   const lines = useMemo(() => parseUnifiedDiff(diff.diff), [diff.diff]);
   const [coloured, setColoured] = useState<(string | null)[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -83,7 +83,7 @@ function DiffCode({ path, diff, comments, onAsk, flash }: { path: string; diff: 
   if (!lines.length) return <div className="df-empty">No line changes in this file.</div>;
   const placed = new Set<string>();
   return (
-    <div className="df-code mono" role="region" aria-label={`Diff of ${path}`} ref={box}>
+    <div className={'df-code mono ' + (wrap ? 'wrap' : 'nowrap')} role="region" aria-label={`Diff of ${path}`} ref={box}>
       {lines.map((l, i) => {
         const notes = commentsAt(l, comments);
         notes.forEach((c) => placed.add(c.id));
@@ -153,6 +153,33 @@ function CheckIcon({ state }: { state: PrCheck['state'] }) {
   return <span className={'prw-ck ' + k.cls} aria-label={state}><Icon name={k.icon} size={13} sw={1.9} /></span>;
 }
 
+function hostIcon(host: PullRequest['host']): 'github' | 'bitbucket' | null {
+  return host === 'github' ? 'github' : host === 'bitbucket' ? 'bitbucket' : null;
+}
+
+function hostName(host: PullRequest['host']): string {
+  return host === 'bitbucket' ? 'Bitbucket' : 'GitHub';
+}
+
+function BranchPill({ branch, base }: { branch: string; base: string }) {
+  return (
+    <button
+      type="button"
+      className="prw-branch-pill mono"
+      data-tip="Copy branch name"
+      aria-label={`Branch ${branch} into ${base}`}
+      onClick={() => void copyText(branch).then((ok) => ok && toast('Copied branch name'))}
+    >
+      <Icon name="git" size={12} />
+      <span className="prw-branch-src" title={branch}>{branch}</span>
+      <span className="prw-branch-arr" aria-hidden="true">→</span>
+      <span className="prw-branch-tgt">{base}</span>
+    </button>
+  );
+}
+
+const DIFF_WRAP_KEY = 'surfers.prDiffWrap';
+
 const STATUS_LETTER: Record<string, string> = { A: 'Added', M: 'Changed', D: 'Deleted', R: 'Renamed' };
 
 function useNow(on: boolean, every = 1000): number {
@@ -188,9 +215,10 @@ type Entry = { key: string; kind: 'pr'; pr: PullRequest } | { key: string; kind:
 
 /**
  * The workspace for one chat. Put it next to that chat's ArtifactWindow; it shows only while open beside this chat.
- * prs: the chat's pull requests (closed ones are left out here). tasks: whose work not in a pull request shows too.
+ * prs: this thread/task's pull requests (closed ones are left out here). allPrs: wider project/group open PRs for the
+ * optional 1-click scope switcher. tasks: whose work not in a pull request shows too.
  */
-export function PrWorkspaceHost(props: { ctx: Ctx; chat: string; prs: PullRequest[]; tasks: Task[]; ask: AskCrew }) {
+export function PrWorkspaceHost(props: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; scopeLabel?: string; tasks: Task[]; ask: AskCrew }) {
   const o = useOpenArtifact();
   if (!o || o.id !== PR_VIEW || o.chat !== props.chat) return null;
   return <Workspace {...props} mode={o.mode === 'full' ? 'full' : 'split'} />;
@@ -198,14 +226,38 @@ export function PrWorkspaceHost(props: { ctx: Ctx; chat: string; prs: PullReques
 
 const SPLIT_KEY = 'surfers.prSplitW';
 
-function Workspace({ ctx, chat, prs, tasks, ask, mode }: { ctx: Ctx; chat: string; prs: PullRequest[]; tasks: Task[]; ask: AskCrew; mode: 'split' | 'full' }) {
+function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; scopeLabel?: string; tasks: Task[]; ask: AskCrew; mode: 'split' | 'full' }) {
   const win = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLSpanElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [wsW, setWsW] = useState(0);
   const [splitW, setSplitW] = useState<number | null>(() => {
     const n = Number(localStorage.getItem(SPLIT_KEY));
     return Number.isFinite(n) && n >= 320 ? n : null;
   });
+  const [scope, setScope] = useState<'scoped' | 'all'>('scoped');
+  const [popOpen, setPopOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    setScope('scoped');
+    setPopOpen(false);
+    setSearch('');
+  }, [chat]);
+
+  useEffect(() => {
+    if (!popOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) setPopOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [popOpen]);
+
+  useEffect(() => {
+    if (popOpen) searchRef.current?.focus();
+  }, [popOpen]);
 
   useLayoutEffect(() => {
     const app = document.querySelector('.app');
@@ -243,6 +295,7 @@ function Workspace({ ctx, chat, prs, tasks, ask, mode }: { ctx: Ctx; chat: strin
   };
 
   useEscape(true, (e) => {
+    if (popOpen) return setPopOpen(false), true;
     const t = e.target as HTMLElement | null;
     if (mode === 'full') return setArtifactMode('split'), true;
     const typing = !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
@@ -257,40 +310,169 @@ function Workspace({ ctx, chat, prs, tasks, ask, mode }: { ctx: Ctx; chat: strin
   const sig = liveTasks.map((t) => t.id + ':' + t.status + ':' + t.worktrees.map((w) => `${w.folderName}/${w.branch || ''}/${w.changed?.length || 0}/${w.merged ? 1 : 0}`).join(',')).join('|');
   const local = useLoad<TaskChanges[]>(sig ? 'local|' + sig : null, () => Promise.all(liveTasks.map((t) => api<TaskChanges>('GET', `/api/tasks/${t.id}/changes`).catch(() => ({ taskId: t.id, repos: [] })))));
 
-  const live = prs.filter((r) => r.state === 'open' || r.state === 'untracked');
-  const merged = prs.filter((r) => r.state === 'merged');
+  const hasWider = !!allPrs && allPrs.some((r) => !prs.some((x) => x.id === r.id));
+  const activeScope = hasWider ? scope : 'scoped';
+  const shownPrs = activeScope === 'all' && allPrs ? allPrs : prs;
+
+  const live = shownPrs.filter((r) => r.state === 'open' || r.state === 'untracked');
+  const merged = shownPrs.filter((r) => r.state === 'merged');
+  const localEntries: Entry[] =
+    activeScope === 'all'
+      ? []
+      : (local.data || []).flatMap((c) => {
+          const task = liveTasks.find((t) => t.id === c.taskId);
+          if (!task) return [];
+          return c.repos
+            .filter((r) => r.files.length && !r.merged && !prs.some((p) => prOfTask(p, c.taskId) && p.folderName === r.folderName && (p.state === 'open' || p.state === 'untracked') && (!p.branch || !r.branch || p.branch === r.branch)))
+            .map((repo) => ({ key: `local:${c.taskId}:${repo.folderName}`, kind: 'local' as const, task, repo }));
+        });
   const entries: Entry[] = [
     ...live.map((pr) => ({ key: 'pr:' + pr.id, kind: 'pr' as const, pr })),
-    ...(local.data || []).flatMap((c) => {
-      const task = liveTasks.find((t) => t.id === c.taskId);
-      if (!task) return [];
-      return c.repos
-        .filter((r) => r.files.length && !r.merged && !prs.some((p) => prOfTask(p, c.taskId) && p.folderName === r.folderName && (p.state === 'open' || p.state === 'untracked') && (!p.branch || !r.branch || p.branch === r.branch)))
-        .map((repo) => ({ key: `local:${c.taskId}:${repo.folderName}`, kind: 'local' as const, task, repo }));
-    }),
+    ...localEntries,
     ...merged.map((pr) => ({ key: 'pr:' + pr.id, kind: 'pr' as const, pr })),
   ];
 
   const wanted = useSyncExternalStore(subscribeWant, () => (want?.chat === chat ? want : null));
   const [key, setKey] = useState<string>(() => wanted?.key || '');
   useEffect(() => {
-    if (wanted) setKey(wanted.key);
+    if (!wanted) return;
+    setKey(wanted.key);
+    if (wanted.key.startsWith('pr:') && hasWider && allPrs) {
+      const id = wanted.key.slice(3);
+      if (!prs.some((r) => r.id === id) && allPrs.some((r) => r.id === id)) setScope('all');
+    }
   }, [wanted?.n]);
   const entry = entries.find((x) => x.key === key) || entries[0];
-  const multiTask = new Set(prs.map((r) => r.taskId)).size > 1;
+  const multiTask = new Set(shownPrs.map((r) => r.taskId)).size > 1;
+  const navMode = navModeFor(entries.length);
+  const scopedCount = prs.filter((r) => r.state === 'open' || r.state === 'untracked').length + localEntries.length || prs.length;
+  const navGroups = useMemo(() => (navMode === 'switcher' && popOpen ? groupPrsForNav(shownPrs, search) : []), [navMode, popOpen, shownPrs, search]);
+
+  const pickEntry = (k: string) => {
+    setKey(k);
+    setPopOpen(false);
+    setSearch('');
+  };
 
   const panel = (
     <div ref={win} className={'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
-      <div className="prw-top" data-tauri-drag-region={mode === 'full' ? 'deep' : undefined}>
-        <div className="prw-tabs" role="tablist" aria-label="Pull requests">
-          {entries.map((x) => (
-            <button key={x.key} type="button" role="tab" aria-selected={x === entry} className={'prw-tab' + (x === entry ? ' on' : '') + (x.kind === 'pr' && x.pr.state === 'merged' ? ' merged' : '')} onClick={() => setKey(x.key)} title={x.kind === 'pr' ? x.pr.title : `${x.repo.folderName}: not in a pull request yet`}>
-              {x.kind === 'pr' ? <PrDot pr={x.pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
-              <span>{x.kind === 'pr' ? prLabel(x.pr) : `${x.repo.folderName} · not in a PR`}</span>
+      <div className="prw-top" data-tauri-drag-region={mode === 'full' ? 'deep' : undefined} ref={popRef}>
+        {!entries.length ? (
+          <div className="prw-tabs"><span className="faint prw-none">{local.loading ? 'Looking…' : 'No pull requests or changes yet'}</span></div>
+        ) : navMode === 'single' ? (
+          <div className="prw-crumb">
+            {entry.kind === 'pr' ? <PrDot pr={entry.pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
+            {entry.kind === 'pr' && hostIcon(entry.pr.host) && <Icon name={hostIcon(entry.pr.host)!} size={13} className="prw-host-ic" />}
+            <span className="mono">{entry.kind === 'pr' ? prLabel(entry.pr) : `${entry.repo.folderName} · not in a PR`}</span>
+          </div>
+        ) : navMode === 'pills' ? (
+          <div className="prw-tabs" role="tablist" aria-label="Pull requests">
+            {entries.map((x) => {
+              const hi = x.kind === 'pr' ? hostIcon(x.pr.host) : null;
+              return (
+                <button
+                  key={x.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={x === entry}
+                  className={'prw-tab rich' + (x === entry ? ' on' : '') + (x.kind === 'pr' && x.pr.state === 'merged' ? ' merged' : '')}
+                  onClick={() => setKey(x.key)}
+                  title={x.kind === 'pr' ? `${x.pr.title || prLabel(x.pr)} (${prLabel(x.pr)})` : `${x.repo.folderName}: not in a pull request yet`}
+                >
+                  {x.kind === 'pr' ? <PrDot pr={x.pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
+                  <span className="prw-tab-txt">
+                    <span className="prw-tab-title">{x.kind === 'pr' ? x.pr.title || prLabel(x.pr) : `${x.repo.folderName} · not in a PR`}</span>
+                    <span className="prw-tab-sub mono">
+                      {hi && <Icon name={hi} size={11} className="prw-host-ic" />}
+                      {x.kind === 'pr' ? prLabel(x.pr) : 'Local changes'}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="prw-sw-wrap">
+            <button
+              type="button"
+              className={'prw-switcher' + (popOpen ? ' open' : '')}
+              aria-haspopup="listbox"
+              aria-expanded={popOpen}
+              onClick={() => setPopOpen((o) => !o)}
+            >
+              {entry.kind === 'pr' ? <PrDot pr={entry.pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
+              <span className="prw-sw-title">{entry.kind === 'pr' ? entry.pr.title || prLabel(entry.pr) : `${entry.repo.folderName} · not in a PR`}</span>
+              <span className="prw-sw-meta mono">
+                {entry.kind === 'pr' && entry.pr.number ? `#${entry.pr.number} · ` : ''}
+                {entries.indexOf(entry) + 1}/{entries.length}
+              </span>
+              <Icon name="chev" size={13} />
             </button>
-          ))}
-          {!entries.length && <span className="faint prw-none">{local.loading ? 'Looking…' : 'No pull requests or changes yet'}</span>}
-        </div>
+            {popOpen && (
+              <div className="prw-pop" role="dialog" aria-label="Switch pull request">
+                <div className="prw-pop-search">
+                  <input
+                    ref={searchRef}
+                    type="text"
+                    value={search}
+                    placeholder="Search title, #number, repo, branch…"
+                    aria-label="Filter pull requests"
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+                <div className="prw-pop-list" role="listbox" aria-label="Pull requests">
+                  {localEntries
+                    .filter((x) => !search.trim() || x.kind === 'local' && x.repo.folderName.toLowerCase().includes(search.trim().toLowerCase()))
+                    .map((x) =>
+                      x.kind === 'local' ? (
+                        <button key={x.key} type="button" role="option" aria-selected={x === entry} className={'prw-pop-row' + (x === entry ? ' on' : '')} onClick={() => pickEntry(x.key)}>
+                          <i className="pr-dot quiet" aria-hidden="true" />
+                          <span className="prw-pop-main">
+                            <span className="prw-pop-t">{x.repo.folderName}: not in a pull request yet</span>
+                            <span className="prw-pop-m">{x.repo.files.length} files · local changes</span>
+                          </span>
+                        </button>
+                      ) : null,
+                    )}
+                  {navGroups.map((g) => (
+                    <div key={g.key} className="prw-pop-grp">
+                      <div className="prw-pop-glbl">{g.label} · {g.prs.length}</div>
+                      {g.prs.map((r) => {
+                        const k = 'pr:' + r.id;
+                        const hi = hostIcon(r.host);
+                        return (
+                          <button key={k} type="button" role="option" aria-selected={entry?.key === k} className={'prw-pop-row' + (entry?.key === k ? ' on' : '')} onClick={() => pickEntry(k)}>
+                            <PrDot pr={r} />
+                            <span className="prw-pop-main">
+                              <span className="prw-pop-t">{r.title || prLabel(r)}</span>
+                              <span className="prw-pop-m">
+                                {hi && <Icon name={hi} size={11} className="prw-host-ic" />}
+                                <span className="mono">{prLabel(r)}</span>
+                                <span>· {prStatus(r)}</span>
+                                {r.autoMerge && !r.autoMerge.paused && <span>· Auto-merge</span>}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  {!navGroups.length && (!localEntries.length || !!search.trim()) && <div className="prw-pop-empty">No matching pull requests.</div>}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {hasWider && allPrs && (
+          <div className="prw-scope" role="group" aria-label="Pull request scope">
+            <button type="button" className={activeScope === 'scoped' ? 'on' : ''} onClick={() => (setScope('scoped'), setPopOpen(false))}>
+              {scopeLabel || 'Scoped'} · {scopedCount}
+            </button>
+            <button type="button" className={activeScope === 'all' ? 'on' : ''} onClick={() => (setScope('all'), setPopOpen(false))}>
+              All open · {allPrs.length}
+            </button>
+          </div>
+        )}
         <button className="iconbtn" aria-label="Check now" data-tip="Check pull requests now" onClick={() => void ctx.run(() => api('POST', '/api/prs/refresh'))}>
           <Icon name="reload" size={15} />
         </button>
@@ -338,15 +520,34 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const opened = pr.state === 'open';
   const details = useLoad<PrDetails>(pr.number ? `d:${pr.id}|${pr.headSha || ''}:${pr.checks}:${pr.mergeable || ''}:${pr.state}` : null, () => api<PrDetails>('GET', `/api/prs/${pr.id}/details`));
   const d = details.data;
+  const [liveChecks, setLiveChecks] = useState<{ prId: string; checks: PrCheck[] } | null>(null);
+  const [amBusy, setAmBusy] = useState(false);
+  useEffect(() => {
+    setLiveChecks(null);
+  }, [pr.id, d?.at]);
   const changedSig = (task?.worktrees || []).map((w) => (w.changed?.length || 0) + (w.branch || '')).join(',');
   const changes = useLoad<RepoChanges & { source: 'copy' | 'host'; files: HostFile[] }>(`c:${pr.id}|${pr.headSha || ''}:${pr.state}:${changedSig}`, () => api('GET', `/api/prs/${pr.id}/changes`));
-  const checks = d?.checks || [];
+  const checks = liveChecks?.prId === pr.id ? liveChecks.checks : d?.checks || [];
   const running = checks.some((c) => c.state === 'running' || c.state === 'queued');
-  // While checks run, ask again every 20 seconds (the host's answers are cached with ETags).
+  const wasRunning = useRef(false);
+  // While checks run, poll only the lighter CI endpoint (2 GitHub calls vs 7) every 20 seconds.
   useEffect(() => {
-    if (!running || !opened) return;
-    const t = setInterval(() => details.reload(), 20_000);
-    return () => clearInterval(t);
+    if (!running || !opened || !pr.number) return;
+    let alive = true;
+    const t = setInterval(() => {
+      void api<{ checks: PrCheck[] }>('GET', `/api/prs/${pr.id}/checks`)
+        .then((r) => alive && setLiveChecks({ prId: pr.id, checks: r.checks }))
+        .catch(() => undefined);
+    }, 20_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [running, opened, pr.id, pr.number]);
+  // Once CI finishes running, reload full details once so review/behind/mergeable stay fresh.
+  useEffect(() => {
+    if (wasRunning.current && !running && opened) details.reload();
+    wasRunning.current = running;
   }, [running, opened]);
   const fails = checks.filter((c) => c.state === 'fail');
   const [sub, setSub] = useState<Sub | null>(null);
@@ -363,12 +564,46 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const label = prLabel(pr);
   const send = (text: string) => void Promise.resolve(ask(pr.taskId, text)).then(() => toast('Sent to the crew'));
   const local = opened || pr.state === 'untracked' ? prCopy(ctx.snap, pr) : undefined;
+  const am = pr.autoMerge;
+  const amArmed = !!am && !am.paused;
+
+  const armAutoMerge = async () => {
+    setAmBusy(true);
+    try {
+      const res = await api<{ note: string }>('POST', `/api/prs/${pr.id}/auto-merge`, { method: 'squash' });
+      toast(res.note);
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setAmBusy(false);
+    }
+  };
+  const cancelAutoMerge = async () => {
+    setAmBusy(true);
+    try {
+      await api('DELETE', `/api/prs/${pr.id}/auto-merge`);
+      toast(`Auto-merge cancelled for ${label}`);
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setAmBusy(false);
+    }
+  };
 
   const more = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const items: MenuItem[] = [
       ...(pr.url ? [{ label: pr.state === 'untracked' ? 'Create it in your browser' : 'Open in your browser', run: () => ctx.openLink(pr.projectId, pr.url, 'external', true) }, { label: 'Open in the sandbox', run: () => ctx.openLink(pr.projectId, pr.url, 'here', true) }, { label: 'Copy link', run: () => void copyText(pr.url) }] : []),
       ...(pr.branch ? [{ label: 'Copy branch name', run: () => void copyText(pr.branch!) }] : []),
+      ...(opened && pr.number && !pr.draft
+        ? [
+            '-' as const,
+            amArmed
+              ? { label: 'Cancel auto-merge', run: () => void cancelAutoMerge() }
+              : { label: 'Merge when CI passes', run: () => void armAutoMerge() },
+            ...(stage === 'run' || stage === 'blocked' ? [{ label: 'Ask crew: merge now', run: () => send(`Merge ${label} (${pr.url}).`) }] : []),
+          ]
+        : []),
       ...(local
         ? ['-' as const, { label: 'Open in VS Code', run: () => void ctx.run(() => openCopyInEditor(local.taskId, local.copy)) }, { label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${local.taskId}/copy/show`, { folder: local.copy.folderName })) }]
         : []),
@@ -384,59 +619,121 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const askAnswer = (c: { user: string; body?: string; path?: string; line?: number }) =>
     send(`Answer ${c.user}'s review on ${label}${c.path ? ` (${c.path}${c.line ? ':' + c.line : ''})` : ''}: "${(c.body || '').replace(/\s+/g, ' ').slice(0, 400)}". Make the change if it's right, and reply on the pull request either way.`);
 
+  const hi = hostIcon(pr.host);
+  const hName = hostName(pr.host);
+
   return (
     <div className="prw-pane">
       <div className="prw-head">
         <div className="prw-title">
           <b>{pr.title || label}</b>
           <div className="prw-acts">
-            {opened && (
+            {opened && pr.number && amArmed ? (
+              <button type="button" className="btn small prw-auto armed" disabled={amBusy} onClick={() => void cancelAutoMerge()}>
+                <Icon name="close" size={13} /> {amBusy ? 'Cancelling…' : 'Cancel auto-merge'}
+              </button>
+            ) : opened && pr.number && (stage === 'run' || stage === 'blocked') ? (
+              <button type="button" className="btn small prw-auto" disabled={amBusy} data-tip="Enables GitHub auto-merge, or merges from Surfers once CI passes" onClick={() => void armAutoMerge()}>
+                <Icon name="clock" size={13} /> {amBusy ? 'Arming…' : 'Auto-merge'}
+              </button>
+            ) : opened ? (
               <button type="button" className="btn small prw-merge" disabled={stage === 'fail' || stage === 'conflicts' || stage === 'draft'} data-tip="Asks the crew to merge it" onClick={() => send(`Merge ${label} (${pr.url}).`)}>
                 <Icon name="merged" size={14} /> Merge
               </button>
+            ) : null}
+            {opened && stage === 'fail' && (
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to fix failing checks" onClick={() => askFix()}>
+                <Icon name="reload" size={13} /> Fix checks
+              </button>
             )}
-            {opened && stage === 'fail' && <button type="button" className="btn small prw-crew" onClick={() => askFix()}>Ask crew: fix checks</button>}
-            {opened && stage === 'conflicts' && <button type="button" className="btn small prw-crew" onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`)}>Ask crew: fix conflicts</button>}
-            {pr.state === 'untracked' && <button type="button" className="btn small prw-crew" onClick={() => send(`Open the pull request for ${pr.branch || label}.`)}>Ask crew: open it</button>}
+            {opened && stage === 'conflicts' && (
+              <button type="button" className="btn small prw-crew" data-tip={`Asks the crew to fix conflicts with ${base}`} onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`)}>
+                <Icon name="git" size={13} /> Fix conflicts
+              </button>
+            )}
+            {pr.state === 'untracked' && (
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open this pull request" onClick={() => send(`Open the pull request for ${pr.branch || label}.`)}>
+                <Icon name="pr" size={13} /> Open PR
+              </button>
+            )}
+            {pr.url && (
+              <button
+                type="button"
+                className="iconbtn prw-host-btn"
+                aria-label={`Open on ${hName}`}
+                data-tip={`Open on ${hName}`}
+                onClick={() => ctx.openLink(pr.projectId, pr.url, 'external', true)}
+              >
+                <Icon name={hi || 'link'} size={15} />
+              </button>
+            )}
             <button type="button" className="iconbtn" aria-label="More" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
           </div>
         </div>
         <div className="prw-meta">
           <span className={'prw-chip ' + stage}><PrWords pr={pr} /></span>
-          {pr.branch && <span className="mono">{pr.branch} → {base}</span>}
-          {d?.commits !== undefined && <span>· {d.commits} commit{d.commits === 1 ? '' : 's'}</span>}
-          {d?.createdAt && <span>· opened {ago(d.createdAt)}{d.author ? ` by ${d.author}` : ''}</span>}
-          {showTask && task && <span>· {task.title}</span>}
-          {pr.url && (
-            <button type="button" className="linkbtn inline prw-gh" onClick={() => ctx.openLink(pr.projectId, pr.url, 'external', true)}>
-              {pr.host === 'bitbucket' ? 'Bitbucket' : 'GitHub'} <Icon name="link" size={12} />
-            </button>
-          )}
+          {am && <span className={'prw-chip ' + (am.paused ? 'fail' : 'auto')}>{autoMergeLabel(am)}</span>}
+          {pr.branch && <BranchPill branch={pr.branch} base={base} />}
+          {d?.commits !== undefined && <span>{d.commits} commit{d.commits === 1 ? '' : 's'}</span>}
+          {d?.createdAt && <span>· {ago(d.createdAt)}{d.author ? ` by ${d.author}` : ''}</span>}
+          {showTask && task && task.title.trim() !== (pr.title || '').trim() && <span>· {task.title}</span>}
         </div>
       </div>
 
       <div className="prw-strip">
-        <button type="button" className="prw-s" onClick={() => setSub('checks')}>
-          <b>{fails.length ? <CheckIcon state="fail" /> : running ? <CheckIcon state="running" /> : checks.length ? <CheckIcon state="pass" /> : null}Checks</b>
-          <span>{d ? checkCounts(checks) : pr.number ? 'Asking…' : 'Not opened yet'}</span>
+        <button
+          type="button"
+          className={'prw-sp ' + (fails.length ? 'fail' : running ? 'wait' : checks.length ? 'ok' : 'quiet')}
+          onClick={() => setSub('checks')}
+          data-tip="View checks"
+        >
+          {fails.length ? <CheckIcon state="fail" /> : running ? <CheckIcon state="running" /> : checks.length ? <CheckIcon state="pass" /> : <Icon name="check" size={13} />}
+          <span>{d ? (checks.length ? checkCounts(checks) : 'No checks') : pr.number ? 'Checking…' : 'No checks'}</span>
         </button>
-        <button type="button" className="prw-s" onClick={() => setSub('reviews')}>
-          <b><i className={'pr-dot ' + verdict.tone} aria-hidden="true" />Review</b>
-          <span>{d ? verdict.text : pr.number ? 'Asking…' : '—'}</span>
+        <button
+          type="button"
+          className={'prw-sp ' + (d ? verdict.tone : 'quiet')}
+          onClick={() => setSub('reviews')}
+          data-tip="View reviews"
+        >
+          <Icon name="chat" size={13} />
+          <span>{d ? verdict.text : pr.number ? 'Checking…' : 'No reviews'}</span>
         </button>
-        <div className="prw-s">
-          <b><i className={'pr-dot ' + (pr.mergeable === 'conflicts' ? 'fail' : behind ? 'wait' : pr.state === 'merged' ? 'merged' : 'ready')} aria-hidden="true" />Merge</b>
-          <span>{pr.state === 'merged' ? 'Merged' : pr.mergeable === 'conflicts' ? 'Has conflicts' : behind ? `${behind} behind ${base}` : pr.mergeable === 'blocked' ? 'Blocked by rules' : 'Up to date'}</span>
-        </div>
-        <button type="button" className="prw-s" onClick={() => setSub('files')}>
-          <b>{changes.data ? `${files.length} file${files.length === 1 ? '' : 's'}` : 'Files'}</b>
-          <span>{changes.data ? <><span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></> : 'Looking…'}</span>
+        <button
+          type="button"
+          className={'prw-sp ' + (pr.mergeable === 'conflicts' ? 'fail' : behind || pr.mergeable === 'blocked' ? 'wait' : pr.state === 'merged' ? 'merged' : 'ok')}
+          onClick={() => setSub('overview')}
+          data-tip="Merge status"
+        >
+          <Icon name={pr.mergeable === 'conflicts' ? 'warn' : 'merged'} size={13} />
+          <span>{pr.state === 'merged' ? 'Merged' : pr.mergeable === 'conflicts' ? 'Conflicts' : behind ? `${behind} behind ${base}` : pr.mergeable === 'blocked' ? 'Blocked' : 'Up to date'}</span>
+        </button>
+        <button
+          type="button"
+          className="prw-sp quiet"
+          onClick={() => setSub('files')}
+          data-tip="View changed files"
+        >
+          <Icon name="file" size={13} />
+          <span>
+            {changes.data ? (
+              <>
+                {files.length} {files.length === 1 ? 'file' : 'files'} <span className="df-add mono">+{added}</span> <span className="df-del mono">−{removed}</span>
+              </>
+            ) : (
+              'Files…'
+            )}
+          </span>
         </button>
       </div>
 
       <div className="prw-subs" role="tablist">
         {(['overview', 'checks', 'files', 'reviews'] as Sub[]).map((s) => (
           <button key={s} type="button" role="tab" aria-selected={tab === s} className={'prw-sub' + (tab === s ? ' on' : '')} onClick={() => setSub(s)}>
+            {s === 'overview' && <Icon name="note" size={13} />}
+            {s === 'checks' && (fails.length ? <CheckIcon state="fail" /> : running ? <CheckIcon state="running" /> : <Icon name="check" size={13} />)}
+            {s === 'files' && <Icon name="file" size={13} />}
+            {s === 'reviews' && <Icon name="chat" size={13} />}
             {s[0].toUpperCase() + s.slice(1)}
             {s === 'checks' && checks.length > 0 && <span>{checks.length}</span>}
             {s === 'files' && changes.data && <span>{files.length}</span>}
@@ -624,6 +921,9 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
   note?: string;
 }) {
   const [pick, setPick] = useState<string>(show?.path || '');
+  const [wrap, setWrap] = useState<boolean>(() => localStorage.getItem(DIFF_WRAP_KEY) !== '0');
+  const [ov, setOv] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (show) setPick(show.path);
   }, [show?.n]);
@@ -631,6 +931,39 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
   const diff = useLoad<DiffText>(file ? `f:${file.path}|${sig}` : null, () => diffOf(file!));
   const tree = useMemo(() => fileTree(files), [files]);
   const notes = (path: string) => comments.filter((c) => c.path === path).length;
+
+  const toggleWrap = () => {
+    setWrap((w) => {
+      const next = !w;
+      localStorage.setItem(DIFF_WRAP_KEY, next ? '1' : '0');
+      return next;
+    });
+  };
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || wrap) {
+      setOv({ left: false, right: false });
+      return;
+    }
+    const measure = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+      setOv((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    measure();
+    const raf = requestAnimationFrame(measure);
+    el.addEventListener('scroll', measure, { passive: true });
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener('scroll', measure);
+      ro.disconnect();
+    };
+  }, [wrap, file?.path, diff.data]);
+
   if (loading) return <div className="df-empty">Reading the changes…</div>;
   if (error) return <div className="df-empty">{error}</div>;
   if (!files.length) return <div className="df-empty">{empty}</div>;
@@ -666,14 +999,36 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
               {file.from && <span className="faint mono">from {file.from}</span>}
               <span className="df-add mono">+{file.added}</span>
               <span className="df-del mono">−{file.removed}</span>
+              <button
+                type="button"
+                className={'prw-wrap-btn' + (wrap ? ' on' : '')}
+                aria-pressed={wrap}
+                data-tip={wrap ? 'Switch to horizontal scroll' : 'Wrap long lines'}
+                onClick={toggleWrap}
+              >
+                <Icon name="wrap" size={13} /> {wrap ? 'Wrap' : 'Scroll'}
+              </button>
             </div>
-            {diff.error ? (
-              <div className="df-empty">{diff.error}</div>
-            ) : diff.data && diff.key?.startsWith(`f:${file.path}|`) ? (
-              <DiffCode path={file.path} diff={diff.data} comments={comments.filter((c) => c.path === file.path)} onAsk={onAsk} flash={show?.path === file.path ? show.line : undefined} />
-            ) : (
-              <div className="df-empty">Loading…</div>
-            )}
+            <div className={'prw-diff-body' + (ov.left ? ' ov-l' : '') + (ov.right ? ' ov-r' : '')}>
+              <div className="prw-diff-scroll" ref={scrollRef}>
+                {diff.error ? (
+                  <div className="df-empty">{diff.error}</div>
+                ) : diff.data && diff.key?.startsWith(`f:${file.path}|`) ? (
+                  <DiffCode path={file.path} diff={diff.data} comments={comments.filter((c) => c.path === file.path)} onAsk={onAsk} flash={show?.path === file.path ? show.line : undefined} wrap={wrap} />
+                ) : (
+                  <div className="df-empty">Loading…</div>
+                )}
+              </div>
+              {!wrap && ov.right && (
+                <button
+                  type="button"
+                  className="prw-overflow-cue"
+                  onClick={() => scrollRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+                >
+                  Scroll right →
+                </button>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -694,7 +1049,11 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
         <div className="prw-title">
           <b>{repo.folderName}: not in a pull request yet</b>
           <div className="prw-acts">
-            {!repo.inPlace && <button type="button" className="btn small prw-crew" onClick={() => send(`Open a pull request for your changes in ${repo.folderName}.`)}>Ask crew: open a PR</button>}
+            {!repo.inPlace && (
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open a pull request" onClick={() => send(`Open a pull request for your changes in ${repo.folderName}.`)}>
+                <Icon name="pr" size={13} /> Open PR
+              </button>
+            )}
             {w && !w.removed && (
               <button type="button" className="iconbtn" aria-label="Open in VS Code" data-tip="Open in VS Code" onClick={() => void ctx.run(() => openCopyInEditor(task.id, w))}>
                 <Icon name="code" size={16} />
@@ -704,8 +1063,8 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
         </div>
         <div className="prw-meta">
           <span className="prw-chip draft">{repo.inPlace ? 'In your folder' : repo.removed ? 'Copy removed' : `On this ${MAC}`}</span>
-          {repo.branch && <span className="mono">{repo.branch} → {repo.baseBranch}</span>}
-          <span>· {repo.files.length} file{repo.files.length === 1 ? '' : 's'}, <span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></span>
+          {repo.branch && <BranchPill branch={repo.branch} base={repo.baseBranch} />}
+          <span>{repo.files.length} file{repo.files.length === 1 ? '' : 's'}, <span className="df-add">+{added}</span> <span className="df-del">−{removed}</span></span>
           {repo.uncommitted ? <span>· {repo.uncommitted} not committed</span> : null}
           {repo.behind ? <span>· {repo.behind} behind {repo.baseBranch}{repo.behindOverlap?.length ? `, ${repo.behindOverlap.length} of the same files` : ''}</span> : null}
           <span className="faint">· {task.title}</span>

@@ -129,7 +129,8 @@ export function SideDock({
             <WorkDots />
           ) : null}
           {workingItems.length > 0 && faces.length > 0 && <WorkDots />}
-          <span className="act-lbl">{actLabel}</span>
+          {/* The moving dots already say working: just the number, the words in the tip. Paused and needs you keep theirs. */}
+          <span className="act-lbl" data-tip={actLabel}>{actLabel.endsWith(' working') ? workingItems.length : actLabel}</span>
           {needsItems.length > 0 && (
             workingItems.length > 0
               ? <span className="act-needs" aria-label={`${needsItems.length} needs you`}>{needsItems.length}</span>
@@ -163,14 +164,18 @@ export function SideDock({
             data-usage-dock
             onClick={() => setPop((p) => (p === 'usage' ? null : 'usage'))}
           >
+            {/* The AI's logo says which plan; the word lives in the tip. The other AIs show as their logos. */}
+            <AgentMark id={topPlan.agent} />
             <Ring pct={topPlan.pct} />
-            <span className="usage-dock-t">
+            <span className="usage-dock-t" data-tip={`${AGENTS[topPlan.agent].label} · ${topPlan.pct}% used`}>
               {topPlan.state === 'limited' && topPlan.u.limitedUntil
                 ? `Back at ${resetLabel(topPlan.u.limitedUntil, now)}`
-                : `${AGENTS[topPlan.agent].label} · ${topPlan.pct}%`}
+                : `${topPlan.pct}%`}
             </span>
             {rankedPlans.length > 1 && (
-              <span className="usage-dock-more" aria-hidden="true">+{rankedPlans.length - 1}</span>
+              <span className="usage-dock-more side-logos" aria-hidden="true">
+                {rankedPlans.slice(1, 3).map((p) => <AgentMark key={p.agent} id={p.agent} />)}
+              </span>
             )}
           </button>
         ) : (

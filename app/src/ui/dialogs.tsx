@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
+import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubAppStatus, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
 import { DEFAULT_EFFORT, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
 import { accessoryName, accessoryOf, avatarName, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarAccessoryId, type AvatarId } from '../shared/avatars';
 import { hasDirectChat, unassignedOnGroupDelete } from '../shared/active-chats';
@@ -739,9 +739,12 @@ function GitHubRow({ ctx }: { ctx: Ctx }) {
   const gh = ctx.acc.github;
   if (gh.set) {
     return (
-      <div className="grow">
-        <span className="frow-name"><b>GitHub</b><span style={{ color: 'var(--ink2)' }}>{gh.login ? 'Signed in as ' + gh.login : 'Signed in'} · shared with the gh CLI</span></span>
-      </div>
+      <>
+        <div className="grow">
+          <span className="frow-name"><b>GitHub</b><span style={{ color: 'var(--ink2)' }}>{gh.login ? 'Signed in as ' + gh.login : 'Signed in'} · shared with the gh CLI</span></span>
+        </div>
+        <GitHubInstantRow ctx={ctx} />
+      </>
     );
   }
   if (!gh.gh) {
@@ -753,6 +756,85 @@ function GitHubRow({ ctx }: { ctx: Ctx }) {
     );
   }
   return <GitHubSignIn ctx={ctx} />;
+}
+
+/** 1-click Surfers GitHub App row under GitHub: enables E2E-sealed <1s PR webhooks through Relay. */
+function GitHubInstantRow({ ctx }: { ctx: Ctx }) {
+  const [st, setSt] = useState<GitHubAppStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
+    void api<GitHubAppStatus>('GET', '/api/github/app').then(setSt, () => undefined);
+  };
+
+  useEffect(() => {
+    load();
+    const onFocus = () => load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  const enable = async () => {
+    setBusy(true);
+    try {
+      await api<{ url: string }>('POST', '/api/github/app/install');
+      toast('Finish installing the Surfers app on GitHub, then return here');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const turnOff = async (ids: string[]) => {
+    setBusy(true);
+    try {
+      let last: GitHubAppStatus | null = null;
+      for (const id of ids) last = await api<GitHubAppStatus>('DELETE', `/api/github/app/${encodeURIComponent(id)}`);
+      if (last) setSt(last);
+      toast('Instant PR updates turned off · using smart polling');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!st) return null;
+
+  const installs = st.installations;
+  const allRepos = installs.some((i) => i.repos === '*');
+  const repoCount = new Set(installs.flatMap((i) => (i.repos === '*' ? [] : i.repos))).size;
+  const activeText = allRepos
+    ? 'On · all repositories'
+    : `On · ${repoCount} ${repoCount === 1 ? 'repository' : 'repositories'}`;
+
+  return (
+    <div className="grow">
+      <span className="frow-name">
+        <b>Instant PR updates</b>
+        <span style={{ color: 'var(--ink2)' }}>
+          {!st.relaySignedIn
+            ? 'Sign in to Surfers above for instant webhooks · using smart polling'
+            : !st.configured
+              ? 'Not enabled on this relay yet · using smart polling'
+              : installs.length > 0
+                ? activeText + (st.relayConnected ? '' : ' · relay offline')
+                : 'Get instant CI, review and merge updates without polling'}
+        </span>
+      </span>
+      {st.relaySignedIn && st.configured && (
+        installs.length > 0 ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="btn small quiet" disabled={busy} onClick={() => void enable()}>Manage</button>
+            <button type="button" className="btn small quiet" disabled={busy} onClick={() => void turnOff(installs.map((i) => i.installationId))}>Turn off</button>
+          </div>
+        ) : (
+          <button type="button" className="btn small" disabled={busy} onClick={() => void enable()}>{busy ? 'Opening…' : 'Enable'}</button>
+        )
+      )}
+    </div>
+  );
 }
 
 /**
