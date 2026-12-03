@@ -210,6 +210,15 @@ button, input, textarea { font: inherit; color: inherit; }
 .reply pre { background: var(--raised); border-radius: 12px; padding: 12px 14px; overflow-x: auto; font: 13px/1.6 var(--mono); }
 .reply code { font: 13px var(--mono); background: var(--raised); border-radius: 6px; padding: 1px 5px; }
 .reply pre code { background: none; padding: 0; }
+/* A reply's code block with a small copy button in its top right corner: quiet until you hover the block or tab to it. */
+.code-box { position: relative; }
+.code-box > pre { padding-right: 44px; }
+.code-copy { position: absolute; top: 6px; right: 6px; height: 26px; min-width: 26px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 0; border-radius: 8px; background: var(--card); color: var(--ink3); font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink3) 22%, transparent); opacity: 0; transition: opacity var(--d1) var(--e-out), color var(--d1) var(--e-out); user-select: none; -webkit-user-select: none; }
+.code-box:hover > .code-copy, .code-copy:focus-visible, .code-copy.ok { opacity: 1; }
+.code-copy:hover { color: var(--ink); }
+.code-copy.ok { color: var(--add); }
+.code-copy > span:empty { display: none; }
+@media (hover: none) { .code-copy { opacity: 1; } }
 .reply ul, .reply ol { margin: 0 0 16px; padding-left: 22px; }
 .reply li { margin: 0 0 8px; } .reply li:last-child { margin-bottom: 0; }
 .reply li > ul, .reply li > ol { margin: 8px 0 0; }
