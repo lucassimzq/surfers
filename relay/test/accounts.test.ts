@@ -80,18 +80,54 @@ describe('email codes', () => {
     expect((await post('/v1/auth/email/start', { email: 'not an email' })).status).toBe(400);
   });
 
+  /** The live relay's host, where codes are emailed instead of answered. */
+  const startLive = (email: string, over: Over) =>
+    worker.fetch(
+      new Request('https://relay.example.com/v1/auth/email/start', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': `10.1.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` },
+      }) as never,
+      { ...env, ...over } as never,
+    );
+
   it('sends the email through the send_email binding when there is one', async () => {
     const sent: Json[] = [];
     const over = { EMAIL: { send: async (m: Json) => void sent.push(m) }, EMAIL_FROM: 'Surfers <hello@surfers.test>' } as Over;
-    const res = await post('/v1/auth/email/start', { email: 'mail@example.com' }, undefined, over);
+    const res = await startLive('mail@example.com', over);
     expect(await res.json()).toEqual({ sent: true, expiresAt: expect.any(Number) });
     expect(sent[0]).toMatchObject({ to: 'mail@example.com', from: { name: 'Surfers', email: 'hello@surfers.test' } });
     expect(sent[0]!.subject).toMatch(/^\d{6} is your Surfers code$/);
   });
 
-  it('is not offered on a real host with nothing to send email with', async () => {
-    const res = await SELF.fetch('https://relay.example.com/v1/auth/email/start', { method: 'POST', body: JSON.stringify({ email: 'a@b.co' }) });
+  it('answers the code instead of sending it on the test relay, even with a binding', async () => {
+    const sent: Json[] = [];
+    const code = await codeFor('local@example.com', { EMAIL: { send: async (m: Json) => void sent.push(m) } } as Over);
+    expect(code).toMatch(/^\d{6}$/);
+    expect(sent).toEqual([]);
+  });
+
+  it('says busy, not "check the address", when Cloudflare hits its daily limit', async () => {
+    const full = Object.assign(new Error('daily limit'), { code: 'E_DAILY_LIMIT_EXCEEDED' });
+    const res = await startLive('busy@example.com', { EMAIL: { send: async () => { throw full; } } } as Over);
     expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'email_busy' });
+    const bad = await startLive('bad@example.com', { EMAIL: { send: async () => { throw Object.assign(new Error('no'), { code: 'E_RECIPIENT_INVALID' }); } } } as Over);
+    expect(bad.status).toBe(502);
+  });
+
+  it('stops emailing codes past the daily limit for everyone together', async () => {
+    const over = { EMAIL: { send: async () => {} }, EMAIL_DAILY_LIMIT: '1' } as Over;
+    await startLive('day1@example.com', over);
+    const res = await startLive('day2@example.com', over);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'email_busy' });
+  });
+
+  it('is not offered on a real host with nothing to send email with', async () => {
+    const res = await startLive('a@b.co', { EMAIL: undefined, RESEND_API_KEY: undefined } as Over);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ error: 'email_not_set_up' });
   });
 });
 

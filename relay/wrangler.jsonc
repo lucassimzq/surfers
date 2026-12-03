@@ -27,8 +27,9 @@
   // Not set yet (README.md): APPLE_BUNDLE_ID "com.heysurfers.ios" once that App ID has Sign in with Apple (setting it
   // shows the Apple button); APPLE_SERVICE_ID (Apple sign-in on the Mac); DEVICE_APPROVAL "1" once the new apps are
   // out; ACCESS_TEAM_DOMAIN and ACCESS_AUD (Cloudflare Access on /admin).
-  // Email codes: once heysurfers.com is onboarded in Cloudflare Email Service, remove the // from the next line.
-  // "send_email": [{ "name": "EMAIL" }],
+  // Email codes go out through Cloudflare Email Service (Workers Paid; heysurfers.com onboarded under Email Sending).
+  // EMAIL_DAILY_LIMIT (var, default 500) caps codes per day across everyone.
+  "send_email": [{ "name": "EMAIL" }],
   "vars": {
     "GOOGLE_CLIENT_ID": "569689072-68ev6fcffu8oft5huopt59p030gc5m39.apps.googleusercontent.com",
     "APNS_TOPIC": "com.heysurfers.ios",
