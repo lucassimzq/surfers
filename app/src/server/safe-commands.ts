@@ -316,7 +316,7 @@ export function riskOf(command: string, task?: TaskPaths): Risk | undefined {
 }
 
 /** A delete target that names something outside the working folder, or all of it. Inside it (node_modules, dist) runs on its own. */
-const outsideLooking = (x: string) => /^(\/|~|\$HOME|\$\{HOME\}|\$\{?(TMPDIR|TMP|TEMP)\}?|\.\.)/.test(x) || x === '.' || x === './' || x === '*' || x === '.*';
+const outsideLooking = (x: string) => /^(\/|~|\$HOME|\$\{HOME\}|\$\{?(TMPDIR|TMP|TEMP)\}?|\.\.|[A-Za-z]:[\\/]|\\\\)/.test(x) || x === '.' || x === './' || x === '*' || x === '.*';
 
 /** Where a task's commands run and its scratch folder, for telling its own temporary files from everything else. */
 export interface TaskPaths {

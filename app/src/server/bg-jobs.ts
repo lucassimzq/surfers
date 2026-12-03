@@ -126,6 +126,13 @@ export class BackgroundJobs {
 
     child.on('error', (err) => finish(null, err));
     child.on('close', (code) => finish(code));
+    // 'close' waits until everything that shares the job's output has let go of it. Something the job started
+    // and left running (or, on Windows, a child that outlived the stop for a moment) would hold it open for good,
+    // so once the job's own process has ended it counts as over shortly after: at once when you stopped it.
+    child.on('exit', (code) => {
+      const t = setTimeout(() => finish(code), entry.manuallyStopped ? 100 : 2000);
+      t.unref?.();
+    });
 
     this.flushNotify();
     return { ...job };
