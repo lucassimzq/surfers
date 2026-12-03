@@ -1,9 +1,57 @@
-import type { ChangeFile, PrCheck, PrComment, PrReview } from './types.js';
+import type { ChangeFile, PrAutoMerge, PrCheck, PrComment, PrReview, PullRequest } from './types.js';
+import { prStage } from './pr-status.js';
 
 /*
  * The PR workspace's words and shapes, kept free of React so the Mac (pr-workspace.tsx) and tests share them.
  * The iPhone mirrors them in Sources/Model/PRView.swift; keep the two in step.
  */
+
+export type PrNavMode = 'single' | 'pills' | 'switcher';
+
+/** Adaptive PR workspace navigation: 1 item = no tab chrome; 2–4 = rich 2-line title pills; 5+ = searchable grouped switcher. */
+export function navModeFor(count: number): PrNavMode {
+  if (count <= 1) return 'single';
+  if (count <= 4) return 'pills';
+  return 'switcher';
+}
+
+export interface PrNavGroup {
+  key: 'attention' | 'running' | 'ready' | 'merged';
+  label: string;
+  prs: PullRequest[];
+}
+
+/** Filters pull requests by title, repo, #number or branch, and groups them by status for the switcher popover. */
+export function groupPrsForNav(prs: PullRequest[], query = ''): PrNavGroup[] {
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? prs.filter((r) => `${r.title || ''} ${r.folderName} #${r.number || ''} ${r.branch || ''}`.toLowerCase().includes(q))
+    : prs;
+  const attention: PullRequest[] = [];
+  const running: PullRequest[] = [];
+  const ready: PullRequest[] = [];
+  const merged: PullRequest[] = [];
+  for (const r of filtered) {
+    const s = prStage(r);
+    if (s === 'fail' || s === 'conflicts') attention.push(r);
+    else if (s === 'run' || s === 'blocked' || s === 'draft' || s === 'untracked') running.push(r);
+    else if (s === 'ready') ready.push(r);
+    else if (s === 'merged') merged.push(r);
+  }
+  const out: PrNavGroup[] = [
+    { key: 'attention', label: 'Needs attention', prs: attention },
+    { key: 'running', label: 'Running & waiting', prs: running },
+    { key: 'ready', label: 'Ready to merge', prs: ready },
+    { key: 'merged', label: 'Merged', prs: merged },
+  ];
+  return out.filter((g) => g.prs.length > 0);
+}
+
+/** Plain label for a pull request's auto-merge state. */
+export function autoMergeLabel(am: PrAutoMerge): string {
+  if (am.paused) return `Auto-merge paused: ${am.paused}`;
+  return am.mode === 'host' ? `Auto-merge on (${am.method} · GitHub)` : `Auto-merge on (${am.method} · while Mac is awake)`;
+}
 
 export interface ParsedLine {
   kind: 'hunk' | 'add' | 'del' | 'ctx' | 'meta';

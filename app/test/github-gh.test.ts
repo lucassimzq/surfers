@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { startApp } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { type GhRun, ghFetch, ghResponse } from '../src/server/gh-cli';
+import { type GhRun, ghFetch, ghPooledFetch, ghResponse } from '../src/server/gh-cli';
 import { hostFor } from '../src/server/hosts';
 import { HostHints } from '../src/server/pr-poll';
 import { namesGonePr, stepAction } from '../src/server/orchestrator';
@@ -41,6 +41,32 @@ describe('gh CLI as a fetch', () => {
     expect(calls[0].input).toBe('{"title":"t"}');
     await expect(ghFetch(async () => ({ code: 1, stdout: '' }))('https://api.github.com/user')).rejects.toThrow(/gh auth login/);
   });
+  it('pools gh auth token over direct fetch without spawning gh api per request, refreshing once on 401', async () => {
+    let tokenCalls = 0;
+    let tok = 'gho_v1';
+    const run: GhRun = async (args) => {
+      if (args[0] === 'auth' && args[1] === 'token') return tokenCalls++, { code: 0, stdout: tok + '\n' };
+      throw new Error('should not spawn gh api while token works');
+    };
+    const authSeen: string[] = [];
+    const fx = (async (_u: string, init?: RequestInit) => {
+      const a = new Headers(init?.headers).get('authorization') || '';
+      authSeen.push(a);
+      if (a === 'Bearer gho_v1' && authSeen.length === 3) {
+        tok = 'gho_v2';
+        return new Response('{}', { status: 401 });
+      }
+      return new Response('{"ok":true}', { status: 200 });
+    }) as never;
+    const f = ghPooledFetch(run, fx);
+    await Promise.all([f('https://api.github.com/a'), f('https://api.github.com/b')]);
+    expect(tokenCalls).toBe(1);
+    // 3rd call hits 401 -> refreshes token once -> retries with gho_v2.
+    const r3 = await f('https://api.github.com/c');
+    expect(r3.status).toBe(200);
+    expect(tokenCalls).toBe(2);
+    expect(authSeen).toEqual(['Bearer gho_v1', 'Bearer gho_v1', 'Bearer gho_v1', 'Bearer gho_v2']);
+  });
 });
 
 describe('GitHub through gh', () => {
@@ -51,6 +77,7 @@ describe('GitHub through gh', () => {
     const seen: (string | undefined)[] = [];
     const run: GhRun = async (args) => {
       if (args[4].includes('/check-runs')) return { code: 0, stdout: httpOut(200, { check_runs: [] }) };
+      if (args[4].includes('/status')) return { code: 0, stdout: httpOut(200, { statuses: [] }) };
       const inm = args.find((x) => x.startsWith('if-none-match: '))?.slice('if-none-match: '.length);
       seen.push(inm);
       if (inm === 'W/"1"') return { code: 1, stdout: 'HTTP/2.0 304 Not Modified\nETag: W/"1"\n\n' };

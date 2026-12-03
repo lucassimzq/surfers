@@ -966,6 +966,17 @@ export interface SessionTokens extends TokenUse {
   sessionId: string;
 }
 
+/** Hybrid auto-merge state on an open pull request: GitHub native ('host') or Surfers watcher fallback ('app'). */
+export interface PrAutoMerge {
+  mode: 'host' | 'app';
+  method: 'squash' | 'merge' | 'rebase';
+  /** The commit SHA armed for app-side auto-merge, so an unexpected push won't merge unreviewed commits. */
+  headSha?: string;
+  armedAt: number;
+  /** Set when app-side auto-merge paused due to a failed check, conflicts, new commits, or a merge error. */
+  paused?: string;
+}
+
 export interface PullRequest {
   id: string;
   projectId: string;
@@ -987,6 +998,8 @@ export interface PullRequest {
   draft?: boolean;
   /** Whether it can merge, from GitHub's mergeable_state. Not set for Bitbucket, or once it isn't open. */
   mergeable?: 'clean' | 'conflicts' | 'blocked' | 'unknown';
+  /** Armed to merge automatically once all checks pass and the pull request is clean. */
+  autoMerge?: PrAutoMerge;
   updatedAt: number;
   /** The app is asking the host about it right now: its card shows a spinner and "Checking…". */
   checking?: boolean;

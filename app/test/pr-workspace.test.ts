@@ -9,8 +9,8 @@ import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/eng
 import { FileSecrets } from '../src/server/secrets';
 import { copyChanges } from '../src/server/git';
 import { githubChecks, githubReviews, githubStatuses, logTail } from '../src/server/hosts';
-import { checkCounts, commentsAt, fileTree, parseUnifiedDiff, reviewVerdict, took } from '../src/shared/pr-view';
-import type { PrComment, PrDetails } from '../src/shared/types';
+import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took } from '../src/shared/pr-view';
+import type { PrComment, PrDetails, PullRequest } from '../src/shared/types';
 
 const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, encoding: 'utf8' });
 
@@ -129,6 +129,36 @@ describe('the diff and its comments', () => {
     expect(checkCounts([k('fail'), k('running'), k('queued'), k('pass'), k('pass')])).toBe('1 failed · 2 running · 2 passed');
     expect(checkCounts([])).toBe('No checks');
   });
+
+  it('picks adaptive navigation modes, groups/searches PRs, and formats auto-merge labels', () => {
+    expect(navModeFor(0)).toBe('single');
+    expect(navModeFor(1)).toBe('single');
+    expect(navModeFor(2)).toBe('pills');
+    expect(navModeFor(4)).toBe('pills');
+    expect(navModeFor(5)).toBe('switcher');
+
+    const mk = (id: string, title: string, number: number, extra: Partial<PullRequest> = {}): PullRequest => ({
+      id, projectId: 'p1', taskId: 't1', folderName: 'surfers', host: 'github', number, url: '', title, state: 'open', checks: 'pass', mergeable: 'clean', updatedAt: 0, ...extra,
+    });
+    const list = [
+      mk('1', 'Ready feature', 10),
+      mk('2', 'Failing check', 11, { checks: 'fail' }),
+      mk('3', 'Running CI', 12, { checks: 'pending' }),
+      mk('4', 'Old merged', 9, { state: 'merged' }),
+    ];
+    expect(groupPrsForNav(list).map((g) => [g.key, g.prs.map((r) => r.number)])).toEqual([
+      ['attention', [11]],
+      ['running', [12]],
+      ['ready', [10]],
+      ['merged', [9]],
+    ]);
+    expect(groupPrsForNav(list, '#12').map((g) => g.prs.map((r) => r.number))).toEqual([[12]]);
+    expect(groupPrsForNav(list, 'ready').map((g) => g.prs.map((r) => r.number))).toEqual([[10]]);
+
+    expect(autoMergeLabel({ mode: 'host', method: 'squash', armedAt: 0 })).toBe('Auto-merge on (squash · GitHub)');
+    expect(autoMergeLabel({ mode: 'app', method: 'rebase', armedAt: 0 })).toBe('Auto-merge on (rebase · while Mac is awake)');
+    expect(autoMergeLabel({ mode: 'app', method: 'squash', armedAt: 0, paused: 'A check failed.' })).toBe('Auto-merge paused: A check failed.');
+  });
 });
 
 /** The fake engine, keeping every turn so a test can use its tools. */
@@ -148,6 +178,10 @@ describe('the PR workspace endpoints', () => {
   let calls: string[];
   let reruns: string[];
   let found: boolean;
+  let prHeadSha: string;
+  let checkRunState: 'fail' | 'pending' | 'pass';
+  let nativeAutoMergeOk: boolean;
+  let mergedViaApi: boolean;
 
   beforeEach(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-prw-'));
@@ -158,16 +192,35 @@ describe('the PR workspace endpoints', () => {
     calls = [];
     reruns = [];
     found = false;
+    prHeadSha = 'abc';
+    checkRunState = 'fail';
+    nativeAutoMergeOk = true;
+    mergedViaApi = false;
     const fake: typeof fetch = (async (url: string, init?: RequestInit) => {
       const u = String(url);
       calls.push((init?.method || 'GET') + ' ' + u);
       const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
       if (u.endsWith('/user')) return ok({ login: 'me' });
-      if (u.endsWith('/pulls') && init?.method === 'POST') return ok({ number: 7, html_url: 'https://github.com/me/app/pull/7', head: { sha: 'abc' } });
-      if (u.includes('/pulls?')) return ok(found ? [{ number: 7, html_url: 'https://github.com/me/app/pull/7', title: 'T', state: 'open', base: { ref: 'main' }, head: { sha: 'abc' } }] : []);
-      if (u.endsWith('/pulls/7')) return ok({ number: 7, state: 'open', body: 'Speeds it up.', user: { login: 'me' }, created_at: '2026-12-01T10:00:00Z', additions: 3, deletions: 1, changed_files: 1, commits: 2, head: { sha: 'abc' }, base: { ref: 'main' }, mergeable_state: 'clean' });
-      if (u.includes('/commits/abc/check-runs')) return ok({ check_runs: [{ id: 55, name: 'app tests', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions', name: 'GitHub Actions' } }] });
-      if (u.includes('/commits/abc/status')) return ok({ statuses: [] });
+      if (u.endsWith('/pulls') && init?.method === 'POST') return ok({ number: 7, html_url: 'https://github.com/me/app/pull/7', head: { sha: prHeadSha } });
+      if (u.includes('/pulls?')) return ok(found ? [{ number: 7, html_url: 'https://github.com/me/app/pull/7', title: 'T', state: 'open', base: { ref: 'main' }, head: { sha: prHeadSha } }] : []);
+      if (u.endsWith('/pulls/7/merge') && init?.method === 'PUT') return (mergedViaApi = true), ok({ merged: true });
+      if (u.endsWith('/graphql') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'));
+        if (String(body.query).includes('disablePullRequestAutoMerge')) return ok({ data: { disablePullRequestAutoMerge: { pullRequest: { id: 'PR_node_7' } } } });
+        if (!nativeAutoMergeOk) return ok({ errors: [{ message: 'Auto merge is not allowed for this repository' }] });
+        return ok({ data: { enablePullRequestAutoMerge: { pullRequest: { autoMergeRequest: { mergeMethod: body.variables?.method || 'SQUASH' } } } } });
+      }
+      if (u.endsWith('/pulls/7')) return ok({ number: 7, node_id: 'PR_node_7', state: mergedViaApi ? 'closed' : 'open', merged: mergedViaApi, body: 'Speeds it up.', user: { login: 'me' }, created_at: '2026-12-01T10:00:00Z', additions: 3, deletions: 1, changed_files: 1, commits: 2, head: { sha: prHeadSha }, base: { ref: 'main' }, mergeable_state: 'clean' });
+      if (u.includes(`/commits/${prHeadSha}/check-runs`)) {
+        const run =
+          checkRunState === 'pending'
+            ? { id: 55, name: 'app tests', status: 'in_progress', app: { slug: 'github-actions', name: 'GitHub Actions' } }
+            : checkRunState === 'pass'
+              ? { id: 55, name: 'app tests', status: 'completed', conclusion: 'success', app: { slug: 'github-actions', name: 'GitHub Actions' } }
+              : { id: 55, name: 'app tests', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions', name: 'GitHub Actions' } };
+        return ok({ check_runs: [run] });
+      }
+      if (u.includes(`/commits/${prHeadSha}/status`)) return ok({ statuses: [] });
       if (u.includes('/pulls/7/reviews')) return ok([{ id: 1, user: { login: 'mia' }, state: 'CHANGES_REQUESTED', body: 'Use the cache', submitted_at: '2026-12-01T10:00:00Z' }]);
       if (u.includes('/pulls/7/comments')) return ok([{ id: 9, user: { login: 'mia' }, body: 'here', path: 'FAKE_CHANGE.md', line: 1, side: 'RIGHT', created_at: '2026-12-01T10:00:00Z' }]);
       if (u.includes('/issues/7/comments')) return ok([]);
@@ -256,5 +309,57 @@ describe('the PR workspace endpoints', () => {
     s = await api('GET', '/api/state');
     expect(s.prs).toEqual([]);
     await expect(api('GET', `/api/prs/${pr.id}/details`)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('polls only checks (2 calls, not 7) on GET /api/prs/:id/checks and updates PR check summary', async () => {
+    checkRunState = 'pending';
+    const { pr } = await taskWithPr();
+    calls = [];
+    const r = await api('GET', `/api/prs/${pr.id}/checks`);
+    expect(r.summary).toBe('pending');
+    expect(calls).toHaveLength(2);
+    expect(calls.every((c) => c.includes('/check-runs') || c.includes('/status'))).toBe(true);
+  });
+
+  it('enables GitHub native auto-merge when allowed, and cancels it cleanly', async () => {
+    checkRunState = 'pending';
+    nativeAutoMergeOk = true;
+    const { pr } = await taskWithPr();
+    const res = await api('POST', `/api/prs/${pr.id}/auto-merge`, { method: 'squash' });
+    expect(res.mode).toBe('host');
+    expect((await api('GET', '/api/state')).prs[0].autoMerge).toMatchObject({ mode: 'host', method: 'squash' });
+    await api('DELETE', `/api/prs/${pr.id}/auto-merge`);
+    expect((await api('GET', '/api/state')).prs[0].autoMerge).toBeUndefined();
+  });
+
+  it('falls back to Surfers app-side auto-merge when GitHub declines, merges once CI passes, and pauses on new commits', async () => {
+    checkRunState = 'pending';
+    nativeAutoMergeOk = false;
+    const { task, pr } = await taskWithPr();
+    // Arm through the agent merge tool with when='checks_pass'.
+    const mergeTool = engine.reqs.find((r) => r.role === 'task')!.tools.find((t) => t.name === 'merge')!;
+    const said = await mergeTool.run({ when: 'checks_pass', method: 'squash' });
+    expect(said).toContain('Auto-merge armed in Surfers');
+    expect((await api('GET', '/api/state')).prs[0].autoMerge).toMatchObject({ mode: 'app', method: 'squash', headSha: 'abc' });
+
+    // Safety guardrail: new commit pauses auto-merge so unreviewed code is never merged.
+    prHeadSha = 'def';
+    checkRunState = 'pass';
+    await app.orch.refreshPrs();
+    let s = await api('GET', '/api/state');
+    expect(s.prs[0].state).toBe('open');
+    expect(s.prs[0].autoMerge?.paused).toContain('New commits');
+
+    // Re-arm on the new headSha while checks are pending, then pass -> merges automatically & resolves task.
+    checkRunState = 'pending';
+    await app.orch.refreshPrs();
+    await api('POST', `/api/prs/${pr.id}/auto-merge`, { method: 'squash' });
+    checkRunState = 'pass';
+    await app.orch.refreshPrs();
+    s = await api('GET', '/api/state');
+    expect(mergedViaApi).toBe(true);
+    expect(s.prs[0].state).toBe('merged');
+    expect(s.prs[0].autoMerge).toBeUndefined();
+    expect(s.tasks.find((t: any) => t.id === task.id).status).toBe('done');
   });
 });

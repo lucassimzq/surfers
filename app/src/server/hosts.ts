@@ -1,7 +1,7 @@
 import type { Folder, HostFile, PrCheck, PrComment, PrDetails, PrReview, PullRequest } from '../shared/types.js';
 import type { Secrets } from './secrets.js';
 import { HostHints, RateLimited, isRateLimit } from './pr-poll.js';
-import { type GhRun, ghFetch } from './gh-cli.js';
+import { type GhRun, ghFetch, ghPooledFetch, isRealGh } from './gh-cli.js';
 
 /**
  * Talks to GitHub (through the gh CLI's sign-in, see gh-cli.ts) and Bitbucket Cloud (with a pasted token).
@@ -15,8 +15,14 @@ export interface HostApi {
   findPr(f: Folder, branch: string): Promise<FoundPr | undefined>;
   /** Merges an open pull request on the host. Throws with the host's reason when it can't (checks, conflicts, rules). */
   mergePr(f: Folder, number: number, method: MergeMethod): Promise<void>;
+  /** Enables the host's native auto-merge when supported (e.g. GitHub GraphQL). Returns { enabled: false, reason } when the repo disallows it so callers can fall back cleanly. */
+  enableAutoMerge?(f: Folder, number: number, method: MergeMethod): Promise<{ enabled: boolean; reason?: string }>;
+  /** Disables the host's native auto-merge. */
+  disableAutoMerge?(f: Folder, number: number): Promise<void>;
   /** For the PR workspace: checks, reviews and comments. Pieces the host refuses are left empty. */
   details?(f: Folder, number: number): Promise<HostDetails>;
+  /** Lighter CI-only refresh for active workspace polling (only checks & commit statuses, skipping reviews/comments/compare). */
+  checksOnly?(f: Folder, number: number, headSha?: string): Promise<{ checks: PrCheck[]; headSha?: string }>;
   /** The pull request's changed files with their patches, for one with no copy on this Mac. */
   files?(f: Folder, number: number): Promise<HostFile[]>;
   /** The end of a CI job's log, around its first error. */
@@ -26,7 +32,16 @@ export interface HostApi {
 }
 export type HostDetails = Omit<PrDetails, 'prId' | 'at' | 'error'>;
 export type MergeMethod = 'squash' | 'merge' | 'rebase';
-export type PrStatus = { state: PullRequest['state']; checks: PullRequest['checks']; headSha?: string; base?: string; draft?: boolean; mergeable?: PullRequest['mergeable'] };
+export type PrStatus = {
+  state: PullRequest['state'];
+  checks: PullRequest['checks'];
+  headSha?: string;
+  base?: string;
+  draft?: boolean;
+  mergeable?: PullRequest['mergeable'];
+  /** Native auto-merge method reported by the host (null when explicitly off, undefined when unsupported). */
+  hostAutoMerge?: MergeMethod | null;
+};
 export type FoundPr = { number: number; url: string; title: string; state: PullRequest['state']; base: string; draft: boolean; headSha?: string };
 
 type Fetch = typeof fetch;
@@ -115,26 +130,44 @@ export class GitHub implements HostApi {
     });
     return { number: r.number, url: r.html_url, headSha: r.head?.sha };
   }
-  async refresh(fo: Folder, number: number) {
-    const pr = await conditional(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls/${number}`, this.h(), this.hints);
+  async refresh(fo: Folder, number: number): Promise<PrStatus> {
+    const repo = `${this.base}/repos/${fo.owner}/${fo.repo}`;
+    const pr = await conditional(this.f, `${repo}/pulls/${number}`, this.h(), this.hints);
     const state: PullRequest['state'] = pr.merged ? 'merged' : pr.state === 'closed' ? 'closed' : 'open';
     let checks: PullRequest['checks'] = 'none';
-    try {
-      const runs = await conditional(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/commits/${pr.head.sha}/check-runs`, this.h(), this.hints);
-      const list: any[] = runs.check_runs || [];
-      if (list.length) {
-        if (list.some((c) => c.status !== 'completed')) checks = 'pending';
-        else if (list.some((c) => ['failure', 'timed_out', 'cancelled', 'action_required'].includes(c.conclusion))) checks = 'fail';
-        else checks = 'pass';
-      }
-    } catch (e) {
-      if (e instanceof RateLimited) throw e;
+    const sha = pr.head?.sha;
+    if (sha) {
+      const [runs, status] = await Promise.allSettled([
+        conditional(this.f, `${repo}/commits/${sha}/check-runs`, this.h(), this.hints),
+        conditional(this.f, `${repo}/commits/${sha}/status`, this.h(), this.hints),
+      ]);
+      for (const r of [runs, status]) if (r.status === 'rejected' && r.reason instanceof RateLimited) throw r.reason;
+      const list = [
+        ...githubChecks(runs.status === 'fulfilled' ? runs.value?.check_runs || [] : []),
+        ...githubStatuses(status.status === 'fulfilled' ? status.value?.statuses || [] : []),
+      ];
+      checks = rollupChecks(list);
     }
-    return { state, checks, headSha: pr.head?.sha, base: pr.base?.ref, draft: !!pr.draft, mergeable: state === 'open' ? githubMergeable(pr) : undefined };
+    const am = pr.auto_merge;
+    const hostAutoMerge: MergeMethod | null | undefined =
+      am && (am.merge_method === 'squash' || am.merge_method === 'merge' || am.merge_method === 'rebase')
+        ? am.merge_method
+        : am === null
+          ? null
+          : undefined;
+    return {
+      state,
+      checks,
+      headSha: sha,
+      base: pr.base?.ref,
+      draft: !!pr.draft,
+      mergeable: state === 'open' ? githubMergeable(pr) : undefined,
+      ...(hostAutoMerge !== undefined ? { hostAutoMerge } : {}),
+    };
   }
   async findPr(fo: Folder, branch: string) {
     const q = new URLSearchParams({ head: `${fo.owner}:${branch}`, state: 'all', per_page: '10' });
-    const list: any[] = await call(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls?${q}`, { headers: this.h() });
+    const list: any[] = await conditional(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls?${q}`, this.h(), this.hints);
     const pr = list.find((x) => x.state === 'open') || list[0];
     if (!pr) return undefined;
     const state: PullRequest['state'] = pr.merged_at ? 'merged' : pr.state === 'closed' ? 'closed' : 'open';
@@ -146,6 +179,55 @@ export class GitHub implements HostApi {
       headers: { ...this.h(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ merge_method: method }),
     });
+  }
+  private async graphql(query: string, variables: Record<string, unknown>): Promise<{ data?: any; errors?: { message?: string }[] }> {
+    return call(this.f, `${this.base}/graphql`, {
+      method: 'POST',
+      headers: { ...this.h(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables }),
+    });
+  }
+  async enableAutoMerge(fo: Folder, number: number, method: MergeMethod): Promise<{ enabled: boolean; reason?: string }> {
+    try {
+      const pr = await conditional(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls/${number}`, this.h(), this.hints);
+      if (!pr?.node_id) return { enabled: false, reason: 'GitHub did not return a pull request node_id.' };
+      const gqlMethod = method === 'rebase' ? 'REBASE' : method === 'merge' ? 'MERGE' : 'SQUASH';
+      const r = await this.graphql(
+        'mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { pullRequest { autoMergeRequest { mergeMethod } } } }',
+        { id: pr.node_id, method: gqlMethod },
+      );
+      if (r.errors?.length) return { enabled: false, reason: r.errors.map((e) => e.message).filter(Boolean).join('; ') || 'GitHub declined auto-merge.' };
+      if (!r.data?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest) return { enabled: false, reason: 'GitHub did not confirm auto-merge.' };
+      return { enabled: true };
+    } catch (e) {
+      if (e instanceof RateLimited) throw e;
+      return { enabled: false, reason: (e as Error).message };
+    }
+  }
+  async disableAutoMerge(fo: Folder, number: number): Promise<void> {
+    const pr = await conditional(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls/${number}`, this.h(), this.hints);
+    if (!pr?.node_id) return;
+    await this.graphql(
+      'mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { pullRequest { id } } }',
+      { id: pr.node_id },
+    );
+  }
+  /** Lighter CI-only refresh for active PR workspace polling: 2 calls (check-runs + status) instead of 7. */
+  async checksOnly(fo: Folder, number: number, headSha?: string): Promise<{ checks: PrCheck[]; headSha?: string }> {
+    const repo = `${this.base}/repos/${fo.owner}/${fo.repo}`;
+    const get = (url: string) => conditional(this.f, url, this.h(), this.hints);
+    const sha = headSha || (await get(`${repo}/pulls/${number}`)).head?.sha;
+    if (!sha) return { checks: [] };
+    const [runs, status] = await Promise.allSettled([
+      get(`${repo}/commits/${sha}/check-runs?per_page=100`),
+      get(`${repo}/commits/${sha}/status`),
+    ]);
+    for (const r of [runs, status]) if (r.status === 'rejected' && r.reason instanceof RateLimited) throw r.reason;
+    const checks = [
+      ...githubChecks(runs.status === 'fulfilled' ? runs.value?.check_runs || [] : []),
+      ...githubStatuses(status.status === 'fulfilled' ? status.value?.statuses || [] : []),
+    ];
+    return { checks, headSha: sha };
   }
   /**
    * Everything the PR workspace shows from GitHub, asked at once: the pull request, its latest commit's check runs and
@@ -209,6 +291,14 @@ export class GitHub implements HostApi {
       body: '{}',
     });
   }
+}
+
+/** Collapses detailed checks (check runs + legacy commit statuses) into one summary state. */
+export function rollupChecks(checks: PrCheck[]): PullRequest['checks'] {
+  if (!checks.length) return 'none';
+  if (checks.some((c) => c.state === 'fail')) return 'fail';
+  if (checks.some((c) => c.state === 'running' || c.state === 'queued')) return 'pending';
+  return 'pass';
 }
 
 const time = (s: unknown): number | undefined => {
@@ -375,12 +465,26 @@ export class Bitbucket implements HostApi {
   async findPr(fo: Folder, branch: string) {
     const q = new URLSearchParams({ q: `source.branch.name="${branch.replace(/"/g, '')}"`, sort: '-updated_on' });
     for (const st of ['OPEN', 'MERGED', 'DECLINED', 'SUPERSEDED']) q.append('state', st);
-    const r = await call(this.f, `${this.base}/repositories/${fo.owner}/${fo.repo}/pullrequests?${q}`, { headers: this.h() });
+    const r = await conditional(this.f, `${this.base}/repositories/${fo.owner}/${fo.repo}/pullrequests?${q}`, this.h(), this.hints);
     const list: any[] = r.values || [];
     const pr = list.find((x) => x.state === 'OPEN') || list[0];
     if (!pr) return undefined;
     const state: PullRequest['state'] = pr.state === 'MERGED' ? 'merged' : pr.state === 'OPEN' ? 'open' : 'closed';
     return { number: pr.id, url: pr.links?.html?.href, title: pr.title, state, base: pr.destination?.branch?.name, draft: !!pr.draft, headSha: pr.source?.commit?.hash };
+  }
+  async checksOnly(fo: Folder, number: number): Promise<{ checks: PrCheck[] }> {
+    const repo = `${this.base}/repositories/${fo.owner}/${fo.repo}/pullrequests/${number}`;
+    const st = await conditional(this.f, `${repo}/statuses`, this.h(), this.hints);
+    const checks: PrCheck[] = (st.values || []).map((s: any) => ({
+      id: 'status:' + (s.key || s.name),
+      name: s.name || s.key,
+      state: s.state === 'SUCCESSFUL' ? 'pass' : s.state === 'INPROGRESS' ? 'running' : 'fail',
+      ...(time(s.created_on) ? { startedAt: time(s.created_on) } : {}),
+      ...(s.state !== 'INPROGRESS' && time(s.updated_on) ? { finishedAt: time(s.updated_on) } : {}),
+      ...(s.url ? { url: s.url } : {}),
+      ...(short(s.description) ? { summary: short(s.description) } : {}),
+    }));
+    return { checks };
   }
   /** Bitbucket's builds (statuses) and who approved or asked for changes. Comments stay on Bitbucket. */
   async details(fo: Folder, number: number): Promise<HostDetails> {
@@ -415,11 +519,12 @@ export class Bitbucket implements HostApi {
 }
 
 /**
- * The host's API for a folder. GitHub goes through the gh CLI's sign-in (undefined without gh); Bitbucket through
- * its saved token. hints: ETags and rate limits for that host, kept between calls (refresh uses them).
+ * The host's API for a folder. GitHub goes through the gh CLI's sign-in (undefined without gh; uses pooled HTTP
+ * keep-alive with cached `gh auth token` for the real CLI runner, avoiding subprocess spawns on every poll);
+ * Bitbucket goes through its saved token. hints: ETags and rate limits for that host, kept between calls.
  */
 export async function hostFor(f: Folder, secrets: Secrets, fx: Fetch = fetch, hints?: HostHints, gh?: GhRun): Promise<HostApi | undefined> {
-  if (f.host === 'github') return gh ? new GitHub('gh', ghFetch(gh), undefined, hints) : undefined;
+  if (f.host === 'github') return gh ? new GitHub('gh', isRealGh(gh) ? ghPooledFetch(gh, fx) : ghFetch(gh), undefined, hints) : undefined;
   if (f.host === 'bitbucket') {
     const [u, t] = [await secrets.get('bitbucket-user'), await secrets.get('bitbucket')];
     return u && t ? new Bitbucket(u, t, fx, undefined, hints) : undefined;
