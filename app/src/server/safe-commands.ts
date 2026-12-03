@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { realPath } from './platform.js';
 
 export interface CommandCheck {
   /** Every part is read-only or allowed by a rule. */
@@ -343,7 +344,7 @@ function physical(start: string, rest: string[]): string {
     }
     const next = path.join(cur, part);
     try {
-      cur = fs.realpathSync(next);
+      cur = realPath(next);
     } catch {
       // Missing from here on: the rest can only be read as written.
       return path.resolve(next, ...rest.slice(i + 1).filter(Boolean));
@@ -354,7 +355,7 @@ function physical(start: string, rest: string[]): string {
 
 const realOr = (p: string) => {
   try {
-    return fs.realpathSync(p);
+    return realPath(p);
   } catch {
     return path.resolve(p);
   }

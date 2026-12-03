@@ -8,6 +8,7 @@ import { OpenAIImages, CODEX_VERSION, API_IMAGE_MODEL, codexError, newestImage, 
 import { FileSecrets } from '../src/server/secrets';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
+import { tarProgram } from '../src/server/platform.js';
 
 let tmp: string;
 let oldPath: string | undefined;
@@ -151,7 +152,7 @@ describe('downloading Codex', () => {
     const bin = path.join(root, 'package', 'vendor', 'x', 'bin');
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\n', { mode: 0o755 });
-    execFileSync('tar', ['-czf', path.join(tmp, 'codex.tgz'), '-C', root, 'package']);
+    execFileSync(tarProgram(), ['-czf', path.join(tmp, 'codex.tgz'), '-C', root, 'package']);
     return fs.readFileSync(path.join(tmp, 'codex.tgz'));
   }
   function registry(tgz: Buffer, integrity: string) {

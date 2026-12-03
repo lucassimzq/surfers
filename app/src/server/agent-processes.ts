@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { alive, isWin, killTree, processInfo } from './platform.js';
 
 /**
  * The agent processes the app started for turns (Claude Code, Codex, Grok, Gemini, Antigravity),
@@ -70,17 +70,10 @@ export class AgentProcesses {
 }
 
 function signal(pid: number, sig: NodeJS.Signals): boolean {
+  // Windows can't ask a process to stop: it and what it started are ended at once (platform.ts).
+  if (isWin) return killTree(pid);
   try {
     process.kill(pid, sig);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
     return true;
   } catch {
     return false;
@@ -94,16 +87,12 @@ export function isAgentCommand(cmd: string): boolean {
 
 /**
  * Only stops a process that is still a left-over agent CLI: the id may belong to something else by now.
- * A left-over lost its parent (the app) and was taken over by launchd (parent 1). An agent you run
- * in a terminal has your shell as its parent, so it is never touched, even if it got a reused id.
+ * A left-over lost its parent (the app): a Mac hands it to launchd (parent 1), on Windows its parent's number
+ * belongs to nobody any more. An agent you run in a terminal has your shell as its parent, so it is never
+ * touched, even if it got a reused id.
  */
 function isAgentProcess(pid: number): boolean {
   if (!alive(pid)) return false;
-  try {
-    const out = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=,command='], { encoding: 'utf8', timeout: 3000 }).trim();
-    const m = out.match(/^(\d+)\s+(.*)$/s);
-    return !!m && m[1] === '1' && isAgentCommand(m[2]);
-  } catch {
-    return false;
-  }
+  const info = processInfo(pid);
+  return !!info && info.orphan && isAgentCommand(info.command);
 }

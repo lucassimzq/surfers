@@ -7,6 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
+import { cmdQuote, findProgramFile, isWin, startLine } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
@@ -1551,10 +1552,15 @@ const VSCODE_IDS = ['com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders'];
 /** Opens a folder in VS Code: by bundle id on a Mac, with the `code` command elsewhere. A 400 when it isn't installed. */
 async function openInVSCode(dir: string) {
   logOpen('in VS Code', dir);
-  const run = (cmd: string, args: string[]) => new Promise<boolean>((resolve) => execFile(cmd, args, (err) => resolve(!err)));
+  const run = (cmd: string, args: string[]) =>
+    new Promise<boolean>((resolve) => {
+      // Windows: `code` is code.cmd, which starts through cmd.exe (platform.ts).
+      const s = startLine(cmd, args);
+      execFile(s.file, s.args, { windowsHide: true, windowsVerbatimArguments: s.verbatim }, (err) => resolve(!err));
+    });
   if (process.platform === 'darwin') {
     for (const id of VSCODE_IDS) if (await run('open', ['-b', id, dir])) return { ok: true };
-  } else if (await run('code', [dir])) return { ok: true };
+  } else if (await run((isWin && findProgramFile('code')) || 'code', [dir])) return { ok: true };
   throw new HttpError(400, "VS Code isn't installed on this computer. Copy the folder path to open it in another editor.");
 }
 
@@ -1695,6 +1701,16 @@ const fakeClaudeUpdate = {
 async function openInTerminal(dataDir: string, argv: string[]) {
   const dir = path.join(dataDir, 'tmp');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (isWin) {
+    // Windows: a console window running the same command, from a small .cmd file that deletes itself at the end.
+    const file = path.join(dir, `sign-in-${crypto.randomBytes(4).toString('hex')}.cmd`);
+    const line = startLine(argv[0], argv.slice(1));
+    const command = line.verbatim ? line.args[3].slice(1, -1) : [line.file, ...line.args].map((a) => cmdQuote(a)).join(' ');
+    fs.writeFileSync(file, `@echo off\r\n${command}\r\necho.\r\necho You can close this window and go back to Surfers.\r\n(goto) 2>nul & del "%~f0"\r\n`);
+    return void (await new Promise<void>((resolve, reject) =>
+      execFile(process.env.comspec || 'cmd.exe', ['/d', '/c', 'start', '"Surfers"', 'cmd.exe', '/k', `"${file}"`], { windowsVerbatimArguments: true }, (e) => (e ? reject(new HttpError(500, "Couldn't open a console window: " + e.message)) : resolve())),
+    ));
+  }
   const file = path.join(dir, `claude-sign-in-${crypto.randomBytes(4).toString('hex')}.command`);
   const q = (a: string) => "'" + a.replace(/'/g, `'\\''`) + "'";
   fs.writeFileSync(file, `#!/bin/zsh -l\nrm -f ${q(file)}\n${argv.map(q).join(' ')}\necho\necho 'You can close this window and go back to Surfers.'\n`, { mode: 0o700 });

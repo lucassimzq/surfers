@@ -23,6 +23,8 @@ import { CheckIns, checkInPrompt, isCheckIn, nativeBackground } from './bg-check
 import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget } from './computer-tools.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
+import os from 'node:os';
+import { isWin, linkDir, realPath, unlinkDir, winSpellings } from './platform.js';
 import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
@@ -616,7 +618,7 @@ export class Orchestrator {
       else {
         if (!Array.isArray(patch.copyFiles)) throw new HttpError(400, 'copyFiles is a list of paths');
         const list = patch.copyFiles.map((x) => String(x).trim().replace(/^\/+/, '')).filter(Boolean);
-        if (list.some((x) => x.split('/').includes('..') || x.length > 200)) throw new HttpError(400, 'Use paths inside the repo, like .env or app/.env.local');
+        if (list.some((x) => x.split(/[\\/]/).includes('..') || x.length > 200)) throw new HttpError(400, 'Use paths inside the repo, like .env or app/.env.local');
         p.copyFiles = [...new Set(list)];
       }
     }
@@ -1315,7 +1317,7 @@ export class Orchestrator {
           const baseCommit = (await git(f.path, ['rev-parse', 'HEAD'])).trim();
           t.worktrees.push({ folderPath: f.path, folderName: f.name, path: f.path, baseBranch: st.branch, baseCommit, merged: false, inPlace: true });
           const link = path.join(t.dir, f.name);
-          if (!fs.existsSync(link)) fs.symlinkSync(f.path, link, 'dir');
+          if (!fs.existsSync(link)) linkDir(f.path, link);
           continue;
         }
         await ensureExcluded(f.path);
@@ -1325,7 +1327,7 @@ export class Orchestrator {
         t.worktrees.push({ folderPath: f.path, folderName: f.name, path: dest, ...base, merged: false, branch, ...(leftOut.length ? { leftOut } : {}) });
         // The task's folder keeps one entry per repo, pointing at its copy, so the agent sees them side by side.
         const link = path.join(t.dir, f.name);
-        if (!fs.existsSync(link)) fs.symlinkSync(dest, link, 'dir');
+        if (!fs.existsSync(link)) linkDir(dest, link);
       }
     } catch (e) {
       this.setQuestion(t, { kind: 'error', text: 'Could not make its own copy: ' + (e as Error).message, options: [] });
@@ -1472,13 +1474,15 @@ export class Orchestrator {
   private touchesYourFolder(t: Task, command: string): string | undefined {
     if (t.inPlace) return undefined;
     const p = this.store.project(t.projectId);
-    const home = process.env.HOME || '';
+    const home = os.homedir();
     const forms = (x: string) => {
       const out = new Set([x]);
       try {
-        out.add(fs.realpathSync(x));
+        out.add(realPath(x));
       } catch {}
-      for (const v of [...out]) if (home && v.startsWith(home + '/')) out.add('~' + v.slice(home.length));
+      for (const v of [...out]) if (home && v.startsWith(home + path.sep)) out.add('~' + v.slice(home.length));
+      // Windows: the same folder is also written C:/Users/me/repo and, in Git Bash, /c/Users/me/repo.
+      if (isWin) for (const v of [...out]) for (const w of winSpellings(v)) out.add(w);
       return [...out];
     };
     let rest = command;
@@ -1488,7 +1492,7 @@ export class Orchestrator {
         const i = rest.indexOf(form);
         if (i < 0) continue;
         const next = rest[i + form.length];
-        if (next === undefined || /[\s/'"`;&|)]/.test(next)) return f.path;
+        if (next === undefined || /[\s/\\'"`;&|)]/.test(next)) return f.path;
       }
     }
     return undefined;
@@ -2724,7 +2728,7 @@ export class Orchestrator {
     for (const w of t.worktrees) {
       if (w.inPlace) {
         const link = path.join(t.dir, w.folderName);
-        if (!fs.existsSync(link)) fs.symlinkSync(w.path, link, 'dir');
+        if (!fs.existsSync(link)) linkDir(w.path, link);
         continue;
       }
       if (!w.removed && !w.merged && fs.existsSync(w.path)) continue;
@@ -2759,7 +2763,7 @@ export class Orchestrator {
       delete w.changed;
       this.changedFull.delete(w.path);
       const link = path.join(t.dir, w.folderName);
-      if (!isLink(link)) fs.symlinkSync(w.path, link, 'dir');
+      if (!isLink(link)) linkDir(w.path, link);
     }
     this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: 'Reopened' + (made ? ` · new branch ${made.branch} from ${made.base}` : '') });
     this.store.changed();
@@ -3590,7 +3594,7 @@ export class Orchestrator {
   private unlinkCopy(t: Task, w: Worktree) {
     const link = path.join(t.dir, w.folderName);
     try {
-      if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
+      if (fs.lstatSync(link).isSymbolicLink()) unlinkDir(link);
     } catch {}
   }
 
@@ -4009,7 +4013,7 @@ export class Orchestrator {
   private readableImage(raw: string, roots: string[]): string {
     const real = (() => {
       try {
-        return fs.realpathSync(path.resolve(roots[0], raw));
+        return realPath(path.resolve(roots[0], raw));
       } catch {
         throw new Error(`${raw} does not exist.`);
       }
@@ -4017,7 +4021,7 @@ export class Orchestrator {
     if (!/\.(png|jpe?g|gif|webp)$/i.test(real)) throw new Error(`${path.basename(real)} is not a PNG, JPEG, GIF or WebP image.`);
     const inside = roots.some((r) => {
       try {
-        const root = fs.realpathSync(r);
+        const root = realPath(r);
         return real === root || real.startsWith(root + path.sep);
       } catch {
         return false;
@@ -6055,9 +6059,9 @@ function inside(dir: string, file: string): boolean {
   let cur = abs;
   while (!fs.existsSync(cur) && path.dirname(cur) !== cur) cur = path.dirname(cur);
   try {
-    real = path.join(fs.realpathSync(cur), path.relative(cur, abs));
+    real = path.join(realPath(cur), path.relative(cur, abs));
   } catch {}
-  const root = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
+  const root = fs.existsSync(dir) ? realPath(dir) : dir;
   return real === root || real.startsWith(root + path.sep);
 }
 
@@ -6082,7 +6086,7 @@ async function deleteMergedBranchIn(repo: string, branch: string, base: string) 
 /** A path with links resolved (an old data-folder path goes through the link the move left), or as is. */
 function realOr(p: string): string {
   try {
-    return fs.realpathSync(p);
+    return realPath(p);
   } catch {
     return p;
   }

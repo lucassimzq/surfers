@@ -8,6 +8,7 @@
  * your browser itself and keeps the sign-in (antigravity.ts).
  */
 import { execFile } from 'node:child_process';
+import { installDirs, isWin, pathDirs, programFile, startLine } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -86,8 +87,11 @@ const sameList = (a: AgentModel[], b: AgentModel[]) => JSON.stringify(a) === JSO
 /** Places installers put a program. Apps opened from Finder don't get your shell's PATH. */
 function candidates(name: string): string[] {
   const home = os.homedir();
-  const fromPath = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, name));
-  return [path.join(home, '.local', 'bin', name), path.join(home, `.${name}`, 'bin', name), '/opt/homebrew/bin/' + name, '/usr/local/bin/' + name, ...fromPath];
+  const fromPath = pathDirs().map((d) => path.join(d, name));
+  const own = [path.join(home, '.local', 'bin', name), path.join(home, `.${name}`, 'bin', name)];
+  // Windows: only real program files (name.exe, or npm's name.cmd), see platform.ts.
+  if (isWin) return [...own, ...installDirs().map((d) => path.join(d, name)), ...fromPath].map((c) => programFile(c)).filter((c): c is string => !!c);
+  return [...own, '/opt/homebrew/bin/' + name, '/usr/local/bin/' + name, ...fromPath];
 }
 
 function isExecutable(p: string) {
@@ -102,7 +106,8 @@ function isExecutable(p: string) {
 function sh(file: string, args: string[], timeout = 10_000, env?: NodeJS.ProcessEnv): Promise<string> {
   return new Promise((resolve) => {
     try {
-      execFile(file, args, { timeout, env, maxBuffer: 1024 * 1024 }, (_e, out, err) => resolve(String(out || '') + String(err || '')));
+      const s = startLine(file, args);
+      execFile(s.file, s.args, { timeout, env, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: s.verbatim }, (_e, out, err) => resolve(String(out || '') + String(err || '')));
     } catch {
       resolve('');
     }
@@ -112,6 +117,8 @@ function sh(file: string, args: string[], timeout = 10_000, env?: NodeJS.Process
 /** Finds a program: the usual install places first, then your login shell's PATH. */
 export async function findProgram(name: string): Promise<string | undefined> {
   for (const c of candidates(name)) if (isExecutable(c)) return c;
+  // Windows has no login shell with a PATH of its own.
+  if (isWin) return undefined;
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
   const p = (await sh(shell, ['-lc', `command -v ${name}`], 8000)).trim().split('\n').pop() || '';
   return p && path.isAbsolute(p) && isExecutable(p) ? p : undefined;

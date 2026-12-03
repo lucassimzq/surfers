@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { ToolSpec } from './engine.js';
 import { fileKind } from '../shared/file-kinds.js';
 import { cleanIcon, usesLiveData } from '../shared/apps.js';
+import { realPath } from './platform.js';
 
 /** Biggest artifact the app keeps. */
 export const MAX_ARTIFACT = 10 * 1024 * 1024;
@@ -46,14 +47,14 @@ export const artifactMime = (name: string) => MIME[name.toLowerCase().split('.')
 export function readableArtifact(raw: string, roots: string[]): string {
   const real = (() => {
     try {
-      return fs.realpathSync(path.resolve(roots[0] || '/', raw));
+      return realPath(path.resolve(roots[0] || '/', raw));
     } catch {
       throw new Error(`${raw} does not exist.`);
     }
   })();
   const inside = roots.some((r) => {
     try {
-      const root = fs.realpathSync(r);
+      const root = realPath(r);
       return real === root || real.startsWith(root + path.sep);
     } catch {
       return false;

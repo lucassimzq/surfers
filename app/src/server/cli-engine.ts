@@ -26,6 +26,7 @@ import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
+import { installDirs, isWin, killTree, pathDirs, programFile, realPath, spawnProgram, startLine } from './platform.js';
 
 const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
@@ -43,15 +44,15 @@ export function claudeEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv
 /** Places the Claude Code installers put `claude`. Apps opened from Finder don't get your shell's PATH. */
 function candidates(): string[] {
   const home = os.homedir();
-  const fromPath = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((d) => path.join(d, 'claude'));
-  return [
-    ...(process.env.SURFERS_CLAUDE_PATH ? [process.env.SURFERS_CLAUDE_PATH] : []),
-    path.join(home, '.local', 'bin', 'claude'),
-    path.join(home, '.claude', 'local', 'claude'),
-    '/opt/homebrew/bin/claude',
-    '/usr/local/bin/claude',
-    ...fromPath,
-  ];
+  const fromPath = pathDirs().map((d) => path.join(d, 'claude'));
+  const own = process.env.SURFERS_CLAUDE_PATH ? [process.env.SURFERS_CLAUDE_PATH] : [];
+  // Windows: claude.exe from Claude's own installer, or claude.cmd from npm. The file named just `claude` that npm
+  // also leaves there is a shell script Windows can't start, so only real program files count.
+  if (isWin) {
+    const places = [path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local'), ...installDirs()].map((d) => path.join(d, 'claude'));
+    return [...own, ...places, ...fromPath].map((c) => programFile(c)).filter((c): c is string => !!c);
+  }
+  return [...own, path.join(home, '.local', 'bin', 'claude'), path.join(home, '.claude', 'local', 'claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude', ...fromPath];
 }
 
 function isExecutable(p: string) {
@@ -87,6 +88,9 @@ const BINARY_MAGICS = [
   [0x7f, 0x45, 0x4c, 0x46], // ELF
 ];
 
+/** A Windows program (.exe) starts with "MZ". */
+const isWinExe = (head: Buffer) => head.length >= 2 && head[0] === 0x4d && head[1] === 0x5a;
+
 function readHead(file: string, len = 512): Buffer | null {
   try {
     const fd = fs.openSync(file, 'r');
@@ -104,7 +108,7 @@ function readHead(file: string, len = 512): Buffer | null {
 
 function hasBinaryMagic(head: Buffer): boolean {
   if (head.length < 4) return false;
-  return BINARY_MAGICS.some((m) => head[0] === m[0] && head[1] === m[1] && head[2] === m[2] && head[3] === m[3]);
+  return isWinExe(head) || BINARY_MAGICS.some((m) => head[0] === m[0] && head[1] === m[1] && head[2] === m[2] && head[3] === m[3]);
 }
 
 function isPlainTextScript(head: Buffer): boolean {
@@ -149,10 +153,13 @@ export function friendlySpawnError(err: unknown, program = 'Claude Code'): strin
   return e?.message || `${program} couldn't start.`;
 }
 
-/** Spawns a binary, falling back to `/bin/sh` when a shell script lacks a `#!` shebang. */
+/**
+ * Spawns a binary, falling back to `/bin/sh` when a shell script lacks a `#!` shebang.
+ * On Windows, npm's .cmd wrappers go through cmd.exe and Node scripts through Node (platform.ts).
+ */
 export function spawnBin(bin: string, args: string[], opts: NodeSpawnOptions): ChildProcess {
   try {
-    return spawn(bin, args, opts);
+    return spawnProgram(bin, args, opts);
   } catch (e) {
     if (isEnoexec(e) && isShellScriptWithoutShebang(bin)) {
       return spawn('/bin/sh', [bin, ...args], opts);
@@ -188,7 +195,8 @@ function runOnce(file: string, args: string[], timeout = 15000): Promise<RunResu
     };
     try {
       // On Node 22 macOS (posix_spawn), ENOEXEC throws synchronously instead of calling the callback.
-      execFile(file, args, { env: claudeEnv(), timeout, maxBuffer: 1024 * 1024 }, finish);
+      const s = startLine(file, args);
+      execFile(s.file, s.args, { env: claudeEnv(), timeout, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: s.verbatim }, finish);
     } catch (e) {
       finish(e as NodeJS.ErrnoException);
     }
@@ -227,6 +235,8 @@ export async function findClaude(): Promise<string | undefined> {
     if (looksRunnable(c)) return c;
     fallback ||= c;
   }
+  // Windows has no login shell with a PATH of its own: the places above are all there is.
+  if (isWin) return fallback;
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
   const r = await run(shell, ['-lc', 'command -v claude'], 8000);
   const p = r.out.trim().split('\n').pop() || '';
@@ -298,7 +308,7 @@ export async function claudeControl(
   });
   const id = `${request.subtype}-${Date.now()}`;
   child.stdin!.write(JSON.stringify({ type: 'control_request', request_id: id, request }) + '\n');
-  const timer = setTimeout(() => child.kill('SIGTERM'), opts.timeout ?? 20_000);
+  const timer = setTimeout(() => killTree(child), opts.timeout ?? 20_000);
   try {
     for await (const line of readline.createInterface({ input: child.stdout! })) {
       let m: any;
@@ -316,7 +326,7 @@ export async function claudeControl(
   } finally {
     clearTimeout(timer);
     child.stdin!.end();
-    if (child.exitCode === null) child.kill('SIGTERM');
+    if (child.exitCode === null) killTree(child);
   }
 }
 
@@ -362,7 +372,7 @@ export async function claudeCodeUpdate(opts: { find?: typeof findClaude; fetchFn
   const current = v.out.trim().split(/\s+/)[0] || undefined;
   let real = usedBin;
   try {
-    real = fs.realpathSync(usedBin);
+    real = realPath(usedBin);
   } catch {
     // keep the path as found
   }
@@ -412,7 +422,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
   if (!bin) return { error: "Claude Code isn't installed." };
   let real = bin;
   try {
-    real = fs.realpathSync(bin);
+    real = realPath(bin);
   } catch {
     // keep the path as found
   }
@@ -492,6 +502,26 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
   return args;
 }
 
+/**
+ * The same command line with its three long values (the system prompt, the MCP servers and the settings) written
+ * to files in `dir` and named by path instead. Windows allows a command line of 32,767 characters and a task's
+ * system prompt alone can be longer; a Mac allows far more, so only Windows needs this.
+ */
+export function argsViaFiles(args: string[], dir: string): string[] {
+  const out = [...args];
+  const move = (flag: string, file: string, fileFlag = flag) => {
+    const i = out.indexOf(flag);
+    if (i < 0 || i + 1 >= out.length) return;
+    const to = path.join(dir, file);
+    fs.writeFileSync(to, out[i + 1], { mode: 0o600 });
+    out.splice(i, 2, fileFlag, to);
+  };
+  move('--append-system-prompt', 'system.md', '--append-system-prompt-file');
+  move('--mcp-config', 'mcp.json');
+  move('--settings', 'settings.json');
+  return out;
+}
+
 export class CliEngine implements Engine {
   kind = 'sdk' as const;
 
@@ -514,7 +544,17 @@ export class CliEngine implements Engine {
     const auto = req.permissionMode === 'auto' && !!req.preCheck;
     const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER });
     const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers } } };
-    const args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
+    let args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
+    // Windows: the long values go in files of this turn's own, removed when it ends (they hold the turn's token).
+    let argDir: string | undefined;
+    if (isWin) {
+      try {
+        argDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-turn-'));
+        args = argsViaFiles(args, argDir);
+      } catch {
+        // No temp folder: try with the plain command line.
+      }
+    }
 
     let sessionId = req.sessionId;
     const timing = new TurnTiming('cli', req.role);
@@ -535,7 +575,7 @@ export class CliEngine implements Engine {
         // Fall through to SIGTERM.
       }
       killTimer = setTimeout(() => {
-        if (child && child.exitCode === null) child.kill('SIGTERM');
+        if (child && child.exitCode === null) killTree(child);
       }, 1500);
       killTimer.unref?.();
     };
@@ -609,8 +649,9 @@ export class CliEngine implements Engine {
       timing.end();
       if (killTimer) clearTimeout(killTimer);
       req.signal.removeEventListener('abort', stop);
-      if (child && child.exitCode === null) child.kill('SIGTERM');
+      if (child && child.exitCode === null) killTree(child);
       turn.close();
+      if (argDir) fs.rm(argDir, { recursive: true, force: true }, () => {});
     }
   }
 }

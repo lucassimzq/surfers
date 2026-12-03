@@ -2,10 +2,11 @@
  * Getting a new task copy ready: copy the git-ignored files it needs (like .env) and run the
  * project's setup command (like npm ci), since a fresh worktree has neither.
  */
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, isOurFolder } from './git.js';
+import { killTree, realPath, spawnShell } from './platform.js';
 
 const LOCKS: [string, string][] = [
   ['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'],
@@ -166,10 +167,10 @@ export async function ignoredEnvFiles(repo: string): Promise<string[]> {
  */
 export function copyInto(repo: string, dest: string, patterns: string[]): string[] {
   const done: string[] = [];
-  const rootReal = fs.realpathSync(repo);
+  const rootReal = realPath(repo);
   for (const raw of patterns) {
     const rel = raw.trim().replace(/^\/+/, '');
-    if (!rel || rel.split('/').includes('..')) continue;
+    if (!rel || rel.split(/[\\/]/).includes('..')) continue;
     const dir = path.dirname(rel);
     const last = path.basename(rel);
     const re = new RegExp('^' + last.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
@@ -184,7 +185,7 @@ export function copyInto(repo: string, dest: string, patterns: string[]): string
       const st = fs.statSync(from, { throwIfNoEntry: false });
       if (!st?.isFile()) continue;
       // Never follow a link out of your repo.
-      const real = fs.realpathSync(from);
+      const real = realPath(from);
       if (!real.startsWith(rootReal + path.sep)) continue;
       const to = path.join(dest, dir, n);
       if (fs.existsSync(to)) continue;
@@ -206,16 +207,16 @@ export interface SetupResult {
 /** Runs a setup command in a task copy through your login shell (apps opened from Finder don't get your PATH). 15 minutes at most. */
 export function runSetup(command: string, cwd: string, signal?: AbortSignal): Promise<SetupResult> {
   const started = Date.now();
-  const shell = process.env.SHELL || '/bin/zsh';
   return new Promise((resolve) => {
     let out = '';
-    const child = spawn(fs.existsSync(shell) ? shell : '/bin/sh', ['-lc', command], { cwd, env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    // Windows: Git Bash when it's installed (setup commands are written for bash), cmd.exe when it isn't.
+    const child = spawnShell(command, { cwd, env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'], signal });
     const keep = (b: Buffer) => {
       out = (out + b.toString()).slice(-4000);
     };
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
-    const timer = setTimeout(() => child.kill('SIGTERM'), 15 * 60 * 1000);
+    child.stdout!.on('data', keep);
+    child.stderr!.on('data', keep);
+    const timer = setTimeout(() => killTree(child), 15 * 60 * 1000);
     const end = (ok: boolean) => {
       clearTimeout(timer);
       const seconds = Math.round((Date.now() - started) / 1000);

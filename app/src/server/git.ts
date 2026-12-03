@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
 import { pathHit } from './mac-privacy.js';
+import { folderSizeMB, fromGit, isWin, realPath } from './platform.js';
 
 export function git(cwd: string, args: string[], timeout = 0): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -33,10 +34,10 @@ function guardedByMac(p: string, home: string): boolean {
 }
 
 export function listFolders(p: string): FolderList {
-  const home = fs.realpathSync(os.homedir());
+  const home = realPath(os.homedir());
   let abs: string;
   try {
-    abs = fs.realpathSync(path.resolve((p || home).replace(/^~(?=$|\/)/, home)));
+    abs = realPath(path.resolve((p || home).replace(/^~(?=$|[\\/])/, home)));
   } catch {
     throw new Error('No such folder');
   }
@@ -58,17 +59,17 @@ export function listFolders(p: string): FolderList {
 }
 
 export async function describeFolder(p: string): Promise<Folder> {
-  const abs = path.resolve(p.replace(/^~(?=$|\/)/, process.env.HOME || '~'));
+  const abs = path.resolve(p.replace(/^~(?=$|[\\/])/, os.homedir()));
   const st = fs.statSync(abs, { throwIfNoEntry: false });
   if (!st || !st.isDirectory()) throw new Error('Not a folder: ' + abs);
   const name = path.basename(abs);
   let top = '';
   try {
-    top = (await git(abs, ['rev-parse', '--show-toplevel'])).trim();
+    top = fromGit((await git(abs, ['rev-parse', '--show-toplevel'])).trim());
   } catch {
     return { path: abs, name, isGit: false, host: 'none' };
   }
-  if (fs.realpathSync(top) !== fs.realpathSync(abs)) {
+  if (realPath(top) !== realPath(abs)) {
     // A folder inside a repo is treated as a plain folder: worktrees work per repo root.
     return { path: abs, name, isGit: false, host: 'none' };
   }
@@ -376,13 +377,14 @@ export async function listWorktrees(repo: string): Promise<{ path: string; branc
     const p = block.match(/^worktree (.+)$/m)?.[1];
     if (!p) continue;
     const b = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] || null;
-    list.push({ path: p, branch: b });
+    list.push({ path: fromGit(p), branch: b });
   }
   return list.slice(1);
 }
 
 /** Size of a folder in MB (du), or undefined when it can't be read in 20 seconds. */
 export function folderMB(dir: string): Promise<number | undefined> {
+  if (isWin) return folderSizeMB(dir);
   return new Promise((resolve) => {
     execFile('du', ['-sk', dir], { timeout: 20000 }, (err, out) => {
       const kb = Number(String(out).split(/\s/)[0]);
@@ -480,8 +482,8 @@ export async function cloneRepo(rawUrl: string, parentDir?: string): Promise<Fol
   const rawName = parsed.repo || url.replace(/\/+$/, '').split(/[/:]/).pop()?.replace(/\.git$/, '') || '';
   const name = rawName.replace(/[^A-Za-z0-9._-]/g, '');
   if (!name || name === '.' || name === '..') throw new Error("Couldn't read a repository name from that URL.");
-  const home = fs.realpathSync(os.homedir());
-  const baseRaw = (parentDir || '~/code').trim().replace(/^~(?=$|\/)/, home);
+  const home = realPath(os.homedir());
+  const baseRaw = (parentDir || '~/code').trim().replace(/^~(?=$|[\\/])/, home);
   const base = path.resolve(baseRaw);
   if (base !== home && !base.startsWith(home + path.sep)) {
     throw new Error('Clone destination must be inside your home folder.');

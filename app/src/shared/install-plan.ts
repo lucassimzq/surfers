@@ -18,6 +18,8 @@ export interface InstallPlan {
 }
 
 export const CLAUDE_SCRIPT = 'curl -fsSL https://claude.ai/install.sh | bash';
+/** Claude's own installer for Windows, run in PowerShell. */
+export const CLAUDE_SCRIPT_WIN = 'irm https://claude.ai/install.ps1 | iex';
 export const GROK_SCRIPT = 'curl -fsSL https://x.ai/cli/install.sh | bash';
 
 export const INSTALL_PLAN: Partial<Record<AgentId, InstallPlan>> = {

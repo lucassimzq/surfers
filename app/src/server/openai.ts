@@ -1,4 +1,5 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
+import { findProgramFile, isWin, spawnProgram, startLine, tarProgram } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -80,6 +81,8 @@ export class OpenAIImages {
     const own = findOwnBinary(path.join(this.binRoot, CODEX_VERSION));
     if (own) return own;
     const dirs = [...(process.env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin', path.join(os.homedir(), '.local', 'bin')];
+    // Windows: codex.exe, or npm's codex.cmd (platform.ts).
+    if (isWin) return findProgramFile('codex');
     for (const d of dirs) {
       const p = path.join(d, 'codex');
       try {
@@ -125,7 +128,7 @@ export class OpenAIImages {
         }
         await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
         if (hash.digest('base64') !== want) throw new Error('The download did not match npm’s checksum, so it was thrown away');
-        await run('tar', ['-xzf', tgz, '-C', tmp]);
+        await run(tarProgram(), ['-xzf', tgz, '-C', tmp]);
         fs.rmSync(tgz);
         if (!findOwnBinary(tmp)) throw new Error('Codex was not in the download');
         const dest = path.join(this.binRoot, CODEX_VERSION);
@@ -199,7 +202,7 @@ export class OpenAIImages {
       }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 2500);
       return;
     }
-    const child = spawn(this.codexPath()!, [...this.config(), 'login'], { env: this.env(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnProgram(this.codexPath()!, [...this.config(), 'login'], { env: this.env(), stdio: ['ignore', 'pipe', 'pipe'] });
     login.child = child;
     let said = '';
     // Codex opens OpenAI's page itself and prints the link too ("If your browser did not open…").
@@ -418,7 +421,8 @@ function mimeOf(p: string): string {
 function run(cmd: string, args: string[], opts: { env?: NodeJS.ProcessEnv; timeout?: number; signal?: AbortSignal } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     try {
-      execFile(cmd, args, { env: opts.env, timeout: opts.timeout, signal: opts.signal, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const s = startLine(cmd, args);
+      execFile(s.file, s.args, { env: opts.env, timeout: opts.timeout, signal: opts.signal, maxBuffer: 32 * 1024 * 1024, windowsHide: true, windowsVerbatimArguments: s.verbatim }, (err, stdout, stderr) => {
         const out = String(stdout) + String(stderr);
         if (err) reject(Object.assign(new Error(lastLine(String(stderr)) || err.message), { stdout: String(stdout) }));
         else resolve(out);

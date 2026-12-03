@@ -13,7 +13,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentId } from '../shared/types.js';
-import { CLAUDE_SCRIPT, GROK_SCRIPT } from '../shared/install-plan.js';
+import { CLAUDE_SCRIPT, CLAUDE_SCRIPT_WIN, GROK_SCRIPT } from '../shared/install-plan.js';
+import { isWin, tarProgram } from './platform.js';
 
 export type Installable = 'gemini' | 'grok' | 'claude' | 'antigravity';
 export const isInstallable = (a: AgentId): a is Installable => a === 'gemini' || a === 'grok' || a === 'claude' || a === 'antigravity';
@@ -35,16 +36,17 @@ export type ScriptRunner = (command: string, timeoutMs: number) => Promise<{ cod
 
 export const runScript: ScriptRunner = (command, timeout) =>
   new Promise((resolve) => {
+    const done = (e: unknown, out: unknown, err: unknown) => resolve({ code: e ? (typeof (e as any).code === 'number' ? (e as any).code : 1) : 0, out: String(out || '') + String(err || '') });
+    // Windows: the makers' installers there are PowerShell scripts.
+    if (isWin) return void execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], { timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, done);
     // Apps opened from Finder get a bare PATH; the installers need curl, bash and the usual tools.
     const PATH = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', process.env.PATH || ''].filter(Boolean).join(':');
-    execFile('/bin/bash', ['-c', `set -o pipefail; ${command}`], { timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, PATH } }, (e, out, err) =>
-      resolve({ code: e ? (typeof (e as any).code === 'number' ? (e as any).code : 1) : 0, out: String(out || '') + String(err || '') }),
-    );
+    execFile('/bin/bash', ['-c', `set -o pipefail; ${command}`], { timeout, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, PATH } }, done);
   });
 
 const SCRIPTS: Record<'grok' | 'claude', { command: string; host: string }> = {
   grok: { command: GROK_SCRIPT, host: 'x.ai' },
-  claude: { command: CLAUDE_SCRIPT, host: 'claude.ai' },
+  claude: { command: isWin ? CLAUDE_SCRIPT_WIN : CLAUDE_SCRIPT, host: 'claude.ai' },
 };
 
 /** The installer's own last words, without colours, as the reason it stopped. */
@@ -113,8 +115,11 @@ export class ProgramInstalls {
     }
     const dir = dirs.sort(byVersion).pop();
     if (!dir) return undefined;
-    const launcher = path.join(this.root, 'gemini');
-    const script = `#!/bin/sh\n# Gemini CLI, installed by Surfers. Runs on the app's own Node.js.\nexec ${q(this.o.node || process.execPath)} ${q(path.join(this.root, dir, 'package', 'bundle', 'gemini.js'))} "$@"\n`;
+    const node = this.o.node || process.execPath;
+    const bundle = path.join(this.root, dir, 'package', 'bundle', 'gemini.js');
+    // Windows starts a .cmd file, not a shell script.
+    const launcher = path.join(this.root, isWin ? 'gemini.cmd' : 'gemini');
+    const script = isWin ? `@echo off\r\nrem Gemini CLI, installed by Surfers. Runs on the app's own Node.js.\r\n"${node}" "${bundle}" %*\r\n` : `#!/bin/sh\n# Gemini CLI, installed by Surfers. Runs on the app's own Node.js.\nexec ${q(node)} ${q(bundle)} "$@"\n`;
     try {
       if (!fs.existsSync(launcher) || fs.readFileSync(launcher, 'utf8') !== script) {
         fs.writeFileSync(launcher + '.tmp', script, { mode: 0o755 });
@@ -144,6 +149,8 @@ export class ProgramInstalls {
     if (this.o.fake) return this.fakeWork(a);
     if (a === 'gemini') return this.downloadGemini();
     if (a === 'antigravity') return this.downloadAgy();
+    // Grok's installer is a bash script, with none for Windows that the app knows of.
+    if (isWin && a === 'grok' && !this.o.run) throw new Error('The app can’t install Grok on Windows yet. Install it yourself from x.ai/cli, then check again.');
     const s = SCRIPTS[a];
     const r = await (this.o.run || runScript)(s.command, 10 * 60 * 1000);
     if (r.code !== 0) throw new Error(scriptError(r.out, r.code, s.host));
@@ -215,7 +222,7 @@ export class ProgramInstalls {
       const tgz = path.join(tmp, 'agy.tar.gz');
       const got = await this.download('antigravity', url, tgz);
       if (got.hex !== want) throw new Error('The download didn’t match Google’s checksum, so it was thrown away.');
-      await new Promise<void>((resolve, reject) => execFile('tar', ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
+      await new Promise<void>((resolve, reject) => execFile(tarProgram(), ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
       fs.rmSync(tgz);
       const bin = ['antigravity', 'agy'].map((n) => path.join(tmp, n)).find((p) => fs.existsSync(p));
       if (!bin) throw new Error('Antigravity CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
@@ -249,7 +256,7 @@ export class ProgramInstalls {
       fs.mkdirSync(tmp, { recursive: true });
       const tgz = path.join(tmp, 'gemini.tgz');
       if ((await this.download('gemini', dist.tarball, tgz)).base64 !== want) throw new Error('The download didn’t match npm’s checksum, so it was thrown away.');
-      await new Promise<void>((resolve, reject) => execFile('tar', ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
+      await new Promise<void>((resolve, reject) => execFile(tarProgram(), ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
       fs.rmSync(tgz);
       if (!fs.existsSync(path.join(tmp, 'package', 'bundle', 'gemini.js'))) throw new Error('Gemini CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
       const dest = path.join(this.root, version);

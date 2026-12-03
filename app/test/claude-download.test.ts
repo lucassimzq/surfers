@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { ClaudeForSdk, sdkVersion, sizeLine } from '../src/server/claude-download';
+import { tarProgram } from '../src/server/platform.js';
 
 /** An npm-style tarball with package/claude in it, and its sha512 integrity. */
 function tarball(dir: string, body = '#!/bin/sh\necho 9.9.9\n') {
@@ -12,7 +13,7 @@ function tarball(dir: string, body = '#!/bin/sh\necho 9.9.9\n') {
   fs.mkdirSync(path.join(src, 'package'), { recursive: true });
   fs.writeFileSync(path.join(src, 'package', 'claude'), body);
   const tgz = path.join(dir, 'pkg.tgz');
-  execFileSync('tar', ['-czf', tgz, '-C', src, 'package']);
+  execFileSync(tarProgram(), ['-czf', tgz, '-C', src, 'package']);
   const data = fs.readFileSync(tgz);
   return { data, integrity: 'sha512-' + crypto.createHash('sha512').update(data).digest('base64') };
 }

@@ -1,13 +1,20 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 // An agent's shell has TMPDIR set to its task's scratch folder (scratch.ts). Tests that make their own temp folders
 // must not land inside that (the app would treat them as another task's scratch), so they use the system's /tmp then.
 const inScratch = /[\\/](surfers|agent-orchestrator)[\\/]tasks[\\/]/.test(os.tmpdir());
-const tmp = inScratch ? { TMPDIR: '/tmp' } : {};
+const tmp: Record<string, string> = inScratch ? { TMPDIR: '/tmp' } : {};
 if (inScratch) process.env.TMPDIR = '/tmp';
+// Windows can hand out the temp folder under a short name (C:\Users\RUNNER~1\…) while git and everything else print
+// the long one. Tests compare paths as text, so they get the long one from the start.
+if (process.platform === 'win32') {
+  const long = fs.realpathSync.native(os.tmpdir());
+  for (const k of ['TEMP', 'TMP']) process.env[k] = tmp[k] = long;
+}
 // An agent's shell also carries the app's commit identity (GIT_AUTHOR_*, GIT_COMMITTER_*) and Claude Code's compaction
 // window. Tests check that the app picks these itself, so they run as on a plain shell.
 for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW']) delete process.env[k];

@@ -7,6 +7,7 @@
  * The app's copy is the exact version the SDK was built with, from Anthropic's npm package, checked against npm's checksum.
  */
 import { execFile } from 'node:child_process';
+import { tarProgram } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -34,9 +35,12 @@ export function sdkVersion(): string {
   }
 }
 
+/** The program's file name inside the package. */
+const CLAUDE_FILE = process.platform === 'win32' ? 'claude.exe' : 'claude';
+
 function platformPackage(): string {
   const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : '';
-  if (!['darwin', 'linux'].includes(process.platform) || !arch) throw new Error(`Claude Code has no build for ${process.platform} ${process.arch}`);
+  if (!['darwin', 'linux', 'win32'].includes(process.platform) || !arch) throw new Error(`Claude Code has no build for ${process.platform} ${process.arch}`);
   return `@anthropic-ai/claude-agent-sdk-${process.platform}-${arch}`;
 }
 
@@ -65,14 +69,14 @@ export class ClaudeForSdk {
 
   /** The app's own copy, once downloaded. */
   ownPath(): string | undefined {
-    const p = path.join(this.root, sdkVersion(), 'package', 'claude');
+    const p = path.join(this.root, sdkVersion(), 'package', CLAUDE_FILE);
     return isExecutable(p) ? p : undefined;
   }
 
   /** The one npm installed next to the SDK. The Mac app leaves it out; a source checkout has it. */
   private besideSdk(): string | undefined {
     try {
-      const p = path.join(path.dirname(require.resolve(platformPackage() + '/package.json')), 'claude');
+      const p = path.join(path.dirname(require.resolve(platformPackage() + '/package.json')), CLAUDE_FILE);
       return isExecutable(p) ? p : undefined;
     } catch {
       return undefined;
@@ -135,9 +139,9 @@ export class ClaudeForSdk {
       }
       await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
       if (hash.digest('base64') !== want) throw new Error('The download did not match npm’s checksum, so it was thrown away');
-      await new Promise<void>((resolve, reject) => execFile('tar', ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(e) : resolve())));
+      await new Promise<void>((resolve, reject) => execFile(tarProgram(), ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(e) : resolve())));
       fs.rmSync(tgz);
-      const bin = path.join(tmp, 'package', 'claude');
+      const bin = path.join(tmp, 'package', CLAUDE_FILE);
       if (!fs.existsSync(bin)) throw new Error('Claude Code was not in the download');
       fs.chmodSync(bin, 0o755);
       const dest = path.join(this.root, version);

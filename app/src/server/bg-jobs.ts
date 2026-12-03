@@ -1,8 +1,9 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BackgroundJob } from '../shared/types.js';
 import { HttpError, newId } from './store.js';
+import { isWin, killTree as killWinTree, spawnShell } from './platform.js';
 
 const MAX_MEM_LINES = 150;
 const SNAPSHOT_TAIL_LINES = 40;
@@ -75,13 +76,13 @@ export class BackgroundJobs {
     const entry: LiveJob = { job, stream, lines: [], partial: '', manuallyStopped: false };
     this.entries.set(id, entry);
 
-    const shell = process.platform === 'win32' ? 'cmd' : '/bin/sh';
-    const args = process.platform === 'win32' ? ['/c', opts.command] : ['-c', opts.command];
-    const child = spawn(shell, args, {
+    // Windows: Git Bash when it's installed (agents write bash), cmd.exe when it isn't (platform.ts).
+    const child = spawnShell(opts.command, {
+      login: false,
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env },
       stdio: ['ignore', 'pipe', 'pipe'],
-      detached: process.platform !== 'win32',
+      detached: !isWin,
     });
     entry.child = child;
 
@@ -196,9 +197,10 @@ export class BackgroundJobs {
 }
 
 function killTree(pid: number, sig: NodeJS.Signals) {
+  // Windows has no process groups to signal: taskkill ends the job and everything it started.
+  if (isWin) return void killWinTree(pid);
   try {
-    if (process.platform !== 'win32') process.kill(-pid, sig);
-    else process.kill(pid, sig);
+    process.kill(-pid, sig);
   } catch {
     try {
       process.kill(pid, sig);

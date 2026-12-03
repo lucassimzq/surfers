@@ -3,7 +3,8 @@
  * speaks use it: Codex's app-server (which leaves out the "jsonrpc" field) and ACP, the Agent Client Protocol
  * that Grok Build and Gemini CLI speak (which keeps it).
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { killTree, spawnProgram } from './platform.js';
 import readline from 'node:readline';
 import type { AgentProcesses } from './agent-processes.js';
 
@@ -43,7 +44,7 @@ export class RpcProcess {
     args: string[],
     private o: RpcOptions,
   ) {
-    this.child = spawn(bin, args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.child = spawnProgram(bin, args, { cwd: o.cwd, env: o.env, stdio: ['pipe', 'pipe', 'pipe'] });
     o.procs?.track(this.child.pid);
     this.child.stdin!.on('error', () => undefined); // it may exit before reading everything
     this.child.stderr!.setEncoding('utf8');
@@ -98,7 +99,7 @@ export class RpcProcess {
   }
 
   stop() {
-    if (this.child.exitCode === null && !this.child.killed) this.child.kill('SIGTERM');
+    if (this.child.exitCode === null && !this.child.killed) killTree(this.child);
   }
 
   private send(m: Record<string, unknown>) {

@@ -64,7 +64,9 @@ export interface McpPatch {
 }
 
 /** Splits a command line the way a shell would for plain words and quotes. No variables, pipes or globs. */
-export function splitCommand(line: string): string[] {
+export function splitCommand(line: string, win = process.platform === 'win32'): string[] {
+  // Windows paths are full of backslashes (C:\tools\server.exe), so there a backslash only escapes a quote or a space.
+  const escapes = (next: string) => !win || next === '"' || next === "'" || /\s/.test(next);
   const out: string[] = [];
   let cur = '';
   let quote: '"' | "'" | null = null;
@@ -73,12 +75,12 @@ export function splitCommand(line: string): string[] {
     const c = line[i];
     if (quote) {
       if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"' && i + 1 < line.length) cur += line[++i];
+      else if (c === '\\' && quote === '"' && i + 1 < line.length && (!win || line[i + 1] === '"')) cur += line[++i];
       else cur += c;
     } else if (c === '"' || c === "'") {
       quote = c;
       has = true;
-    } else if (c === '\\' && i + 1 < line.length) {
+    } else if (c === '\\' && i + 1 < line.length && escapes(line[i + 1])) {
       cur += line[++i];
       has = true;
     } else if (/\s/.test(c)) {

@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { findProgramFile, isWin, killTree, spawnProgram } from './platform.js';
 
 /**
  * The app talks to GitHub only through the GitHub CLI's own sign-in: the same account and access your agents have
@@ -17,6 +17,8 @@ export const NO_GH = "The GitHub CLI (gh) isn't installed. Install it from cli.g
 
 /** Where gh usually is: the Mac app's PATH can leave out Homebrew. */
 export function ghPath(): string | undefined {
+  // Windows: gh.exe, on PATH or where its installer puts it (platform.ts).
+  if (isWin) return findProgramFile('gh');
   const dirs = [...(process.env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin'];
   for (const d of dirs) {
     if (!d) continue;
@@ -39,10 +41,10 @@ export function ghRunner(): GhRun | undefined {
     new Promise((resolve, reject) => {
       const bin = ghPath();
       if (!bin) return reject(new Error(NO_GH));
-      const child = spawn(bin, args, { env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1', GH_NO_UPDATE_NOTIFIER: '1' }, stdio: ['pipe', 'pipe', 'ignore'] });
+      const child = spawnProgram(bin, args, { env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1', GH_NO_UPDATE_NOTIFIER: '1' }, stdio: ['pipe', 'pipe', 'ignore'] });
       let out = '';
-      const timer = setTimeout(() => child.kill(), 30_000);
-      child.stdout.setEncoding('utf8').on('data', (s: string) => (out += s));
+      const timer = setTimeout(() => killTree(child), 30_000);
+      child.stdout!.setEncoding('utf8').on('data', (s: string) => (out += s));
       child.on('error', (e) => {
         clearTimeout(timer);
         reject(e);
@@ -51,7 +53,7 @@ export function ghRunner(): GhRun | undefined {
         clearTimeout(timer);
         resolve({ code: code ?? 1, stdout: out });
       });
-      child.stdin.end(input ?? '');
+      child.stdin!.end(input ?? '');
     });
 }
 

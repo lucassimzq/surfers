@@ -1385,7 +1385,8 @@ function knownView(k: Known): Omit<SandboxView, 'state'> {
 
 function safeName(n: unknown): string {
   const s = String(n || '');
-  if (!s || s.includes('/') || s.startsWith('.') || s.length > 255) throw new HttpError(400, 'Give a file name from Downloads');
+  // No folder parts either way round, and none of the characters Windows refuses in a file name.
+  if (!s || /[/\\<>:"|?*\x00-\x1f]/.test(s) || s.startsWith('.') || s.length > 255) throw new HttpError(400, 'Give a file name from Downloads');
   return s;
 }
 

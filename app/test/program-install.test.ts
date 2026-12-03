@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AGY_MANIFEST, ProgramInstalls, runScript, scriptError, type ScriptRunner } from '../src/server/program-install';
 import { CLAUDE_SCRIPT, GROK_SCRIPT, INSTALL_PLAN } from '../src/shared/install-plan';
+import { tarProgram } from '../src/server/platform.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-install-'));
 afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -16,7 +17,7 @@ function geminiTarball(withBundle = true): Buffer {
   fs.mkdirSync(path.join(dir, 'package', 'bundle'), { recursive: true });
   if (withBundle) fs.writeFileSync(path.join(dir, 'package', 'bundle', 'gemini.js'), 'console.log("gemini " + process.argv.slice(2).join(" "))\n');
   else fs.writeFileSync(path.join(dir, 'package', 'README.md'), 'nothing here');
-  execFileSync('tar', ['-czf', path.join(dir, 'p.tgz'), '-C', dir, 'package']);
+  execFileSync(tarProgram(), ['-czf', path.join(dir, 'p.tgz'), '-C', dir, 'package']);
   return fs.readFileSync(path.join(dir, 'p.tgz'));
 }
 
@@ -81,7 +82,7 @@ function agyTarball(withBin = true): Buffer {
   const dir = fs.mkdtempSync(path.join(tmp, 'agy-'));
   fs.mkdirSync(path.join(dir, 'in'));
   fs.writeFileSync(path.join(dir, 'in', withBin ? 'antigravity' : 'README'), '#!/bin/sh\necho "agy $@"\n');
-  execFileSync('tar', ['-czf', path.join(dir, 'a.tgz'), '-C', path.join(dir, 'in'), '.']);
+  execFileSync(tarProgram(), ['-czf', path.join(dir, 'a.tgz'), '-C', path.join(dir, 'in'), '.']);
   return fs.readFileSync(path.join(dir, 'a.tgz'));
 }
 

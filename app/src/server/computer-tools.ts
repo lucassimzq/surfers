@@ -12,6 +12,7 @@ import type { ToolSpec } from './engine.js';
 import type { SandboxViewport } from '../shared/types.js';
 import { MAX_FILE, type ActionResult, type ComputerAction } from './sandboxes.js';
 import { MAX_STEPS } from './desktop.js';
+import { realPath } from './platform.js';
 
 export interface ComputerTarget {
   /** "Linux 1", or "Linux 1 on home-pc": what the owner calls it. */
@@ -43,14 +44,14 @@ export function readableFile(raw: string, roots: string[]): { real: string; size
   if (!raw || typeof raw !== 'string') throw new Error('Give the path of a file.');
   let real: string;
   try {
-    real = fs.realpathSync(path.resolve(roots[0] || '.', raw));
+    real = realPath(path.resolve(roots[0] || '.', raw));
   } catch {
     throw new Error(`${raw} does not exist.`);
   }
   const root = roots
     .map((r) => {
       try {
-        return fs.realpathSync(r);
+        return realPath(r);
       } catch {
         return '';
       }
