@@ -2,7 +2,7 @@ import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { choiceText, matchChoice, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, isValidElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { D, EASE, Glide, reduced, usePresence } from './motion';
 import { copyText, onMenu, quoteInReply } from './menu';
@@ -432,15 +432,42 @@ function MdLink({ href, children }: Tag<'a'>) {
 }
 
 function MdPre({ children }: Tag<'pre'>) {
+  const preRef = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+  const langMatch = isValidElement<{ className?: string }>(children) ? /language-([\w#+.-]+)/.exec(children.props?.className || '') : null;
+  const lang = langMatch ? langMatch[1] : '';
+  const copy = () => {
+    const code = (preRef.current?.innerText || '').replace(/\n$/, '');
+    if (!code) return;
+    void copyText(code).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
   return (
-    <pre
-      onContextMenu={(e) => {
-        const code = e.currentTarget.innerText.replace(/\n$/, '');
-        onMenu(() => [{ label: 'Copy code', run: () => void copyText(code) }])(e);
-      }}
-    >
-      {children}
-    </pre>
+    <div className="code-box">
+      <div className="code-bar">
+        <span className="code-lang">{lang}</span>
+        <button
+          type="button"
+          className={'code-copy' + (copied ? ' copied' : '')}
+          aria-label={copied ? 'Copied code' : 'Copy code'}
+          onClick={copy}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={13} sw={copied ? 1.9 : 1.5} />
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre
+        ref={preRef}
+        onContextMenu={(e) => {
+          const code = e.currentTarget.innerText.replace(/\n$/, '');
+          onMenu(() => [{ label: 'Copy code', run: () => void copyText(code) }])(e);
+        }}
+      >
+        {children}
+      </pre>
+    </div>
   );
 }
 

@@ -51,10 +51,12 @@ struct CountPills: View {
     let counts: WorkCounts
     /// A thread's filled status pill, first in the row so it wraps with the others instead of squeezing them.
     var status: String? = nil
+    /// Right-aligned when docked under your right-aligned message bubble.
+    var trailing = false
 
     var body: some View {
         if !counts.isEmpty || status != nil {
-            FlowRow(spacing: 5) {
+            FlowRow(spacing: 5, trailing: trailing) {
                 if let status { StatusChip(status: status, filled: true) }
                 if let asks = counts.asks {
                     pill(Image(systemName: "exclamationmark.circle.fill"), "Asks you", tint: Theme.sigInk, fill: Theme.sigSoft)
@@ -104,16 +106,19 @@ struct RepliesLine: View {
     let replies: Int
     var lastAt: Double = 0
     var fresh = 0
+    /// Right-aligned when docked under your right-aligned message bubble.
+    var trailing = false
 
     var body: some View {
         HStack(spacing: 6) {
+            if trailing { Spacer(minLength: 0) }
             if !bots.isEmpty { FaceStack(bots: bots, size: 18) }
             Text(replies == 0 ? "Open" : replies == 1 ? "1 reply" : "\(replies) replies")
                 .fontWeight(.semibold)
                 .foregroundStyle(Theme.work)
             if fresh > 0 { Text("\(fresh) new").fontWeight(.semibold).foregroundStyle(Theme.ink) }
             if lastAt > 0 { Text("Last reply \(Stamp.message(lastAt))").foregroundStyle(Theme.ink3) }
-            Spacer(minLength: 0)
+            if !trailing { Spacer(minLength: 0) }
         }
         .font(.footnote)
         .lineLimit(1)
@@ -128,6 +133,7 @@ struct RepliesLine: View {
 /// outside the frame, on whatever sits under it (seen on an iPhone: "✓ 6/6" over "5 replies").
 struct FlowRow: Layout {
     var spacing: CGFloat = 6
+    var trailing = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -142,7 +148,7 @@ struct FlowRow: Layout {
         let width = max(bounds.width, proposal.width ?? bounds.width)
         var y = bounds.minY
         for row in Self.rows(subviews, width: width, spacing: spacing) {
-            var x = bounds.minX
+            var x = trailing ? bounds.maxX - row.width : bounds.minX
             for (i, s) in row.items {
                 subviews[i].place(at: CGPoint(x: x, y: y + (row.height - s.height) / 2), proposal: ProposedViewSize(s))
                 x += s.width + spacing

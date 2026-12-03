@@ -19,6 +19,8 @@ struct ReplyText: View {
     var flat = false
     /// In a bot's chat: Move to a thread, which starts a thread on the message of yours this reply answered.
     var onThread: (() -> Void)? = nil
+    /// Tightens the top-left corner when grouped directly under another reply from the same crew member.
+    var groupedTop = false
     @State private var showTime = false
     /// In a group: the bots' names, for the orange @mention tags. Empty everywhere else.
     @Environment(\.mentionNames) private var mentionNames
@@ -71,7 +73,7 @@ struct ReplyText: View {
     }
 
     private func bubbleView(_ bubble: ReplyBubble, top: Bool, bottom: Bool) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: top ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
         let plain = feed && bubble.kind != .wide && bubble.kind != .warn
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(bubble.blocks.enumerated()), id: \.offset) { index, block in
@@ -195,10 +197,7 @@ struct ReplyText: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(s):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(s).font(.system(.footnote, design: .monospaced)).padding(12)
-            }
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            CodeBlockView(code: s)
         case let .table(s):
             // Laid out as a grid, as the file viewer does, not as its pipes.
             MarkdownTable(rows: DocumentText.tableRows(s))
@@ -219,6 +218,50 @@ struct ReplyText: View {
     /// Inline Markdown (bold, italics, code, links; bare addresses become links, PR links get short names), plus :unchecked[claim] as a dotted underline and a "Not checked" tag.
     static func inline(_ text: String) -> AttributedString {
         ReplyCache.shared.inline(text)
+    }
+}
+
+/// A code block inside a reply, with a compact header bar and a one-tap Copy button.
+@MainActor
+private struct CodeBlockView: View {
+    @Environment(AppStore.self) private var store
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer(minLength: 0)
+                Button {
+                    store.copy(code)
+                    withAnimation(.easeOut(duration: 0.15)) { copied = true }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        withAnimation(.easeOut(duration: 0.15)) { copied = false }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        Text(copied ? "Copied" : "Copy")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(copied ? Theme.add : Theme.ink2)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copied ? "Copied code" : "Copy code")
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 0.5) }
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code).font(.system(.footnote, design: .monospaced)).padding(12)
+            }
+        }
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Theme.edge.opacity(0.55), lineWidth: 0.5) }
     }
 }
 
