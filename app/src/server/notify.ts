@@ -75,8 +75,8 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   // Per chat, the last message from you or the agent: a reply ending in a choice card needs you until you write.
   const last = new Map<string, Message>();
   for (const m of data.messages) {
-    // Progress notes never notify: only the answer counts as the agent's last word.
-    if (m.role === 'user' || (m.role === 'assistant' && !m.progress)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
+    // Progress notes and quiet replies never notify: only the answer counts as the agent's last word.
+    if (m.role === 'user' || (m.role === 'assistant' && !m.progress && !m.quiet)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
     if (m.role === 'form') forms.set(m.id, m);
   }
   const base = (p: Project) => ({ projectId: p.id, projectName: p.name });

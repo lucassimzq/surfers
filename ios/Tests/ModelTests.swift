@@ -189,6 +189,18 @@ final class ModelTests: XCTestCase {
         // Two text blocks of one reply after you looked, then another reply after your message.
         let messages = [message("assistant", 5), message("user", 11), message("assistant", 12), message("assistant", 13), message("user", 14), message("assistant", 15)]
         XCTAssertEqual(Unread.lead(project, messages), 2)
+        // A turn that only started tasks is quiet: its "I started a task" line never counts.
+        var quiet = message("assistant", 16)
+        quiet.quiet = true
+        XCTAssertEqual(Unread.lead(project, messages + [message("user", 15.5), quiet]), 2)
+    }
+
+    func testQuietTurnLeavesTheBotChat() throws {
+        let json = #"{"projects":[{"id":"p","name":"P","face":"k","leadBusy":false,"lastActivity":0,"lastLine":""}],"tasks":[],"messages":[{"id":"u","projectId":"p","role":"user","text":"mock it","at":1},{"id":"r","projectId":"p","role":"run","text":"","at":2,"quiet":true},{"id":"a","projectId":"p","role":"assistant","text":"I started a task.","at":3,"quiet":true},{"id":"b","projectId":"p","role":"assistant","text":"Hi","at":4}],"prs":[],"notes":[]}"#
+        let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(snap.messages.filter { $0.quiet == true }.map(\.id), ["r", "a"])
+        let c = StateIndex.compute(snap, looks: [])
+        XCTAssertEqual(c.chatMessages["p:p"]?.map(\.id), ["u", "b"])
     }
 
     func testDurationWords() {

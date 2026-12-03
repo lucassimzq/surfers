@@ -58,7 +58,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // Your messages on their way show at the end at once (pending-send.ts).
   const chatKey = 'lead:' + project.id;
   const sending = usePendingSends(chatKey, ctx.snap);
-  const all = withPending(leadMessages(ctx.snap.messages, project.id), sending.pending, project.id, { delivery: 'queued' });
+  // A turn that only started tasks stays out: their cards under your message already say so (Message.quiet).
+  const all = withPending(leadMessages(ctx.snap.messages, project.id).filter((m) => !m.quiet), sending.pending, project.id, { delivery: 'queued' });
   // Progress notes never enter the list: they fold into their turn's run, and the running turn's newest is the live line.
   const prog = progressLayout(all, !!project.leadBusy);
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;

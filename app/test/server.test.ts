@@ -635,9 +635,10 @@ describe('unread badges', () => {
     await app.orch.idle();
     s = await api('GET', '/api/state');
     const proj = s.projects[0];
-    expect(leadUnread(proj, s.messages)).toBe(2);
+    // The answer counts; the turn that only started a task is quiet (its card under your message says so).
+    expect(leadUnread(proj, s.messages)).toBe(1);
     expect(taskUnread(s.tasks[0])).toBe(true);
-    expect(projectUnread(proj, s)).toBe(3);
+    expect(projectUnread(proj, s)).toBe(2);
     await api('POST', `/api/projects/${p.id}/seen`);
     s = await api('GET', '/api/state');
     expect(projectUnread(s.projects[0], s)).toBe(1);
