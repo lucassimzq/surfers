@@ -478,6 +478,7 @@ export async function startApp(opts: AppOptions = {}) {
       return {
         label: s.name,
         key: p.computer,
+        os: /win/i.test(s.imageName || '') ? 'windows' : 'linux',
         shell: s.shell,
         viewport: s.viewport,
         act: (x) => remoteSandboxes.act(a, x, actor),
