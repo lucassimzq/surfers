@@ -200,7 +200,7 @@ const STEPS = [
 ];
 
 describe('pull requests through gh', { timeout: 20_000 }, () => {
-  it('opens and checks the pull request with gh, and is Done once merged', async () => {
+  it('opens and checks the pull request with gh, and settles as merged once merged', async () => {
     const p = await project();
     await runTask(async (req) => {
       const c = path.join(req.cwd, 'site');
@@ -216,11 +216,11 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     pr1.merged = true;
     await app.orch.refreshPrs();
     await settle();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
-    expect(app.store.task(t.id).nextSteps).toBeUndefined();
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
+    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Mark it done']);
   });
 
-  it('is Done, with no Merge PR #1 step, when the agent merged it itself with gh before finishing', async () => {
+  it('settles as merged, with no Merge PR #1 step, when the agent merged it itself with gh before finishing', async () => {
     const p = await project();
     await runTask(async (req) => {
       const c = path.join(req.cwd, 'site');
@@ -232,7 +232,7 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     await settle();
     expect(app.store.data.prs).toMatchObject([{ number: 1, state: 'merged', taskId: t.id }]);
     const now = app.store.task(t.id);
-    expect(now.status).toBe('done');
+    expect(now).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
     expect(now.nextSteps?.map((s) => s.label)).toEqual(['Deploy to Vercel', 'Fill in the download links']);
     expect(now.nextSteps?.[0].recommended).toBe(true);
   });
@@ -256,7 +256,7 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     await app.orch.refreshPrs();
     await settle();
     expect(app.store.data.prs).toMatchObject([{ number: 1, state: 'merged' }]);
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
-    expect(app.store.task(t.id).nextSteps).toBeUndefined();
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
+    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Mark it done']);
   });
 });

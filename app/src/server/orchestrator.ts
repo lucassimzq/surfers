@@ -2438,7 +2438,8 @@ export class Orchestrator {
     }
     if (done) {
       // Finished with nothing to merge: it stays Ready so you can find it and follow up, and resolves after its quiet days.
-      t.settled = { kind: 'finished', at: Date.now() };
+      // Its pull request was already merged (the agent merged it itself, e.g. with gh): that counts as merged.
+      t.settled = { kind: this.prsOf(t).some((r) => r.state === 'merged') ? 'merged' : 'finished', at: Date.now() };
       void this.removeCopies(t).then(() => this.store.changed());
     } else delete t.settled;
     t.status = 'ready';
