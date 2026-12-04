@@ -23,7 +23,9 @@ for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'G
 export default defineConfig({
   root: 'src/ui',
   plugins: [react()],
-  build: { outDir: '../../dist/ui', emptyOutDir: true },
+  // The Mac app shows the UI in the system's WebKit, so an older macOS has an older Safari. This is the target Vite 5
+  // built for; Vite 7's default (Safari 16) would quietly drop older Macs.
+  build: { outDir: '../../dist/ui', emptyOutDir: true, target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'] },
   // `make dev` passes SURFERS_TOKEN, so Vite opens the browser once, already signed in.
   server: { port: 5173, strictPort: true, open: process.env.SURFERS_TOKEN ? '/?t=' + process.env.SURFERS_TOKEN : false, proxy: { '/api/': 'http://127.0.0.1:4317' } },
   // Tasks' scratch folders (scratch.ts) go in a folder of the tests' own, never next to the app's. SURFERS_GH=off: tests

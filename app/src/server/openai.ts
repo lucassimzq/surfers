@@ -129,7 +129,7 @@ export class OpenAIImages {
           hash.update(chunk);
           got += chunk.length;
           if (total) this.install.progress = Math.min(99, Math.floor((got / total) * 100));
-          if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+          if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
         }
         await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
         if (hash.digest('base64') !== want) throw new Error('The download did not match npm’s checksum, so it was thrown away');
