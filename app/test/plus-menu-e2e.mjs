@@ -76,23 +76,25 @@ async function run(mode) {
     assert.equal(await composer.locator('[data-plus-ring]').count(), 0, 'no usage ring around +');
 
     const dockText = (await dockUsage.innerText()).trim();
-    const chipBar = modelChip.locator('[data-model-usage-bar="claude"]');
-    await chipBar.waitFor();
-    const chipPct = Number(await chipBar.getAttribute('data-pct'));
+    const chipRing = modelChip.locator('[data-model-usage-ring="claude"]');
+    await chipRing.waitFor();
+    const ringBox = await chipRing.boundingBox();
+    assert.ok(Math.abs(centerY(ringBox) - centerY(mb)) <= 0.5, `14px usage ring vertically centered in model chip (${centerY(ringBox)} vs ${centerY(mb)})`);
+    const chipPct = Number(await chipRing.getAttribute('data-pct'));
     if (!mode) {
       assert.match(dockText, /61%/, 'bottom-left dock shows the fuller window (61%)');
-      assert.equal(chipPct, 61, 'model chip underline shows fuller window (61%)');
+      assert.equal(chipPct, 61, 'model chip ring shows fuller window (61%)');
       assert.equal(await modelChip.evaluate((el) => el.classList.contains('tone-close') || el.classList.contains('tone-limit')), false, 'no warning/limit tint while fine');
       assert.equal(await page.locator('[data-limit-strip]').count(), 0, 'no limit strip when not limited');
     } else if (mode === 'close') {
       assert.match(dockText, /92%/, 'bottom-left dock shows 92% when close');
-      assert.equal(chipPct, 92, 'model chip underline shows 92% when close');
+      assert.equal(chipPct, 92, 'model chip ring shows 92% when close');
       assert.equal(await modelChip.evaluate((el) => el.classList.contains('tone-close')), true, 'model chip wears close warning tint');
       assert.equal(await dockUsage.evaluate((el) => el.classList.contains('near')), true);
       assert.equal(await page.locator('[data-limit-strip]').count(), 0, 'no limit strip when close');
     } else {
       assert.match(dockText, /Back at/, 'bottom-left dock shows reset time when limited');
-      assert.equal(chipPct, 100, 'model chip underline is full (100%) when limited');
+      assert.equal(chipPct, 100, 'model chip ring is full (100%) when limited');
       assert.equal(await modelChip.evaluate((el) => el.classList.contains('tone-limit')), true, 'model chip wears limit tint');
       const strip = page.locator('[data-limit-strip="claude"]');
       await strip.waitFor();

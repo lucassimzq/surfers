@@ -6,7 +6,7 @@ import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
-import { LimitStrip, ModelUsageBar, PickerUsageCard, chipUsageInfo, useNow } from './usage';
+import { LimitStrip, ModelUsageRing, PickerUsageCard, chipUsageInfo, useNow } from './usage';
 import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
@@ -1637,14 +1637,14 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
   );
 }
 
-/** The inline model chip inside the message box: the AI's mark, model name, effort, and slim 2px plan usage underline. */
+/** The inline model chip inside the message box: the AI's mark, model name, effort, and crisp 14px plan usage ring. */
 function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
   const { name, off } = useModelChoice(ctx, agent, model, effort, path);
   return (
     <>
       <AgentMark id={agent} />
       <span className={'model-chip-t' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
-      <ModelUsageBar ctx={ctx} agent={agent} />
+      <ModelUsageRing ctx={ctx} agent={agent} />
     </>
   );
 }
