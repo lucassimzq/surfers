@@ -176,6 +176,33 @@ extension Words {
     }
 }
 
+/// How a question's answers are laid out on Home's compact card.
+enum QuestionLook {
+    struct Compact: Equatable {
+        /// Side by side, as buttons.
+        var row: [Int] = []
+        /// One under the other, as buttons, one line each.
+        var stack: [Int] = []
+        /// Words only, under the buttons.
+        var small: [Int] = []
+        /// Answers left out here: they are on the task.
+        var more = 0
+    }
+
+    /// The most answers stacked on a compact card.
+    static let stackLimit = 3
+
+    /// A permission puts its first and last answers (Allow, Deny) side by side and the ones between ("Always allow…")
+    /// as words under them. One or two short answers sit side by side. Anything else stacks, three at most.
+    static func compact(kind: String, options: [String]) -> Compact {
+        let n = options.count
+        if kind == "permission", n >= 2 { return Compact(row: [0, n - 1], small: Array(1..<(n - 1))) }
+        if n <= 2, !options.contains(where: { $0.count > 14 }) { return Compact(row: Array(0..<n)) }
+        let shown = min(n, stackLimit)
+        return Compact(stack: Array(0..<shown), more: n - shown)
+    }
+}
+
 /// The project's task sheet, opened from a project's counts on Home or the name pill in a task: the open tasks
 /// grouped needs you first (what you came for), then working, then ready; Resolved folded into one line.
 enum TaskSheetLook {
@@ -221,6 +248,13 @@ enum TaskSheetLook {
             default: return "\(c.count) \(c.kind.word.lowercased())"
             }
         }.joined(separator: ", ")
+    }
+
+    /// Under the Tasks tab's title: how many are open, and across how many crew members.
+    static func subtitle(open: Int, crew: Int) -> String {
+        if open == 0 { return "All clear" }
+        if crew <= 1 { return open == 1 ? "1 open" : "\(open) open" }
+        return "\(open) open across \(crew) crew members"
     }
 
     /// How many tasks are not resolved.
@@ -323,7 +357,14 @@ enum HeaderPill {
     static let side: Double = 84
     static let minWidth: Double = 120
 
-    static func maxWidth(screen: Double) -> Double { max(minWidth, screen - 2 * side) }
+    /// What the back button's unread count (or yellow dot) adds to its width, sitting after the face.
+    static let badgeRoom: Double = 14
+
+    /// `badge`: the back button shows a count or dot after the face. The pill is centred, so it gives that room up on
+    /// both sides and never runs under the back button.
+    static func maxWidth(screen: Double, badge: Bool = false) -> Double {
+        max(minWidth, screen - 2 * (side + (badge ? badgeRoom : 0)))
+    }
 }
 
 /// Mark as resolved in the task's … menu, with the Mac's rules: hidden on a Resolved task, and only a Working task

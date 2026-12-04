@@ -304,7 +304,7 @@ struct ThreadScreen: View, Equatable {
                     progress: look.total > 0 ? (look.done, look.total) : nil
                 )
                 Composer(
-                    placeholder: "Reply in this thread · @ for one crew member",
+                    placeholder: ComposerWords.thread,
                     draftKey: draftKey,
                     // A group keeps its own files and gives them to the bots that pick up the thread.
                     projectId: group.id,
@@ -400,12 +400,13 @@ struct ThreadRows: View, Equatable {
         for m in msgs where m.role == "assistant" { if let b = m.botId { latestOf[b] = m.id } }
         let groupedIds = Self.groupedIds(msgs: msgs, from: from, under: under)
         return ForEach(Array(msgs.enumerated().dropFirst(from)), id: \.element.id) { i, m in
-            if let stamp = Stamp.before(msgs, i) {
+            let stamp = Stamp.before(msgs, i)
+            if let stamp {
                 Text(stamp).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
             }
             let bit = under[m.id]
             let isGrouped = groupedIds.contains(m.id)
-            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, bit: bit, marks: ThreadMarks(bit, version: version, older: older))
+            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, stamped: stamp != nil, bit: bit, marks: ThreadMarks(bit, version: version, older: older))
                 .equatable()
                 .padding(.top, isGrouped ? -14 : 0)
                 .background {
@@ -458,6 +459,8 @@ struct ThreadRow: View, Equatable {
     let pickable: Bool
     let latest: Bool
     var grouped = false
+    /// A time line sits right above it (your bubble then doesn't repeat the time).
+    var stamped = false
     let bit: ThreadPlace.Bit?
     let marks: ThreadMarks
 
@@ -465,7 +468,7 @@ struct ThreadRow: View, Equatable {
         let _ = Redraws.note("ThreadRow")
         let _ = Redraws.note("ThreadRow#" + message.id)
         VStack(alignment: .leading, spacing: 8) {
-            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest, grouped: grouped)
+            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest, grouped: grouped, stamped: stamped)
             if let bit, !bit.isEmpty {
                 ThreadBits(bit: bit, thread: thread, marks: marks)
                     .padding(.leading, ThreadView.indent)
@@ -477,7 +480,7 @@ struct ThreadRow: View, Equatable {
     /// where to send a tap, for the group's faces and name, and for the plan on the plan card.
     nonisolated static func == (a: ThreadRow, b: ThreadRow) -> Bool {
         MainActor.assumeIsolated {
-            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest && a.grouped == b.grouped
+            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest && a.grouped == b.grouped && a.stamped == b.stamped
                 && a.bit == b.bit && a.marks == b.marks && same(a.thread, b.thread) && same(a.group, b.group)
         }
     }
@@ -501,6 +504,7 @@ struct ThreadItem: View {
     var latest = false
     /// Consecutive reply from the same crew member: skips repeated face and name.
     var grouped = false
+    var stamped = false
     @State private var showModel = false
 
     var body: some View {
@@ -531,7 +535,7 @@ struct ThreadItem: View {
             Text(message.text).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: .infinity)
         case "user":
             // Your messages sit on the right in the ink bubble, matching 1-on-1 chats and the Mac (owner's pick, 2026-12-03).
-            MessageRow(message: message, quoteKey: quoteKey)
+            MessageRow(message: message, quoteKey: quoteKey, stamped: stamped)
         default:
             MessageRow(message: message, quoteKey: nil)
         }
@@ -594,7 +598,7 @@ struct MadeImageCard: View {
 
     var body: some View {
         if let file = message.attachments?.first {
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
             Button { store.artifactSmall = false; store.openArtifact = message } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     ArtifactThumb(message: message, file: file, kind: .image)
@@ -751,8 +755,8 @@ struct ComputerCard: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
         }
         .buttonStyle(CardPress(radius: 12))
         .accessibilityLabel("\(bot.name) is using \(name ?? "its computer")")
@@ -789,6 +793,7 @@ struct ThreadPills: View {
                         Button { sheet = .apps } label: {
                             pill {
                                 Image(systemName: "square.grid.2x2").foregroundStyle(Theme.app)
+                                Text("Apps").foregroundStyle(Theme.ink2)
                                 Text("\(appCount)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
                             }
                         }
@@ -799,6 +804,7 @@ struct ThreadPills: View {
                         Button { sheet = .artifacts } label: {
                             pill {
                                 Image(systemName: "doc.text").foregroundStyle(Theme.ink2)
+                                Text("Artifacts").foregroundStyle(Theme.ink2)
                                 Text("\(made.count)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
                             }
                         }
@@ -834,9 +840,6 @@ struct ThreadPills: View {
 
     private func pill<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         HStack(spacing: 6) { content() }
-            .font(.footnote.weight(.medium))
-            .padding(.horizontal, 13)
-            .frame(minHeight: 34)
     }
 
     private var prsPill: some View {
@@ -848,6 +851,7 @@ struct ThreadPills: View {
             pill {
                 Image(systemName: tone == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
                     .foregroundStyle(tone == nil ? Theme.ink2 : Theme.pr(tone))
+                Text("PRs").foregroundStyle(Theme.ink2)
                 Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
                 if fails > 0 {
                     Text("· \(fails) failing").fontWeight(.semibold).foregroundStyle(Theme.del)
@@ -865,6 +869,7 @@ struct ThreadPills: View {
         let label = pill {
             if computerLive { Circle().fill(Theme.add).frame(width: 7, height: 7).accessibilityHidden(true) }
             Image(systemName: "display").foregroundStyle(Theme.ink2)
+            Text("Sandbox").foregroundStyle(Theme.ink2)
         }
         if computers.count == 1, let b = computers.first {
             Button { openRoute(.sandbox(b.id)) } label: { label }
@@ -921,6 +926,7 @@ struct ThreadArtifactsSheet: View {
         }
         .tint(Theme.ink)
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)
     }
 }
@@ -971,6 +977,7 @@ struct ThreadProgressSheet: View {
         }
         .tint(Theme.ink)
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)
     }
 }
@@ -1066,6 +1073,7 @@ struct ReplyModelSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
     }
 
     @ViewBuilder
@@ -1101,7 +1109,7 @@ struct ReplyModelSheet: View {
                 .foregroundStyle(Theme.sigInk)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                 .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
             }
         } header: {

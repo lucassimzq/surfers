@@ -60,6 +60,13 @@ Everything that deletes or merges asks first.
 
 Left on the Mac on purpose, and the Mac refuses them from a phone: your Claude key and sign-ins, the MCP server library (adding, removing, signing in), installing or removing a sandbox, and the Mac's own sign-in.
 
+## Share to Surfers, and the widget
+
+- **Share from another app.** In Photos, Safari or Files, tap Share, then Surfers. Pick a crew member or a group, add a note, Send. The Share extension can't reach your Mac itself (the connection and its keys live in the app), so it keeps what you shared on the phone and the app sends it the next time you open it, the same way as a file attached with "+". Up to 10 files, 30 MB each.
+- **Widget.** A small Home Screen widget and two Lock Screen ones show "2 need you · 3 working". The app updates the numbers while it is open; iOS decides when the widget redraws, so it can be a little behind.
+
+Both read a small file the app keeps in an App Group (`group.com.heysurfers.ios`): three counts and the names of your crew members and groups, nothing else. Signing out removes it. `make phone` needs a paid Apple Developer team that can make the App Group and the two new bundle ids (`com.heysurfers.ios.share`, `com.heysurfers.ios.widget`); Xcode's automatic signing sets them up.
+
 ## Not there yet
 
 - Face ID before Allow, merge or delete.

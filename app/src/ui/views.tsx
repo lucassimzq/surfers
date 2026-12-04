@@ -286,7 +286,7 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
           : b.why === 'off'
           ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. Your message is saved and sends as soon as an AI is ready.`
           : b.why === 'error'
-          ? `${b.error || 'Something went wrong.'} Your message is saved — try again or run it on another AI.`
+          ? `${b.error || 'Something went wrong.'} Your message is saved. Try again or run it on another AI.`
           : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}Your message is saved${resets ? ' and sends then by itself' : ''}, or run it on another AI now.`}
       </p>
       <div className="block-acts">
@@ -1073,7 +1073,7 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
           <button className="btn" data-take-over onClick={takeOver}>
             {q.computer?.site ? 'Take over to sign in' : 'Take over'}
           </button>
-          <button className="btn quiet" {...sendingProps('Done — hand back')} onClick={(e) => (e.stopPropagation(), void answer('Done — hand back'))}>Done — hand back</button>
+          <button className="btn quiet" {...sendingProps('Done — hand back')} onClick={(e) => (e.stopPropagation(), void answer('Done — hand back'))}>Done, hand back</button>
           <button className="btn quiet" {...sendingProps('Skip for now')} onClick={(e) => (e.stopPropagation(), void answer('Skip for now'))}>Skip for now</button>
         </span>
       </>
@@ -1215,6 +1215,7 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
         >
           <Icon name="square-kanban" size={14} />
           <b>{tasks.length}</b>
+          <span className="pill-word">{tasks.length === 1 ? 'task' : 'tasks'}</span>
           {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-hidden="true" />}
         </button>
       )}
@@ -1229,6 +1230,7 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
       <ArtifactsPill msgs={msgs} open={open === 'artifacts'} onToggle={() => setOpen(open === 'artifacts' ? '' : 'artifacts')} onClose={() => setOpen('')} />
       {shown === 'tasks' && (
         <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Open tasks">
+          <div className="prlist-head"><span>Open tasks</span></div>
           {tasks.length === 0 && <div className="empty-pop">No open tasks.</div>}
           {tasks.map((t) => (
             <button key={t.id} className="poprow" onClick={() => (setOpen(''), ctx.openTask(t.id))} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
@@ -1254,7 +1256,7 @@ export function UserMessage({ m, className = '', onLink, thread, mentions, child
       <span className="msg-time" title={stampLabel(m.at)}>{messageTime(m.at)}</span>
       <span
         className={'msg-ticks' + (isRead ? ' read' : '')}
-        title={isRead ? 'Read by agent' : m.waiting ? 'Waiting to send' : 'Sent — not read yet'}
+        title={isRead ? 'Read by agent' : m.waiting ? 'Waiting to send' : 'Sent, not read yet'}
         aria-label={isRead ? 'Read by agent' : 'Sent, not read yet'}
       >
         <Icon name={isRead ? 'ticks' : 'tick'} size={13} sw={1.9} />

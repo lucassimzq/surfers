@@ -75,7 +75,7 @@ export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; g
 }
 
 /** A group in the sidebar. Shows live working dots & preview when crew are running threads in parallel. */
-export function GroupRow({ ctx, group, open, onOpen, onMenu }: { ctx: Ctx; group: Group; open: boolean; onOpen: () => void; onMenu: () => MenuItem[] }) {
+export function GroupRow({ ctx, group, open, min, onOpen, onMenu }: { ctx: Ctx; group: Group; open: boolean; /** The sidebar is folded to faces: the name moves to a tooltip. */ min?: boolean; onOpen: () => void; onMenu: () => MenuItem[] }) {
   const { snap } = ctx;
   const threads = (snap.threads || []).filter((th) => th.groupId === group.id);
   const fresh = open ? 0 : unreadIn(group, threads, snap.messages);
@@ -85,8 +85,10 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu }: { ctx: Ctx; group
   return (
     <div className="pgroup">
       <button
-        className={'prow' + (fresh ? ' has-new' : '') + (working ? ' is-working' : '')}
+        className={'prow' + (fresh || group.unread ? ' has-new' : '') + (working ? ' is-working' : '') + (needs ? ' has-needs' : '')}
         aria-current={open ? 'page' : undefined}
+        data-tip={min ? group.name : undefined}
+        aria-label={min ? group.name + (fresh ? `, ${fresh} new` : '') + (needs ? ', needs you' : '') : undefined}
         onClick={onOpen}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -98,6 +100,7 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu }: { ctx: Ctx; group
         <span className="prow-main">
           <span className="prow-top">
             <span className="prow-name">{group.name}</span>
+            {group.pinnedAt && <Icon name="pin" size={11} className="prow-pin" label="Pinned" />}
             <span className="prow-when">{when(group.lastActivity)}</span>
           </span>
           <span className="prow-line">
@@ -110,7 +113,7 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu }: { ctx: Ctx; group
               <span>{replyText(group.lastLine)}</span>
             )}
             {live.workingCount > 1 && <span className="wb" title={`${live.workingCount} threads working`}>{live.workingCount}</span>}
-            {fresh > 0 && <span className="nb">{fresh > 99 ? '99+' : fresh}</span>}
+            {fresh > 0 ? <span className="nb">{fresh > 99 ? '99+' : fresh}</span> : group.unread && <span className="nb nb-dot" aria-label="Marked unread" />}
             {needs && <span className="dot" aria-label="Needs you" />}
           </span>
         </span>
@@ -555,6 +558,10 @@ export function GroupMain({
     if (!groupNew || promoted || document.visibilityState !== 'visible') return;
     void api('POST', `/api/groups/${group.id}/seen`).catch(() => {});
   }, [groupNew, promoted, group.id]);
+  // Opening the group clears your own "Mark as unread".
+  useEffect(() => {
+    if (group.unread) void api('POST', `/api/groups/${group.id}/seen`).catch(() => {});
+  }, [group.id]);
   useEffect(() => {
     if (!th || !threadNew || document.visibilityState !== 'visible') return;
     void api('POST', `/api/threads/${th.id}/seen`).catch(() => {});
@@ -1077,11 +1084,10 @@ function GroupSidePanel({
               </div>
             )}
 
-            <div className="pn-danger">
-              <button type="button" className="linkbtn au-red" onClick={onDeleteGroup} data-gp-delete>
-                Delete group…
-              </button>
-            </div>
+            {/* The same quiet row as Delete crew member… in Details. */}
+            <button type="button" className="ps-delete" onClick={onDeleteGroup} data-gp-delete>
+              Delete group…
+            </button>
           </div>
         ))}
       </div>
@@ -1559,6 +1565,7 @@ function ProgressPill({ ctx, tasks, open, onToggle }: { ctx: Ctx; tasks: Task[];
       <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`Progress, ${all.filter((x) => x.done).length} of ${all.length} done`} data-tip="Progress">
         <ProgressRing done={all.filter((x) => x.done).length} total={all.length} size={14} />
         <b>{all.filter((x) => x.done).length}/{all.length}</b>
+        <span className="pill-word">steps</span>
       </button>
       {shown && (
         <Glide items=".g-progress-bot" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Progress">

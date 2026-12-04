@@ -273,7 +273,7 @@ function remove(d: RelayDeviceView, done: (v: RelayView) => void) {
 function signOut(done: (v: RelayView) => void) {
   confirmFirst({
     title: 'Sign out of Surfers?',
-    body: <>Your iPhone stops reaching this {MAC}. Your projects stay here. You'll sign in again to keep using Surfers.</>,
+    body: <>Your iPhone stops reaching this {MAC}. Your crew stays here. You'll sign in again to keep using Surfers.</>,
     action: 'Sign out',
     done: 'Signed out',
     run: () => api<RelayView>('POST', '/api/relay/sign-out').then(done),
@@ -284,7 +284,7 @@ function deleteAccount(v: RelayView, done: (v: RelayView) => void) {
   const others = v.devices.some((d) => !d.me);
   confirmFirst({
     title: 'Delete your Surfers account?',
-    body: <>This signs out {others ? `your other devices and this ${MAC}` : `this ${MAC}`} and erases your account from our servers. Your projects and chats stay on this {MAC}.</>,
+    body: <>This signs out {others ? `your other devices and this ${MAC}` : `this ${MAC}`} and erases your account from our servers. Your crew and chats stay on this {MAC}.</>,
     action: 'Delete account',
     done: 'Deleted your Surfers account',
     run: () => api<RelayView>('DELETE', '/api/relay/account').then(done),

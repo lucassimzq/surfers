@@ -286,7 +286,7 @@ export function ProjectSettings({
         </button>
       </div>
       <div>
-        <div className="gcap"><span>Folders it works with</span><button type="button" className="linkbtn inline" onClick={() => setPage('repos')}>Repos &amp; clone</button></div>
+        <div className="gcap"><span>Folders it works with</span>{/* With a repo, More has the Repos & PRs row for the same page: one door, not two. */}{!repos && <button type="button" className="linkbtn inline" onClick={() => setPage('repos')}>Clone a repo</button>}</div>
         <FolderChips ctx={ctx} project={project} />
       </div>
       <div>

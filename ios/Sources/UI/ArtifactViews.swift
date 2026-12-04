@@ -12,13 +12,15 @@ struct ArtifactCard: View {
     let message: Message
     /// How many times it was shown in this chat with this title.
     var version = 1
+    /// The icon's column, growing with the text so a large title never runs into it.
+    @ScaledMetric(relativeTo: .subheadline) private var iconColumn: CGFloat = 20
 
     private var app: Bool { Apps.isApp(message) }
 
     var body: some View {
         if let file = message.attachments?.first {
             let kind = FileKind(name: file.name)
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
             Button { store.artifactSmall = false; store.openArtifact = message } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     ArtifactThumb(message: message, file: file, kind: kind)
@@ -32,7 +34,7 @@ struct ArtifactCard: View {
                             Image(systemName: ArtifactWords.icon(kind))
                                 .font(.subheadline)
                                 .foregroundStyle(Theme.ink2)
-                                .frame(width: 20)
+                                .frame(width: iconColumn)
                         }
                         VStack(alignment: .leading, spacing: 1) {
                             if app { AppTag(updated: version > 1) }
@@ -264,6 +266,7 @@ struct ArtifactLayer: View {
                     .background { Theme.bg.opacity(small ? 0 : 1).ignoresSafeArea() }
                     .shadow(color: .black.opacity(small ? 0.22 : 0), radius: 14, y: 6)
                     .overlay(alignment: .topLeading) { if small && !spot.tucked { pipClose } }
+                    .overlay(alignment: .topTrailing) { if small && !spot.tucked { pipGrow } }
                     .overlay(alignment: spot.right ? .leading : .trailing) { if small && spot.tucked { tab } }
                     .contentShape(Rectangle())
                     .gesture(small ? pipGestures(pip: pip, area: area) : nil)
@@ -280,15 +283,28 @@ struct ArtifactLayer: View {
 
     private var pipClose: some View {
         Button { store.openArtifact = nil } label: {
-            Image(systemName: "xmark")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(.black.opacity(0.55), in: Circle())
-                .padding(6)
-                .contentShape(Rectangle())
+            pipGlyph("xmark")
         }
         .accessibilityLabel("Close")
+    }
+
+    /// Back to full screen. A tap anywhere on the small window does it too; this says so.
+    private var pipGrow: some View {
+        Button { grow() } label: {
+            pipGlyph("arrow.up.left.and.arrow.down.right")
+        }
+        .accessibilityLabel("Open full screen")
+    }
+
+    /// A small dark circle on the small window, with a full 44pt to the finger.
+    private func pipGlyph(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .background(.black.opacity(0.55), in: Circle())
+            .frame(width: Theme.hit, height: Theme.hit)
+            .contentShape(Rectangle())
     }
 
     /// What shows of a window tucked into the edge: a grabber on the inside half.
@@ -394,7 +410,7 @@ struct ArtifactScreen: View {
     private var header: some View {
         HStack(spacing: 8) {
             Button { store.openArtifact = nil } label: {
-                Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                Image(systemName: "xmark").font(.body.weight(.semibold)).barCircle()
             }
             .accessibilityLabel("Close")
             HStack(spacing: 8) {
@@ -409,7 +425,7 @@ struct ArtifactScreen: View {
             }
             .frame(maxWidth: .infinity)
             Button { shrink() } label: {
-                Image(systemName: "pip.enter").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                Image(systemName: "pip.enter").font(.body.weight(.semibold)).barCircle()
             }
             .accessibilityLabel("Picture in picture")
             .accessibilityHint("Keeps it small over the chat")
@@ -462,7 +478,7 @@ struct ArtifactScreen: View {
                         Button("Share", systemImage: "square.and.arrow.up") { sharing = SharedFile(url: local) }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).barCircle()
                 }
                 .accessibilityLabel("More")
                 Button { setCommenting(!commenting) } label: {
@@ -510,7 +526,7 @@ struct ArtifactScreen: View {
     private var placeholder: String {
         if let n = pending, let p = pins.first(where: { $0.n == n }) { return p.what.isEmpty ? "Note \(n)" : "Note on \(p.what)" }
         if !notes.isEmpty { return "Add a message, or send" }
-        return commenting ? "Tap the artifact to pin a note" : "Reply about \(message.text)"
+        return commenting ? ComposerWords.pinning : ComposerWords.artifact
     }
 
     private var canSend: Bool {
@@ -1194,6 +1210,7 @@ struct AppsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
     }
 }
 
@@ -1232,6 +1249,7 @@ struct GroupAppsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
     }
 
     private func row(_ a: Apps.BotApp, who: String?) -> some View {

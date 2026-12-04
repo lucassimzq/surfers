@@ -216,7 +216,7 @@ struct GroupView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 // Posting starts a thread and keeps you here, as in a team chat: the post shows at the bottom.
-                Composer(placeholder: "Message the team · @ for one crew member", draftKey: draftKey, projectId: group.id, mentions: members, mentionModels: Dictionary(uniqueKeysWithValues: members.map { ($0.id, Groups.model(of: $0, tasks: [])) })) { text, files in
+                Composer(placeholder: ComposerWords.group, draftKey: draftKey, projectId: group.id, mentions: members, mentionModels: Dictionary(uniqueKeysWithValues: members.map { ($0.id, Groups.model(of: $0, tasks: [])) })) { text, files in
                     await store.post(in: group, text, files: files, models: store.tapsToSend(draftKey, text: text, bots: members)) != nil
                 }
                 .equatable()
@@ -368,7 +368,7 @@ struct MentionSuggestions: View {
     private static let row: CGFloat = 50
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         Group {
             if bots.count + (everyone ? 1 : 0) > 4 {
                 ScrollView { rows }.frame(height: Self.row * 4.5)

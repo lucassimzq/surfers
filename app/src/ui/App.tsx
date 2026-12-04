@@ -108,6 +108,25 @@ export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [acc, setAcc] = useState<AccountsView | null>(null);
   const [pid, setPid] = useState<string | null>(recall('surfers-project'));
+  // The sidebar folds to faces only: by itself in a narrow window, or by hand with ⌘\ ('min' or 'open' then wins).
+  const [sideSet, setSideSet] = useState<string | null>(recall('surfers-side'));
+  const [narrow, setNarrow] = useState(() => typeof matchMedia === 'function' && matchMedia('(max-width: 959px)').matches);
+  useEffect(() => {
+    const mq = matchMedia('(max-width: 959px)');
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const sideMin = sideSet === 'min' || (sideSet !== 'open' && narrow);
+  const foldSide = () => {
+    const next = sideMin ? 'open' : 'min';
+    // Back to following the window's width when the choice matches what the width would do anyway.
+    const v = (next === 'min') === narrow ? null : next;
+    remember('surfers-side', v);
+    setSideSet(v);
+  };
+  const foldRef = useRef(foldSide);
+  foldRef.current = foldSide;
   // A group open in the sheet instead of a bot, and the thread open in it (null: its list of threads).
   const [gid, setGid] = useState<string | null>(recall('surfers-group'));
   // The thread open in each group and the task open in each bot, so coming back to one opens it as you left it.
@@ -437,12 +456,18 @@ export function App() {
       if (cmd(e) && e.key === 'k') {
         e.preventDefault();
         setPalette((o) => !o);
+      } else if (cmd(e) && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setModal('newgroup');
       } else if (cmd(e) && !e.altKey && e.key === 'n') {
         e.preventDefault();
         setModal('newbot');
       } else if (cmd(e) && e.key === ',') {
         e.preventDefault();
         setModal('settings');
+      } else if (cmd(e) && !e.altKey && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        foldRef.current();
       } else keys.current(e);
     };
     // ⌘I toggles Details from anywhere, the message box too: caught before the box's own ⌘I (italic) sees it.
@@ -509,6 +534,8 @@ export function App() {
     if (arrived.current !== project.id) {
       arrived.current = project.id;
       setNewSince(leadNew ? { pid: project.id, at: project.seenAt ?? 0 } : (n) => (n?.pid === project.id ? n : null));
+      // Opening it again clears your own "Mark as unread" (marking the open one keeps its dot until you come back).
+      if (project.unread && !leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
     }
     if (leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
   }, [project, looking, chatShown, leadNew]);
@@ -737,6 +764,10 @@ export function App() {
       { label: 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showPanel('details')) },
       ...(show.length ? ['-' as const, ...show] : []),
       '-',
+      { label: p.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt })) },
+      ...(p.unread ? [] : [{ label: 'Mark as unread', run: () => void run(() => api('POST', `/api/projects/${p.id}/unread`)) }]),
+      { label: p.muted ? 'Turn notifications on' : 'Mute notifications', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { muted: !p.muted })) },
+      '-',
       { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)) },
       { label: 'Hide from sidebar', run: () => hideProject(p) },
       '-',
@@ -783,6 +814,9 @@ export function App() {
       },
     },
     '-',
+    { label: g.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/groups/${g.id}`, { pinned: !g.pinnedAt })) },
+    ...(g.unread ? [] : [{ label: 'Mark as unread', run: () => void run(() => api('POST', `/api/groups/${g.id}/unread`)) }]),
+    '-',
     {
       label: 'Delete group…',
       danger: true,
@@ -800,6 +834,8 @@ export function App() {
   };
   // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
   const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : projectUnread(p, { messages: leadMessages(snap.messages, p.id), tasks: snap.tasks }));
+  // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
+  const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
@@ -807,8 +843,10 @@ export function App() {
     return (
       <>
         <RowTag
-          className={'prow' + (fresh ? ' has-new' : '')}
+          className={'prow' + (fresh || marked(p, open) ? ' has-new' : '') + (needs(p) ? ' has-needs' : '')}
           aria-current={open ? 'page' : undefined}
+          data-tip={sideMin ? p.name : undefined}
+          aria-label={sideMin ? p.name + (fresh ? `, ${fresh} new` : '') + (needs(p) ? ', needs you' : '') : undefined}
           {...(renaming === p.id ? {} : { onClick: () => pick(p), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
           <ProjectAvatar project={p} size={40} running={busy(p)} />
@@ -825,11 +863,13 @@ export function App() {
               ) : (
                 <span className="prow-name">{p.name}</span>
               )}
+              {p.pinnedAt && <Icon name="pin" size={11} className="prow-pin" label="Pinned" />}
+              {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
               <span className="prow-when">{when(p.lastActivity)}</span>
             </span>
             <span className="prow-line">
               <span>{blockedLine(p) || replyText(p.lastLine)}</span>
-              {fresh > 0 && <Badge n={fresh} />}
+              {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
               {needs(p) && <span className="dot" aria-label="Needs you" />}
             </span>
           </span>
@@ -877,7 +917,7 @@ export function App() {
   };
   const sideRow = (x: (typeof sideItems)[number]) =>
     x.g ? (
-      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
+      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} min={sideMin} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
     ) : x.p ? (
       row(x.p)
     ) : null;
@@ -894,7 +934,7 @@ export function App() {
   );
 
   return (
-    <div className="app">
+    <div className={'app' + (sideMin ? ' side-min' : '')}>
       <nav className="side" aria-label="Active chats">
         {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
         <div className="side-bar" data-tauri-drag-region="deep">
@@ -921,7 +961,7 @@ export function App() {
                 r.left,
                 r.bottom + 6,
                 [
-                  { label: 'New group', run: () => setModal('newgroup') },
+                  { label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') },
                   { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') },
                   ...dmItems,
                 ],

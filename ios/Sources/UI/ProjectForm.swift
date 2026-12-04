@@ -309,7 +309,7 @@ struct ProjectSettings: View {
             .navigationTitle("Crew member settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .confirmationDialog("Delete \u{201C}\(project.name)\u{201D}?", isPresented: $asking, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { delete() }
@@ -743,7 +743,7 @@ struct FolderPicker: View {
                 list = next
                 failed = nil
             } catch {
-                failed = error.localizedDescription
+                failed = MacAPI.why(error)
             }
             loading = false
         }

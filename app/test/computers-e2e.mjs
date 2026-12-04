@@ -130,7 +130,7 @@ try {
     if (!(await hp.locator('.panel.open').count())) await hp.locator('.head-pill').click();
     await hp.locator('[data-computer-button]').click();
     if (scheme === 'light') {
-      await hp.getByText('Pick the sandbox this project uses').waitFor();
+      await hp.getByText('Pick the sandbox this crew member uses').waitFor();
       await hp.screenshot({ path: path.join(shots, 'no-sandbox-picked.png') });
     }
     await hp.locator('[data-computer-picker]').first().click();

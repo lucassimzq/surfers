@@ -925,6 +925,11 @@ export async function startApp(opts: AppOptions = {}) {
     ['PATCH', /^\/api\/settings$/, async (_m, b) => {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
+      if (b.notify && typeof b.notify === 'object') {
+        const n = { ...next.notify };
+        for (const k of ['needs', 'ready', 'done'] as const) if (typeof b.notify[k] === 'boolean') n[k] = b.notify[k];
+        next.notify = n;
+      }
       const modeChanged = (b.appUpdates === 'auto' || b.appUpdates === 'ask' || b.appUpdates === 'download') && b.appUpdates !== next.appUpdates;
       if (modeChanged) next.appUpdates = b.appUpdates;
       store.data.settings = next;
@@ -1032,6 +1037,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/threads\/([\w-]+)\/resolve$/, async (m) => orch.resolveThread(m[1])],
     // Unread badges: the window tells the server what you have looked at.
     ['POST', /^\/api\/projects\/([\w-]+)\/seen$/, async (m) => orch.seenProject(m[1])],
+    ['POST', /^\/api\/(?:projects|groups)\/([\w-]+)\/unread$/, async (m) => orch.markUnread(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/seen$/, async (m) => orch.seenTask(m[1])],
     ['DELETE', /^\/api\/tasks\/([\w-]+)$/, async (m) => orch.deleteTask(m[1])],
     // An image an agent made: once more with the same prompt, show it in Finder, or copy it.

@@ -94,6 +94,16 @@ final class FakeMac: @unchecked Sendable {
             try? await Task.sleep(for: .milliseconds(80))
             return (200, Data(#"{"id":"t_new"}"#.utf8))
         }
+        // A file attached to a chat: the Mac answers with what it kept.
+        if method == "POST", path.hasSuffix("/uploads") {
+            let n = lock.withLock { () -> Int in seq += 1; return seq }
+            return (200, Data(#"{"id":"f_up\#(n)","name":"upload","size":\#(body?.count ?? 0)}"#.utf8))
+        }
+        // A post in a group starts a thread, which the Mac answers with.
+        if method == "POST", path.hasPrefix("/api/groups/"), path.hasSuffix("/messages") {
+            let gid = String(path.split(separator: "/")[2])
+            return (200, Data(#"{"id":"th_new","groupId":"\#(gid)"}"#.utf8))
+        }
         if method == "POST", path.hasSuffix("/messages"), let text = json["text"] as? String {
             let parts = path.split(separator: "/")
             let pid = parts.count > 2 ? String(parts[2]) : ""

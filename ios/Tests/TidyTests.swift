@@ -52,6 +52,8 @@ final class TidyTests: XCTestCase {
     func testPillKeepsRoomForBothSides() {
         XCTAssertEqual(HeaderPill.maxWidth(screen: 393), 225)
         XCTAssertEqual(HeaderPill.maxWidth(screen: 200), HeaderPill.minWidth)
+        // A count on the back button takes room: the centred pill gives it up on both sides.
+        XCTAssertEqual(HeaderPill.maxWidth(screen: 393, badge: true), 225 - 2 * HeaderPill.badgeRoom)
     }
 
     func testLongTaskNameStaysInsideThePill() {
@@ -59,7 +61,7 @@ final class TidyTests: XCTestCase {
         let pill = UIHostingController(rootView: NamePill(title: long, status: "working") {})
         let size = pill.sizeThatFits(in: CGSize(width: 2000, height: 200))
         XCTAssertLessThanOrEqual(size.width, HeaderPill.maxWidth(screen: NamePill<EmptyView>.screenWidth) + 0.5, "the name ends in … instead of pushing past the buttons")
-        XCTAssertLessThanOrEqual(size.height, 40, "one line")
+        XCTAssertLessThanOrEqual(size.height, Theme.hit, "one line, as tall as the back and ⋯ buttons beside it")
 
         let short = UIHostingController(rootView: NamePill(title: "Dark icons", status: "ready") {})
         XCTAssertLessThan(short.sizeThatFits(in: CGSize(width: 2000, height: 200)).width, 160, "a short name hugs its text")

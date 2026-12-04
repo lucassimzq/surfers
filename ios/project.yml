@@ -19,6 +19,8 @@ targets:
       - path: Sources
     dependencies:
       - target: NotifyExtension
+      - target: ShareExtension
+      - target: WidgetExtension
     settings:
       base:
         PRODUCT_NAME: Surfers
@@ -40,6 +42,8 @@ targets:
         CFBundleDisplayName: Surfers
         CFBundleName: Surfers
         UILaunchScreen: {}
+        # Take photo in a chat's "+" menu.
+        NSCameraUsageDescription: Take a photo to attach to your message.
         # Pacifico (OFL, Sources/Fonts/Pacifico-OFL.txt): the "Surfers" in the welcome motto.
         UIAppFonts:
           - Pacifico-Regular.ttf
@@ -83,6 +87,60 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+  # Share to Surfers from other apps. It keeps what you shared in the App Group folder; the app sends it when it opens
+  # (Sources/Model/ShareInbox.swift). The App Group is in Entitlements/Shared.entitlements and the app's own.
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+      - path: ExtensionShared
+      - path: Sources/Model/Glance.swift
+      - path: Sources/Model/ShareInbox.swift
+    settings:
+      base:
+        PRODUCT_NAME: SurfersShare
+        PRODUCT_BUNDLE_IDENTIFIER: com.heysurfers.ios.share
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Shared.entitlements
+        SKIP_INSTALL: YES
+    info:
+      path: Support/ShareExtension-Info.plist
+      properties:
+        CFBundleDisplayName: Surfers
+        CFBundleName: Surfers
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+  # The Home Screen and Lock Screen widget: "2 need you · 3 working", from the counts the app keeps in the App Group
+  # folder (Sources/Model/Glance.swift).
+  WidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WidgetExtension
+      - path: ExtensionShared
+      - path: Sources/Model/Glance.swift
+    settings:
+      base:
+        PRODUCT_NAME: SurfersWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.heysurfers.ios.widget
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Shared.entitlements
+        SKIP_INSTALL: YES
+    info:
+      path: Support/WidgetExtension-Info.plist
+      properties:
+        CFBundleDisplayName: Surfers
+        CFBundleName: Surfers
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   SurfersTests:
     type: bundle.unit-test
     platform: iOS

@@ -187,7 +187,8 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
                   <span className="dv-spin" aria-hidden="true" />
                 ) : (
                   <>
-                    <button className="btn small" onClick={() => connectAgent('codex', 'plan')} data-connect="codex">ChatGPT</button>
+                    {/* Every AI gets the same quiet button: none is the app's pick. */}
+                    <button className="btn small quiet" onClick={() => connectAgent('codex', 'plan')} data-connect="codex">ChatGPT</button>
                     <button className="btn small quiet" onClick={() => connectAgent('claude', 'plan')} data-connect="claude">Claude</button>
                     <button className="btn small quiet" onClick={() => ctx.openSettings('models')}>More</button>
                   </>
@@ -204,7 +205,7 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
                 <span className="su-ic" aria-hidden="true"><Icon name={where.kind === 'none' ? 'folder' : 'git-branch'} size={15} /></span>
                 <span className="frow-name">
                   {where.kind === 'repo' ? (
-                    <><b>{where.repo.name}</b><span>{home(where.repo.path)} · {repos?.[0] === where.repo ? 'your newest project' : agoLabel(where.repo.changedAt)}</span></>
+                    <><b>{where.repo.name}</b>{/* What it is comes first: a long path is cut at its end, and its last part is the name above anyway. */}<span>{repos?.[0] === where.repo ? 'your newest project' : agoLabel(where.repo.changedAt)} · {home(where.repo.path)}</span></>
                   ) : where.kind === 'folder' ? (
                     <><b>{where.folder.name}</b><span>{home(where.folder.path)}</span></>
                   ) : (

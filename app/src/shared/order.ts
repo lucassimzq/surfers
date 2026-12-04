@@ -4,8 +4,17 @@
  */
 
 /** Bots and groups in one list, the one that worked last on top. Ties keep their order (groups before bots). */
-export function latestFirst<T extends { id: string; lastActivity: number }>(groups: T[], projects: T[]): T[] {
-  return [...groups, ...projects].map((x, i) => ({ x, i })).sort((a, b) => (b.x.lastActivity || 0) - (a.x.lastActivity || 0) || a.i - b.i).map((e) => e.x);
+export function latestFirst<T extends { id: string; lastActivity: number; pinnedAt?: number }>(groups: T[], projects: T[]): T[] {
+  // Pinned rows come first and stay put, in the order they were pinned; the rest follow, latest worked first.
+  return [...groups, ...projects]
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) => {
+      const pa = a.x.pinnedAt || 0;
+      const pb = b.x.pinnedAt || 0;
+      if (pa || pb) return pa && pb ? pa - pb : pa ? -1 : 1;
+      return (b.x.lastActivity || 0) - (a.x.lastActivity || 0) || a.i - b.i;
+    })
+    .map((e) => e.x);
 }
 
 /** The listed ids first, in that order, then everything else as it was. Unknown and repeated ids are ignored. */

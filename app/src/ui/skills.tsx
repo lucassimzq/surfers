@@ -29,7 +29,7 @@ export function SkillsList({ ctx, project, current, onOpen }: { ctx: Ctx; projec
         {tree.crew.length ? (
           <div className="group ps-list">{tree.crew.map(row)}</div>
         ) : (
-          <p className="muted" style={{ fontSize: 13.5, margin: '4px 4px 0' }}>No skills yet. Create one here or tell {project.name} to save a workflow as a skill.</p>
+          <p className="muted" style={{ fontSize: 13.5, margin: '4px 14px 0' }}>No skills yet. Create one here or tell {project.name} to save a workflow as a skill.</p>
         )}
       </div>
       <div>
@@ -40,7 +40,7 @@ export function SkillsList({ ctx, project, current, onOpen }: { ctx: Ctx; projec
         {tree.shared.length ? (
           <div className="group ps-list">{tree.shared.map(row)}</div>
         ) : (
-          <p className="muted" style={{ fontSize: 13.5, margin: '4px 4px 0' }}>Shared SKILL.md playbooks appear for every crew member.</p>
+          <p className="muted" style={{ fontSize: 13.5, margin: '4px 14px 0' }}>Shared SKILL.md playbooks appear for every crew member.</p>
         )}
       </div>
     </div>
@@ -206,7 +206,7 @@ export function SkillsView({
           <div className="sk-zero">
             <h2>Skills library</h2>
             <p className="muted">
-              Save repeatable workflows as portable <code>SKILL.md</code> playbooks. Crew members see the index automatically and open a skill when a task matches — or just ask in chat to “save how we just did that as a skill”.
+              Save repeatable workflows as portable <code>SKILL.md</code> playbooks. Crew members see the index automatically and open a skill when a task matches. Or just ask in chat to “save how we just did that as a skill”.
             </p>
             <div className="row" style={{ gap: 8 }}>
               <button type="button" className="btn" onClick={() => startNew(false)}>New skill for {project.name}</button>

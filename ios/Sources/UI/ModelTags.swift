@@ -189,6 +189,7 @@ struct ModelTapSheet: View {
         }
         .tint(Theme.ink)
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)
         .task { await store.loadAgents() }
     }

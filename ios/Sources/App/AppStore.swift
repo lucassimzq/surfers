@@ -91,6 +91,11 @@ final class AppStore {
     /// "<deviceId>|<token>|<env>" last registered with the relay, so it goes once per sign-in and token in each run.
     @ObservationIgnored private var pushSentTo: String?
 
+    /// What the widget and the Share extension were last told (Shared.swift), so it is written only when it changes.
+    @ObservationIgnored var lastGlance: Glance?
+    /// True while what you shared from other apps is being sent, so two wake-ups don't send it twice.
+    @ObservationIgnored var sendingShared = false
+
     /// Signed in at the last relay change: going from signed in to out forgets the account (forgetAccount).
     @ObservationIgnored private var wasSignedIn = false
 
@@ -360,6 +365,12 @@ final class AppStore {
         live.take(state)
         index.apply(computed, touched: touched)
         if !loaded { loaded = true }
+        // Not against a test's fake Mac: its made-up crew has no place on the widget.
+        #if DEBUG
+        if MacAPI.fake == nil { saveGlance() }
+        #else
+        saveGlance()
+        #endif
         // A chat opened while this update was worked out isn't in it: its look, made from the messages before, would
         // stay one update behind until the Mac changed again. Made again from these.
         for key in index.watching where ChatLook.isChat(key) && computed.chatLooks[key] == nil { relook(key) }
@@ -492,6 +503,7 @@ final class AppStore {
         handledArtifacts = []
         tipsHidden = []
         dataSignal = [:]
+        forgetShared()
     }
 
     static func loadDrafts(_ defaults: UserDefaults = .standard) -> [String: String] {
@@ -556,6 +568,17 @@ final class AppStore {
     }
 
     /// Waits for the Mac to be reachable, for a notification's button pressed while the app was closed.
+    /// The Mac, once it can be reached: for work that starts as the app opens (Shared.swift).
+    func liveAPI(seconds: Double = 15) async -> MacAPI? { await waitUntilLive(seconds: seconds) }
+
+    /// Signed in, or a test's fake Mac stands in for the account.
+    var signedInOrFake: Bool {
+        #if DEBUG
+        if MacAPI.fake != nil { return true }
+        #endif
+        return signedIn
+    }
+
     private func waitUntilLive(seconds: Double = 15) async -> MacAPI? {
         connect()
         let end = Date().addingTimeInterval(seconds)
@@ -1145,6 +1168,18 @@ final class AppStore {
     func seen(task: AgentTask) {
         guard Unread.task(task), let api else { return }
         Task { try? await api.send("POST", "/api/tasks/\(task.id)/seen") }
+    }
+
+    /// Mark as read on a Home row: the crew member's chat and every finished task of its you haven't opened.
+    func markRead(project: Project) {
+        seen(project: project)
+        for t in index.project(project.id).ownTasks where Unread.task(t) { seen(task: t) }
+    }
+
+    /// Mark as read on a group's Home row: the group and its threads with something new.
+    func markRead(group: ChatGroup) {
+        seen(group: group)
+        for t in live.threads where t.groupId == group.id { seen(thread: t) }
     }
 
     // MARK: Bring your own AI

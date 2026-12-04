@@ -164,6 +164,7 @@ export class Notifier {
   private doneAt = new Map<string, number>();
   private status = new Map<string, TaskStatus>();
   private started = false;
+  private quiet: (t: Thing) => boolean = () => false;
   private needs = 0;
   private badgeSent = -1;
   private awayTimer: NodeJS.Timeout | null = null;
@@ -185,6 +186,10 @@ export class Notifier {
       ids.add(t.id);
     }
     for (const id of this.status.keys()) if (!ids.has(id)) this.status.delete(id);
+    // Kinds you turned off in Settings and crew members you muted never notify. They still count for the Dock.
+    const off = data.settings?.notify || {};
+    const muted = new Set(data.projects.filter((p) => p.muted).map((p) => p.id));
+    this.quiet = (t) => off[t.kind] === false || muted.has(t.projectId);
     const things = thingsOf(data, this.doneAt);
     const keys = new Set(things.map((t) => t.key));
     for (const id of this.doneAt.keys()) if (!keys.has('done:' + id)) this.doneAt.delete(id);
@@ -225,7 +230,7 @@ export class Notifier {
   }
 
   private queue(t: Thing) {
-    if (this.viewed(t)) return;
+    if (this.viewed(t) || this.quiet(t)) return;
     const w = this.waiting.get(t.projectId);
     if (w) return void w.things.push(t);
     const timer = setTimeout(() => this.flush(t.projectId), this.groupMs);

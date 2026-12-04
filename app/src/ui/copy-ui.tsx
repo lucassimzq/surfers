@@ -157,7 +157,8 @@ export function CopiesStorage({ ctx }: { ctx: Ctx }) {
                 <span>
                   {c.projectName ? c.projectName + ' · ' : ''}
                   {/* The repo too: a task working in two repos has a worktree in each, alike in everything else. */}
-                  <span className="mono">{c.folderName}{c.branch ? ' · ' + c.branch : ''}</span>
+                  <span className="mono">{c.folderName}</span>
+                  {c.branch && <>{' · '}<span className="mono">{c.branch}</span></>}
                   {' · '}
                   {c.leftover ? 'Left behind' : c.status === 'ready' ? 'Ready' : c.status === 'needs' ? 'Needs you' : 'Working'}
                 </span>

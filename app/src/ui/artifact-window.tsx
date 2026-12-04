@@ -703,7 +703,7 @@ function Pins({ pins, setPins, commenting, scrollY, what, page, onWheel }: {
             type="button"
             className="aw-pin"
             style={{ left: `${p.x * 100}%`, top }}
-            title={p.note ? `${p.note} — click to edit` : 'Edit note'}
+            title={p.note ? `${p.note} · click to edit` : 'Edit note'}
             aria-label={`Edit note ${p.n}`}
             onClick={(e) => {
               e.stopPropagation();
