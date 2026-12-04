@@ -739,16 +739,13 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
 }
 
 /**
- * The model and plan for the next message, in the message box's + menu: the + wears the plan's usage ring, the menu
- * has a Model row that opens the model menu one step in, and the plan's limits at the bottom.
- */
-/**
  * Decides whether the composer should be in its expanded stacked layout (text full-width above + and Send)
- * or compact single-line capsule (text inline between + and Send), with hysteresis so auto-collapse never flickers.
+ * or compact single-line capsule (text inline between + and the right controls), with hysteresis so auto-collapse never flickers.
  */
 function measureComposerExpand(
   rowEl: HTMLElement | null,
   inputSlotEl: HTMLElement | null,
+  rightSlotEl: HTMLElement | null,
   hasPlus: boolean,
   text: string,
   currentlyExpanded: boolean,
@@ -768,7 +765,8 @@ function measureComposerExpand(
   }
   const rowW = rowEl.clientWidth;
   if (rowW <= 0) return currentlyExpanded;
-  const inlineCap = Math.max(80, rowW - (hasPlus ? 80 : 40));
+  const rightW = rightSlotEl ? Math.max(32, rightSlotEl.offsetWidth) : 32;
+  const inlineCap = Math.max(80, rowW - (hasPlus ? 40 : 0) - rightW - 16);
   const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 22.4;
   if (first.getBoundingClientRect().height > lineH * 1.45) return true;
   // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
@@ -781,14 +779,14 @@ function measureComposerExpand(
 }
 
 export interface NextControls {
-  /** Drawn around the + (PlusRing): how full the plan is, with the exact numbers on hover. */
-  ring?: ReactNode;
-  /** The Model row's content: the AI's mark and the model's name. */
-  row: ReactNode;
-  /** The model menu, one step in. */
+  /** Quiet inline model chip shown left of Send (AI mark + model + effort). */
+  chip: ReactNode;
+  /** Accessible label describing the current model choice. */
+  label: string;
+  /** The model menu, opening directly above the model chip. */
   menu: (close: () => void) => ReactNode;
-  /** The plan's limits, at the bottom of the menu. */
-  plan?: (close: () => void) => ReactNode;
+  /** Quiet strip shown above the message box only when this AI hits its plan limit. */
+  limit?: (onSwitch: () => void) => ReactNode;
 }
 
 export function Composer({
@@ -866,6 +864,7 @@ export function Composer({
   const box = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const inputSlotRef = useRef<HTMLDivElement>(null);
+  const sendSlotRef = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -874,17 +873,20 @@ export function Composer({
   const justSwitchedRef = useRef(false);
   const flipRef = useRef<{ boxH: number; inputLeft: number } | null>(null);
   const flipCleanupRef = useRef<(() => void) | null>(null);
-  // The + menu: its first page (Attach files, Run later, Model, the plan), or one step in at Run later or Model.
-  const [plusAt, setPlusAt] = useState<null | 'main' | 'later' | 'model'>(null);
+  // The + menu: Attach files and Run later (when scheduling is available). Model lives in its own inline chip beside Send.
+  const [plusAt, setPlusAt] = useState<null | 'main' | 'later'>(null);
   const closePlus = useCallback(() => setPlusAt(null), []);
+  const [modelOpen, setModelOpen] = useState(false);
+  const closeModel = useCallback(() => setModelOpen(false), []);
   const [customTime, setCustomTime] = useState('');
   const plusRef = useOutside(!!plusAt, closePlus);
-  const hasMenu = !!next || !!onSchedule;
+  const modelRef = useOutside(modelOpen, closeModel);
+  const hasMenu = !!onSchedule;
   const hasPlus = !!(hasMenu || projectId);
   const canAttach = !!projectId && !disabled;
   const syncExpand = useCallback(
     (animate: boolean) => {
-      const nextExpanded = measureComposerExpand(rowRef.current, inputSlotRef.current, hasPlus, text, expandedRef.current);
+      const nextExpanded = measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, expandedRef.current);
       if (nextExpanded === expandedRef.current) return;
       if (animate && !reduced() && box.current && inputSlotRef.current) {
         flipCleanupRef.current?.();
@@ -908,7 +910,7 @@ export function Composer({
     prevDraftKeyRef.current = draftKey;
     justSwitchedRef.current = switched;
     syncExpand(!switched);
-  }, [draftKey, syncExpand, tagsByName]);
+  }, [draftKey, syncExpand, tagsByName, next?.label]);
   // Follow-up check after RichBox's own useEffect syncs programmatic text changes (Quote, inline paste, Send).
   useEffect(() => {
     const animate = !justSwitchedRef.current;
@@ -1162,41 +1164,28 @@ export function Composer({
       <button
         type="button"
         className={'attach plus-btn' + (plusAt ? ' open' : '')}
-        aria-label="Attach, model and more"
+        aria-label="Attach and run later"
         aria-haspopup="dialog"
         aria-expanded={!!plusAt}
         data-plus
-        data-tip={plusAt || next?.ring ? undefined : 'Attach, model and more'}
+        data-tip={plusAt ? undefined : 'Attach and run later'}
         disabled={disabled}
-        onClick={() => setPlusAt((at) => (at ? null : 'main'))}
+        onClick={() => (setModelOpen(false), setPlusAt((at) => (at ? null : 'main')))}
       >
-        {next?.ring}
         <Icon name="plus" size={18} sw={1.6} />
       </button>
       {fileInput}
       {plusAt === 'main' && (
-        <div className="plus-pop" role="dialog" aria-label="Attach, model and more">
+        <div className="plus-pop" role="dialog" aria-label="Attach and run later">
           {projectId && (
             <button type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
               <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span><small>{keys('⌘U')}</small>
             </button>
           )}
-          {onSchedule && (
-            <button type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
-              <Icon name="clock" size={16} sw={1.5} /><span className="plus-name">Run later</span>
-              {canSend ? <Icon name="fwd" size={13} /> : <small>Type a message first</small>}
-            </button>
-          )}
-          {next && (
-            <>
-              <div className="plus-sep" />
-              <button type="button" className="plus-row plus-model" onClick={() => setPlusAt('model')} data-plus-model>
-                {next.row}
-                <Icon name="fwd" size={13} />
-              </button>
-            </>
-          )}
-          {next?.plan && next.plan(closePlus)}
+          <button type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
+            <Icon name="clock" size={16} sw={1.5} /><span className="plus-name">Run later</span>
+            {canSend ? <Icon name="fwd" size={13} /> : <small>Type a message first</small>}
+          </button>
         </div>
       )}
       {plusAt === 'later' && laterPage && (
@@ -1205,10 +1194,27 @@ export function Composer({
           {laterPage}
         </div>
       )}
-      {plusAt === 'model' && next && (
-        <div className="menu tm-menu plus-pop model-page" role="dialog" aria-label="Agent and model">
-          {back('Model')}
-          {next.menu(closePlus)}
+    </div>
+  );
+  const modelControl = next && (
+    <div className="composer-model" ref={modelRef}>
+      <button
+        type="button"
+        className={'model-chip' + (modelOpen ? ' open' : '')}
+        aria-label={next.label}
+        aria-haspopup="dialog"
+        aria-expanded={modelOpen}
+        data-composer-model
+        data-tip={modelOpen ? undefined : 'Change model and effort'}
+        disabled={disabled}
+        onClick={() => (setPlusAt(null), setModelOpen((o) => !o))}
+      >
+        {next.chip}
+        <Icon name="chev" size={12} className="model-chip-chev" />
+      </button>
+      {modelOpen && (
+        <div className="menu tm-menu model-pop" role="dialog" aria-label="Agent and model">
+          {next.menu(closeModel)}
         </div>
       )}
     </div>
@@ -1229,63 +1235,69 @@ export function Composer({
     if (disabled || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (!target || target.closest('.rich')) return;
-    if (target.closest('button, a, input, textarea, select, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .pend-item, .plus-pop, .tm-menu, .mention-list, .usage-card, .mtag-pop')) return;
+    if (target.closest('button, a, input, textarea, select, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .pend-item, .plus-pop, .model-pop, .tm-menu, .mention-list, .usage-card, .mtag-pop')) return;
     e.preventDefault();
     ref.current?.focusEnd();
   };
   return (
-    <div
-      ref={box}
-      className={'composer' + (expanded ? ' is-expanded' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
-      onMouseDown={focusComposer}
-    >
-      {dropping && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
-      {mq && mlist.length > 0 && (
-        <MentionList
-          list={mlist}
-          hi={Math.min(mhi, mlist.length - 1)}
-          query={mq.query}
-          left={Math.max(0, Math.min(mq.left - (box.current?.getBoundingClientRect().left || 0) - 12, (box.current?.clientWidth || 320) - 300))}
-          onPick={pickMention}
-          onHover={setMhi}
+    <>
+      {next?.limit?.(() => (setPlusAt(null), setModelOpen(true)))}
+      <div
+        ref={box}
+        className={'composer' + (expanded ? ' is-expanded' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
+        onMouseDown={focusComposer}
+      >
+        {dropping && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
+        {mq && mlist.length > 0 && (
+          <MentionList
+            list={mlist}
+            hi={Math.min(mhi, mlist.length - 1)}
+            query={mq.query}
+            left={Math.max(0, Math.min(mq.left - (box.current?.getBoundingClientRect().left || 0) - 12, (box.current?.clientWidth || 320) - 300))}
+            onPick={pickMention}
+            onHover={setMhi}
+          />
+        )}
+        <PendingFiles
+          draftKey={draftKey}
+          files={files}
+          onInline={(fileKey) => {
+            const raw = inlineSnippet(draftKey, fileKey);
+            if (!raw) return;
+            setText((t) => (t ? t + '\n' : '') + raw);
+            requestAnimationFrame(() => ref.current?.focusEnd());
+          }}
         />
-      )}
-      <PendingFiles
-        draftKey={draftKey}
-        files={files}
-        onInline={(fileKey) => {
-          const raw = inlineSnippet(draftKey, fileKey);
-          if (!raw) return;
-          setText((t) => (t ? t + '\n' : '') + raw);
-          requestAnimationFrame(() => ref.current?.focusEnd());
-        }}
-      />
-      <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
-        {plus && <div className="composer-plus">{plus}</div>}
-        <div ref={inputSlotRef} className="composer-input">{input}</div>
-        <div className="composer-send">{sendButton}</div>
+        <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
+          {plus && <div className="composer-plus">{plus}</div>}
+          <div ref={inputSlotRef} className="composer-input">{input}</div>
+          <div ref={sendSlotRef} className="composer-send">
+            {modelControl}
+            {sendButton}
+          </div>
+        </div>
+        {tagOpen && modelTags && (
+          <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
+            {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
+          </div>
+        )}
+        {hints.length > 0 && (
+          <div className="composer-to" aria-live="polite">
+            {hints.map((h) => <span key={h}>{h}</span>)}
+          </div>
+        )}
+        {named.length > 0 && (
+          <div className="composer-to" aria-live="polite">
+            {named.map((b, i) => (
+              <span key={b.id}>
+                {i ? ', ' : 'Goes to '}
+                <b>{b.name}</b> on {b.model}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
-      {tagOpen && modelTags && (
-        <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
-          {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
-        </div>
-      )}
-      {hints.length > 0 && (
-        <div className="composer-to" aria-live="polite">
-          {hints.map((h) => <span key={h}>{h}</span>)}
-        </div>
-      )}
-      {named.length > 0 && (
-        <div className="composer-to" aria-live="polite">
-          {named.map((b, i) => (
-            <span key={b.id}>
-              {i ? ', ' : 'Goes to '}
-              <b>{b.name}</b> on {b.model}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 

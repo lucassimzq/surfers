@@ -1,7 +1,6 @@
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort, InstallProgress } from '../shared/types';
 import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, menuModels, pickEffort, pickModel } from '../shared/types';
-import { PlanUsageGroups } from './usage';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -253,7 +252,6 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   const setDefault = (id: AgentId) => act(() => api('POST', '/api/agents/default', { agent: id }));
   return (
     <section className="im-kind" aria-label="Your AI" data-main-agents>
-      <PlanUsageGroups ctx={ctx} />
       <div>
         <div className="gcap"><span>Connected AIs</span><span>Default</span></div>
         <div className="group" role="radiogroup" aria-label="Your AI">

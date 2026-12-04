@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AGENTS, fullestWindow, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
+import { AGENTS, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
 import type { Ctx } from './App';
 import { AgentMark } from './agents';
 
@@ -44,69 +44,39 @@ export function limitRows(u: PlanUsage, now: number, agent?: AgentId): { name: s
   return out;
 }
 
-/** How full this AI's plan is, for the ring around the message box's +: null when its program reports no limits. */
-export function planLook(usage: PlanUsage | undefined, now: number, agent: AgentId): { pct: number; near: boolean; limited: boolean; tip: string } | null {
-  const w = fullestWindow(usage, now);
-  if (!usage || !w) return null;
-  const state = usageState(usage, now);
-  const limited = state === 'limited';
-  const name = AGENTS[agent].label;
-  const tip = limited
-    ? `${name} plan: limit reached, back at ${resetLabel(usage.limitedUntil!, now)}`
-    : `${name} plan: ` + limitRows(usage, now, agent).map((r) => `${r.name.toLowerCase()} ${r.pct}%`).join(', ');
-  return { pct: limited ? 100 : livePct(w, now), near: state === 'warning' || limited, limited, tip };
-}
-
-/**
- * The ring around the message box's +: a thin arc that fills clockwise with the AI's plan use, grey while it's fine,
- * bright once the AI says you're close, full at the limit. No percent on it (hover for the numbers). Never yellow,
- * which only means needs you. Nothing when the AI reports no limits.
- */
-export function PlusRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
-  const now = useNow();
-  const look = planLook(ctx.snap.usage?.[agent], now, agent);
-  if (!look) return null;
-  const r = 15;
-  const c = 2 * Math.PI * r;
-  return (
-    <span className={'plus-ring' + (look.near ? ' near' : '')} data-tip={look.tip} data-plus-ring={agent} data-pct={look.pct}>
-      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <circle className="track" cx="16" cy="16" r={r} />
-        {look.pct > 0 && <circle className="arc" cx="16" cy="16" r={r} strokeDasharray={`${(c * Math.min(100, look.pct)) / 100} ${c}`} />}
-      </svg>
-    </span>
-  );
-}
-
-/** The plan's limits at the bottom of the + menu: each limit with its bar and reset time. */
-export function PlanLimits({ ctx, agent, onSettings }: { ctx: Ctx; agent: AgentId; onSettings: () => void }) {
+/** Quiet strip shown above the message box only when this chat's AI has hit its plan limit. */
+export function LimitStrip({ ctx, agent, onSwitch }: { ctx: Ctx; agent: AgentId; onSwitch: () => void }) {
   const now = useNow();
   const usage = ctx.snap.usage?.[agent];
-  if (!usage || !fullestWindow(usage, now)) return null;
-  const limited = usageState(usage, now) === 'limited';
+  if (!usage || usageState(usage, now) !== 'limited' || !usage.limitedUntil) return null;
   return (
-    <div className="plus-plan" data-plus-plan={agent}>
-      <div className="plus-cap">
-        <span><AgentMark id={agent} />{AGENTS[agent].label} plan</span>
-        <button type="button" className="linkbtn" onClick={onSettings}>Settings</button>
-      </div>
-      {limited && <p className="usage-note">Limit reached. Work waits and picks up at {resetLabel(usage.limitedUntil!, now)}.</p>}
-      {limitRows(usage, now, agent).map((r) => (
-        <div className="u" key={r.name}>
-          <div className="u-top"><span>{r.name}</span><b>{r.pct}%</b></div>
-          <Bar pct={r.pct} />
-          <small>{r.sub}</small>
-        </div>
-      ))}
+    <div className="composer-limit" role="status" data-limit-strip={agent}>
+      <span><b>{AGENTS[agent].label} limit reached</b> · Picks up at {resetLabel(usage.limitedUntil, now)}, or switch model.</span>
+      <button type="button" className="linkbtn" onClick={onSwitch}>Switch model</button>
     </div>
   );
 }
 
-/** Settings, AI & Usage: compact summary cards of every plan's limits, for the AIs that report them. */
-export function PlanUsageGroups({ ctx }: { ctx: Ctx }) {
+/** Settings, AI & Usage → Plan usage: compact summary cards of every plan's limits, for the AIs that report them. */
+export function PlanUsageGroups({ ctx, showEmpty }: { ctx: Ctx; showEmpty?: boolean }) {
   const now = useNow();
   const plans = (Object.entries(ctx.snap.usage || {}) as [AgentId, PlanUsage][]).filter(([, u]) => u && (u.session || u.week || u.models?.length));
-  if (!plans.length) return null;
+  if (!plans.length) {
+    if (!showEmpty) return null;
+    return (
+      <div className="plan-usage-sec" data-plan-usage-empty>
+        <div className="gcap"><span>Plan usage</span></div>
+        <div className="group">
+          <div className="grow">
+            <span className="frow-name">
+              <b>No plan limits reported yet</b>
+              <span>Claude Code, ChatGPT, and Antigravity plans report live session and weekly limits here. API keys don’t report plan quotas.</span>
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="plan-usage-sec">
       <div className="gcap"><span>Plan usage</span><span>Auto-refreshed every 15m</span></div>

@@ -6,6 +6,8 @@ import { useEscape } from './escape';
 import { Icon } from './ui';
 import { confirmFirst, onMenu, openMenu } from './menu';
 import { MainAgentsSection, connectAgent } from './agents';
+import { PlanUsageGroups } from './usage';
+import type { SettingsSection } from './settings';
 import { Foam } from './surf';
 import { SHOW_IN_FINDER, MAC } from './platform';
 
@@ -49,13 +51,17 @@ function useMakers() {
   return { view, setView, load };
 }
 
-export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
+export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; section?: SettingsSection; onSection?: (s: SettingsSection) => void }) {
   const { view, setView } = useMakers();
-  const [tab, setTab] = useState<'ai' | 'images'>('ai');
+  const [tab, setTab] = useState<'ai' | 'usage' | 'images'>(section === 'usage' ? 'usage' : 'ai');
   const [page, setPage] = useState<'list' | 'browse'>('list');
   const [install, setInstall] = useState<LocalModelView | null>(null);
   const [addServer, setAddServer] = useState(false);
   const wasBusy = useRef(false);
+  useEffect(() => {
+    if (section === 'usage') setTab('usage');
+    else if (section === 'models') setTab((t) => (t === 'usage' ? 'ai' : t));
+  }, [section]);
   // When an install ends, the rest of the app hears about the new maker.
   useEffect(() => {
     const busy = !!view?.local.some((m) => m.state === 'installing');
@@ -63,7 +69,44 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
     wasBusy.current = busy;
   }, [view]);
 
-  if (!view) return <div className="set-detail"><div className="set-narrow"><h2 className="set-h">AI &amp; Usage</h2><Foam /></div></div>;
+  const selectTab = (next: 'ai' | 'usage' | 'images') => {
+    setTab(next);
+    onSection?.(next === 'usage' ? 'usage' : 'models');
+  };
+  const subtabs = (
+    <div className="set-subtabs" role="tablist" aria-label="Connected AIs and plan usage">
+      <button type="button" role="tab" aria-selected={tab === 'ai'} className={tab === 'ai' ? 'on' : ''} onClick={() => selectTab('ai')} data-settings-tab="ai">
+        Connected AIs
+      </button>
+      <button type="button" role="tab" aria-selected={tab === 'usage'} className={tab === 'usage' ? 'on' : ''} onClick={() => selectTab('usage')} data-settings-tab="usage">
+        Plan usage
+      </button>
+      {ctx.acc.images && (
+        <button type="button" role="tab" aria-selected={tab === 'images'} className={tab === 'images' ? 'on' : ''} onClick={() => selectTab('images')} data-settings-tab="images">
+          Image models
+        </button>
+      )}
+    </div>
+  );
+
+  if (tab === 'usage') {
+    return (
+      <div className="set-detail" data-image-makers>
+        <div className="set-narrow">
+          <div className="im-title">
+            <div>
+              <h2 className="set-h">AI &amp; Usage</h2>
+              <p className="set-intro">Connected AIs, default models, and live plan usage limits.</p>
+            </div>
+          </div>
+          {subtabs}
+          <PlanUsageGroups ctx={ctx} showEmpty />
+        </div>
+      </div>
+    );
+  }
+
+  if (!view) return <div className="set-detail"><div className="set-narrow"><h2 className="set-h">AI &amp; Usage</h2>{subtabs}<Foam /></div></div>;
   const act = (fn: () => Promise<ImageMakersView>) => ctx.run(async () => (setView(await fn()), await ctx.refreshAcc()));
   const sheets = (
     <>
@@ -119,23 +162,14 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
         <div className="im-title">
           <div>
             <h2 className="set-h">AI &amp; Usage</h2>
-            <p className="set-intro">Plan limits, connected AIs, and the default model for new crew.</p>
+            <p className="set-intro">Connected AIs, default models, and live plan usage limits.</p>
           </div>
           {ctx.acc.images && tab === 'images' && !view.localUnsupported && (
             <button className="btn small" onClick={() => setPage('browse')} data-browse>Browse models…</button>
           )}
         </div>
-        {ctx.acc.images && (
-          <div className="set-subtabs" role="tablist" aria-label="AI and image models">
-            <button type="button" role="tab" aria-selected={tab === 'ai'} className={tab === 'ai' ? 'on' : ''} onClick={() => setTab('ai')}>
-              Chat AIs &amp; usage
-            </button>
-            <button type="button" role="tab" aria-selected={tab === 'images'} className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
-              Image models
-            </button>
-          </div>
-        )}
-        {(!ctx.acc.images || tab === 'ai') && <MainAgentsSection ctx={ctx} />}
+        {subtabs}
+        {tab === 'ai' && <MainAgentsSection ctx={ctx} />}
         {ctx.acc.images && tab === 'images' && (
         <section className="im-kind" aria-label="Images">
         <p>Crew ask for an image and the one marked Default draws it. Any crew member can pick another in its settings.</p>
