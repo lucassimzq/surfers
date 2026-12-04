@@ -15,7 +15,7 @@ import { useEscape } from './escape';
 import { toast } from './menu';
 import { reduced } from './motion';
 import { Icon, when } from './ui';
-import { MAC } from './platform';
+import { MAC, drag } from './platform';
 
 /** Your account as the server sees it, fresh on every "relay" event and every 30 s ("last seen" has no event). */
 export function useRelay() {
@@ -387,7 +387,7 @@ export function SignInScreen({ v, setV }: { v: RelayView; setV: Set }) {
     );
   } else inner = <SignInSteps v={v} setV={setV} sheet={false} />;
   return (
-    <div className="au-screen" data-tauri-drag-region>
+    <div className="au-screen" data-tauri-drag-region={drag(true)}>
       <main className="au-main">{inner}</main>
     </div>
   );

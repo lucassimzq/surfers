@@ -88,10 +88,10 @@ struct CopySheet: View {
     }
 
     private func lead(_ trees: [WorktreeRef], _ live: [WorktreeRef]) -> String {
-        if task.inPlace == true { return "This task works in the same folder as you on the Mac, on whatever branch it is on. Other tasks that also work there wait their turn." }
+        if task.inPlace == true { return "This task works in the same folder as you on the \(Desktop.word), on whatever branch it is on. Other tasks that also work there wait their turn." }
         if live.isEmpty { return "This task's worktree was removed when it ended. Its work is on \(task.branch ?? "its branch")." }
         let names = trees.compactMap(\.folderName).joined(separator: ", ")
-        return "This task works in its own worktree of \(names). Your folder on the Mac doesn't change until you merge."
+        return "This task works in its own worktree of \(names). Your folder on the \(Desktop.word) doesn't change until you merge."
     }
 
     private func setupLine(_ s: CopySetup) -> String {
@@ -286,8 +286,8 @@ struct ProjectCommitSection: View {
         Section {
             if let view {
                 let use = editing ? "custom" : view.setting.use
-                choice(use == "git", "Your git settings", view.git.name.isEmpty && view.git.email.isEmpty ? "Not set on your Mac" : "\(view.git.name.isEmpty ? "No name" : view.git.name)\n\(view.git.email.isEmpty ? "No email" : view.git.email)") { set("git") }
-                choice(use == "github", "Your GitHub private address", view.github.map { "\($0.name)\n\($0.email)" } ?? "Sign in to GitHub on your Mac (Settings, Accounts) to use it.") { set("github") }
+                choice(use == "git", "Your git settings", view.git.name.isEmpty && view.git.email.isEmpty ? "Not set on your \(Desktop.word)" : "\(view.git.name.isEmpty ? "No name" : view.git.name)\n\(view.git.email.isEmpty ? "No email" : view.git.email)") { set("git") }
+                choice(use == "github", "Your GitHub private address", view.github.map { "\($0.name)\n\($0.email)" } ?? "Sign in to GitHub on your \(Desktop.word) (Settings, Accounts) to use it.") { set("github") }
                     .disabled(view.github == nil)
                 choice(use == "custom", "Custom", "A name and email of your choice.") {
                     name = view.setting.name ?? view.current.name
@@ -324,7 +324,7 @@ struct ProjectCommitSection: View {
             Text("Commits as")
         } footer: {
             if let view {
-                Text("Every commit in this project uses \(view.current.name) <\(view.current.email)>: the agents' and the Mac's own. You can also ask the agent in chat to change it." + (view.hint.map { "\n\n" + $0 } ?? ""))
+                Text("Every commit in this project uses \(view.current.name) <\(view.current.email)>: the agents' and the \(Desktop.word)'s own. You can also ask the agent in chat to change it." + (view.hint.map { "\n\n" + $0 } ?? ""))
             }
         }
         .listRowBackground(Theme.raised)
@@ -388,7 +388,7 @@ struct StorageScreen: View {
         List {
             Section {
                 if let list {
-                    if list.isEmpty { Text("No task copies on your Mac.").foregroundStyle(Theme.ink3) }
+                    if list.isEmpty { Text("No task copies on your \(Desktop.word).").foregroundStyle(Theme.ink3) }
                     ForEach(list) { c in
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -425,7 +425,7 @@ struct StorageScreen: View {
                     if await store.removeCopies(paths) { list = await store.copies() }
                 }
             }
-        } message: { Text("Their branches stay on your Mac.") }
+        } message: { Text("Their branches stay on your \(Desktop.word).") }
     }
 }
 
@@ -436,7 +436,7 @@ struct LoadFailed: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Couldn't load this from your Mac.").font(.footnote).foregroundStyle(Theme.ink3)
+            Text("Couldn't load this from your \(Desktop.word).").font(.footnote).foregroundStyle(Theme.ink3)
             Spacer(minLength: 8)
             if trying {
                 ProgressView()

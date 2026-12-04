@@ -41,6 +41,19 @@ export function vault(mac: string): string {
   return isMac ? mac : 'this PC’s protected storage';
 }
 
+/**
+ * The value for data-tauri-drag-region. A Mac's window has no title bar of its own, so its headers move it. Windows
+ * draws its own title bar: there a header that moved the window (or maximised it on a double click) would only surprise.
+ */
+export function drag<T extends 'deep' | true>(how: T): T | undefined {
+  return isMac ? how : undefined;
+}
+
+/** True while AltGr is held. Windows reports it as Ctrl+Alt, though it types a character ("@" on a German keyboard, "ń" on a Polish one). */
+export function altGr(e: { getModifierState?: (key: 'AltGraph') => boolean }): boolean {
+  return !!e.getModifierState?.('AltGraph');
+}
+
 /** A path with your home folder written short: ~/code/app on a Mac, ~\code\app on Windows. */
 export function shortHome(p: string): string {
   return p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Z]:\\Users\\[^\\]+(?=\\|$)/i, '~');

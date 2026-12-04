@@ -44,26 +44,26 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #16171A; --raised: #212327; --hover: #2B2E33; --line: #26282C; --card: #2B2E33; --edge: #3A3D43;
-    --ink: #F2F3F5; --ink2: #A9ADB6; --ink3: #8A8F99; --on-ink: #141518;
+    --bg: #08080A; --raised: #17171A; --hover: #212126; --line: #1C1C21; --card: #19191D; --edge: #2A2A30;
+    --ink: #F3F3F5; --ink2: #A1A2AA; --ink3: #80828C; --on-ink: #0B0B0D;
     --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6; --sea-deep: #2A5F8A; --foam: #E8F4FF;
-    --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --backdrop: rgba(11, 12, 14, 0.7);
+    --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --backdrop: rgba(4, 4, 5, 0.76);
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
-    --shadow: 0 0 0 1px var(--hover), 0 16px 40px rgba(0, 0, 0, 0.35);
-    --ground: #16171A; /* bg */
-    --sheet: #212327; /* raised, as .main below */
+    --shadow: 0 0 0 1px var(--edge), 0 18px 44px rgba(0, 0, 0, 0.55);
+    --ground: #08080A; /* bg */
+    --sheet: #101012; /* chat sheet, as .main below */
   }
 }
 /* Grounds. Whatever sits on a ground keeps one step above it, so each region shifts the surface tokens:
    light, the sheet keeps the tokens and the sidebar and panel step up one (bg is raised, raised is hover, hover is edge);
-   dark, the sidebar and panel keep them and the sheet steps up one, so bubbles, the message box, pills and cards
-   are hover on a raised sheet. Values are tokens from design/tokens.json. */
+   dark, the sidebar and panel sit on obsidian (#08080A) and the sheet sits one step up (#101012) with bubbles,
+   message box, pills and cards at #19191D. Values are tokens from design/tokens.json. */
 @media (prefers-color-scheme: light) {
   .side, .panel { --bg: #EFEFEC; --raised: #E2E2DE; --hover: #D6D6D1; --line: #D6D6D1; }
 }
 @media (prefers-color-scheme: dark) {
-  .main, .aw.aw-split, .g-panel { --bg: #212327; --raised: #2B2E33; --hover: #3A3D43; --line: #2B2E33; --card: #3A3D43; }
+  .main, .aw.aw-split, .g-panel { --bg: #101012; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -96,6 +96,41 @@ button, input, textarea { font: inherit; color: inherit; }
 /* frame */
 .app { display: flex; height: 100%; background: var(--ground); }
 .side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; user-select: none; min-height: 0; }
+.side-gutter { flex: 0 0 8px; width: 8px; margin: var(--sheet-inset) -4px var(--sheet-inset) -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
+.side-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: 0; transition: opacity var(--d1), height var(--d1), background-color var(--d1); }
+.side-gutter:hover::after, .side-gutter:focus-visible::after, .side-gutter.dragging::after { opacity: .65; height: 48px; }
+.side-gutter.snap::after { background: var(--work); opacity: 1; height: 68px; }
+.side-gutter:focus-visible { outline: none; }
+.prow-av { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.av-dot, .av-nb, .av-run { display: none; position: absolute; pointer-events: none; }
+.av-dot { top: -1px; right: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 2px var(--bg); }
+.av-nb { top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
+.av-run { bottom: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--add); box-shadow: 0 0 0 2px var(--bg); }
+.prow[aria-current='page'] :is(.av-dot, .av-nb, .av-run) { box-shadow: 0 0 0 2px var(--raised); }
+
+/* Avatar-only collapsed sidebar rail (drag left past 150px or press ⌘\). */
+.side.collapsed { padding: 0 8px 10px; align-items: center; }
+.side.collapsed .side-bar { justify-content: center; padding: 12px 0 0; }
+.side.collapsed .side-bar .iconbtn { display: none; }
+.side.collapsed .side-scroll { width: 100%; margin: 0; padding: 2px 0; align-items: center; }
+.side.collapsed .psec, .side.collapsed .plist { align-items: center; width: 100%; }
+.side.collapsed .plist { gap: 4px; }
+.side.collapsed .pgroup { width: auto; align-items: center; }
+.side.collapsed .prow { width: 52px; height: 52px; padding: 0; justify-content: center; border-radius: 14px; }
+.side.collapsed .prow-main, .side.collapsed .subs, .side.collapsed .side-empty { display: none; }
+.side.collapsed :is(.av-dot, .av-nb, .av-run) { display: block; }
+.side.collapsed .side-dock { width: 100%; align-items: center; }
+.side.collapsed .act-strip { width: 42px; min-height: 34px; padding: 0; justify-content: center; gap: 0; }
+.side.collapsed .act-strip :is(.act-faces, .act-lbl, .act-chev, .su-left) { display: none; }
+.side.collapsed .act-strip.has-needs .wdots { display: none; }
+.side.collapsed .side-foot-wrap { flex-direction: column; align-items: center; gap: 4px; width: 100%; }
+.side.collapsed .usage-dock-pill { flex: none; width: 34px; height: 34px; padding: 0; justify-content: center; gap: 0; }
+.side.collapsed .usage-dock-pill :is(.usage-dock-t, .usage-dock-more, .ag-mark) { display: none; }
+.side.collapsed .usage-dock-pill.quiet .side-logos { display: inline-flex; }
+.side.collapsed .usage-dock-pill.quiet .ag-mark:first-child { display: inline-flex; }
+.side.collapsed .side-status { width: 34px; height: 34px; padding: 0; justify-content: center; }
+.side.collapsed .side-status > span:not(.dot) { display: none; }
+.side.collapsed .cc-pop { left: 0; right: auto; max-width: calc(100vw - 24px); }
 .side-top { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px 0 10px; font-weight: 600; font-size: 14px; color: var(--ink2); }
 /* Top of the sidebar: search and new on the right. In the Mac app the window has no title bar, so the traffic lights
    sit on the left of this row and its empty space drags the window. The buttons sit level with the traffic lights
@@ -103,6 +138,8 @@ button, input, textarea { font: inherit; color: inherit; }
    sits close under it instead of leaving an empty band. */
 .side-bar { flex: none; height: 46px; margin-bottom: -10px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 12px 2px 0; }
 .side-bar .iconbtn { width: 34px; height: 34px; }
+/* A Mac's window buttons sit over the top of the sidebar, so the row leaves them room. Windows has its own title bar above the page. */
+.not-mac .side-bar { height: 40px; padding-top: 6px; }
 .side-bar .iconbtn[data-menu='open'] { outline: 0; background: var(--raised); color: var(--ink); }
 .plist { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; }
 /* Sidebar rows: 40px avatars inside a 260px sidebar (36px until 2026-11-25, a touch bigger by the owner's pick). */
@@ -192,20 +229,51 @@ button, input, textarea { font: inherit; color: inherit; }
    container), resolved where each variable is used. */
 .chatbody { --chat-w: 1180px; }
 .chatcol { --text-w: clamp(640px, 100cqw - 72px, 820px); --card-w: clamp(560px, 100cqw - 152px, 640px); container-type: inline-size; max-width: var(--chat-w); min-height: 100%; margin: 0 auto; padding: 28px 24px 0; display: flex; flex-direction: column; gap: 14px; }
-/* The messages fade out at the bottom of the scroll area, and under the header at the top, instead of being cut.
-   A mask on the chat's scroll area itself, not a strip painted over it: it covers the whole width (the faces
-   column too) and everything inside, including parts the Mac app (WebKit) draws on their own layers, which used to
-   show through a painted fade with a hard edge. The right 8px (the scrollbar, see ::-webkit-scrollbar) stays
-   unmasked. The column ends with room for the fade, so the last message rests above it, with its Copy card. */
-.chatbody > .scroll { --fade-t: 16px; --fade-b: 32px; -webkit-mask: linear-gradient(#000, #000) right / 8px 100% no-repeat, linear-gradient(to bottom, transparent var(--fade-s, 0px), #000 calc(var(--fade-s, 0px) + var(--fade-t)), #000 calc(100% - var(--fade-b)), transparent) left / calc(100% - 8px) 100% no-repeat; mask: linear-gradient(#000, #000) right / 8px 100% no-repeat, linear-gradient(to bottom, transparent var(--fade-s, 0px), #000 calc(var(--fade-s, 0px) + var(--fade-t)), #000 calc(100% - var(--fade-b)), transparent) left / calc(100% - 8px) 100% no-repeat; }
+/* The messages fade out at the bottom of the scroll area, and smoothly under the header at the top, instead of being cut.
+   A multi-stop eased CSS mask on the chat's scroll area itself (never a painted sticky overlay, which WebKit drew
+   composited layers through). The right 8px (the scrollbar, see ::-webkit-scrollbar) stays unmasked. */
+.chatbody > .scroll {
+  --fade-s: 0px;
+  --fade-t: 28px;
+  --fade-b: 34px;
+  -webkit-mask:
+    linear-gradient(#000, #000) right / 8px 100% no-repeat,
+    linear-gradient(
+      to bottom,
+      transparent var(--fade-s),
+      rgba(0, 0, 0, 0.08) calc(var(--fade-s) + var(--fade-t) * 0.16),
+      rgba(0, 0, 0, 0.25) calc(var(--fade-s) + var(--fade-t) * 0.34),
+      rgba(0, 0, 0, 0.55) calc(var(--fade-s) + var(--fade-t) * 0.55),
+      rgba(0, 0, 0, 0.84) calc(var(--fade-s) + var(--fade-t) * 0.76),
+      #000 calc(var(--fade-s) + var(--fade-t)),
+      #000 calc(100% - var(--fade-b)),
+      rgba(0, 0, 0, 0.45) calc(100% - var(--fade-b) * 0.4),
+      transparent 100%
+    ) left / calc(100% - 8px) 100% no-repeat;
+  mask:
+    linear-gradient(#000, #000) right / 8px 100% no-repeat,
+    linear-gradient(
+      to bottom,
+      transparent var(--fade-s),
+      rgba(0, 0, 0, 0.08) calc(var(--fade-s) + var(--fade-t) * 0.16),
+      rgba(0, 0, 0, 0.25) calc(var(--fade-s) + var(--fade-t) * 0.34),
+      rgba(0, 0, 0, 0.55) calc(var(--fade-s) + var(--fade-t) * 0.55),
+      rgba(0, 0, 0, 0.84) calc(var(--fade-s) + var(--fade-t) * 0.76),
+      #000 calc(var(--fade-s) + var(--fade-t)),
+      #000 calc(100% - var(--fade-b)),
+      rgba(0, 0, 0, 0.45) calc(100% - var(--fade-b) * 0.4),
+      transparent 100%
+    ) left / calc(100% - 8px) 100% no-repeat;
+}
 .chatcol::after { content: ""; flex: none; height: 44px; margin-top: -14px; pointer-events: none; }
-/* In the sheet's own chat (a crew member's or a group's), the messages run up under the header to the top of the
-   sheet, fading out from just below the header up to the pill's middle line (--fade-s), for more reading room. Only the scroll area moves up: the
-   header keeps its place (and the window drag), and .chatbody, which the artifact viewer measures, stays below it.
-   The column starts lower by the same amount, so the first message still opens below the pill; scroll-padding keeps
-   jumps to a message (flashMessage, Find) clear of it. The header passes wheel scrolls on (onWheel in frame.tsx). */
-.main > .col > .chatbody > .scroll { --head-h: 54px; --fade-s: calc(var(--head-h) / 2); --fade-t: 32px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
+/* In the sheet's own chat (a crew member's or a group's), the messages glide up behind the frosted header pill
+   and dissolve smoothly over 88px to the very top edge (--fade-s: 0px). Only the scroll area moves up: the header
+   keeps its place (and the window drag), and .chatbody stays below it. The column starts lower so the first message
+   opens clear of the pill; scroll-padding keeps jumps (flashMessage, Find) clear of it. */
+.main > .col > .chatbody > .scroll { --head-h: 54px; --fade-s: 0px; --fade-t: 88px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
 .main > .col > .chatbody > .scroll > .chatcol { padding-top: calc(var(--head-h) + 20px); }
+/* Open task & group thread panels get a matching smooth eased top fade under their header. */
+.g-panel .chatbody > .scroll { --fade-s: 0px; --fade-t: 32px; }
 
 /* chat */
 .bubble { align-self: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); background: var(--ink); color: var(--on-ink); border-radius: 18px; padding: 12px 18px; margin: 6px 0 4px; overflow-wrap: anywhere; }
@@ -840,21 +908,35 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 }
 .b-progress-top { position: absolute; top: 0; left: 0; right: 0; margin: 0; }
 
-/* The lead at work */
-.activity { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 15px; min-width: 0; }
+/* Live activity: Grok Bot-inspired single clean shimmer row (crew avatar + human title + optional expand chevron). */
+.activity { display: flex; align-items: center; gap: 9px; padding: 4px 2px; font-size: 15px; min-width: 0; }
+.shimmer-row { align-self: flex-start; max-width: 100%; display: inline-flex; align-items: center; gap: 9px; border: 0; background: transparent; padding: 4px 10px 4px 2px; border-radius: 10px; font: inherit; font-size: 15px; text-align: left; cursor: pointer; transition: background-color var(--d1) var(--e-io); }
+.shimmer-row:hover { background: color-mix(in srgb, var(--raised) 70%, transparent); }
+.shimmer-av { flex: none; width: 22px; height: 22px; display: inline-grid; place-items: center; animation: shimmer-bob 2.4s ease-in-out infinite; }
+.shimmer-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--work); }
+.shimmer-text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 15px; font-weight: 450; letter-spacing: -0.005em;
+  background: linear-gradient(90deg, var(--ink3) 0%, var(--ink3) 34%, var(--ink) 50%, var(--ink3) 66%, var(--ink3) 100%) 0 0 / 260% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: surfers-shimmer 2.1s ease-in-out infinite, surfers-in .22s ease-out;
+}
+.shimmer-chev { flex: none; color: var(--ink3); opacity: .4; transform: rotate(-90deg); transition: opacity var(--d1), transform var(--d2) var(--e-out); }
+.shimmer-row:hover .shimmer-chev, .shimmer-row[aria-expanded="true"] .shimmer-chev, .shimmer-row:focus-visible .shimmer-chev { opacity: 1; }
+.shimmer-row[aria-expanded="true"] .shimmer-chev { transform: none; }
+.run-live-drawer { margin: 4px 0 4px 11px; padding-left: 14px; border-left: 2px solid var(--edge); animation: msg-in-soft var(--d2) var(--e-out); }
 .activity-label {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  background: linear-gradient(90deg, var(--ink3) 0%, var(--ink) 45%, var(--ink3) 90%) 0 0 / 200% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent;
-  animation: surfers-shimmer 1.8s linear infinite, surfers-in .25s ease-out;
+  font-size: 14px; color: var(--ink2);
+  animation: surfers-in .25s ease-out;
 }
-.activity-label::after { content: '…'; }
-/* The running turn's newest progress note: one quiet line that fades in when it changes. */
-.activity-label.is-note { font-size: 14px; color: var(--ink2); background: none; animation: surfers-in .3s ease-out; }
-@keyframes surfers-shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
+.activity-label.is-health { color: var(--ink2); }
+@keyframes shimmer-bob { 0%, 100% { transform: rotate(-4deg) translateY(0); } 50% { transform: rotate(3deg) translateY(-1.5px); } }
+@keyframes surfers-shimmer { from { background-position: 115% 0 } to { background-position: -115% 0 } }
 @keyframes surfers-in { from { opacity: 0; transform: translateY(3px) } }
 @media (prefers-reduced-motion: reduce) {
-  .activity-label { animation: none; color: var(--ink2); background: none; }
+  .shimmer-av { animation: none; }
+  .shimmer-text, .activity-label { animation: none; color: var(--ink2); background: none; }
 }
 
 /* Markdown in replies */
@@ -1736,7 +1818,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .cc-pop { --bg: #FAFAF9; --raised: #EFEFEC; --hover: #E2E2DE; --line: #E6E6E2;
   position: absolute; right: 0; bottom: calc(100% + 10px); width: 300px; max-width: calc(var(--side-w) - 24px); padding: 14px 16px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow);
   display: flex; flex-direction: column; gap: 10px; z-index: 20; text-align: left; cursor: default; user-select: text; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom right; }
-@media (prefers-color-scheme: dark) { .cc-pop { --bg: #212327; --raised: #2B2E33; --hover: #3A3D43; --line: #2B2E33; } }
+@media (prefers-color-scheme: dark) { .cc-pop { --bg: #101012; --raised: #19191D; --hover: #242429; --line: #1E1E23; } }
 .cc-pop.leaving { animation: fade-out var(--d1) var(--e-in) forwards; }
 .cc-pop h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; line-height: 1.35; }
 .cc-pop .sdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
@@ -2950,7 +3032,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* Floating popovers above bottom-left Control Dock */
 .dock-pop { position: absolute; left: 0; bottom: calc(100% + 8px); width: 324px; max-width: calc(100vw - 24px); max-height: min(440px, 65vh); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--sheet); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .22); z-index: 22; overflow-y: auto; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 @media (prefers-color-scheme: dark) {
-  .dock-pop { box-shadow: 0 0 0 1px var(--edge), 0 20px 48px rgba(0, 0, 0, .5); }
+  .dock-pop { box-shadow: 0 0 0 1px var(--edge), 0 20px 48px rgba(0, 0, 0, .55); }
+  .main, .aw.aw-split, .g-panel { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+  .reply > .ab { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 }
 .dock-pop.leaving { animation: shrink-out 100ms var(--e-in) forwards; pointer-events: none; }
 .dock-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px; font-size: 13px; }

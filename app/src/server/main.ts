@@ -7,7 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC } from './platform.js';
+import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
@@ -30,7 +30,7 @@ import { MainAgents, findProgram } from './agents.js';
 import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
-import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, type ClaudeUsageReply } from './plan-usage.js';
+import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, isUsageAgent, type ClaudeUsageReply } from './plan-usage.js';
 import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
 import { ClaudeUpdateWatch } from './claude-update.js';
@@ -135,7 +135,19 @@ export async function startApp(opts: AppOptions = {}) {
   // The main agents. Claude runs through the Agent SDK or your Claude Code; the others through their makers' own programs.
   const codexEngine = new CodexEngine(openai, turnTools, procs);
   // Missing programs the Connect sheet installs: Gemini CLI into the app's folder, Claude Code and Grok Build with their makers' scripts.
-  const installs = new ProgramInstalls(dataDir, { fx, fake: fakeMode, find: (a) => (a === 'claude' ? findClaude() : findProgram(a)) });
+  const installs = new ProgramInstalls(dataDir, {
+    fx,
+    fake: fakeMode,
+    find: (a) => (a === 'claude' ? findClaude() : findProgram(a)),
+    onChange: (a) => {
+      if (a === 'claude') {
+        ccStatus = null;
+        claudeForSdk.forget();
+      }
+      void agents.one(a).catch(() => undefined);
+      tell('agents');
+    },
+  });
   const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir }, turnTools, procs);
   // Your own Gemini CLI first; else the copy the app installed.
   const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
@@ -260,6 +272,13 @@ export async function startApp(opts: AppOptions = {}) {
       tell('agents');
       orch.fitModels(a);
     },
+    onConnection: (a) => {
+      tell('agents');
+      if (isUsageAgent(a)) void usage.refresh(a, true);
+    },
+    onChange: () => {
+      tell('agents');
+    },
     claude: async (quick) => {
       const via = store.data.settings?.claudeVia || 'api-key';
       const key = !!(await secrets.get('claude'));
@@ -280,6 +299,14 @@ export async function startApp(opts: AppOptions = {}) {
     },
   });
   orch.agents = agents;
+  openai.onChange = () => {
+    void agents.one('codex').catch(() => undefined);
+    tell('agents');
+  };
+  claudeForSdk.onChange = () => {
+    void agents.one('claude').catch(() => undefined);
+    tell('agents');
+  };
   // Plan limits for Claude (Claude Code sign-in) and ChatGPT (ChatGPT plan through Codex), from their own programs.
   // The fake engine makes up Claude numbers, so the ring shows in the demo.
   const usage = new PlanUsageWatch(store, {
@@ -300,7 +327,7 @@ export async function startApp(opts: AppOptions = {}) {
       return r ? fromCodex(r) : null;
     },
     antigravity: async () => {
-      if (fakeMode || !(await agySignedIn())) return null;
+      if (fakeMode || !(await agySignedIn(undefined, true))) return null;
       const bin = (await findProgram('agy')) || installs.ownAgy();
       if (!bin) return null;
       const r = await askAntigravity(bin, path.join(dataDir, 'usage'));
@@ -613,11 +640,18 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.name === 'claude') {
           if (!/^sk-ant-/.test(value)) throw new HttpError(400, 'That does not look like a Claude API key. It starts with sk-ant-.');
           await secrets.set('claude', value);
+          void agents.one('claude').catch(() => undefined);
         } else if (b.name === 'openai') {
           await openai.saveKey(value).catch((e) => Promise.reject(new HttpError(400, e.message)));
+          void agents.one('codex').catch(() => undefined);
         } else if (b.name === 'xai' || b.name === 'gemini') {
           await checkAgentKey(b.name, value, fakeMode ? undefined : fx);
           await secrets.set(b.name, value);
+          if (b.name === 'xai') void agents.one('grok').catch(() => undefined);
+          else {
+            void agents.one('gemini').catch(() => undefined);
+            void agents.one('antigravity').catch(() => undefined);
+          }
           tell('agents');
         } else if (b.name === 'bitbucket') {
           const user = String(b.user || '').trim();
@@ -672,6 +706,8 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.via !== 'api-key' && b.via !== 'claude-code') throw new HttpError(400, 'Pick API key or Claude Code');
         store.data.settings = { ...store.data.settings, claudeVia: b.via };
         store.changed();
+        ccStatus = null;
+        void agents.one('claude').catch(() => undefined);
         void usage.refresh('claude', true);
         return accounts();
       },
@@ -760,7 +796,11 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/accounts\/openai\/chatgpt$/,
       async () => {
         if (openai.signingIn) openai.cancelSignIn();
-        else await openai.signOut();
+        else {
+          await openai.signOut();
+          void agents.one('codex').catch(() => undefined);
+          void usage.refresh('codex', true);
+        }
         return accounts();
       },
     ],
@@ -771,6 +811,13 @@ export async function startApp(opts: AppOptions = {}) {
         await secrets.remove(m[1] as 'claude');
         if (m[1] === 'bitbucket') await secrets.remove('bitbucket-user');
         delete logins[m[1] as 'bitbucket'];
+        if (m[1] === 'claude') void agents.one('claude').catch(() => undefined);
+        else if (m[1] === 'openai') void agents.one('codex').catch(() => undefined);
+        else if (m[1] === 'xai') void agents.one('grok').catch(() => undefined);
+        else if (m[1] === 'gemini') {
+          void agents.one('gemini').catch(() => undefined);
+          void agents.one('antigravity').catch(() => undefined);
+        }
         return accounts();
       },
     ],
@@ -1073,7 +1120,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/export$/, async () => ({ path: saveToDownloads(`Surfers export ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(orch.exportAll(), null, 2)) })],
     ['POST', /^\/api\/projects\/([\w-]+)\/memory\/export$/, async (m) => {
       const md = orch.memoryMarkdown(m[1]);
-      return { path: saveToDownloads(`${md.name.replace(/[\/:*?"<>|]/g, '-')} memory.md`, md.text) };
+      return { path: saveToDownloads(`${fileNameAnywhere(md.name.replace(/[\\/:*?"<>|]/g, '-'))} memory.md`, md.text) };
     }],
     ['POST', /^\/api\/delete-everything$/, async (_m, b) => {
       if (b.confirm !== 'delete') throw new HttpError(400, 'Confirm first');

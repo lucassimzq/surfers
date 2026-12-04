@@ -43,7 +43,18 @@ struct Sidecar(Mutex<Option<Child>>);
 type Log = Arc<Mutex<Option<File>>>;
 
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Windows starts a second copy when you open the app again (a Mac brings the running one forward). The second
+    // copy's server would find the port taken and show an error, so it hands over to the first one's window instead.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }));
+    let app = builder
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(kept()).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Sidecar(Mutex::new(None)))

@@ -9,7 +9,7 @@ import { forwardMessage, freshFrom, lostSession } from './engine.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
-import { MAC } from './platform.js';
+import { MAC, isWin, killTree } from './platform.js';
 
 /** Runs the app's own rules before auto mode's check model. No decision leaves it to the check model. */
 function preCheckHook(check: NonNullable<TurnRequest['preCheck']>): HookCallback {
@@ -49,6 +49,8 @@ export class SdkEngine implements Engine {
     return {
       spawnClaudeCodeProcess: (o: SpawnOptions) => {
         const child = spawnBin(o.command, o.args, { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+        // Windows: the signal ends only claude.exe; what it started (shells, dev servers) would keep ports and the copy's folder.
+        if (isWin) o.signal?.addEventListener('abort', () => void killTree(child), { once: true });
         timing?.spawned();
         child.stderr.resume(); // never let a full stderr pipe block it
         procs.track(child.pid);

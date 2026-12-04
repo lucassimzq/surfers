@@ -155,6 +155,14 @@ async function deliver(env: Env, target: Target, body: string, headers: (jwt: st
  * Tells the account's phones that a new device wants to join. Written by the relay itself (it already knows the
  * device's name), so it is not sealed and needs no notification extension. Best effort: a failure is only logged.
  */
+/** "Mac", "PC", "iPhone" or "computer": a desktop joins as kind 'mac' on Windows too, and the system it reported says which. */
+export function deviceWord(device: { kind: string; os_version?: string | null }): string {
+  if (device.kind === 'iphone') return 'iPhone';
+  if (device.kind !== 'mac') return 'computer';
+  const os = (device.os_version || '').toLowerCase();
+  return os.startsWith('windows') ? 'PC' : os.startsWith('mac') ? 'Mac' : 'computer';
+}
+
 export async function askToAllow(env: Env, accountId: string, device: DeviceRow, number: string): Promise<void> {
   if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return;
   const phones = await env.DB.prepare(
@@ -162,7 +170,7 @@ export async function askToAllow(env: Env, accountId: string, device: DeviceRow,
   )
     .bind(accountId)
     .all<Target>();
-  const what = device.kind === 'mac' ? 'Mac' : device.kind === 'iphone' ? 'iPhone' : 'computer';
+  const what = deviceWord(device);
   const body = JSON.stringify(approvalPayload(device, what, number));
   const topic = env.APNS_TOPIC || DEFAULT_TOPIC;
   for (const phone of phones.results) {

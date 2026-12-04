@@ -13,6 +13,7 @@ import type { SandboxViewport } from '../shared/types.js';
 import { MAX_FILE, type ActionResult, type ComputerAction } from './sandboxes.js';
 import { MAX_STEPS } from './desktop.js';
 import { realPath, MAC } from './platform.js';
+import { cleanName } from './attachments.js';
 
 export interface ComputerTarget {
   /** "Linux 1", or "Linux 1 on home-pc": what the owner calls it. */
@@ -246,7 +247,8 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
           const r = await target.act({ action: 'read_file', name: a.name });
           const dir = path.join(saveDir, 'downloads');
           fs.mkdirSync(dir, { recursive: true });
-          const dest = path.join(dir, path.basename(String(a.name)));
+          // A Linux file name can hold characters Windows refuses (: * ? " < > |).
+          const dest = path.join(dir, cleanName(String(a.name)));
           fs.writeFileSync(dest, Buffer.from(r.file || '', 'base64'));
           return `Saved to ${path.relative(saveDir, dest)} in your working folder.`;
         } catch (e) {

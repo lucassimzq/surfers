@@ -6,6 +6,7 @@ import { modelWords, type ModelPick } from '../shared/model-words';
 import { ALL_ID, ALL_NAME, mentionsIn } from '../shared/groups';
 import { filledNext, membersOf, replyPrs, stepMessage, threadCost, threadLayout, threadNext, threadStatus, threadTasks, threadUnread, usingComputer } from '../shared/groups';
 import { groupLiveSummary } from '../shared/active-chats';
+import { livePlan, shimmerTitle } from '../shared/task-meta';
 import { groupAppList } from '../shared/apps';
 import { prOfTask } from '../shared/pr-status';
 import { checklistCount } from '../shared/next-steps';
@@ -43,7 +44,7 @@ import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
 import { PanelId, ProjectSettings } from './details';
 import { effortLabel } from './ui';
-import { keys } from './platform';
+import { keys, drag } from './platform';
 
 /*
  * A group works like a team chat: your posts are the chat, each one starts a thread, and a thread opens in a panel on
@@ -75,18 +76,23 @@ export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; g
 }
 
 /** A group in the sidebar. Shows live working dots & preview when crew are running threads in parallel. */
-export function GroupRow({ ctx, group, open, onOpen, onMenu }: { ctx: Ctx; group: Group; open: boolean; onOpen: () => void; onMenu: () => MenuItem[] }) {
+export function GroupRow({ ctx, group, open, collapsed, onOpen, onMenu }: { ctx: Ctx; group: Group; open: boolean; collapsed?: boolean; onOpen: () => void; onMenu: () => MenuItem[] }) {
   const { snap } = ctx;
   const threads = (snap.threads || []).filter((th) => th.groupId === group.id);
   const fresh = open ? 0 : unreadIn(group, threads, snap.messages);
   const live = groupLiveSummary(group, snap);
   const working = live.workingCount > 0;
   const needs = live.needsCount > 0;
+  const tipText = collapsed
+    ? `${group.name}${needs ? ' · Needs you' : working ? ' · ' + live.liveLine : fresh > 0 ? ` · ${fresh} new` : ''}`
+    : undefined;
   return (
     <div className="pgroup">
       <button
         className={'prow' + (fresh ? ' has-new' : '') + (working ? ' is-working' : '')}
         aria-current={open ? 'page' : undefined}
+        aria-label={collapsed ? group.name : undefined}
+        data-tip={tipText}
         onClick={onOpen}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -94,7 +100,11 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu }: { ctx: Ctx; group
         }}
         data-group={group.name}
       >
-        <GroupFace ctx={ctx} group={group} size={40} />
+        <span className="prow-av">
+          <GroupFace ctx={ctx} group={group} size={40} />
+          {working && <span className="av-run" aria-hidden="true" />}
+          {needs ? <span className="av-dot" aria-hidden="true" /> : fresh > 0 ? <span className="av-nb" aria-hidden="true">{fresh > 99 ? '99+' : fresh}</span> : null}
+        </span>
         <span className="prow-main">
           <span className="prow-top">
             <span className="prow-name">{group.name}</span>
@@ -646,7 +656,7 @@ function GroupHead({
   live?: { bot: Project; onOpen: () => void };
 }) {
   return (
-    <header className="head" data-tauri-drag-region="deep" onWheel={wheelToChat}>
+    <header className="head" data-tauri-drag-region={drag('deep')} onWheel={wheelToChat}>
       <div className="head-side" />
       <button
         className="head-pill"
@@ -837,7 +847,7 @@ function GroupSidePanel({
       {...(!open ? { inert: '' } : {})}
     >
       <div className="panel-in">
-        <div className="panel-top" data-tauri-drag-region="deep">
+        <div className="panel-top" data-tauri-drag-region={drag('deep')}>
           {inspectBot ? (
             <button type="button" className="gp-back" onClick={() => setInspectBotId(null)}>
               <Icon name="back" size={14} />
@@ -1211,7 +1221,7 @@ function ThreadPanel({ ctx, group, thread: th, members, computer, promoted, onCo
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
       <aside ref={panelRef} className={'g-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Thread: ' + th.title}>
-        <header className="g-phead" data-tauri-drag-region="deep">
+        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
           {bot ? (
             <button className="iconbtn" aria-label="Back to the thread" data-tip="Back to the thread" onClick={() => onComputer('')}>
               <Icon name="back" size={16} />
@@ -1436,16 +1446,19 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
           {th.coordBusy && !writing.on && (
             <div className="g-msg g-live" role="status">
               <span className="g-who"><GroupFace ctx={ctx} group={group} size={28} /></span>
-              <div className="g-body"><span className="g-live-line"><WorkDots />Picking who answers</span></div>
+              <div className="g-body"><span className="g-live-line"><span className="shimmer-text">Picking who answers</span></span></div>
             </div>
           )}
           {working.map((t) => {
             const b = bot(t.projectId);
+            const plan = livePlan(ctx.snap.messages, t.id);
+            const lastStep = t.steps[t.steps.length - 1];
+            const doing = plan.phase || shimmerTitle(lastStep || replyText(t.line || 'Working'));
             return (
               <div key={'w-' + t.id} className="g-msg g-live" role="status">
                 <span className="g-who">{b && <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} />}</span>
                 <div className="g-body">
-                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <span className="g-live-line"><WorkDots />{b?.name || 'A crew member'}: {replyText(t.line || 'Working')}</span>}
+                  {t.appStep ? <AppStepLine who={b?.name || 'A crew member'} step={t.appStep} /> : <span className="g-live-line"><span className="shimmer-text">{b?.name ? `${b.name} · ` : ''}{doing}</span></span>}
                   {b?.computer && usingComputer(t) && <ComputerCard bot={b} onOpen={() => onComputer(b.id)} />}
                 </div>
               </div>

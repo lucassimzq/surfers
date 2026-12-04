@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, isOurFolder } from './git.js';
-import { killTree, realPath, RM_TREE, spawnShell } from './platform.js';
+import { killTree, realPath, RM_TREE, spawnShell, gitBash, isWin } from './platform.js';
 
 const LOCKS: [string, string][] = [
   ['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'],
@@ -18,8 +18,10 @@ const LOCKS: [string, string][] = [
 
 /** A setup command guessed from the lock files at the repo root and one folder down. Empty when there's nothing to install. */
 export function guessSetup(repo: string): string {
+  // Windows without Git Bash runs it in cmd.exe, where ( ) is no subshell and ' ' quotes nothing: pushd, "…", popd.
+  const cmdExe = isWin && !gitBash();
   return lockDirs(repo)
-    .map(({ rel, cmd }) => (rel ? `(cd ${shellWord(rel)} && ${cmd})` : cmd))
+    .map(({ rel, cmd }) => (!rel ? cmd : cmdExe ? `pushd "${rel}" && ${cmd} && popd` : `(cd ${shellWord(rel)} && ${cmd})`))
     .join(' && ');
 }
 
@@ -212,6 +214,8 @@ export function runSetup(command: string, cwd: string, signal?: AbortSignal): Pr
     let out = '';
     // Windows: Git Bash when it's installed (setup commands are written for bash), cmd.exe when it isn't.
     const child = spawnShell(command, { cwd, env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    // Windows: stopping the shell alone leaves npm running; the whole tree goes.
+    if (isWin) signal?.addEventListener('abort', () => void killTree(child), { once: true });
     const keep = (b: Buffer) => {
       out = (out + b.toString()).slice(-4000);
     };

@@ -20,15 +20,15 @@ Values live in [`design/tokens.json`](design/tokens.json).
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| `bg` | `#16171A` | `#FAFAF9` | Dark: window, sidebar and side panel. Light: the chat sheet. Floating lists |
-| `raised` | `#212327` | `#EFEFEC` | Dark: the chat sheet. Light: window, sidebar and side panel. Cards, selected row, message box, fields, pills |
-| `hover` | `#2B2E33` | `#E2E2DE` | Hover and pressed, neutral status pills, quiet buttons. Dark: bubbles, message box, pills and cards on the sheet |
-| `line` | `#26282C` | `#E6E6E2` | Hairlines inside content (tables, the memory tree, the sidebar's task rail). Never between regions |
-| `edge` | `#3A3D43` | `#D6D6D1` | The 1px edge around a task card (the `line` hairline is too faint on the chat ground) |
-| `ink` | `#F2F3F5` | `#141518` | Text. Also the fill of primary buttons and your own chat bubble |
-| `ink2` | `#A9ADB6` | `#50545C` | Secondary text |
-| `ink3` | `#8A8F99` | `#666A73` | Times and counts. Keep it off `hover` |
-| `onInk` | `#141518` | `#FFFFFF` | Text on an `ink` fill |
+| `bg` | `#08080A` | `#FAFAF9` | Dark: obsidian window, sidebar and side panel. Light: the chat sheet. Floating lists |
+| `raised` | `#17171A` | `#EFEFEC` | Dark: selected sidebar rows and boxes on `bg` (chat sheet sits on `sheet` `#101012`). Light: window, sidebar and side panel. Cards, selected row, message box, fields, pills |
+| `hover` | `#212126` | `#E2E2DE` | Hover and pressed, neutral status pills, quiet buttons. Dark chat sheet: bubbles/composer sit on `#19191D` with `#242429` hover |
+| `line` | `#1C1C21` | `#E6E6E2` | Hairlines inside content (tables, the memory tree). Never between regions |
+| `edge` | `#2A2A30` | `#D6D6D1` | The 1px edge around a task card (on dark sheet `#2B2B31`) |
+| `ink` | `#F3F3F5` | `#141518` | Text. Also the fill of primary buttons and your own chat bubble |
+| `ink2` | `#A1A2AA` | `#50545C` | Secondary text |
+| `ink3` | `#80828C` | `#666A73` | Times and counts. Keep it off `hover` |
+| `onInk` | `#0B0B0D` | `#FFFFFF` | Text on an `ink` fill |
 | `work` | `#8FA8FF` | `#2F5BFF` | The Working pill |
 | `signal` | `#FFD60A` | `#FFD60A` | The "needs you" dot. 8px or smaller only |
 | `sigsoft` | `#3A3211` | `#FFF4C2` | Ground of the Needs you pill |

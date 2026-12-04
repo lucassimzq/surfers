@@ -21,7 +21,7 @@ import { openMenu, toast } from './menu';
 import { openSignIn } from './sign-in';
 import { Foam } from './surf';
 import { Icon } from './ui';
-import { MAC, shortHome } from './platform';
+import { MAC, shortHome, drag } from './platform';
 
 const home = shortHome;
 
@@ -160,7 +160,7 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
   const skip = () => void ctx.run(() => api('PUT', '/api/setup', { done: true }));
 
   return (
-    <div className="au-screen su-screen" data-tauri-drag-region data-setup>
+    <div className="au-screen su-screen" data-tauri-drag-region={drag(true)} data-setup>
       <main className="au-main">
         <div className="au-step su-step">
           <h1>{chosen ? "You're all set" : 'One thing left'}</h1>

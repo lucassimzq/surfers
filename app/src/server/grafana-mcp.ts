@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isWin, RM_TREE, tarProgram, MAC } from './platform.js';
+import { isWin, RM_TREE, tarProgram, MAC, renameOver } from './platform.js';
 
 export const GRAFANA_MCP_VERSION = '2.3.0';
 /** From mcp-grafana_<version>_checksums.txt on Grafana's GitHub release. */
@@ -156,7 +156,7 @@ export class GrafanaProgram {
       await untar(tgz, tmp);
       fs.chmodSync(path.join(tmp, PROGRAM), 0o755);
       fs.mkdirSync(dir, { recursive: true });
-      fs.renameSync(path.join(tmp, PROGRAM), this.file);
+      renameOver(path.join(tmp, PROGRAM), this.file);
     } finally {
       fs.rmSync(tmp, RM_TREE);
     }

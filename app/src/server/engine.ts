@@ -215,6 +215,25 @@ export function stepFor(name: string, input: Record<string, any>): string | null
       return 'Making an image';
     case 'show_artifact':
       return 'Made ' + (input.title ? '“' + String(input.title).slice(0, 50) + '”' : 'a page');
+    case 'data_read':
+      return input.collection ? `Checked ${String(input.collection).slice(0, 40)} data` : 'Checked saved data';
+    case 'data_write':
+      return input.summary ? String(input.summary).slice(0, 60) : input.collection ? `Updated ${String(input.collection).slice(0, 40)} data` : 'Updated saved data';
+    case 'ask_crew':
+      return input.bot ? `Asked ${String(input.bot).slice(0, 40)}` : 'Checked with crew';
+    case 'run_background':
+      return input.label ? String(input.label).slice(0, 60) : 'Started a background command';
+    case 'check_job':
+      return 'Checked a background command';
+    case 'read_skill':
+    case 'save_skill':
+      return 'Checked playbooks';
+    case 'list_prs':
+      return 'Checked pull requests';
+    case 'open_pr':
+      return 'Opened a pull request';
+    case 'merge':
+      return 'Merged changes';
     case 'computer_screenshot':
       return 'Looked at the sandbox screen';
     case 'computer_click':
@@ -250,8 +269,11 @@ export function stepFor(name: string, input: Record<string, any>): string | null
       return 'Edited ' + base(input.file_path);
     case 'Write':
       return 'Wrote ' + base(input.file_path);
-    case 'Bash':
+    case 'Bash': {
+      const desc = typeof input.description === 'string' ? input.description.trim() : typeof input.toolSummary === 'string' ? input.toolSummary.trim() : '';
+      if (desc && desc.length <= 70 && !/[|&;`]/.test(desc) && !/\bcmd=/.test(desc)) return desc;
       return 'Ran ' + String(input.command || '').split('\n')[0].slice(0, 70);
+    }
     case 'Grep':
       return 'Searched for ' + String(input.pattern || '').slice(0, 40);
     case 'Glob':

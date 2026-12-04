@@ -54,8 +54,67 @@ async function pages(port) {
   }
 }
 
+/**
+ * Words that only make sense on a Mac. None of them may show in the Windows app: every sentence there goes through
+ * the platform helpers (app/src/ui/platform.ts, app/src/server/platform.ts). "Mac" itself is fine in the few sentences
+ * that really are about a Mac (ALLOWED).
+ */
+const MAC_ONLY = /\b(macOS|Mac|Macs|Finder|Keychain|OrbStack|Homebrew|Xcode|Spotlight|Touch ID|iCloud|AirDrop|Terminal|Dock|System Settings|Return to)\b|[⌘⌥⇧⌃↵]|~\/|\.dmg\b|\.app\b/g;
+const ALLOWED = [/need a Mac for now/g, /MacBook[^\n]*/g, /Dock to side panel/g];
+
+/** The Mac-only words in a screen's text, each with the line it is on. */
+function macWords(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    let rest = line;
+    for (const ok of ALLOWED) rest = rest.replace(ok, '');
+    const hits = rest.match(MAC_ONLY);
+    if (hits) out.push(`${[...new Set(hits)].join(', ')}: ${line.trim().slice(0, 160)}`);
+  }
+  return out;
+}
+
+/**
+ * Walks the app the way a person would on first look: the main window, then every section of Settings. Each stop is
+ * a screenshot and its text, so a Windows build that says "Finder" or offers OrbStack is caught here, on Windows.
+ */
+async function walk(tools, name) {
+  const run = async (expression) => (await tools.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value;
+  const stops = [];
+  const stop = async (label) => {
+    await sleep(900);
+    // A screen still loading (its placeholder rows) is waited for: asking Docker can take a while when it isn't there.
+    for (let i = 0; i < 40 && (await run(`!!document.querySelector('.foam')`)); i++) await sleep(500);
+    const text = (await run('document.body.innerText')) || '';
+    const shot = await tools.send('Page.captureScreenshot', { format: 'png' });
+    if (shot?.data) fs.writeFileSync(path.join(outDir, `${name}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`), Buffer.from(shot.data, 'base64'));
+    fs.writeFileSync(path.join(outDir, `${name}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`), text);
+    stops.push({ label, text, mac: macWords(text) });
+  };
+  await stop('Home');
+  // Titles and tooltips aren't in innerText: read them too, once, from the main window.
+  const tips = (await run(`[...document.querySelectorAll('[title],[aria-label],[data-tip],[placeholder]')].map((e) => [e.getAttribute('title'), e.getAttribute('aria-label'), e.getAttribute('data-tip'), e.getAttribute('placeholder')].filter(Boolean).join(' | ')).join('\\n')`)) || '';
+  stops.push({ label: 'Home tooltips', text: tips, mac: macWords(tips) });
+  const opened = await run(`(() => { const b = document.querySelector('button[aria-label="Settings"]'); if (!b) return false; b.click(); return true; })()`);
+  if (!opened) return stops;
+  await sleep(1200);
+  const sections = (await run(`JSON.stringify([...document.querySelectorAll('[aria-label="Settings sections"] button')].map((b) => b.innerText.trim()))`)) || '[]';
+  for (const [i, label] of JSON.parse(sections).entries()) {
+    await run(`document.querySelectorAll('[aria-label="Settings sections"] button')[${i}].click()`);
+    await stop(`Settings ${label}`);
+    // The tabs inside a section (AI and Images, say), each one a screen of its own.
+    const tabs = JSON.parse((await run(`JSON.stringify([...document.querySelectorAll('[aria-label="Settings"] [role="tab"]')].map((t) => t.innerText.trim()))`)) || '[]');
+    for (const [t, tab] of tabs.entries()) {
+      if (t === 0) continue;
+      await run(`document.querySelectorAll('[aria-label="Settings"] [role="tab"]')[${t}]?.click()`);
+      await stop(`Settings ${label} ${tab}`);
+    }
+  }
+  return stops;
+}
+
 /** Starts the app with its own data folder, waits for it to draw, and says what it saw. */
-async function run(name, env) {
+async function run(name, env, tour = false) {
   await clean();
   const debugPort = 9333 + Math.floor(Math.random() * 500);
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-smoke-data-'));
@@ -91,6 +150,7 @@ async function run(name, env) {
     }
     if (tools) {
       await sleep(1500);
+      if (seen.drawn && tour) seen.pages = await walk(tools, name);
       for (const e of tools.events) {
         if (e.method === 'Runtime.exceptionThrown') seen.errors.push(e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);
         if (e.method === 'Log.entryAdded' && e.params.entry.level === 'error') seen.errors.push(`${e.params.entry.text} ${e.params.entry.url || ''}`);
@@ -128,12 +188,18 @@ function logs() {
 let failed = false;
 // As installed (asks you to sign in), then on the stand-in engine (straight into the app).
 for (const [name, env] of [['as-installed', {}], ['demo', { SURFERS_ENGINE: 'fake' }]]) {
-  const seen = await run(name, env);
+  const seen = await run(name, env, name === 'demo');
   console.log(`\n== ${name}: ${seen.drawn ? 'the app drew' : 'THE APP DID NOT DRAW'}`);
   console.log(`pages: ${seen.urls.map((u) => u.replace(/[?&]t=[^&]+/, '?t=…')).join(' -> ') || '(the window never showed a page)'}`);
   console.log(`text: ${JSON.stringify(seen.text.slice(0, 200))}`);
   if (seen.exit !== undefined) console.log(`the app quit by itself, exit code ${seen.exit}`);
   if (seen.errors.length) console.log(`page errors:\n  ${[...new Set(seen.errors)].join('\n  ')}`);
+  for (const page of [{ label: 'first screen', mac: macWords(seen.text) }, ...(seen.pages || [])]) {
+    if (!page.mac.length) continue;
+    failed = true;
+    console.log(`MAC-ONLY WORDS on Windows, ${page.label}:\n  ${page.mac.join('\n  ')}`);
+  }
+  if (seen.pages) console.log(`walked: ${seen.pages.map((p) => p.label).join(', ')}`);
   if (!seen.drawn) {
     failed = true;
     if (seen.html) console.log(`page source:\n${seen.html}`);

@@ -98,7 +98,7 @@ export async function claimPair(env: Env, req: Request): Promise<Response> {
   if (!pair) return fail(404, 'invalid_code', 'That code is invalid or was already used.');
   if (pair.expires_at <= t) {
     await env.DB.prepare('DELETE FROM computer_pairs WHERE code_hash = ?').bind(codeHash).run();
-    return fail(410, 'expired', 'That code expired. Show a new one on your Mac.');
+    return fail(410, 'expired', 'That code expired. Show a new one on your computer.');
   }
   // Checked before the code is used up, so a wrong app can't waste it.
   if ((pair.kind || 'computer') !== parsed.kind) return fail(400, 'bad_device', `That code is for ${pair.kind === 'iphone' ? 'an iPhone' : 'a computer'}.`);
@@ -136,16 +136,16 @@ export function joinPage(env: Env): Response {
 a{color:var(--accent)}.fine{font-size:14px}
 </style>
 <h1>Add this iPhone to Surfers</h1>
-<p id="lede">Open Surfers to join the account on your Mac. No sign-in needed.</p>
+<p id="lede">Open Surfers to join the account on your computer. No sign-in needed.</p>
 <a class="btn" id="open" href="surfers://join">Open Surfers</a>
-<p class="fine">No Surfers yet? ${get ? `<a href="${esc(get)}">Get Surfers for iPhone</a>` : 'Get Surfers for iPhone'}, then scan the code on your Mac again.</p>
+<p class="fine">No Surfers yet? ${get ? `<a href="${esc(get)}">Get Surfers for iPhone</a>` : 'Get Surfers for iPhone'}, then scan the code on your computer again.</p>
 <p class="fine">The code works once, for 10 minutes.</p>
 <script nonce="${nonce}">
 var c = new URLSearchParams(location.hash.slice(1)).get('c') || '';
 if (/^[A-Za-z0-9_-]{20,64}$/.test(c)) document.getElementById('open').href = 'surfers://join?c=' + c;
 else {
   document.getElementById('open').remove();
-  document.getElementById('lede').textContent = 'This link is missing its code. Scan the QR code on your Mac again.';
+  document.getElementById('lede').textContent = 'This link is missing its code. Scan the QR code on your computer again.';
 }
 </script>`;
   return page('Add this iPhone to Surfers', body, 200, {

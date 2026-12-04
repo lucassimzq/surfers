@@ -8,7 +8,7 @@
  * your browser itself and keeps the sign-in (antigravity.ts).
  */
 import { execFile } from 'node:child_process';
-import { installDirs, isWin, pathDirs, programFile, startLine, MAC, TERMINAL } from './platform.js';
+import { installDirs, isWin, pathDirs, programFile, startLine, MAC, TERMINAL, renameOver } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,6 +100,8 @@ function candidates(name: string): string[] {
 }
 
 function isExecutable(p: string) {
+  // Windows: a path with a program's ending that programFile accepts (it knows Microsoft Store aliases, which can't be stat'ed).
+  if (isWin) return programFile(p) === p;
   try {
     fs.accessSync(p, fs.constants.X_OK);
     return fs.statSync(p).isFile();
@@ -165,6 +167,10 @@ export interface AgentDeps {
   modelsFile?: string;
   /** An agent's models list changed: a new answer from its program, or dropped after a sign-in change. */
   onModels?(a: AgentId): void;
+  /** An agent's connection changed (connected, disconnected, or switched between plan and API key). */
+  onConnection?(a: AgentId, via: ModelsVia): void;
+  /** An agent's background status changed (sign-in finished/failed, or a models check finished with an error). */
+  onChange?(a: AgentId): void;
 }
 
 export class MainAgents {
@@ -183,6 +189,8 @@ export class MainAgents {
   private agyError?: string;
   /** Asks in flight, so two looks at once start one program. */
   private asking = new Map<AgentId, Promise<AgentModel[]>>();
+  /** A fresh ask arrived while one was already in flight (e.g. connection changed mid-ask): ask once more after. */
+  private askAgain = new Set<AgentId>();
 
   constructor(private d: AgentDeps) {
     this.models = d.fake ? new Map() : readAgentModels(d.modelsFile);
@@ -193,7 +201,7 @@ export class MainAgents {
     try {
       fs.mkdirSync(path.dirname(this.d.modelsFile), { recursive: true });
       fs.writeFileSync(this.d.modelsFile + '.tmp', JSON.stringify(Object.fromEntries(this.models)));
-      fs.renameSync(this.d.modelsFile + '.tmp', this.d.modelsFile);
+      renameOver(this.d.modelsFile + '.tmp', this.d.modelsFile);
     } catch (e) {
       console.log(`[agents] couldn't save models: ${(e as Error).message}`);
     }
@@ -205,17 +213,22 @@ export class MainAgents {
    * when it has none or it's a few minutes old, so menus show only what your plan or key can use, as of now.
    */
   private connected(a: AgentId, via: ModelsVia) {
+    const prev = this.via.get(a);
     this.via.set(a, via);
+    const changed = prev !== undefined && prev !== via;
     const got = this.models.get(a);
-    if (got && got.via !== via) {
-      for (const m of got.list) this.seen.set(a + ':' + m.id, m.label);
-      this.models.delete(a);
+    if (changed || (got && got.via !== via)) {
+      if (got && got.via !== via) {
+        for (const m of got.list) this.seen.set(a + ':' + m.id, m.label);
+        this.models.delete(a);
+        this.saveModels();
+        this.d.onModels?.(a);
+      }
       this.asked.delete(a);
       this.failed.delete(a);
-      this.saveModels();
-      this.d.onModels?.(a);
     }
-    if (via) void this.refreshModels(a);
+    if (changed) this.d.onConnection?.(a, via);
+    if (via) void this.refreshModels(a, changed);
   }
 
   private find(name: string) {
@@ -375,6 +388,8 @@ export class MainAgents {
       this.agySignIn = undefined;
       this.agyError = err;
       agyForget();
+      if (!err) void this.one('antigravity').catch(() => undefined);
+      this.d.onChange?.('antigravity');
     };
     if (this.d.fake) {
       // SURFERS_FAKE_AGY_SIGNIN=fail makes it fail; SURFERS_FAKE_SIGNIN_MS sets how long you "take" in the browser.
@@ -437,7 +452,11 @@ export class MainAgents {
     if (a === 'grok') {
       if (this.d.fake) {
         this.wait(a, 'sign-in');
-        setTimeout(() => (this.fakeState.grokPlan = true), 1500);
+        setTimeout(() => {
+          this.fakeState.grokPlan = true;
+          void this.one('grok').catch(() => undefined);
+          this.d.onChange?.('grok');
+        }, 1500);
         return;
       }
       const bin = await this.find('grok');
@@ -510,46 +529,59 @@ export class MainAgents {
     if (!fresh && got && Date.now() - got.at < maxAge) return got.list;
     if (!fresh && this.failed.has(a) && Date.now() - (this.asked.get(a) || 0) < RETRY_AFTER) return this.modelsOf(a).list;
     const asking = this.asking.get(a);
-    if (asking) return asking;
+    if (asking) {
+      if (fresh) this.askAgain.add(a);
+      return asking;
+    }
     this.asked.set(a, Date.now());
-    const p = this.askModels(a).finally(() => this.asking.delete(a));
+    const p = this.askModels(a);
     this.asking.set(a, p);
     return p;
   }
 
   private async askModels(a: AgentId): Promise<AgentModel[]> {
-    // Asked (the refresh button, a refused turn) before anything looked: see how it's connected first.
-    if (!this.via.has(a)) await this.one(a);
-    const via = this.via.get(a) ?? '';
-    if (!via) return this.modelsOf(a).list;
-    let got: { list: AgentModel[]; version?: string } = { list: [] };
+    let modelsChanged = false;
+    let askFailed = false;
     try {
-      if (this.d.fake) got = { list: process.env.SURFERS_FAKE_MODELS === 'none' ? [] : FAKE_MODELS[a] };
-      else if (a === 'claude') {
-        if (!this.d.claudeModels) throw new Error("Claude Code can't be asked here");
-        got = await this.d.claudeModels.ask();
-      } else if (a === 'codex') {
-        if (!this.d.codex || !this.d.openai.codexPath()) throw new Error(`Codex isn’t on this ${MAC} yet`);
-        got.list = await this.d.codex.models();
-      } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));
-      else if (a === 'gemini' && this.d.gemini) got.list = await this.d.gemini.models(await this.key(a));
-      else if (a === 'antigravity' && this.d.antigravity) got.list = await this.d.antigravity.models(await this.key(a));
-      if (!got.list.length) throw new Error('it listed no models');
-      this.failed.delete(a);
-    } catch (e) {
-      const msg = (e as Error).message;
-      console.log(`[agents] couldn't read ${a}'s models: ${msg}`);
-      this.failed.set(a, msg);
+      // Asked (the refresh button, a refused turn) before anything looked: see how it's connected first.
+      if (!this.via.has(a)) await this.one(a);
+      const via = this.via.get(a) ?? '';
+      if (!via) return this.modelsOf(a).list;
+      let got: { list: AgentModel[]; version?: string } = { list: [] };
+      try {
+        if (this.d.fake) got = { list: process.env.SURFERS_FAKE_MODELS === 'none' ? [] : FAKE_MODELS[a] };
+        else if (a === 'claude') {
+          if (!this.d.claudeModels) throw new Error("Claude Code can't be asked here");
+          got = await this.d.claudeModels.ask();
+        } else if (a === 'codex') {
+          if (!this.d.codex || !this.d.openai.codexPath()) throw new Error(`Codex isn’t on this ${MAC} yet`);
+          got.list = await this.d.codex.models();
+        } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));
+        else if (a === 'gemini' && this.d.gemini) got.list = await this.d.gemini.models(await this.key(a));
+        else if (a === 'antigravity' && this.d.antigravity) got.list = await this.d.antigravity.models(await this.key(a));
+        if (!got.list.length) throw new Error('it listed no models');
+        this.failed.delete(a);
+      } catch (e) {
+        const msg = (e as Error).message;
+        console.log(`[agents] couldn't read ${a}'s models: ${msg}`);
+        this.failed.set(a, msg);
+        askFailed = true;
+      }
+      // Kept only when the connection is still the one it was asked under.
+      if (got.list.length && via === this.via.get(a)) {
+        const before = this.models.get(a);
+        for (const m of before?.list || []) this.seen.set(a + ':' + m.id, m.label);
+        this.models.set(a, { at: Date.now(), via, list: got.list, ...(got.version ? { version: got.version } : {}) });
+        this.saveModels();
+        if (!before || !sameList(before.list, got.list)) modelsChanged = true;
+      }
+      return this.modelsOf(a).list;
+    } finally {
+      this.asking.delete(a);
+      if (modelsChanged) this.d.onModels?.(a);
+      else if (askFailed) this.d.onChange?.(a);
+      if (this.askAgain.delete(a) && this.via.get(a)) void this.refreshModels(a, true);
     }
-    // Kept only when the connection is still the one it was asked under.
-    if (got.list.length && via === this.via.get(a)) {
-      const before = this.models.get(a);
-      for (const m of before?.list || []) this.seen.set(a + ':' + m.id, m.label);
-      this.models.set(a, { at: Date.now(), via, list: got.list, ...(got.version ? { version: got.version } : {}) });
-      this.saveModels();
-      if (!before || !sameList(before.list, got.list)) this.d.onModels?.(a);
-    }
-    return this.modelsOf(a).list;
   }
 
   /** The Claude Code version Claude's list came from. */
