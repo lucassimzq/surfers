@@ -83,6 +83,7 @@ enum BoardLook {
                 guard let n = pr.number else { return Meta(text: pr.statusWord) }
                 return Meta(text: "#\(n) \(word)", ready: pr.isReady, fail: fails > 0)
             }
+            if let settled = task.settled { return self.settled(settled.kind, prs: prs) }
             return Meta(text: Words.ago(task.readyAt ?? task.updatedAt, now: now), symbol: "eye", spoken: "Ready for review")
         case .resolved:
             let merged = prs.contains { $0.state == "merged" } || (task.worktrees ?? []).contains { $0.merged == true }
@@ -91,6 +92,20 @@ enum BoardLook {
             return Meta(text: Words.day(task.updatedAt, now: now), symbol: how.symbol, spoken: how.word)
         case nil:
             return Meta(text: Words.ago(task.updatedAt, now: now))
+        }
+    }
+
+    /// A Ready task whose work is settled, in the Mac's words (settledLook): "Merged #47 #48 #51" (the newest three,
+    /// then +N), "Closed" or "Finished".
+    static func settled(_ kind: String, prs: [PullRequest]) -> Meta {
+        switch kind {
+        case "finished": return Meta(text: "Finished", symbol: "checkmark.circle", spoken: "Finished, nothing to merge")
+        case "closed": return Meta(text: "Closed", symbol: "xmark.circle", spoken: "Closed without merging")
+        default:
+            let nums = Array(Set(prs.filter { $0.state == "merged" }.compactMap(\.number))).sorted()
+            let shown = nums.suffix(3).map { "#\($0)" }.joined(separator: " ")
+            let words = ["Merged", shown, nums.count > 3 ? "+\(nums.count - 3)" : ""].filter { !$0.isEmpty }.joined(separator: " ")
+            return Meta(text: words, symbol: "arrow.triangle.merge", spoken: "Merged")
         }
     }
 

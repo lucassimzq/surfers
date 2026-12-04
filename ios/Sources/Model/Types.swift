@@ -389,6 +389,9 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     let createdAt: Double
     var updatedAt: Double
     var readyAt: Double?
+    /// Its work is settled but it stays Ready until you resolve it (or a few quiet days pass): kind is "merged",
+    /// "closed" or "finished". Missing on older Macs.
+    @Lenient var settled: TaskSettled? = nil
     var seenAt: Double?
     /// One per repo it works in. Empty for research and bot work.
     var worktrees: [WorktreeRef]?
@@ -489,6 +492,12 @@ extension KeyedDecodingContainer {
 }
 
 /// One line of a task's "Fixed and left" list.
+/// A Ready task whose work all went in (merged), was closed, or finished with nothing to merge.
+struct TaskSettled: Decodable, Hashable {
+    let kind: String
+    let at: Double
+}
+
 struct ChecklistItem: Decodable, Hashable {
     let text: String
     let done: Bool
