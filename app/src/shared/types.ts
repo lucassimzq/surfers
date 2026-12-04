@@ -487,6 +487,14 @@ export interface Task {
    * merging its new work) it stays open: finishing with nothing new to merge leaves it Ready, not Resolved.
    */
   reopenedAt?: number;
+  /**
+   * Its work is all settled but it stays Ready, so you can still find it and send follow-ups: every pull request
+   * merged (or closed), or it finished with nothing to merge. Its copies are gone. It resolves when you say so, or
+   * by itself after a few quiet days (never when you reopened it). Writing to it again clears this.
+   */
+  settled?: { kind: 'merged' | 'closed' | 'finished'; at: number };
+  /** It was resolved by itself after its quiet days, so no Resolved notification. */
+  autoResolved?: boolean;
   /** When you last opened it. Ready after this means an unread badge. */
   seenAt?: number;
   /** What the task left behind when it finished, shown at the end of its thread. */

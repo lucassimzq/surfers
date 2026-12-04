@@ -363,7 +363,7 @@ describe('the PR workspace endpoints', () => {
     expect(mergedViaApi).toBe(true);
     expect(s.prs[0].state).toBe('merged');
     expect(s.prs[0].autoMerge).toBeUndefined();
-    expect(s.tasks.find((t: any) => t.id === task.id).status).toBe('done');
+    expect(s.tasks.find((t: any) => t.id === task.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
   });
 
   it('handles a targeted PR webhook nudge immediately without waiting for the poll timer', async () => {
@@ -386,6 +386,6 @@ describe('the PR workspace endpoints', () => {
     const s = await api('GET', '/api/state');
     expect(mergedViaApi).toBe(true);
     expect(s.prs[0].state).toBe('merged');
-    expect(s.tasks.find((t: any) => t.id === task.id).status).toBe('done');
+    expect(s.tasks.find((t: any) => t.id === task.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
   });
 });

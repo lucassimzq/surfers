@@ -154,7 +154,7 @@ describe('projects and tasks', () => {
     expect(fs.existsSync(path.join(a, 'FAKE_CHANGE.md'))).toBe(true);
     expect(fs.existsSync(path.join(b, 'FAKE_CHANGE.md'))).toBe(true);
     s = await api('GET', '/api/state');
-    expect(s.tasks[0].status).toBe('done');
+    expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
 
     // The next lead turn carries the news.
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'how are things' });
@@ -405,7 +405,7 @@ describe('projects and tasks', () => {
     });
   });
 
-  it('opens pull requests through the host and tracks them to Done', async () => {
+  it('opens pull requests through the host and tracks them to merged', async () => {
     // A bare repo stands in for GitHub; the API is faked.
     const bare = path.join(tmp, 'remote.git');
     execFileSync('git', ['init', '-q', '--bare', bare]);
@@ -439,7 +439,7 @@ describe('projects and tasks', () => {
     await api('POST', '/api/prs/refresh');
     s = await api('GET', '/api/state');
     expect(s.prs[0].state).toBe('merged');
-    expect(s.tasks[0].status).toBe('done');
+    expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
   });
 
   it('tracks a draft pull request the agent opened and compares with its base', async () => {
@@ -668,13 +668,13 @@ describe('nothing to review', () => {
     expect(s.projects[0].pending.length).toBe(pending);
   });
 
-  it('is Done straight away when a code task changed no files, with a plain-text summary', async () => {
+  it('settles as finished straight away when a code task changed no files, with a plain-text summary', async () => {
     const a = repo(path.join(tmp, 'kl-app'));
     const p = await api('POST', '/api/projects', { name: 'KL', folders: [a] });
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix: which param should I put?' });
     await app.orch.idle();
     const t = (await api('GET', '/api/state')).tasks[0];
-    expect(t.status).toBe('done');
+    expect(t).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
     expect(t.hasChanges).toBe(false);
     expect(t.summary).toBe('Run this: --group: the group it belongs to.');
   });
