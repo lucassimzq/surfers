@@ -14,9 +14,10 @@ import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
 import type { Attachment, Effort, PullRequest, QueuedPrompt, TaskStatus } from '../shared/types';
 import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, resetLabel } from '../shared/types';
-import { prOfLink, shortLink } from '../shared/links';
+import { isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, prOfLink, shortLink } from '../shared/links';
 import { prPillTone, prStatus, prTone } from '../shared/pr-status';
 import { LUCIDE } from './lucide';
+import { SHOW_IN_FINDER } from './platform';
 import { endLook } from '../shared/task-meta';
 export { prOfLink, shortLink };
 
@@ -391,6 +392,8 @@ type TextProps = {
   onChoose?: (text: string) => void;
   /** A link with no scheme (another file next to this one, in the file viewer). */
   onRelative?: (href: string) => void;
+  /** A local file or relative path link in a chat reply (view in app, open outside, or reveal in Finder). */
+  onFile?: (href: string, action: 'view' | 'open' | 'reveal') => void;
 };
 
 /*
@@ -453,11 +456,40 @@ function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
 }
 
 function MdLink({ href, children }: Tag<'a'>) {
-  const { onRelative, onLink, prs } = useContext(TextCtx);
+  const { onRelative, onLink, onFile, prs } = useContext(TextCtx);
+  // Empty href (e.g. stripped unsafe scheme): never render <a href=""> which resolves to the app's own URL.
+  if (!href) return <span>{children}</span>;
+  // Same-page anchor: stay in-page, never open an external browser window.
+  if (isAnchorLink(href)) return <a href={href}>{children}</a>;
   // A link to another file next to this one (the file viewer): no scheme, not just an anchor.
-  if (onRelative && href && !/^[a-z][\w+.-]*:/i.test(href) && !href.startsWith('#')) return <button type="button" className="lnk-btn" onClick={() => onRelative(href)}>{children}</button>;
-  if (onLink && href && /^https?:/i.test(href)) return <LinkMenu href={href} onLink={onLink}>{linkLabel(href, children, prs)}</LinkMenu>;
-  return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
+  if (onRelative && !/^[a-z][\w+.-]*:/i.test(href)) return <button type="button" className="lnk-btn" onClick={() => onRelative(href)}>{children}</button>;
+  // A local file or relative path link (e.g. 002_member_presets.sql, src/foo.ts, file:///…).
+  if (isFileLink(href)) {
+    if (!onFile) return <span title={href}>{children}</span>;
+    return (
+      <button
+        type="button"
+        className="lnk-btn"
+        title={href}
+        onClick={() => onFile(href, 'view')}
+        onContextMenu={onMenu(() => [
+          { label: 'View', run: () => onFile(href, 'view') },
+          { label: 'Open in another app', run: () => onFile(href, 'open') },
+          { label: SHOW_IN_FINDER, run: () => onFile(href, 'reveal') },
+          '-',
+          { label: 'Copy path', run: () => void copyText(href) },
+        ])}
+      >
+        {children}
+      </button>
+    );
+  }
+  if (isMailtoLink(href)) return <a href={href}>{children}</a>;
+  if (isWebLink(href)) {
+    if (onLink) return <LinkMenu href={href} onLink={onLink}>{linkLabel(href, children, prs)}</LinkMenu>;
+    return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
+  }
+  return <span>{children}</span>;
 }
 
 /** The code inside a rendered code block, as written: no fence, no language tag, no trailing newline. */
@@ -534,7 +566,7 @@ export function Text(props: TextProps) {
   const body = useMemo(() => {
     const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
     return (
-      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS}>
+      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={markdownUrlTransform}>
         {text}
       </Markdown>
     );

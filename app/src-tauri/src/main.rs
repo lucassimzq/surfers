@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -82,12 +83,18 @@ fn main() {
                 }
                 _ => builder,
             };
+            let sidecar_port = Arc::new(AtomicU16::new(0));
+            let win_port = sidecar_port.clone();
             let window = builder
                 // Let the page get dropped files (attach to chat) instead of Tauri's own drop events.
                 .disable_drag_drop_handler()
-                // Links the UI opens in a new window go to your default browser.
-                .on_new_window(|url, _| {
-                    open_in_default_browser(&url);
+                // Links the UI opens in a new window go to your default browser, except Surfers' own
+                // local server origin without a token (e.g. a stray relative/file link), which would
+                // only land on the "Open the link from the app" error page.
+                .on_new_window(move |url, _| {
+                    if !is_own_server_url(&url, win_port.load(Ordering::Relaxed)) {
+                        open_in_default_browser(&url);
+                    }
                     NewWindowResponse::Deny
                 })
                 .build()?;
@@ -116,6 +123,9 @@ fn main() {
             let loading_url = if cfg!(windows) { Url::parse("http://tauri.localhost/index.html").ok() } else { window.url().ok() };
             std::thread::spawn(move || match start_sidecar(&handle, loading_url.clone()) {
                 Ok((child, url)) => {
+                    if let Some(port) = url.port_or_known_default() {
+                        sidecar_port.store(port, Ordering::Relaxed);
+                    }
                     *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
                     let _ = window.navigate(url);
                 }
@@ -161,6 +171,20 @@ pub fn stop_sidecar(handle: &AppHandle) {
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+/// True when `url` points at Surfers' own local server without an auth token (`?t=`),
+/// which would open the "Open the link from the app" error page in an external browser.
+fn is_own_server_url(url: &Url, port: u16) -> bool {
+    if port == 0 || (url.scheme() != "http" && url.scheme() != "https") {
+        return false;
+    }
+    if url.port_or_known_default() != Some(port) {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("");
+    let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]");
+    is_loopback && !url.query_pairs().any(|(k, _)| k == "t")
 }
 
 pub fn open_in_default_browser(url: &Url) {
