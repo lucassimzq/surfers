@@ -251,6 +251,68 @@ describe('main agents', () => {
     expect((await api('GET', '/api/agents')).agents.find((a: any) => a.id === 'gemini').key).toBe(false);
   });
 
+  it('pushes SSE agents events when Antigravity or Codex finishes background install or sign-in', async () => {
+    process.env.SURFERS_FAKE_INSTALL_MS = '80';
+    process.env.SURFERS_FAKE_SIGNIN_MS = '120';
+    const ac = new AbortController();
+    const events: string[] = [];
+    const sseReady = fetch(`http://127.0.0.1:${app.port}/api/events?t=tok`, { signal: ac.signal })
+      .then(async (res) => {
+        const reader = res.body!.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() || '';
+          for (const line of lines) {
+            if (line.startsWith('data: ')) events.push(line.slice(6).trim());
+          }
+        }
+      })
+      .catch(() => undefined);
+
+    try {
+      // Initial load (like ConnectHost on app startup) settles Claude's initial models list first.
+      await api('GET', '/api/agents');
+      await new Promise((r) => setTimeout(r, 30));
+      await until(async () => events.includes('changed'));
+      const countAgents = () => events.filter((e) => e === 'agents').length;
+
+      // Install Antigravity: POST emits one 'agents' event, and install completion emits another without polling.
+      const beforeInstall = countAgents();
+      await api('POST', '/api/agents/antigravity/install', { program: true });
+      await until(async () => countAgents() >= beforeInstall + 2);
+      const afterInstall = await api('GET', '/api/agents');
+      expect(afterInstall.agents.find((a: any) => a.id === 'antigravity').installed).toBe(true);
+
+      // Sign in to Antigravity: POST emits one 'agents' event, and sign-in completion emits another without polling.
+      const beforeSignIn = countAgents();
+      await api('POST', '/api/agents/antigravity/sign-in');
+      await until(async () => countAgents() >= beforeSignIn + 2);
+      const afterSignIn = await api('GET', '/api/agents');
+      expect(afterSignIn.agents.find((a: any) => a.id === 'antigravity')).toMatchObject({
+        plan: true,
+        ready: true,
+        models: [{ id: 'gemini-4-neon' }, { id: 'claude-opus-5-5' }],
+      });
+
+      // Sign in to Codex: POST emits one 'agents' event, and sign-in completion emits another without polling.
+      const beforeCodex = countAgents();
+      await api('POST', '/api/agents/codex/sign-in');
+      await until(async () => countAgents() >= beforeCodex + 2);
+      const afterCodex = await api('GET', '/api/agents');
+      expect(afterCodex.agents.find((a: any) => a.id === 'codex')).toMatchObject({ plan: true, ready: true });
+    } finally {
+      ac.abort();
+      await sseReady;
+      delete process.env.SURFERS_FAKE_INSTALL_MS;
+      delete process.env.SURFERS_FAKE_SIGNIN_MS;
+    }
+  });
+
   it('lets your phone read agents and pick the default, but not connect one', () => {
     const allowed = (m: string, p: string) => PHONE_ROUTES.some(([mm, re]) => mm === m && re.test(p));
     expect(allowed('GET', '/api/agents')).toBe(true);

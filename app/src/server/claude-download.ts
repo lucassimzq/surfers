@@ -60,6 +60,7 @@ export class ClaudeForSdk {
   private root: string;
   state: ClaudeDownloadState | null = null;
   private found: { at: number; path?: string } | null = null;
+  onChange?: () => void;
 
   constructor(
     dataDir: string,
@@ -155,6 +156,8 @@ export class ClaudeForSdk {
     } catch (e) {
       fs.rmSync(tmp, RM_TREE);
       this.state = { ...st, state: 'failed', error: (e as Error).message };
+    } finally {
+      this.onChange?.();
     }
   }
 }

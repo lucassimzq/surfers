@@ -1684,9 +1684,14 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   const agents = useAgents();
   const [asking, setAsking] = useState(false);
   const readyIds = AGENT_IDS.filter((a) => agents.view?.agents.find((x) => x.id === a)?.ready);
+  const pinged = useRef(new Set<AgentId>());
   useEffect(() => {
-    for (const a of readyIds) void api('POST', `/api/agents/${a}/models`, { soon: true }).catch(() => undefined);
-  }, []);
+    for (const a of readyIds) {
+      if (pinged.current.has(a)) continue;
+      pinged.current.add(a);
+      void api('POST', `/api/agents/${a}/models`, { soon: true }).catch(() => undefined);
+    }
+  }, [readyIds.join(',')]);
   const again = () => {
     setAsking(true);
     void Promise.all(readyIds.map(refreshModels)).finally(() => setAsking(false));

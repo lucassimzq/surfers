@@ -100,7 +100,7 @@ export class ProgramInstalls {
 
   constructor(
     dataDir: string,
-    private o: { fx?: typeof fetch; run?: ScriptRunner; fake?: boolean; node?: string; nodeVersion?: string; find?: (a: Installable) => Promise<string | undefined>; arch?: string; os?: string } = {},
+    private o: { fx?: typeof fetch; run?: ScriptRunner; fake?: boolean; node?: string; nodeVersion?: string; find?: (a: Installable) => Promise<string | undefined>; arch?: string; os?: string; onChange?: (a: Installable) => void } = {},
   ) {
     this.root = path.join(dataDir, 'gemini-cli');
     this.agyRoot = path.join(dataDir, 'antigravity-cli');
@@ -172,7 +172,10 @@ export class ProgramInstalls {
       p = this.work(a)
         .then(() => void this.states.delete(a))
         .catch((e) => void this.states.set(a, { state: 'failed', error: (e as Error).message || 'Something went wrong.' }))
-        .finally(() => this.running.delete(a));
+        .finally(() => {
+          this.running.delete(a);
+          this.o.onChange?.(a);
+        });
       this.running.set(a, p);
     }
     return p;
