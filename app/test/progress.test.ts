@@ -355,4 +355,26 @@ describe('the chat folds notes into their turn', () => {
     const order = interleave([{ at: 5 }, { at: 20 }, { at: 25 }, { at: 40 }], phases).map((x) => ('note' in x ? 'n' + x.note.at : 'p' + x.phase));
     expect(order).toEqual(['n5', 'p0', 'n20', 'n25', 'p1', 'n40', 'p2']);
   });
+
+  it('live RunBlock renders a single collapsed shimmer line with humanized title', async () => {
+    const g = globalThis as Record<string, unknown>;
+    g.location ??= { href: 'http://localhost/' };
+    const mem = new Map<string, string>();
+    g.localStorage ??= { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
+    g.sessionStorage ??= g.localStorage;
+    const { RunBlock, liveRunTitle } = await import('../src/ui/runs');
+    const live = {
+      live: true,
+      startedAt: 0,
+      phases: [{ title: 'Ran commands', state: 'live' as const, auto: true, steps: ["Running cmd='cd /Users/a && npm test'"] }],
+    };
+    expect(liveRunTitle(live)).toBe('Running tests');
+    expect(liveRunTitle(live, 'Checking other cards.')).toBe('Checking other cards');
+    const html = renderToStaticMarkup(createElement(RunBlock, { run: live }));
+    expect(html).toContain('class="shimmer-row"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Running tests');
+    // Raw command stays hidden until the user expands the shimmer row.
+    expect(html).not.toContain('cd /Users/a');
+  });
 });

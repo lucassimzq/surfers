@@ -33,6 +33,24 @@ enum Theme {
     static let waitInk = pair(0x8A4B00, 0xFFC266)
     static let merge = pair(0x8250DF, 0xA371F7)
 
+    /// The smallest side of anything a finger taps. Smaller-looking controls widen their tap area to this.
+    static let hit: CGFloat = 44
+
+    /// Corner radii, by what the surface is. New surfaces pick one of these.
+    enum Radius {
+        /// Chips, thumbnails and boxes inside a card.
+        static let small: CGFloat = 10
+        /// Buttons.
+        static let button: CGFloat = 12
+        /// Cards and rows.
+        static let card: CGFloat = 16
+        /// Panels: the message box, question cards, your bubbles.
+        static let panel: CGFloat = 22
+    }
+
+    /// The pills over the message box: how tall they look. Their tap area is `hit`.
+    static let pillHeight: CGFloat = 36
+
     /// Symbols that stand for an ending keep its colour everywhere (the Mac's .ic-git-merge and friends): merged purple,
     /// resolved or passed green, closed grey. Nil: the caller's own colour.
     static func symbolTint(_ symbol: String) -> Color? {
@@ -107,7 +125,7 @@ struct InkButton: ButtonStyle {
             .padding(.horizontal, 14)
             .padding(.vertical, wrap ? 10 : 0)
             .frame(maxWidth: wide ? .infinity : nil, minHeight: 40, alignment: wrap ? .leading : .center)
-            .background(quiet ? Theme.hover : Theme.ink, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(quiet ? Theme.hover : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
             .foregroundStyle(danger ? Theme.del : quiet ? Theme.ink : Theme.onInk)
             .opacity(configuration.isPressed ? 0.7 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -143,17 +161,26 @@ private struct GlassPill: View {
         let on = configuration.isPressed && !calm
         Group {
             if #available(iOS 26, *) {
+                // Plain glass: the interactive kind can take the touch before the button does.
                 configuration.label
-                    .contentShape(Capsule())
-                    .glassEffect(.regular.interactive(), in: Capsule())
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: Theme.pillHeight)
+                    .glassEffect(.regular, in: Capsule())
+                    .overlay { Capsule().fill(Theme.ink.opacity(configuration.isPressed ? 0.08 : 0)).allowsHitTesting(false) }
             } else {
                 configuration.label
-                    .contentShape(Capsule())
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: Theme.pillHeight)
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay { Capsule().strokeBorder(Theme.line) }
                     .overlay { Capsule().fill(Theme.ink.opacity(configuration.isPressed ? 0.08 : 0)).allowsHitTesting(false) }
             }
         }
+        // 44pt to the finger without looking taller.
+        .contentShape(Rectangle().inset(by: -(Theme.hit - Theme.pillHeight) / 2))
+        .chromeTextCap()
         .scaleEffect(on ? 1.08 : 1)
         .animation(.spring(duration: 0.28, bounce: 0.45), value: on)
     }
@@ -240,21 +267,23 @@ struct StatusChip: View {
 /// so nothing around it moves. One TimelineView, which stops when the view is off screen. Still with Reduce Motion.
 struct WorkDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Grows with the text size, so the dots keep up with the number beside them.
+    @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .bottom, spacing: 3) {
+            HStack(alignment: .bottom, spacing: 3 * scale) {
                 ForEach(0..<3, id: \.self) { i in
                     let up = reduceMotion ? 0 : Self.lift(t - Double(i) * 0.15)
                     Circle()
                         .fill(Theme.work)
-                        .frame(width: 4, height: 4)
-                        .offset(y: -3 * up)
+                        .frame(width: 4 * scale, height: 4 * scale)
+                        .offset(y: -3 * scale * up)
                         .opacity(reduceMotion ? 1 : 0.45 + 0.55 * up)
                 }
             }
-            .frame(width: 18, height: 7, alignment: .bottom)
+            .frame(width: 18 * scale, height: 7 * scale, alignment: .bottom)
         }
         .accessibilityHidden(true)
     }
@@ -271,8 +300,10 @@ struct WorkDots: View {
 
 /// The yellow "needs you" dot. 8pt: saturated yellow only ever as a small dot.
 struct NeedsDot: View {
+    @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
+
     var body: some View {
-        Circle().fill(Theme.signal).frame(width: 8, height: 8).accessibilityLabel("Needs you")
+        Circle().fill(Theme.signal).frame(width: 8 * scale, height: 8 * scale).accessibilityLabel("Needs you")
     }
 }
 
@@ -281,25 +312,41 @@ struct NeedsDot: View {
 /// A fixed 18x12 box, so rows line up whichever it shows.
 struct StatusIcon: View {
     let status: String
+    /// Its own width instead of the shared 18pt column: beside a number, so every icon sits the same gap from it.
+    var snug = false
+    /// Grows with the text size.
+    @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
 
     var body: some View {
         let kind = StatusKind(status)
         Group {
             switch kind {
             case .working: WorkDots()
-            case .needs: Circle().fill(Theme.signal).frame(width: 8, height: 8)
-            case .ready: Circle().strokeBorder(Theme.ink, lineWidth: 2).frame(width: 9, height: 9)
-            case .resolved: Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.add)
-            case nil: Circle().strokeBorder(Theme.ink3, lineWidth: 1.5).frame(width: 8, height: 8)
+            case .needs: Circle().fill(Theme.signal).frame(width: 8 * scale, height: 8 * scale)
+            case .ready: Circle().strokeBorder(Theme.ink, lineWidth: 2 * scale).frame(width: 9 * scale, height: 9 * scale)
+            case .resolved: Image(systemName: "checkmark").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.add)
+            case nil: Circle().strokeBorder(Theme.ink3, lineWidth: 1.5).frame(width: 8 * scale, height: 8 * scale)
             }
         }
-        .frame(width: 18, height: 12)
+        .frame(width: snug ? nil : 18 * scale, height: 12 * scale)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Words.status(status))
     }
 }
 
 /// The ink count of finished work you haven't seen.
+/// A status icon and how many tasks have it, as in the counts on a Home row: every icon the same gap from its number.
+struct StatusCount: View {
+    let count: TaskSheetLook.Count
+
+    var body: some View {
+        HStack(spacing: 4) {
+            StatusIcon(status: count.kind.raw, snug: true)
+            Text("\(count.count)").fontWeight(.semibold).monospacedDigit().fixedSize()
+        }
+    }
+}
+
 struct UnreadBadge: View {
     let count: Int
 
@@ -317,6 +364,26 @@ struct UnreadBadge: View {
 
 
 extension View {
+    /// A bar button's face where the app draws its own bar (the artifact screen): a 38pt glass circle in a 44pt tap
+    /// area, like the system's back and ⋯ buttons on every other screen. Plain glass, so the button keeps the touch.
+    @ViewBuilder func barCircle() -> some View {
+        if #available(iOS 26, *) {
+            frame(width: 38, height: 38)
+                .glassEffect(.regular, in: Circle())
+                .frame(width: Theme.hit, height: Theme.hit)
+                .contentShape(Rectangle())
+        } else {
+            frame(width: 38, height: 38)
+                .background(Theme.raised, in: Circle())
+                .frame(width: Theme.hit, height: Theme.hit)
+                .contentShape(Rectangle())
+        }
+    }
+
+    /// Bars and pills around a chat stop growing at the first accessibility size: past it the title pill showed a
+    /// dozen letters and the pills pushed the chat off the screen. What you read (messages, cards) keeps growing.
+    func chromeTextCap() -> some View { dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+
     /// A screen's own background. It reaches every edge, the keyboard's too, so nothing black shows
     /// beside the keyboard's rounded top corners or down the sides of the screen.
     func screenBackground() -> some View {

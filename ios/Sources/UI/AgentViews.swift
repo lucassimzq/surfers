@@ -59,7 +59,7 @@ struct AgentRows: View {
             }
             .padding(.vertical, 4)
             if let info = store.agents?.info(agent), !info.ready {
-                Text(info.waiting != nil ? info.line : "\(Words.agent(agent)) isn't connected yet. Connect it on your Mac, in Settings, Agents and models. Its crew members can't work until then.")
+                Text(info.waiting != nil ? info.line : "\(Words.agent(agent)) isn't connected yet. Connect it on your \(Desktop.word), in Settings, Agents and models. Its crew members can't work until then.")
                     .font(.footnote)
                     .foregroundStyle(Theme.sigInk)
                     .listRowBackground(Theme.sigSoft)
@@ -132,9 +132,9 @@ struct AgentRows: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(on ? Theme.bg : Theme.hover.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(on ? Theme.bg : Theme.hover.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
             .overlay {
-                if on { RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.ink, lineWidth: 1.5) }
+                if on { RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).stroke(Theme.ink, lineWidth: 1.5) }
             }
         }
         .buttonStyle(.plain)
@@ -176,11 +176,11 @@ struct AgentsScreen: View {
                 } header: {
                     FormHead("Your AI", trailing: "Default")
                 } footer: {
-                    Text("Bring your own: each AI connects with your plan or an API key, on your Mac in Settings, Agents and models. Tap a connected one to start new crew members on it.")
+                    Text("Bring your own: each AI connects with your plan or an API key, on your \(Desktop.word) in Settings, Agents and models. Tap a connected one to start new crew members on it.")
                 }
                 .listRowBackground(Theme.raised)
             } else {
-                Text("This Mac's app doesn't list its AIs yet. Update it to pick ChatGPT, Grok, Gemini or Antigravity.")
+                Text("This \(Desktop.word)'s app doesn't list its AIs yet. Update it to pick ChatGPT, Grok, Gemini or Antigravity.")
                     .foregroundStyle(Theme.ink2)
                     .listRowBackground(Theme.raised)
             }
@@ -232,7 +232,7 @@ struct ModelPicker: View {
                 Section(a.label) {
                     let info = store.agents?.info(a.id)
                     if info?.ready == false {
-                        Text(info?.waiting != nil ? info!.line : "Connect \(a.label) on your Mac")
+                        Text(info?.waiting != nil ? info!.line : "Connect \(a.label) on your \(Desktop.word)")
                     } else {
                         let all = store.agents?.models(a.id) ?? []
                         let shown = Words.menuModels(all)
@@ -281,11 +281,10 @@ struct ModelPicker: View {
             }
         }
         .accessibilityLabel("Model: \(Words.agent(agent)), \(line). Change")
-        .padding(.vertical, inMenu ? 0 : 5)
     }
 
     /// Under every model menu on the phone: AIs are connected on the Mac.
-    static let connectMore = "Models not showing up? Connect them in Settings on your Mac."
+    static var connectMore: String { "Models not showing up? Connect them in Settings on your \(Desktop.word)." }
 
     private var chip: some View {
         HStack(spacing: 5) {
@@ -293,10 +292,10 @@ struct ModelPicker: View {
             Text(line).lineLimit(1)
             Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3)
         }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(store.agents?.info(agent)?.ready == false ? Theme.sigInk : Theme.ink2)
-        .padding(.horizontal, 8)
-        .frame(height: 32)
-        .contentShape(Capsule())
+        // Reads like the menu rows beside it in settings (Commands, Sandbox): same size, same ink.
+        .font(.body)
+        .foregroundStyle(store.agents?.info(agent)?.ready == false ? Theme.sigInk : Theme.ink)
+        .frame(minHeight: 22)
+        .contentShape(Rectangle())
     }
 }

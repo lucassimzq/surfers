@@ -136,7 +136,7 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
           </div>
         )}
         {(!ctx.acc.images || tab === 'ai') && <MainAgentsSection ctx={ctx} />}
-        {ctx.acc.images && tab === 'images' && !view.localUnsupported && (
+        {ctx.acc.images && tab === 'images' && (
         <section className="im-kind" aria-label="Images">
         <p>Crew ask for an image and the one marked Default draws it. Any crew member can pick another in its settings.</p>
         {openai && (

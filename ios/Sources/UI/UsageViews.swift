@@ -170,7 +170,7 @@ struct UsageSheet: View {
 
     private func footnote(_ now: Date) -> String {
         let checked = usage.checkedAt.map { " · checked " + Words.reset($0, now: now) } ?? ""
-        return "From " + source + " on your Mac" + checked
+        return "From " + source + " on your \(Desktop.word)" + checked
     }
 
     private func resets(_ w: PlanWindow, _ now: Date, relative: Bool = false) -> String {
@@ -190,7 +190,7 @@ struct UsageSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

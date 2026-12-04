@@ -15,6 +15,7 @@ import { BackButton, BoardList, resolveTask } from './views';
 import { PanelId, ProjectSettings } from './details';
 import { ComputerPane } from './pane';
 import { LiveChip } from './threads';
+import { drag } from './platform';
 
 /*
  * The window's frame (decisions.md, "Cleaner Mac layout"): the header with the name pill in the middle of the sheet,
@@ -69,13 +70,14 @@ export function Head({ ctx, project, task, where, leadNew, panelOpen, onPill, on
   const fresh = !panelOpen && (unseenIn(ctx, project, 'details'));
   const at = task ? STATUS_LABEL[task.status] : where;
   return (
-    <header className="head" data-tauri-drag-region="deep" onWheel={wheelToChat}>
+    <header className="head" data-tauri-drag-region={drag('deep')} onWheel={wheelToChat}>
       <div className="head-side">{onBack && <BackButton ctx={ctx} project={project} leadNew={leadNew} onBack={onBack} toChat={!task} />}</div>
       <button
         className={'head-pill' + (task ? ' is-task' : '') + (fresh ? ' has-new' : '')}
         aria-label={`${task ? task.title : project.name}${at ? ', ' + at : ''}, crew member settings`}
         aria-expanded={panelOpen}
         aria-controls="side-panel"
+        data-tip={fresh ? 'New memory file' : undefined}
         onClick={onPill}
         onContextMenu={onMenu(menu)}
       >
@@ -200,7 +202,7 @@ export function SidePanel(props: {
       {...(!open ? { inert: '' } : {})}
     >
       <div className="panel-in">
-        <div className="panel-top" data-tauri-drag-region="deep">
+        <div className="panel-top" data-tauri-drag-region={drag('deep')}>
           <button className="iconbtn" aria-label="Close panel" data-tip="Close  Esc" onClick={props.onClose}>
             <Icon name="close" size={16} />
           </button>

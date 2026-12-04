@@ -178,7 +178,7 @@ function PathField({ value, placeholder, depth, onSave, onCancel }: { value: str
           Save
         </button>
       </div>
-      <span className="mem-path-hint">Return to save · Esc to cancel</span>
+      <span className="mem-path-hint">{isMac ? 'Return' : 'Enter'} to save · Esc to cancel</span>
     </div>
   );
 }
@@ -224,7 +224,7 @@ export function MemoryList({ ctx, project, current, onOpen }: { ctx: Ctx; projec
           </button>
         );
       })}
-      {!files.length && <p className="pn-empty">{shared ? 'Nothing every project shares yet.' : 'No files yet.'}</p>}
+      {!files.length && <p className="pn-empty">{shared ? 'Nothing shared by all crew yet.' : 'No files yet.'}</p>}
     </div>
   );
   return (
@@ -377,7 +377,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
             </div>
           );
         })}
-        {!files.length && !(adding?.shared === shared) && <p className="mem-empty-grp">{shared ? 'Nothing every project shares yet.' : 'No files yet.'}</p>}
+        {!files.length && !(adding?.shared === shared) && <p className="mem-empty-grp">{shared ? 'Nothing shared by all crew yet.' : 'No files yet.'}</p>}
       </>
     );
   };

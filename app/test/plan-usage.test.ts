@@ -246,6 +246,43 @@ describe('PlanUsageWatch', () => {
     store.close();
   });
 
+  it('forced refresh bypasses MIN_GAP and queues a fresh check when an unforced check is already in flight', async () => {
+    const store = new Store(tmp());
+    let signedIn = false;
+    let calls = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => (releaseFirst = r));
+    const watch = new PlanUsageWatch(store, {
+      claude: async () => null,
+      codex: async () => null,
+      antigravity: async () => {
+        calls++;
+        if (calls === 1) await firstGate;
+        if (!signedIn) return null;
+        return fromAntigravity({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 0.7 }] }] } } });
+      },
+    });
+
+    // Unforced refresh starts while disconnected, then Antigravity connects mid-flight and forces a refresh.
+    const first = watch.refresh('antigravity');
+    signedIn = true;
+    const forced = watch.refresh('antigravity', true);
+    releaseFirst();
+    await Promise.all([first, forced]);
+
+    expect(calls).toBe(2);
+    expect(store.data.usage?.antigravity?.session?.pct).toBe(30);
+
+    // Disconnecting immediately after still refreshes when forced (not blocked by MIN_GAP).
+    signedIn = false;
+    await watch.refresh('antigravity', true);
+    expect(calls).toBe(3);
+    expect(store.data.usage?.antigravity).toBeUndefined();
+
+    watch.stop();
+    store.close();
+  });
+
   it('holds work while limited, and lets it go when the limit clears', async () => {
     const store = new Store(tmp());
     const watch = new PlanUsageWatch(store, { claude: async () => null, codex: async () => null, antigravity: async () => null });

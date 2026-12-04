@@ -120,9 +120,10 @@ struct SearchSheet: View {
         let meta = BoardLook.meta(t, prs: store.prs(of: t.id))
         let proj = store.project(t.projectId)?.name ?? ""
         return Button { go(.task(t.id)) } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                // As wide as a crew row's face, so every section's words start on one line.
                 StatusIcon(status: t.status)
-                    .frame(width: 24)
+                    .frame(width: Self.faceColumn)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.body.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
                     Text(proj.isEmpty ? meta.label : "\(proj) · \(meta.label)")
@@ -132,24 +133,31 @@ struct SearchSheet: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 20)
+            .padding(.leading, 14)
+            .padding(.trailing, 20)
             .padding(.vertical, 9)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPress())
     }
 
+    /// The width of the face on a crew row (ProjectRow), which the other rows' icons sit in.
+    static let faceColumn: CGFloat = 57
+
     private func messageRow(_ hit: Search.Hit, _ ws: [String]) -> some View {
         Button {
             let (route, focus) = Self.route(hit)
             go(route, message: focus)
         } label: {
-            HStack(alignment: .top, spacing: 13) {
-                if let g = hit.group {
-                    GroupFace(group: g, size: 30)
-                } else if let p = hit.project {
-                    ProjectAvatar(project: p, size: 30)
+            HStack(alignment: .top, spacing: 8) {
+                Group {
+                    if let g = hit.group {
+                        GroupFace(group: g, size: 30)
+                    } else if let p = hit.project {
+                        ProjectAvatar(project: p, size: 30)
+                    }
                 }
+                .frame(width: Self.faceColumn)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(Self.place(hit))
@@ -165,7 +173,8 @@ struct SearchSheet: View {
                         .multilineTextAlignment(.leading)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.leading, 14)
+            .padding(.trailing, 20)
             .padding(.vertical, 9)
             .contentShape(Rectangle())
         }

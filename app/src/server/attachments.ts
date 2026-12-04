@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Attachment } from '../shared/types.js';
 import { HttpError, newId } from './store.js';
-import { RM_TREE } from './platform.js';
+import { RM_TREE, fileNameAnywhere } from './platform.js';
 
 /** Biggest file you can attach. */
 export const MAX_ATTACHMENT = 30 * 1024 * 1024;
@@ -127,7 +127,8 @@ export function cleanName(raw: string): string {
     const ext = path.extname(name).slice(0, 12);
     name = name.slice(0, 120 - ext.length) + ext;
   }
-  return name;
+  // CON, NUL, COM1…: Windows would open a device, not a file.
+  return fileNameAnywhere(name);
 }
 
 function cleanMime(mime: string, name: string): string {

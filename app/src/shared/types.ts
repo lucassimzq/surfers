@@ -196,6 +196,12 @@ export interface Project {
   commitRefused?: string;
   /** Hidden from the active-chats sidebar (created inline for a group, or DM closed by user). Still alive in groups, + New, and ⌘K; sending a direct message clears it. */
   hiddenFromSidebar?: boolean;
+  /** When you pinned it to the top of the sidebar; pinned rows keep that order instead of moving with new work. */
+  pinnedAt?: number;
+  /** You marked it unread, to come back to: a dot on its row until you open it again. */
+  unread?: boolean;
+  /** No notifications for this crew member (the Dock count and "needs you" in the app still show). */
+  muted?: boolean;
 }
 
 export type WorkIn = 'copy' | 'folder';
@@ -759,6 +765,9 @@ export interface Group {
   lastActivity: number;
   lastLine: string;
   seenAt?: number;
+  /** As on a crew member: pinned to the top of the sidebar, and marked unread by you. */
+  pinnedAt?: number;
+  unread?: boolean;
   /** The group's live data store revision (its Apps' data); bumps on every write so open Apps refresh. */
   dataRev?: number;
 }
@@ -1448,6 +1457,15 @@ export interface AppSettings {
   appUpdates?: AppUpdateMode;
   /** First-run setup: the one screen and the sidebar's ring (shared/setup.ts). */
   setup?: SetupState;
+  /** Which things notify, on this computer and the phone. A missing one is on. */
+  notify?: NotifyPrefs;
+}
+
+/** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */
+export interface NotifyPrefs {
+  needs?: boolean;
+  ready?: boolean;
+  done?: boolean;
 }
 
 /**

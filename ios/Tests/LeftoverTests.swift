@@ -78,8 +78,8 @@ final class LeftoverTests: XCTestCase {
 
     // Small leftovers: the asleep headline in sentence case; a step's screenshot kept by its task's version.
     func testAsleepHeadlineAndShotKeys() {
-        XCTAssertEqual(MacAsleep.headline(nil), "Your Mac is asleep")
-        XCTAssertEqual(MacAsleep.headline(" "), "Your Mac is asleep")
+        XCTAssertEqual(MacAsleep.headline(nil), "Your \(Desktop.word) is asleep")
+        XCTAssertEqual(MacAsleep.headline(" "), "Your \(Desktop.word) is asleep")
         XCTAssertEqual(MacAsleep.headline("Studio"), "Studio is asleep")
         XCTAssertNil(FileCache.key(shot: "t1", path: "shots/a.png", version: nil), "no version: not kept")
         XCTAssertEqual(FileCache.key(shot: "t1", path: "shots/a.png", version: 5), FileCache.key(shot: "t1", path: "shots/a.png", version: 5))

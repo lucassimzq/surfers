@@ -139,7 +139,7 @@ struct ModelTapSheet: View {
                 }
                 if store.agents == nil {
                     Section {
-                        Text("This Mac's app doesn't list its AIs yet.").foregroundStyle(Theme.ink2)
+                        Text("This \(Desktop.word)'s app doesn't list its AIs yet.").foregroundStyle(Theme.ink2)
                     }
                 }
                 ForEach(shown) { a in
@@ -189,6 +189,7 @@ struct ModelTapSheet: View {
         }
         .tint(Theme.ink)
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)
         .task { await store.loadAgents() }
     }

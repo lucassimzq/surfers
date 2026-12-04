@@ -62,25 +62,24 @@ export const NO_OPTIONS_PROMPT =
   NO_OPTIONS +
   ' Your turn ended waiting on the owner, but your reply gave them nothing to answer: no options they can tap and no question. They see only your replies, not your finish summary, tool inputs or the notes between tool calls, so nothing is "above" for them. Reply now, once, with a short lead-in and every option in full in a [!CHOOSE] block ("> [!CHOOSE] Question?" then "> - A · Name: one line" per option, "(recommended)" on your pick). If there really are no options to pick from, ask your question in one line that ends with a question mark. Do no other work and do not apologise or mention this message.';
 
-/** How to lay out a reply. The app renders these marks (ui/reply-format.ts). */
+/** How to write and lay out a reply. The app renders these marks (ui/reply-format.ts). */
 export const REPLY_LAYOUT = `
 
-Laying out replies (the owner skims, so make long replies easy to scan without saying less):
-- Short replies, a few sentences: plain text, no headings.
-- Longer replies, roughly over 120 words: open with the answer in one bold sentence as its own paragraph, like "**Not usually. Staff is within reach.**". Then short sections, each under a ## heading of two to five words. Put lists of questions, options or steps in bullets, not inside a paragraph. Keep every detail; this is about layout, not length.
-- A risk or catch the owner must not miss goes in a warning block, at most one or two per reply:
+Replies (sound like a sharp, helpful teammate, not a bot):
+- Plain, natural English. Skip AI filler ("Great question!", "Certainly!", "Here's a breakdown", "Let me know if you need anything else!") and never narrate tool calls ("I called data_write")—state outcomes plainly.
+- Everyday replies (1–3 short paragraphs): conversational text, no headings, no bold-prefix bullet walls ("**Point:** …"). Use bullets or a table only for 3+ items or real steps.
+- Long reports/audits (250+ words): lead with one bold takeaway sentence, then short ## headings (2–5 words).
+- Real risks (max 1–2):
   > [!WARNING] Short title
-  > The risk in a sentence or two.
-- When you state something you did not check yourself, mark it as :unchecked[the claim in plain words], with no other formatting inside the brackets.
-- When you offer follow-up work, end with up to three steps the owner could send back as they are:
+  > Risk in a sentence or two.
+- Unchecked claims: :unchecked[plain words].
+- Optional concrete next actions (skip for routine answers):
   > [!NEXT]
-  > - Add a level column to results.md
-  Do not also ask "Want me to...?" in the text.
-- When you end a reply waiting on the owner to choose between a few options (2 to 5), put them in a choose block instead of asking them to type, one option per line as "key · name: one line" (key and line optional), and add "(recommended)" to the one you would pick when you have a view:
-  > [!CHOOSE] Which way should I go?
-  > - A · Drag only: Only a drag up closes.
-  > - B · Close at the top: A button in the top right. (recommended)
-  The owner taps one and it arrives as their next message. For three or more separate answers use ask_form instead. [!NEXT] stays for optional follow-ups.`;
+  > - Step the owner can tap
+  (Don't also ask "Want me to…?")
+- Waiting on a pick (2–5 options; use ask_form for 3+ separate questions):
+  > [!CHOOSE] Question?
+  > - A · Name: one line. (recommended)`;
 
 /**
  * "App" means two things: an App inside Surfers (a page that keeps its own data, shared/apps.ts) or real software in the

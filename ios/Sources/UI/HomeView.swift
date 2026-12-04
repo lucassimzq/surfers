@@ -132,6 +132,7 @@ struct HomeView: View {
                     tasksOf = nil
                 }
                 .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.bg)
             }
         }
         // On the stack itself, not its root: values set inside the stack don't reach pushed screens, so a project's
@@ -149,6 +150,8 @@ struct HomeView: View {
         .overlay(alignment: .bottom) { NoticeBar(text: $store.notice) }
         // Notifications: registers when they're on. The asking is the primer's, before Home (NotifyPrimerView).
         .task { await AppDelegate.start() }
+        // What you shared to Surfers from other apps since it was last open.
+        .task { await store.sendShared() }
         .onAppear { follow() }
         .onChange(of: path) { old, new in
             // Close the keyboard before the next screen slides in. Left up, UIKit brings it back when you swipe back
@@ -259,17 +262,11 @@ struct HomeView: View {
                         withAnimation(.snappy) { tab = .tasks }
                     } label: {
                         HStack(spacing: 6) {
-                            if working > 0 {
-                                StatusIcon(status: "working")
-                                Text("\(working)").monospacedDigit()
-                            }
+                            if working > 0 { StatusCount(count: .init(kind: .working, count: working)) }
                             if working > 0 && ready > 0 {
                                 Text("·").foregroundStyle(Theme.ink3)
                             }
-                            if ready > 0 {
-                                StatusIcon(status: "ready")
-                                Text("\(ready)").monospacedDigit()
-                            }
+                            if ready > 0 { StatusCount(count: .init(kind: .ready, count: ready)) }
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(Theme.ink3)
@@ -303,6 +300,7 @@ struct HomeView: View {
 @MainActor
 struct ReorderRows: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openTasks) private var openTasks
     @Environment(\.accessibilityReduceMotion) private var calm
     let rows: [SideRow]
     let spacing: CGFloat
@@ -312,6 +310,8 @@ struct ReorderRows: View {
     @State private var held: Held?
     @State private var picked = 0
     @State private var dropped = 0
+    /// The row whose actions are showing: it was held and let go without being dragged.
+    @State private var acting: SideRow?
 
     struct Held: Equatable {
         let id: String
@@ -319,6 +319,8 @@ struct ReorderRows: View {
         var dy: CGFloat = 0
         var to: Int
         var settling = false
+        /// The furthest the finger went from where the hold began.
+        var reach: CGFloat = 0
     }
 
     var body: some View {
@@ -329,9 +331,11 @@ struct ReorderRows: View {
             let isHeld = held?.id == p.id
             let shift = held.map { h in SidebarOrder.shift(i, from: h.from, to: h.to, step: hs[h.from] + spacing) } ?? 0
             link(p)
+                // A held row doesn't also open when the finger lifts.
+                .disabled(isHeld)
                 .buttonStyle(RowPress())
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[p.id] = $0 }
-                .background(isHeld ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(isHeld ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
                 .scaleEffect(isHeld && !calm && held?.settling != true ? 1.02 : 1)
                 .shadow(color: .black.opacity(isHeld && !calm && held?.settling != true ? 0.18 : 0), radius: 20, y: 8)
                 .offset(y: isHeld ? held!.dy : shift)
@@ -346,11 +350,41 @@ struct ReorderRows: View {
                 .accessibilityActions {
                     if i > 0 { Button("Move up") { move(ids, i, i - 1) } }
                     if i < ids.count - 1 { Button("Move down") { move(ids, i, i + 1) } }
+                    ForEach(RowActions.of(p, unread: unread(p), hasTasks: hasTasks(p)), id: \.self) { a in
+                        Button(a.rawValue) { run(a, on: p) }
+                    }
                 }
         } }
         .sensoryFeedback(.impact(weight: .light), trigger: picked)
         .sensoryFeedback(.impact(weight: .light), trigger: dropped)
         .onChange(of: held != nil) { _, on in dragging = on }
+        // Held and let go without dragging: what you can do with the row, as a long press does in other chat apps.
+        .confirmationDialog(acting?.name ?? "", isPresented: Binding(get: { acting != nil }, set: { if !$0 { acting = nil } }), titleVisibility: .visible, presenting: acting) { row in
+            ForEach(RowActions.of(row, unread: unread(row), hasTasks: hasTasks(row)), id: \.self) { a in
+                Button(a.rawValue) { run(a, on: row) }
+            }
+        }
+    }
+
+    private func unread(_ row: SideRow) -> Int {
+        switch row {
+        case .bot(let p): return store.index.project(p.id).totalUnread
+        case .group(let g): return store.index.group(g.id).unread
+        }
+    }
+
+    private func hasTasks(_ row: SideRow) -> Bool {
+        if case .bot(let p) = row { return !store.index.project(p.id).ownStatuses.isEmpty }
+        return false
+    }
+
+    private func run(_ action: RowActions.Action, on row: SideRow) {
+        switch (action, row) {
+        case (.read, .bot(let p)): store.markRead(project: p)
+        case (.read, .group(let g)): store.markRead(group: g)
+        case (.board, .bot(let p)): openTasks(p.id)
+        default: break
+        }
     }
 
     private func begin(_ id: String, _ i: Int) {
@@ -365,6 +399,7 @@ struct ReorderRows: View {
         let lo = tops[0] - tops[i]
         let hi = tops[tops.count - 1] + heights[heights.count - 1] - (tops[i] + heights[i])
         h.dy = min(hi, max(lo, dy))
+        h.reach = max(h.reach, abs(dy))
         h.to = SidebarOrder.dropIndex(tops: tops, heights: heights, from: i, dy: h.dy)
         held = h
     }
@@ -385,6 +420,10 @@ struct ReorderRows: View {
             withTransaction(t) {
                 if h.to != h.from { store.reorder(SidebarOrder.move(ids, from: h.from, to: h.to)) }
                 held = nil
+            }
+            if RowActions.wasHoldOnly(from: h.from, to: h.to, reach: h.reach), let row = rows.first(where: { $0.id == id }),
+               !RowActions.of(row, unread: unread(row), hasTasks: hasTasks(row)).isEmpty {
+                acting = row
             }
         }
     }
@@ -448,7 +487,7 @@ struct GlobalBoardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Tasks")
                         .font(.largeTitle.weight(.bold))
-                    Text(subtitle(open: openTotal, workspaces: workspaces.count))
+                    Text(TaskSheetLook.subtitle(open: openTotal, crew: workspaces.count))
                         .font(.subheadline)
                         .foregroundStyle(Theme.ink2)
                 }
@@ -553,12 +592,6 @@ struct GlobalBoardView: View {
         }
     }
 
-    private func subtitle(open: Int, workspaces: Int) -> String {
-        if open == 0 { return "All clear" }
-        if workspaces <= 1 { return open == 1 ? "1 open" : "\(open) open" }
-        return "\(open) open across \(workspaces) workspaces"
-    }
-
     private func filterChip(title: String, project: Project?, active: Bool) -> some View {
         Button {
             withAnimation(.snappy) { filter = project?.id }
@@ -572,6 +605,9 @@ struct GlobalBoardView: View {
             .padding(.horizontal, project == nil ? 13 : 10)
             .padding(.vertical, 6)
             .background(active ? Theme.ink : Theme.raised, in: Capsule())
+            // 44pt to the finger; the chip keeps its size.
+            .frame(minHeight: Theme.hit)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -608,6 +644,7 @@ struct GlobalBoardView: View {
 struct ProjectRow: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openTasks) private var openTasks
+    @Environment(\.dynamicTypeSize) private var textSize
     let project: Project
 
     var body: some View {
@@ -619,27 +656,31 @@ struct ProjectRow: View {
         // Statuses alone: the tasks themselves change on every step they take, and this row shows none of that.
         let statuses = slice.ownStatuses
         let counts = TaskSheetLook.counts(statuses: statuses)
-        let counted = !counts.isEmpty
         // 130% of the old 44 pt avatar, with less room beside it: the shapes already have some empty space in them.
         HStack(spacing: 8) {
             ProjectAvatar(project: project, size: 57, running: live && slice.busy)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                // The counts sit on the name's line, so what it last said keeps the whole width of its own line and
+                // every row is the same height.
+                HStack(spacing: 8) {
                     Text(project.name).font(.body.weight(.semibold)).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(Words.when(project.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink3)
+                    Spacer(minLength: 0)
+                    StatusCounts(counts: counts) { openTasks(project.id) }
+                    // At the largest text sizes the counts and the time left no room for the name: the time gives way.
+                    if !(textSize.isAccessibilitySize && !counts.isEmpty) {
+                        Text(Words.when(project.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink3)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
                 }
                 HStack(spacing: 8) {
                     Text(line)
                         .font(.subheadline)
                         .foregroundStyle(project.leadBusy && live ? Theme.work : unread > 0 ? Theme.ink : Theme.ink2)
-                        // Beside the counts it gets a second line, so a busy bot still says what it's doing.
-                        .lineLimit(counted ? 2 : 1)
-                        .multilineTextAlignment(.leading)
+                        .lineLimit(1)
                     Spacer(minLength: 0)
                     // The counts carry the yellow dot when a task needs you; the lone dot stays for the lead itself.
                     if slice.needs, !statuses.contains("needs") { NeedsDot() }
-                    StatusCounts(counts: counts) { openTasks(project.id) }
                     if unread > 0 { UnreadBadge(count: unread) }
                 }
             }
@@ -685,11 +726,11 @@ struct NeedsYouCards: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(CardPress(radius: 10))
-                        QuestionBody(task: task, onYellow: true)
+                        QuestionBody(task: task, onYellow: true, compact: true)
                     }
                     .padding(16)
                     .foregroundStyle(Theme.sigInk)
-                    .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
                     .containerRelativeFrame(.horizontal)
                 }
             }
@@ -708,8 +749,55 @@ struct QuestionBody: View {
     @Environment(AppStore.self) private var store
     let task: AgentTask
     var onYellow = false
+    /// Home's cards: the question in two lines, the command in one, Allow and Deny side by side.
+    var compact = false
     @State private var tapped = 0
     @State private var answered = 0
+
+    private func send(_ option: String) {
+        tapped += 1
+        Task { @MainActor in
+            if await store.answer(task, option) { answered += 1 }
+        }
+    }
+
+    /// One answer as a button. The first is the main one for a permission or a step; the rest are quiet.
+    private func answerButton(_ q: Question, _ i: Int, wrap: Bool, sending: String?) -> some View {
+        let option = q.options[i]
+        let quiet = ((q.kind == "permission" || q.step == true) && i > 0) || q.kind == "computer"
+        return Button { send(option) } label: {
+            if sending == option {
+                HStack(spacing: 8) {
+                    ProgressView().tint(quiet ? Theme.ink : Theme.onInk)
+                    Text(option).lineLimit(1)
+                }
+            } else {
+                Text(option)
+            }
+        }
+        .buttonStyle(InkButton(quiet: quiet, wide: true, wrap: wrap))
+        // The others fade while one is on its way; the tapped one stays bright with its spinner.
+        .opacity(sending == nil || sending == option ? 1 : 0.45)
+        .accessibilityValue(sending == option ? "Sending" : "")
+    }
+
+    /// A lesser answer on Home's compact card ("Always allow npm install"): words only, still a full-height tap.
+    private func smallAnswer(_ q: Question, _ i: Int, sending: String?) -> some View {
+        let option = q.options[i]
+        return Button { send(option) } label: {
+            HStack(spacing: 6) {
+                if sending == option { ProgressView().controlSize(.small) }
+                Text(option).font(.footnote.weight(.semibold)).underline().lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: Theme.hit, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -8)
+        .opacity(sending == nil || sending == option ? 1 : 0.45)
+        .accessibilityValue(sending == option ? "Sending" : "")
+    }
+
     /// The agent you asked to carry on with, while that call is on its way.
     @State private var continuing: String?
     @State private var form = false
@@ -732,14 +820,16 @@ struct QuestionBody: View {
             }
         } else if let q = task.question {
             VStack(alignment: .leading, spacing: 10) {
-                Text(ReplyWords.line(q.text)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Text(ReplyWords.line(q.text)).font(.callout).lineLimit(compact ? 2 : nil).fixedSize(horizontal: false, vertical: true)
                 if let detail = q.detail, !detail.isEmpty {
                     Text(detail)
                         .font(.footnote.monospaced())
+                        .lineLimit(compact ? 1 : nil)
+                        .truncationMode(.middle)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(onYellow ? Theme.sigInk.opacity(0.1) : Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(onYellow ? Theme.sigInk.opacity(0.1) : Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                 }
                 if q.kind == "computer" {
                     // A sign-in handed to you: the screen has its own Done — hand back bar.
@@ -754,29 +844,31 @@ struct QuestionBody: View {
                     let sending = store.sendingAnswer(q.id)
                     // The first answer is the main one. A long list gets a row each, and a long answer wraps onto more lines.
                     let wide = q.options.count > 2 || q.options.contains { $0.count > 14 }
-                    let layout = wide ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-                    layout {
-                        ForEach(Array(q.options.enumerated()), id: \.offset) { i, option in
-                            let quiet = ((q.kind == "permission" || q.step == true) && i > 0) || q.kind == "computer"
-                            Button {
-                                tapped += 1
-                                Task { @MainActor in
-                                    if await store.answer(task, option) { answered += 1 }
-                                }
-                            } label: {
-                                if sending == option {
-                                    HStack(spacing: 8) {
-                                        ProgressView().tint(quiet ? Theme.ink : Theme.onInk)
-                                        Text(option).lineLimit(1)
-                                    }
-                                } else {
-                                    Text(option)
+                    Group {
+                        if compact {
+                            // Home: short enough that the chats under it stay on the first screen. Everything is on the task.
+                            let plan = QuestionLook.compact(kind: q.kind, options: q.options)
+                            if !plan.row.isEmpty {
+                                HStack(spacing: 8) {
+                                    ForEach(plan.row, id: \.self) { i in answerButton(q, i, wrap: false, sending: sending) }
                                 }
                             }
-                            .buttonStyle(InkButton(quiet: quiet, wide: true, wrap: wide))
-                            // The others fade while one is on its way; the tapped one stays bright with its spinner.
-                            .opacity(sending == nil || sending == option ? 1 : 0.45)
-                            .accessibilityValue(sending == option ? "Sending" : "")
+                            if !plan.stack.isEmpty {
+                                VStack(spacing: 8) {
+                                    ForEach(plan.stack, id: \.self) { i in answerButton(q, i, wrap: false, sending: sending) }
+                                }
+                            }
+                            ForEach(plan.small, id: \.self) { i in smallAnswer(q, i, sending: sending) }
+                            if plan.more > 0 {
+                                Text(plan.more == 1 ? "1 more answer on the task" : "\(plan.more) more answers on the task")
+                                    .font(.footnote)
+                                    .opacity(0.75)
+                            }
+                        } else {
+                            let layout = wide ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                            layout {
+                                ForEach(q.options.indices, id: \.self) { i in answerButton(q, i, wrap: wide, sending: sending) }
+                            }
                         }
                     }
                     // Out of reach, an answer could only fail: the buttons wait for the Mac.
@@ -784,7 +876,7 @@ struct QuestionBody: View {
                     .opacity(store.reach == .down ? 0.45 : 1)
                     .animation(.snappy(duration: 0.2), value: sending)
                     if store.reach == .down {
-                        Label("Answer when your Mac wakes", systemImage: "moon.zzz").font(.footnote).foregroundStyle(onYellow ? Theme.sigInk : Theme.ink2)
+                        Label("Answer when your \(Desktop.word) wakes", systemImage: "moon.zzz").font(.footnote).foregroundStyle(onYellow ? Theme.sigInk : Theme.ink2)
                     }
                 }
                 if q.kind == "error", let alt = store.readyAgents.first(where: { $0 != (task.agent ?? "claude") }) {
@@ -824,7 +916,7 @@ struct MacPill: View {
             Circle()
                 .fill(store.reach == .live ? Theme.add : store.reach == .down ? Theme.ink3 : Theme.work)
                 .frame(width: 7, height: 7)
-            Text(store.relay.mac?.name ?? "Mac").font(.footnote.weight(.semibold)).lineLimit(1)
+            Text(store.relay.mac?.name ?? Desktop.title).font(.footnote.weight(.semibold)).lineLimit(1)
             // The AIs connected on the Mac. At large text sizes they give way to the name.
             if store.reach == .live && textSize < .xxLarge {
                 ForEach(store.readyAgents, id: \.self) { AgentMark(id: $0, size: 12) }
@@ -837,7 +929,7 @@ struct MacPill: View {
         .toolbarChip(Capsule(), horizontal: 11, vertical: 6)
         // iOS 26's toolbar glass hugs its content; give the name and AIs the same breathing room as the search and + pill.
         .padding(.horizontal, Self.glassPad)
-        .accessibilityLabel("\(store.relay.mac?.name ?? "Mac"), \(store.reach == .live ? "connected" : store.reach == .down ? "can't be reached" : "connecting")")
+        .accessibilityLabel("\(store.relay.mac?.name ?? Desktop.title), \(store.reach == .live ? "connected" : store.reach == .down ? "can't be reached" : "connecting")")
     }
 }
 
@@ -853,7 +945,7 @@ struct NoticeBar: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
                 .multilineTextAlignment(.center)
-                .background(Theme.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
                 .padding(.horizontal, 16)
                 // Over the floating tab bar and a chat's message box, not on top of them.
                 .padding(.bottom, Self.lift)
@@ -886,7 +978,7 @@ struct MacAsleep: View {
     @State private var result: String?
     /// "MacBook Pro is asleep", or "Your Mac is asleep" when its name isn't known (sentence case, not "your Mac").
     static func headline(_ name: String?) -> String {
-        guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "Your Mac is asleep" }
+        guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "Your \(Desktop.word) is asleep" }
         return "\(name) is asleep"
     }
 
@@ -938,7 +1030,7 @@ struct HomeEmpty: View {
         VStack(spacing: 10) {
             AppAvatar(size: 72)
             Text("Nothing here yet").font(.headline)
-            Text("You're the captain. Each crew member takes on a job for you on your Mac. Add a few and put them in a group to work together.")
+            Text("You're the captain. Each crew member takes on a job for you on your \(Desktop.word). Add a few and put them in a group to work together.")
                 .font(.callout)
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)

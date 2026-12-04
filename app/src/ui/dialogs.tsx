@@ -308,7 +308,7 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
           <Icon name="folder" size={16} sw={1.4} />
           <span className="frow-name">
             <b>Folders or git repos</b>
-            <span>{folders.length ? folders.map((f) => f.name).join(', ') : 'Optional — attach a repo now or let it ask later'}</span>
+            <span>{folders.length ? folders.map((f) => f.name).join(', ') : 'Optional. Attach a repo now or let it ask later'}</span>
           </span>
           <button type="button" className="btn small quiet" aria-expanded={reposOpen} onClick={() => setReposOpen(!reposOpen)}>
             {reposOpen ? 'Done' : folders.length ? 'Edit' : 'Add'}

@@ -88,16 +88,16 @@ struct SettingsSheet: View {
                         }
                     }
 
-                    label("Your Mac")
+                    label("Your \(Desktop.word)")
                     group {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(relay.mac?.name ?? "Mac").font(.body.weight(.semibold))
+                            Text(relay.mac?.name ?? Desktop.title).font(.body.weight(.semibold))
                             Text(macLine).font(.subheadline).foregroundStyle(Theme.ink2)
                             if store.reach == .live {
                                 let ready = store.readyAgents
                                 HStack(spacing: 5) {
                                     ForEach(ready, id: \.self) { AgentMark(id: $0, size: 13) }
-                                    Text(ready.isEmpty ? "No AI connected yet. Connect one on the Mac." : ready.map { Words.agent($0) }.joined(separator: ", "))
+                                    Text(ready.isEmpty ? "No AI connected yet. Connect one on the \(Desktop.word)." : ready.map { Words.agent($0) }.joined(separator: ", "))
                                 }
                                 .font(.footnote)
                                 .foregroundStyle(ready.isEmpty ? Theme.sigInk : Theme.ink2)
@@ -152,7 +152,7 @@ struct SettingsSheet: View {
                             .padding(14)
                     }
                     .padding(.top, 14)
-                    Text("AIs, workflows, task copies and devices are set up on your Mac.")
+                    Text("AIs, workflows, task copies and devices are set up on your \(Desktop.word).")
                         .font(.footnote)
                         .foregroundStyle(Theme.ink3)
                         .padding(.horizontal, 14)
@@ -195,7 +195,7 @@ struct SettingsSheet: View {
                 }
             }
         } message: {
-            Text("This iPhone stops reaching your Mac. To come back, sign in and allow it on your Mac.")
+            Text("This iPhone stops reaching your \(Desktop.word). To come back, sign in and allow it on your \(Desktop.word).")
         }
         .confirmationDialog("Delete your Surfers account?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
@@ -209,7 +209,7 @@ struct SettingsSheet: View {
                 }
             }
         } message: {
-            Text("This signs out all your devices and erases your account from our servers. Your crew and chats stay on your Mac.")
+            Text("This signs out all your devices and erases your account from our servers. Your crew and chats stay on your \(Desktop.word).")
         }
     }
 
@@ -272,7 +272,7 @@ struct SettingsSheet: View {
                     wayRow(row)
                 }
             }
-            Text("Use any of these on a new Mac or iPhone. Linked ways in are one account.")
+            Text("Use any of these on a new computer or iPhone. Linked ways in are one account.")
                 .font(.footnote)
                 .foregroundStyle(Theme.ink3)
                 .padding(.horizontal, 14)
@@ -349,7 +349,7 @@ struct SettingsSheet: View {
     private var macLine: String {
         switch store.reach {
         case .live: "Connected"
-        case .down: store.relay.mac == nil ? "No Mac on your account yet. Sign in on your Mac under Settings, Accounts." : "Can't be reached. It may be asleep, or the app is closed there."
+        case .down: store.relay.mac == nil ? "No \(Desktop.word) on your account yet. Sign in on your \(Desktop.word) under Settings, Accounts." : "Can't be reached. It may be asleep, or the app is closed there."
         default: "Connecting"
         }
     }
@@ -394,7 +394,7 @@ struct SettingsSheet: View {
 
     private func group<C: View>(@ViewBuilder _ c: () -> C) -> some View {
         VStack(spacing: 0, content: c)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 }
 

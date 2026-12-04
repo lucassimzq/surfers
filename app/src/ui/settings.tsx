@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, Project } from '../shared/types';
+import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, NotifyPrefs, Project } from '../shared/types';
 import { formatBytes } from '../shared/format';
 import type { Ctx } from './App';
 import { api } from './api';
@@ -16,11 +16,12 @@ import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { AgentMark } from './agents';
 import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
 import { Foam } from './surf';
-import { SHOW_IN_FINDER, vault, MAC } from './platform';
+import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
+import { setTheme, themeMode, type ThemeMode } from './theme';
 
-export type SettingsSection = 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
+export type SettingsSection = 'general' | 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
-type NavTab = 'models' | 'mcp' | 'computers' | 'accounts' | 'storage' | 'about';
+type NavTab = 'general' | 'models' | 'mcp' | 'computers' | 'accounts' | 'storage' | 'about';
 
 const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
   { id: 'models', label: 'AI & Usage', icon: <Icon name="layers" size={16} /> },
@@ -28,6 +29,7 @@ const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
   { id: 'computers', label: 'Computers', icon: <Icon name="screen" size={16} /> },
   { id: 'accounts', label: 'Account', icon: <Icon name="person" size={16} /> },
   { id: 'storage', label: 'Storage & Data', icon: <Icon name="folder" size={16} /> },
+  { id: 'general', label: 'General', icon: <Icon name="sliders" size={16} /> },
   { id: 'about', label: 'About', icon: <Icon name="info" size={16} /> },
 ];
 
@@ -61,6 +63,11 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
           {ctx.acc.engine === 'fake' && <p className="faint" style={{ margin: '0 10px', fontSize: 12.5 }}>Running on the fake engine. No agent calls are made.</p>}
         </Glide>
         <div className="set-body">
+          {activeTab === 'general' && (
+            <Page title="General" intro="How Surfers looks, and what it tells you about.">
+              <GeneralSettings ctx={ctx} />
+            </Page>
+          )}
           {activeTab === 'models' && <ImageMakersSettings ctx={ctx} />}
           {activeTab === 'mcp' && <McpSettings ctx={ctx} />}
           {activeTab === 'computers' && (
@@ -124,6 +131,60 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
         </div>
       </div>
     </div>
+  );
+}
+
+const THEMES: { id: ThemeMode; label: string }[] = [
+  { id: 'system', label: 'Match system' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+];
+const NOTIFY: { id: keyof NotifyPrefs; label: string; note: string }[] = [
+  { id: 'needs', label: 'Needs you', note: 'A question or a permission is waiting on you' },
+  { id: 'ready', label: 'Ready', note: 'A task finished and is ready to look at' },
+  { id: 'done', label: 'Replies and Resolved', note: 'A crew member replied, or a task was resolved' },
+];
+
+/** Appearance (kept on this computer) and which things notify (kept with the app's settings, so the phone follows). */
+function GeneralSettings({ ctx }: { ctx: Ctx }) {
+  const [mode, setMode] = useState<ThemeMode>(themeMode());
+  const prefs = ctx.snap.settings?.notify || {};
+  return (
+    <>
+      <div>
+        <div className="gcap"><span>Appearance</span></div>
+        <div className="group">
+          <div className="grow">
+            <span className="frow-name">
+              <b>Theme</b>
+              <span>Artifacts and Apps keep following your system</span>
+            </span>
+            <div className="set-seg set-theme" role="radiogroup" aria-label="Theme">
+              {THEMES.map((t) => (
+                <button key={t.id} type="button" role="radio" aria-checked={mode === t.id} aria-selected={mode === t.id} onClick={() => (setTheme(t.id), setMode(t.id))}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="gcap"><span>Notifications</span><span>On this computer and your iPhone</span></div>
+        <div className="group">
+          {NOTIFY.map((n) => (
+            <label key={n.id} className="grow" style={{ cursor: 'pointer' }}>
+              <span className="frow-name">
+                <b>{n.label}</b>
+                <span>{n.note}</span>
+              </span>
+              <input type="checkbox" className="cm-switch" aria-label={n.label} checked={prefs[n.id] !== false} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { notify: { [n.id]: e.target.checked } }))} />
+            </label>
+          ))}
+        </div>
+        <p className="set-note faint">To quiet one crew member, right-click it in the sidebar and pick Mute notifications.</p>
+      </div>
+    </>
   );
 }
 
@@ -409,7 +470,7 @@ function CliBridgeCard() {
   return (
     <div style={{ marginTop: 18 }}>
       <div className="gcap">
-        <span>Terminal &amp; external agents</span>
+        <span>{isMac ? 'Terminal' : 'Command line'} &amp; external agents</span>
         <span>Local bridge</span>
       </div>
       <div className="group">
@@ -1011,7 +1072,7 @@ function YourData({ ctx }: { ctx: Ctx }) {
       run: () => api('POST', '/api/delete-everything', { confirm: 'delete' }),
     });
   return (
-    <div data-your-data style={{ marginBottom: 22 }}>
+    <div data-your-data>
       <div className="gcap"><span>Your data</span></div>
       <div className="group">
         <div className="grow">

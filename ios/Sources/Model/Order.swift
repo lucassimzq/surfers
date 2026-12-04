@@ -107,11 +107,42 @@ enum SideRow: Identifiable, Hashable {
         }
     }
 
+    var name: String {
+        switch self {
+        case .bot(let p): return p.name
+        case .group(let g): return g.name
+        }
+    }
+
     /// The rows for `ids`, skipping ids that are neither.
     static func rows(_ ids: [String], projects: [Project], groups: [ChatGroup]) -> [SideRow] {
         let bots = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let gs = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return ids.compactMap { id in bots[id].map(SideRow.bot) ?? gs[id].map(SideRow.group) }
+    }
+}
+
+/// What a Home row offers when you hold it and let go without dragging (dragging reorders).
+enum RowActions {
+    enum Action: String, Hashable {
+        case read = "Mark as read"
+        case board = "Board"
+    }
+
+    /// How far the finger may drift during a hold and still count as not dragging.
+    static let slack: CGFloat = 6
+
+    /// Only what would do something: nothing to mark when nothing is new, no board for a group or a crew member without tasks.
+    static func of(_ row: SideRow, unread: Int, hasTasks: Bool) -> [Action] {
+        var out: [Action] = []
+        if unread > 0 { out.append(.read) }
+        if case .bot = row, hasTasks { out.append(.board) }
+        return out
+    }
+
+    /// The row was let go where it was picked up, without having been moved.
+    static func wasHoldOnly(from: Int, to: Int, reach: CGFloat) -> Bool {
+        from == to && reach <= slack
     }
 }
 

@@ -274,11 +274,11 @@ function RoutineForm({
               </select>
             </label>
             <label className="rt-field">
-              <span>Repository (optional — blank watches all crew repos)</span>
+              <span>Repository (optional, blank watches all crew repos)</span>
               <input value={d.githubRepo} onChange={(e) => setD((x) => ({ ...x, githubRepo: e.target.value }))} placeholder="surfers" />
             </label>
             <div className="rt-sched-preview">
-              <span>Uses Surfers PR polling — no GitHub webhook setup required.</span>
+              <span>Uses Surfers PR polling. No GitHub webhook setup needed.</span>
             </div>
           </>
         ) : d.triggerKind === 'webhook' ? (
@@ -549,7 +549,7 @@ export function ProjectRoutinesPage({ ctx, project }: { ctx: Ctx; project: Proje
       </div>
       {!routines.length ? (
         <p className="faint" style={{ margin: '6px 0 0', fontSize: 13 }}>
-          No routines yet. Tell {project.name} in chat — like “Every weekday at 9am, …” — or add one here.
+          No routines yet. Tell {project.name} in chat, like “Every weekday at 9am, …”, or add one here.
         </p>
       ) : (
         <div className="rt-cards">
@@ -644,7 +644,7 @@ export function RoutinesSettings({ ctx }: { ctx: Ctx }) {
 
       {!routines.length && !creating && (
         <div className="rt-empty">
-          No routines yet. Tell any crew member what to do on a schedule — like “Every weekday at 9am, check for new jobs and add them to my job tracker App.”
+          No routines yet. Tell any crew member what to do on a schedule, like “Every weekday at 9am, check for new jobs and add them to my job tracker App.”
         </div>
       )}
 

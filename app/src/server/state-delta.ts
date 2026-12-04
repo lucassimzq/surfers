@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { renameOver } from './platform.js';
 import type { Snapshot } from '../shared/types.js';
 import { type Dirty, newId } from './store.js';
 
@@ -269,7 +270,7 @@ export class StateDeltaTracker {
       const st = fs.statSync(stateFile);
       const out: SavedCursor = { v: 1, epoch: this.epoch, lastSeq: this.lastSeq, state: { size: st.size, mtimeMs: st.mtimeMs }, history: this.history };
       fs.writeFileSync(file + '.tmp', JSON.stringify(out), { mode: 0o600 });
-      fs.renameSync(file + '.tmp', file);
+      renameOver(file + '.tmp', file);
     } catch {
       fs.rmSync(file, { force: true });
     }

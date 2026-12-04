@@ -140,7 +140,8 @@ export function RepliesLine({ faces, replies, lastAt, fresh, open, onOpen }: { f
     >
       {faces}
       {replies ? <><Icon name="message-square" size={14} className="g-replies-ic" /><b>{replies}</b></> : <b>Open</b>}
-      {fresh ? <span className="nb">{fresh}</span> : null}
+      {/* "3 new", not a bare 3: it sat next to the reply count and read as the same number twice. */}
+      {fresh ? <span className="nb">{fresh} new</span> : null}
       {lastAt > 0 && <span className="faint">{when(lastAt)}</span>}
       <Icon name="fwd" size={14} className="g-replies-chev" />
     </button>

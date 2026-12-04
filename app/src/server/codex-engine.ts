@@ -316,5 +316,5 @@ export function friendlyCodexError(text: string): string {
     return 'ChatGPT isn’t signed in any more. In Settings, Agents and models, sign in with ChatGPT again or add an OpenAI API key.';
   }
   if (/usage limit|rate limit|429|quota/i.test(text)) return 'ChatGPT says you’ve hit your limit for now: ' + text.trim().slice(0, 200);
-  return text.trim().split('\n').slice(-3).join(' ').slice(0, 400) || 'Codex stopped without saying why.';
+  return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Codex stopped without saying why.';
 }

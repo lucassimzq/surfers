@@ -112,7 +112,7 @@ export function CommitAsPage({ ctx, project }: { ctx: Ctx; project: Project }) {
         </div>
       )}
       <p className="cp-note">
-        Every commit in this project uses <b className="mono">{view.current.name} &lt;{view.current.email}&gt;</b>: the agents' and the app's own. You can also ask the agent in chat to change it.
+        Every commit this crew member makes uses <b className="mono">{view.current.name} &lt;{view.current.email}&gt;</b>: the agents' and the app's own. You can also ask the agent in chat to change it.
       </p>
       {view.hint && <p className="cp-note">{view.hint}</p>}
     </div>
