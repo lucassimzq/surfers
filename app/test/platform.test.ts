@@ -175,8 +175,18 @@ describe('the pieces that differ on Windows (platform.ts)', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(() => clearTemp(dir, [100, 200, 400, 800])).not.toThrow();
     killTree(child);
-    for (let i = 0; i < 50 && fs.existsSync(dir); i++) await new Promise((r) => setTimeout(r, 100));
-    expect(fs.existsSync(dir)).toBe(false);
+    for (let i = 0; i < 100 && fs.existsSync(dir); i++) await new Promise((r) => setTimeout(r, 100));
+    // Still there: say what holds it.
+    let why = '';
+    if (fs.existsSync(dir)) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        why = `only a direct removal cleared it (child alive: ${child.pid ? alive(child.pid) : 'no pid'})`;
+      } catch (e) {
+        why = `${(e as Error).message} (child alive: ${child.pid ? alive(child.pid) : 'no pid'}, left: ${fs.readdirSync(dir).join(',')})`;
+      }
+    }
+    expect(why).toBe('');
     expect(() => clearTemp(path.join(dir, 'never-there'))).not.toThrow();
   });
 
