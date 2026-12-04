@@ -19,7 +19,7 @@ import { Foam } from './surf';
 import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
 import { setTheme, themeMode, type ThemeMode } from './theme';
 
-export type SettingsSection = 'general' | 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
+export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
 type NavTab = 'general' | 'models' | 'mcp' | 'computers' | 'accounts' | 'storage' | 'about';
 
@@ -35,6 +35,7 @@ const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
 
 /** Maps any legacy or deep-linked SettingsSection onto one of the top-level tabs. */
 function navOf(s: SettingsSection): NavTab {
+  if (s === 'usage') return 'models';
   if (s === 'routines') return 'computers';
   if (s === 'devices') return 'accounts';
   if (s === 'developer') return 'storage';
@@ -68,7 +69,7 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
               <GeneralSettings ctx={ctx} />
             </Page>
           )}
-          {activeTab === 'models' && <ImageMakersSettings ctx={ctx} />}
+          {activeTab === 'models' && <ImageMakersSettings ctx={ctx} section={section} onSection={onSection} />}
           {activeTab === 'mcp' && <McpSettings ctx={ctx} />}
           {activeTab === 'computers' && (
             <Page

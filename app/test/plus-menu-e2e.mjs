@@ -1,7 +1,7 @@
-// The one-line message box of a crew chat and a task (Composer's NextControls in ui/ui.tsx), on the fake engine:
-// the + wears the plan's usage ring (grey while fine, bright when SURFERS_FAKE_USAGE=close, never a %), and its
-// menu has Attach files, Run later (one step in, once there's text), Model (one step in, the model menu) and the
-// plan's limits. Chrome by default here; BROWSER=webkit for WebKit. Light and dark screenshots go to $SHOTS.
+// The message box with separated model chip and plan usage (Option A):
+// + is pure actions (Attach files, Run later) with no usage ring or plan limits; the inline model chip sits left of
+// Send and opens ModelMenu in one click; plan usage lives solely in the bottom-left dock (plus a quiet limit strip
+// above the box only when limited); Settings splits Connected AIs and Plan usage into sub-tabs.
 // Run: npm run build && node test/plus-menu-e2e.mjs   (or make plus-menu-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -45,62 +45,85 @@ async function run(mode) {
     };
     const composer = page.locator('.main .composer');
     const plus = composer.locator('[data-plus]');
-    const ring = composer.locator('[data-plus-ring]');
+    const modelChip = composer.locator('[data-composer-model]');
+    const dockUsage = page.locator('[data-usage-dock]');
 
-    // One line: the + sits on the same row as the text and Send, and no model or usage shows in the box.
-    await ring.waitFor({ timeout: 20000 });
-    const [pb, sb, cb] = await Promise.all([plus.boundingBox(), composer.locator('.send').boundingBox(), composer.boundingBox()]);
+    // Wait for fake plan usage to load in the bottom-left dock.
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-usage-dock]');
+      return el && /(%|Back at)/.test(el.textContent || '');
+    }, { timeout: 20000 });
+
+    // One line: +, inline model chip, and Send sit on one row; no usage ring or plan limits in +.
+    const [pb, mb, sb, cb] = await Promise.all([
+      plus.boundingBox(),
+      modelChip.boundingBox(),
+      composer.locator('.send').boundingBox(),
+      composer.boundingBox(),
+    ]);
     assert.ok(Math.abs(pb.y - sb.y) < 2, 'the + and Send are on one row');
+    assert.ok(Math.abs(mb.y - sb.y) < 4, 'the model chip and Send are on one row');
     assert.ok(cb.height < 60, 'the box is one line: ' + cb.height);
-    assert.equal(await composer.locator('.modeltag, .usage-tag, .composer-bar').count(), 0, 'no model tag or usage tag in the box');
+    assert.equal(await composer.locator('[data-plus-ring]').count(), 0, 'no usage ring around +');
 
-    const pct = Number(await ring.getAttribute('data-pct'));
+    const dockText = (await dockUsage.innerText()).trim();
     if (!mode) {
-      assert.equal(pct, 61, "the fuller limit (this week)");
-      assert.equal(await ring.evaluate((el) => el.classList.contains('near')), false);
-      assert.equal(await ring.locator('.plus-pct').count(), 0, 'no % while the plan is fine');
-      assert.match(await ring.getAttribute('data-tip'), /^Claude plan: this session 34%, this week 61%/);
-      // The arc has rounded ends.
-      assert.equal(await ring.locator('.arc').evaluate((el) => getComputedStyle(el).strokeLinecap), 'round');
+      assert.match(dockText, /61%/, 'bottom-left dock shows the fuller window (61%)');
+      assert.equal(await page.locator('[data-limit-strip]').count(), 0, 'no limit strip when not limited');
     } else if (mode === 'close') {
-      assert.equal(pct, 92);
-      assert.equal(await ring.evaluate((el) => el.classList.contains('near')), true);
-      assert.equal(await ring.locator('.plus-pct').count(), 0, 'no % even when close');
+      assert.match(dockText, /92%/, 'bottom-left dock shows 92% when close');
+      assert.equal(await dockUsage.evaluate((el) => el.classList.contains('near')), true);
+      assert.equal(await page.locator('[data-limit-strip]').count(), 0, 'no limit strip when close');
     } else {
-      assert.equal(pct, 100);
-      assert.equal(await ring.locator('.plus-pct').count(), 0, 'a full ring, no % tag at the limit');
-      assert.match(await ring.getAttribute('data-tip'), /limit reached, back at/);
+      assert.match(dockText, /Back at/, 'bottom-left dock shows reset time when limited');
+      const strip = page.locator('[data-limit-strip="claude"]');
+      await strip.waitFor();
+      assert.match(await strip.innerText(), /Claude limit reached/);
+      // Clicking "Switch model" opens the model menu directly.
+      await strip.getByRole('button', { name: 'Switch model' }).click();
+      await composer.locator('.model-pop').waitFor();
+      await page.keyboard.press('Escape');
+      await composer.locator('.model-pop').waitFor({ state: 'detached' });
     }
     await shoot('box-' + (mode || 'plain'));
 
-    // The menu.
+    // The + menu: pure actions (Attach files + Run later), no Model and no Plan limits.
     await plus.click();
     const pop = composer.locator('.plus-pop');
     await pop.waitFor();
     assert.equal(await pop.locator('[data-plus-attach]').isDisabled(), false);
     assert.equal(await pop.locator('[data-plus-later]').isDisabled(), true, 'Run later waits for text');
     assert.match(await pop.locator('[data-plus-later]').innerText(), /Type a message first/);
-    assert.match(await pop.locator('[data-plus-model]').innerText(), /Model/);
-    const plan = pop.locator('[data-plus-plan="claude"]');
-    assert.match((await plan.innerText()).replace(/\s+/g, ' '), /This session \d+% .* This week 61%/);
+    assert.equal(await pop.locator('[data-plus-model]').count(), 0, 'no Model row inside +');
+    assert.equal(await pop.locator('[data-plus-plan]').count(), 0, 'no Plan limits inside +');
     // It opens upward, above the box.
     const popBox = await pop.boundingBox();
     assert.ok(popBox.y + popBox.height <= cb.y + 1, 'the menu sits above the box');
     await shoot('menu-' + (mode || 'plain'));
     if (mode) return;
 
-    // Model, one step in, and back.
-    await pop.locator('[data-plus-model]').click();
-    const models = composer.locator('.plus-pop.model-page');
-    await models.waitFor();
-    assert.ok(await models.locator('.tm-models').count(), 'the model menu is one step in');
-    await shoot('model');
-    await models.locator('.plus-back').click();
-    await composer.locator('[data-plus-model]').waitFor();
-
-    // Escape closes it, and so does clicking the + again.
+    // Escape closes +, and clicking the model chip opens ModelMenu in 1 click.
     await page.keyboard.press('Escape');
     await pop.waitFor({ state: 'detached' });
+    await modelChip.click();
+    const models = composer.locator('.model-pop');
+    await models.waitFor();
+    assert.ok(await models.locator('.tm-models').count(), 'the model menu opens directly from the model chip');
+    await shoot('model');
+    await page.keyboard.press('Escape');
+    await models.waitFor({ state: 'detached' });
+
+    // Bottom-left dock Usage → opens Settings directly on the Plan usage sub-tab.
+    await dockUsage.click();
+    const dockPop = page.locator('.usage-dock-pop');
+    await dockPop.waitFor();
+    await dockPop.getByRole('button', { name: /Usage/ }).click();
+    await page.locator('[data-settings-tab="usage"][aria-selected="true"]').waitFor();
+    await page.locator('[data-plan-usage="claude"]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.setwin').waitFor({ state: 'detached' });
+
+    // Clicking + twice toggles it cleanly.
     await plus.click();
     await pop.waitFor();
     await plus.click();
@@ -112,13 +135,15 @@ async function run(mode) {
     await box.fill(longLine);
     await page.waitForFunction(() => document.querySelector('.main .composer')?.classList.contains('is-expanded'));
     await page.waitForTimeout(320);
-    const [pbExp, sbExp, inExp, cbExp] = await Promise.all([
+    const [pbExp, mbExp, sbExp, inExp, cbExp] = await Promise.all([
       plus.boundingBox(),
+      modelChip.boundingBox(),
       composer.locator('.send').boundingBox(),
       composer.locator('.composer-input').boundingBox(),
       composer.boundingBox(),
     ]);
     assert.ok(Math.abs(pbExp.y - sbExp.y) < 2, 'expanded + and Send stay aligned on the bottom row');
+    assert.ok(Math.abs(mbExp.y - sbExp.y) < 4, 'expanded model chip stays aligned with Send on the bottom row');
     assert.ok(inExp.y + inExp.height <= pbExp.y + 4, 'expanded text sits above + and Send');
     assert.ok(cbExp.height > 70, 'expanded composer is taller than single-line: ' + cbExp.height);
     await shoot('box-expanded');
@@ -138,16 +163,17 @@ async function run(mode) {
     await page.keyboard.press('Backspace');
     await page.waitForFunction(() => !document.querySelector('.main .composer')?.classList.contains('is-expanded'));
 
-    // A task's box is the same one line, with its own model.
+    // A task's box is the same one line, with its own inline model chip.
     await box.click();
     await page.keyboard.type('build the screen fix');
     await page.keyboard.press('Enter');
     // The task opens in the panel beside the chat, from its reply count under the message.
     await page.locator('.g-replies').first().click({ timeout: 20000 });
     const tbox = page.locator('.g-panel .composer');
-    await tbox.locator('[data-plus-ring]').waitFor();
-    await tbox.locator('[data-plus]').click();
-    assert.match(await tbox.locator('[data-plus-model]').innerText(), /Model/);
+    await tbox.locator('[data-composer-model]').waitFor();
+    assert.equal(await tbox.locator('[data-plus-ring]').count(), 0, 'no usage ring on task +');
+    await tbox.locator('[data-composer-model]').click();
+    await tbox.locator('.model-pop .tm-models').waitFor();
     await page.keyboard.press('Escape');
 
     // Run later, once there's text, one step in.

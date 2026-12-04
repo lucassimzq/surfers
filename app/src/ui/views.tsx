@@ -6,7 +6,7 @@ import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
-import { PlanLimits, PlusRing } from './usage';
+import { LimitStrip } from './usage';
 import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
@@ -1637,31 +1637,30 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
   );
 }
 
-/** The + menu's Model row: the AI's mark and the model, with effort. */
-function ModelRow({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
+/** The inline model chip inside the message box: the AI's mark, model name, and effort. */
+function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
   const { name, off } = useModelChoice(ctx, agent, model, effort, path);
   return (
     <>
       <AgentMark id={agent} />
-      <span className="plus-name">Model</span>
-      <span className={'plus-val' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
+      <span className={'model-chip-t' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
     </>
   );
 }
 
-/** The model menu, one step into the + menu. */
+/** The model menu, opening directly above the inline model chip. */
 function ModelStep({ ctx, agent, model, effort, path, note, onClose }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string; note: string; onClose: () => void }) {
   const { patch, pick } = useModelChoice(ctx, agent, model, effort, path);
   return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
 }
 
-/** The message box's model and plan (its + menu and the usage ring around the +). */
+/** The message box's inline model chip (beside Send) and quiet limit strip (only when this AI is at its limit). */
 function nextControls(ctx: Ctx, agent: AgentId, model: string, effort: Effort, path: string, note: string): NextControls {
   return {
-    ring: <PlusRing ctx={ctx} agent={agent} />,
-    row: <ModelRow ctx={ctx} agent={agent} model={model} effort={effort} path={path} />,
+    chip: <ModelChip ctx={ctx} agent={agent} model={model} effort={effort} path={path} />,
+    label: `Model (${agentLabel(agent)}): ${model || 'default'}, ${effort}`,
     menu: (close) => <ModelStep ctx={ctx} agent={agent} model={model} effort={effort} path={path} note={note} onClose={close} />,
-    plan: (close) => <PlanLimits ctx={ctx} agent={agent} onSettings={() => (close(), ctx.openSettings('models'))} />,
+    limit: (onSwitch) => <LimitStrip ctx={ctx} agent={agent} onSwitch={onSwitch} />,
   };
 }
 

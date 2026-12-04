@@ -416,51 +416,50 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
   .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); }
   .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 55%, transparent), 0 6px 20px rgba(0, 0, 0, .24); }
 }
-.composer-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: 32px; }
-.composer-row.no-plus { grid-template-columns: minmax(0, 1fr) 32px; }
+.composer-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: 32px; }
+.composer-row.no-plus { grid-template-columns: minmax(0, 1fr) auto; }
 .composer-plus { grid-column: 1; grid-row: 1; display: flex; align-items: center; justify-content: center; }
 .composer-input { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; }
 .composer-row.no-plus .composer-input { grid-column: 1; }
-.composer-send { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: center; }
+.composer-send { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .composer-row.no-plus .composer-send { grid-column: 2; }
 .composer.is-expanded .composer-row { grid-template-rows: auto 32px; align-items: end; row-gap: 8px; }
 .composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; padding: 4px 8px 0; }
 .composer.is-expanded .composer-row.no-plus .composer-input { padding: 4px 8px 0 0; }
 .composer.is-expanded .composer-plus { grid-row: 2; }
-.composer.is-expanded .composer-send { grid-row: 2; }
+.composer.is-expanded .composer-send { grid-row: 2; justify-self: end; }
 .composer.is-expanded .rich-host { padding: 2px 0; }
 .composer:has(.attach) { padding-left: 8px; }
-/* The + menu (Composer's NextControls): Attach files, Run later, Model and the plan, opening upward above the box from
-   its left edge. Not positioned itself, so the menu sits over the whole box (.composer). */
+/* The + menu: Attach files and Run later, opening upward above the box from its left edge. */
 .plus-wrap { flex: none; display: flex; }
 .plus-btn { position: relative; }
 .plus-btn.open { background: var(--hover); color: var(--ink); }
-/* The plan's usage ring around the +: grey while it's fine, bright once the AI says you're close, rounded ends. */
-.plus-ring { position: absolute; inset: 0; border-radius: 50%; }
-.plus-ring svg { display: block; transform: rotate(-90deg); }
-.plus-ring .track { stroke: color-mix(in srgb, var(--edge) 85%, transparent); stroke-width: 1.6; }
-.plus-ring .arc { stroke: var(--ink3); stroke-width: 1.6; stroke-linecap: round; transition: stroke-dasharray var(--d3) var(--e-io), stroke var(--d2) var(--e-io); }
-.plus-ring.near .arc { stroke: var(--ink); stroke-width: 2; }
-.composer .plus-pop { position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 8px); width: min(340px, 100%); max-height: min(560px, 70vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); z-index: 10; text-align: left; color: var(--ink); animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
-.composer .plus-pop.model-page { width: min(380px, 100%); padding: 10px 14px 14px; gap: 12px; }
+.composer .plus-pop { position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 8px); width: min(300px, 100%); max-height: min(560px, 70vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); z-index: 10; text-align: left; color: var(--ink); animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
+/* Inline model chip beside Send: always visible at a glance, 1-click opens ModelMenu above the right edge. */
+.composer-model { display: flex; align-items: center; min-width: 0; }
+.model-chip { height: 30px; max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
+.model-chip:hover:not(:disabled), .model-chip.open { background: var(--hover); color: var(--ink); }
+.model-chip:disabled { opacity: .45; cursor: default; }
+.model-chip .ag-mark { flex: none; width: 14px; height: 14px; }
+.model-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-chip-t.off { color: var(--sigink); }
+.model-chip-chev { flex: none; color: var(--ink3); transition: transform var(--d2) var(--e-io); }
+.model-chip.open .model-chip-chev { transform: rotate(180deg); color: var(--ink2); }
+.composer .model-pop { position: absolute; right: 0; left: auto; top: auto; bottom: calc(100% + 8px); width: min(380px, 100%); max-height: min(560px, 70vh); overflow-y: auto; z-index: 10; transform-origin: bottom right; animation: rise-up var(--d2) var(--e-out); }
+/* Quiet strip above the composer shown only when this chat's AI has reached its plan limit. */
+.composer-limit { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 13px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--edge); font-size: 13px; color: var(--ink2); }
+.composer-limit b { color: var(--ink); font-weight: 600; }
+.composer-limit .linkbtn { flex: none; font-size: 13px; font-weight: 600; }
+.g-panel .model-chip { max-width: 150px; }
 .plus-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; text-align: left; }
 .plus-row:hover:not(:disabled) { background: var(--hover); }
 .plus-row:disabled { color: var(--ink3); cursor: default; }
 .plus-row > svg { flex: none; color: var(--ink2); }
 .plus-row .plus-name { flex: 1; min-width: 0; }
 .plus-row small { color: var(--ink3); font-size: 12px; white-space: nowrap; }
-.plus-row .ag-mark { flex: none; width: 16px; height: 16px; }
-.plus-val { min-width: 0; color: var(--ink3); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plus-val.off { color: var(--sigink); }
-.plus-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 .plus-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px 5px 4px; border: 0; border-radius: 8px; background: transparent; color: var(--ink2); font: inherit; font-size: 13px; font-weight: 600; }
 .plus-back:hover { background: var(--hover); color: var(--ink); }
 .composer .plus-pop.later-page .plus-back { margin: 0 0 4px; }
-.plus-plan { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; padding: 12px 10px 6px; border-top: 1px solid var(--line); }
-.plus-cap { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink2); }
-.plus-cap > span { display: inline-flex; align-items: center; gap: 7px; }
-.plus-cap .ag-mark { width: 14px; height: 14px; }
-.plus-cap .linkbtn { font-size: 13px; font-weight: 600; }
 .composer.dropping { box-shadow: inset 0 0 0 1.5px var(--ink3); }
 .drop-hint { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; border-radius: inherit; background: var(--raised); color: var(--ink2); font-size: 15px; pointer-events: none; animation: fade var(--d1) var(--e-out); }
 /* While files are dragged over the window, frames (previews, screens) let the drag through to the page, which attaches them. */
@@ -1026,7 +1025,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"], input[type="fi
 /* Anywhere in a typing area: the message box with its padding, notes being edited, and the box around an amount field. */
 .composer, .rich-host, .rich-host *, .aw-box, .note.editing, .fm-money, [contenteditable="true"] { cursor: text; }
 .composer.disabled, .composer.disabled .rich-host, .composer.disabled .rich-host *,
-.composer .plus-pop, .composer .tm-menu, .composer .mention-list, .composer .usage-card, .composer .pend-item { cursor: default; }
+.composer .plus-pop, .composer .model-pop, .composer .tm-menu, .composer .mention-list, .composer .usage-card, .composer .pend-item { cursor: default; }
 .composer button, .composer [role="button"], .aw-box button { cursor: pointer; }
 .composer button:disabled, .aw-box button:disabled { cursor: default; }
 button:disabled, select:disabled, input:disabled, [aria-disabled="true"], label:has(input:disabled) { cursor: default; }
@@ -2260,11 +2259,11 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .usage-ring { flex: none; display: block; transform: rotate(-90deg); }
 .usage-ring .track { stroke: var(--edge); }
 .usage-ring .arc { stroke: var(--ink); stroke-linecap: round; transition: stroke-dasharray var(--d3) var(--e-io); }
-:is(.plus-plan, .usage-dock-plan, .plan-usage-card) .usage-note { margin: -2px 0 0; font-size: 13px; color: var(--ink2); }
-:is(.plus-plan, .usage-dock-plan, .plan-usage-card) .u { display: flex; flex-direction: column; gap: 6px; }
-:is(.plus-plan, .usage-dock-plan, .plan-usage-card) .u-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13.5px; }
-:is(.plus-plan, .usage-dock-plan, .plan-usage-card) .u-top b { font-weight: 570; font-variant-numeric: tabular-nums; }
-:is(.plus-plan, .usage-dock-plan, .plan-usage-card) .u small { font-size: 12px; color: var(--ink3); }
+:is(.usage-dock-plan, .plan-usage-card) .usage-note { margin: -2px 0 0; font-size: 13px; color: var(--ink2); }
+:is(.usage-dock-plan, .plan-usage-card) .u { display: flex; flex-direction: column; gap: 6px; }
+:is(.usage-dock-plan, .plan-usage-card) .u-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13.5px; }
+:is(.usage-dock-plan, .plan-usage-card) .u-top b { font-weight: 570; font-variant-numeric: tabular-nums; }
+:is(.usage-dock-plan, .plan-usage-card) .u small { font-size: 12px; color: var(--ink3); }
 .ubar { display: block; height: 5px; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .ubar i { display: block; height: 100%; border-radius: 999px; background: var(--ink); transition: width var(--d3) var(--e-io); }
 .use-row { min-height: 56px; }

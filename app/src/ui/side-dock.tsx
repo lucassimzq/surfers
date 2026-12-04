@@ -264,9 +264,9 @@ export function SideDock({
             <button
               type="button"
               className="linkbtn"
-              onClick={() => (setPop(null), ctx.openSettings('models'))}
+              onClick={() => (setPop(null), ctx.openSettings('usage'))}
             >
-              AI &amp; Usage →
+              Usage →
             </button>
           </div>
           {rankedPlans.length > 0 ? (
