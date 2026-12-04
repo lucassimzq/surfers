@@ -510,6 +510,9 @@ export function App() {
       if (cmd(e) && e.key === 'k') {
         e.preventDefault();
         setPalette((o) => !o);
+      } else if (cmd(e) && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setModal('newgroup');
       } else if (cmd(e) && !e.altKey && e.key === 'n') {
         e.preventDefault();
         setModal('newbot');
@@ -585,6 +588,8 @@ export function App() {
     if (arrived.current !== project.id) {
       arrived.current = project.id;
       setNewSince(leadNew ? { pid: project.id, at: project.seenAt ?? 0 } : (n) => (n?.pid === project.id ? n : null));
+      // Opening it again clears your own "Mark as unread" (marking the open one keeps its dot until you come back).
+      if (project.unread && !leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
     }
     if (leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
   }, [project, looking, chatShown, leadNew]);
@@ -815,6 +820,10 @@ export function App() {
       { label: 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showPanel('details')) },
       ...(show.length ? ['-' as const, ...show] : []),
       '-',
+      { label: p.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt })) },
+      ...(p.unread ? [] : [{ label: 'Mark as unread', run: () => void run(() => api('POST', `/api/projects/${p.id}/unread`)) }]),
+      { label: p.muted ? 'Turn notifications on' : 'Mute notifications', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { muted: !p.muted })) },
+      '-',
       { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)) },
       { label: 'Hide from sidebar', run: () => hideProject(p) },
       '-',
@@ -867,6 +876,9 @@ export function App() {
       },
     },
     '-',
+    { label: g.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/groups/${g.id}`, { pinned: !g.pinnedAt })) },
+    ...(g.unread ? [] : [{ label: 'Mark as unread', run: () => void run(() => api('POST', `/api/groups/${g.id}/unread`)) }]),
+    '-',
     {
       label: 'Delete group…',
       danger: true,
@@ -884,6 +896,8 @@ export function App() {
   };
   // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
   const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : projectUnread(p, { messages: leadMessages(snap.messages, p.id), tasks: snap.tasks }));
+  // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
+  const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
@@ -896,7 +910,7 @@ export function App() {
     return (
       <>
         <RowTag
-          className={'prow' + (fresh ? ' has-new' : '')}
+          className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
           aria-current={open ? 'page' : undefined}
           aria-label={sideCollapsed ? p.name : undefined}
           data-tip={tipText}
@@ -919,11 +933,13 @@ export function App() {
               ) : (
                 <span className="prow-name">{p.name}</span>
               )}
+              {p.pinnedAt && <Icon name="pin" size={11} className="prow-pin" label="Pinned" />}
+              {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
               <span className="prow-when">{when(p.lastActivity)}</span>
             </span>
             <span className="prow-line">
               <span>{subLine}</span>
-              {fresh > 0 && <Badge n={fresh} />}
+              {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
               {needNow && <span className="dot" aria-label="Needs you" />}
             </span>
           </span>
@@ -1019,7 +1035,7 @@ export function App() {
                 r.left,
                 r.bottom + 6,
                 [
-                  { label: 'New group', run: () => setModal('newgroup') },
+                  { label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') },
                   { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') },
                   ...dmItems,
                 ],

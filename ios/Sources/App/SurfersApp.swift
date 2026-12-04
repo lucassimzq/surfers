@@ -18,6 +18,8 @@ struct SurfersApp: App {
                     if now == .active {
                         store.connect()
                         if store.signedIn, store.relay.standing == .approved { Task { await AppDelegate.start() } }
+                        // Anything shared to Surfers from another app while it was away goes now.
+                        Task { await store.sendShared() }
                     }
                 }
         }

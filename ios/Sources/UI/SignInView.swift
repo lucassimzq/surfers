@@ -340,9 +340,9 @@ private struct CodeStep: View {
             .font(.system(size: 26, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                     .strokeBorder(failed != nil ? Theme.del : on ? Theme.work : .clear, lineWidth: 2)
             )
             .accessibilityHidden(true)
@@ -773,7 +773,7 @@ struct ApproveSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(14)
-            .background(Theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             Text(number)
                 .font(.system(size: 52, weight: .bold, design: .rounded))
                 .monospacedDigit()

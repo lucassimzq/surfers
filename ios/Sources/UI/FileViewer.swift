@@ -85,7 +85,8 @@ struct FileViewerScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(f.name).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                    Text([f.folder, FileSize.label(texts[f.path]?.size ?? f.size)].filter { !$0.isEmpty }.joined(separator: " · "))
+                    // Which file of how many is here too: in the bottom bar it ran into Rendered | Source.
+                    Text([f.folder, FileSize.label(texts[f.path]?.size ?? f.size), files.count > 1 ? "\(index + 1) of \(files.count)" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption2).foregroundStyle(Theme.ink3).lineLimit(1)
                 }
             }
@@ -108,10 +109,6 @@ struct FileViewerScreen: View {
                     .fixedSize()
                 }
                 Spacer()
-                if files.count > 1 {
-                    Text("\(index + 1) of \(files.count)").font(.caption).monospacedDigit().foregroundStyle(Theme.ink3)
-                    Spacer()
-                }
                 Button { share(f) } label: {
                     if preparing { ProgressView() } else { Image(systemName: "square.and.arrow.up") }
                 }
@@ -208,7 +205,7 @@ struct FilePage: View {
                         .font(.footnote).foregroundStyle(Theme.ink2)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                         .padding(16)
                 }
             }
@@ -308,7 +305,7 @@ struct DocumentText: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(s).font(.system(.footnote, design: .monospaced)).padding(12)
             }
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
         case let .table(s):
             MarkdownTable(rows: Self.tableRows(s))
         }
@@ -518,7 +515,7 @@ struct ExternalPage: View {
         VStack(spacing: 10) {
             Image(systemName: "doc").font(.title2).foregroundStyle(Theme.ink2)
                 .frame(width: 56, height: 56)
-                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             Text("The app can't show this file").font(.headline)
             Text("Quick Look on this phone may still open it, or share it to an app that can.")
                 .font(.subheadline).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)

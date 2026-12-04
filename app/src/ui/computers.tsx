@@ -367,7 +367,7 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
                 <b>Sign in to pair remote servers</b>
                 <span>Connect your own Linux VPS over the Surfers Relay with no open ports.</span>
               </span>
-              <button className="btn small quiet" onClick={() => ctx.openSettings('accounts')}>Open Accounts</button>
+              <button className="btn small quiet" onClick={() => ctx.openSettings('accounts')}>Open Account</button>
             </div>
           ) : (
             <button className="grow cm-add" data-add-remote onClick={() => setPairing(true)}>
@@ -1286,7 +1286,7 @@ export function NoSandbox({ ctx, project, corner, onClose }: { ctx: Ctx; project
       </div>
       <div className="b-empty" style={{ borderRadius: 12 }}>
         <span className="pill-opt">Optional</span>
-        <p className="muted">{any ? 'Pick the sandbox this project uses. Agents browse there, and you can watch and take over.' : `Agents can test sites in a sandbox: a small Linux computer with Chromium, on this ${MAC} or on your own VPS.`}</p>
+        <p className="muted">{any ? 'Pick the sandbox this crew member uses. Agents browse there, and you can watch and take over.' : `Agents can test sites in a sandbox: a small Linux computer with Chromium, on this ${MAC} or on your own VPS.`}</p>
         {!any && (
           <div className="block-acts">
             <button className="btn" onClick={() => ctx.openSettings('computers')}>Add a sandbox</button>
@@ -1545,7 +1545,7 @@ export function SandboxScreen({
                       });
                   }}
                 >
-                  {handingBack ? 'Handing back…' : 'Done — hand back'}
+                  {handingBack ? 'Handing back…' : 'Done, hand back'}
                 </button>
               </div>
             )}

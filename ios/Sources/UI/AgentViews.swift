@@ -132,9 +132,9 @@ struct AgentRows: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(on ? Theme.bg : Theme.hover.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(on ? Theme.bg : Theme.hover.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
             .overlay {
-                if on { RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.ink, lineWidth: 1.5) }
+                if on { RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).stroke(Theme.ink, lineWidth: 1.5) }
             }
         }
         .buttonStyle(.plain)
@@ -281,7 +281,6 @@ struct ModelPicker: View {
             }
         }
         .accessibilityLabel("Model: \(Words.agent(agent)), \(line). Change")
-        .padding(.vertical, inMenu ? 0 : 5)
     }
 
     /// Under every model menu on the phone: AIs are connected on the Mac.
@@ -293,10 +292,10 @@ struct ModelPicker: View {
             Text(line).lineLimit(1)
             Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3)
         }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(store.agents?.info(agent)?.ready == false ? Theme.sigInk : Theme.ink2)
-        .padding(.horizontal, 8)
-        .frame(height: 32)
-        .contentShape(Capsule())
+        // Reads like the menu rows beside it in settings (Commands, Sandbox): same size, same ink.
+        .font(.body)
+        .foregroundStyle(store.agents?.info(agent)?.ready == false ? Theme.sigInk : Theme.ink)
+        .frame(minHeight: 22)
+        .contentShape(Rectangle())
     }
 }

@@ -77,6 +77,7 @@ export function Head({ ctx, project, task, where, leadNew, panelOpen, onPill, on
         aria-label={`${task ? task.title : project.name}${at ? ', ' + at : ''}, crew member settings`}
         aria-expanded={panelOpen}
         aria-controls="side-panel"
+        data-tip={fresh ? 'New memory file' : undefined}
         onClick={onPill}
         onContextMenu={onMenu(menu)}
       >

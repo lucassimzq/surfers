@@ -47,6 +47,7 @@ struct CopyChip: View {
                 CopySheet(task: task)
                     .notices()
                     .presentationDetents([.medium, .large])
+                    .presentationBackground(Theme.bg)
                     .presentationDragIndicator(.visible)
             }
         }

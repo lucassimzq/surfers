@@ -271,7 +271,7 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
         <div className="mcp-sheet-foot">
           <button className="btn small quiet" onClick={onClose}>Cancel</button>
           {needGitHub ? (
-            <button className="btn small" onClick={() => (onClose(), ctx.openSettings('accounts'))}>Open Accounts</button>
+            <button className="btn small" onClick={() => (onClose(), ctx.openSettings('accounts'))}>Open Account</button>
           ) : (
             <button className="btn small" autoFocus disabled={busy} aria-busy={busy || undefined} onClick={() => void go()} data-connect>
               {busy && <span className="btn-spin" aria-hidden="true" />}

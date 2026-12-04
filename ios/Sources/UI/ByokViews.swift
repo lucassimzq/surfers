@@ -173,8 +173,8 @@ struct TipCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.hover, lineWidth: 1) }
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(Theme.hover, lineWidth: 1) }
     }
 }
 
@@ -205,7 +205,7 @@ struct BoardEmpty: View {
             }
             .padding(14)
             .frame(maxWidth: 300, alignment: .leading)
-            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hover, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
+            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.hover, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
             .opacity(0.85)
             .accessibilityHidden(true)
             .padding(.vertical, 4)

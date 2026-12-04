@@ -124,6 +124,25 @@ describe('notifying', () => {
     expect(h.badges).toEqual([1, 2, 1]);
   });
 
+  it('stays quiet for kinds turned off in Settings and for muted crew members, but still counts them', async () => {
+    const h = harness();
+    const asks = [task('t1', { status: 'needs', busy: false, question: permission() }), task('t2', { status: 'ready', busy: false, readyAt: 9, seenAt: 1, summary: 'Done it' })];
+    // Ready is off: only the question notifies.
+    h.n.check(snap({ settings: { notify: { ready: false } } }));
+    h.n.check(snap({ settings: { notify: { ready: false } }, tasks: asks }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown.map((s) => s.id)).toEqual(['needs:t1:q1']);
+    expect(h.badges.at(-1)).toBe(1);
+    // A muted crew member notifies nothing, yet the Dock still counts its question.
+    const m = harness();
+    const muted = [project('p1', { muted: true }), project('p2')];
+    m.n.check(snap({ projects: muted }));
+    m.n.check(snap({ projects: muted, tasks: asks }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(m.shown).toEqual([]);
+    expect(m.badges.at(-1)).toBe(1);
+  });
+
   it('shows nothing for the chat you are looking at', async () => {
     const h = harness();
     h.n.check(snap());

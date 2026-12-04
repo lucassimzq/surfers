@@ -9,6 +9,8 @@ import { copyText, onMenu, quoteInReply } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
 import { mentionMarks } from './mention-marks';
+import { lastSent, rememberSent } from './last-sent';
+import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
 import type { Attachment, Effort, PullRequest, QueuedPrompt, TaskStatus } from '../shared/types';
 import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, resetLabel } from '../shared/types';
@@ -1002,6 +1004,7 @@ export function Composer({
     if (!canSend) return;
     const before = getDraft(draftKey);
     const t = text.trim();
+    if (t) rememberSent(draftKey, t);
     setDraft(draftKey, () => ({ text: '', files: [] }));
     try {
       if ((await onSend(t, ready.map((f) => f.att!))) === false) return setDraft(draftKey, (d) => (d.text || d.files.length ? d : before));
@@ -1012,6 +1015,17 @@ export function Composer({
     }
   };
   const pickFiles = () => picker.current?.click();
+  // ⌘U attaches, from this box or anywhere in its column while the box has the keyboard.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!cmd(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'u' || !canAttach) return;
+      if (!box.current?.contains(document.activeElement)) return;
+      e.preventDefault();
+      picker.current?.click();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [canAttach]);
   const fileInput = projectId && (
       <input
         ref={picker}
@@ -1032,6 +1046,14 @@ export function Composer({
       value={text}
       placeholder={placeholder}
       disabled={disabled}
+      onEmptyUp={() => {
+        // ↑ in an empty box brings your last message here back, to fix a typo or send it again.
+        const last = lastSent(draftKey);
+        if (!last || files.length) return false;
+        setText(last);
+        requestAnimationFrame(() => ref.current?.focusEnd());
+        return true;
+      }}
       onChange={setText}
       onSend={() => void send()}
       mentionNames={mentions?.map((b) => b.name)}
@@ -1154,7 +1176,7 @@ export function Composer({
         <div className="plus-pop" role="dialog" aria-label="Attach, model and more">
           {projectId && (
             <button type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
-              <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span>
+              <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span><small>{keys('⌘U')}</small>
             </button>
           )}
           {onSchedule && (
@@ -1369,7 +1391,7 @@ export function QueueTray({
         const tag = tagOf(q);
         return (
           <div key={q.id} className="qitem">
-            <span className="qitem-ic" title={tag || 'Queued — agent hasn’t read this yet'}>
+            <span className="qitem-ic" title={tag || 'Queued. The agent hasn’t read this yet'}>
               <Icon name={q.kind === 'scheduled' || q.kind === 'after_task' ? 'clock' : 'tick'} size={13} sw={1.9} />
             </span>
             {editing === q.id ? (

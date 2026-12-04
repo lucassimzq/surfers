@@ -50,14 +50,14 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['PUT', /^\/api\/projects\/order$/],
   ['PATCH', /^\/api\/projects\/[\w-]+$/],
   ['DELETE', /^\/api\/projects\/[\w-]+$/],
-  ['POST', /^\/api\/projects\/[\w-]+\/(messages|seen|stop|uploads|retry|computer\/open|queue\/resume|queued)$/],
+  ['POST', /^\/api\/projects\/[\w-]+\/(messages|seen|unread|stop|uploads|retry|computer\/open|queue\/resume|queued)$/],
   // A bot's access card: give it what it asked for, or not now.
   ['POST', /^\/api\/access\/[\w-]+$/],
   // Groups and their threads: make, change, delete, post, answer "keep going?", stop, mark seen.
   ['POST', /^\/api\/groups$/],
   ['PATCH', /^\/api\/groups\/[\w-]+$/],
   ['DELETE', /^\/api\/groups\/[\w-]+$/],
-  ['POST', /^\/api\/groups\/[\w-]+\/(messages|seen)$/],
+  ['POST', /^\/api\/groups\/[\w-]+\/(messages|seen|unread)$/],
   ['POST', /^\/api\/threads\/[\w-]+\/(messages|answer|stop|seen|resolve)$/],
   // Reply in thread / Move to a thread in a bot's chat: starts (or finds) the task under that message.
   ['POST', /^\/api\/messages\/[\w-]+\/thread$/],

@@ -394,7 +394,7 @@ struct SettingsSheet: View {
 
     private func group<C: View>(@ViewBuilder _ c: () -> C) -> some View {
         VStack(spacing: 0, content: c)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 }
 

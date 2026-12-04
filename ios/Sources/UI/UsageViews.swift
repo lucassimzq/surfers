@@ -190,7 +190,7 @@ struct UsageSheet: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

@@ -529,8 +529,16 @@ export class Orchestrator {
     return next;
   }
 
-  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean }): Promise<Project> {
     const p = this.store.project(id);
+    if (patch.pinned !== undefined) {
+      if (!patch.pinned) delete p.pinnedAt;
+      else if (!p.pinnedAt) p.pinnedAt = Date.now();
+    }
+    if (patch.muted !== undefined) {
+      if (patch.muted) p.muted = true;
+      else delete p.muted;
+    }
     if (patch.name !== undefined) {
       if (!patch.name.trim()) throw new HttpError(400, 'Give the bot a name');
       p.name = patch.name.trim();
@@ -4488,6 +4496,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   seenProject(id: string): void {
     const p = this.store.project(id);
     p.seenAt = Date.now();
+    delete p.unread;
+    this.store.changed();
+  }
+
+  /** Mark as unread: a dot on its row until it is opened again. Nothing about what was read changes. */
+  markUnread(id: string): void {
+    const x = this.store.data.projects.find((p) => p.id === id) || this.group(id);
+    x.unread = true;
     this.store.changed();
   }
 
@@ -5131,8 +5147,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return g;
   }
 
-  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown }): Group {
+  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean }): Group {
     const g = this.group(id);
+    if (patch.pinned !== undefined) {
+      if (!patch.pinned) delete g.pinnedAt;
+      else if (!g.pinnedAt) g.pinnedAt = Date.now();
+    }
     if (patch.name !== undefined) {
       if (!String(patch.name).trim()) throw new HttpError(400, 'Give the group a name');
       g.name = String(patch.name).trim().slice(0, 80);
@@ -5196,6 +5216,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   seenGroup(id: string): void {
     this.group(id).seenAt = Date.now();
+    delete this.group(id).unread;
     this.store.changed();
   }
 

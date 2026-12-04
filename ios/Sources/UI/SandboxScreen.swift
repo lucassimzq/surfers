@@ -359,7 +359,7 @@ struct SandboxScreen: View {
             url = ScreenRelay.pageURL(screen.url)
             if url == nil { failed = "The \(Desktop.word) sent an address this phone can't open. Update the app on your \(Desktop.word)." }
         } catch {
-            failed = error.localizedDescription
+            failed = MacAPI.why(error)
         }
     }
 }

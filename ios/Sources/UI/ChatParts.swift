@@ -259,7 +259,7 @@ struct MessageList: View {
             Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
         }
         if m.id == rows.lastReply, let aboveLatestReply { aboveLatestReply }
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id)))
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id), stamped: rows.stamps.contains(m.id)))
             .equatable()
             .background {
                 // Neutral, since yellow means "needs you".
@@ -526,7 +526,7 @@ struct SameRow: View, Equatable {
     var body: some View { row }
     nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
         MainActor.assumeIsolated {
-            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread
+            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.stamped == b.row.stamped
                 && (a.row.onNext == nil) == (b.row.onNext == nil)
                 && (a.row.onPick == nil) == (b.row.onPick == nil)
                 && (a.row.onContinue == nil) == (b.row.onContinue == nil)
@@ -545,6 +545,8 @@ struct MessageRow: View {
     var quoteKey: String?
     /// Offers Reply in thread or Move to a thread (BotThreads.threadable), worked out by the chat for every row at once.
     var canThread = false
+    /// A time line sits right above this row, so your bubble doesn't say the time a second time.
+    var stamped = false
     /// In a group: the bots' names, for the orange @mention tags.
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, your messages read from the left as plain text, under your face and name.
@@ -568,9 +570,9 @@ struct MessageRow: View {
                         .padding(.horizontal, feed ? 0 : 15)
                         .padding(.vertical, feed ? 0 : 10)
                         .foregroundStyle(feed ? Theme.ink : Theme.onInk)
-                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
                         // Same as the Mac's Copy and Quote on your own messages.
-                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
                         .contextMenu {
                             Button("Copy", systemImage: "doc.on.doc") { store.copy(message.text) }
                             if let quoteKey {
@@ -590,7 +592,7 @@ struct MessageRow: View {
                 HStack(spacing: 5) {
                     if message.waiting == true { WaitingLine() }
                     // In a feed the time is in the head over it.
-                    if !feed {
+                    if Stamp.showsUnderBubble(feed: feed, stamped: stamped) {
                         Text(Stamp.message(message.at))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(Theme.ink3)
@@ -740,7 +742,7 @@ struct TaskCard: View {
 
     var body: some View {
         let _ = Redraws.note("TaskCard")
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         let slice = store.index.task(task.id)
         let made = slice.made
         let counts = WorkCounts.of(task: task, made: made, prs: slice.prs)
@@ -1126,7 +1128,7 @@ private struct SnippetCard: View {
     private var cacheKey: String { "\(projectId)/\(file.id)" }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
         let lines = text.map(Paste.snippetLines)
         let preview = text.map { open ? $0 : $0.split(separator: "\n", omittingEmptySubsequences: false).prefix(4).joined(separator: "\n") }
         VStack(alignment: .leading, spacing: 0) {
@@ -1309,29 +1311,23 @@ struct QueueTray: View {
                             Image(systemName: "clock")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Theme.ink3)
-                            Text(item.text)
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
                             Button {
                                 editingOutbox = item
                                 editDraft = item.text
                             } label: {
-                                Image(systemName: "pencil")
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.ink2)
-                                    .frame(width: 26, height: 26)
+                                Text(item.text)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.ink)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
-                            .accessibilityLabel("Edit offline message")
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Edits the message")
                             Button {
                                 store.cancelOutbox(item.id)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Theme.ink3)
-                                    .frame(width: 26, height: 26)
-                            }
+                            } label: { TrayRemove() }
+                            .buttonStyle(.plain)
                             .accessibilityLabel("Remove offline message")
                         }
                     } }
@@ -1361,19 +1357,28 @@ struct QueueTray: View {
                             Image(systemName: q.kind == "scheduled" || q.kind == "after_task" ? "clock" : "checkmark")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Theme.ink3)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(q.text.isEmpty ? (q.attachments?.map(\.name).joined(separator: ", ") ?? "") : q.text)
-                                    .font(.subheadline)
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                                if let tag = tagOf(q) {
-                                    Text(tag)
-                                        .font(.caption2)
-                                        .foregroundStyle(Theme.ink3)
+                            // A tap on the words edits them. The pencil that was here sat a few points from Remove.
+                            Button {
+                                editing = q
+                                editDraft = q.text
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(q.text.isEmpty ? (q.attachments?.map(\.name).joined(separator: ", ") ?? "") : q.text)
+                                        .font(.subheadline)
+                                        .foregroundStyle(Theme.ink)
                                         .lineLimit(1)
+                                    if let tag = tagOf(q) {
+                                        Text(tag)
+                                            .font(.caption2)
+                                            .foregroundStyle(Theme.ink3)
+                                            .lineLimit(1)
+                                    }
                                 }
+                                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Edits the queued message")
                             Button(q.kind == "scheduled" || q.kind == "after_task" ? "Run now" : "Send now") {
                                 Task { @MainActor in await store.sendQueuedNow(q.id) }
                             }
@@ -1383,23 +1388,9 @@ struct QueueTray: View {
                             .padding(.vertical, 4)
                             .background(Theme.hover, in: Capsule())
                             Button {
-                                editing = q
-                                editDraft = q.text
-                            } label: {
-                                Image(systemName: "pencil")
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.ink2)
-                                    .frame(width: 26, height: 26)
-                            }
-                            .accessibilityLabel("Edit queued message")
-                            Button {
                                 Task { @MainActor in await store.cancelQueued(q.id) }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Theme.ink3)
-                                    .frame(width: 26, height: 26)
-                            }
+                            } label: { TrayRemove() }
+                            .buttonStyle(.plain)
                             .accessibilityLabel("Remove queued message")
                         }
                     } }
@@ -1407,8 +1398,8 @@ struct QueueTray: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line) }
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(Theme.line) }
             .padding(.horizontal, 12)
             .padding(.top, 6)
             .sheet(item: $editing) { q in
@@ -1434,6 +1425,7 @@ struct QueueTray: View {
                     }
                 }
                 .presentationDetents([.medium])
+                .presentationBackground(Theme.bg)
             }
             .sheet(item: $editingOutbox) { item in
                 NavigationStack {
@@ -1455,8 +1447,23 @@ struct QueueTray: View {
                     }
                 }
                 .presentationDetents([.medium])
+                .presentationBackground(Theme.bg)
             }
         }
+    }
+}
+
+/// Remove on a row of the queue tray: a small x with a full 44pt to the finger, kept clear of the row's other button.
+private struct TrayRemove: View {
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.ink3)
+            .frame(width: 28, height: 28)
+            .frame(width: Theme.hit, height: Theme.hit)
+            .contentShape(Rectangle())
+            .padding(.vertical, -8)
+            .padding(.trailing, -10)
     }
 }
 
@@ -1497,10 +1504,16 @@ private struct RunLaterSheet: View {
                         onPick("scheduled", tomorrowNine.timeIntervalSince1970 * 1000, nil)
                         dismiss()
                     }
-                    DatePicker("Custom", selection: $customDate, in: Date().addingTimeInterval(60)..., displayedComponents: [.date, .hourAndMinute])
-                    Button("Schedule custom time") {
-                        onPick("scheduled", customDate.timeIntervalSince1970 * 1000, nil)
-                        dismiss()
+                    // One row: pick the time, then Schedule beside it.
+                    HStack(spacing: 8) {
+                        DatePicker("Pick a time", selection: $customDate, in: Date().addingTimeInterval(60)..., displayedComponents: [.date, .hourAndMinute])
+                            .labelsHidden()
+                        Spacer(minLength: 0)
+                        Button("Schedule") {
+                            onPick("scheduled", customDate.timeIntervalSince1970 * 1000, nil)
+                            dismiss()
+                        }
+                        .buttonStyle(InkButton())
                     }
                 }
                 if !openTasks.isEmpty {
@@ -1527,6 +1540,8 @@ private struct RunLaterSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        // Solid: at half height iOS 26 makes the sheet glass, and the chat showed through the rows.
+        .presentationBackground(Theme.bg)
     }
 }
 
@@ -1596,6 +1611,8 @@ struct Composer: View {
     let send: (String, [Attachment]) async -> Bool
     @State private var sending = false
     @State private var showRunLater = false
+    /// Counts sends, for the light tap of haptics as a message leaves.
+    @State private var sent = 0
     @State private var caret = 0
     @State private var moveCaret: Int?
 
@@ -1670,7 +1687,16 @@ struct Composer: View {
         VStack(spacing: 0) {
             PendingFilesRow(draftKey: draftKey)
             HStack(alignment: .bottom, spacing: 0) {
-                if let projectId { AttachButton(draftKey: draftKey, projectId: projectId) }
+                if let projectId {
+                    AttachButton(
+                        draftKey: draftKey,
+                        projectId: projectId,
+                        onSendNow: busy && ready && onSendNow != nil ? {
+                            fire(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines), attached, files, interrupt: true)
+                        } : nil,
+                        onRunLater: ready && onSchedule != nil && store.reach == .live ? { showRunLater = true } : nil
+                    )
+                }
                 ComposerText(
                     placeholder: placeholder,
                     text: text,
@@ -1704,9 +1730,21 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Stop")
                 } else {
+                    // Still running while you type: Stop stays in reach, quieter, beside Send.
+                    if busy, onStop != nil {
+                        Button {
+                            Task { @MainActor in await onStop?() }
+                        } label: {
+                            RoundIcon(systemName: "stop.fill", fill: Theme.hover, tint: Theme.ink)
+                                .frame(width: 38)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Stop")
+                    }
                     Button {
                         let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
                         fire(out, attached, files, interrupt: false)
+                        sent += 1
                     } label: {
                         RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
                     }
@@ -1740,6 +1778,7 @@ struct Composer: View {
                             }
                         }
                     }
+                    .sensoryFeedback(.impact(weight: .light), trigger: sent)
                     .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy ? "Queue next" : "Send")
                 }
             }
@@ -1774,7 +1813,7 @@ private extension View {
     /// Not interactive glass: that kind lights up and bulges under every touch, so the whole box blinked when you
     /// pressed "+" and it took the touch before the menu could. Earlier iPhones get a thin blur.
     @ViewBuilder func composerGlass() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
         if #available(iOS 26, *) {
             glassEffect(.regular, in: shape)
         } else {
@@ -1828,6 +1867,10 @@ enum Stamp {
         if now.timeIntervalSince(d) < 6 * 86_400 { return d.formatted(.dateTime.weekday(.wide)) + " " + time }
         return d.formatted(.dateTime.day().month(.abbreviated)) + ", " + time
     }
+
+    /// Whether your bubble says its own time under it. Not in a feed (the head over it has it), and not right under a
+    /// time line, which just said it.
+    static func showsUnderBubble(feed: Bool, stamped: Bool) -> Bool { !feed && !stamped }
 
     /// The time alone ("8:48 PM"), under a stamp that already gave the day.
     static func time(_ at: Double) -> String {
