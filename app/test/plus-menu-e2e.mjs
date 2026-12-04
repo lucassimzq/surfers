@@ -54,16 +54,25 @@ async function run(mode) {
       return el && /(%|Back at)/.test(el.textContent || '');
     }, { timeout: 20000 });
 
-    // One line: +, inline model chip, and Send sit on one row; no usage ring or plan limits in +.
-    const [pb, mb, sb, cb] = await Promise.all([
+    // One line: compact 42px box with pixel-exact centering of +, model chip, Send, and their icons.
+    const [pb, mb, sb, cb, pSvg, sSvg] = await Promise.all([
       plus.boundingBox(),
       modelChip.boundingBox(),
       composer.locator('.send').boundingBox(),
       composer.boundingBox(),
+      plus.locator('svg').boundingBox(),
+      composer.locator('.send svg').boundingBox(),
     ]);
-    assert.ok(Math.abs(pb.y - sb.y) < 2, 'the + and Send are on one row');
-    assert.ok(Math.abs(mb.y - sb.y) < 4, 'the model chip and Send are on one row');
-    assert.ok(cb.height < 60, 'the box is one line: ' + cb.height);
+    const centerY = (r) => r.y + r.height / 2;
+    const centerX = (r) => r.x + r.width / 2;
+    assert.ok(cb.height >= 40 && cb.height <= 44, 'compact single-line height (~42px): ' + cb.height);
+    assert.ok(Math.abs(centerY(pb) - centerY(cb)) <= 0.5, `+ button vertically centered in box (${centerY(pb)} vs ${centerY(cb)})`);
+    assert.ok(Math.abs(centerY(mb) - centerY(cb)) <= 0.5, `model chip vertically centered in box (${centerY(mb)} vs ${centerY(cb)})`);
+    assert.ok(Math.abs(centerY(sb) - centerY(cb)) <= 0.5, `Send button vertically centered in box (${centerY(sb)} vs ${centerY(cb)})`);
+    assert.ok(Math.abs((pb.x - cb.x) - (pb.y - cb.y)) <= 0.5, `+ button concentric left/top inset (${pb.x - cb.x} vs ${pb.y - cb.y})`);
+    assert.ok(Math.abs(((cb.x + cb.width) - (sb.x + sb.width)) - (sb.y - cb.y)) <= 0.5, `Send button concentric right/top inset (${(cb.x + cb.width) - (sb.x + sb.width)} vs ${sb.y - cb.y})`);
+    assert.ok(Math.abs(centerX(pSvg) - centerX(pb)) <= 0.5 && Math.abs(centerY(pSvg) - centerY(pb)) <= 0.5, '+ icon centered in + button');
+    assert.ok(Math.abs(centerX(sSvg) - centerX(sb)) <= 0.5 && Math.abs(centerY(sSvg) - centerY(sb)) <= 0.5, 'Send icon centered in Send button');
     assert.equal(await composer.locator('[data-plus-ring]').count(), 0, 'no usage ring around +');
 
     const dockText = (await dockUsage.innerText()).trim();
@@ -137,6 +146,7 @@ async function run(mode) {
       const comp = document.querySelector('.main .composer');
       const plusEl = comp.querySelector('[data-plus]');
       const sendEl = comp.querySelector('.send');
+      const richEl = comp.querySelector('.rich');
       const startPlusBottom = plusEl.getBoundingClientRect().bottom;
       const startSendBottom = sendEl.getBoundingClientRect().bottom;
       const samples = [];
@@ -145,9 +155,11 @@ async function run(mode) {
         const cb = comp.getBoundingClientRect();
         const pb = plusEl.getBoundingClientRect();
         const sb = sendEl.getBoundingClientRect();
+        const rb = richEl.getBoundingClientRect();
         samples.push({
           t: Math.round(performance.now() - t0),
           compH: cb.height,
+          richH: rb.height,
           plusOverflow: pb.bottom - cb.bottom,
           sendOverflow: sb.bottom - cb.bottom,
           plusDrift: Math.abs(pb.bottom - startPlusBottom),
@@ -161,10 +173,12 @@ async function run(mode) {
     await box.fill(longMulti);
     await page.waitForFunction(() => document.querySelector('.main .composer')?.classList.contains('is-expanded'));
     const frames = await sampleFrames;
+    const minRichH = Math.min(...frames.map((f) => f.richH));
     const maxPlusOverflow = Math.max(...frames.map((f) => f.plusOverflow));
     const maxSendOverflow = Math.max(...frames.map((f) => f.sendOverflow));
     const maxPlusDrift = Math.max(...frames.map((f) => f.plusDrift));
     const maxSendDrift = Math.max(...frames.map((f) => f.sendDrift));
+    assert.ok(minRichH >= 18, `text disappeared/collapsed to ${minRichH}px during expand`);
     assert.ok(maxPlusOverflow <= 0, `plus button pushed outside card bottom during expand: ${maxPlusOverflow}px`);
     assert.ok(maxSendOverflow <= 0, `send button pushed outside card bottom during expand: ${maxSendOverflow}px`);
     assert.ok(maxPlusDrift < 2, `plus button bounced vertically during expand: ${maxPlusDrift}px`);
@@ -176,8 +190,10 @@ async function run(mode) {
       composer.locator('.composer-input').boundingBox(),
       composer.boundingBox(),
     ]);
-    assert.ok(Math.abs(pbExp.y - sbExp.y) < 2, 'expanded + and Send stay aligned on the bottom row');
-    assert.ok(Math.abs(mbExp.y - sbExp.y) < 4, 'expanded model chip stays aligned with Send on the bottom row');
+    assert.ok(Math.abs(centerY(pbExp) - centerY(sbExp)) <= 0.5, 'expanded + and Send share exact center Y');
+    assert.ok(Math.abs(centerY(mbExp) - centerY(sbExp)) <= 0.5, 'expanded model chip and Send share exact center Y');
+    assert.ok(Math.abs((pbExp.x - cbExp.x) - ((cbExp.y + cbExp.height) - (pbExp.y + pbExp.height))) <= 0.5, 'expanded + has symmetric left/bottom inset');
+    assert.ok(Math.abs(((cbExp.x + cbExp.width) - (sbExp.x + sbExp.width)) - ((cbExp.y + cbExp.height) - (sbExp.y + sbExp.height))) <= 0.5, 'expanded Send has symmetric right/bottom inset');
     assert.ok(inExp.y + inExp.height <= pbExp.y + 4, 'expanded text sits above + and Send');
     assert.ok(cbExp.height > 70, 'expanded composer is taller than single-line: ' + cbExp.height);
     await shoot('box-expanded');
