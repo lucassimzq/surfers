@@ -40,4 +40,5 @@ export interface NodeDriver {
   frame(quality?: number): Promise<NodeFrame>;
   files(): Promise<FileInfo[]>;
   configure(patch: { shell?: boolean; viewport?: SandboxViewport }): Promise<NodeInfo>;
+  close?(): void;
 }

@@ -20,7 +20,7 @@ struct AgentChip: View {
                     Button {
                         Task { @MainActor in await store.move(project, to: a.id) }
                     } label: {
-                        if a.id == agent { Label(a.label, systemImage: "checkmark") } else { Text(ready ? a.label : "\(a.label) · connect on your Mac") }
+                        if a.id == agent { Label(a.label, systemImage: "checkmark") } else { Text(ready ? a.label : "\(a.label) · connect on your \(Desktop.word)") }
                     }
                     .disabled(a.id == agent || !ready)
                 }
@@ -77,7 +77,7 @@ struct BlockCard: View {
                     Button("Try again now") { Task { @MainActor in await store.retry(project: project) } }
                         .buttonStyle(InkButton(quiet: true, wide: true))
                 } else if block.why == "off", others.isEmpty {
-                    Text("Connect an AI on your Mac, in Settings, Agents and models.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
+                    Text("Connect an AI on your \(Desktop.word), in Settings, Agents and models.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
                 }
             }
         }
@@ -89,7 +89,7 @@ struct BlockCard: View {
 
     private func detail(_ name: String, _ project: Project?) -> String {
         if block.why == "off" {
-            return "This crew member runs on \(name), which isn't set up on your Mac. Your message is saved and sends as soon as an AI is ready."
+            return "This crew member runs on \(name), which isn't set up on your \(Desktop.word). Your message is saved and sends as soon as an AI is ready."
         }
         if block.why == "error" {
             return "\(block.error ?? "Something went wrong.") Your message is saved — try again or run it on another AI."

@@ -876,7 +876,7 @@ struct QuestionBody: View {
                     .opacity(store.reach == .down ? 0.45 : 1)
                     .animation(.snappy(duration: 0.2), value: sending)
                     if store.reach == .down {
-                        Label("Answer when your Mac wakes", systemImage: "moon.zzz").font(.footnote).foregroundStyle(onYellow ? Theme.sigInk : Theme.ink2)
+                        Label("Answer when your \(Desktop.word) wakes", systemImage: "moon.zzz").font(.footnote).foregroundStyle(onYellow ? Theme.sigInk : Theme.ink2)
                     }
                 }
                 if q.kind == "error", let alt = store.readyAgents.first(where: { $0 != (task.agent ?? "claude") }) {
@@ -916,7 +916,7 @@ struct MacPill: View {
             Circle()
                 .fill(store.reach == .live ? Theme.add : store.reach == .down ? Theme.ink3 : Theme.work)
                 .frame(width: 7, height: 7)
-            Text(store.relay.mac?.name ?? "Mac").font(.footnote.weight(.semibold)).lineLimit(1)
+            Text(store.relay.mac?.name ?? Desktop.title).font(.footnote.weight(.semibold)).lineLimit(1)
             // The AIs connected on the Mac. At large text sizes they give way to the name.
             if store.reach == .live && textSize < .xxLarge {
                 ForEach(store.readyAgents, id: \.self) { AgentMark(id: $0, size: 12) }
@@ -929,7 +929,7 @@ struct MacPill: View {
         .toolbarChip(Capsule(), horizontal: 11, vertical: 6)
         // iOS 26's toolbar glass hugs its content; give the name and AIs the same breathing room as the search and + pill.
         .padding(.horizontal, Self.glassPad)
-        .accessibilityLabel("\(store.relay.mac?.name ?? "Mac"), \(store.reach == .live ? "connected" : store.reach == .down ? "can't be reached" : "connecting")")
+        .accessibilityLabel("\(store.relay.mac?.name ?? Desktop.title), \(store.reach == .live ? "connected" : store.reach == .down ? "can't be reached" : "connecting")")
     }
 }
 
@@ -978,7 +978,7 @@ struct MacAsleep: View {
     @State private var result: String?
     /// "MacBook Pro is asleep", or "Your Mac is asleep" when its name isn't known (sentence case, not "your Mac").
     static func headline(_ name: String?) -> String {
-        guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "Your Mac is asleep" }
+        guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "Your \(Desktop.word) is asleep" }
         return "\(name) is asleep"
     }
 
@@ -1030,7 +1030,7 @@ struct HomeEmpty: View {
         VStack(spacing: 10) {
             AppAvatar(size: 72)
             Text("Nothing here yet").font(.headline)
-            Text("You're the captain. Each crew member takes on a job for you on your Mac. Add a few and put them in a group to work together.")
+            Text("You're the captain. Each crew member takes on a job for you on your \(Desktop.word). Add a few and put them in a group to work together.")
                 .font(.callout)
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)

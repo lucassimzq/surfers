@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { Message, Run, RunPhase } from '../shared/types';
+import type { Message, Project, Run, RunPhase } from '../shared/types';
 import { updatesLabel } from '../shared/progress';
+import { shimmerTitle } from '../shared/task-meta';
 import { timeOf } from '../shared/format';
+import { ProjectAvatar } from './avatar';
 import { Icon, Text } from './ui';
 
 /** "38s", "1m 52s". */
@@ -60,17 +62,29 @@ function Dot({ state }: { state: RunPhase['state'] }) {
   );
 }
 
+/** Picks the single cleanest human-readable shimmer phrase for a live run. */
+export function liveRunTitle(run: Run, liveNote?: string): string {
+  const note = (liveNote || '').trim().replace(/[\s.…:;,]+$/, '');
+  if (note && note.length <= 72) return note;
+  const active = run.phases.find((p) => p.state === 'live');
+  if (active) {
+    if (!active.auto && active.title.trim()) return active.title.trim();
+    const lastStep = active.steps[active.steps.length - 1];
+    if (lastStep) return shimmerTitle(lastStep);
+    return LIVE_TITLE[active.title] || shimmerTitle(active.title);
+  }
+  return 'Thinking';
+}
+
 /**
- * What the agent did during one turn: its phases, each collapsed to one line. Click a
- * phase to see its thinking summary and steps. Phases not started yet show in grey.
- * When the turn ends the whole block folds into "Worked for 4m 12s", or "Worked for 4m 12s · 3 updates" when the
- * agent wrote progress notes on the way (shared/progress.ts). Open, the notes show with their times between the
- * phases, in the order they came, on a quiet rule. While the turn runs they are the chat's live line instead.
+ * What the agent did during one turn: while live, a single calm crew-avatar + shimmer status line
+ * that expands on click to show full phases, technical steps and thinking. Once the turn ends it
+ * folds into the quiet duration toggle ("27m 0s · 3") that opens the same details.
  */
-export function RunBlock({ run, fresh, notes = [] }: { run: Run; fresh?: boolean; notes?: Message[] }) {
+export function RunBlock({ run, fresh, notes = [], project, liveNote }: { run: Run; fresh?: boolean; notes?: Message[]; project?: Project; liveNote?: string }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
-  const [folded, setFolded] = useState(!run.live);
-  // Fold once the turn ends.
+  const [folded, setFolded] = useState(true);
+  // Collapse when the turn transitions from live to finished.
   useEffect(() => {
     if (!run.live) setFolded(true);
   }, [run.live]);
@@ -82,9 +96,24 @@ export function RunBlock({ run, fresh, notes = [] }: { run: Run; fresh?: boolean
       return n;
     });
   const total = (run.endedAt || Date.now()) - run.startedAt;
+  const title = run.live ? liveRunTitle(run, liveNote) : '';
   return (
     <div className={'run' + (fresh ? ' fresh' : '')}>
-      {!run.live && (
+      {run.live ? (
+        <button
+          type="button"
+          className="shimmer-row"
+          aria-expanded={!folded}
+          aria-label={`${title}. ${folded ? 'Show' : 'Hide'} technical details`}
+          onClick={() => setFolded((f) => !f)}
+        >
+          <span className="shimmer-av" aria-hidden="true">
+            {project ? <ProjectAvatar project={project} size={22} /> : <span className="shimmer-dot" />}
+          </span>
+          <span className="shimmer-text" key={title}>{title}</span>
+          <Icon name="chev" size={13} sw={1.8} className="shimmer-chev" />
+        </button>
+      ) : (
         <button
           className="run-sum"
           aria-expanded={!folded}
@@ -100,9 +129,9 @@ export function RunBlock({ run, fresh, notes = [] }: { run: Run; fresh?: boolean
           )}
         </button>
       )}
-      {(run.live || !folded) && (
-        <div className={'run-phases' + (!run.live && notes.length ? ' has-notes' : '')}>
-          {withNotes(run.live ? [] : notes, run.phases, (p, i) => {
+      {!folded && (
+        <div className={'run-phases' + (run.live ? ' run-live-drawer' : '') + (notes.length ? ' has-notes' : '')}>
+          {withNotes(notes, run.phases, (p, i) => {
             if (p.state === 'todo') {
               return (
                 <div key={i} className="run-ph is-todo">

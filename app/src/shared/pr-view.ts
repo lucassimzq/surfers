@@ -50,7 +50,7 @@ export function groupPrsForNav(prs: PullRequest[], query = ''): PrNavGroup[] {
 /** Plain label for a pull request's auto-merge state. */
 export function autoMergeLabel(am: PrAutoMerge): string {
   if (am.paused) return `Auto-merge paused: ${am.paused}`;
-  return am.mode === 'host' ? `Auto-merge on (${am.method} · GitHub)` : `Auto-merge on (${am.method} · while Mac is awake)`;
+  return am.mode === 'host' ? `Auto-merge on (${am.method} · GitHub)` : `Auto-merge on (${am.method} · while this computer is awake)`;
 }
 
 export interface ParsedLine {

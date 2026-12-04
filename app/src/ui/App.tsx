@@ -9,7 +9,7 @@ import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, StatusIcon, when } from './ui';
 import { ProjectAvatar } from './avatar';
-import { Board, Chat, TaskPanel, deleteTask, editNext, taskMenu } from './views';
+import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow } from './groups';
@@ -40,7 +40,7 @@ import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
-import { cmd, keys as shortcut, SHOW_IN_FINDER } from './platform';
+import { cmd, keys as shortcut, SHOW_IN_FINDER, drag, altGr } from './platform';
 
 // Rare screens in their own files, fetched just after the first paint (lazy-screen.tsx, M16).
 const Memory = lazyScreen(() => import('./memory').then((m) => m.Memory));
@@ -95,6 +95,19 @@ const ACC_PENDING: AccountsView = {
 };
 
 const OPENED_KEY = 'surfers-opened';
+const SIDE_W_KEY = 'surfers-side-w';
+const SIDE_FOLD_KEY = 'surfers-side-collapsed';
+const SIDE_DEFAULT_W = 260;
+const SIDE_RAIL_W = 74;
+const SIDE_MIN_W = 200;
+const SIDE_MAX_W = 380;
+const SIDE_SNAP_COLLAPSE = 150;
+const SIDE_SNAP_EXPAND = 128;
+
+function clampSideW(w: number): number {
+  return Math.max(SIDE_MIN_W, Math.min(SIDE_MAX_W, Math.round(w)));
+}
+
 function openedOnMac(): Record<string, string> {
   try {
     const v = JSON.parse(recall(OPENED_KEY) || '{}');
@@ -108,25 +121,6 @@ export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [acc, setAcc] = useState<AccountsView | null>(null);
   const [pid, setPid] = useState<string | null>(recall('surfers-project'));
-  // The sidebar folds to faces only: by itself in a narrow window, or by hand with ⌘\ ('min' or 'open' then wins).
-  const [sideSet, setSideSet] = useState<string | null>(recall('surfers-side'));
-  const [narrow, setNarrow] = useState(() => typeof matchMedia === 'function' && matchMedia('(max-width: 959px)').matches);
-  useEffect(() => {
-    const mq = matchMedia('(max-width: 959px)');
-    const on = () => setNarrow(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
-  const sideMin = sideSet === 'min' || (sideSet !== 'open' && narrow);
-  const foldSide = () => {
-    const next = sideMin ? 'open' : 'min';
-    // Back to following the window's width when the choice matches what the width would do anyway.
-    const v = (next === 'min') === narrow ? null : next;
-    remember('surfers-side', v);
-    setSideSet(v);
-  };
-  const foldRef = useRef(foldSide);
-  foldRef.current = foldSide;
   // A group open in the sheet instead of a bot, and the thread open in it (null: its list of threads).
   const [gid, setGid] = useState<string | null>(recall('surfers-group'));
   // The thread open in each group and the task open in each bot, so coming back to one opens it as you left it.
@@ -143,6 +137,66 @@ export function App() {
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: (recall('surfers-panel-tab') as PanelTab | null) || 'details' }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
+  // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to 74px rail).
+  const appRef = useRef<HTMLDivElement>(null);
+  const [sideW, setSideW] = useState<number>(() => {
+    const saved = Number(recall(SIDE_W_KEY));
+    return saved >= SIDE_MIN_W && saved <= SIDE_MAX_W ? Math.round(saved) : SIDE_DEFAULT_W;
+  });
+  const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => recall(SIDE_FOLD_KEY) === '1');
+  const [sideDragging, setSideDragging] = useState(false);
+  const [sideSnapZone, setSideSnapZone] = useState(false);
+  useEffect(() => {
+    remember(SIDE_W_KEY, sideW === SIDE_DEFAULT_W ? null : String(sideW));
+  }, [sideW]);
+  useEffect(() => {
+    remember(SIDE_FOLD_KEY, sideCollapsed ? '1' : null);
+  }, [sideCollapsed]);
+  useEffect(() => {
+    document.body.classList.toggle('col-resizing', sideDragging);
+    return () => document.body.classList.remove('col-resizing');
+  }, [sideDragging]);
+  const startSideResize = useCallback(
+    (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      const appEl = appRef.current;
+      if (!appEl) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const wasCollapsed = sideCollapsed;
+      const startW = wasCollapsed ? SIDE_RAIL_W : sideW;
+      let nextCollapsed = wasCollapsed;
+      let nextW = sideW;
+      setSideDragging(true);
+      const onMove = (ev: PointerEvent) => {
+        const raw = startW + (ev.clientX - startX);
+        const snap = wasCollapsed ? raw < SIDE_SNAP_EXPAND : raw < SIDE_SNAP_COLLAPSE;
+        nextCollapsed = snap;
+        setSideSnapZone(snap);
+        if (snap) {
+          appEl.style.setProperty('--side-w', SIDE_RAIL_W + 'px');
+          appEl.querySelector<HTMLElement>('.side')?.classList.add('collapsed');
+        } else {
+          nextW = clampSideW(raw);
+          appEl.style.setProperty('--side-w', nextW + 'px');
+          appEl.querySelector<HTMLElement>('.side')?.classList.remove('collapsed');
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setSideDragging(false);
+        setSideSnapZone(false);
+        setSideCollapsed(nextCollapsed);
+        if (!nextCollapsed) setSideW(nextW);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [sideCollapsed, sideW],
+  );
   const openArt = useOpenArtifact();
   const artMode = openArt?.mode ?? null;
   useEffect(() => {
@@ -414,7 +468,7 @@ export function App() {
     if (cmd(e) && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
       e.preventDefault();
       nav.current?.step(e.key === 'ArrowUp' ? -1 : 1);
-    } else if (cmd(e) && e.altKey && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
+    } else if (cmd(e) && e.altKey && !altGr(e) && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
       e.preventDefault();
       nav.current?.needs();
     } else if (cmd(e) && e.key.toLowerCase() === 'i') {
@@ -467,7 +521,7 @@ export function App() {
         setModal('settings');
       } else if (cmd(e) && !e.altKey && !e.shiftKey && e.key === '\\') {
         e.preventDefault();
-        foldRef.current();
+        setSideCollapsed((c) => !c);
       } else keys.current(e);
     };
     // ⌘I toggles Details from anywhere, the message box too: caught before the box's own ⌘I (italic) sees it.
@@ -623,6 +677,8 @@ export function App() {
   const chatCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => leadScope(s, scopePid), [scopePid]));
   const scopeTask = taskId || '';
   const taskCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => taskScope(s, scopeTask), [scopeTask]));
+  // For "· 12m" on a working task's line under its crew in the sidebar.
+  const now = useMinute();
 
   if (!token) {
     return (
@@ -791,9 +847,15 @@ export function App() {
       onKeyDown={delKey(() => deleteTask(ctx, t))}
       tabIndex={leaving ? -1 : undefined}
     >
-      <span className="srow-name">{t.title}</span>
+      {/* Option C of the denser rows mock (2026-12-03): no tree line, status in front, and a second line with what it's doing, asks, its PR, or how it ended. */}
       <StatusIcon status={t.status} />
-      {taskUnread(t) && taskId !== t.id && <Badge n={1} />}
+      <span className="srow-main">
+        <span className="srow-top">
+          <span className="srow-name">{t.title}</span>
+          {taskUnread(t) && taskId !== t.id ? <span className="srow-new" aria-label="New reply" /> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
+        </span>
+        <CardMeta ctx={ctx} t={t} now={now} prIcon />
+      </span>
     </button>
   );
 
@@ -840,16 +902,24 @@ export function App() {
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
+    const subLine = blockedLine(p) || replyText(p.lastLine);
+    const needNow = needs(p);
+    const tipText = sideCollapsed
+      ? `${p.name}${needNow ? ' · Needs you' : fresh > 0 ? ` · ${fresh} new` : subLine ? ' · ' + subLine.slice(0, 48) : ''}`
+      : undefined;
     return (
       <>
         <RowTag
-          className={'prow' + (fresh || marked(p, open) ? ' has-new' : '') + (needs(p) ? ' has-needs' : '')}
+          className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
           aria-current={open ? 'page' : undefined}
-          data-tip={sideMin ? p.name : undefined}
-          aria-label={sideMin ? p.name + (fresh ? `, ${fresh} new` : '') + (needs(p) ? ', needs you' : '') : undefined}
+          aria-label={sideCollapsed ? p.name : undefined}
+          data-tip={tipText}
           {...(renaming === p.id ? {} : { onClick: () => pick(p), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
-          <ProjectAvatar project={p} size={40} running={busy(p)} />
+          <span className="prow-av">
+            <ProjectAvatar project={p} size={40} running={busy(p)} />
+            {needNow ? <span className="av-dot" aria-hidden="true" /> : fresh > 0 ? <span className="av-nb" aria-hidden="true">{fresh > 99 ? '99+' : fresh}</span> : null}
+          </span>
           <span className="prow-main">
             <span className="prow-top">
               {renaming === p.id ? (
@@ -868,9 +938,9 @@ export function App() {
               <span className="prow-when">{when(p.lastActivity)}</span>
             </span>
             <span className="prow-line">
-              <span>{blockedLine(p) || replyText(p.lastLine)}</span>
+              <span>{subLine}</span>
               {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
-              {needs(p) && <span className="dot" aria-label="Needs you" />}
+              {needNow && <span className="dot" aria-label="Needs you" />}
             </span>
           </span>
         </RowTag>
@@ -917,7 +987,7 @@ export function App() {
   };
   const sideRow = (x: (typeof sideItems)[number]) =>
     x.g ? (
-      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} min={sideMin} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
+      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} collapsed={sideCollapsed} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
     ) : x.p ? (
       row(x.p)
     ) : null;
@@ -934,10 +1004,14 @@ export function App() {
   );
 
   return (
-    <div className={'app' + (sideMin ? ' side-min' : '')}>
-      <nav className="side" aria-label="Active chats">
+    <div
+      ref={appRef}
+      className={'app' + (sideDragging ? ' side-dragging' : '') + (sideSnapZone ? ' side-snap' : '')}
+      style={{ '--side-w': (sideCollapsed ? SIDE_RAIL_W : sideW) + 'px' } as React.CSSProperties}
+    >
+      <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label="Active chats">
         {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
-        <div className="side-bar" data-tauri-drag-region="deep">
+        <div className="side-bar" data-tauri-drag-region={drag('deep')}>
           <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
@@ -982,6 +1056,33 @@ export function App() {
           onOpenProject={(p, tId) => pick(p, tId)}
         />
       </nav>
+      <div
+        className={'side-gutter' + (sideDragging ? ' dragging' : '') + (sideSnapZone ? ' snap' : '')}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`Resize sidebar. Drag to resize, drag left to collapse to avatars, double-click to reset, or press ${shortcut('⌘\\')}`}
+        aria-valuenow={sideCollapsed ? SIDE_RAIL_W : sideW}
+        aria-valuemin={SIDE_RAIL_W}
+        aria-valuemax={SIDE_MAX_W}
+        tabIndex={0}
+        onPointerDown={startSideResize}
+        onDoubleClick={() => {
+          setSideCollapsed(false);
+          setSideW(SIDE_DEFAULT_W);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            if (sideCollapsed) return;
+            if (sideW - 24 < SIDE_MIN_W) setSideCollapsed(true);
+            else setSideW(clampSideW(sideW - 24));
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (sideCollapsed) setSideCollapsed(false);
+            else setSideW(clampSideW(sideW + 24));
+          }
+        }}
+      />
 
       {group ? (
         <GroupMain

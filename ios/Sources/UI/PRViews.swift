@@ -409,7 +409,7 @@ struct FileDiffView: View {
                     Text(error).font(.footnote).foregroundStyle(Theme.ink2).padding(16)
                 } else if let text {
                     if text.binary == true {
-                        Text("A binary file. Open it on the Mac to look at it.").font(.footnote).foregroundStyle(Theme.ink2).padding(16)
+                        Text("A binary file. Open it on the \(Desktop.word) to look at it.").font(.footnote).foregroundStyle(Theme.ink2).padding(16)
                     } else {
                         let lines = PRView.parse(text.diff)
                         ScrollView(.horizontal) {

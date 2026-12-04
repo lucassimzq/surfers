@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { dataFolders } from '../server/data-move.js';
 
 export interface LocalRuntime {
   url: string;
@@ -14,6 +15,8 @@ export function discoverRuntime(): LocalRuntime {
   }
   const candidates = [
     process.env.SURFERS_DATA_DIR && path.join(path.resolve(process.env.SURFERS_DATA_DIR), 'runtime.json'),
+    // Where the app keeps its data on this system: Application Support on a Mac, ~/.surfers on Windows and Linux.
+    path.join(dataFolders().to, 'runtime.json'),
     path.join(os.homedir(), 'Library', 'Application Support', 'Surfers', 'runtime.json'),
     path.join(os.homedir(), '.config', 'surfers', 'runtime.json'),
   ].filter((x): x is string => Boolean(x));
@@ -24,7 +27,7 @@ export function discoverRuntime(): LocalRuntime {
       if (raw?.port && raw?.token) return { url: `http://127.0.0.1:${raw.port}`, token: raw.token };
     } catch {}
   }
-  throw new Error('Surfers is not running on this Mac. Open the Surfers app first.');
+  throw new Error('Surfers is not running on this computer. Open the Surfers app first.');
 }
 
 export async function surfersApi<T = unknown>(method: string, route: string, body?: unknown): Promise<T> {

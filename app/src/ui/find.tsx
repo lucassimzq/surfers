@@ -232,7 +232,7 @@ export function FindBar() {
       />
       <span className={'findbar-n' + (q && found.n === 0 ? ' none' : '')} aria-live="polite">{count}</span>
       <button className="iconbtn" aria-label="Previous match" data-tip={`Previous  ${shortcut('⇧↩')}`} disabled={found.n < 2} onClick={() => step(-1)}><Icon name="up" size={14} /></button>
-      <button className="iconbtn" aria-label="Next match" data-tip="Next  ↩" disabled={found.n < 2} onClick={() => step(1)}><Icon name="down" size={14} /></button>
+      <button className="iconbtn" aria-label="Next match" data-tip={`Next  ${shortcut('↩')}`} disabled={found.n < 2} onClick={() => step(1)}><Icon name="down" size={14} /></button>
       <button className="iconbtn" aria-label="Close find" data-tip="Close  Esc" onClick={close}><Icon name="close" size={14} /></button>
     </div>,
     document.body,

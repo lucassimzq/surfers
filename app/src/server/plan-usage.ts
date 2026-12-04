@@ -288,6 +288,8 @@ export type UsageSources = Record<UsageAgent, () => Promise<PlanUsage | null>>;
 export class PlanUsageWatch {
   private last: Partial<Record<UsageAgent, number>> = {};
   private running: Partial<Record<UsageAgent, Promise<void>>> = {};
+  private again: Partial<Record<UsageAgent, boolean>> = {};
+  private follow: Partial<Record<UsageAgent, Promise<void>>> = {};
   private timer: NodeJS.Timeout | null = null;
   private resetTimers: Partial<Record<UsageAgent, NodeJS.Timeout>> = {};
   private waiters = new Set<() => void>();
@@ -324,7 +326,17 @@ export class PlanUsageWatch {
   /** Asks the AI's program for fresh numbers, at most once a minute unless forced. Keeps the old ones if it fails. */
   refresh(agent: UsageAgent, force = false): Promise<void> {
     const running = this.running[agent];
-    if (running) return running;
+    if (running) {
+      if (!force) return running;
+      this.again[agent] = true;
+      return (this.follow[agent] ||= running
+        .then(() => {
+          if (!this.again[agent]) return;
+          delete this.again[agent];
+          return this.refresh(agent, true);
+        })
+        .finally(() => delete this.follow[agent]));
+    }
     if (!force && Date.now() - (this.last[agent] || 0) < MIN_GAP) return Promise.resolve();
     this.last[agent] = Date.now();
     const p = this.sources[agent]()

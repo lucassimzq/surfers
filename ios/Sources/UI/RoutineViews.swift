@@ -47,8 +47,8 @@ struct RoutinesList: View {
                         Text("Routines need a newer Surfers on \(store.macName). Update the app there to see them here.")
                     } else {
                         Text(list.isEmpty
-                             ? "No routines yet. Tell \(project.name) in chat what to do on a schedule, like \u{201C}Every weekday at 9am, …\u{201D}, or add one on the Mac."
-                             : "To add, change or delete a routine, ask \(project.name) in chat or use the Mac.")
+                             ? "No routines yet. Tell \(project.name) in chat what to do on a schedule, like \u{201C}Every weekday at 9am, …\u{201D}, or add one on the \(Desktop.word)."
+                             : "To add, change or delete a routine, ask \(project.name) in chat or use the \(Desktop.word).")
                     }
                 }
             }
@@ -153,7 +153,7 @@ struct RoutineDetail: View {
                 Section {
                     EmptyView()
                 } footer: {
-                    Text("To change or delete it, ask \(store.project(projectId)?.name ?? "the crew member") in chat or use the Mac.")
+                    Text("To change or delete it, ask \(store.project(projectId)?.name ?? "the crew member") in chat or use the \(Desktop.word).")
                 }
             }
             .paperForm()

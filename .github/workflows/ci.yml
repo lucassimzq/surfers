@@ -33,6 +33,7 @@ jobs:
       pull-requests: read
     outputs:
       shell: ${{ steps.f.outputs.shell }}
+      words: ${{ steps.f.outputs.words }}
       ios: ${{ steps.f.outputs.ios }}
       image: ${{ steps.f.outputs.image }}
     steps:
@@ -47,6 +48,12 @@ jobs:
               - 'scripts/windows-smoke.mjs'
               - 'Makefile'
               - '.github/workflows/ci.yml'
+            # What the window says: the Windows job walks the installed app and fails on Mac-only words
+            # (scripts/windows-smoke.mjs), so it also runs when the app's own text can have changed.
+            words:
+              - 'app/src/ui/**'
+              - 'app/src/shared/**'
+              - 'app/src/server/**'
             ios:
               - 'ios/**'
             image:
@@ -154,11 +161,12 @@ jobs:
       - run: make app
 
   # The Windows app: the shell compiles clean and the installer builds, with Node and the server inside. The installer
-  # is kept on the run for a week (unsigned, for trying a pull request on a real PC).
+  # is kept on the run for a week (unsigned, for trying a pull request on a real PC). A manual run (Actions, CI, Run
+  # workflow, or `gh workflow run ci.yml --ref main`) always builds it, so you can get a Windows copy of any branch.
   shell-windows:
     name: Windows shell (clippy, installer)
     needs: changes
-    if: needs.changes.outputs.shell == 'true'
+    if: needs.changes.outputs.shell == 'true' || needs.changes.outputs.words == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

@@ -137,7 +137,7 @@ enum RelayInbox {
         var rest = headers
         rest["content-encoding"] = nil
         guard let plain = try? (body as NSData).decompressed(using: .zlib) as Data else {
-            return .answer(status: 502, headers: rest, body: Data(#"{"error":"Couldn't unpack your Mac's answer. Try again."}"#.utf8))
+            return .answer(status: 502, headers: rest, body: Data(#"{"error":"Couldn't unpack your computer's answer. Try again."}"#.utf8))
         }
         return .answer(status: status, headers: rest, body: plain)
     }

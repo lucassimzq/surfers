@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { gitProgram, linkDir, renameOver } from './platform.js';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -85,7 +86,7 @@ export function moveDataFolder(o: MoveOptions): MoveResult {
   }
   try {
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.renameSync(from, to);
+    renameOver(from, to);
   } catch (e: any) {
     const problem = `Couldn't move ${from} to ${to} (${e?.code || e?.message}), so the app keeps using it.`;
     log(problem);
@@ -94,7 +95,7 @@ export function moveDataFolder(o: MoveOptions): MoveResult {
   log(`Moved the data folder from ${from} to ${to}.`);
   // Everything after the rename is best effort: the link below keeps old paths working whatever fails here.
   try {
-    fs.symlinkSync(to, from, 'dir');
+    linkDir(to, from);
   } catch (e: any) {
     log(`Couldn't leave a link at ${from}: ${e?.code || e?.message}`);
   }
@@ -125,7 +126,7 @@ function rewriteJson(dir: string, from: string, log: (s: string) => void): void 
       if (now === was) continue;
       const tmp = file + '.moving';
       fs.writeFileSync(tmp, now, { mode: st.mode });
-      fs.renameSync(tmp, file);
+      renameOver(tmp, file);
     } catch (e: any) {
       log(`Couldn't update paths in ${name}: ${e?.code || e?.message}`);
     }
@@ -161,7 +162,7 @@ export function gitFolders(root: string, depth = 5): string[] {
 function repairGitCopies(root: string, log: (s: string) => void): void {
   for (const dir of gitFolders(root)) {
     try {
-      execFileSync('git', ['worktree', 'repair'], { cwd: dir, stdio: 'ignore', timeout: 15_000 });
+      execFileSync(gitProgram(), ['worktree', 'repair'], { cwd: dir, stdio: 'ignore', timeout: 15_000, windowsHide: true });
     } catch {
       log(`git worktree repair didn't finish in ${dir}`);
     }
@@ -182,7 +183,7 @@ function moveClaudeConversations(projects: string, from: string, to: string, log
     const now = b + name.slice(a.length);
     if (fs.existsSync(path.join(projects, now))) continue;
     try {
-      fs.renameSync(path.join(projects, name), path.join(projects, now));
+      renameOver(path.join(projects, name), path.join(projects, now));
     } catch (e: any) {
       log(`Couldn't move Claude Code conversations ${name}: ${e?.code || e?.message}`);
     }
@@ -195,7 +196,7 @@ export function moveScratchRoot(tmp: string): boolean {
   const to = path.join(tmp, 'surfers');
   try {
     if (!fs.statSync(from).isDirectory() || fs.existsSync(to)) return false;
-    fs.renameSync(from, to);
+    renameOver(from, to);
     return true;
   } catch {
     return false;

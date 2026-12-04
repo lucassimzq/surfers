@@ -1,5 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process';
-import { findProgramFile, isWin, RM_TREE, spawnProgram, startLine, tarProgram } from './platform.js';
+import { findProgramFile, isWin, RM_TREE, spawnProgram, startLine, tarProgram, renameOver, killTree } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -94,8 +94,13 @@ export class OpenAIImages {
   }
 
   /** Downloads Codex from npm into the data folder, checking the file against npm's checksum. */
+  onChange?: () => void;
+
   installCodex(): Promise<void> {
-    return (this.installing ||= this.downloadCodex().finally(() => (this.installing = null)));
+    return (this.installing ||= this.downloadCodex().finally(() => {
+      this.installing = null;
+      this.onChange?.();
+    }));
   }
 
   private async downloadCodex(): Promise<void> {
@@ -133,7 +138,7 @@ export class OpenAIImages {
         if (!findOwnBinary(tmp)) throw new Error('Codex was not in the download');
         const dest = path.join(this.binRoot, CODEX_VERSION);
         fs.rmSync(dest, RM_TREE);
-        fs.renameSync(tmp, dest);
+        renameOver(tmp, dest);
       }
       this.install = null;
     } catch (e) {
@@ -185,7 +190,10 @@ export class OpenAIImages {
       try {
         await this.installCodex();
       } catch (e) {
-        if (run === this.signInRun) this.login = { error: `Couldn’t download Codex. ${(e as Error).message}` };
+        if (run === this.signInRun) {
+          this.login = { error: `Couldn’t download Codex. ${(e as Error).message}` };
+          this.onChange?.();
+        }
         return;
       }
       if (run !== this.signInRun) return;
@@ -196,9 +204,14 @@ export class OpenAIImages {
       // SURFERS_FAKE_CODEX_SIGNIN=fail shows a failed sign-in; SURFERS_FAKE_SIGNIN_MS sets how long it takes.
       const fail = process.env.SURFERS_FAKE_CODEX_SIGNIN === 'fail';
       login.timer = setTimeout(() => {
-        if (fail) return void (login.error = 'Codex couldn’t reach OpenAI. Check your internet connection.');
+        if (fail) {
+          login.error = 'Codex couldn’t reach OpenAI. Check your internet connection.';
+          this.onChange?.();
+          return;
+        }
         this.fakeSignedIn = true;
         this.login = null;
+        this.onChange?.();
       }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 2500);
       return;
     }
@@ -215,7 +228,7 @@ export class OpenAIImages {
     child.stderr!.on('data', onOut);
     login.timer = setTimeout(() => {
       login.error = 'Sign-in took too long. Try again.';
-      child.kill();
+      killTree(child);
     }, SIGN_IN_TIMEOUT);
     child.on('close', (code) => {
       clearTimeout(login.timer);
@@ -224,15 +237,19 @@ export class OpenAIImages {
       if (code === 0) this.login = null;
       else login.error ||= lastLine(said) || 'Sign-in did not finish.';
       login.child = undefined;
+      this.onChange?.();
     });
-    child.on('error', (e) => (login.error = e.message));
+    child.on('error', (e) => {
+      login.error = e.message;
+      this.onChange?.();
+    });
   }
 
   cancelSignIn(): void {
     this.signInRun++;
     if (!this.login) return;
     clearTimeout(this.login.timer);
-    this.login.child?.kill();
+    killTree(this.login.child);
     this.login = null;
   }
 

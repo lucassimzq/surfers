@@ -29,7 +29,7 @@ import { RpcProcess } from './jsonrpc.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
-import { RM_TREE, MAC } from './platform.js';
+import { clearTemp, MAC } from './platform.js';
 
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -115,7 +115,16 @@ export function permissionFor(tc: any, cwd: string, servers: string[] = []): { n
   if (named) files.push(named);
   switch (tc?.kind) {
     case 'execute':
-      return { name: 'Bash', inputs: [{ command: String(raw.command || raw.cmd || tc?.title || '') }] };
+      return {
+        name: 'Bash',
+        inputs: [
+          {
+            command: String(raw.command || raw.cmd || tc?.title || ''),
+            ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
+            ...(typeof raw.toolSummary === 'string' ? { toolSummary: raw.toolSummary } : {}),
+          },
+        ],
+      };
     case 'edit':
     case 'delete':
     case 'move':
@@ -240,7 +249,7 @@ export class AcpEngine implements Engine {
     } finally {
       signal.removeEventListener('abort', stop);
       rpc.stop();
-      fs.rmSync(dir, RM_TREE);
+      clearTemp(dir);
     }
   }
 
@@ -255,7 +264,7 @@ export class AcpEngine implements Engine {
       await rpc.request('logout', {}, 30_000);
     } finally {
       rpc.stop();
-      fs.rmSync(dir, RM_TREE);
+      clearTemp(dir);
     }
   }
 
@@ -267,7 +276,7 @@ export class AcpEngine implements Engine {
       return acpModels(await rpc.request('session/new', { cwd: dir, mcpServers: [] }, 60_000));
     } finally {
       rpc.stop();
-      fs.rmSync(dir, RM_TREE);
+      clearTemp(dir);
     }
   }
 
@@ -417,7 +426,7 @@ export class AcpEngine implements Engine {
       return 'Gemini didn’t accept the API key. Check it in Settings, Agents and models.';
     }
     if (/429|quota|rate limit|resource exhausted/i.test(text)) return `${this.label} says you’ve hit your limit for now: ` + text.trim().slice(0, 200);
-    return text.trim().split('\n').slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
+    return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
   }
 }
 

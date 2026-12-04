@@ -12,7 +12,7 @@ import { colourFile } from './review-colour';
 import { copyText, openMenu, toast, type MenuItem } from './menu';
 import { Icon, PrDot, PrWords, Text } from './ui';
 import { openCopyInEditor, prLabel } from './task-prs';
-import { FINDER, SHOW_IN_FINDER, MAC } from './platform';
+import { FINDER, SHOW_IN_FINDER, MAC, drag } from './platform';
 
 /*
  * The PR workspace: every pull request of a task (or a bot's chat, or a group thread) beside the chat, in the
@@ -356,7 +356,7 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
 
   const panel = (
     <div ref={win} className={'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
-      <div className="prw-top" data-tauri-drag-region={mode === 'full' ? 'deep' : undefined} ref={popRef}>
+      <div className="prw-top" data-tauri-drag-region={mode === 'full' ? drag('deep') : undefined} ref={popRef}>
         {!entries.length ? (
           <div className="prw-tabs"><span className="faint prw-none">{local.loading ? 'Looking…' : 'No pull requests or changes yet'}</span></div>
         ) : navMode === 'single' ? (

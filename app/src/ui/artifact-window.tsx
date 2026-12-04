@@ -14,7 +14,7 @@ import { useEscape } from './escape';
 import { copyText, openMenu, toast } from './menu';
 import { Picture } from './file-viewer';
 import { Icon, Text } from './ui';
-import { SHOW_IN_FINDER } from './platform';
+import { SHOW_IN_FINDER, drag } from './platform';
 
 /*
  * The artifact viewer: a page, document or picture an agent showed you.
@@ -380,7 +380,7 @@ function Viewer({ m, snap, mode, prevMode, version, reply, onSend, onLink }: {
     >
       <div
         className="aw-head"
-        data-tauri-drag-region={mode === 'full' ? 'deep' : undefined}
+        data-tauri-drag-region={mode === 'full' ? drag('deep') : undefined}
         onPointerDown={mode === 'pip' ? dragPip('move') : undefined}
         onDoubleClick={(e) => !(e.target as HTMLElement).closest('button') && toggleFull()}
       >

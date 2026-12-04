@@ -144,7 +144,7 @@ final class AppStore {
 
     var signedIn: Bool { relay.signedIn }
     /// The Mac's name, for "Can't reach …".
-    var macName: String { relay.mac?.name ?? "your Mac" }
+    var macName: String { relay.mac?.name ?? "your \(Desktop.word)" }
 
     var api: MacAPI? {
         #if DEBUG

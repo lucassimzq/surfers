@@ -1,3 +1,4 @@
+import { isMac } from './platform';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MemoryFile, MemoryFileView, Note, Project, SortedFile } from '../shared/types';
 import { SHARED_MEMORY, WAS_FOR } from '../shared/types';
@@ -101,7 +102,7 @@ export function NoteEditor({ ctx, n, onDone }: { ctx: Ctx; n: Note; onDone: () =
         }}
       />
       <div className="note-edit-row">
-        <small>Return to save · Esc to cancel</small>
+        <small>{isMac ? 'Return' : 'Enter'} to save · Esc to cancel</small>
         <span className="answers">
           <button className="btn quiet" onClick={onDone}>Cancel</button>
           <button className="btn" disabled={!text.trim()} onClick={save}>Save</button>
@@ -177,7 +178,7 @@ function PathField({ value, placeholder, depth, onSave, onCancel }: { value: str
           Save
         </button>
       </div>
-      <span className="mem-path-hint">Return to save · Esc to cancel</span>
+      <span className="mem-path-hint">{isMac ? 'Return' : 'Enter'} to save · Esc to cancel</span>
     </div>
   );
 }

@@ -23,7 +23,7 @@ import { RepoAttachPicker } from './dialogs';
 import { openPrWorkspace } from './pr-workspace';
 import { PrDot, PrWords } from './ui';
 import { prLabel } from './task-prs';
-import { SHOW_IN_FINDER, MAC } from './platform';
+import { SHOW_IN_FINDER, MAC, shortHome, homeExample } from './platform';
 
 // Settings, Memory and Skills are in their own files (lazy-screen.tsx, M16); these pages reuse parts of them.
 const ProjectMcp = lazyScreen(() => import('./settings').then((m) => m.ProjectMcp));
@@ -446,7 +446,7 @@ function FolderChips({ ctx, project }: { ctx: Ctx; project: Project }) {
         <span
           key={f.path}
           className="ps-chip"
-          title={f.path.replace(/^\/(Users|home)\/[^/]+/, '~')}
+          title={shortHome(f.path)}
           onContextMenu={onMenu(() => [
             { label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/projects/${project.id}/show`, { folder: f.path })) },
             '-',
@@ -470,7 +470,7 @@ function FolderChips({ ctx, project }: { ctx: Ctx; project: Project }) {
       {typing ? (
         <span className="ps-chip ps-chip-field">
           <label className="sr" htmlFor="fp">Folder path</label>
-          <input id="fp" className="mono" autoFocus placeholder="~/code/my-repo" value={path} onChange={(e) => setPath(e.target.value)} onBlur={() => !path.trim() && setTyping(false)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
+          <input id="fp" className="mono" autoFocus placeholder={homeExample('code/my-repo')} value={path} onChange={(e) => setPath(e.target.value)} onBlur={() => !path.trim() && setTyping(false)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
         </span>
       ) : (
         <button className="ps-chip ps-chip-add" onClick={() => void pick()}><Icon name="plus" size={13} />Add</button>

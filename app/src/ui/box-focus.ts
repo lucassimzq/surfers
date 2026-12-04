@@ -1,3 +1,4 @@
+import { altGr } from './platform';
 /*
  * The message box takes the keyboard by itself (sweep M22): when the app opens, when a chat, task, group or thread
  * opens (the box that opened last wins, so a task opened beside a chat gets it), after ⌘K and after adding a crew
@@ -87,7 +88,7 @@ if (typeof window !== 'undefined') {
   );
   // With nothing focused, a typed letter starts a message: the box takes the keyboard before the key lands.
   window.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.key.length !== 1 || e.key === ' ') return;
+    if (e.defaultPrevented || e.metaKey || ((e.ctrlKey || e.altKey) && !altGr(e)) || e.isComposing || e.key.length !== 1 || e.key === ' ') return;
     const a = document.activeElement;
     if (a && a !== document.body && a !== document.documentElement) return;
     focusOpenBox();

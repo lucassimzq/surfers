@@ -59,7 +59,7 @@ struct AgentRows: View {
             }
             .padding(.vertical, 4)
             if let info = store.agents?.info(agent), !info.ready {
-                Text(info.waiting != nil ? info.line : "\(Words.agent(agent)) isn't connected yet. Connect it on your Mac, in Settings, Agents and models. Its crew members can't work until then.")
+                Text(info.waiting != nil ? info.line : "\(Words.agent(agent)) isn't connected yet. Connect it on your \(Desktop.word), in Settings, Agents and models. Its crew members can't work until then.")
                     .font(.footnote)
                     .foregroundStyle(Theme.sigInk)
                     .listRowBackground(Theme.sigSoft)
@@ -176,11 +176,11 @@ struct AgentsScreen: View {
                 } header: {
                     FormHead("Your AI", trailing: "Default")
                 } footer: {
-                    Text("Bring your own: each AI connects with your plan or an API key, on your Mac in Settings, Agents and models. Tap a connected one to start new crew members on it.")
+                    Text("Bring your own: each AI connects with your plan or an API key, on your \(Desktop.word) in Settings, Agents and models. Tap a connected one to start new crew members on it.")
                 }
                 .listRowBackground(Theme.raised)
             } else {
-                Text("This Mac's app doesn't list its AIs yet. Update it to pick ChatGPT, Grok, Gemini or Antigravity.")
+                Text("This \(Desktop.word)'s app doesn't list its AIs yet. Update it to pick ChatGPT, Grok, Gemini or Antigravity.")
                     .foregroundStyle(Theme.ink2)
                     .listRowBackground(Theme.raised)
             }
@@ -232,7 +232,7 @@ struct ModelPicker: View {
                 Section(a.label) {
                     let info = store.agents?.info(a.id)
                     if info?.ready == false {
-                        Text(info?.waiting != nil ? info!.line : "Connect \(a.label) on your Mac")
+                        Text(info?.waiting != nil ? info!.line : "Connect \(a.label) on your \(Desktop.word)")
                     } else {
                         let all = store.agents?.models(a.id) ?? []
                         let shown = Words.menuModels(all)
@@ -284,7 +284,7 @@ struct ModelPicker: View {
     }
 
     /// Under every model menu on the phone: AIs are connected on the Mac.
-    static let connectMore = "Models not showing up? Connect them in Settings on your Mac."
+    static var connectMore: String { "Models not showing up? Connect them in Settings on your \(Desktop.word)." }
 
     private var chip: some View {
         HStack(spacing: 5) {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { renameOver } from './platform.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Message, Snapshot } from '../shared/types.js';
@@ -237,7 +238,7 @@ export class Store {
         return;
       }
       // Synchronous, so no saveNow can come between the check above and this.
-      fs.renameSync(tmp, this.file);
+      renameOver(tmp, this.file);
     } catch {
       // If an async write failed while open, keep dirty so the next save retries.
       if (!this.closed) this.dirty = true;
@@ -255,7 +256,7 @@ export class Store {
     this.syncs++;
     const tmp = this.file + '.sync.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.data), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    renameOver(tmp, this.file);
   }
 
   project(id: string) {
