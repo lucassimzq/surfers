@@ -236,7 +236,7 @@ button, input, textarea { font: inherit; color: inherit; }
    wider than its old 760px, so a small window looks as it always did. cqw is the column's own width (it is the
    container), resolved where each variable is used. */
 .chatbody { --chat-w: 1180px; }
-.chatcol { --text-w: clamp(640px, 100cqw - 72px, 820px); --card-w: clamp(560px, 100cqw - 152px, 640px); container-type: inline-size; max-width: var(--chat-w); min-height: 100%; margin: 0 auto; padding: 28px 24px 0; display: flex; flex-direction: column; gap: 14px; }
+.chatcol { --text-w: clamp(640px, 100cqw - 72px, 820px); --card-w: clamp(560px, 100cqw - 152px, 640px); container-type: inline-size; max-width: var(--chat-w); min-height: 100%; margin: 0 auto; padding: 28px 24px 0; display: flex; flex-direction: column; gap: 12px; }
 /* The messages fade out at the bottom of the scroll area, and smoothly under the header at the top, instead of being cut.
    A multi-stop eased CSS mask on the chat's scroll area itself (never a painted sticky overlay, which WebKit drew
    composited layers through). The right 8px (the scrollbar, see ::-webkit-scrollbar) stays unmasked. */
@@ -273,7 +273,7 @@ button, input, textarea { font: inherit; color: inherit; }
       transparent 100%
     ) left / calc(100% - 8px) 100% no-repeat;
 }
-.chatcol::after { content: ""; flex: none; height: 44px; margin-top: -14px; pointer-events: none; }
+.chatcol::after { content: ""; flex: none; height: 44px; margin-top: -12px; pointer-events: none; }
 /* In the sheet's own chat (a crew member's or a group's), the messages glide up behind the frosted header pill
    and dissolve smoothly over 88px to the very top edge (--fade-s: 0px). Only the scroll area moves up: the header
    keeps its place (and the window drag), and .chatbody stays below it. The column starts lower so the first message
@@ -284,8 +284,9 @@ button, input, textarea { font: inherit; color: inherit; }
 .g-panel .chatbody > .scroll { --fade-s: 0px; --fade-t: 32px; }
 
 /* chat */
-.bubble { align-self: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); background: var(--ink); color: var(--on-ink); border-radius: 18px; padding: 12px 18px; margin: 6px 0 4px; overflow-wrap: anywhere; }
-.reply { font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+/* Sized like a calm messenger (owner's pick, 2026-12-04): 15px text on 22px lines, so a one-line bubble is a 36px pill. */
+.bubble { align-self: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); background: var(--ink); color: var(--on-ink); border-radius: 18px; padding: 7px 14px; margin: 4px 0; font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+.reply { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
 /* Running text stops at 640px to 820px (see --text-w), so lines stay readable in a wide column. Tables and code may use the full width. */
 .reply > :is(p, ul, ol, blockquote, h1, h2, h3, h4, hr, .callout, .next) { max-width: var(--text-w); }
 .reply p { margin: 0 0 16px; } .reply p:last-child { margin: 0; }
@@ -305,7 +306,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .reply li { margin: 0 0 8px; } .reply li:last-child { margin-bottom: 0; }
 .reply li > ul, .reply li > ol { margin: 8px 0 0; }
 .reply li::marker { color: var(--ink3); }
-.sys { font-size: 14px; color: var(--ink2); }
+.sys { font-size: 13px; color: var(--ink2); }
 .sys-mid { align-self: center; text-align: center; font-size: 13px; color: var(--ink3); }
 .sys-resume { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .sys-handoff { align-self: center; text-align: center; font-size: 13px; color: var(--ink3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -500,8 +501,8 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .pend-x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--raised); display: grid; place-items: center; z-index: 2; transition: transform var(--d1) var(--e-out); }
 .pend-x:hover { transform: scale(1.1); }
 /* Files on a sent message. */
-.user-msg { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); margin: 6px 0 4px; }
-.user-msg > .bubble { max-width: 100%; margin-top: 6px; }
+.user-msg { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); margin: 4px 0; }
+.user-msg > .bubble { max-width: 100%; margin-top: 4px; }
 .sent-files { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .sent-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .sent-img { padding: 0; border: 0; background: none; border-radius: 14px; cursor: zoom-in; }
@@ -544,7 +545,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .bubble pre code { background: none; padding: 0; font: 13px/1.55 var(--mono); }
 .bubble blockquote { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid color-mix(in srgb, var(--on-ink) 30%, transparent); color: color-mix(in srgb, var(--on-ink) 78%, transparent); }
 .bubble a { color: inherit; text-decoration: underline; text-decoration-color: currentColor; }
-.bubble h1, .bubble h2, .bubble h3, .bubble h4 { font-size: 16px; font-weight: 650; margin: 8px 0 4px; }
+.bubble h1, .bubble h2, .bubble h3, .bubble h4 { font-size: 15px; font-weight: 650; margin: 8px 0 4px; }
 .send { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: var(--on-ink); display: grid; place-items: center; }
 .send:disabled { opacity: .35; cursor: default; }
 
@@ -1944,23 +1945,23 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 
 /* Agent replies as bubbles on the left (reply-format.ts replyBubbles). Your messages stay in the ink bubble on the right. */
 .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.reply + .reply { margin-top: -10px; }
-.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--raised); border-radius: 18px; padding: 11px 16px; line-height: 1.55; }
+.reply + .reply { margin-top: -8px; }
+.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--raised); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
 .reply > .ab:has(+ .ab) { border-bottom-left-radius: 6px; }
 .reply > .ab + .ab { border-top-left-radius: 6px; }
-.reply .ab p, .reply .ab ul, .reply .ab ol, .reply .ab blockquote { margin: 0 0 10px; }
-.reply .ab li { margin: 0 0 4px; }
+.reply .ab p, .reply .ab ul, .reply .ab ol, .reply .ab blockquote { margin: 0 0 8px; }
+.reply .ab li { margin: 0 0 3px; }
 .reply .ab > :last-child { margin-bottom: 0; }
-.reply .ab .answer { font-size: 18px; margin-bottom: 6px; }
+.reply .ab .answer { font-size: 17px; margin-bottom: 6px; }
 .reply .ab > :is(h1, h2, h3, h4):first-child { font-size: 13px; margin: 0 0 4px; padding-top: 0; border-top: 0; }
 .reply .ab .lead-label { font-size: 13px; margin: 10px 0 4px; }
 .reply .ab > .lead-label:first-child { margin-top: 0; }
 .reply .ab code, .reply .ab pre { background: var(--bg); }
 .reply .ab pre code { background: none; }
-.reply .ab pre { margin: 4px 0 10px; }
+.reply .ab pre { margin: 4px 0 8px; }
 .reply > .ab.wide { width: 100%; max-width: 100%; padding: 6px; }
-.reply .ab.wide pre { margin: 0; border-radius: 13px; }
-.reply .ab.wide .md-table { margin: 0; background: var(--bg); border-radius: 13px; padding: 0 12px; }
+.reply .ab.wide pre { margin: 0; border-radius: 10px; }
+.reply .ab.wide .md-table { margin: 0; background: var(--bg); border-radius: 10px; padding: 0 12px; }
 .reply .ab.wide .md-table tr:last-child td { border-bottom: 0; }
 .reply > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--raised)); }
 .reply .ab.warn .callout { background: none; padding: 0; margin: 0; border-radius: 0; }
@@ -1997,9 +1998,8 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .checklist-mark { flex: none; width: 16px; display: flex; justify-content: center; line-height: 1.45; color: var(--ink3); }
 .checklist li.done .checklist-mark { color: var(--add); padding-top: 2px; }
 .card-count { flex: none; font-size: 12.5px; font-weight: 500; color: var(--ink3); font-variant-numeric: tabular-nums; }
-.bubble { border-radius: 22px; }
 /* The agent at work: three dots in a small bubble, what it is doing beside it. */
-.typing-dots { flex: none; display: inline-flex; align-items: center; gap: 5px; background: var(--raised); border-radius: 18px; padding: 12px 15px; }
+.typing-dots { flex: none; display: inline-flex; align-items: center; gap: 5px; background: var(--raised); border-radius: 16px; padding: 10px 13px; }
 .typing-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); animation: surfers-dot 1.2s ease-in-out infinite; }
 .typing-dots i:nth-child(2) { animation-delay: .15s; }
 .typing-dots i:nth-child(3) { animation-delay: .3s; }
@@ -2381,8 +2381,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 
 .msg-meta { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding-right: 4px; }
 .msg-meta .waiting-line { margin-top: 0; }
-.msg-time { font-size: 11.5px; color: var(--ink3); font-variant-numeric: tabular-nums; line-height: 1; user-select: none; -webkit-user-select: none; }
-.mact-time { font-size: 11.5px; color: var(--ink3); padding: 0 7px 0 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.msg-time { font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; line-height: 1; user-select: none; -webkit-user-select: none; }
+.mact-time { font-size: 11px; color: var(--ink3); padding: 0 7px 0 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .msg-ticks { display: inline-flex; align-items: center; color: var(--ink3); line-height: 1; }
 .msg-ticks.read { color: var(--work); }
 
@@ -2808,7 +2808,7 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .g-panel.g-promoted .chatcol { --text-w: min(100cqw, 720px); }
 /* Same bottom inset as the chat's own dock, so the two message boxes side by side share one bottom edge. */
 .g-panel .dock { width: 100%; margin-left: 0; padding: 10px 14px 22px; }
-.g-text { font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.g-text { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
 /* Your message in a thread: Copy and Quote on hover, like in a bot's chat. */
 .g-text { position: relative; }
 .g-text > .mact { left: 0; }
@@ -2937,12 +2937,12 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 /* Classic Split Bubbles + Right Rail (owner's pick, 2026-12-03): your messages sit on the right in the ink bubble,
    crew replies sit on the left in split raised bubbles, and thread replies dock right-aligned directly under your
    bubble with a quiet 2px right rail. Multi-crew threads keep a 28px cat face in the left gutter on each bot's burst. */
-.feed-head { position: relative; display: flex; align-items: baseline; gap: 8px; min-height: 28px; padding-top: 4px; margin: 6px 0 -10px; font-size: 14px; }
+.feed-head { position: relative; display: flex; align-items: baseline; gap: 8px; min-height: 28px; padding-top: 4px; margin: 6px 0 -8px; font-size: 14px; }
 .feed-head b { font-weight: 580; }
 .feed-head .faint { font-size: 12px; }
 .feed-face { position: absolute; left: -40px; top: 0; display: flex; }
 .chatcol .user-msg:not(.has-thread):has(+ .user-msg) > .bubble { border-bottom-right-radius: 6px; }
-.chatcol .user-msg:not(.has-thread) + .user-msg { margin-top: -8px; }
+.chatcol .user-msg:not(.has-thread) + .user-msg { margin-top: -6px; }
 .chatcol .user-msg:not(.has-thread) + .user-msg > .bubble { border-top-right-radius: 6px; }
 /* Your message on its way (pending-send.ts): there at once, a little faint until it is saved. */
 :is(.user-msg.pending > .bubble, .g-post.pending .g-post-text, .g-msg.pending .g-text) { opacity: .6; }

@@ -44,8 +44,10 @@ enum Theme {
         static let button: CGFloat = 12
         /// Cards and rows.
         static let card: CGFloat = 16
-        /// Panels: the message box, question cards, your bubbles.
+        /// Panels: the message box, question cards.
         static let panel: CGFloat = 22
+        /// Chat bubbles, yours and the crew's (owner's pick, 2026-12-04: calmer, Grok-sized bubbles).
+        static let bubble: CGFloat = 18
     }
 
     /// The pills over the message box: how tall they look. Their tap area is `hit`.

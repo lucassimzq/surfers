@@ -112,7 +112,7 @@ struct MessageList: View {
                 // 4 s, so only the latest page is drawn when the chat opens, and the next older page joins above it when
                 // you scroll near its top, as chat apps do. Loading them all in the background kept the scroll bar
                 // shrinking and flickering while you read.
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 16) {
                     Color.clear.frame(height: 1)
                         .onGeometryChange(for: Bool.self) {
                             $0.frame(in: .scrollView).minY > -ChatWindow.ahead * ($0.bounds(of: .scrollView)?.height ?? 0)
@@ -566,13 +566,14 @@ struct MessageRow: View {
                 }
                 if !message.text.isEmpty {
                     Text(mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames, onInk: !feed))
+                        .font(.callout)
                         .textSelection(.enabled)
-                        .padding(.horizontal, feed ? 0 : 15)
-                        .padding(.vertical, feed ? 0 : 10)
+                        .padding(.horizontal, feed ? 0 : 13)
+                        .padding(.vertical, feed ? 0 : 7)
                         .foregroundStyle(feed ? Theme.ink : Theme.onInk)
-                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         // Same as the Mac's Copy and Quote on your own messages.
-                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         .contextMenu {
                             Button("Copy", systemImage: "doc.on.doc") { store.copy(message.text) }
                             if let quoteKey {
@@ -1992,9 +1993,9 @@ struct SendingRows: View {
                             .foregroundStyle(Theme.onInk)
                             .lineLimit(6)
                             .multilineTextAlignment(.leading)
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 10)
-                            .background(Theme.ink, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                     }
                     DeliveryTicks(read: false).padding(.trailing, 4)
                 }

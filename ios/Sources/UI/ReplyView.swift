@@ -87,16 +87,17 @@ struct ReplyText: View {
     }
 
     private func bubbleView(_ bubble: ReplyBubble, top: Bool, bottom: Bool) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? Theme.Radius.bubble : 6, bottomLeadingRadius: bottom ? Theme.Radius.bubble : 6, bottomTrailingRadius: Theme.Radius.bubble, topTrailingRadius: Theme.Radius.bubble, style: .continuous)
         let plain = feed && bubble.kind != .wide && bubble.kind != .warn
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(bubble.blocks.enumerated()), id: \.offset) { index, block in
                 view(block, first: index == 0)
             }
         }
+        .font(.callout)
         .textSelection(.enabled)
-        .padding(.horizontal, plain ? 0 : bubble.kind == .wide ? 6 : 15)
-        .padding(.vertical, plain ? 2 : bubble.kind == .wide ? 6 : 11)
+        .padding(.horizontal, plain ? 0 : bubble.kind == .wide ? 6 : 13)
+        .padding(.vertical, plain ? 2 : bubble.kind == .wide ? 6 : 8)
         .frame(maxWidth: bubble.kind == .wide ? CGFloat.infinity : nil, alignment: .leading)
         .background(bubble.kind == .warn ? Theme.del.opacity(0.10) : .clear, in: shape)
         .background(plain ? Color.clear : Theme.raised, in: shape)
