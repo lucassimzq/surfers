@@ -129,12 +129,46 @@ async function run(mode) {
     await plus.click();
     await pop.waitFor({ state: 'detached' });
 
-    // Expanding multi-line: long text moves above + and Send, and auto-collapses when shortened.
+    // Expanding multi-line: long text moves above + and Send, and + / Send stay anchored inside the card throughout the entire animation.
     await box.click();
-    const longLine = 'This is a long single line of text that should overflow the narrow space between the plus button and the send button so the composer smoothly expands upward.';
-    await box.fill(longLine);
+    const longMulti = 'Line one of a multi-line message that jumps straight from single-line to several lines tall.\nLine two to verify the card grows upward smoothly.\nLine three so + and Send never push down off the card or bounce back.\nLine four for extra height.';
+    // Start sampling every animation frame right before triggering expansion.
+    const sampleFrames = page.evaluate(() => new Promise((resolve) => {
+      const comp = document.querySelector('.main .composer');
+      const plusEl = comp.querySelector('[data-plus]');
+      const sendEl = comp.querySelector('.send');
+      const startPlusBottom = plusEl.getBoundingClientRect().bottom;
+      const startSendBottom = sendEl.getBoundingClientRect().bottom;
+      const samples = [];
+      const t0 = performance.now();
+      function tick() {
+        const cb = comp.getBoundingClientRect();
+        const pb = plusEl.getBoundingClientRect();
+        const sb = sendEl.getBoundingClientRect();
+        samples.push({
+          t: Math.round(performance.now() - t0),
+          compH: cb.height,
+          plusOverflow: pb.bottom - cb.bottom,
+          sendOverflow: sb.bottom - cb.bottom,
+          plusDrift: Math.abs(pb.bottom - startPlusBottom),
+          sendDrift: Math.abs(sb.bottom - startSendBottom),
+        });
+        if (performance.now() - t0 < 360) requestAnimationFrame(tick);
+        else resolve(samples);
+      }
+      requestAnimationFrame(tick);
+    }));
+    await box.fill(longMulti);
     await page.waitForFunction(() => document.querySelector('.main .composer')?.classList.contains('is-expanded'));
-    await page.waitForTimeout(320);
+    const frames = await sampleFrames;
+    const maxPlusOverflow = Math.max(...frames.map((f) => f.plusOverflow));
+    const maxSendOverflow = Math.max(...frames.map((f) => f.sendOverflow));
+    const maxPlusDrift = Math.max(...frames.map((f) => f.plusDrift));
+    const maxSendDrift = Math.max(...frames.map((f) => f.sendDrift));
+    assert.ok(maxPlusOverflow <= 0, `plus button pushed outside card bottom during expand: ${maxPlusOverflow}px`);
+    assert.ok(maxSendOverflow <= 0, `send button pushed outside card bottom during expand: ${maxSendOverflow}px`);
+    assert.ok(maxPlusDrift < 2, `plus button bounced vertically during expand: ${maxPlusDrift}px`);
+    assert.ok(maxSendDrift < 2, `send button bounced vertically during expand: ${maxSendDrift}px`);
     const [pbExp, mbExp, sbExp, inExp, cbExp] = await Promise.all([
       plus.boundingBox(),
       modelChip.boundingBox(),

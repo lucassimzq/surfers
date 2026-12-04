@@ -864,7 +864,6 @@ export function Composer({
   const box = useRef<HTMLDivElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const inputSlotRef = useRef<HTMLDivElement>(null);
-  const plusSlotRef = useRef<HTMLDivElement>(null);
   const sendSlotRef = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
@@ -872,7 +871,7 @@ export function Composer({
   const expandedRef = useRef(false);
   const prevDraftKeyRef = useRef(draftKey);
   const justSwitchedRef = useRef(false);
-  const flipRef = useRef<{ boxH: number; input: DOMRect; plus?: DOMRect; send?: DOMRect } | null>(null);
+  const flipRef = useRef<{ boxH: number; inputLeft: number } | null>(null);
   const flipCleanupRef = useRef<(() => void) | null>(null);
   // The + menu: Attach files and Run later (when scheduling is available). Model lives in its own inline chip beside Send.
   const [plusAt, setPlusAt] = useState<null | 'main' | 'later'>(null);
@@ -892,11 +891,10 @@ export function Composer({
       if (animate && !reduced() && box.current && inputSlotRef.current) {
         flipCleanupRef.current?.();
         flipCleanupRef.current = null;
+        const richEl = inputSlotRef.current.querySelector<HTMLElement>('.rich') || inputSlotRef.current;
         flipRef.current = {
           boxH: box.current.getBoundingClientRect().height,
-          input: inputSlotRef.current.getBoundingClientRect(),
-          plus: !plusAt && plusSlotRef.current ? plusSlotRef.current.getBoundingClientRect() : undefined,
-          send: !modelOpen && sendSlotRef.current ? sendSlotRef.current.getBoundingClientRect() : undefined,
+          inputLeft: richEl.getBoundingClientRect().left,
         };
       } else {
         flipRef.current = null;
@@ -904,7 +902,7 @@ export function Composer({
       expandedRef.current = nextExpanded;
       setExpanded(nextExpanded);
     },
-    [hasPlus, modelOpen, plusAt, text],
+    [hasPlus, text],
   );
   // Instant check on live typing (ProseMirror DOM is already updated); skip animation when switching chats.
   useLayoutEffect(() => {
@@ -927,63 +925,36 @@ export function Composer({
     ro.observe(el);
     return () => ro.disconnect();
   }, [syncExpand]);
-  // Smooth FLIP transition for height + input glide whenever expanded state flips.
+  // Smooth upward height transition + gentle horizontal input glide; + and Send stay anchored on the bottom row via CSS grid.
   useLayoutEffect(() => {
     const first = flipRef.current;
     flipRef.current = null;
     const boxEl = box.current;
     const inputEl = inputSlotRef.current;
     if (!first || !boxEl || !inputEl) return;
-    const plusEl = first.plus ? plusSlotRef.current : null;
-    const sendEl = first.send ? sendSlotRef.current : null;
+    const richEl = inputEl.querySelector<HTMLElement>('.rich') || inputEl;
     const endH = boxEl.getBoundingClientRect().height;
-    const r1 = inputEl.getBoundingClientRect();
-    const p1 = plusEl?.getBoundingClientRect();
-    const s1 = sendEl?.getBoundingClientRect();
-    const dx = first.input.left - r1.left;
-    const dy = first.input.top - r1.top;
-    const pdy = first.plus && p1 ? first.plus.top - p1.top : 0;
-    const sdy = first.send && s1 ? first.send.top - s1.top : 0;
+    const dx = first.inputLeft - richEl.getBoundingClientRect().left;
 
     boxEl.style.height = `${first.boxH}px`;
-    inputEl.style.transition = 'none';
-    inputEl.style.transform = `translate(${dx}px, ${dy}px)`;
-    if (plusEl && Math.abs(pdy) > 0.5) {
-      plusEl.style.transition = 'none';
-      plusEl.style.transform = `translateY(${pdy}px)`;
-    }
-    if (sendEl && Math.abs(sdy) > 0.5) {
-      sendEl.style.transition = 'none';
-      sendEl.style.transform = `translateY(${sdy}px)`;
+    if (Math.abs(dx) > 0.5) {
+      inputEl.style.transition = 'none';
+      inputEl.style.transform = `translateX(${dx}px)`;
     }
     void boxEl.offsetHeight;
 
     const ease = `${D.d3}ms ${EASE.out}`;
     boxEl.style.transition = `height ${ease}, border-radius ${ease}, background-color ${D.d2}ms ${EASE.io}, box-shadow ${D.d2}ms ${EASE.io}`;
     boxEl.style.height = `${endH}px`;
-    inputEl.style.transition = `transform ${ease}`;
-    inputEl.style.transform = 'translate(0, 0)';
-    if (plusEl && Math.abs(pdy) > 0.5) {
-      plusEl.style.transition = `transform ${ease}`;
-      plusEl.style.transform = 'translateY(0)';
-    }
-    if (sendEl && Math.abs(sdy) > 0.5) {
-      sendEl.style.transition = `transform ${ease}`;
-      sendEl.style.transform = 'translateY(0)';
+    if (Math.abs(dx) > 0.5) {
+      inputEl.style.transition = `transform ${ease}`;
+      inputEl.style.transform = 'translateX(0)';
     }
     const cleanup = () => {
       boxEl.style.height = '';
       boxEl.style.transition = '';
       inputEl.style.transition = '';
       inputEl.style.transform = '';
-      if (plusEl) {
-        plusEl.style.transition = '';
-        plusEl.style.transform = '';
-      }
-      if (sendEl) {
-        sendEl.style.transition = '';
-        sendEl.style.transform = '';
-      }
     };
     const timer = window.setTimeout(() => {
       cleanup();
@@ -1298,7 +1269,7 @@ export function Composer({
           }}
         />
         <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
-          {plus && <div ref={plusSlotRef} className="composer-plus">{plus}</div>}
+          {plus && <div className="composer-plus">{plus}</div>}
           <div ref={inputSlotRef} className="composer-input">{input}</div>
           <div ref={sendSlotRef} className="composer-send">
             {modelControl}
