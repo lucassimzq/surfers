@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AGENTS, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
+import { AGENTS, fullestWindow, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
 import type { Ctx } from './App';
 import { AgentMark } from './agents';
 
@@ -42,6 +42,71 @@ export function limitRows(u: PlanUsage, now: number, agent?: AgentId): { name: s
     out.push({ name: (short ? 'This session, ' : 'This week, ') + m.name, sub: resets(m, now, short), pct: livePct(m, now) });
   }
   return out;
+}
+
+/** Summary of an AI's current plan usage for the inline model chip (underline %, warning/limit tone, and hover tip). */
+export function chipUsageInfo(u: PlanUsage | undefined, now: number, agent: AgentId): {
+  pct: number;
+  state: 'ok' | 'warning' | 'limited';
+  tip: string;
+} | null {
+  if (!u || (!u.session && !u.week && !u.models?.length)) return null;
+  const state = usageState(u, now);
+  const fullest = fullestWindow(u, now);
+  const pct = state === 'limited' ? 100 : livePct(fullest, now);
+  if (state === 'limited' && u.limitedUntil) {
+    return { pct, state, tip: `${AGENTS[agent].label} limit reached · back at ${resetLabel(u.limitedUntil, now)}` };
+  }
+  const parts = limitRows(u, now, agent).slice(0, 2).map((r) => `${r.name.toLowerCase()} ${r.pct}%`);
+  return {
+    pct,
+    state,
+    tip: parts.length ? `${AGENTS[agent].label} plan: ${parts.join(', ')}` : `${AGENTS[agent].label} plan: ${pct}%`,
+  };
+}
+
+/** Slim 2px rounded progress underline tucked along the bottom edge of the inline model chip (zero extra width/height). */
+export function ModelUsageBar({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
+  const now = useNow();
+  const info = chipUsageInfo(ctx.snap.usage?.[agent], now, agent);
+  if (!info) return null;
+  return (
+    <span className="mchip-bar" data-model-usage-bar={agent} data-pct={info.pct} aria-hidden="true">
+      <i style={{ width: `${Math.max(0, Math.min(100, info.pct))}%` }} />
+    </span>
+  );
+}
+
+/** Compact plan usage card shown inside the model picker for the active AI, with a link to all plans in Settings. */
+export function PickerUsageCard({ usage, agent, onAllPlans }: { usage: PlanUsage | undefined; agent: AgentId; onAllPlans: () => void }) {
+  const now = useNow();
+  const info = chipUsageInfo(usage, now, agent);
+  if (!usage || !info) return null;
+  const rows = limitRows(usage, now, agent);
+  if (!rows.length) return null;
+  const toneCls = info.state === 'limited' ? ' u-limit' : info.state === 'warning' ? ' u-close' : '';
+  return (
+    <div className="tm-usage-card" data-picker-usage={agent}>
+      {rows.map((r) => {
+        const rowTone = info.state === 'limited' && r.pct >= 100 ? ' u-limit' : r.pct >= 85 || (info.state === 'warning' && r.pct === info.pct) ? ' u-close' : '';
+        return (
+          <div className="tm-usage-row" key={r.name}>
+            <div className="tm-usage-top">
+              <span>{r.name} · <small>{r.sub}</small></span>
+              <b className={rowTone || toneCls}>{r.pct}%</b>
+            </div>
+            <div className={'tm-usage-bar' + (rowTone || toneCls)}>
+              <i style={{ width: `${Math.max(0, Math.min(100, r.pct))}%` }} />
+            </div>
+          </div>
+        );
+      })}
+      <div className="tm-usage-foot">
+        <span>{AGENTS[agent].label} plan</span>
+        <button type="button" className="linkbtn inline" onClick={onAllPlans} data-picker-all-usage>All plans →</button>
+      </div>
+    </div>
+  );
 }
 
 /** Quiet strip shown above the message box only when this chat's AI has hit its plan limit. */

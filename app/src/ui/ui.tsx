@@ -783,6 +783,10 @@ export interface NextControls {
   chip: ReactNode;
   /** Accessible label describing the current model choice. */
   label: string;
+  /** Optional plan usage warning/limit tone for the model chip. */
+  usageTone?: 'warning' | 'limited';
+  /** Optional hover tooltip for the model chip (e.g. live plan usage summary). */
+  tip?: string;
   /** The model menu, opening directly above the model chip. */
   menu: (close: () => void) => ReactNode;
   /** Quiet strip shown above the message box only when this AI hits its plan limit. */
@@ -1209,12 +1213,12 @@ export function Composer({
     <div className="composer-model" ref={modelRef}>
       <button
         type="button"
-        className={'model-chip' + (modelOpen ? ' open' : '')}
+        className={'model-chip' + (modelOpen ? ' open' : '') + (next.usageTone === 'warning' ? ' tone-close' : next.usageTone === 'limited' ? ' tone-limit' : '')}
         aria-label={next.label}
         aria-haspopup="dialog"
         aria-expanded={modelOpen}
         data-composer-model
-        data-tip={modelOpen ? undefined : 'Change model and effort'}
+        data-tip={modelOpen ? undefined : next.tip || 'Change model and effort'}
         disabled={disabled}
         onClick={() => (setPlusAt(null), setModelOpen((o) => !o))}
       >
