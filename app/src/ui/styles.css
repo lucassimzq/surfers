@@ -327,14 +327,27 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .poprow .t span { font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty-pop { padding: 10px 12px; color: var(--ink2); font-size: 14px; }
 
-/* Soft capsule composer: fully rounded when compact, delicate hairline border, subtle focus lift. */
-.composer { position: relative; display: flex; flex-direction: column; gap: 8px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 24px; padding: 8px 8px 8px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
+/* Soft capsule composer: fully rounded when compact, smoothly expands into stacked multi-line when text wraps. */
+.composer { position: relative; display: flex; flex-direction: column; gap: 8px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 24px; padding: 8px 8px 8px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
 .composer:focus-within { background: color-mix(in srgb, var(--raised) 92%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 50%, transparent), 0 4px 16px rgba(0, 0, 0, .06); }
+.composer.is-expanded { border-radius: 20px; }
 @media (prefers-color-scheme: dark) {
   .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); }
   .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 55%, transparent), 0 6px 20px rgba(0, 0, 0, .24); }
 }
-.composer-row { display: flex; align-items: flex-end; gap: 8px; min-height: 32px; }
+.composer-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: 32px; }
+.composer-row.no-plus { grid-template-columns: minmax(0, 1fr) 32px; }
+.composer-plus { grid-column: 1; grid-row: 1; display: flex; align-items: center; justify-content: center; }
+.composer-input { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; }
+.composer-row.no-plus .composer-input { grid-column: 1; }
+.composer-send { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: center; }
+.composer-row.no-plus .composer-send { grid-column: 2; }
+.composer.is-expanded .composer-row { grid-template-rows: auto 32px; align-items: end; row-gap: 8px; }
+.composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; padding: 4px 8px 0; }
+.composer.is-expanded .composer-row.no-plus .composer-input { padding: 4px 8px 0 0; }
+.composer.is-expanded .composer-plus { grid-row: 2; }
+.composer.is-expanded .composer-send { grid-row: 2; }
+.composer.is-expanded .rich-host { padding: 2px 0; }
 .composer:has(.attach) { padding-left: 8px; }
 /* The + menu (Composer's NextControls): Attach files, Run later, Model and the plan, opening upward above the box from
    its left edge. Not positioned itself, so the menu sits over the whole box (.composer). */
@@ -413,7 +426,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .lightbox-close { position: fixed; top: 16px; right: 16px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); }
 .lightbox-close:hover { background: var(--raised); }
 /* The message box's text. Markdown formats as you type (editor.tsx); it grows up to 200px, then scrolls. */
-.rich-host { flex: 1; min-width: 0; max-height: 200px; overflow-y: auto; overflow-x: hidden; padding: 5px 0; font-size: 16px; line-height: 1.4; overscroll-behavior: contain; }
+.rich-host { flex: 1; min-width: 0; width: 100%; max-height: 200px; overflow-y: auto; overflow-x: hidden; padding: 5px 0; font-size: 16px; line-height: 1.4; overscroll-behavior: contain; }
 .rich { outline: none; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 22px; }
 .rich[contenteditable="false"] { color: var(--ink3); }
 .rich p { margin: 0; }
