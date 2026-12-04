@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { AccessKind, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
@@ -3734,6 +3735,135 @@ export class Orchestrator {
     return file;
   }
 
+  /**
+   * Resolves a file/path link clicked in a chat reply (relative path, bare filename, `file://` URL, or absolute path)
+   * against the task's and/or project's allowed folders. Never opens anything outside those folders.
+   */
+  chatFile(ref: { href: string; projectId?: string; taskId?: string; groupId?: string }): { file: string; displayPath: string; size: number } {
+    const raw = String(ref.href || '').trim();
+    if (!raw) throw new HttpError(400, 'No file path was given');
+    let cleaned = raw.split('#')[0].split('?')[0].trim();
+    if (!cleaned) throw new HttpError(400, 'No file path was given');
+    if (/^file:/i.test(cleaned)) {
+      try {
+        cleaned = fileURLToPath(cleaned);
+      } catch {
+        cleaned = cleaned.replace(/^file:\/\/(?:localhost)?/i, '');
+        try { cleaned = decodeURIComponent(cleaned); } catch {}
+      }
+    } else {
+      try { cleaned = decodeURIComponent(cleaned); } catch {}
+    }
+
+    const candidates = [cleaned];
+    // Strip trailing :line or :line:col (e.g. src/foo.ts:42:10) as a fallback if the exact path does not exist.
+    const lineMatch = /^(.+?):\d+(?::\d+)?$/.exec(cleaned);
+    if (lineMatch && !/^[a-z]$/i.test(lineMatch[1])) candidates.push(lineMatch[1]);
+
+    const roots: string[] = [];
+    const seenRoots = new Set<string>();
+    const addRoot = (dir: string | undefined) => {
+      if (!dir || !fs.existsSync(dir)) return;
+      const key = realPath(dir);
+      if (seenRoots.has(key)) return;
+      seenRoots.add(key);
+      roots.push(dir);
+    };
+    const removedWorktrees: { from: string; to: string }[] = [];
+
+    if (ref.taskId) {
+      const t = this.data.tasks.find((x) => x.id === ref.taskId);
+      if (t) {
+        addRoot(t.dir);
+        for (const w of t.worktrees) {
+          if (!w.removed && fs.existsSync(w.path)) addRoot(w.path);
+          else if (w.path && w.folderPath) removedWorktrees.push({ from: w.path, to: w.folderPath });
+          addRoot(w.folderPath);
+        }
+        const tp = this.data.projects.find((x) => x.id === t.projectId);
+        if (tp) for (const f of tp.folders) addRoot(f.path);
+      }
+    }
+    if (ref.projectId) {
+      const p = this.data.projects.find((x) => x.id === ref.projectId);
+      if (p) for (const f of p.folders) addRoot(f.path);
+    }
+    if (ref.groupId) {
+      const g = (this.data.groups || []).find((x) => x.id === ref.groupId);
+      if (g) {
+        for (const mid of g.members) {
+          const mp = this.data.projects.find((x) => x.id === mid);
+          if (mp) for (const f of mp.folders) addRoot(f.path);
+        }
+      }
+    }
+
+    const label = path.basename(candidates[candidates.length - 1]) || raw;
+    if (!roots.length) throw new HttpError(404, `Couldn't find ${label} — this chat has no folders`);
+
+    const isAbs = (p: string) => path.isAbsolute(p) || /^[a-z]:[\\/]/i.test(p);
+    const statFile = (file: string): number | null => {
+      try {
+        const st = fs.statSync(file);
+        return st.isFile() ? st.size : null;
+      } catch {
+        return null;
+      }
+    };
+
+    let sawOutsideAbs = false;
+    for (const cand of candidates) {
+      if (isAbs(cand)) {
+        const abs = path.resolve(cand);
+        let inAllowed = false;
+        for (const root of roots) {
+          if (!inside(root, abs)) continue;
+          inAllowed = true;
+          const size = statFile(abs);
+          if (size !== null) {
+            const rel = path.relative(root, abs).replace(/\\/g, '/');
+            return { file: abs, displayPath: rel || path.basename(abs), size };
+          }
+        }
+        // If the task's worktree was removed after merging, map its path back onto the repo's folder.
+        for (const rw of removedWorktrees) {
+          const fromNorm = path.resolve(rw.from);
+          if (abs === fromNorm || abs.startsWith(fromNorm + path.sep)) {
+            const rel = path.relative(fromNorm, abs);
+            const mapped = path.resolve(rw.to, rel);
+            if (inside(rw.to, mapped)) {
+              inAllowed = true;
+              const size = statFile(mapped);
+              if (size !== null) {
+                return { file: mapped, displayPath: rel.replace(/\\/g, '/') || path.basename(mapped), size };
+              }
+            }
+          }
+        }
+        if (!inAllowed) sawOutsideAbs = true;
+        continue;
+      }
+
+      const normRel = cand.replace(/\\/g, '/').replace(/^\.\//, '');
+      // 1. Direct lookup in each allowed root.
+      for (const root of roots) {
+        if (!inside(root, normRel)) continue;
+        const full = path.resolve(root, normRel);
+        const size = statFile(full);
+        if (size !== null) return { file: full, displayPath: normRel, size };
+      }
+
+      // 2. Bounded search inside allowed roots when the link is a bare filename or partial subpath (e.g. 002_member_presets.sql).
+      if (normRel && !normRel.startsWith('..') && !normRel.includes('/../')) {
+        const hit = findFileInRoots(roots, normRel);
+        if (hit) return hit;
+      }
+    }
+
+    if (sawOutsideAbs) throw new HttpError(403, `That file is outside this project's folders`);
+    throw new HttpError(404, `Couldn't find ${label} in this project's folders`);
+  }
+
   /** finished: it became Done by finishing (nothing to merge), so its next steps stay. Merged or closed, they're moot. */
   private markDone(t: Task, how: string, finished = false, quiet = false) {
     void this.removeCopies(t).then(() => this.store.changed());
@@ -6328,6 +6458,50 @@ function inside(dir: string, file: string): boolean {
   } catch {}
   const root = fs.existsSync(dir) ? realPath(dir) : dir;
   return real === root || real.startsWith(root + path.sep);
+}
+
+const SKIP_SEARCH_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.nuxt', 'target', '.turbo', '.cache', 'vendor', '__pycache__', '.venv', '.surfers', '.ao']);
+
+/** Bounded search inside allowed roots for a relative path or bare filename (e.g. `002_member_presets.sql`). */
+function findFileInRoots(roots: string[], normRel: string): { file: string; displayPath: string; size: number } | null {
+  const want = normRel.replace(/^\/+/, '');
+  const wantSlash = '/' + want;
+  let visited = 0;
+  const MAX_VISITED = 4000;
+  const MAX_DEPTH = 7;
+
+  for (const root of roots) {
+    const queue: { dir: string; prefix: string; depth: number }[] = [{ dir: root, prefix: '', depth: 0 }];
+    while (queue.length && visited < MAX_VISITED) {
+      const cur = queue.shift()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(cur.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) {
+        if (++visited > MAX_VISITED) break;
+        if (e.isSymbolicLink()) continue;
+        const rel = cur.prefix ? `${cur.prefix}/${e.name}` : e.name;
+        const full = path.join(cur.dir, e.name);
+        if (e.isDirectory()) {
+          if (cur.depth < MAX_DEPTH && !SKIP_SEARCH_DIRS.has(e.name)) {
+            queue.push({ dir: full, prefix: rel, depth: cur.depth + 1 });
+          }
+          continue;
+        }
+        if (e.isFile() && (rel === want || rel.endsWith(wantSlash))) {
+          if (!inside(root, full)) continue;
+          try {
+            const st = fs.statSync(full);
+            if (st.isFile()) return { file: full, displayPath: rel, size: st.size };
+          } catch {}
+        }
+      }
+    }
+  }
+  return null;
 }
 
 

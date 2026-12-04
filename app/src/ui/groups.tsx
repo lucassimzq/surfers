@@ -1351,7 +1351,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
             </div>
           )}
           <div className="reply g-reply">
-            <Text text={m.text} reply prs={prs} mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('thread-prs:' + th.id, hit.id); else ctx.openLink(b?.id || members[0]?.id || '', u, w); }} />
+            <Text text={m.text} reply prs={prs} mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('thread-prs:' + th.id, hit.id); else ctx.openLink(b?.id || members[0]?.id || '', u, w); }} onFile={(href, action) => ctx.openFile({ projectId: b?.id || members[0]?.id, taskId: b ? tasks.filter((t) => t.projectId === b.id).pop()?.id : undefined, groupId: group.id, href, action })} />
             <MessageActions text={m.text} at={m.at} />
           </div>
           {madeBy(lay.under.get(m.id))}

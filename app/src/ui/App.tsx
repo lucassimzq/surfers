@@ -41,6 +41,8 @@ import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
 import { cmd, keys as shortcut, SHOW_IN_FINDER } from './platform';
+import { FileViewer, chatFileSource, viewsInApp, type FileSource, type ViewFile } from './file-viewer';
+import { isOwnServerUrl } from '../shared/links';
 
 // Rare screens in their own files, fetched just after the first paint (lazy-screen.tsx, M16).
 const Memory = lazyScreen(() => import('./memory').then((m) => m.Memory));
@@ -60,6 +62,8 @@ export interface Ctx {
   openBrowser: () => void;
   /** Opens a link from a reply in the project's sandbox, or in your own browser. From a task's reply, the task stays open. */
   openLink: (projectId: string, url: string, where?: 'here' | 'external', fromTask?: boolean) => void;
+  /** Opens a local file/path link from a reply (in the file viewer, in another app, or in Finder). */
+  openFile: (opts: { projectId?: string; taskId?: string; groupId?: string; href: string; action?: 'view' | 'open' | 'reveal' }) => void;
   /** Opens Settings, at a section if given. */
   openSettings: (section?: SettingsSection) => void;
   /** Shows the project's Memory, with one note open to edit when given. */
@@ -74,7 +78,7 @@ export interface Ctx {
 }
 
 /** Every function on Ctx, for the window's stable copy of it. */
-const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector'] as const satisfies readonly (keyof Ctx)[];
+const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openFile', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector'] as const satisfies readonly (keyof Ctx)[];
 
 /**
  * Accounts until /api/accounts answers (it waits on the Keychain and a GitHub call). The window draws as soon as the
@@ -245,13 +249,20 @@ export function App() {
     };
   }, [feed, refreshAcc]);
 
+  const [viewingFile, setViewingFile] = useState<{ source: FileSource; file: ViewFile; projectId?: string } | null>(null);
   // In the Mac window, links meant for a new tab open in the default browser instead.
   const inApp = !!acc?.inApp;
   useEffect(() => {
-    if (!inApp) return;
     const onClick = (e: MouseEvent) => {
       const a = (e.target as Element | null)?.closest?.('a[target="_blank"]') as HTMLAnchorElement | null;
-      if (!a || !a.href) return;
+      if (!a) return;
+      const raw = a.getAttribute('href')?.trim() || '';
+      // Never open empty, relative, non-web, or Surfers-origin links in an external browser (they would hit the auth gate).
+      if (!raw || !/^https?:\/\//i.test(raw) || isOwnServerUrl(a.href, window.location.origin)) {
+        e.preventDefault();
+        return;
+      }
+      if (!inApp) return;
       e.preventDefault();
       api('POST', '/api/open', { url: a.href }).catch(() => {});
     };
@@ -648,6 +659,28 @@ export function App() {
         if (!fromTask) setTaskId(null);
         ctx.openBrowser();
         await api('POST', `/api/projects/${projectId}/computer/open`, { url });
+      }),
+    openFile: ({ projectId, taskId: tid, groupId, href, action = 'view' }) =>
+      void run(async () => {
+        const scope = { projectId, taskId: tid, groupId };
+        if (action === 'open') {
+          await api('POST', '/api/chat-file/open', { ...scope, href });
+          return;
+        }
+        if (action === 'reveal') {
+          await api('POST', '/api/chat-file/reveal', { ...scope, href });
+          return;
+        }
+        const q = new URLSearchParams({ href });
+        if (projectId) q.set('projectId', projectId);
+        if (tid) q.set('taskId', tid);
+        if (groupId) q.set('groupId', groupId);
+        const info = await api<{ path: string; size: number }>('GET', `/api/chat-file/info?${q.toString()}`);
+        if (viewsInApp(info.path)) {
+          setViewingFile({ source: chatFileSource(scope), file: { path: info.path, size: info.size }, projectId });
+        } else {
+          await api('POST', '/api/chat-file/open', { ...scope, href: info.path });
+        }
       }),
     openSettings: (s) => {
       if (s) setSetSec(s);
@@ -1115,6 +1148,16 @@ export function App() {
             setPalette(false);
             pickGroup(g);
           }}
+        />
+      )}
+      {viewingFile && (
+        <FileViewer
+          source={viewingFile.source}
+          files={[viewingFile.file]}
+          index={0}
+          onIndex={() => {}}
+          onClose={() => setViewingFile(null)}
+          onLink={viewingFile.projectId ? (u, w) => ctx.openLink(viewingFile.projectId!, u, w) : undefined}
         />
       )}
       <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => arm(id, 3000)} />

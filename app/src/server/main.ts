@@ -46,6 +46,7 @@ import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
 import { asking, logOpen } from './open-log.js';
 import { rawMime } from '../shared/file-kinds.js';
+import { isOwnServerUrl } from '../shared/links.js';
 import { McpLibrary } from './mcp.js';
 import { Recorder } from './recorder.js';
 import { type GhRun, ghFetch, ghPath, ghRunner, ghToken, listGitHubRepos } from './gh-cli.js';
@@ -571,6 +572,7 @@ export async function startApp(opts: AppOptions = {}) {
     return recorder;
   };
 
+  let ownOrigin = '';
   const routes: [string, RegExp, (m: RegExpMatchArray, body: any, url: URL) => Promise<unknown>][] = [
     ['GET', /^\/api\/state$/, async () => (runChores(3000), store.data)],
     ['GET', /^\/api\/state\/delta$/, async (_m, _b, url) => stateDelta.response(store.data, store.seq, url.searchParams.get('since'), () => store.takeDirty())],
@@ -866,6 +868,7 @@ export async function startApp(opts: AppOptions = {}) {
         // The Mac window has no tabs, so links that would open a new tab go to the default browser.
         const link = String(b.url || '');
         if (!/^https?:\/\//.test(link)) throw new HttpError(400, 'Only web links can be opened');
+        if (ownOrigin && isOwnServerUrl(link, ownOrigin)) throw new HttpError(400, 'That link points to Surfers itself');
         openBrowser(link);
         return { ok: true };
       },
@@ -1117,6 +1120,39 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/tasks\/([\w-]+)\/done$/, async (m) => orch.resolveTask(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/files\/open$/, async (m, b) => showFolder(orch.taskFile(m[1], String(b.path || '')))],
     ['POST', /^\/api\/tasks\/([\w-]+)\/files\/reveal$/, async (m, b) => revealFile(orch.taskFile(m[1], String(b.path || '')))],
+    // A local file or relative path link clicked inside a chat reply.
+    ['GET', /^\/api\/chat-file\/info$/, async (_m, _b, url) => {
+      const r = orch.chatFile({
+        href: url.searchParams.get('href') || '',
+        projectId: url.searchParams.get('projectId') || undefined,
+        taskId: url.searchParams.get('taskId') || undefined,
+        groupId: url.searchParams.get('groupId') || undefined,
+      });
+      return { path: r.displayPath, size: r.size };
+    }],
+    ['GET', /^\/api\/chat-file\/text$/, async (_m, _b, url) => {
+      const r = orch.chatFile({
+        href: url.searchParams.get('href') || '',
+        projectId: url.searchParams.get('projectId') || undefined,
+        taskId: url.searchParams.get('taskId') || undefined,
+        groupId: url.searchParams.get('groupId') || undefined,
+      });
+      const out = readText(r.file);
+      if (url.searchParams.get('colour') !== '1' || out.binary) return out;
+      return { ...out, lines: safeColour(r.displayPath, out.text) };
+    }],
+    ['POST', /^\/api\/chat-file\/open$/, async (_m, b) => showFolder(orch.chatFile({
+      href: String(b.href || ''),
+      projectId: b.projectId ? String(b.projectId) : undefined,
+      taskId: b.taskId ? String(b.taskId) : undefined,
+      groupId: b.groupId ? String(b.groupId) : undefined,
+    }).file)],
+    ['POST', /^\/api\/chat-file\/reveal$/, async (_m, b) => revealFile(orch.chatFile({
+      href: String(b.href || ''),
+      projectId: b.projectId ? String(b.projectId) : undefined,
+      taskId: b.taskId ? String(b.taskId) : undefined,
+      groupId: b.groupId ? String(b.groupId) : undefined,
+    }).file)],
     // The in-app viewer: a task's file as text (first 2 MB). Images and PDFs come from /files/raw instead.
     // With colour=1 (the phone), code also comes as one line of HTML each, in Review's six colours, or lines: null when plain.
     ['GET', /^\/api\/tasks\/([\w-]+)\/files\/text$/, async (m, _b, url) => {
@@ -1168,7 +1204,11 @@ export async function startApp(opts: AppOptions = {}) {
       return r;
     }],
     ['DELETE', /^\/api\/github\/app\/(\d{1,20})$/, async (m) => relayLink.removeGitHubAppInstall(m[1])],
-    ['POST', /^\/api\/open-external$/, async (_m, b) => openExternal(String(b.url || ''))],
+    ['POST', /^\/api\/open-external$/, async (_m, b) => {
+      const link = String(b.url || '');
+      if (ownOrigin && isOwnServerUrl(link, ownOrigin)) throw new HttpError(400, 'That link points to Surfers itself');
+      return openExternal(link);
+    }],
     // Sandbox computers, through Docker on this Mac.
     ['GET', /^\/api\/computers$/, async () => computers()],
     // "Open in the sandbox" on a link: opens it in the project's sandbox.
@@ -1326,6 +1366,29 @@ export async function startApp(opts: AppOptions = {}) {
         return send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
       }
     }
+    if (req.method === 'GET' && CHAT_FILE_RAW_PATH.test(url.pathname)) {
+      try {
+        const { file } = orch.chatFile({
+          href: url.searchParams.get('href') || '',
+          projectId: url.searchParams.get('projectId') || undefined,
+          taskId: url.searchParams.get('taskId') || undefined,
+          groupId: url.searchParams.get('groupId') || undefined,
+        });
+        const mime = rawMime(file);
+        res.writeHead(200, {
+          'Content-Type': mime || 'application/octet-stream',
+          'Content-Length': fs.statSync(file).size,
+          'Content-Disposition': (mime ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(path.basename(file)),
+          'X-Content-Type-Options': 'nosniff',
+          ...(mime === 'image/svg+xml' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" } : {}),
+          'Cache-Control': 'no-store',
+        });
+        fs.createReadStream(file).pipe(res);
+        return;
+      } catch (e) {
+        return send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
+      }
+    }
     // Attaching a file: the body is the file itself, not JSON.
     const um = req.method === 'POST' && url.pathname.match(/^\/api\/projects\/([\w-]+)\/uploads$/);
     if (um) {
@@ -1414,7 +1477,7 @@ export async function startApp(opts: AppOptions = {}) {
     }
     if (url.pathname.startsWith('/api/')) {
       // EventSource and <img> cannot send headers, so the event stream and attached files take the token in the query.
-      const inQuery = url.pathname === '/api/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname)));
+      const inQuery = url.pathname === '/api/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname) || CHAT_FILE_RAW_PATH.test(url.pathname)));
       const given = (inQuery && url.searchParams.get('t')) || header(req, 'token');
       if (!given || !safeEqual(String(given), token)) return send(res, 401, { error: 'Missing or wrong token. Open the link the app printed.' });
       return api(req, res, url);
@@ -1442,6 +1505,7 @@ export async function startApp(opts: AppOptions = {}) {
     server.listen(opts.port ?? Number(process.env.SURFERS_PORT || 4317), '127.0.0.1', resolve);
   });
   const port = (server.address() as { port: number }).port;
+  ownOrigin = `http://127.0.0.1:${port}`;
   // No window asked for the state (a server on its own): the chores run a little later anyway.
   if (opts.deferChores) setTimeout(() => runChores(0), 10_000).unref();
   const runtimeFile = path.join(dataDir, 'runtime.json');
@@ -1507,6 +1571,7 @@ export async function startApp(opts: AppOptions = {}) {
 
 const FILE_PATH = /^\/api\/projects\/([\w-]+)\/files\/(f_[\w-]+)\/([^/]+)$/;
 const TASK_RAW_PATH = /^\/api\/tasks\/([\w-]+)\/files\/raw$/;
+const CHAT_FILE_RAW_PATH = /^\/api\/chat-file\/raw$/;
 
 /** The parts of a memory file a request may set. Left out: unchanged (or the default, for a new file). */
 function memoryFileBody(b: any): FileInput {

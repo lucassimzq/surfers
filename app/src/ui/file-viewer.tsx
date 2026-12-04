@@ -53,6 +53,28 @@ export const taskSource = (taskId: string): FileSource => ({
   reveal: (p) => showInFinder(taskId, p),
 });
 
+export interface ChatFileScope {
+  projectId?: string;
+  taskId?: string;
+  groupId?: string;
+}
+
+const chatFileQuery = (scope: ChatFileScope, href: string) => {
+  const q = new URLSearchParams({ href });
+  if (scope.projectId) q.set('projectId', scope.projectId);
+  if (scope.taskId) q.set('taskId', scope.taskId);
+  if (scope.groupId) q.set('groupId', scope.groupId);
+  return q.toString();
+};
+
+/** A file opened from a markdown link in a chat reply. */
+export const chatFileSource = (scope: ChatFileScope): FileSource => ({
+  text: (href) => api<FileText>('GET', `/api/chat-file/text?${chatFileQuery(scope, href)}`),
+  raw: (href) => `/api/chat-file/raw?${chatFileQuery(scope, href)}&t=${encodeURIComponent(token)}`,
+  open: (href) => api('POST', '/api/chat-file/open', { ...scope, href }),
+  reveal: (href) => api('POST', '/api/chat-file/reveal', { ...scope, href }),
+});
+
 /** Whether a file opens in the viewer (true) or straight in another app (false). */
 export const viewsInApp = (p: string) => fileKind(p) !== 'external';
 

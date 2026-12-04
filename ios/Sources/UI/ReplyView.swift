@@ -28,17 +28,31 @@ struct ReplyText: View {
     @Environment(\.feed) private var feed
 
     var body: some View {
-        if flat {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(ReplyCache.shared.blocks(text).enumerated()), id: \.offset) { index, block in
-                    view(block, first: index == 0)
+        Group {
+            if flat {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(ReplyCache.shared.blocks(text).enumerated()), id: \.offset) { index, block in
+                        view(block, first: index == 0)
+                    }
                 }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                bubbles
             }
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            bubbles
         }
+        .environment(\.openURL, OpenURLAction { url in
+            let scheme = url.scheme?.lowercased()
+            if scheme == "http" || scheme == "https" || scheme == "mailto" {
+                return .systemAction
+            }
+            // Local file or relative path link (e.g. 002_member_presets.sql, file:///…): copy its path cleanly instead of failing.
+            let path = url.isFileURL ? url.path : url.relativeString
+            if !path.isEmpty {
+                store.copy(path, said: "Path copied")
+            }
+            return .handled
+        })
     }
 
     @ViewBuilder
