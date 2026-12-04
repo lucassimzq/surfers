@@ -349,9 +349,12 @@ export function clearTemp(dir: string, waits: number[] = [1000, 3000, 10_000, 30
   try {
     fs.rmSync(dir, RM_TREE);
   } catch {
-    const [next, ...later] = waits;
-    if (next !== undefined) setTimeout(() => clearTemp(dir, later), next).unref();
+    // Still held: tried again below.
   }
+  // Looked at, not taken on trust: Windows can say a held folder went while it is still there.
+  if (!fs.existsSync(dir)) return;
+  const [next, ...later] = waits;
+  if (next !== undefined) setTimeout(() => clearTemp(dir, later), next).unref();
 }
 
 /** Takes such a link away, leaving what it pointed at alone. */
