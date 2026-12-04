@@ -94,8 +94,13 @@ export class OpenAIImages {
   }
 
   /** Downloads Codex from npm into the data folder, checking the file against npm's checksum. */
+  onChange?: () => void;
+
   installCodex(): Promise<void> {
-    return (this.installing ||= this.downloadCodex().finally(() => (this.installing = null)));
+    return (this.installing ||= this.downloadCodex().finally(() => {
+      this.installing = null;
+      this.onChange?.();
+    }));
   }
 
   private async downloadCodex(): Promise<void> {
@@ -185,7 +190,10 @@ export class OpenAIImages {
       try {
         await this.installCodex();
       } catch (e) {
-        if (run === this.signInRun) this.login = { error: `Couldn’t download Codex. ${(e as Error).message}` };
+        if (run === this.signInRun) {
+          this.login = { error: `Couldn’t download Codex. ${(e as Error).message}` };
+          this.onChange?.();
+        }
         return;
       }
       if (run !== this.signInRun) return;
@@ -196,9 +204,14 @@ export class OpenAIImages {
       // SURFERS_FAKE_CODEX_SIGNIN=fail shows a failed sign-in; SURFERS_FAKE_SIGNIN_MS sets how long it takes.
       const fail = process.env.SURFERS_FAKE_CODEX_SIGNIN === 'fail';
       login.timer = setTimeout(() => {
-        if (fail) return void (login.error = 'Codex couldn’t reach OpenAI. Check your internet connection.');
+        if (fail) {
+          login.error = 'Codex couldn’t reach OpenAI. Check your internet connection.';
+          this.onChange?.();
+          return;
+        }
         this.fakeSignedIn = true;
         this.login = null;
+        this.onChange?.();
       }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 2500);
       return;
     }
@@ -224,8 +237,12 @@ export class OpenAIImages {
       if (code === 0) this.login = null;
       else login.error ||= lastLine(said) || 'Sign-in did not finish.';
       login.child = undefined;
+      this.onChange?.();
     });
-    child.on('error', (e) => (login.error = e.message));
+    child.on('error', (e) => {
+      login.error = e.message;
+      this.onChange?.();
+    });
   }
 
   cancelSignIn(): void {
