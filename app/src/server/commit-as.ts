@@ -76,7 +76,8 @@ export function resolveCommitAs(
   else {
     const mac = os.userInfo().username || 'me';
     const name = gitP.name || github?.name || mac;
-    const email = gitP.email || github?.email || `${mac}@localhost`;
+    // Windows account names can have spaces ("John Smith"), which an email address can't.
+    const email = gitP.email || github?.email || `${mac.trim().replace(/\s+/g, '.') || 'me'}@localhost`;
     const from = gitP.name && gitP.email ? 'git' : !gitP.email && github ? 'github' : gitP.email ? 'git' : 'mac';
     current = { name, email, from };
     if (s.use === 'github') warn = 'Sign in to GitHub in Settings, Accounts to use your GitHub private address. Using your git settings until then.';

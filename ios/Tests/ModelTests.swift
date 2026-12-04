@@ -219,8 +219,8 @@ final class ModelTests: XCTestCase {
     }
 
     func testWhyACallFailedNamesTheCause() {
-        XCTAssertTrue(MacAPI.why(URLError(.cannotConnectToHost)).hasPrefix("Can't reach your Mac."))
-        XCTAssertEqual(MacAPI.why(RelayError.macOffline), "Your Mac is asleep or the app is closed there.")
+        XCTAssertTrue(MacAPI.why(URLError(.cannotConnectToHost)).hasPrefix("Can't reach your \(Desktop.word)."))
+        XCTAssertEqual(MacAPI.why(RelayError.macOffline), "Your \(Desktop.word) is asleep or the app is closed there.")
         XCTAssertEqual(MacAPI.why(APIError(status: 403, message: "Not yours")), "Not yours")
     }
 

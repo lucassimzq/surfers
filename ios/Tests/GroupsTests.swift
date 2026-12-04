@@ -166,7 +166,7 @@ final class GroupsTests: XCTestCase {
         XCTAssertNil(AccessWords.server(for: "Notion", in: servers))
         XCTAssertNil(AccessWords.server(for: "", in: servers), "no app named matches nothing")
         XCTAssertEqual(AccessWords.short("/Users/me/Documents/Finance"), "~/Documents/Finance")
-        XCTAssertEqual(AccessWords.title(AccessAsk(kind: "folder"), bot: "Books"), "Books would like to use a folder on your Mac")
+        XCTAssertEqual(AccessWords.title(AccessAsk(kind: "folder"), bot: "Books"), "Books would like to use a folder on your \(Desktop.word)")
         XCTAssertEqual(AccessWords.title(AccessAsk(kind: "app", app: "Gmail"), bot: "Books"), "Connect Gmail")
         XCTAssertEqual(AccessWords.what(AccessAsk(kind: "images")), "making images")
     }

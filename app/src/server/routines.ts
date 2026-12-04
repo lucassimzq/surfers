@@ -293,7 +293,7 @@ export class RoutineManager {
             startedAt: now,
             endedAt: now,
             outcome: 'skipped_missed',
-            summary: `Skipped (${MAC} was asleep or closed).`,
+            summary: `Skipped (your ${MAC} was asleep or closed).`,
             lateByMs,
           });
           r.nextRunAt = nextRunAfter(r.schedule, now);

@@ -12,7 +12,7 @@ import { z } from 'zod';
 import type { DataMutation, DataStoreSnapshot, Project } from '../shared/types.js';
 import type { ToolSpec } from './engine.js';
 import { HttpError, newId } from './store.js';
-import { RM_TREE } from './platform.js';
+import { RM_TREE, renameOver } from './platform.js';
 
 export const MAX_COLLECTIONS = 20;
 export const MAX_STORE_BYTES = 5 * 1024 * 1024;
@@ -141,7 +141,7 @@ export class DataStores {
     const target = this.fileOf(projectId);
     const tmp = `${target}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, json, { mode: 0o600 });
-    fs.renameSync(tmp, target);
+    renameOver(tmp, target);
     this.cache.set(projectId, file);
   }
 
@@ -154,7 +154,7 @@ export class DataStores {
     const f = this.historyOf(projectId);
     const tmp = `${f}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, trimmed.map((e) => JSON.stringify(e)).join('\n') + '\n', { mode: 0o600 });
-    fs.renameSync(tmp, f);
+    renameOver(tmp, f);
   }
 
   readHistory(projectId: string): DataHistoryEntry[] {

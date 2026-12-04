@@ -7,6 +7,7 @@
  *
  * Purely by name: nothing here reads the disk under a protected folder, since even a stat in there makes macOS ask.
  */
+import { realPath } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,7 +62,14 @@ function shown(p: string): string {
 }
 
 const homeDir = () => unixPath(os.homedir());
-const tempDir = () => unixPath(os.tmpdir());
+/** The temp folder, by its real name: Windows often hands out the short spelling (C:\Users\JOHNSM~1\…) of the same folder. */
+const tempDir = () => {
+  try {
+    return unixPath(realPath(os.tmpdir()));
+  } catch {
+    return unixPath(os.tmpdir());
+  }
+};
 
 /** A command's name without its folder, or .exe on Windows. */
 const program = (w: string) => {

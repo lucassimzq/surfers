@@ -43,7 +43,7 @@ import { AgentMark, modelsOf, useAgents } from './agents';
 import { ModelMenu } from './views';
 import { PanelId, ProjectSettings } from './details';
 import { effortLabel } from './ui';
-import { keys } from './platform';
+import { keys, drag } from './platform';
 
 /*
  * A group works like a team chat: your posts are the chat, each one starts a thread, and a thread opens in a panel on
@@ -646,7 +646,7 @@ function GroupHead({
   live?: { bot: Project; onOpen: () => void };
 }) {
   return (
-    <header className="head" data-tauri-drag-region="deep" onWheel={wheelToChat}>
+    <header className="head" data-tauri-drag-region={drag('deep')} onWheel={wheelToChat}>
       <div className="head-side" />
       <button
         className="head-pill"
@@ -837,7 +837,7 @@ function GroupSidePanel({
       {...(!open ? { inert: '' } : {})}
     >
       <div className="panel-in">
-        <div className="panel-top" data-tauri-drag-region="deep">
+        <div className="panel-top" data-tauri-drag-region={drag('deep')}>
           {inspectBot ? (
             <button type="button" className="gp-back" onClick={() => setInspectBotId(null)}>
               <Icon name="back" size={14} />
@@ -1211,7 +1211,7 @@ function ThreadPanel({ ctx, group, thread: th, members, computer, promoted, onCo
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
       <aside ref={panelRef} className={'g-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Thread: ' + th.title}>
-        <header className="g-phead" data-tauri-drag-region="deep">
+        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
           {bot ? (
             <button className="iconbtn" aria-label="Back to the thread" data-tip="Back to the thread" onClick={() => onComputer('')}>
               <Icon name="back" size={16} />

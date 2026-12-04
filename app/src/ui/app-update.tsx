@@ -161,7 +161,7 @@ function AppUpdateCardView({
           <span className="sdot" aria-hidden="true" />
           Surfers {s.version} is ready
         </h4>
-        <p>Restart to use it now, or it installs the next time you quit.</p>
+        <p>{isWindows ? 'Restart to use it now.' : 'Restart to use it now, or it installs the next time you quit.'}</p>
         <div className="cc-actions">
           <button className="btn small quiet" onClick={onLater}>
             Later

@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { renameOver } from './platform.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -268,7 +269,7 @@ export class WindowsSecrets implements Secrets {
     // Written whole to a new file, then swapped in, so a crash mid-write never loses the others.
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(d));
-    fs.renameSync(tmp, this.file);
+    renameOver(tmp, this.file);
   }
 
   async get(name: SecretName) {

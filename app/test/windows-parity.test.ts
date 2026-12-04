@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { grafanaBuildUrl } from '../src/server/grafana-mcp';
 import { winCommand } from '../src/server/mcp';
-import { launchApart } from '../src/server/platform';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { cleanName } from '../src/server/attachments';
+import { agentGitEnv, fileNameAnywhere, launchApart, renameOver, shellNote } from '../src/server/platform';
 import { shortPath } from '../src/shared/pr-status';
 import { appUpdateMode, type AppSettings } from '../src/shared/types';
 import { homeExample, shortHome } from '../src/ui/platform';
@@ -53,6 +57,41 @@ describe('the same features on Windows as on a Mac', () => {
         if (v === undefined) delete process.env[name];
         else process.env[name] = v;
       }
+    }
+  });
+
+  it('never names a file after a Windows device, whatever a sandbox or an upload calls it', () => {
+    expect(fileNameAnywhere('report.pdf')).toBe('report.pdf');
+    expect(fileNameAnywhere('CON')).toBe('_CON');
+    expect(fileNameAnywhere('nul.txt')).toBe('_nul.txt');
+    expect(fileNameAnywhere('com1.log')).toBe('_com1.log');
+    expect(fileNameAnywhere('console.log')).toBe('console.log');
+    expect(fileNameAnywhere('notes. ')).toBe('notes');
+    expect(cleanName('aux.txt')).toBe('_aux.txt');
+    expect(cleanName('what: is "this"?.md')).toBe('what_ is _this__.md');
+  });
+
+  it('saves over a file that is there, and says so when it really can’t', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-parity-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'state.json'), 'old');
+      fs.writeFileSync(path.join(dir, 'state.json.tmp'), 'new');
+      renameOver(path.join(dir, 'state.json.tmp'), path.join(dir, 'state.json'));
+      expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).toBe('new');
+      expect(fs.existsSync(path.join(dir, 'state.json.tmp'))).toBe(false);
+      expect(() => renameOver(path.join(dir, 'never-there'), path.join(dir, 'x'))).toThrow(/ENOENT/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('gives agents on Windows long paths in git and says which shell their commands run in', () => {
+    if (WIN) {
+      expect(agentGitEnv()).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.longpaths', GIT_CONFIG_VALUE_0: 'true' });
+      expect(shellNote()).toMatch(/Git Bash|cmd\.exe/);
+    } else {
+      expect(agentGitEnv()).toEqual({});
+      expect(shellNote()).toBe('');
     }
   });
 

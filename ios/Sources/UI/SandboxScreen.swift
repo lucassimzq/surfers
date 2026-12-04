@@ -344,9 +344,9 @@ struct SandboxScreen: View {
                 dockerApp = docker?.app ?? "Docker"
                 switch docker?.state {
                 case "stopped":
-                    failed = "\(s.name) is offline. \(dockerApp) isn't running on your Mac."
+                    failed = "\(s.name) is offline. \(dockerApp) isn't running on your \(Desktop.word)."
                     if docker?.canOpen == true { offline = parts[1] }
-                case "missing": failed = "\(s.name) is offline. Docker isn't installed on your Mac."
+                case "missing": failed = "\(s.name) is offline. Docker isn't installed on your \(Desktop.word)."
                 default: failed = "\(s.name) is offline. It was deleted outside the app."
                 }
                 return
@@ -357,7 +357,7 @@ struct SandboxScreen: View {
             // The page and its stream come through the relay (ScreenRelay). Macs from before 27 Nov 2026 answer 404,
             // "Sandbox screens don't reach your phone yet", which shows below.
             url = ScreenRelay.pageURL(screen.url)
-            if url == nil { failed = "The Mac sent an address this phone can't open. Update the app on your Mac." }
+            if url == nil { failed = "The \(Desktop.word) sent an address this phone can't open. Update the app on your \(Desktop.word)." }
         } catch {
             failed = error.localizedDescription
         }

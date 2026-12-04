@@ -328,6 +328,7 @@ export function stampBefore<T extends { at: number }>(msgs: T[], i: number): str
 
 import { boxOpened } from './box-focus';
 import { clockTime, dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
+import { isMac } from './platform';
 export { clockTime, messageTime };
 
 /**
@@ -696,7 +697,7 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
             {b.line && <span>{b.line}</span>}
           </span>
           {b.model && <span className="mention-model">{b.model}</span>}
-          {b.busy ? <span className="mention-busy" aria-label="Working" /> : i === hi && !b.model ? <kbd>↵</kbd> : null}
+          {b.busy ? <span className="mention-busy" aria-label="Working" /> : i === hi && !b.model ? <kbd>{isMac ? '↵' : 'Enter'}</kbd> : null}
         </div>
       ))}
     </div>

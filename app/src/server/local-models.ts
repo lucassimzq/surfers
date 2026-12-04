@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { CatalogModel, HubModel, InstallStep, LocalModelView, ModelFile } from '../shared/types.js';
 import { CATALOG } from './image-catalog.js';
 import { placeholderPng, type ImageRequest } from './openai.js';
-import { RM_TREE, MAC } from './platform.js';
+import { RM_TREE, MAC, renameOver } from './platform.js';
 
 /**
  * Image models that run on this Mac, for make_image.
@@ -107,7 +107,7 @@ export class LocalModels {
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.saved, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    renameOver(tmp, this.file);
   }
 
   ready(id: string): boolean {
@@ -299,9 +299,9 @@ export class LocalModels {
       const stage = dir + '.tmp';
       fs.rmSync(stage, RM_TREE);
       fs.mkdirSync(stage);
-      fs.renameSync(src, path.join(stage, 'uv'));
+      renameOver(src, path.join(stage, 'uv'));
       fs.rmSync(dir, RM_TREE);
-      fs.renameSync(stage, dir);
+      renameOver(stage, dir);
       return bin;
     } finally {
       fs.rmSync(tmp, RM_TREE);
@@ -324,7 +324,7 @@ export class LocalModels {
     const env = this.envDir(m.id);
     const marker = path.join(env, '.surfers-runner');
     // Envs set up before the rename have the marker as .ao-runner.
-    if (!fs.existsSync(marker) && fs.existsSync(path.join(env, '.ao-runner'))) fs.renameSync(path.join(env, '.ao-runner'), marker);
+    if (!fs.existsSync(marker) && fs.existsSync(path.join(env, '.ao-runner'))) renameOver(path.join(env, '.ao-runner'), marker);
     const want = JSON.stringify(m.runner.packages);
     if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === want && fs.existsSync(this.command(m))) return;
     fs.mkdirSync(path.dirname(env), { recursive: true });
@@ -506,7 +506,7 @@ function finish(part: string, dest: string, f: ModelFile, sha: string): void {
     fs.rmSync(part, { force: true });
     throw new Error("the file didn't match its checksum, so it was deleted");
   }
-  fs.renameSync(part, dest);
+  renameOver(part, dest);
 }
 
 // ---------- helpers ----------

@@ -15,7 +15,7 @@ import path from 'node:path';
 import { HttpError } from './store.js';
 import { SandboxPage, describeFields, type ScrollDistance } from './sandbox-page.js';
 import { Desktop, shotScript } from './desktop.js';
-import { isWin, launchApart, openConsole } from './platform.js';
+import { installDirs, isWin, launchApart, openConsole } from './platform.js';
 import type { ExternalContainer, SandboxActivity, SandboxActor, SandboxExecResult, SandboxImage, SandboxStorageInfo, SandboxView, SandboxViewport, ToolState } from '../shared/types.js';
 
 // fonts-noto-cjk: Chinese, Japanese and Korean. Without it Chromium shows empty boxes for them.
@@ -188,13 +188,16 @@ CMD ["/usr/local/bin/surfers-start"]
 
 /** Apps opened from Finder get a bare PATH, so look where Docker Desktop and OrbStack put the CLI too. */
 export function toolEnv(): NodeJS.ProcessEnv {
-  const extra = ['/usr/local/bin', '/opt/homebrew/bin', path.join(os.homedir(), '.docker', 'bin'), path.join(os.homedir(), '.orbstack', 'bin'), '/Applications/Docker.app/Contents/Resources/bin'];
+  // Windows: Docker Desktop keeps its CLI in its own folder, on PATH only for programs started after it was installed.
+  const extra = isWin
+    ? [process.env.ProgramFiles, process.env.ProgramW6432].filter((r): r is string => !!r).map((r) => path.join(r, 'Docker', 'Docker', 'resources', 'bin')).concat(installDirs())
+    : ['/usr/local/bin', '/opt/homebrew/bin', path.join(os.homedir(), '.docker', 'bin'), path.join(os.homedir(), '.orbstack', 'bin'), '/Applications/Docker.app/Contents/Resources/bin'];
   return { ...process.env, PATH: [process.env.PATH || '', ...extra].filter(Boolean).join(path.delimiter) };
 }
 
 export function run(bin: string, args: string[], opts: { input?: string | Buffer; timeout?: number } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    const p = execFile(bin, args, { env: toolEnv(), timeout: opts.timeout ?? 30_000, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const p = execFile(bin, args, { env: toolEnv(), timeout: opts.timeout ?? 30_000, maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       if (err) {
         const e = err as NodeJS.ErrnoException & { stderr?: string };
         e.stderr = String(stderr || '');

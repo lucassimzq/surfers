@@ -132,7 +132,7 @@ enum AccessWords {
 
     static func title(_ a: AccessAsk, bot: String) -> String {
         switch a.kind {
-        case "folder": return "\(bot) would like to use a folder on your Mac"
+        case "folder": return "\(bot) would like to use a folder on your \(Desktop.word)"
         case "app": return "Connect \(a.app?.isEmpty == false ? a.app! : "an app")"
         case "computer": return "\(bot) would like a sandbox computer"
         case "images": return "\(bot) would like to make images"
@@ -155,8 +155,8 @@ enum AccessWords {
     static func note(_ a: AccessAsk, server: McpServer?, bot: Project?) -> String? {
         switch a.kind {
         case "folder": return a.path.map { "It suggested \(short($0))." }
-        case "app": return server == nil ? "Connect it on your Mac, in Settings, then turn it on here." : nil
-        case "computer": return bot?.computer?.isEmpty == false ? nil : "Set up a sandbox computer on your Mac first."
+        case "app": return server == nil ? "Connect it on your \(Desktop.word), in Settings, then turn it on here." : nil
+        case "computer": return bot?.computer?.isEmpty == false ? nil : "Set up a sandbox computer on your \(Desktop.word) first."
         default: return nil
         }
     }

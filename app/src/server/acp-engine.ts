@@ -417,7 +417,7 @@ export class AcpEngine implements Engine {
       return 'Gemini didn’t accept the API key. Check it in Settings, Agents and models.';
     }
     if (/429|quota|rate limit|resource exhausted/i.test(text)) return `${this.label} says you’ve hit your limit for now: ` + text.trim().slice(0, 200);
-    return text.trim().split('\n').slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
+    return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
   }
 }
 
