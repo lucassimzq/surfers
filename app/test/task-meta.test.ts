@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activityOf, askOf, endedLabel, endLook, projectRunning, stepLook, taskMeta } from '../src/shared/task-meta';
+import { activityOf, askOf, endedLabel, endLook, projectRunning, shimmerTitle, stepLook, taskMeta } from '../src/shared/task-meta';
 import type { Message, PullRequest, Task } from '../src/shared/types';
 
 const NOW = new Date(2026, 10, 21, 15, 0).getTime();
@@ -63,5 +63,20 @@ describe('projectRunning (the sidebar green dot)', () => {
   });
   it('ignores other projects and idle tasks', () => {
     expect(projectRunning(p, [{ projectId: 'p2', busy: true, status: 'working' }, { projectId: 'p1', busy: false, status: 'needs' }])).toBe(false);
+  });
+});
+
+describe('shimmerTitle and raw tool cleanup', () => {
+  it('cleans raw shell and MCP strings into short human shimmer phrases', () => {
+    expect(shimmerTitle("Running cmd='cd /Users/me/repo && npm test'")).toBe('Running tests');
+    expect(shimmerTitle('Running cd /Users/me/repo && ls -la')).toBe('Running commands');
+    expect(shimmerTitle('Run mcp_surfers_data_write')).toBe('Updating saved data');
+    expect(shimmerTitle('Used data_read (surfers)')).toBe('Checking saved data');
+    expect(shimmerTitle('Used ask_crew (surfers)')).toBe('Checking with crew');
+    expect(shimmerTitle('Made “Malaysia credit cards”')).toBe('Updating Malaysia credit cards');
+    expect(shimmerTitle('Searched the web for Malaysia cashback cards')).toBe('Searching Malaysia cashback cards');
+    expect(shimmerTitle('Read https://www.alliancebank.com.my/cards')).toBe('Reading alliancebank.com.my');
+    expect(shimmerTitle('Checking other cards...')).toBe('Checking other cards');
+    expect(shimmerTitle('')).toBe('Thinking');
   });
 });

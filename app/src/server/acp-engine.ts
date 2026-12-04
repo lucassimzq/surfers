@@ -115,7 +115,16 @@ export function permissionFor(tc: any, cwd: string, servers: string[] = []): { n
   if (named) files.push(named);
   switch (tc?.kind) {
     case 'execute':
-      return { name: 'Bash', inputs: [{ command: String(raw.command || raw.cmd || tc?.title || '') }] };
+      return {
+        name: 'Bash',
+        inputs: [
+          {
+            command: String(raw.command || raw.cmd || tc?.title || ''),
+            ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
+            ...(typeof raw.toolSummary === 'string' ? { toolSummary: raw.toolSummary } : {}),
+          },
+        ],
+      };
     case 'edit':
     case 'delete':
     case 'move':
