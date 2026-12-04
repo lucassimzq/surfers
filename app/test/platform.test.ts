@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { cmdQuote, expandWinVars, findProgramFile, pathFromReg, folderSizeMB, isWin, killTree, linkDir, alive, programFile, realPath, shellLine, spawnProgram, spawnShell, startLine, unlinkDir, winSpellings } from '../src/server/platform';
+import { clearTemp, cmdQuote, expandWinVars, findProgramFile, pathFromReg, folderSizeMB, isWin, killTree, linkDir, alive, programFile, realPath, shellLine, spawnProgram, spawnShell, startLine, unlinkDir, winSpellings } from '../src/server/platform';
 import { argsViaFiles } from '../src/server/cli-engine';
 import { splitCommand } from '../src/server/mcp';
 
@@ -165,6 +165,19 @@ describe('the pieces that differ on Windows (platform.ts)', () => {
     linkDir(target, path.join(holder, 'link'));
     fs.rmSync(holder, { recursive: true, force: true });
     expect(fs.readFileSync(path.join(target, 'a.txt'), 'utf8')).toBe('hello');
+  });
+
+  it('clears a throwaway folder without failing, even while a program is still letting go of it', async () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'x.txt'), 'x');
+    // A program whose working folder it is: Windows keeps the folder locked until it has gone.
+    const child = spawnProgram(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: dir, stdio: 'ignore' });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(() => clearTemp(dir, [100, 200, 400, 800])).not.toThrow();
+    killTree(child);
+    for (let i = 0; i < 50 && fs.existsSync(dir); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(() => clearTemp(path.join(dir, 'never-there'))).not.toThrow();
   });
 
   it('adds up a folder’s size', async () => {

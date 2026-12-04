@@ -339,6 +339,21 @@ export function winSpellings(p: string): string[] {
  */
 export const RM_TREE: fs.RmOptions = { recursive: true, force: true, ...(isWin ? { maxRetries: 5, retryDelay: 100 } : {}) };
 
+/**
+ * Clears away a throwaway folder a program just ran in, without ever failing what the folder was for. Windows keeps
+ * a folder locked while a program that was told to stop is still closing (EBUSY), sometimes for seconds, so there a
+ * removal that didn't work is tried again later, in the background. A folder that never lets go stays in the temp
+ * folder, which Windows clears itself.
+ */
+export function clearTemp(dir: string, waits: number[] = [1000, 3000, 10_000, 30_000]) {
+  try {
+    fs.rmSync(dir, RM_TREE);
+  } catch {
+    const [next, ...later] = waits;
+    if (next !== undefined) setTimeout(() => clearTemp(dir, later), next).unref();
+  }
+}
+
 /** Takes such a link away, leaving what it pointed at alone. */
 export function unlinkDir(link: string) {
   try {
