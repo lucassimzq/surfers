@@ -16,7 +16,11 @@ describe('the same features on Windows as on a Mac', () => {
   it('starts npx-style servers through cmd.exe on Windows, and leaves a Mac alone', () => {
     const find = (name: string) => ({ npx: 'C:\\Program Files\\nodejs\\npx.cmd', uvx: 'C:\\Users\\me\\.local\\bin\\uvx.exe' })[name];
     expect(winCommand('npx', ['-y', 'some-server'], find, false)).toEqual({ command: 'npx', args: ['-y', 'some-server'] });
-    const npx = winCommand('npx', ['-y', 'some-server'], find, true);
+    // npx is a thin wrapper around a Node script: started as Node itself, with nothing for cmd.exe to misread.
+    const node = winCommand('npx', ['-y', 'some-server', 'C:\\Users\\John Doe\\notes'], find, true, () => true);
+    expect(node).toEqual({ command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js', '-y', 'some-server', 'C:\\Users\\John Doe\\notes'] });
+    // A wrapper without Node next to it still goes through cmd.exe.
+    const npx = winCommand('npx', ['-y', 'some-server'], find, true, () => false);
     expect(npx.args).toEqual(['/d', '/c', 'C:\\Program Files\\nodejs\\npx.cmd', '-y', 'some-server']);
     expect(npx.command.toLowerCase()).toMatch(/cmd(\.exe)?$/);
     // A real program is named in full; one nobody can find is left for the agent's program to report.

@@ -83,6 +83,8 @@ async function walk(tools, name) {
   const stops = [];
   const stop = async (label) => {
     await sleep(900);
+    // A screen still loading (its placeholder rows) is waited for: asking Docker can take a while when it isn't there.
+    for (let i = 0; i < 40 && (await run(`!!document.querySelector('.foam')`)); i++) await sleep(500);
     const text = (await run('document.body.innerText')) || '';
     const shot = await tools.send('Page.captureScreenshot', { format: 'png' });
     if (shot?.data) fs.writeFileSync(path.join(outDir, `${name}-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`), Buffer.from(shot.data, 'base64'));
