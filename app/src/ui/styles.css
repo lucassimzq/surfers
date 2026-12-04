@@ -451,11 +451,12 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .model-chip-t.off { color: var(--sigink); }
 .model-chip-chev { flex: none; color: var(--ink3); transition: transform var(--d2) var(--e-io); }
 .model-chip.open .model-chip-chev { transform: rotate(180deg); color: var(--ink2); }
-/* Slim 2px rounded usage underline tucked along the bottom edge of the model chip (zero extra width or height). */
-.mchip-bar { position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; border-radius: 999px; background: color-mix(in srgb, var(--edge) 75%, transparent); overflow: hidden; pointer-events: none; }
-.mchip-bar i { display: block; height: 100%; border-radius: 999px; background: var(--ink3); transition: width var(--d3) var(--e-io), background-color var(--d2) var(--e-io); }
-.model-chip.tone-close .mchip-bar i { background: var(--wait); }
-.model-chip.tone-limit .mchip-bar i { background: var(--del); }
+/* Crisp 14px circular plan usage ring inline inside the model chip (right of model name, before chevron). */
+.mchip-ring { flex: none; width: 14px; height: 14px; display: block; transform: rotate(-90deg); }
+.mchip-ring .tr { fill: none; stroke: color-mix(in srgb, var(--edge) 90%, transparent); }
+.mchip-ring .ar { fill: none; stroke: var(--ink2); stroke-linecap: round; transition: stroke-dashoffset var(--d3) var(--e-io), stroke var(--d2) var(--e-io); }
+.model-chip.tone-close .mchip-ring .ar { stroke: var(--wait); }
+.model-chip.tone-limit .mchip-ring .ar { stroke: var(--del); }
 .composer .model-pop { position: absolute; right: 0; left: auto; top: auto; bottom: calc(100% + 8px); width: min(380px, 100%); max-height: min(560px, 70vh); overflow-y: auto; z-index: 10; transform-origin: bottom right; animation: rise-up var(--d2) var(--e-out); }
 /* Quiet strip above the composer shown only when this chat's AI has reached its plan limit. */
 .composer-limit { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 13px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--edge); font-size: 13px; color: var(--ink2); }

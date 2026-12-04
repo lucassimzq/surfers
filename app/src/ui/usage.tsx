@@ -65,15 +65,17 @@ export function chipUsageInfo(u: PlanUsage | undefined, now: number, agent: Agen
   };
 }
 
-/** Slim 2px rounded progress underline tucked along the bottom edge of the inline model chip (zero extra width/height). */
-export function ModelUsageBar({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
+/** Crisp 14px circular plan usage ring sitting inline inside the model chip (right of model name, before chevron). */
+export function ModelUsageRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
   const now = useNow();
   const info = chipUsageInfo(ctx.snap.usage?.[agent], now, agent);
   if (!info) return null;
+  const pct = Math.max(0, Math.min(100, info.pct));
   return (
-    <span className="mchip-bar" data-model-usage-bar={agent} data-pct={info.pct} aria-hidden="true">
-      <i style={{ width: `${Math.max(0, Math.min(100, info.pct))}%` }} />
-    </span>
+    <svg className="mchip-ring" width="14" height="14" viewBox="0 0 16 16" fill="none" data-model-usage-ring={agent} data-pct={info.pct} aria-hidden="true">
+      <circle className="tr" cx="8" cy="8" r="5.8" strokeWidth="2" />
+      <circle className="ar" cx="8" cy="8" r="5.8" strokeWidth="2" pathLength={100} strokeDasharray="100" strokeDashoffset={100 - pct} />
+    </svg>
   );
 }
 
