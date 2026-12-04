@@ -23,7 +23,13 @@ function isFile(p: string): boolean {
   try {
     return fs.statSync(p).isFile();
   } catch {
-    return false;
+    // Windows' "app execution aliases" (programs from the Microsoft Store) can't be followed, but they are there and they start.
+    if (!isWin) return false;
+    try {
+      return !fs.lstatSync(p).isDirectory();
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -64,8 +70,50 @@ export function installDirs(): string[] {
   const env = process.env;
   const dirs = [path.join(home, '.local', 'bin')];
   if (env.APPDATA) dirs.push(path.join(env.APPDATA, 'npm'));
-  if (env.LOCALAPPDATA) dirs.push(path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'), path.join(env.LOCALAPPDATA, 'Programs', 'Git', 'cmd'));
+  // %LOCALAPPDATA%\agy\bin is where Google's installer puts Antigravity CLI; ~\.grok\bin is xAI's.
+  if (env.LOCALAPPDATA) dirs.push(path.join(env.LOCALAPPDATA, 'agy', 'bin'), path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'), path.join(env.LOCALAPPDATA, 'Programs', 'Git', 'cmd'));
+  dirs.push(path.join(home, '.grok', 'bin'));
   for (const pf of [env.ProgramFiles, env['ProgramFiles(x86)']]) if (pf) dirs.push(path.join(pf, 'Git', 'cmd'), path.join(pf, 'GitHub CLI'), path.join(pf, 'nodejs'));
+  // Last, the PATH as Windows has it now: an installer that ran while the app was open added its folder there.
+  return [...dirs, ...savedPathDirs()];
+}
+
+/** A Windows value with its %NAME% parts filled in from the environment (unknown names are left as they are). */
+export function expandWinVars(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  const byUpper = new Map(Object.entries(env).map(([k, v]) => [k.toUpperCase(), v]));
+  return value.replace(/%([^%]+)%/g, (all, name: string) => byUpper.get(name.toUpperCase()) ?? all);
+}
+
+/** The folders in `reg query … /v Path` output, with their %NAME% parts filled in. */
+export function pathFromReg(out: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const m = out.match(/^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im);
+  if (!m) return [];
+  return m[1]
+    .split(';')
+    .map((d) => expandWinVars(d.trim().replace(/^"|"$/g, ''), env))
+    .filter(Boolean);
+}
+
+let savedPath: { at: number; dirs: string[] } | undefined;
+
+/**
+ * The PATH Windows keeps for you and for the computer, read from where Windows saves it. A running app keeps the
+ * PATH from when it started, so a program installed since then (its installer adds a folder to PATH) is only
+ * found this way. Nothing on a Mac. Read at most every 30 seconds.
+ */
+export function savedPathDirs(): string[] {
+  if (!isWin) return [];
+  if (savedPath && Date.now() - savedPath.at < 30_000) return savedPath.dirs;
+  const dirs: string[] = [];
+  const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+  for (const key of ['HKCU\\Environment', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment']) {
+    try {
+      dirs.push(...pathFromReg(execFileSync(reg, ['query', key, '/v', 'Path'], { encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })));
+    } catch {
+      // No Path saved there, or reg.exe is blocked: the other places still count.
+    }
+  }
+  savedPath = { at: Date.now(), dirs };
   return dirs;
 }
 
@@ -291,6 +339,24 @@ export function winSpellings(p: string): string[] {
  */
 export const RM_TREE: fs.RmOptions = { recursive: true, force: true, ...(isWin ? { maxRetries: 5, retryDelay: 100 } : {}) };
 
+/**
+ * Clears away a throwaway folder a program just ran in, without ever failing what the folder was for. Windows keeps
+ * a folder locked while a program that was told to stop is still closing (EBUSY), sometimes for seconds, so there a
+ * removal that didn't work is tried again later, in the background. A folder that never lets go stays in the temp
+ * folder, which Windows clears itself.
+ */
+export function clearTemp(dir: string, waits: number[] = [1000, 3000, 10_000, 30_000]) {
+  try {
+    fs.rmSync(dir, RM_TREE);
+  } catch {
+    // Still held: tried again below.
+  }
+  // Looked at, not taken on trust: Windows can say a held folder went while it is still there.
+  if (!fs.existsSync(dir)) return;
+  const [next, ...later] = waits;
+  if (next !== undefined) setTimeout(() => clearTemp(dir, later), next).unref();
+}
+
 /** Takes such a link away, leaving what it pointed at alone. */
 export function unlinkDir(link: string) {
   try {
@@ -304,3 +370,36 @@ export function unlinkDir(link: string) {
 
 /** What this computer is called in a sentence the owner reads: "this Mac", "this PC". */
 export const MAC = isWin ? 'PC' : 'Mac';
+
+/** Where a sign-in that needs typing happens, as a sentence names it: "Finish signing in, in Terminal". */
+export const TERMINAL = isWin ? 'the console window' : 'Terminal';
+
+/** What to start apart from the app: a program with its arguments, or a console window in a folder running a line. */
+export type Apart = { file: string; args?: string[]; dir?: string; quiet?: boolean } | { console: true; dir?: string; line?: string };
+
+/**
+ * Windows: asks the app's window to start something you keep using after Surfers quits (a console window, Docker
+ * Desktop, your editor). Everything the server starts itself is ended with the app there (the shell's job, win.rs);
+ * what the window starts is not. False when there is no window to ask (the browser version, a Mac): start it yourself.
+ */
+export function launchApart(what: Apart, say: (line: string) => void = (l) => console.log(l)): boolean {
+  const key = process.env.SURFERS_SHELL_KEY;
+  if (!isWin || process.env.SURFERS_PARENT_PIPE !== '1' || !key) return false;
+  say('Launch: ' + JSON.stringify({ key, ...what }));
+  return true;
+}
+
+/**
+ * Windows: opens a console window you can see, in a folder, running a command line, or both. Windows Terminal when
+ * it's installed and only a folder is asked for, else the classic console. A Mac opens Terminal its own way.
+ */
+export function openConsole(o: { dir?: string; command?: string }, done: (e: Error | null) => void = () => {}) {
+  const wt = !o.command && o.dir ? findProgramFile('wt') : undefined;
+  if (wt && launchApart({ file: wt, args: ['-d', o.dir!] })) return done(null);
+  if (launchApart({ console: true, dir: o.dir, line: o.command })) return done(null);
+  // Never windowsHide here: the window is the point.
+  if (wt) return void execFile(wt, ['-d', o.dir!], (e) => done(e));
+  // start "<title>" [/d "<folder>"] cmd.exe [/k <command>]
+  const line = ['start', '"Surfers"', ...(o.dir ? ['/d', cmdQuote(o.dir)] : []), 'cmd.exe', ...(o.command ? ['/k', o.command] : [])];
+  execFile(process.env.comspec || 'cmd.exe', ['/d', '/c', ...line], { windowsVerbatimArguments: true }, (e) => done(e));
+}

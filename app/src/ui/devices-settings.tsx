@@ -107,7 +107,7 @@ function WaysToSignIn({ ctx, v, setV }: { ctx: Ctx; v: RelayView; setV: (v: Rela
   const removable = (l: RelayLogin) => logins.length > 1 && !logins.some((o) => o !== l && o.email && o.email === l.email);
   return (
     <div style={{ marginTop: 22 }} data-ways-to-sign-in>
-      <div className="gcap"><span>Ways to sign in</span><span>Use any of these on a new Mac or iPhone</span></div>
+      <div className="gcap"><span>Ways to sign in</span><span>Use any of these on a new computer or iPhone</span></div>
       <div className="group">
         {shown.map((method) => {
           const login = logins.find((l) => l.method === method);

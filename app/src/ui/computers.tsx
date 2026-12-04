@@ -828,7 +828,10 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
   const openTerm = () =>
     void ctx.run(async () => {
       const r = await api<{ command: string; opened: boolean }>('POST', `${base}/terminal`);
-      if (!r.opened) await copyText(r.command);
+      if (!r.opened) {
+        await copyText(r.command);
+        toast('Command copied. Paste it in a terminal.');
+      }
     });
 
   const total = storage?.totalBytes || s.sizeBytes || 0;

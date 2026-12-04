@@ -121,7 +121,7 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
             <h2 className="set-h">AI &amp; Usage</h2>
             <p className="set-intro">Plan limits, connected AIs, and the default model for new crew.</p>
           </div>
-          {ctx.acc.images && tab === 'images' && (
+          {ctx.acc.images && tab === 'images' && !view.localUnsupported && (
             <button className="btn small" onClick={() => setPage('browse')} data-browse>Browse models…</button>
           )}
         </div>
@@ -136,7 +136,7 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
           </div>
         )}
         {(!ctx.acc.images || tab === 'ai') && <MainAgentsSection ctx={ctx} />}
-        {ctx.acc.images && tab === 'images' && (
+        {ctx.acc.images && tab === 'images' && !view.localUnsupported && (
         <section className="im-kind" aria-label="Images">
         <p>Crew ask for an image and the one marked Default draws it. Any crew member can pick another in its settings.</p>
         {openai && (
@@ -158,9 +158,9 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
               <LocalRow key={m.id} m={m} radio={radio('local:' + m.id, m.state === 'ready', m.name)} act={act} onResume={() => setInstall(m)} />
             ))}
             {!local.length && (
-              <div className="grow">
-                <span className="frow-name"><span>No image models on this {MAC} yet</span></span>
-                <button className="btn small quiet" onClick={() => setPage('browse')}>Browse…</button>
+              <div className="grow" data-local-none>
+                <span className="frow-name"><span>{view.localUnsupported || `No image models on this ${MAC} yet`}</span></span>
+                {!view.localUnsupported && <button className="btn small quiet" onClick={() => setPage('browse')}>Browse…</button>}
               </div>
             )}
           </div>

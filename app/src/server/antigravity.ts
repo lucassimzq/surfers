@@ -25,6 +25,10 @@ export function agyMethod(home = os.homedir()): string {
 
 /** Whether agy keeps a Google sign-in in the Keychain. Looks only at the entry's name, never its secret. */
 function keychainHas(): Promise<boolean> {
+  // Windows: agy keeps it in Credential Manager, whose entries `cmdkey /list` names (never their secrets). When
+  // that can't be asked, the way it last signed in is taken at its word; a stale one fails the turn with agy's own error.
+  if (process.platform === 'win32')
+    return new Promise((resolve) => execFile('cmdkey.exe', ['/list'], { timeout: 5000, windowsHide: true }, (e, out) => resolve(e ? true : /antigravity/i.test(String(out)))));
   if (process.platform !== 'darwin') return Promise.resolve(false);
   return new Promise((resolve) => execFile('/usr/bin/security', ['find-generic-password', '-s', 'gemini', '-a', 'antigravity'], { timeout: 5000 }, (e) => resolve(!e)));
 }

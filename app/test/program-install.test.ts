@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { AGY_MANIFEST, installerLine, ProgramInstalls, runScript, scriptError, type ScriptRunner } from '../src/server/program-install';
-import { CLAUDE_SCRIPT, GROK_SCRIPT, INSTALL_PLAN } from '../src/shared/install-plan';
+import { AGY_SCRIPT_WIN, CLAUDE_SCRIPT, CLAUDE_SCRIPT_WIN, GROK_SCRIPT, GROK_SCRIPT_WIN, installPlans, installShell } from '../src/shared/install-plan';
 import { tarProgram } from '../src/server/platform.js';
+
+const INSTALL_PLAN = installPlans(false);
 
 // Skipped on Windows for now: checks the Mac installers (shell launcher, bash installer).
 const WIN = process.platform === 'win32';
@@ -118,6 +120,29 @@ describe('Antigravity CLI, downloaded by the app', () => {
     expect(intel[0]).toBe(AGY_MANIFEST + 'darwin_amd64.json');
   });
 
+  it('on Windows, gets Google’s Windows build (one .exe, nothing to unpack) and keeps it as agy.exe', async () => {
+    const exe = Buffer.from('MZ stand-in for agy.exe');
+    const url = 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.23/windows-x64/cli_windows_x64.exe';
+    const data = path.join(tmp, 'agy-win');
+    const seen: string[] = [];
+    const ins = new ProgramInstalls(data, { fx: agyServer(exe, { seen, url }), arch: 'x64', os: 'win32' });
+    expect(await done(ins, 'antigravity')).toBeUndefined();
+    expect(seen[0]).toBe(AGY_MANIFEST + 'windows_amd64.json');
+    expect(ins.ownAgy()).toBe(path.join(data, 'antigravity-cli', 'agy.exe'));
+    expect(fs.readFileSync(ins.ownAgy()!).equals(exe)).toBe(true);
+    expect(fs.readdirSync(path.join(data, 'antigravity-cli')).sort()).toEqual(['agy.exe', 'version']);
+    // A newer one replaces it.
+    const newer = Buffer.from('MZ a newer agy.exe');
+    await new ProgramInstalls(data, { fx: agyServer(newer, { url }), arch: 'x64', os: 'win32' }).install('antigravity');
+    expect(fs.readFileSync(ins.ownAgy()!).equals(newer)).toBe(true);
+    const arm: string[] = [];
+    await new ProgramInstalls(path.join(tmp, 'agy-win-arm'), { fx: agyServer(exe, { seen: arm, url }), arch: 'arm64', os: 'win32' }).install('antigravity');
+    expect(arm[0]).toBe(AGY_MANIFEST + 'windows_arm64.json');
+    // A bad checksum is thrown away there too, and other systems are told the truth.
+    expect((await done(new ProgramInstalls(path.join(tmp, 'agy-win-bad'), { fx: agyServer(exe, { url, badSum: true }), arch: 'x64', os: 'win32' }), 'antigravity'))?.error).toMatch(/didn’t match Google’s checksum/);
+    expect((await done(new ProgramInstalls(path.join(tmp, 'agy-linux'), { fx: agyServer(exe, { url }), arch: 'x64', os: 'linux' }), 'antigravity'))?.error).toMatch(/on a Mac or Windows only/);
+  });
+
   it('throws away a download that doesn’t match, and won’t download from anywhere but Google’s storage', async () => {
     const data = path.join(tmp, 'agy-bad');
     expect(await done(new ProgramInstalls(data, { fx: agyServer(agyTarball(), { badSum: true }), arch: 'arm64' }), 'antigravity')).toEqual({ state: 'failed', error: 'The download didn’t match Google’s checksum, so it was thrown away.' });
@@ -141,6 +166,30 @@ describe('Claude Code and Grok Build, with their makers’ scripts', () => {
     expect(INSTALL_PLAN.claude!.run).toBe(CLAUDE_SCRIPT);
     // Gemini runs nothing: the app downloads it.
     expect(INSTALL_PLAN.gemini!.run).toBeUndefined();
+  });
+
+  it('shows Windows its own steps: PowerShell commands, and no Mac, Terminal or bash', () => {
+    const win = installPlans(true);
+    expect(Object.keys(win).sort()).toEqual(Object.keys(INSTALL_PLAN).sort());
+    expect(win.claude!.run).toBe(CLAUDE_SCRIPT_WIN);
+    expect(win.grok!.run).toBe(GROK_SCRIPT_WIN);
+    expect(win.antigravity!.yourself).toBe(AGY_SCRIPT_WIN);
+    expect(installShell(true)).toBe('PowerShell');
+    for (const plan of Object.values(win)) {
+      const text = [...plan.steps, plan.run || '', plan.after, plan.yourself].join('\n');
+      expect(text).not.toMatch(/\bMac\b|Terminal|bash|install\.sh|~\//);
+    }
+    // And a Mac never sees the PowerShell ones.
+    for (const plan of Object.values(INSTALL_PLAN)) expect([plan.run || '', plan.yourself, plan.after].join('\n')).not.toMatch(/\birm\b|iex|\bPC\b|\.exe/);
+  });
+
+  it.skipIf(!WIN)('runs the PowerShell installers on Windows', async () => {
+    const ran: string[] = [];
+    const run: ScriptRunner = async (c) => (ran.push(c), { code: 0, out: 'Installed' });
+    const ins = new ProgramInstalls(path.join(tmp, 'd4w'), { run, find: async () => 'C:\\x.exe' });
+    expect(await done(ins, 'grok')).toBeUndefined();
+    expect(await done(ins, 'claude')).toBeUndefined();
+    expect(ran).toEqual([GROK_SCRIPT_WIN, CLAUDE_SCRIPT_WIN]);
   });
 
   it('fails when the script did but the program still isn’t found', async () => {

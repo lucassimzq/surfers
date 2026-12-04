@@ -18,7 +18,7 @@ describe('Connect sheet stages', () => {
   it('waits once the server says the sign-in is waiting', () => {
     expect(connectStage({ connected: false, starting: false, waiting: 'sign-in' })).toBe('waiting');
     expect(waitLine('codex')).toBe('Finish signing in, in your browser');
-    expect(waitLine('grok')).toBe('Finish signing in, in Terminal');
+    expect(waitLine('grok')).toBe(process.platform === 'win32' ? 'Finish signing in, in the console window' : 'Finish signing in, in Terminal');
     // Antigravity opens your browser itself, with no risk note before it.
     expect(busyLabel('antigravity')).toBe('Opening your browser…');
     expect(waitLine('antigravity')).toBe('Finish signing in, in your browser');

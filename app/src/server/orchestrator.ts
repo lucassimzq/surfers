@@ -24,7 +24,7 @@ import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget 
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
-import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC } from './platform.js';
+import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp } from './platform.js';
 import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
@@ -3185,7 +3185,7 @@ export class Orchestrator {
       if (native.enabled) {
         pr.autoMerge = { mode: 'host', method, headSha: pr.headSha, armedAt: Date.now() };
         pr.updatedAt = Date.now();
-        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your Mac sleeps.`;
+        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your ${MAC} sleeps.`;
         this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
         this.store.changed();
         this.schedulePrs();
@@ -3203,7 +3203,7 @@ export class Orchestrator {
         return { pr, mode: 'merged', note: `All checks already passed — merged pull request #${pr.number} (${method}).` };
       }
     }
-    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your Mac is awake.`;
+    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your ${MAC} is awake.`;
     this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
     this.store.changed();
     this.schedulePrs();
@@ -5812,7 +5812,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** Deletes a folder the app made, never anything outside its data folder. */
   private removeDir(dir: string) {
     if (!inside(this.store.dir, dir) || path.resolve(dir) === path.resolve(this.store.dir)) return;
-    fs.rmSync(dir, RM_TREE);
+    clearTemp(dir);
   }
 
   // ---------- helpers ----------
@@ -6306,7 +6306,8 @@ function writtenFiles(t: Task): { path: string; size: number }[] {
       } else if (d.isFile() && out.length < 200) {
         try {
           const st = fs.statSync(abs);
-          out.push({ path: path.relative(t.dir, abs), size: st.size, at: st.mtimeMs });
+          // Always with forward slashes, as the window and the iPhone split them (Windows reads them back fine).
+          out.push({ path: path.relative(t.dir, abs).split(path.sep).join('/'), size: st.size, at: st.mtimeMs });
         } catch {}
       }
     }

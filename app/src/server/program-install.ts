@@ -3,9 +3,10 @@
  * - Gemini CLI: Google's npm package is one bundled file with no dependencies, so the app downloads it itself
  *   (checked against npm's checksum), keeps it in its own folder and runs it with its own Node.js. No Homebrew,
  *   npm or Node needed on the Mac. A small launcher script makes it look like any other `gemini`.
- * - Antigravity CLI: Google's own build for this Mac, named by Google's update manifest with its sha512, downloaded
- *   from Google's storage, checked and kept in the app's folder as `agy`.
- * - Claude Code and Grok Build: the makers' own install scripts (shared/install-plan.ts), run without Terminal.
+ * - Antigravity CLI: Google's own build for this computer (a Mac or Windows), named by Google's update manifest with
+ *   its sha512, downloaded from Google's storage, checked and kept in the app's folder as `agy` (`agy.exe` on Windows).
+ * - Claude Code and Grok Build: the makers' own install scripts (shared/install-plan.ts), run without Terminal:
+ *   bash scripts on a Mac, PowerShell scripts on Windows.
  * Codex isn't here: its sign-in downloads it (openai.ts).
  */
 import { execFile } from 'node:child_process';
@@ -13,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentId } from '../shared/types.js';
-import { CLAUDE_SCRIPT, CLAUDE_SCRIPT_WIN, GROK_SCRIPT } from '../shared/install-plan.js';
+import { CLAUDE_SCRIPT, CLAUDE_SCRIPT_WIN, GROK_SCRIPT, GROK_SCRIPT_WIN } from '../shared/install-plan.js';
 import { isWin, RM_TREE, tarProgram } from './platform.js';
 
 export type Installable = 'gemini' | 'grok' | 'claude' | 'antigravity';
@@ -68,7 +69,7 @@ export const runScript: ScriptRunner = (command, timeout, onLine) =>
   });
 
 const SCRIPTS: Record<'grok' | 'claude', { command: string; host: string }> = {
-  grok: { command: GROK_SCRIPT, host: 'x.ai' },
+  grok: { command: isWin ? GROK_SCRIPT_WIN : GROK_SCRIPT, host: 'x.ai' },
   claude: { command: isWin ? CLAUDE_SCRIPT_WIN : CLAUDE_SCRIPT, host: 'claude.ai' },
 };
 
@@ -99,7 +100,7 @@ export class ProgramInstalls {
 
   constructor(
     dataDir: string,
-    private o: { fx?: typeof fetch; run?: ScriptRunner; fake?: boolean; node?: string; nodeVersion?: string; find?: (a: Installable) => Promise<string | undefined>; arch?: string } = {},
+    private o: { fx?: typeof fetch; run?: ScriptRunner; fake?: boolean; node?: string; nodeVersion?: string; find?: (a: Installable) => Promise<string | undefined>; arch?: string; os?: string } = {},
   ) {
     this.root = path.join(dataDir, 'gemini-cli');
     this.agyRoot = path.join(dataDir, 'antigravity-cli');
@@ -107,13 +108,22 @@ export class ProgramInstalls {
 
   /** The app's own Antigravity CLI, if it installed one. */
   ownAgy(): string | undefined {
-    const p = path.join(this.agyRoot, 'agy');
+    const p = path.join(this.agyRoot, this.agyFile());
     try {
       fs.accessSync(p, fs.constants.X_OK);
       return p;
     } catch {
       return undefined;
     }
+  }
+
+  /** Which system's build to get: this one's, unless a test names another. */
+  private get os(): string {
+    return this.o.os || process.platform;
+  }
+
+  private agyFile(): string {
+    return this.os === 'win32' ? 'agy.exe' : 'agy';
   }
 
   state(a: AgentId): InstallState | undefined {
@@ -172,13 +182,11 @@ export class ProgramInstalls {
     if (this.o.fake) return this.fakeWork(a);
     if (a === 'gemini') return this.downloadGemini();
     if (a === 'antigravity') return this.downloadAgy();
-    // Grok's installer is a bash script, with none for Windows that the app knows of.
-    if (isWin && a === 'grok' && !this.o.run) throw new Error('The app can’t install Grok on Windows yet. Install it yourself from x.ai/cli, then check again.');
     const s = SCRIPTS[a];
     const st = this.states.get(a)!;
     const r = await (this.o.run || runScript)(s.command, 10 * 60 * 1000, (line) => (st.note = line));
     if (r.code !== 0) throw new Error(scriptError(r.out, r.code, s.host));
-    if (this.o.find && !(await this.o.find(a))) throw new Error(`The installer finished, but the app can’t find ${a === 'grok' ? 'grok' : 'claude'}. Open a new Terminal and run it once, then check again.`);
+    if (this.o.find && !(await this.o.find(a))) throw new Error(`The installer finished, but the app can’t find ${a === 'grok' ? 'grok' : 'claude'}. Open a new ${isWin ? 'PowerShell window' : 'Terminal'} and run it once, then check again.`);
   }
 
   /** SURFERS_FAKE_INSTALL=fail makes it fail; SURFERS_FAKE_INSTALL_MS sets how long it takes. */
@@ -225,8 +233,10 @@ export class ProgramInstalls {
   }
 
   private async downloadAgy() {
-    if (process.platform !== 'darwin' && !this.o.arch) throw new Error(`The app installs Antigravity CLI on a Mac only. Install it yourself from antigravity.google.`);
-    const arch = (this.o.arch || process.arch) === 'arm64' ? 'darwin_arm64' : 'darwin_amd64';
+    // Google names its builds by system and chip. Windows gets one .exe; a Mac gets a .tar.gz with the program inside.
+    const win = this.os === 'win32';
+    if (!win && this.os !== 'darwin') throw new Error('The app installs Antigravity CLI on a Mac or Windows only. Install it yourself from antigravity.google/download.');
+    const arch = `${win ? 'windows' : 'darwin'}_${(this.o.arch || process.arch) === 'arm64' ? 'arm64' : 'amd64'}`;
     const fx = this.o.fx || fetch;
     const tmp = path.join(this.agyRoot, `.download-${process.pid}`);
     try {
@@ -243,15 +253,25 @@ export class ProgramInstalls {
       if (!/^[0-9a-f]{128}$/.test(want) || !url.startsWith(AGY_FROM)) throw new Error('Google’s manifest had no checksum or pointed somewhere unexpected, so nothing was downloaded');
       fs.rmSync(tmp, RM_TREE);
       fs.mkdirSync(tmp, { recursive: true });
-      const tgz = path.join(tmp, 'agy.tar.gz');
-      const got = await this.download('antigravity', url, tgz);
-      if (got.hex !== want) throw new Error('The download didn’t match Google’s checksum, so it was thrown away.');
-      await new Promise<void>((resolve, reject) => execFile(tarProgram(), ['-xzf', tgz, '-C', tmp], (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
-      fs.rmSync(tgz);
-      const bin = ['antigravity', 'agy'].map((n) => path.join(tmp, n)).find((p) => fs.existsSync(p));
+      const packed = /\.(tar\.gz|tgz)$/i.test(url.split('?')[0]);
+      const got = path.join(tmp, packed ? 'agy.tar.gz' : 'download.exe');
+      if ((await this.download('antigravity', url, got)).hex !== want) throw new Error('The download didn’t match Google’s checksum, so it was thrown away.');
+      let bin: string | undefined = got;
+      if (packed) {
+        await new Promise<void>((resolve, reject) => execFile(tarProgram(), ['-xzf', got, '-C', tmp], { windowsHide: true }, (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
+        fs.rmSync(got);
+        bin = ['antigravity', 'agy', 'antigravity.exe', 'agy.exe'].map((n) => path.join(tmp, n)).find((p) => fs.existsSync(p));
+      } else if (!/\.exe$/i.test(url.split('?')[0])) bin = undefined;
       if (!bin) throw new Error('Antigravity CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
       fs.chmodSync(bin, 0o755);
-      fs.renameSync(bin, path.join(this.agyRoot, 'agy'));
+      const dest = path.join(this.agyRoot, this.agyFile());
+      try {
+        fs.renameSync(bin, dest);
+      } catch (e) {
+        // Windows won't replace a program that is running.
+        if ((e as NodeJS.ErrnoException).code === 'EPERM' || (e as NodeJS.ErrnoException).code === 'EBUSY') throw new Error('Antigravity CLI is in use, so it couldn’t be replaced. Stop its tasks and try again.');
+        throw e;
+      }
       if (info.version) fs.writeFileSync(path.join(this.agyRoot, 'version'), String(info.version));
     } finally {
       fs.rmSync(tmp, RM_TREE);

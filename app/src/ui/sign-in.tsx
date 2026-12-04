@@ -57,7 +57,8 @@ export function reviewDevice(id: string) {
 }
 
 export const METHOD_NAME: Record<RelayMethod, string> = { apple: 'Apple', google: 'Google', email: 'Email' };
-const KIND_NAME = { iphone: 'iPhone', mac: 'Mac', computer: 'computer' } as const;
+// Kind 'mac' is any desktop: a Windows PC signs in as one too (the iPhone finds the desktop by it). Its model line says which.
+const KIND_NAME = { iphone: 'iPhone', mac: 'computer', computer: 'computer' } as const;
 
 /** What Surfers counts, word for word on the welcome, in Settings and on the iPhone. */
 export function CountsList() {

@@ -15,6 +15,7 @@ import path from 'node:path';
 import { HttpError } from './store.js';
 import { SandboxPage, describeFields, type ScrollDistance } from './sandbox-page.js';
 import { Desktop, shotScript } from './desktop.js';
+import { isWin, launchApart, openConsole } from './platform.js';
 import type { ExternalContainer, SandboxActivity, SandboxActor, SandboxExecResult, SandboxImage, SandboxStorageInfo, SandboxView, SandboxViewport, ToolState } from '../shared/types.js';
 
 // fonts-noto-cjk: Chinese, Japanese and Korean. Without it Chromium shows empty boxes for them.
@@ -320,6 +321,28 @@ const IMAGE_NAMES: Record<SandboxImage, string> = {
   office: 'Chromium and office apps',
 };
 
+/** Docker Desktop's program on Windows, where its installer puts it. */
+function dockerDesktopExe(): string | undefined {
+  for (const root of [process.env.ProgramFiles, process.env.ProgramW6432, process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) {
+    const p = root && path.join(root, 'Docker', 'Docker', 'Docker Desktop.exe');
+    if (p && fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
+
+/** Whether the app can open Docker's app itself: any of them on a Mac, Docker Desktop on Windows. */
+function canOpenDocker(app: string): boolean {
+  if (process.platform === 'darwin') return true;
+  return isWin && app === 'Docker Desktop' && !!dockerDesktopExe();
+}
+
+/** Opens OrbStack or Docker Desktop, without waiting for Docker to answer. */
+async function openDockerApp(app: string): Promise<void> {
+  if (!isWin) return void (await run('open', ['-a', app === 'Docker Desktop' ? 'Docker' : app], { timeout: 15_000 }));
+  // Its own window, living on by itself: not tied to this server.
+  if (!launchApart({ file: dockerDesktopExe()! })) spawn(dockerDesktopExe()!, [], { detached: true, stdio: 'ignore' }).unref();
+}
+
 export class Sandboxes {
   private installing = new Map<string, Installing>();
   private tickets = new Map<string, Ticket>();
@@ -372,7 +395,7 @@ export class Sandboxes {
 
   async docker(): Promise<ToolState> {
     const app = await this.engineApp();
-    const extra = { ...(app ? { app } : {}), ...(app && process.platform === 'darwin' ? { canOpen: true } : {}) };
+    const extra = { ...(app ? { app } : {}), ...(app && canOpenDocker(app) ? { canOpen: true } : {}) };
     try {
       await run(this.bin, ['version', '--format', '{{.Server.Version}}'], { timeout: 8000 });
       return { state: 'ok', ...extra };
@@ -396,6 +419,8 @@ export class Sandboxes {
     if (/orbstack/i.test(ctx)) app = 'OrbStack';
     else if (/^desktop-linux$/.test(ctx)) app = 'Docker Desktop';
     else if (/colima/i.test(ctx)) app = null;
+    // Windows: Docker Desktop calls its context "default" on some setups; the program being there says it's the one.
+    else if (isWin && dockerDesktopExe()) app = 'Docker Desktop';
     else if (process.platform === 'darwin' && fs.existsSync('/Applications/OrbStack.app') && !fs.existsSync('/Applications/Docker.app')) app = 'OrbStack';
     else if (process.platform === 'darwin' && fs.existsSync('/Applications/Docker.app')) app = 'Docker Desktop';
     // Only remember a sure answer: the CLI may not be found yet on a first run.
@@ -420,7 +445,7 @@ export class Sandboxes {
     this.wakingDockerPromise = (async () => {
       this.onChange();
       try {
-        await run('open', ['-a', app === 'Docker Desktop' ? 'Docker' : app], { timeout: 15_000 });
+        await openDockerApp(app);
         const deadline = Date.now() + timeoutMs;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 1000));
@@ -440,8 +465,8 @@ export class Sandboxes {
   /** Opens OrbStack or Docker Desktop. With `start`, starts that sandbox as soon as Docker answers (up to 2 minutes). */
   async openDocker(start?: string): Promise<{ ok: true }> {
     const app = await this.engineApp();
-    if (!app || process.platform !== 'darwin') throw new HttpError(400, 'Open Docker yourself, then try again');
-    await run('open', ['-a', app === 'Docker Desktop' ? 'Docker' : app], { timeout: 15_000 });
+    if (!app || !canOpenDocker(app)) throw new HttpError(400, 'Open Docker yourself, then try again');
+    await openDockerApp(app);
     this.onChange();
     void (async () => {
       for (let i = 0; i < 120; i++) {
@@ -1281,11 +1306,12 @@ export class Sandboxes {
     });
   }
 
-  /** Opens macOS Terminal attached to the sandbox shell, or returns the command to run. */
+  /** Opens Terminal (a console window on Windows) attached to the sandbox shell, or returns the command to run. */
   async openTerminal(id: string): Promise<{ command: string; opened: boolean }> {
     const c = await this.cname(id);
     const saved = this.loadKnown().sandboxes.find((k) => k.id === id);
     const command = saved?.attached ? `docker exec -it ${c} sh` : `docker exec -it -u agent ${c} bash`;
+    if (isWin) return new Promise((resolve) => openConsole({ command }, (e) => resolve({ command, opened: !e })));
     if (process.platform !== 'darwin') return { command, opened: false };
     const escaped = command.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     await run('osascript', ['-e', `tell application "Terminal" to do script "${escaped}"`, '-e', 'tell application "Terminal" to activate'], { timeout: 10_000 }).catch(() => undefined);

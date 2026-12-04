@@ -9,17 +9,23 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RM_TREE, MAC } from './platform.js';
+import { isWin, RM_TREE, tarProgram, MAC } from './platform.js';
 
 export const GRAFANA_MCP_VERSION = '2.3.0';
 /** From mcp-grafana_<version>_checksums.txt on Grafana's GitHub release. */
 const BUILDS: Record<string, { asset: string; sha256: string }> = {
-  arm64: { asset: 'mcp-grafana_Darwin_arm64.tar.gz', sha256: 'f62f4ab218c1778b5e34aa6bd135c8e28be95571c3404c959844bc310100e584' },
-  x64: { asset: 'mcp-grafana_Darwin_x86_64.tar.gz', sha256: '544d082c37e3c43154951131119a75a73a700faf2a4244fbc7a129d4a689aeb1' },
+  'darwin-arm64': { asset: 'mcp-grafana_Darwin_arm64.tar.gz', sha256: 'f62f4ab218c1778b5e34aa6bd135c8e28be95571c3404c959844bc310100e584' },
+  'darwin-x64': { asset: 'mcp-grafana_Darwin_x86_64.tar.gz', sha256: '544d082c37e3c43154951131119a75a73a700faf2a4244fbc7a129d4a689aeb1' },
+  // Windows builds come as a .zip with mcp-grafana.exe inside.
+  'win32-arm64': { asset: 'mcp-grafana_Windows_arm64.zip', sha256: 'ae003c1fe75b707d4a53d4ddbb3cc0593747c22db4b27332e3d6c7a463fcc492' },
+  'win32-x64': { asset: 'mcp-grafana_Windows_x86_64.zip', sha256: '13049249ff4e5251ee60ba38ea47e6aba96c20939fbf133915b482a93827edfe' },
 };
 
-export function grafanaBuildUrl(arch = process.arch): { url: string; sha256: string } | undefined {
-  const b = BUILDS[arch];
+/** The program's file name inside the download and in the app's folder. */
+const PROGRAM = isWin ? 'mcp-grafana.exe' : 'mcp-grafana';
+
+export function grafanaBuildUrl(arch: string = process.arch, platform: string = process.platform): { url: string; sha256: string } | undefined {
+  const b = BUILDS[`${platform}-${arch}`];
   return b && { url: `https://github.com/grafana/mcp-grafana/releases/download/v${GRAFANA_MCP_VERSION}/${b.asset}`, sha256: b.sha256 };
 }
 
@@ -109,7 +115,8 @@ const download: Downloader = async (url) => {
 };
 
 function untar(file: string, dir: string): Promise<void> {
-  return new Promise((resolve, reject) => execFile('/usr/bin/tar', ['-xzf', file, '-C', dir, 'mcp-grafana'], { timeout: 60_000 }, (e) => (e ? reject(e) : resolve())));
+  // Windows' own tar reads .zip files too; -xf works out which kind it got.
+  return new Promise((resolve, reject) => execFile(tarProgram(), ['-xf', file, '-C', dir, PROGRAM], { timeout: 60_000, windowsHide: true }, (e) => (e ? reject(e) : resolve())));
 }
 
 /** Gets Grafana's server once into the app's folder and returns its path. Calls at the same time share one download. */
@@ -122,7 +129,7 @@ export class GrafanaProgram {
   ) {}
 
   get file() {
-    return path.join(this.root, 'mcp-grafana', GRAFANA_MCP_VERSION, 'mcp-grafana');
+    return path.join(this.root, 'mcp-grafana', GRAFANA_MCP_VERSION, PROGRAM);
   }
 
   ensure(): Promise<string> {
@@ -147,9 +154,9 @@ export class GrafanaProgram {
       const tgz = path.join(tmp, 'build.tar.gz');
       fs.writeFileSync(tgz, data);
       await untar(tgz, tmp);
-      fs.chmodSync(path.join(tmp, 'mcp-grafana'), 0o755);
+      fs.chmodSync(path.join(tmp, PROGRAM), 0o755);
       fs.mkdirSync(dir, { recursive: true });
-      fs.renameSync(path.join(tmp, 'mcp-grafana'), this.file);
+      fs.renameSync(path.join(tmp, PROGRAM), this.file);
     } finally {
       fs.rmSync(tmp, RM_TREE);
     }

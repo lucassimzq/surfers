@@ -29,7 +29,7 @@ import { RpcProcess } from './jsonrpc.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
-import { RM_TREE, MAC } from './platform.js';
+import { clearTemp, MAC } from './platform.js';
 
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -240,7 +240,7 @@ export class AcpEngine implements Engine {
     } finally {
       signal.removeEventListener('abort', stop);
       rpc.stop();
-      fs.rmSync(dir, RM_TREE);
+      clearTemp(dir);
     }
   }
 
@@ -255,7 +255,7 @@ export class AcpEngine implements Engine {
       await rpc.request('logout', {}, 30_000);
     } finally {
       rpc.stop();
-      fs.rmSync(dir, RM_TREE);
+      clearTemp(dir);
     }
   }
 
@@ -267,7 +267,7 @@ export class AcpEngine implements Engine {
       return acpModels(await rpc.request('session/new', { cwd: dir, mcpServers: [] }, 60_000));
     } finally {
       rpc.stop();
-      fs.rmSync(dir, RM_TREE);
+      clearTemp(dir);
     }
   }
 

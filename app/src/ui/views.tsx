@@ -45,7 +45,7 @@ import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
-import { keys, SHOW_IN_FINDER, MAC } from './platform';
+import { keys, SHOW_IN_FINDER, MAC, shortHome, homeExample } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
 function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
@@ -2042,7 +2042,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
       <span className="access-ic"><Icon name={icon} size={18} sw={1.5} /></span>
       <div className="access-main">
         <b>{folder ? folder.name : title}</b>
-        <span className="access-why">{folder ? folder.path.replace(/^\/(Users|home)\/[^/]+/, '~') : a.why}</span>
+        <span className="access-why">{folder ? shortHome(folder.path) : a.why}</span>
         {folder ? (
           <span className="answers">
             <button className="btn quiet" onClick={() => void send({ path: folder.path, canChange: false })}>Read only</button>
@@ -2050,7 +2050,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
           </span>
         ) : typing ? (
           <span className="answers access-path">
-            <input autoFocus className="mono" placeholder="~/Documents/Finance" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && typed()} aria-label="Folder path" />
+            <input autoFocus className="mono" placeholder={homeExample('Documents/Finance')} value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && typed()} aria-label="Folder path" />
             <button className="btn" disabled={!path.trim()} onClick={typed}>Use it</button>
           </span>
         ) : a.kind === 'computer' && sandboxes.length > 0 ? (

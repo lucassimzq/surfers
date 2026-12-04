@@ -654,7 +654,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
             )}
           </div>
           {s.kind === 'local' && <p className="faint set-note">Secrets are passed to the program as environment variables.</p>}
-          {s.auth === 'oauth' && <p className="faint set-note">Your sign-in is kept in {vault('the macOS Keychain')}. Agents never see it. Signing out removes it from this Mac.</p>}
+          {s.auth === 'oauth' && <p className="faint set-note">Your sign-in is kept in {vault('the macOS Keychain')}. Agents never see it. Signing out removes it from this {MAC}.</p>}
         </div>
         <div className="set-two">
           <div>

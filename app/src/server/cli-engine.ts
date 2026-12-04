@@ -31,7 +31,7 @@ import { installDirs, isWin, killTree, pathDirs, programFile, realPath, RM_TREE,
 const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
 const DROP_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_CLIENT_APP'];
-const SIGN_IN_HINT = "Claude Code isn't signed in. In Settings, Accounts, choose Sign in to open Terminal, then follow Claude Code's sign-in.";
+const SIGN_IN_HINT = `Claude Code isn't signed in. In Settings, Accounts, choose Sign in to open ${isWin ? 'a console window' : 'Terminal'}, then follow Claude Code's sign-in.`;
 
 export function claudeEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
@@ -436,7 +436,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
   let r: RunResult;
   if (install === 'homebrew') {
     const brew = brewPath();
-    if (!brew) return { error: "Couldn't find Homebrew. Run brew upgrade claude-code in Terminal." };
+    if (!brew) return { error: "Couldn't find Homebrew. Run brew upgrade claude-code in Terminal." }; // Homebrew installs are Mac only
     r = await run(brew, ['upgrade', '--cask', cask || 'claude-code'], 5 * 60 * 1000);
   } else if (install === 'native' || install === 'npm') {
     r = await run(activeBin, ['update'], 5 * 60 * 1000);
