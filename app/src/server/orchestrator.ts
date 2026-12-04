@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
@@ -1008,6 +1008,19 @@ export class Orchestrator {
     for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
 
+  /**
+   * The lead sent a task a message: a tagged card in its chat, so you can find the task (it hangs under from, your
+   * message the turn answers). Once per task and message; none for a task this turn started under that message.
+   */
+  private sentCard(p: Project, t: Task, how: CardSent, from?: string) {
+    if (t.threadId || (from && t.fromMessageId === from)) return;
+    const chat = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && !m.groupId);
+    // Under your message: one per task. With no message of yours (a hand-off): not twice in a row.
+    const same = from ? chat.some((m) => m.cardSent && m.cardTaskId === t.id && m.cardFrom === from) : (() => { const last = chat[chat.length - 1]; return !!last?.cardSent && last.cardTaskId === t.id; })();
+    if (same) return;
+    this.addMessage({ projectId: p.id, role: 'card', text: '', cardTaskId: t.id, cardSent: how, ...(from ? { cardFrom: from } : {}) });
+  }
+
   /** from: your message this turn answers, so a task it starts hangs under it in the chat as a thread. */
   private leadTools(p: Project, choices: TaskAgentChoice[], from?: string): ToolSpec[] {
     return [
@@ -1054,7 +1067,11 @@ export class Orchestrator {
           if (h?.task.id === t.id) h.sentBack = true;
           // Signed with the crew member's name, as the Mac shows it (older saved ones say "From the lead").
           this.sendTask(t.id, a.text, 'From ' + p.name);
-          return was === 'done' ? 'Sent. The task was Resolved, so it reopened and picks up where it left off.' : 'Sent.';
+          // Sent back to the task that passed the request on: you're in that task, so the lead chat needs no card.
+          if (h?.task.id !== t.id) this.sentCard(p, t, was === 'done' ? 'reopened' : 'sent', from);
+          return was === 'done'
+            ? `Sent. "${t.title}" was Resolved, so it reopened and picks up where it left off. Its card shows in the chat; name it by its title when you tell the owner.`
+            : 'Sent.';
         },
       },
       {

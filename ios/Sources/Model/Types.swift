@@ -657,6 +657,11 @@ struct Message: Decodable, Identifiable, Hashable {
     let role: String
     let text: String
     var cardTaskId: String?
+    /// For role "card" in a bot's chat: the lead sent this task a message rather than starting it, "reopened" (it was
+    /// Resolved) or "sent". The task's row or card is tagged with it.
+    var cardSent: String?
+    /// For a cardSent card: your message the lead was answering, so the task hangs under it like a started one.
+    var cardFrom: String?
     var run: Run?
     var attachments: [Attachment]?
     /// For role "memory": a note an agent saved, changed or removed, with Edit and Undo.

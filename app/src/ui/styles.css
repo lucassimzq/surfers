@@ -3402,3 +3402,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .seg-bar button.on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
 .gh-repo-list { max-height: 210px; overflow-y: auto; }
 
+
+/* A task the lead sent a message to rather than started (Message.cardSent): Reopened or Sent, before its title. */
+.sent-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11.5px; line-height: 20px; font-weight: 600; color: var(--ink2); background: color-mix(in srgb, var(--ink) 8%, transparent); white-space: nowrap; }
+.sent-tag.reopened { color: var(--work); background: color-mix(in srgb, var(--work) 14%, transparent); }
+.bthread-head { display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; margin-top: 2px; }
+.bthread-head .bthread-title { margin-top: 0; min-width: 0; }

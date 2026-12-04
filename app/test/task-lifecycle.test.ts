@@ -10,6 +10,7 @@ import { FileSecrets } from '../src/server/secrets';
 import { cleanChecklist, noPrWanted } from '../src/server/orchestrator';
 import { checklistCount, nextCardPlace } from '../src/shared/next-steps';
 import { prOfTask } from '../src/shared/pr-status';
+import { botThreads, sentKey } from '../src/shared/bot-threads';
 import type { Message, PullRequest, Task } from '../src/shared/types';
 
 /* Automatic Done, the Fixed and left list, the agent's next steps, and reopening a Done task by writing to it. */
@@ -1112,14 +1113,38 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
     expect(lead.system).toContain('send it to that task with message_task instead of starting a new one');
     expect(lead.system).toContain('Use close_task only when the owner asks');
     const said = await text(toolOf(lead, 'message_task').run({ task_id: t.id, text: 'Add the pricing page too' }));
-    expect(said).toBe('Sent. The task was Resolved, so it reopened and picks up where it left off.');
+    expect(said).toBe(`Sent. "${t.title}" was Resolved, so it reopened and picks up where it left off. Its card shows in the chat; name it by its title when you tell the owner.`);
     await app.orch.idle();
+    // That turn started the task under the same message of yours: it already hangs there, so no second card.
+    expect((await state()).messages.some((m: Message) => m.cardSent)).toBe(false);
     const msgs = (await state()).messages.filter((m: Message) => m.taskId === t.id);
     // Signed with the crew member's name, as the Mac calls it, not "the lead".
     expect(msgs.some((m: Message) => m.role === 'user' && m.text === `From ${p.name}: Add the pricing page too`)).toBe(true);
     expect(msgs.some((m: Message) => /^From the lead:/.test(m.text))).toBe(false);
     expect(msgs.some((m: Message) => m.role === 'system' && m.text === 'Reopened')).toBe(true);
     expect(taskTurns().at(-1)!.prompt).toContain('Add the pricing page too');
+  });
+
+  it('leaves a tagged card under your message when the lead reopens or messages a task', async () => {
+    const p = await project('none');
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'design a feature' });
+    await app.orch.idle();
+    const t = (await state()).tasks[0];
+    await app.orch.resolveTask(t.id);
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'the feature needs a pricing page' });
+    await app.orch.idle();
+    const ask = (await state()).messages.find((m: Message) => m.role === 'user' && m.text === 'the feature needs a pricing page')!;
+    const lead = engine.reqs.filter((r) => r.role === 'lead').at(-1)!;
+    await text(toolOf(lead, 'message_task').run({ task_id: t.id, text: 'Add the pricing page' }));
+    // Twice in the same turn: still one card.
+    expect(await text(toolOf(lead, 'message_task').run({ task_id: t.id, text: 'And a FAQ' }))).toBe('Sent.');
+    const cards = (await state()).messages.filter((m: Message) => m.role === 'card' && m.cardSent);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ cardTaskId: t.id, cardSent: 'reopened', cardFrom: ask.id });
+    const s = await state();
+    const out = botThreads(s.messages.filter((m: Message) => m.projectId === p.id && !m.taskId), s.tasks);
+    expect(out.under.get(ask.id)?.map((x: Task) => x.id)).toEqual([t.id]);
+    expect(out.sent.get(sentKey(ask.id, t.id))).toBe('reopened');
   });
 
   it('reopens through the phone message endpoint the same way, and waits Ready with your change', async () => {
