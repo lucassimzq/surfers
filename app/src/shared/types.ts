@@ -632,6 +632,13 @@ export interface Message {
   text: string;
   /** For role 'card': the task shown. */
   cardTaskId?: string;
+  /**
+   * For role 'card' in a lead or bot chat: the lead sent this task a message (message_task) rather than starting it.
+   * 'reopened' when the task was Resolved and reopened, 'sent' otherwise. The chat tags the task's row with it.
+   */
+  cardSent?: CardSent;
+  /** For a cardSent card: your message the lead was answering, so the task hangs under it like a started one. */
+  cardFrom?: string;
   /** For role 'run': what the agent did during one turn, in phases. */
   run?: Run;
   /** For role 'user': files you attached. For role 'image': the image an agent made (text is its prompt). For role 'artifact': the page itself. */
@@ -816,6 +823,9 @@ export interface Thread {
 }
 
 export type MessageDelivery = 'queued' | 'read';
+
+/** How the lead reached a task it didn't start (Message.cardSent): it reopened a Resolved one, or sent an open one a message. */
+export type CardSent = 'reopened' | 'sent';
 
 /** When a queued prompt should run: 'next' after the current turn, 'scheduled' at runAt, 'after_task' when another task finishes, or 'paused' until resumed. */
 export type QueuedPromptKind = 'next' | 'scheduled' | 'after_task' | 'paused';

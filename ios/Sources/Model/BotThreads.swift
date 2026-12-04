@@ -10,10 +10,16 @@ enum BotThreads {
         var under: [String: [String]] = [:]
         /// Card messages shown under a message instead, so the chat leaves them out.
         var hidden: Set<String> = []
+        /// Tasks the lead sent a message to rather than started (sentKey(message, task)) → "reopened" or "sent".
+        var sent: [String: String] = [:]
     }
 
+    /// The key of Layout.sent: your message and the task hanging under it.
+    static func sentKey(_ msgId: String, _ taskId: String) -> String { msgId + " " + taskId }
+
     /// A task hangs under the message it came from (fromMessageId); an older task without one hangs under your message
-    /// right before its card. A task a routine or another task started keeps its card.
+    /// right before its card. A task a routine or another task started keeps its card. A task the lead sent a message to
+    /// (cardSent) also hangs under your message that led there, tagged; with no such message it keeps its tagged card.
     static func layout(_ msgs: [Message], tasks: [AgentTask]) -> Layout {
         var out = Layout()
         let byId = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -22,7 +28,17 @@ enum BotThreads {
         var lastYours = ""
         for m in msgs {
             if m.role == "user" { lastYours = m.id }
-            guard m.role == "card", let tid = m.cardTaskId, let t = byId[tid], t.threadId == nil, !placed.contains(t.id) else { continue }
+            guard m.role == "card", let tid = m.cardTaskId, let t = byId[tid], t.threadId == nil else { continue }
+            if let how = m.cardSent, !how.isEmpty {
+                // The lead sent it a message: it hangs under your message that led there too, tagged, unless it's there.
+                guard let from = m.cardFrom, yours.contains(from) else { continue }
+                out.hidden.insert(m.id)
+                if out.under[from]?.contains(t.id) == true { continue }
+                out.sent[sentKey(from, t.id)] = how
+                out.under[from, default: []].append(t.id)
+                continue
+            }
+            guard !placed.contains(t.id) else { continue }
             let host: String
             if let from = t.fromMessageId, !from.isEmpty {
                 host = yours.contains(from) ? from : ""

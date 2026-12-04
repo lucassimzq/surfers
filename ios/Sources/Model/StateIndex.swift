@@ -32,6 +32,8 @@ final class StateIndex {
         var artifactVersions: [String: Int] = [:]
         /// A bot's chat: your message id -> the tasks hanging under it as threads (BotThreads). Empty in task chats.
         var threadsUnder: [String: [String]] = [:]
+        /// A bot's chat: BotThreads.sentKey(message, task) -> "reopened" or "sent", for tasks the lead messaged.
+        var threadsSent: [String: String] = [:]
         /// What its screen lays out, once it has been opened (StateIndex.watching). Set only when it differs.
         private(set) var look: ChatLook?
         /// What the screen around the list reads (ChatLook.ends): set with the look, only when it differs.
@@ -272,6 +274,7 @@ final class StateIndex {
         var firstAsk: String?
         var chatMessages: [String: [Message]]
         var chatThreads: [String: [String: [String]]] = [:]
+        var chatSent: [String: [String: String]] = [:]
         /// The looks of the chats you have opened (ChatLook), by chat key.
         var chatLooks: [String: ChatLook] = [:]
         var chatArtifactVersions: [String: [String: Int]]
@@ -430,12 +433,14 @@ final class StateIndex {
 
         // A bot's chat works like a group: work hangs under the message of yours that asked for it, so its card leaves the list.
         var chatThreads: [String: [String: [String]]] = [:]
+        var chatSent: [String: [String: String]] = [:]
         for p in snap.projects {
             let key = "p:" + p.id
             guard let msgs = chatMessages[key] else { continue }
             let bt = BotThreads.layout(msgs, tasks: ownTasksByProject[p.id] ?? [])
             guard !bt.under.isEmpty else { continue }
             chatThreads[key] = bt.under
+            if !bt.sent.isEmpty { chatSent[key] = bt.sent }
             chatMessages[key] = msgs.filter { !bt.hidden.contains($0.id) }
         }
 
@@ -545,6 +550,7 @@ final class StateIndex {
             firstAsk: snap.tasks.filter { $0.status == "needs" && $0.question?.kind == "permission" }.min { $0.createdAt < $1.createdAt }?.id,
             chatMessages: chatMessages,
             chatThreads: chatThreads,
+            chatSent: chatSent,
             chatLooks: chatLooks,
             chatArtifactVersions: chatArtifactVersions,
             artifactVersionsById: artifactVersionsById,
@@ -587,7 +593,7 @@ final class StateIndex {
         var t = Touched(base: base)
         for (id, data) in new.tasks where old.tasks[id] != data { t.tasks.insert(id) }
         for (key, msgs) in new.chatMessages
-        where old.chatMessages[key] != msgs || old.chatArtifactVersions[key] != new.chatArtifactVersions[key] || old.chatThreads[key] != new.chatThreads[key] {
+        where old.chatMessages[key] != msgs || old.chatArtifactVersions[key] != new.chatArtifactVersions[key] || old.chatThreads[key] != new.chatThreads[key] || old.chatSent[key] != new.chatSent[key] {
             t.chats.insert(key)
         }
         for (key, look) in new.chatLooks where old.chatLooks[key] != look { t.chats.insert(key) }
@@ -636,6 +642,8 @@ final class StateIndex {
             if slice.artifactVersions != vers { slice.artifactVersions = vers }
             let under = c.chatThreads[key] ?? [:]
             if slice.threadsUnder != under { slice.threadsUnder = under }
+            let sent = c.chatSent[key] ?? [:]
+            if slice.threadsSent != sent { slice.threadsSent = sent }
         }
         for (key, look) in c.chatLooks where only?.chats.contains(key) ?? true {
             chat(key).take(look)
@@ -646,6 +654,7 @@ final class StateIndex {
                 if !slice.messages.isEmpty { slice.messages = [] }
                 if !slice.artifactVersions.isEmpty { slice.artifactVersions = [:] }
                 if !slice.threadsUnder.isEmpty { slice.threadsUnder = [:] }
+                if !slice.threadsSent.isEmpty { slice.threadsSent = [:] }
             }
         }
 
