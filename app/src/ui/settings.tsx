@@ -16,7 +16,7 @@ import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { AgentMark } from './agents';
 import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
 import { Foam } from './surf';
-import { SHOW_IN_FINDER, vault, MAC } from './platform';
+import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
 
 export type SettingsSection = 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
@@ -409,7 +409,7 @@ function CliBridgeCard() {
   return (
     <div style={{ marginTop: 18 }}>
       <div className="gcap">
-        <span>Terminal &amp; external agents</span>
+        <span>{isMac ? 'Terminal' : 'Command line'} &amp; external agents</span>
         <span>Local bridge</span>
       </div>
       <div className="group">

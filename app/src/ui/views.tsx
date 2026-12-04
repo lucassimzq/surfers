@@ -45,7 +45,7 @@ import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
-import { keys, SHOW_IN_FINDER, MAC, shortHome, homeExample } from './platform';
+import { keys, SHOW_IN_FINDER, MAC, shortHome, homeExample, drag, isMac } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
 function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
@@ -1474,7 +1474,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
       <aside ref={panelRef} className={'g-panel task-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Task: ' + t.title}>
-        <header className="g-phead" data-tauri-drag-region="deep">
+        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
             <Icon name="back" size={16} />
@@ -1920,7 +1920,7 @@ export function taskMenu(ctx: Ctx, t: Task): MenuItem[] {
     ...(hasFolder ? [{ label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
     // Was under the branch chip in the task header, which now shows the task's pull requests.
     ...(live ? [{ label: 'Open in VS Code', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/editor`, { folder: live.folderName })) }] : []),
-    ...(live ? [{ label: 'Open in Terminal', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/terminal`, { folder: live.folderName })) }] : []),
+    ...(live ? [{ label: isMac ? 'Open in Terminal' : 'Open in a console window', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/terminal`, { folder: live.folderName })) }] : []),
     '-',
     ...(t.status !== 'done' ? [{ label: 'Mark as resolved', run: () => resolveTask(ctx, t) }] : []),
     { label: 'Stop task', disabled: !running, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/stop`)) },

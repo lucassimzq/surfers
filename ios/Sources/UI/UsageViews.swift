@@ -170,7 +170,7 @@ struct UsageSheet: View {
 
     private func footnote(_ now: Date) -> String {
         let checked = usage.checkedAt.map { " · checked " + Words.reset($0, now: now) } ?? ""
-        return "From " + source + " on your Mac" + checked
+        return "From " + source + " on your \(Desktop.word)" + checked
     }
 
     private func resets(_ w: PlanWindow, _ now: Date, relative: Bool = false) -> String {

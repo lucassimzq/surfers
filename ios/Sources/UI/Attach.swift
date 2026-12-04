@@ -79,7 +79,7 @@ extension AppStore {
             }
             draftFiles[key, default: []].append(p)
             guard p.uploading, let api else {
-                if p.uploading { update(key, p.id) { $0.state = .failed("Can't reach your Mac") } }
+                if p.uploading { update(key, p.id) { $0.state = .failed("Can't reach your \(Desktop.word)") } }
                 continue
             }
             let id = p.id

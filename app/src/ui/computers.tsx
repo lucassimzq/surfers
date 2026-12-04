@@ -16,7 +16,7 @@ import { Glide, usePresence } from './motion';
 import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { LIVE, screenStep } from './screen-watch';
 import { Foam } from './surf';
-import { MAC } from './platform';
+import { MAC, isMac, altGr } from './platform';
 
 export const IMAGES: { id: SandboxImage; name: string; sub: string }[] = [
   { id: 'chromium', name: 'Chromium desktop', sub: 'Debian, a light desktop and Chromium' },
@@ -205,6 +205,9 @@ export function stateLabel(s: SandboxView): string {
 }
 
 /** What Docker runs in here, by name: "OrbStack", "Docker Desktop", or just "Docker". */
+/** Where to get Docker: Docker Desktop's own page for this system. */
+const DOCKER_LINK = isMac ? 'https://docs.docker.com/desktop/setup/install/mac-install/' : 'https://docs.docker.com/desktop/setup/install/windows-install/';
+
 export const dockerApp = (v: ComputersView | null) => v?.docker.app || 'Docker';
 
 /** Why an offline sandbox is offline, as a sentence. */
@@ -336,7 +339,7 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
               ) : (
                 <button className="btn small quiet" onClick={() => void refreshComputers()}>Check again</button>
               )}
-              {docker === 'missing' && <a className="btn small" href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noreferrer">Get Docker</a>}
+              {docker === 'missing' && <a className="btn small" href={DOCKER_LINK} target="_blank" rel="noreferrer">Get Docker</a>}
             </div>
           ) : adding ? (
             <AddSandbox ctx={ctx} taken={v.local.map((s) => s.name)} onStart={setPending} onFail={() => setPending(null)} onDone={() => setAdding(false)} />
@@ -934,7 +937,7 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
                 </span>
                 <span className="row" style={{ gap: 6 }}>
                   <button type="button" className="btn small quiet" onClick={() => void copyText(execCmd)}>Copy</button>
-                  {s.state === 'running' && <button type="button" className="btn small quiet" onClick={openTerm}>Open Terminal</button>}
+                  {s.state === 'running' && <button type="button" className="btn small quiet" onClick={openTerm}>{isMac ? 'Open Terminal' : 'Open a console window'}</button>}
                 </span>
               </div>
             </div>
@@ -1455,6 +1458,8 @@ export function SandboxScreen({
                 <button className="btn" onClick={() => openDocker(ctx, s.id)}>Open {dockerApp(v)}</button>
               ) : v?.docker.state === 'stopped' ? (
                 <p className="faint">Open {dockerApp(v)} and it comes back here.</p>
+              ) : v?.docker.state === 'missing' ? (
+                <a className="btn" href={DOCKER_LINK} target="_blank" rel="noreferrer">Get Docker</a>
               ) : (
                 <button className="btn quiet" onClick={() => ctx.openSettings('computers')}>Open Settings</button>
               )}
@@ -1640,7 +1645,8 @@ function RemoteScreenCanvas({ id, s, watch, driving, frameKey }: { id: string; s
       PageUp: 'Page_Up',
       PageDown: 'Page_Down',
     };
-    if (e.ctrlKey || e.metaKey || e.altKey) {
+    // AltGr types a character (Windows reports it as Ctrl+Alt): it falls through to typing below.
+    if ((e.ctrlKey || e.metaKey || e.altKey) && !(altGr(e) && e.key.length === 1)) {
       const mod = e.altKey ? 'alt' : 'ctrl';
       const k = special[e.key] || e.key.toLowerCase();
       void sendAct({ action: 'key', keys: `${mod}+${k}` });

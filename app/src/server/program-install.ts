@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentId } from '../shared/types.js';
 import { CLAUDE_SCRIPT, CLAUDE_SCRIPT_WIN, GROK_SCRIPT, GROK_SCRIPT_WIN } from '../shared/install-plan.js';
-import { isWin, RM_TREE, tarProgram } from './platform.js';
+import { isWin, RM_TREE, tarProgram, renameOver } from './platform.js';
 
 export type Installable = 'gemini' | 'grok' | 'claude' | 'antigravity';
 export const isInstallable = (a: AgentId): a is Installable => a === 'gemini' || a === 'grok' || a === 'claude' || a === 'antigravity';
@@ -156,7 +156,7 @@ export class ProgramInstalls {
     try {
       if (!fs.existsSync(launcher) || fs.readFileSync(launcher, 'utf8') !== script) {
         fs.writeFileSync(launcher + '.tmp', script, { mode: 0o755 });
-        fs.renameSync(launcher + '.tmp', launcher);
+        renameOver(launcher + '.tmp', launcher);
       }
     } catch {
       return undefined;
@@ -269,7 +269,7 @@ export class ProgramInstalls {
       fs.chmodSync(bin, 0o755);
       const dest = path.join(this.agyRoot, this.agyFile());
       try {
-        fs.renameSync(bin, dest);
+        renameOver(bin, dest);
       } catch (e) {
         // Windows won't replace a program that is running.
         if ((e as NodeJS.ErrnoException).code === 'EPERM' || (e as NodeJS.ErrnoException).code === 'EBUSY') throw new Error('Antigravity CLI is in use, so it couldn’t be replaced. Stop its tasks and try again.');
@@ -308,7 +308,7 @@ export class ProgramInstalls {
       if (!fs.existsSync(path.join(tmp, 'package', 'bundle', 'gemini.js'))) throw new Error('Gemini CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
       const dest = path.join(this.root, version);
       fs.rmSync(dest, RM_TREE);
-      fs.renameSync(tmp, dest);
+      renameOver(tmp, dest);
       // Older copies the app no longer runs.
       for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.') && d !== 'gemini') fs.rmSync(path.join(this.root, d), RM_TREE);
       if (!this.ownGemini()) throw new Error('Couldn’t set up Gemini CLI in the app’s folder.');

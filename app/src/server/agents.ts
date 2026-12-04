@@ -8,7 +8,7 @@
  * your browser itself and keeps the sign-in (antigravity.ts).
  */
 import { execFile } from 'node:child_process';
-import { installDirs, isWin, pathDirs, programFile, startLine, MAC, TERMINAL } from './platform.js';
+import { installDirs, isWin, pathDirs, programFile, startLine, MAC, TERMINAL, renameOver } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,6 +100,8 @@ function candidates(name: string): string[] {
 }
 
 function isExecutable(p: string) {
+  // Windows: a path with a program's ending that programFile accepts (it knows Microsoft Store aliases, which can't be stat'ed).
+  if (isWin) return programFile(p) === p;
   try {
     fs.accessSync(p, fs.constants.X_OK);
     return fs.statSync(p).isFile();
@@ -199,7 +201,7 @@ export class MainAgents {
     try {
       fs.mkdirSync(path.dirname(this.d.modelsFile), { recursive: true });
       fs.writeFileSync(this.d.modelsFile + '.tmp', JSON.stringify(Object.fromEntries(this.models)));
-      fs.renameSync(this.d.modelsFile + '.tmp', this.d.modelsFile);
+      renameOver(this.d.modelsFile + '.tmp', this.d.modelsFile);
     } catch (e) {
       console.log(`[agents] couldn't save models: ${(e as Error).message}`);
     }

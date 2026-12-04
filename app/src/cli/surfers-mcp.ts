@@ -14,7 +14,7 @@ const server = new McpServer({ name: 'surfers-bridge', version: '0.1.0' });
 server.registerTool(
   'surfers_status',
   {
-    description: 'List Surfers crew members, groups, active tasks, and open pull requests on this Mac.',
+    description: 'List Surfers crew members, groups, active tasks, and open pull requests on this computer.',
     inputSchema: {},
   },
   async () => {
@@ -46,7 +46,7 @@ server.registerTool(
 server.registerTool(
   'surfers_ask_crew',
   {
-    description: 'Send a prompt or handoff message to a Surfers crew member or group on this Mac.',
+    description: 'Send a prompt or handoff message to a Surfers crew member or group on this computer.',
     inputSchema: {
       target: z.string().describe('Crew member or group name (or id)'),
       message: z.string().describe('Message to send'),

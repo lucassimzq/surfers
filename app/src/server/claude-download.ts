@@ -7,7 +7,7 @@
  * The app's copy is the exact version the SDK was built with, from Anthropic's npm package, checked against npm's checksum.
  */
 import { execFile } from 'node:child_process';
-import { RM_TREE, tarProgram } from './platform.js';
+import { RM_TREE, tarProgram, renameOver, clearTemp } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -149,9 +149,10 @@ export class ClaudeForSdk {
       fs.chmodSync(bin, 0o755);
       const dest = path.join(this.root, version);
       fs.rmSync(dest, RM_TREE);
-      fs.renameSync(tmp, dest);
+      renameOver(tmp, dest);
       // Older versions the app no longer uses.
-      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.')) fs.rmSync(path.join(this.root, d), RM_TREE);
+      // An older one may still be running a turn (Windows won't remove it then): cleared later, never failing this install.
+      for (const d of fs.readdirSync(this.root)) if (d !== version && !d.startsWith('.')) clearTemp(path.join(this.root, d));
       this.state = null;
     } catch (e) {
       fs.rmSync(tmp, RM_TREE);

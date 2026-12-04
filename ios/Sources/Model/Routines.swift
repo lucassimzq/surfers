@@ -218,7 +218,7 @@ enum RoutineWords {
         if let e = run.error?.trimmingCharacters(in: .whitespacesAndNewlines), !e.isEmpty { return ReplyWords.line(e) }
         switch run.outcome {
         case "skipped_overlap": return "The last run was still going"
-        case "skipped_missed": return "Missed while the Mac was asleep"
+        case "skipped_missed": return "Missed while the \(Desktop.word) was asleep"
         case "skipped_limit": return "Plan limit reached"
         default: return ""
         }

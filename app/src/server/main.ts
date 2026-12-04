@@ -7,7 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC } from './platform.js';
+import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
@@ -1120,7 +1120,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/export$/, async () => ({ path: saveToDownloads(`Surfers export ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(orch.exportAll(), null, 2)) })],
     ['POST', /^\/api\/projects\/([\w-]+)\/memory\/export$/, async (m) => {
       const md = orch.memoryMarkdown(m[1]);
-      return { path: saveToDownloads(`${md.name.replace(/[\/:*?"<>|]/g, '-')} memory.md`, md.text) };
+      return { path: saveToDownloads(`${fileNameAnywhere(md.name.replace(/[\\/:*?"<>|]/g, '-'))} memory.md`, md.text) };
     }],
     ['POST', /^\/api\/delete-everything$/, async (_m, b) => {
       if (b.confirm !== 'delete') throw new HttpError(400, 'Confirm first');

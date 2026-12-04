@@ -1,5 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process';
-import { findProgramFile, isWin, RM_TREE, spawnProgram, startLine, tarProgram } from './platform.js';
+import { findProgramFile, isWin, RM_TREE, spawnProgram, startLine, tarProgram, renameOver, killTree } from './platform.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -138,7 +138,7 @@ export class OpenAIImages {
         if (!findOwnBinary(tmp)) throw new Error('Codex was not in the download');
         const dest = path.join(this.binRoot, CODEX_VERSION);
         fs.rmSync(dest, RM_TREE);
-        fs.renameSync(tmp, dest);
+        renameOver(tmp, dest);
       }
       this.install = null;
     } catch (e) {
@@ -228,7 +228,7 @@ export class OpenAIImages {
     child.stderr!.on('data', onOut);
     login.timer = setTimeout(() => {
       login.error = 'Sign-in took too long. Try again.';
-      child.kill();
+      killTree(child);
     }, SIGN_IN_TIMEOUT);
     child.on('close', (code) => {
       clearTimeout(login.timer);
@@ -249,7 +249,7 @@ export class OpenAIImages {
     this.signInRun++;
     if (!this.login) return;
     clearTimeout(this.login.timer);
-    this.login.child?.kill();
+    killTree(this.login.child);
     this.login = null;
   }
 

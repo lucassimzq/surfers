@@ -1,7 +1,7 @@
 import { SELF, env } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
-import { FALLBACK, apnsJwt } from '../src/push';
+import { FALLBACK, apnsJwt, deviceWord } from '../src/push';
 import { b64url, fromB64url, randomId, sha256b64url } from '../src/util';
 
 const BASE = 'http://relay.test';
@@ -174,7 +174,7 @@ describe('sending', () => {
     const start = await worker.fetch(new Request(`${BASE}/v1/auth/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'test', challenge: await sha256b64url(verifier) }) }), over);
     const { flow, url } = (await start.json()) as { flow: string; url: string };
     await worker.fetch(new Request(`${url}&email=push-allow@example.com`), over);
-    const device = { name: 'Studio Mac', kind: 'mac', publicKey: b64url(crypto.getRandomValues(new Uint8Array(32))) };
+    const device = { name: 'Studio Mac', kind: 'mac', osVersion: 'macOS 27.1', publicKey: b64url(crypto.getRandomValues(new Uint8Array(32))) };
     const done = await worker.fetch(new Request(`${BASE}/v1/auth/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ flow, verifier, device }) }), over);
     const body = (await done.json()) as { status: string; number: string; device: { id: string } };
     expect(body.status).toBe('waiting_for_approval');
@@ -185,6 +185,15 @@ describe('sending', () => {
     expect(sent[0]!.body.aps.alert.body).toContain(body.number);
     expect(sent[0]!.body.aps['mutable-content']).toBeUndefined();
     expect(sent[0]!.body.surfers).toEqual({ allow: body.device.id });
+  });
+
+  it('names the new device by its system: a desktop is a Mac or a PC', () => {
+    expect(deviceWord({ kind: 'mac', os_version: 'macOS 27.1' })).toBe('Mac');
+    expect(deviceWord({ kind: 'mac', os_version: 'Windows 11 Pro' })).toBe('PC');
+    expect(deviceWord({ kind: 'mac', os_version: 'Windows_NT 10.0.26100' })).toBe('PC');
+    expect(deviceWord({ kind: 'mac', os_version: null })).toBe('computer');
+    expect(deviceWord({ kind: 'iphone', os_version: 'iOS 27.1' })).toBe('iPhone');
+    expect(deviceWord({ kind: 'computer' })).toBe('computer');
   });
 
   it('makes a provider token Apple can read', async () => {

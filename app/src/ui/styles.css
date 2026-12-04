@@ -138,6 +138,8 @@ button, input, textarea { font: inherit; color: inherit; }
    sits close under it instead of leaving an empty band. */
 .side-bar { flex: none; height: 46px; margin-bottom: -10px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 12px 2px 0; }
 .side-bar .iconbtn { width: 34px; height: 34px; }
+/* A Mac's window buttons sit over the top of the sidebar, so the row leaves them room. Windows has its own title bar above the page. */
+.not-mac .side-bar { height: 40px; padding-top: 6px; }
 .side-bar .iconbtn[data-menu='open'] { outline: 0; background: var(--raised); color: var(--ink); }
 .plist { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; }
 /* Sidebar rows: 40px avatars inside a 260px sidebar (36px until 2026-11-25, a touch bigger by the owner's pick). */

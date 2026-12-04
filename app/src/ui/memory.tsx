@@ -178,7 +178,7 @@ function PathField({ value, placeholder, depth, onSave, onCancel }: { value: str
           Save
         </button>
       </div>
-      <span className="mem-path-hint">Return to save · Esc to cancel</span>
+      <span className="mem-path-hint">{isMac ? 'Return' : 'Enter'} to save · Esc to cancel</span>
     </div>
   );
 }

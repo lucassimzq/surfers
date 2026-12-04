@@ -71,7 +71,7 @@ struct SignInView: View {
             VStack(spacing: 14) {
                 Spacer(minLength: 20)
                 Motto()
-                Text("Sign in to get started. Use the same account on your Mac.")
+                Text("Sign in to get started. Use the same account on your \(Desktop.word).")
                     .font(.body)
                     .foregroundStyle(Theme.ink2)
                     .multilineTextAlignment(.center)
@@ -87,7 +87,7 @@ struct SignInView: View {
                 if store.joining {
                     HStack(spacing: 8) {
                         ProgressView()
-                        Text("Joining your Mac's account…")
+                        Text("Joining your \(Desktop.word)'s account…")
                     }
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink2)
@@ -109,7 +109,7 @@ struct SignInView: View {
                         }
                     }
                 }
-                Text("Using Surfers on your Mac? Scan the QR code in its Setup with your Camera.")
+                Text("Using Surfers on your \(Desktop.word)? Scan the QR code in its Setup with your Camera.")
                     .font(.footnote)
                     .foregroundStyle(Theme.ink2)
                     .multilineTextAlignment(.center)
@@ -503,11 +503,11 @@ struct WaitingView: View {
         VStack(spacing: 14) {
             Spacer()
             AppAvatar(size: 80)
-            Text("Allow this iPhone on your Mac")
+            Text("Allow this iPhone on your \(Desktop.word)")
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
-            Text("Open Surfers on your Mac, or another iPhone you use. Check it shows this number, then allow it.")
+            Text("Open Surfers on your \(Desktop.word), or another iPhone you use. Check it shows this number, then allow it.")
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
             Text(number)
@@ -549,7 +549,7 @@ struct RefusedView: View {
                 .font(.title2.weight(.bold))
                 .padding(.top, 4)
             Text(store.relay.standing == .expired
-                ? "Nobody answered in 30 minutes. Try again when your Mac is nearby."
+                ? "Nobody answered in 30 minutes. Try again when your \(Desktop.word) is nearby."
                 : "Your other device said no. If that was a mistake, try again.")
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
@@ -581,32 +581,32 @@ struct SetUpMacView: View {
                 AvatarView(id: Avatars.appFace, size: 84).zIndex(1)
                 AvatarView(id: "maine-coon", size: 64)
             }
-            Text("Now set up your Mac")
+            Text("Now set up your \(Desktop.word)")
                 .font(.title2.weight(.bold))
                 .padding(.top, 6)
             Group {
                 if let who = account?.email ?? account?.name {
-                    Text("Your crew works on your Mac. Get Surfers for Mac and sign in there as **\(who)**. You'll allow it here.")
+                    Text("Your crew works on your \(Desktop.word). Get Surfers for Mac or Windows and sign in there as **\(who)**. You'll allow it here.")
                 } else {
-                    Text("Your crew works on your Mac. Get Surfers for Mac and sign in there with the same account. You'll allow it here.")
+                    Text("Your crew works on your \(Desktop.word). Get Surfers for Mac or Windows and sign in there with the same account. You'll allow it here.")
                 }
             }
             .foregroundStyle(Theme.ink2)
             .multilineTextAlignment(.center)
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Waiting for your Mac…")
+                Text("Waiting for your \(Desktop.word)…")
             }
             .font(.subheadline)
             .foregroundStyle(Theme.ink3)
             .padding(.top, 6)
             Spacer()
-            ShareLink(item: Self.macLink, subject: Text("Surfers for Mac"), message: Text("Get Surfers for Mac")) {
-                Label("Send me the Mac link", systemImage: "square.and.arrow.up")
+            ShareLink(item: Self.macLink, subject: Text("Surfers for Mac and Windows"), message: Text("Get Surfers for Mac or Windows")) {
+                Label("Send me the download link", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(BigInkButton())
             HStack(spacing: 4) {
-                Text("Used a different sign-in on your Mac?")
+                Text("Used a different sign-in on your \(Desktop.word)?")
                 Button("Sign out") { Task { await store.signOut() } }
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.work)

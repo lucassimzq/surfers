@@ -340,6 +340,65 @@ export function winSpellings(p: string): string[] {
 export const RM_TREE: fs.RmOptions = { recursive: true, force: true, ...(isWin ? { maxRetries: 5, retryDelay: 100 } : {}) };
 
 /**
+ * Names Windows keeps for devices: a file called CON, NUL or COM1 (with any ending) opens the device, not a file.
+ */
+const WIN_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+/** A file name that is a file on Windows too: device names get a _ in front, and no dot or space at the end. */
+export function fileNameAnywhere(name: string): string {
+  const n = name.replace(/[. ]+$/, '') || 'file';
+  return WIN_DEVICE.test(n) ? '_' + n : n;
+}
+
+/**
+ * Puts a finished file or folder in its place (rename over what was there). Windows refuses for a moment while an
+ * antivirus, the search index or a backup tool has the old or the new one open (EPERM, EBUSY, EACCES), so there it
+ * is tried again a few times, a moment apart, before giving up.
+ */
+export function renameOver(from: string, to: string) {
+  for (let i = 0; ; i++) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (!isWin || i >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(code || '')) throw e;
+      // A short wait that doesn't need the caller to be async: saves are small and rare.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
+    }
+  }
+}
+
+/**
+ * Git settings for the agents' own git commands, through the environment so no repo's settings change. Windows:
+ * long paths, as for the app's own git calls (a task copy sits deeper than the repo it was made from).
+ */
+export function agentGitEnv(): Record<string, string> {
+  return isWin ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.longpaths', GIT_CONFIG_VALUE_0: 'true' } : {};
+}
+
+/** Which shell a command line runs in here, said to agents so they write it that way. Nothing to say on a Mac. */
+export function shellNote(): string {
+  if (!isWin) return '';
+  return gitBash() ? ' On this Windows PC it runs in Git Bash, so write it as a bash command.' : ' This Windows PC has no Git Bash, so it runs in cmd.exe: write it as a cmd command (no bash syntax).';
+}
+
+let gitFound: string | undefined;
+
+/**
+ * The git to start. On Windows by its full path, looked for in the usual install places and the PATH Windows has
+ * saved too, so a Git installed while the app was open works without a restart. Just `git` on a Mac.
+ */
+export function gitProgram(): string {
+  if (!isWin) return 'git';
+  return (gitFound ||= findProgramFile('git')) || 'git';
+}
+
+/** A tool's output as its lines with something on them. Windows tools end lines with \r\n. */
+export function textLines(out: string): string[] {
+  return out.split(/\r?\n/).filter((l) => l.trim());
+}
+
+/**
  * Clears away a throwaway folder a program just ran in, without ever failing what the folder was for. Windows keeps
  * a folder locked while a program that was told to stop is still closing (EBUSY), sometimes for seconds, so there a
  * removal that didn't work is tried again later, in the background. A folder that never lets go stays in the temp

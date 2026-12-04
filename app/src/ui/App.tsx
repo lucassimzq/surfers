@@ -40,7 +40,7 @@ import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
-import { cmd, keys as shortcut, SHOW_IN_FINDER } from './platform';
+import { cmd, keys as shortcut, SHOW_IN_FINDER, drag, altGr } from './platform';
 
 // Rare screens in their own files, fetched just after the first paint (lazy-screen.tsx, M16).
 const Memory = lazyScreen(() => import('./memory').then((m) => m.Memory));
@@ -468,7 +468,7 @@ export function App() {
     if (cmd(e) && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
       e.preventDefault();
       nav.current?.step(e.key === 'ArrowUp' ? -1 : 1);
-    } else if (cmd(e) && e.altKey && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
+    } else if (cmd(e) && e.altKey && !altGr(e) && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
       e.preventDefault();
       nav.current?.needs();
     } else if (cmd(e) && e.key.toLowerCase() === 'i') {
@@ -995,7 +995,7 @@ export function App() {
     >
       <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label="Active chats">
         {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
-        <div className="side-bar" data-tauri-drag-region="deep">
+        <div className="side-bar" data-tauri-drag-region={drag('deep')}>
           <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
