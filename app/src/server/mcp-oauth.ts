@@ -443,7 +443,7 @@ function page(res: http.ServerResponse, status: number, title: string, body: str
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' });
   res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
 <style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#FAFAF9;color:#141518;display:grid;place-items:center;height:100vh;margin:0}
-@media (prefers-color-scheme:dark){body{background:#16171A;color:#F2F3F5}}div{text-align:center;padding:24px}h1{font-size:19px;margin:0 0 6px}p{margin:0;opacity:.7}</style>
+@media (prefers-color-scheme:dark){body{background:#08080A;color:#F3F3F5}}div{text-align:center;padding:24px}h1{font-size:19px;margin:0 0 6px}p{margin:0;opacity:.7}</style>
 <div><h1>${esc(title)}</h1><p>${esc(body)}</p></div>`);
 }
 
