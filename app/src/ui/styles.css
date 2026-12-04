@@ -408,29 +408,29 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .poprow .t span { font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty-pop { padding: 10px 12px; color: var(--ink2); font-size: 14px; }
 
-/* Soft capsule composer: fully rounded when compact, smoothly expands upward into stacked multi-line when text wraps. */
-.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 24px; padding: 8px 8px 8px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
+/* Soft capsule composer: compact 42px single-line pill, smoothly expands upward into stacked multi-line when text wraps. */
+.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 21px; padding: 6px 6px 6px 14px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
 .composer:focus-within { background: color-mix(in srgb, var(--raised) 92%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 50%, transparent), 0 4px 16px rgba(0, 0, 0, .06); }
-.composer.is-expanded { border-radius: 20px; }
+.composer.is-expanded { border-radius: 18px; }
 @media (prefers-color-scheme: dark) {
   .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); }
   .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 55%, transparent), 0 6px 20px rgba(0, 0, 0, .24); }
 }
-.composer-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: 32px; }
+.composer-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 6px; row-gap: 0; min-height: 30px; }
 .composer-row.no-plus { grid-template-columns: minmax(0, 1fr) auto; }
-.composer-plus { grid-column: 1; grid-row: 1; display: flex; align-items: center; justify-content: center; }
+.composer-plus { grid-column: 1; grid-row: 1; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
 .composer-input { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; }
 .composer-row.no-plus .composer-input { grid-column: 1; }
-.composer-send { grid-column: 3; grid-row: 1; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.composer-send { grid-column: 3; grid-row: 1; height: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .composer-row.no-plus .composer-send { grid-column: 2; }
-/* Expanded: row 1 fills available height so height animations grow upward while + and Send stay anchored on the bottom row. */
-.composer.is-expanded .composer-row { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) 32px; align-items: end; row-gap: 0; }
-.composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; height: 100%; min-height: 0; overflow: hidden; align-items: flex-end; }
+/* Expanded: row 1 fills available height (align-items: flex-start) so text stays visible and glides continuously upward with the card top while + / model / Send stay anchored on row 2. */
+.composer.is-expanded .composer-row { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) 30px; align-items: end; row-gap: 0; }
+.composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; height: 100%; min-height: 0; align-items: flex-start; }
 .composer.is-expanded .composer-plus { grid-row: 2; }
 .composer.is-expanded .composer-send { grid-row: 2; justify-self: end; }
-.composer.is-expanded .rich-host { padding: 6px 8px 10px; }
-.composer.is-expanded .composer-row.no-plus .rich-host { padding: 6px 8px 10px 0; }
-.composer:has(.attach) { padding-left: 8px; }
+.composer.is-expanded .rich-host { padding: 4px 8px 8px; }
+.composer.is-expanded .composer-row.no-plus .rich-host { padding: 4px 8px 8px 0; }
+.composer:has(.attach) { padding-left: 6px; }
 /* The + menu: Attach files and Run later, opening upward above the box from its left edge. */
 .plus-wrap { flex: none; display: flex; }
 .plus-btn { position: relative; }
@@ -465,7 +465,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .drop-hint { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; border-radius: inherit; background: var(--raised); color: var(--ink2); font-size: 15px; pointer-events: none; animation: fade var(--d1) var(--e-out); }
 /* While files are dragged over the window, frames (previews, screens) let the drag through to the page, which attaches them. */
 .dragging-files iframe { pointer-events: none; }
-.attach { flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--ink2); display: grid; place-items: center; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.attach { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink2); display: grid; place-items: center; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out); }
 .attach:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .attach:disabled { opacity: .35; }
 /* Files waiting in the composer. */
@@ -507,8 +507,8 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .lightbox-close { position: fixed; top: 16px; right: 16px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); }
 .lightbox-close:hover { background: var(--raised); }
 /* The message box's text. Markdown formats as you type (editor.tsx); it grows up to 200px, then scrolls. */
-.rich-host { flex: 1; min-width: 0; width: 100%; max-height: 200px; overflow-y: auto; overflow-x: hidden; padding: 5px 0; font-size: 16px; line-height: 1.4; overscroll-behavior: contain; }
-.rich { outline: none; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 22px; }
+.rich-host { flex: 1; min-width: 0; width: 100%; max-height: 200px; overflow-y: auto; overflow-x: hidden; padding: 5px 0; font-size: 15px; line-height: 20px; overscroll-behavior: contain; }
+.rich { outline: none; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 20px; }
 .rich[contenteditable="false"] { color: var(--ink3); }
 .rich p { margin: 0; }
 /* One line that ends in … when the box is narrow, so the hint never makes the box scroll sideways or grow taller. */
@@ -536,7 +536,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .bubble blockquote { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid color-mix(in srgb, var(--on-ink) 30%, transparent); color: color-mix(in srgb, var(--on-ink) 78%, transparent); }
 .bubble a { color: inherit; text-decoration: underline; text-decoration-color: currentColor; }
 .bubble h1, .bubble h2, .bubble h3, .bubble h4 { font-size: 16px; font-weight: 650; margin: 8px 0 4px; }
-.send { flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--ink); color: var(--on-ink); display: flex; align-items: center; justify-content: center; }
+.send { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: var(--on-ink); display: grid; place-items: center; }
 .send:disabled { opacity: .35; cursor: default; }
 
 /* task pane */

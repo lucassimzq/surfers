@@ -765,9 +765,9 @@ function measureComposerExpand(
   }
   const rowW = rowEl.clientWidth;
   if (rowW <= 0) return currentlyExpanded;
-  const rightW = rightSlotEl ? Math.max(32, rightSlotEl.offsetWidth) : 32;
-  const inlineCap = Math.max(80, rowW - (hasPlus ? 40 : 0) - rightW - 16);
-  const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 22.4;
+  const rightW = rightSlotEl ? Math.max(30, rightSlotEl.offsetWidth) : 30;
+  const inlineCap = Math.max(80, rowW - (hasPlus ? 36 : 0) - rightW - 12);
+  const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 20;
   if (first.getBoundingClientRect().height > lineH * 1.45) return true;
   // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
   const range = document.createRange();
@@ -871,7 +871,7 @@ export function Composer({
   const expandedRef = useRef(false);
   const prevDraftKeyRef = useRef(draftKey);
   const justSwitchedRef = useRef(false);
-  const flipRef = useRef<{ boxH: number; inputLeft: number } | null>(null);
+  const flipRef = useRef<{ boxH: number; richLeft: number; richTop: number } | null>(null);
   const flipCleanupRef = useRef<(() => void) | null>(null);
   // The + menu: Attach files and Run later (when scheduling is available). Model lives in its own inline chip beside Send.
   const [plusAt, setPlusAt] = useState<null | 'main' | 'later'>(null);
@@ -892,9 +892,11 @@ export function Composer({
         flipCleanupRef.current?.();
         flipCleanupRef.current = null;
         const richEl = inputSlotRef.current.querySelector<HTMLElement>('.rich') || inputSlotRef.current;
+        const r = richEl.getBoundingClientRect();
         flipRef.current = {
           boxH: box.current.getBoundingClientRect().height,
-          inputLeft: richEl.getBoundingClientRect().left,
+          richLeft: r.left,
+          richTop: r.top,
         };
       } else {
         flipRef.current = null;
@@ -925,34 +927,41 @@ export function Composer({
     ro.observe(el);
     return () => ro.disconnect();
   }, [syncExpand]);
-  // Smooth upward height transition + gentle horizontal input glide; + and Send stay anchored on the bottom row via CSS grid.
+  // Smooth continuous text flow + upward height animation: text starts at its exact pre-transition (x, y) and glides into place while +, model chip and Send stay anchored on the bottom row.
   useLayoutEffect(() => {
     const first = flipRef.current;
     flipRef.current = null;
     const boxEl = box.current;
+    const rowEl = rowRef.current;
     const inputEl = inputSlotRef.current;
-    if (!first || !boxEl || !inputEl) return;
+    if (!first || !boxEl || !rowEl || !inputEl) return;
     const richEl = inputEl.querySelector<HTMLElement>('.rich') || inputEl;
     const endH = boxEl.getBoundingClientRect().height;
-    const dx = first.inputLeft - richEl.getBoundingClientRect().left;
+    const clipRow = expanded && !plusAt && !modelOpen;
 
     boxEl.style.height = `${first.boxH}px`;
-    if (Math.abs(dx) > 0.5) {
+    if (clipRow) rowEl.style.overflow = 'hidden';
+    // Measure where the text sits once the box is pinned to its start height, then invert back to exact pre-transition (x, y).
+    const startRect = richEl.getBoundingClientRect();
+    const dx = first.richLeft - startRect.left;
+    const dy = first.richTop - startRect.top;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
       inputEl.style.transition = 'none';
-      inputEl.style.transform = `translateX(${dx}px)`;
+      inputEl.style.transform = `translate(${dx}px, ${dy}px)`;
     }
     void boxEl.offsetHeight;
 
     const ease = `${D.d3}ms ${EASE.out}`;
     boxEl.style.transition = `height ${ease}, border-radius ${ease}, background-color ${D.d2}ms ${EASE.io}, box-shadow ${D.d2}ms ${EASE.io}`;
     boxEl.style.height = `${endH}px`;
-    if (Math.abs(dx) > 0.5) {
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
       inputEl.style.transition = `transform ${ease}`;
-      inputEl.style.transform = 'translateX(0)';
+      inputEl.style.transform = 'translate(0, 0)';
     }
     const cleanup = () => {
       boxEl.style.height = '';
       boxEl.style.transition = '';
+      rowEl.style.overflow = '';
       inputEl.style.transition = '';
       inputEl.style.transform = '';
     };
@@ -964,7 +973,7 @@ export function Composer({
       window.clearTimeout(timer);
       cleanup();
     };
-  }, [expanded]);
+  }, [expanded, modelOpen, plusAt]);
   useEffect(() => () => { flipCleanupRef.current?.(); }, []);
   const attach = (list: File[]) => {
     if (!canAttach || !list.length) return;
@@ -1154,7 +1163,7 @@ export function Composer({
     projectId && (
       <>
         <button type="button" className="attach" aria-label="Attach files" data-tip="Attach files" disabled={!canAttach} onClick={pickFiles}>
-          <Icon name="plus" size={18} sw={1.6} />
+          <Icon name="plus" size={16} sw={1.7} />
         </button>
         {fileInput}
       </>
@@ -1172,7 +1181,7 @@ export function Composer({
         disabled={disabled}
         onClick={() => (setModelOpen(false), setPlusAt((at) => (at ? null : 'main')))}
       >
-        <Icon name="plus" size={18} sw={1.6} />
+        <Icon name="plus" size={16} sw={1.7} />
       </button>
       {fileInput}
       {plusAt === 'main' && (
@@ -1222,11 +1231,11 @@ export function Composer({
   const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
   const sendButton = showStop ? (
     <button type="button" className="send is-stop" aria-label="Stop" data-tip="Stop" onClick={onStop}>
-      <Icon name="stop" size={24} />
+      <Icon name="stop" size={20} />
     </button>
   ) : (
     <button className="send" aria-label={busy ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && canSend ? 'Queue for next turn' : undefined} onClick={() => void send()}>
-      <Icon name="up" size={18} sw={1.8} />
+      <Icon name="up" size={16} sw={1.9} />
     </button>
   );
   // Clicking anywhere on the composer card (padding, empty toolbar gap, around the field) focuses the editor.
