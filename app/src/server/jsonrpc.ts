@@ -73,8 +73,8 @@ export class RpcProcess {
       .join('')
       .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
       .trim()
-      .split('\n')
-      .filter(Boolean)
+      .split(/\r?\n/)
+      .filter((l) => l.trim())
       .slice(-n)
       .join(' ')
       .slice(0, 400);

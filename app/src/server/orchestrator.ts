@@ -24,7 +24,7 @@ import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget 
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
-import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC } from './platform.js';
+import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
 import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
@@ -1123,7 +1123,7 @@ export class Orchestrator {
         kind: z.enum(['folder', 'app', 'computer', 'images']),
         why: z.string().describe('Why you need it, in one short line the owner reads on the card, like "To read your receipts and save the November report."'),
         app: z.string().optional().describe('For kind app: the app, like "Google Sheets"'),
-        path: z.string().optional().describe('For kind folder: the folder, if the owner named one, like ~/Documents/Finance'),
+        path: z.string().optional().describe('For kind folder: the folder, if the owner named one, like ' + (isWin ? 'C:\\Users\\you\\Documents\\Finance' : '~/Documents/Finance')),
       },
       run: async (a) => {
         const kind = a.kind as AccessKind;
@@ -1500,7 +1500,7 @@ export class Orchestrator {
       try {
         out.add(realPath(x));
       } catch {}
-      for (const v of [...out]) if (home && v.startsWith(home + path.sep)) out.add('~' + v.slice(home.length));
+      for (const v of [...out]) if (home && v.startsWith(home + path.sep)) (out.add('~' + v.slice(home.length)), out.add('~' + v.slice(home.length).split(path.sep).join('/')));
       // Windows: the same folder is also written C:/Users/me/repo and, in Git Bash, /c/Users/me/repo.
       if (isWin) for (const v of [...out]) for (const w of winSpellings(v)) out.add(w);
       return [...out];
@@ -2196,7 +2196,7 @@ export class Orchestrator {
       {
         name: 'run_background',
         description:
-          'Start a long-running shell command (builds, test suites, benchmarks, downloads) managed by the app. It keeps running after you end your turn, and when it exits the app automatically wakes you up with its exit code and output tail.',
+          'Start a long-running shell command (builds, test suites, benchmarks, downloads) managed by the app. It keeps running after you end your turn, and when it exits the app automatically wakes you up with its exit code and output tail.' + shellNote(),
         shape: {
           command: z.string().describe('The shell command to run'),
           label: z.string().optional().describe('Short label shown in the UI pill, e.g. "iOS test suite"'),
@@ -3185,7 +3185,7 @@ export class Orchestrator {
       if (native.enabled) {
         pr.autoMerge = { mode: 'host', method, headSha: pr.headSha, armedAt: Date.now() };
         pr.updatedAt = Date.now();
-        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your Mac sleeps.`;
+        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your ${MAC} sleeps.`;
         this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
         this.store.changed();
         this.schedulePrs();
@@ -3203,7 +3203,7 @@ export class Orchestrator {
         return { pr, mode: 'merged', note: `All checks already passed — merged pull request #${pr.number} (${method}).` };
       }
     }
-    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your Mac is awake.`;
+    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your ${MAC} is awake.`;
     this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
     this.store.changed();
     this.schedulePrs();
@@ -5812,7 +5812,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** Deletes a folder the app made, never anything outside its data folder. */
   private removeDir(dir: string) {
     if (!inside(this.store.dir, dir) || path.resolve(dir) === path.resolve(this.store.dir)) return;
-    fs.rmSync(dir, RM_TREE);
+    clearTemp(dir);
   }
 
   // ---------- helpers ----------
@@ -6086,7 +6086,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const who = { name: v.current.name, email: v.current.email };
     return {
       ...req,
-      env: { ...req.env, ...commitEnv(who) },
+      env: { ...req.env, ...agentGitEnv(), ...commitEnv(who) },
       system: req.system + '\n\n' + commitBrief(who, v.current.from) + (v.warn ? ' Warning for the owner: ' + v.warn : ''),
       tools: [...(req.tools || []).filter((x) => x.name !== 'set_commit_identity'), this.commitTool(p)],
     };
@@ -6306,7 +6306,8 @@ function writtenFiles(t: Task): { path: string; size: number }[] {
       } else if (d.isFile() && out.length < 200) {
         try {
           const st = fs.statSync(abs);
-          out.push({ path: path.relative(t.dir, abs), size: st.size, at: st.mtimeMs });
+          // Always with forward slashes, as the window and the iPhone split them (Windows reads them back fine).
+          out.push({ path: path.relative(t.dir, abs).split(path.sep).join('/'), size: st.size, at: st.mtimeMs });
         } catch {}
       }
     }

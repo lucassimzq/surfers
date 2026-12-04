@@ -94,6 +94,8 @@ export function prCopy(snap: Snapshot, r: PullRequest): { taskId: string; copy: 
  * like "~/…/worktrees/fix-login-button". Short paths stay whole.
  */
 export function shortPath(p: string): string {
+  // Windows paths (C:\Users\me\code) read the same way, with forward slashes.
+  if (/^[A-Za-z]:\\/.test(p)) p = p.replace(/\\/g, '/').replace(/^[A-Za-z]:\/Users\/[^/]+(?=\/|$)/i, (m) => '/Users/' + m.split('/').pop());
   const home = /^\/(?:Users|home)\/[^/]+(?=\/|$)/.exec(p);
   const head = home ? '~' : '';
   const rest = (home ? p.slice(home[0].length) : p).split('/').filter(Boolean);

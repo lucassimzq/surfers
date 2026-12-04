@@ -106,11 +106,44 @@ async function run(mode) {
     await plus.click();
     await pop.waitFor({ state: 'detached' });
 
+    // Expanding multi-line: long text moves above + and Send, and auto-collapses when shortened.
+    await box.click();
+    const longLine = 'This is a long single line of text that should overflow the narrow space between the plus button and the send button so the composer smoothly expands upward.';
+    await box.fill(longLine);
+    await page.waitForFunction(() => document.querySelector('.main .composer')?.classList.contains('is-expanded'));
+    await page.waitForTimeout(320);
+    const [pbExp, sbExp, inExp, cbExp] = await Promise.all([
+      plus.boundingBox(),
+      composer.locator('.send').boundingBox(),
+      composer.locator('.composer-input').boundingBox(),
+      composer.boundingBox(),
+    ]);
+    assert.ok(Math.abs(pbExp.y - sbExp.y) < 2, 'expanded + and Send stay aligned on the bottom row');
+    assert.ok(inExp.y + inExp.height <= pbExp.y + 4, 'expanded text sits above + and Send');
+    assert.ok(cbExp.height > 70, 'expanded composer is taller than single-line: ' + cbExp.height);
+    await shoot('box-expanded');
+
+    // Auto-collapse back to single-line when shortened.
+    await box.fill('short');
+    await page.waitForFunction(() => !document.querySelector('.main .composer')?.classList.contains('is-expanded'));
+    await page.waitForTimeout(320);
+    const cbBack = await composer.boundingBox();
+    assert.ok(cbBack.height < 60, 'auto-collapsed back to single-line: ' + cbBack.height);
+
+    // Shift+Enter expands immediately and clearing collapses back.
+    await box.press('Shift+Enter');
+    await page.keyboard.type('second line');
+    await page.waitForFunction(() => document.querySelector('.main .composer')?.classList.contains('is-expanded'));
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
+    await page.keyboard.press('Backspace');
+    await page.waitForFunction(() => !document.querySelector('.main .composer')?.classList.contains('is-expanded'));
+
     // A task's box is the same one line, with its own model.
-    await box.fill('build the screen fix');
-    await box.press('Enter');
+    await box.click();
+    await page.keyboard.type('build the screen fix');
+    await page.keyboard.press('Enter');
     // The task opens in the panel beside the chat, from its reply count under the message.
-    await page.getByText(/^1 reply$/).first().click({ timeout: 20000 });
+    await page.locator('.g-replies').first().click({ timeout: 20000 });
     const tbox = page.locator('.g-panel .composer');
     await tbox.locator('[data-plus-ring]').waitFor();
     await tbox.locator('[data-plus]').click();

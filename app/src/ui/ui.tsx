@@ -328,6 +328,7 @@ export function stampBefore<T extends { at: number }>(msgs: T[], i: number): str
 
 import { boxOpened } from './box-focus';
 import { clockTime, dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
+import { isMac } from './platform';
 export { clockTime, messageTime };
 
 /**
@@ -696,7 +697,7 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
             {b.line && <span>{b.line}</span>}
           </span>
           {b.model && <span className="mention-model">{b.model}</span>}
-          {b.busy ? <span className="mention-busy" aria-label="Working" /> : i === hi && !b.model ? <kbd>↵</kbd> : null}
+          {b.busy ? <span className="mention-busy" aria-label="Working" /> : i === hi && !b.model ? <kbd>{isMac ? '↵' : 'Enter'}</kbd> : null}
         </div>
       ))}
     </div>
@@ -707,6 +708,44 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
  * The model and plan for the next message, in the message box's + menu: the + wears the plan's usage ring, the menu
  * has a Model row that opens the model menu one step in, and the plan's limits at the bottom.
  */
+/**
+ * Decides whether the composer should be in its expanded stacked layout (text full-width above + and Send)
+ * or compact single-line capsule (text inline between + and Send), with hysteresis so auto-collapse never flickers.
+ */
+function measureComposerExpand(
+  rowEl: HTMLElement | null,
+  inputSlotEl: HTMLElement | null,
+  hasPlus: boolean,
+  text: string,
+  currentlyExpanded: boolean,
+): boolean {
+  if (!text) return false;
+  if (text.includes('\n')) return true;
+  const rich = inputSlotEl?.querySelector<HTMLElement>('.rich');
+  if (!rowEl || !rich) return currentlyExpanded;
+  // Multi-block documents or non-paragraph blocks (lists, quotes, code blocks) always expand.
+  if (rich.children.length > 1) return true;
+  const first = rich.firstElementChild as HTMLElement | null;
+  if (!first) return false;
+  if (first.tagName !== 'P') return true;
+  // Explicit hard breaks (Shift+Enter) expand; ignore ProseMirror's empty-line trailing break.
+  for (const br of Array.from(first.querySelectorAll('br'))) {
+    if (!br.classList.contains('ProseMirror-trailingBreak')) return true;
+  }
+  const rowW = rowEl.clientWidth;
+  if (rowW <= 0) return currentlyExpanded;
+  const inlineCap = Math.max(80, rowW - (hasPlus ? 80 : 40));
+  const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 22.4;
+  if (first.getBoundingClientRect().height > lineH * 1.45) return true;
+  // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
+  const range = document.createRange();
+  range.selectNodeContents(first);
+  const contentW = range.getBoundingClientRect().width;
+  if (contentW <= 0) return currentlyExpanded;
+  // Expand right before text would wrap in the inline slot; collapse back once comfortably below it.
+  return currentlyExpanded ? contentW >= inlineCap - 26 : contentW >= inlineCap - 8;
+}
+
 export interface NextControls {
   /** Drawn around the + (PlusRing): how full the plan is, with the exact numbers on hover. */
   ring?: ReactNode;
@@ -791,15 +830,136 @@ export function Composer({
   const setText = (f: string | ((t: string) => string)) => setDraft(draftKey, (d) => ({ ...d, text: typeof f === 'function' ? f(d.text) : f }));
   const ref = useRef<RichBoxHandle>(null);
   const box = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const inputSlotRef = useRef<HTMLDivElement>(null);
+  const plusSlotRef = useRef<HTMLDivElement>(null);
+  const sendSlotRef = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const expandedRef = useRef(false);
+  const prevDraftKeyRef = useRef(draftKey);
+  const justSwitchedRef = useRef(false);
+  const flipRef = useRef<{ boxH: number; input: DOMRect; plus?: DOMRect; send?: DOMRect } | null>(null);
+  const flipCleanupRef = useRef<(() => void) | null>(null);
   // The + menu: its first page (Attach files, Run later, Model, the plan), or one step in at Run later or Model.
   const [plusAt, setPlusAt] = useState<null | 'main' | 'later' | 'model'>(null);
   const closePlus = useCallback(() => setPlusAt(null), []);
   const [customTime, setCustomTime] = useState('');
   const plusRef = useOutside(!!plusAt, closePlus);
   const hasMenu = !!next || !!onSchedule;
+  const hasPlus = !!(hasMenu || projectId);
   const canAttach = !!projectId && !disabled;
+  const syncExpand = useCallback(
+    (animate: boolean) => {
+      const nextExpanded = measureComposerExpand(rowRef.current, inputSlotRef.current, hasPlus, text, expandedRef.current);
+      if (nextExpanded === expandedRef.current) return;
+      if (animate && !reduced() && box.current && inputSlotRef.current) {
+        flipCleanupRef.current?.();
+        flipCleanupRef.current = null;
+        flipRef.current = {
+          boxH: box.current.getBoundingClientRect().height,
+          input: inputSlotRef.current.getBoundingClientRect(),
+          plus: !plusAt && plusSlotRef.current ? plusSlotRef.current.getBoundingClientRect() : undefined,
+          send: sendSlotRef.current ? sendSlotRef.current.getBoundingClientRect() : undefined,
+        };
+      } else {
+        flipRef.current = null;
+      }
+      expandedRef.current = nextExpanded;
+      setExpanded(nextExpanded);
+    },
+    [hasPlus, plusAt, text],
+  );
+  // Instant check on live typing (ProseMirror DOM is already updated); skip animation when switching chats.
+  useLayoutEffect(() => {
+    const switched = prevDraftKeyRef.current !== draftKey;
+    prevDraftKeyRef.current = draftKey;
+    justSwitchedRef.current = switched;
+    syncExpand(!switched);
+  }, [draftKey, syncExpand, tagsByName]);
+  // Follow-up check after RichBox's own useEffect syncs programmatic text changes (Quote, inline paste, Send).
+  useEffect(() => {
+    const animate = !justSwitchedRef.current;
+    justSwitchedRef.current = false;
+    syncExpand(animate);
+  }, [draftKey, syncExpand]);
+  // Re-evaluate when the composer narrows or widens (window resize, side panel / split panel drag).
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncExpand(false));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncExpand]);
+  // Smooth FLIP transition for height + input glide whenever expanded state flips.
+  useLayoutEffect(() => {
+    const first = flipRef.current;
+    flipRef.current = null;
+    const boxEl = box.current;
+    const inputEl = inputSlotRef.current;
+    if (!first || !boxEl || !inputEl) return;
+    const plusEl = first.plus ? plusSlotRef.current : null;
+    const sendEl = first.send ? sendSlotRef.current : null;
+    const endH = boxEl.getBoundingClientRect().height;
+    const r1 = inputEl.getBoundingClientRect();
+    const p1 = plusEl?.getBoundingClientRect();
+    const s1 = sendEl?.getBoundingClientRect();
+    const dx = first.input.left - r1.left;
+    const dy = first.input.top - r1.top;
+    const pdy = first.plus && p1 ? first.plus.top - p1.top : 0;
+    const sdy = first.send && s1 ? first.send.top - s1.top : 0;
+
+    boxEl.style.height = `${first.boxH}px`;
+    inputEl.style.transition = 'none';
+    inputEl.style.transform = `translate(${dx}px, ${dy}px)`;
+    if (plusEl && Math.abs(pdy) > 0.5) {
+      plusEl.style.transition = 'none';
+      plusEl.style.transform = `translateY(${pdy}px)`;
+    }
+    if (sendEl && Math.abs(sdy) > 0.5) {
+      sendEl.style.transition = 'none';
+      sendEl.style.transform = `translateY(${sdy}px)`;
+    }
+    void boxEl.offsetHeight;
+
+    const ease = `${D.d3}ms ${EASE.out}`;
+    boxEl.style.transition = `height ${ease}, border-radius ${ease}, background-color ${D.d2}ms ${EASE.io}, box-shadow ${D.d2}ms ${EASE.io}`;
+    boxEl.style.height = `${endH}px`;
+    inputEl.style.transition = `transform ${ease}`;
+    inputEl.style.transform = 'translate(0, 0)';
+    if (plusEl && Math.abs(pdy) > 0.5) {
+      plusEl.style.transition = `transform ${ease}`;
+      plusEl.style.transform = 'translateY(0)';
+    }
+    if (sendEl && Math.abs(sdy) > 0.5) {
+      sendEl.style.transition = `transform ${ease}`;
+      sendEl.style.transform = 'translateY(0)';
+    }
+    const cleanup = () => {
+      boxEl.style.height = '';
+      boxEl.style.transition = '';
+      inputEl.style.transition = '';
+      inputEl.style.transform = '';
+      if (plusEl) {
+        plusEl.style.transition = '';
+        plusEl.style.transform = '';
+      }
+      if (sendEl) {
+        sendEl.style.transition = '';
+        sendEl.style.transform = '';
+      }
+    };
+    const timer = window.setTimeout(() => {
+      cleanup();
+      flipCleanupRef.current = null;
+    }, D.d3 + 30);
+    flipCleanupRef.current = () => {
+      window.clearTimeout(timer);
+      cleanup();
+    };
+  }, [expanded]);
+  useEffect(() => () => { flipCleanupRef.current?.(); }, []);
   const attach = (list: File[]) => {
     if (!canAttach || !list.length) return;
     attachFiles(draftKey, projectId!, list);
@@ -1052,7 +1212,7 @@ export function Composer({
   return (
     <div
       ref={box}
-      className={'composer' + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
+      className={'composer' + (expanded ? ' is-expanded' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
       onMouseDown={focusComposer}
     >
       {dropping && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
@@ -1076,10 +1236,10 @@ export function Composer({
           requestAnimationFrame(() => ref.current?.focusEnd());
         }}
       />
-      <div className="composer-row">
-        {plus}
-        {input}
-        {sendButton}
+      <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
+        {plus && <div ref={plusSlotRef} className="composer-plus">{plus}</div>}
+        <div ref={inputSlotRef} className="composer-input">{input}</div>
+        <div ref={sendSlotRef} className="composer-send">{sendButton}</div>
       </div>
       {tagOpen && modelTags && (
         <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>

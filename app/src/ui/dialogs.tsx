@@ -11,7 +11,7 @@ import { confirmFirst, toast } from './menu';
 import { Icon } from './ui';
 import { AgentMark, AgentModelFields, modelsOf, useAgents } from './agents';
 import { DevicesSettings, YourAccount } from './devices-settings';
-import { keys, vault, MAC } from './platform';
+import { keys, vault, MAC, shortHome, homeExample } from './platform';
 
 const HOST_LABEL: Record<Folder['host'], string> = { github: 'GitHub', bitbucket: 'Bitbucket', other: 'Other host', none: 'Local only' };
 
@@ -48,7 +48,7 @@ export function FolderRows({ ctx, folders, onChange, onRemoved }: { ctx: Ctx; fo
       {folders.map((f) => (
         <div key={f.path} className="grow">
           <span className="faint" style={{ display: 'flex' }}><Icon name="folder" size={16} sw={1.4} /></span>
-          <span className="frow-name" title={f.path}><b>{f.name}</b><span>{f.path.replace(/^\/(Users|home)\/[^/]+/, '~')}</span></span>
+          <span className="frow-name" title={f.path}><b>{f.name}</b><span>{shortHome(f.path)}</span></span>
           <span className="faint" style={{ fontSize: 13, flex: 'none' }}>{hostText(f)}</span>
           <button
             className="x"
@@ -66,7 +66,7 @@ export function FolderRows({ ctx, folders, onChange, onRemoved }: { ctx: Ctx; fo
         <div className="grow">
           <span className="faint" style={{ display: 'flex' }}><Icon name="folder" size={16} sw={1.4} /></span>
           <label className="sr" htmlFor="fp">Folder path</label>
-          <input id="fp" autoFocus placeholder="~/code/my-repo" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
+          <input id="fp" autoFocus placeholder={homeExample('code/my-repo')} value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
           <button className="btn small" disabled={!path.trim()} onClick={() => void submit()}>Add</button>
         </div>
       ) : (
@@ -103,7 +103,7 @@ export function RepoAttachPicker({
   const [repos, setRepos] = useState<GitHubRepoItem[] | null>(null);
   const [query, setQuery] = useState('');
   const [url, setUrl] = useState('');
-  const [dest, setDest] = useState('~/code');
+  const [dest, setDest] = useState(homeExample('code'));
   const [cloning, setCloning] = useState<string | null>(null);
 
   useEffect(() => {
@@ -663,7 +663,7 @@ function Account({ ctx, k, name, state }: { ctx: Ctx; k: AccountKey; name: strin
   }, [editing]);
   const login = 'login' in state ? state.login : undefined;
   const isKey = k === 'claude' || k === 'openai';
-  const sub = !state.set ? (isKey ? 'Not set' : 'Not signed in') : isKey ? (k === 'openai' ? `Saved in ${vault('Keychain')} · billed per image` : `Saved in ${vault('Keychain')}`) : login ? 'Signed in as ' + login : 'Token saved in Keychain';
+  const sub = !state.set ? (isKey ? 'Not set' : 'Not signed in') : isKey ? (k === 'openai' ? `Saved in ${vault('Keychain')} · billed per image` : `Saved in ${vault('Keychain')}`) : login ? 'Signed in as ' + login : `Token saved in ${vault('Keychain')}`;
   const save = async () => {
     setBusy(true);
     const ok = await ctx.run(async () => {

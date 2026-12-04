@@ -21,8 +21,9 @@ import { openMenu, toast } from './menu';
 import { openSignIn } from './sign-in';
 import { Foam } from './surf';
 import { Icon } from './ui';
+import { MAC, shortHome, drag } from './platform';
 
-const home = (p: string) => p.replace(/^\/(Users|home)\/[^/]+/, '~').replace(/^[A-Z]:\\Users\\[^\\]+/i, '~');
+const home = shortHome;
 
 /** "10 min ago", "yesterday", "3 days ago": when a repo last changed. */
 export function agoLabel(at: number, now = Date.now()): string {
@@ -159,11 +160,11 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
   const skip = () => void ctx.run(() => api('PUT', '/api/setup', { done: true }));
 
   return (
-    <div className="au-screen su-screen" data-tauri-drag-region data-setup>
+    <div className="au-screen su-screen" data-tauri-drag-region={drag(true)} data-setup>
       <main className="au-main">
         <div className="au-step su-step">
           <h1>{chosen ? "You're all set" : 'One thing left'}</h1>
-          <p className="muted au-lede">{chosen ? 'We filled this in from your Mac. Check it and start.' : 'Connect the AI your crew runs on. The rest is ready.'}</p>
+          <p className="muted au-lede">{chosen ? `We filled this in from your ${MAC}. Check it and start.` : 'Connect the AI your crew runs on. The rest is ready.'}</p>
 
           <div className="group su-rows">
             {/* The AI */}
@@ -285,7 +286,7 @@ function PhoneQr({ relay }: { relay: RelayView | null }) {
   if (!signedIn)
     return (
       <div className="su-qrbox">
-        <span className="frow-name"><b>Sign in first</b><span>Your iPhone joins the account on this Mac.</span></span>
+        <span className="frow-name"><b>Sign in first</b><span>Your iPhone joins the account on this {MAC}.</span></span>
         <button className="btn small" onClick={openSignIn}>Sign in</button>
       </div>
     );

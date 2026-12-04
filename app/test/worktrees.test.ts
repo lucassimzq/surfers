@@ -138,7 +138,8 @@ describe('task copies', () => {
     const p = await api('POST', '/api/projects', { name: 'KL', folders: [a] });
     const t = await start(p.id, { title: 'Add search' });
     await api('POST', `/api/tasks/${t.id}/done`);
-    await new Promise((r) => setTimeout(r, 300));
+    // The copy goes in the background; Windows takes longer to let go of a folder.
+    for (let i = 0; i < 50 && !app.store.task(t.id).worktrees[0].removed; i++) await new Promise((r) => setTimeout(r, 100));
     const after = app.store.task(t.id);
     expect(after.worktrees[0].removed).toBe(true);
     expect(fs.existsSync(after.worktrees[0].path)).toBe(false);

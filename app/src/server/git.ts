@@ -4,13 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
 import { pathHit } from './mac-privacy.js';
-import { folderSizeMB, fromGit, isWin, realPath, RM_TREE, MAC } from './platform.js';
+import { folderSizeMB, fromGit, isWin, realPath, RM_TREE, MAC, gitProgram } from './platform.js';
 
 /**
  * Windows: Git's file watcher (core.fsmonitor, a choice in Git for Windows' installer) starts a helper that stays
  * in a folder and holds it open, so a task copy could never be removed. The app's own git calls go without it.
  */
-const GIT_FIRST = isWin ? ['-c', 'core.fsmonitor=false'] : [];
+// core.longpaths: a task copy sits deeper than the repo, and Git for Windows stops at 260 characters without it.
+/** What to say when git itself isn't on this computer. */
+export const NO_GIT = isWin ? 'Git isn’t installed on this PC. Install Git for Windows from git-scm.com, then try again.' : 'Git isn’t installed on this Mac. Run xcode-select --install in Terminal, then try again.';
+
+const GIT_FIRST = isWin ? ['-c', 'core.fsmonitor=false', '-c', 'core.longpaths=true'] : [];
 
 /**
  * Whether a folder is a repo or a copy of one itself: it has its own .git. A copy's folder that was left behind
@@ -33,8 +37,12 @@ export function gitIn(copy: string, args: string[], timeout = 0): Promise<string
 
 export function git(cwd: string, args: string[], timeout = 0, env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', [...GIT_FIRST, ...args], { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }, (err, stdout, stderr) => {
-      if (err) reject(new Error((stderr || err.message).trim()));
+    // GCM_INTERACTIVE: Git Credential Manager (Windows) would otherwise pop a sign-in window from a background fetch.
+    execFile(gitProgram(), [...GIT_FIRST, ...args], { cwd, timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...env } }, (err, stdout, stderr) => {
+      // No git at all: say what to install, not "spawn git ENOENT".
+      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT' && !fs.existsSync(cwd)) reject(new Error(`That folder is gone: ${cwd}`));
+      else if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') reject(new Error(NO_GIT));
+      else if (err) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout);
     });
   });
@@ -537,7 +545,7 @@ export async function cloneRepo(rawUrl: string, parentDir?: string): Promise<Fol
     throw new Error(`A non-git folder already exists at ${dest}. Pick a different destination.`);
   }
   await new Promise<void>((resolve, reject) => {
-    execFile('git', ['clone', '--', url, dest], { cwd: base, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, _out, stderr) => {
+    execFile(gitProgram(), [...GIT_FIRST, 'clone', '--', url, dest], { cwd: base, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, _out, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim() || 'git clone failed'));
       else resolve();
     });

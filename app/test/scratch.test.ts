@@ -68,6 +68,45 @@ describe('deletes inside the scratch folder', () => {
     expect(riskyCommand('rm -rf $TMPDIR/..', { ...task, since: 0 })).toBe(OLD);
   });
 
+  it.skipIf(!WIN)('never ask on Windows either, in any of the ways a path is written there', () => {
+    // As Git Bash writes it (/c/Users/me/…) and with forward slashes (C:/Users/me/…).
+    const fwd = task.scratch.replace(/\\/g, '/');
+    const bash = '/' + fwd[0].toLowerCase() + fwd.slice(2);
+    for (const c of [
+      'rm -rf $TMPDIR/out',
+      'rm -rf "$TMPDIR/shots"',
+      'rm -rf ${TMPDIR}/a $TMP/b $TEMP/c',
+      'rm -rf $TMPDIR/*',
+      'cd $TMPDIR && rm -rf build',
+      'rm -rf "$TMPDIR"',
+      `rm -rf "${task.scratch}\\build"`,
+      `rm -rf "${fwd}/build" && rm "${fwd}/x.txt"`,
+      `rm -rf ${bash}/build`,
+      `rm -rf "${fwd.toUpperCase()}/build"`,
+      `cd "${fwd}" && rm -rf build`,
+    ]) {
+      expect(scratchOnly(c, task), c).toBe(true);
+      expect(riskOf(c, task), c).toBeUndefined();
+    }
+    fs.mkdirSync(path.join(tmp, 'tasks', 't_2'));
+    for (const c of [
+      'rm -rf $TMPDIR/..',
+      'rm -rf $TMPDIR/../..',
+      `rm -rf "${fwd}/../t_2"`,
+      `rm -rf ${bash}/../t_2`,
+      'rm -rf $TMPDIR*',
+      'rm -rf $TMPDIR/*/x',
+      'rm -rf $TMPDIR/$OTHER',
+      'cd $TMPDIR/.. && rm -rf *',
+      'rm -rf /usr/x',
+      'rm -rf C:\\x',
+      // Bash drops unquoted backslashes, so this names nothing of the task's.
+      `rm -rf ${task.scratch}\\build`,
+    ]) {
+      expect(scratchOnly(c, task), c).toBe(false);
+    }
+  });
+
   it('only covers commands that are nothing but those deletes', () => {
     expect(scratchOnly('rm -rf $TMPDIR/x && npm test', task)).toBe(false);
     expect(scratchOnly('rm -rf build', task)).toBe(false);

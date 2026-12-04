@@ -10,7 +10,7 @@
 | App on Windows | Windows | always | `npm ci`, typecheck, build and tests in `app/`. Tests that only make sense on a Mac skip there |
 | Relay | Linux | always | typecheck, tests, and a dry-run bundle of the Worker |
 | Mac shell | macOS | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then `make app` with its bundle checks |
-| Windows shell | Windows | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then the NSIS installer (`node app/src-tauri/scripts/build-windows.mjs`). The unsigned installer stays on the run for a week as **Surfers-windows-installer**, to try on a PC |
+| Windows shell | Windows | `app/src-tauri/**`, `Makefile`, or a manual run (`gh workflow run ci.yml --ref <branch>`) | `cargo clippy`, then the NSIS installer (`node app/src-tauri/scripts/build-windows.mjs`). The unsigned installer stays on the run for a week as **Surfers-windows-installer**, to try on a PC |
 | iPhone | macOS (Apple Silicon) | `ios/**` | `make -C ios build-tests` on PRs; full simulator tests run on `main` and nightly in `ios-tests.yml` |
 | Sandbox image | Linux | Dockerfile, server code | `docker build` of `scripts/Dockerfile.node`, no push |
 | **CI ok** | Linux | always | passes when every job above passed or was skipped |
@@ -69,7 +69,8 @@ where they need your approval and never reach pull requests or forks.
 ### Relay deploys
 
 Environment **relay** (no reviewers needed) with `CLOUDFLARE_API_TOKEN` (Cloudflare, My Profile, API Tokens,
-template *Edit Cloudflare Workers*, plus D1 Edit) and `CLOUDFLARE_ACCOUNT_ID`. Without them the workflow only warns.
+template *Edit Cloudflare Workers*, plus D1 Edit) and `CLOUDFLARE_ACCOUNT_ID`. Without them the workflow only warns
+and still shows green, so check the Deploy step says `Uploaded surfers-relay`, not the "wasn't deployed" warning.
 
 ### Sandbox image
 

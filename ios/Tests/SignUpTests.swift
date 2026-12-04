@@ -24,7 +24,8 @@ final class SignUpTests: XCTestCase {
         XCTAssertEqual(ds.map(\.waiting), [false, true, false])
         XCTAssertEqual(ds[0].place, "Austin, US")
         XCTAssertEqual(ds[1].number, "42")
-        XCTAssertEqual(ds[1].kindName, "Mac")
+        XCTAssertEqual(ds[0].kindName, "Mac", "it said it runs macOS")
+        XCTAssertEqual(ds[1].kindName, "computer", "a desktop that didn't say its system could be a Mac or a PC")
         XCTAssertEqual(ds[2].kindName, "iPhone")
     }
 

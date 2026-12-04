@@ -2,8 +2,9 @@
 // shortcuts are written. A Mac unless the browser says Windows or Linux.
 const where = typeof navigator === 'undefined' ? '' : `${navigator.platform || ''} ${navigator.userAgent || ''}`;
 
-export const isMac = !/Win|Linux|X11/i.test(where);
-export const isWindows = /Win/i.test(where);
+// Whole words only: Node calls a Mac "darwin", which has "win" in it.
+export const isWindows = /\bWin(32|64|dows)\b/i.test(where);
+export const isMac = !isWindows && !/Linux|X11/i.test(where);
 
 /** True when the shortcut key is down: ⌘ on a Mac, Ctrl elsewhere. */
 export function cmd(e: { metaKey: boolean; ctrlKey: boolean }): boolean {
@@ -39,6 +40,32 @@ export const SHOW_IN_FINDER = `Show in ${FINDER}`;
 export function vault(mac: string): string {
   return isMac ? mac : 'this PC’s protected storage';
 }
+
+/**
+ * The value for data-tauri-drag-region. A Mac's window has no title bar of its own, so its headers move it. Windows
+ * draws its own title bar: there a header that moved the window (or maximised it on a double click) would only surprise.
+ */
+export function drag<T extends 'deep' | true>(how: T): T | undefined {
+  return isMac ? how : undefined;
+}
+
+/** True while AltGr is held. Windows reports it as Ctrl+Alt, though it types a character ("@" on a German keyboard, "ń" on a Polish one). */
+export function altGr(e: { getModifierState?: (key: 'AltGraph') => boolean }): boolean {
+  return !!e.getModifierState?.('AltGraph');
+}
+
+/** A path with your home folder written short: ~/code/app on a Mac, ~\code\app on Windows. */
+export function shortHome(p: string): string {
+  return p.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, '~').replace(/^[A-Z]:\\Users\\[^\\]+(?=\\|$)/i, '~');
+}
+
+/** An example path under your home folder, written the way this computer writes paths. */
+export function homeExample(rest: string, onMac = isMac): string {
+  return onMac ? `~/${rest}` : `~\\${rest.replace(/\//g, '\\')}`;
+}
+
+/** Where a sign-in that needs typing happens, as a sentence names it: "Finish signing in, in Terminal". */
+export const TERMINAL = isMac ? 'Terminal' : 'the console window';
 
 /** What this computer is called in a sentence: "this Mac", "this PC". */
 export const MAC = isMac ? 'Mac' : 'PC';

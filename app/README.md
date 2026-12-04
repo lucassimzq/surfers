@@ -89,8 +89,8 @@ What differs from the Mac, all in `app/src/server/platform.ts` and `app/src-taur
   started too.
 - Notifications are Windows toasts with the same buttons, and a red dot on the taskbar button stands in for the
   Dock's number.
-- Not there yet on Windows: local image models (they run on Apple's MLX), installing Antigravity and Grok from the
-  app, and the Grafana MCP server's download.
+- Not there yet on Windows: local image models (they run on Apple's MLX). The app says so in Settings and offers
+  OpenAI or your own image server instead.
 
 ### Updates
 

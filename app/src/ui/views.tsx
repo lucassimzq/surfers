@@ -28,7 +28,7 @@ import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { checklistCount, nextCardPlace } from '../shared/next-steps';
-import { taskMeta } from '../shared/task-meta';
+import { shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
@@ -45,7 +45,7 @@ import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
-import { keys, SHOW_IN_FINDER, MAC } from './platform';
+import { keys, SHOW_IN_FINDER, MAC, shortHome, homeExample, drag, isMac } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
 function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
@@ -116,7 +116,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} onContinue={m.resume && m.id === resumeId && !project.leadBusy ? () => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: 'Continue where you left off.' })) : undefined} />;
-    if (m.role === 'run') return m.run ? <RunBlock key={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : null;
+    if (m.role === 'run') return m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (liveNote ? noteLine(liveNote) : prog.live ? noteLine(prog.live.text) : undefined) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
     if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
@@ -157,7 +157,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'talk') return [...base, project, crewFaces];
     if (m.role === 'run') {
       const n = prog.notes.get(m.id);
-      return [...base, n?.length, n?.[n.length - 1]];
+      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? liveNote : '', m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', ownFace];
     }
     if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
     if (m.role === 'assistant') return [...base, m.id === lastReply, JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : null];
@@ -165,10 +165,12 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
     return [...base, project, m.id === resumeId];
   };
-  // The working line under the chat. A live bubble says it is writing by itself: the line shows again under it only
-  // when the AI is slow or retrying, so the saved message takes the bubble's place without the chat moving.
+  // The working line under the chat. When a live RunBlock is already at the end of the chat, it displays
+  // the single shimmer line (including any live progress note) itself, so Activity only appears before the
+  // first step or when a slow/retrying/stalled health banner needs to show.
   const special = !!project.leadHealth && project.leadHealth.phase !== 'active';
-  const working = project.leadBusy && (prog.live || liveNote || !runShowsAtEnd(msgs) || special) && (!live.on || special);
+  const runAtEnd = runShowsAtEnd(msgs);
+  const working = project.leadBusy && (!runAtEnd || special) && (!live.on || special);
   return (
     <div className="chatbody">
       <div ref={box} className="scroll">
@@ -396,7 +398,7 @@ function waitDuration(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ''}`;
 }
 
-/** An agent at work: typing dots in a small bubble, what it is doing right now, and live retry/slow/stalled health. */
+/** An agent at work: crew avatar + clean human shimmer title, plus live retry/slow/stalled health. */
 function Activity({
   project,
   label,
@@ -427,7 +429,7 @@ function Activity({
   }, [special]);
   const ai = agentLabel(agent || project.agent || 'claude');
   const alt = onSwitch ? (view?.agents || []).find((a) => a.ready && a.id !== (agent || project.agent || 'claude')) : undefined;
-  let shown = label;
+  let shown = note ? label : shimmerTitle(label);
   if (health?.phase === 'retrying') {
     const left = health.retryAt ? Math.max(1, Math.ceil((health.retryAt - now) / 1000)) : undefined;
     const count = health.attempt && health.maxAttempts ? ` (${health.attempt} of ${health.maxAttempts})` : '';
@@ -440,8 +442,8 @@ function Activity({
   const verb = note ? 'think' : /^Search/.test(shown) ? 'search' : /^(Brows|Read|Switch)/.test(shown) ? 'browse' : 'think';
   return (
     <div className={'activity is-' + verb + (special ? ' is-health' : '')} role="status" aria-live="polite" title={note ? label : project.name}>
-      <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
-      <span className={'activity-label' + (note && !special ? ' is-note' : '')} key={special ? health!.phase : growing ? 'growing' : label}>{shown}</span>
+      <span className="shimmer-av" aria-hidden="true"><ProjectAvatar project={project} size={22} /></span>
+      <span className={special ? 'activity-label is-health' : 'shimmer-text'} key={special ? health!.phase : growing ? 'growing' : shown}>{shown}</span>
       {health?.phase === 'stalled' && (onRetry || alt) && (
         <span className="health-acts">
           {onRetry && <button type="button" className="qtray-act strong" onClick={onRetry}>Retry</button>}
@@ -988,7 +990,7 @@ export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: b
           <span className="card-line"><AppStepLine step={task.appStep} /></span>
         ) : task.line ? (
           // What it is doing now changes every few seconds: one line, so the card keeps its height and the chat stays still.
-          <span className={'card-line' + (task.status === 'working' ? ' card-live' : '')} title={replyText(task.line)}>{replyText(task.line)}</span>
+          <span className={'card-line' + (task.status === 'working' ? ' card-live' : '')} title={task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}>{task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}</span>
         ) : null}
         <OverlapLine ctx={ctx} task={task} />
         <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
@@ -1017,7 +1019,7 @@ export function TaskThread({ ctx, task, titled }: { ctx: Ctx; task: Task; titled
   };
   const openIt = () => ctx.openTask(task.id);
   const openComputer = onPc ? () => ctx.openTask(task.id, { computer: true }) : undefined;
-  const live = task.appStep ? task.appStep + '…' : task.status === 'working' ? stepLine(task) || replyText(task.line) : '';
+  const live = task.appStep ? task.appStep : task.status === 'working' ? stepLine(task) || shimmerTitle(replyText(task.line)) : '';
   return (
     <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
       {titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
@@ -1328,13 +1330,14 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? writingNote : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
     item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>,
   ];
-  const live = t.busy && !t.question && (prog.live || writingNote || !runShowsAtEnd(msgs) || (t.liveHealth && t.liveHealth.phase !== 'active')) && project;
+  const taskHealthAlert = !!t.liveHealth && t.liveHealth.phase !== 'active';
+  const live = t.busy && !t.question && (!runShowsAtEnd(msgs) || taskHealthAlert || !!t.appStep) && project;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
@@ -1352,7 +1355,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? <RunBlock key={m.id} run={m.run} notes={prog.notes.get(m.id)} /> : null
+                m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined) : undefined} notes={prog.notes.get(m.id)} /> : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1471,7 +1474,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
       <aside ref={panelRef} className={'g-panel task-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Task: ' + t.title}>
-        <header className="g-phead" data-tauri-drag-region="deep">
+        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
             <Icon name="back" size={16} />
@@ -1681,9 +1684,14 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   const agents = useAgents();
   const [asking, setAsking] = useState(false);
   const readyIds = AGENT_IDS.filter((a) => agents.view?.agents.find((x) => x.id === a)?.ready);
+  const pinged = useRef(new Set<AgentId>());
   useEffect(() => {
-    for (const a of readyIds) void api('POST', `/api/agents/${a}/models`, { soon: true }).catch(() => undefined);
-  }, []);
+    for (const a of readyIds) {
+      if (pinged.current.has(a)) continue;
+      pinged.current.add(a);
+      void api('POST', `/api/agents/${a}/models`, { soon: true }).catch(() => undefined);
+    }
+  }, [readyIds.join(',')]);
   const again = () => {
     setAsking(true);
     void Promise.all(readyIds.map(refreshModels)).finally(() => setAsking(false));
@@ -1800,10 +1808,10 @@ function ColHead({ c, n, as: Tag }: { c: TaskStatus; n: number; as: 'h2' | 'h3' 
   );
 }
 
-/** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. */
-function CardMeta({ ctx, t, now }: { ctx: Ctx; t: Task; now: number }) {
+/** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. The sidebar's task rows use it too. */
+export function CardMeta({ ctx, t, now, prIcon }: { ctx: Ctx; t: Task; now: number; prIcon?: boolean }) {
   const m = taskMeta(t, { prs: ctx.snap.prs, msgs: ctx.snap.messages, now });
-  if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{m.pr.text}</span>;
+  if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{prIcon && <Icon name="git-pull-request" size={12} className="bpr-ic" />}{m.pr.text}</span>;
   if (m.icon) return <span className="bmeta" data-tip={m.tip} aria-label={m.tip + ' · ' + m.text}><Icon name={m.icon} size={13} className={'bmeta-ic ic-' + m.icon} /><span className="bmeta-t">{m.text}</span></span>;
   return <span className="bmeta" title={m.text}>{m.text}</span>;
 }
@@ -1822,7 +1830,7 @@ function useColumns(ctx: Ctx, project: Project) {
 }
 
 /** The time now, updated each minute, for "· 12m" on working cards. */
-function useMinute() {
+export function useMinute() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 60_000);
@@ -1912,7 +1920,7 @@ export function taskMenu(ctx: Ctx, t: Task): MenuItem[] {
     ...(hasFolder ? [{ label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
     // Was under the branch chip in the task header, which now shows the task's pull requests.
     ...(live ? [{ label: 'Open in VS Code', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/editor`, { folder: live.folderName })) }] : []),
-    ...(live ? [{ label: 'Open in Terminal', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/terminal`, { folder: live.folderName })) }] : []),
+    ...(live ? [{ label: isMac ? 'Open in Terminal' : 'Open in a console window', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/terminal`, { folder: live.folderName })) }] : []),
     '-',
     ...(t.status !== 'done' ? [{ label: 'Mark as resolved', run: () => resolveTask(ctx, t) }] : []),
     { label: 'Stop task', disabled: !running, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/stop`)) },
@@ -2042,7 +2050,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
       <span className="access-ic"><Icon name={icon} size={18} sw={1.5} /></span>
       <div className="access-main">
         <b>{folder ? folder.name : title}</b>
-        <span className="access-why">{folder ? folder.path.replace(/^\/(Users|home)\/[^/]+/, '~') : a.why}</span>
+        <span className="access-why">{folder ? shortHome(folder.path) : a.why}</span>
         {folder ? (
           <span className="answers">
             <button className="btn quiet" onClick={() => void send({ path: folder.path, canChange: false })}>Read only</button>
@@ -2050,7 +2058,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
           </span>
         ) : typing ? (
           <span className="answers access-path">
-            <input autoFocus className="mono" placeholder="~/Documents/Finance" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && typed()} aria-label="Folder path" />
+            <input autoFocus className="mono" placeholder={homeExample('Documents/Finance')} value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && typed()} aria-label="Folder path" />
             <button className="btn" disabled={!path.trim()} onClick={typed}>Use it</button>
           </span>
         ) : a.kind === 'computer' && sandboxes.length > 0 ? (

@@ -5,7 +5,7 @@ import type { ImageMakerView, ImageMakersView, ImageServer, Project } from '../s
 import { freeBytes, type LocalModels } from './local-models.js';
 import { placeholderPng, type ImageRequest, type OpenAIImages } from './openai.js';
 import { newId } from './store.js';
-import { MAC } from './platform.js';
+import { MAC, renameOver } from './platform.js';
 
 export interface MadeBy {
   data: Buffer;
@@ -48,7 +48,7 @@ export class ImageMakers {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    renameOver(tmp, this.file);
   }
 
   async makers(): Promise<ImageMakerView[]> {
@@ -73,6 +73,7 @@ export class ImageMakers {
       local: await this.local.view(),
       servers: this.cfg.servers,
       mac: this.mac(),
+      ...(this.local.unsupported() ? { localUnsupported: this.local.unsupported() } : {}),
     };
   }
 

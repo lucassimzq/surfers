@@ -34,6 +34,43 @@ pub fn end_with_app(child: &Child) {
     }
 }
 
+/// A word nobody else can guess, made new at every start.
+pub fn new_key() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let word = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", word(), word())
+}
+
+/// Starts a program from the app itself, outside the sidecar's job, so it stays open when the app quits.
+/// `console`: a console window you can see, in `dir`, running `line` when there is one (and staying open after).
+/// Otherwise `file` with `args`; `quiet` for a script wrapper that would flash a console window of its own.
+pub fn launch(ask: &serde_json::Value) -> std::io::Result<()> {
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let mut command = if ask["console"].as_bool().unwrap_or(false) {
+        let mut c = Command::new(std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into()));
+        if let Some(line) = ask["line"].as_str().filter(|l| !l.is_empty()) {
+            // As written: cmd.exe reads the rest of its own command line itself.
+            c.raw_arg("/k").raw_arg(line);
+        }
+        c.creation_flags(CREATE_NEW_CONSOLE);
+        c
+    } else {
+        let Some(file) = ask["file"].as_str().filter(|f| !f.is_empty()) else {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "no program named"));
+        };
+        let mut c = Command::new(file);
+        c.args(ask["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str()));
+        if ask["quiet"].as_bool().unwrap_or(false) {
+            c.creation_flags(CREATE_NO_WINDOW);
+        }
+        c
+    };
+    if let Some(dir) = ask["dir"].as_str().filter(|d| !d.is_empty()) {
+        command.current_dir(dir);
+    }
+    command.spawn().map(|_| ())
+}
+
 /// Windows' own "pick a folder" window, over the app's window. None when it was cancelled.
 /// Call from a thread of its own: it waits until the window closes.
 pub fn pick_folder(window: Option<&tauri::WebviewWindow>, title: &str) -> Option<std::path::PathBuf> {

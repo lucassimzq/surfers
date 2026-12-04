@@ -7,7 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { cmdQuote, findProgramFile, isWin, startLine, MAC } from './platform.js';
+import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
@@ -30,7 +30,7 @@ import { MainAgents, findProgram } from './agents.js';
 import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
-import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, type ClaudeUsageReply } from './plan-usage.js';
+import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, isUsageAgent, type ClaudeUsageReply } from './plan-usage.js';
 import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
 import { ClaudeUpdateWatch } from './claude-update.js';
@@ -135,7 +135,19 @@ export async function startApp(opts: AppOptions = {}) {
   // The main agents. Claude runs through the Agent SDK or your Claude Code; the others through their makers' own programs.
   const codexEngine = new CodexEngine(openai, turnTools, procs);
   // Missing programs the Connect sheet installs: Gemini CLI into the app's folder, Claude Code and Grok Build with their makers' scripts.
-  const installs = new ProgramInstalls(dataDir, { fx, fake: fakeMode, find: (a) => (a === 'claude' ? findClaude() : findProgram(a)) });
+  const installs = new ProgramInstalls(dataDir, {
+    fx,
+    fake: fakeMode,
+    find: (a) => (a === 'claude' ? findClaude() : findProgram(a)),
+    onChange: (a) => {
+      if (a === 'claude') {
+        ccStatus = null;
+        claudeForSdk.forget();
+      }
+      void agents.one(a).catch(() => undefined);
+      tell('agents');
+    },
+  });
   const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir }, turnTools, procs);
   // Your own Gemini CLI first; else the copy the app installed.
   const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
@@ -260,6 +272,13 @@ export async function startApp(opts: AppOptions = {}) {
       tell('agents');
       orch.fitModels(a);
     },
+    onConnection: (a) => {
+      tell('agents');
+      if (isUsageAgent(a)) void usage.refresh(a, true);
+    },
+    onChange: () => {
+      tell('agents');
+    },
     claude: async (quick) => {
       const via = store.data.settings?.claudeVia || 'api-key';
       const key = !!(await secrets.get('claude'));
@@ -280,6 +299,14 @@ export async function startApp(opts: AppOptions = {}) {
     },
   });
   orch.agents = agents;
+  openai.onChange = () => {
+    void agents.one('codex').catch(() => undefined);
+    tell('agents');
+  };
+  claudeForSdk.onChange = () => {
+    void agents.one('claude').catch(() => undefined);
+    tell('agents');
+  };
   // Plan limits for Claude (Claude Code sign-in) and ChatGPT (ChatGPT plan through Codex), from their own programs.
   // The fake engine makes up Claude numbers, so the ring shows in the demo.
   const usage = new PlanUsageWatch(store, {
@@ -300,7 +327,7 @@ export async function startApp(opts: AppOptions = {}) {
       return r ? fromCodex(r) : null;
     },
     antigravity: async () => {
-      if (fakeMode || !(await agySignedIn())) return null;
+      if (fakeMode || !(await agySignedIn(undefined, true))) return null;
       const bin = (await findProgram('agy')) || installs.ownAgy();
       if (!bin) return null;
       const r = await askAntigravity(bin, path.join(dataDir, 'usage'));
@@ -557,7 +584,8 @@ export async function startApp(opts: AppOptions = {}) {
       imageMakers,
       bitbucket: { set: !!(bb && bbu), login: logins.bitbucket || bbu },
       claude: { set: !!cl, via: store.data.settings?.claudeVia || 'api-key' },
-      canPickFolder: process.platform === 'darwin',
+      // A Mac asks with its own dialog; on Windows the app's window shows Windows' picker (not the browser version).
+      canPickFolder: process.platform === 'darwin' || (isWin && process.env.SURFERS_PARENT_PIPE === '1'),
       engine: engine.kind,
       inApp: process.env.SURFERS_PARENT_PIPE === '1',
       setup: engine.kind !== 'fake' || process.env.SURFERS_SETUP === '1',
@@ -613,11 +641,18 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.name === 'claude') {
           if (!/^sk-ant-/.test(value)) throw new HttpError(400, 'That does not look like a Claude API key. It starts with sk-ant-.');
           await secrets.set('claude', value);
+          void agents.one('claude').catch(() => undefined);
         } else if (b.name === 'openai') {
           await openai.saveKey(value).catch((e) => Promise.reject(new HttpError(400, e.message)));
+          void agents.one('codex').catch(() => undefined);
         } else if (b.name === 'xai' || b.name === 'gemini') {
           await checkAgentKey(b.name, value, fakeMode ? undefined : fx);
           await secrets.set(b.name, value);
+          if (b.name === 'xai') void agents.one('grok').catch(() => undefined);
+          else {
+            void agents.one('gemini').catch(() => undefined);
+            void agents.one('antigravity').catch(() => undefined);
+          }
           tell('agents');
         } else if (b.name === 'bitbucket') {
           const user = String(b.user || '').trim();
@@ -672,6 +707,8 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.via !== 'api-key' && b.via !== 'claude-code') throw new HttpError(400, 'Pick API key or Claude Code');
         store.data.settings = { ...store.data.settings, claudeVia: b.via };
         store.changed();
+        ccStatus = null;
+        void agents.one('claude').catch(() => undefined);
         void usage.refresh('claude', true);
         return accounts();
       },
@@ -718,7 +755,7 @@ export async function startApp(opts: AppOptions = {}) {
         if (engine.kind === 'fake') return { opened: false };
         const bin = await findClaude();
         if (!bin) throw new HttpError(400, `Claude Code isn't installed on this ${MAC} yet.`);
-        if (process.platform !== 'darwin') throw new HttpError(400, `Run "${bin} auth login" in a terminal, then check again.`);
+        if (process.platform !== 'darwin' && !isWin) throw new HttpError(400, `Run "${bin} auth login" in a terminal, then check again.`);
         await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
         return { opened: true };
       },
@@ -760,7 +797,11 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/accounts\/openai\/chatgpt$/,
       async () => {
         if (openai.signingIn) openai.cancelSignIn();
-        else await openai.signOut();
+        else {
+          await openai.signOut();
+          void agents.one('codex').catch(() => undefined);
+          void usage.refresh('codex', true);
+        }
         return accounts();
       },
     ],
@@ -771,6 +812,13 @@ export async function startApp(opts: AppOptions = {}) {
         await secrets.remove(m[1] as 'claude');
         if (m[1] === 'bitbucket') await secrets.remove('bitbucket-user');
         delete logins[m[1] as 'bitbucket'];
+        if (m[1] === 'claude') void agents.one('claude').catch(() => undefined);
+        else if (m[1] === 'openai') void agents.one('codex').catch(() => undefined);
+        else if (m[1] === 'xai') void agents.one('grok').catch(() => undefined);
+        else if (m[1] === 'gemini') {
+          void agents.one('gemini').catch(() => undefined);
+          void agents.one('antigravity').catch(() => undefined);
+        }
         return accounts();
       },
     ],
@@ -1073,7 +1121,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/export$/, async () => ({ path: saveToDownloads(`Surfers export ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(orch.exportAll(), null, 2)) })],
     ['POST', /^\/api\/projects\/([\w-]+)\/memory\/export$/, async (m) => {
       const md = orch.memoryMarkdown(m[1]);
-      return { path: saveToDownloads(`${md.name.replace(/[\/:*?"<>|]/g, '-')} memory.md`, md.text) };
+      return { path: saveToDownloads(`${fileNameAnywhere(md.name.replace(/[\\/:*?"<>|]/g, '-'))} memory.md`, md.text) };
     }],
     ['POST', /^\/api\/delete-everything$/, async (_m, b) => {
       if (b.confirm !== 'delete') throw new HttpError(400, 'Confirm first');
@@ -1577,11 +1625,11 @@ export function cacheControl(rel: string): string {
   return /^assets\/[^/]+-[\w-]{8,}\.\w+$/.test(rel.split(path.sep).join('/')) ? 'public, max-age=31536000, immutable' : 'no-cache';
 }
 
-/** macOS only: puts text on the clipboard with pbcopy. Resolves false anywhere else or on failure. */
+/** Puts text on the clipboard: pbcopy on a Mac, clip.exe on Windows. Resolves false anywhere else or on failure. */
 function copyToClipboard(text: string): Promise<boolean> {
-  if (process.platform !== 'darwin') return Promise.resolve(false);
+  if (process.platform !== 'darwin' && !isWin) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const p = spawn('pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] });
+    const p = spawn(isWin ? 'clip.exe' : 'pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
     p.on('error', () => resolve(false));
     p.on('close', (code) => resolve(code === 0));
     p.stdin.end(text);
@@ -1597,10 +1645,12 @@ function bad<T>(fn: () => T): T {
   }
 }
 
-/** Opens Terminal in a folder. Mac only. */
+/** Opens Terminal in a folder: Terminal on a Mac, Windows Terminal or a console window on Windows. */
 function openTerminal(dir: string) {
   logOpen('in Terminal', dir);
   if (process.platform === 'darwin') execFile('open', ['-a', 'Terminal', dir], () => undefined);
+  else if (isWin) openConsole({ dir });
+  else throw new HttpError(400, 'Opening a terminal isn’t set up for this system. Copy the folder path instead.');
   return { ok: true };
 }
 
@@ -1641,6 +1691,9 @@ async function openInVSCode(dir: string) {
       const s = startLine(cmd, args);
       execFile(s.file, s.args, { windowsHide: true, windowsVerbatimArguments: s.verbatim }, (err) => resolve(!err));
     });
+  // Windows: started by the app's window, so VS Code stays open when Surfers quits.
+  const code = isWin ? findProgramFile('code') : undefined;
+  if (code && launchApart({ file: code, args: [dir], quiet: true })) return { ok: true };
   if (process.platform === 'darwin') {
     for (const id of VSCODE_IDS) if (await run('open', ['-b', id, dir])) return { ok: true };
   } else if (await run((isWin && findProgramFile('code')) || 'code', [dir])) return { ok: true };
@@ -1731,6 +1784,8 @@ async function recentGitFolders(used: string[]): Promise<Folder[]> {
 function revealFile(file: string) {
   logOpen('in Finder', file);
   if (process.platform === 'darwin') execFile('open', ['-R', file], () => undefined);
+  // File Explorer selects the file too. It wants the comma form as one piece, and answers 1 even when it worked.
+  else if (isWin) execFile('explorer.exe', [`/select,"${file}"`], { windowsVerbatimArguments: true }, () => undefined);
   else showFolder(path.dirname(file));
   return { ok: true };
 }
@@ -1791,7 +1846,7 @@ async function openInTerminal(dataDir: string, argv: string[]) {
     const command = line.verbatim ? line.args[3].slice(1, -1) : [line.file, ...line.args].map((a) => cmdQuote(a)).join(' ');
     fs.writeFileSync(file, `@echo off\r\n${command}\r\necho.\r\necho You can close this window and go back to Surfers.\r\n(goto) 2>nul & del "%~f0"\r\n`);
     return void (await new Promise<void>((resolve, reject) =>
-      execFile(process.env.comspec || 'cmd.exe', ['/d', '/c', 'start', '"Surfers"', 'cmd.exe', '/k', `"${file}"`], { windowsVerbatimArguments: true }, (e) => (e ? reject(new HttpError(500, "Couldn't open a console window: " + e.message)) : resolve())),
+      openConsole({ command: `"${file}"` }, (e) => (e ? reject(new HttpError(500, "Couldn't open a console window: " + e.message)) : resolve())),
     ));
   }
   const file = path.join(dir, `claude-sign-in-${crypto.randomBytes(4).toString('hex')}.command`);
@@ -1830,7 +1885,8 @@ export function header(req: Pick<http.IncomingMessage, 'headers'>, name: 'name' 
 function openBrowser(url: string) {
   logOpen('in the browser', url.replace(/([?&#](t|token|code)=)[^&#]*/g, '$1…'));
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-  execFile(cmd, [url], (err) => err && console.log('Could not open the browser. Open the link above yourself.'));
+  // explorer.exe answers 1 even when it opened the link, so only the others can say it failed.
+  execFile(cmd, [url], (err) => err && !isWin && console.log('Could not open the browser. Open the link above yourself.'));
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
@@ -1910,7 +1966,8 @@ function openExternal(url: string) {
 async function macFacts(): Promise<{ appVersion?: string; osVersion?: string; model?: string }> {
   const run = (cmd: string, args: string[]) => new Promise<string>((resolve) => execFile(cmd, args, { timeout: 5000 }, (err, out) => resolve(err ? '' : String(out).trim())));
   const appVersion = process.env.SURFERS_APP_VERSION || undefined;
-  if (process.platform !== 'darwin') return { appVersion, osVersion: `${os.type()} ${os.release()}`.slice(0, 40) };
+  // Windows names itself in full ("Windows 11 Pro"); os.type() there is only "Windows_NT".
+  if (process.platform !== 'darwin') return { appVersion, osVersion: (isWin ? os.version() : `${os.type()} ${os.release()}`).slice(0, 40) };
   const [osVersion, hw] = await Promise.all([run('sw_vers', ['-productVersion']), run('system_profiler', ['SPHardwareDataType'])]);
   const model = /Model Name:\s*(.+)/.exec(hw)?.[1]?.trim();
   return { appVersion, ...(osVersion ? { osVersion: 'macOS ' + osVersion } : {}), ...(model ? { model: model.slice(0, 40) } : {}) };

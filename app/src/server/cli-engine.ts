@@ -26,18 +26,21 @@ import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
-import { installDirs, isWin, killTree, pathDirs, programFile, realPath, RM_TREE, spawnProgram, startLine, MAC } from './platform.js';
+import { installDirs, isWin, killTree, pathDirs, programFile, realPath, spawnProgram, startLine, MAC, clearTemp, gitBash } from './platform.js';
 
 const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
 const DROP_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_CLIENT_APP'];
-const SIGN_IN_HINT = "Claude Code isn't signed in. In Settings, Accounts, choose Sign in to open Terminal, then follow Claude Code's sign-in.";
+const SIGN_IN_HINT = `Claude Code isn't signed in. In Settings, Accounts, choose Sign in to open ${isWin ? 'a console window' : 'Terminal'}, then follow Claude Code's sign-in.`;
 
 export function claudeEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
   for (const k of DROP_ENV) delete env[k];
   // Permission prompts and questions wait for you, so tool calls to the app must not time out.
   env.MCP_TOOL_TIMEOUT = String(24 * 60 * 60 * 1000);
+  // Windows: Claude Code runs its commands in Git Bash and only looks in the usual places. Tell it where the app found it.
+  const bash = isWin && !env.CLAUDE_CODE_GIT_BASH_PATH ? gitBash() : undefined;
+  if (bash) env.CLAUDE_CODE_GIT_BASH_PATH = bash;
   return env;
 }
 
@@ -56,6 +59,8 @@ function candidates(): string[] {
 }
 
 function isExecutable(p: string) {
+  // Windows: a path with a program's ending that programFile accepts (it knows Microsoft Store aliases, which can't be stat'ed).
+  if (isWin) return programFile(p) === p;
   try {
     fs.accessSync(p, fs.constants.X_OK);
     return fs.statSync(p).isFile();
@@ -239,7 +244,7 @@ export async function findClaude(): Promise<string | undefined> {
   if (isWin) return fallback;
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
   const r = await run(shell, ['-lc', 'command -v claude'], 8000);
-  const p = r.out.trim().split('\n').pop() || '';
+  const p = r.out.trim().split(/\r?\n/).pop() || '';
   if (p && path.isAbsolute(p) && isExecutable(p)) {
     if (looksRunnable(p)) return p;
     fallback ||= p;
@@ -436,7 +441,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
   let r: RunResult;
   if (install === 'homebrew') {
     const brew = brewPath();
-    if (!brew) return { error: "Couldn't find Homebrew. Run brew upgrade claude-code in Terminal." };
+    if (!brew) return { error: "Couldn't find Homebrew. Run brew upgrade claude-code in Terminal." }; // Homebrew installs are Mac only
     r = await run(brew, ['upgrade', '--cask', cask || 'claude-code'], 5 * 60 * 1000);
   } else if (install === 'native' || install === 'npm') {
     r = await run(activeBin, ['update'], 5 * 60 * 1000);
@@ -450,7 +455,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
   if (afterRes.spawnError) return { error: friendlySpawnError(afterRes.spawnError) };
   const after = afterRes.out.trim().split(/\s+/)[0];
   if (r.code !== 0 && after === before) {
-    const why = (r.err || r.out).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').trim().split('\n').slice(-2).join(' ').slice(0, 300);
+    const why = (r.err || r.out).replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').trim().split(/\r?\n/).slice(-2).join(' ').slice(0, 300);
     return { error: "The update didn't finish" + (why ? ': ' + why : '.') };
   }
   // The updater ran fine but nothing changed: usually the newer release hasn't reached Homebrew or the installer yet.
@@ -465,7 +470,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
 /** Turns Claude Code's sign-in and limit errors into words for the chat. */
 export function friendlyError(text: string): string {
   if (/not logged in|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|\b401\b/i.test(text)) return SIGN_IN_HINT;
-  return text.trim().split('\n').slice(-3).join(' ').slice(0, 400) || 'Claude Code stopped without saying why.';
+  return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Claude Code stopped without saying why.';
 }
 
 /** The command line for one turn. Only documented flags; nothing that changes how Claude Code signs in. */
@@ -651,7 +656,8 @@ export class CliEngine implements Engine {
       req.signal.removeEventListener('abort', stop);
       if (child && child.exitCode === null) killTree(child);
       turn.close();
-      if (argDir) fs.rm(argDir, RM_TREE, () => {});
+      // These files carry the turn's token: cleared even when Windows holds them a moment longer (clearTemp).
+      if (argDir) clearTemp(argDir);
     }
   }
 }

@@ -1,6 +1,7 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import type { GitHubDeviceState } from '../shared/types.js';
 import { NO_GH, ghPath } from './gh-cli.js';
+import { isWin, spawnProgram } from './platform.js';
 
 /**
  * "Sign in with GitHub" in Settings, Accounts signs in the GitHub CLI, not the app: the app has no GitHub sign-in of
@@ -31,7 +32,7 @@ export class GhSignIn implements GitHubSignIn {
   constructor(
     private onDone: () => Promise<string | undefined>,
     private bin: () => string | undefined = ghPath,
-    private run: GhSpawn = (b, a) => spawn(b, a, { env: { ...process.env, GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', BROWSER: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] }),
+    private run: GhSpawn = (b, a) => spawnProgram(b, a, { env: { ...process.env, GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1', BROWSER: isWin ? 'cmd /c rem' : 'true' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }),
   ) {}
 
   state() {
@@ -81,7 +82,7 @@ export class GhSignIn implements GitHubSignIn {
           const login = await this.onDone().catch(() => undefined);
           this.st = login ? { status: 'done', login } : { status: 'error', error: 'gh signed in, but GitHub did not say who you are. Try again.' };
         } else {
-          const last = out.trim().split('\n').pop() || '';
+          const last = out.trim().split(/\r?\n/).pop() || '';
           this.st = { status: 'error', error: /expired/i.test(out) ? 'The code expired. Start again.' : last.replace(/^[!X✗]\s*/, '') || 'Sign-in did not finish.' };
         }
         tell();

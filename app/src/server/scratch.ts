@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { realPath, RM_TREE } from './platform.js';
+import { realPath, RM_TREE, clearTemp } from './platform.js';
 
 /** Folders of tasks this app doesn't know (another data folder, or a task deleted while the app was closed) go after this long. */
 const STRANGER_AGE = 7 * 24 * 60 * 60 * 1000;
@@ -43,7 +43,8 @@ export class Scratch {
   }
 
   remove(taskId: string): void {
-    fs.rmSync(this.dir(taskId), RM_TREE);
+    // Never fails the task's ending: a program still letting go of it (Windows) gets it cleared a moment later.
+    clearTemp(this.dir(taskId));
   }
 
   /** What a task's commands get, so temporary files land in its folder. */

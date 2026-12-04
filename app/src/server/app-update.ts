@@ -11,6 +11,7 @@
  *   Ask             available -> dot and card: Update -> download -> restart.
  *   Download first  available -> download -> ready -> dot and card: Restart now, or Later (installs on quit).
  */
+import { isWin } from './platform.js';
 import { appUpdateMode, compareVersions, type AppUpdateMode, type AppUpdateState } from '../shared/types.js';
 import { checkDue, TICK } from './claude-update.js';
 import type { Store } from './store.js';
@@ -56,7 +57,7 @@ export class AppUpdateWatch {
   }
 
   get mode(): AppUpdateMode {
-    return appUpdateMode(this.store.data.settings);
+    return appUpdateMode(this.store.data.settings, isWin);
   }
 
   private set(patch: Partial<AppUpdateState>) {

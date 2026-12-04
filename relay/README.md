@@ -85,12 +85,13 @@ Set `vars.DEVICE_APPROVAL` to `"1"` and deploy, **only once the Mac and iPhone a
 
 Users can turn on instant (<1s) PR updates under Settings → Account → GitHub without setting up keys or webhook URLs (`src/github-app.ts`, contract in `docs/relay-api.md`). The relay verifies GitHub's HMAC signature, seals a compact nudge to each Mac's X25519 public key, and delivers it live (or coalesces it by hashed repo#pr while the Mac sleeps). Once, on GitHub:
 
-1. Create a GitHub App at `https://github.com/settings/apps/new` (e.g. `Surfers PR`).
-2. **Webhook URL:** `https://relay.heysurfers.com/v1/webhooks/github` with a strong random webhook secret.
-3. **Setup URL (optional):** `https://relay.heysurfers.com/v1/github/callback` and tick **Redirect on update**.
-4. **Repository permissions (read-only):** Pull requests (Read), Checks (Read), Commit statuses (Read), Metadata (Read).
-5. **Subscribe to events:** `Pull request`, `Pull request review`, `Pull request review comment`, `Issue comment`, `Check run`, `Check suite`, `Status`.
-6. Set `vars.GITHUB_APP_SLUG` in `relay/wrangler.jsonc` to your App's URL slug, run `make relay-github-app SECRET=<webhook-secret>`, and run `make relay-deploy` (applies `0008_github_installations.sql`).
+1. Create a GitHub App at `https://github.com/settings/apps/new` (e.g. `Surfers PR`). Leave **Request user authorization (OAuth) during installation** unticked.
+2. **Setup URL (required):** `https://relay.heysurfers.com/v1/github/callback` and tick **Redirect on update**. GitHub sends the install's `installation_id` and the Mac's `state` here; it's the only way an install gets linked to a Surfers account.
+3. **Webhook:** Active, URL `https://relay.heysurfers.com/v1/webhooks/github`, with a strong random webhook secret (`openssl rand -hex 32`).
+4. **Repository permissions (read-only):** Pull requests, Checks, Commit statuses, Issues (the `Issue comment` event needs it; GitHub sends PR conversation comments as issue comments), Metadata.
+5. **Subscribe to events:** `Pull request`, `Pull request review`, `Pull request review comment`, `Issue comment`, `Check run`, `Check suite`, `Status`. Installation events come without ticking anything.
+6. **Where can this GitHub App be installed:** Any account, so every Surfers user can install it.
+7. Run `make relay-github-app SECRET=<webhook-secret>`, set `vars.GITHUB_APP_SLUG` in `relay/wrangler.jsonc` to the App's URL slug (`github.com/apps/<slug>`), and deploy (`make relay-deploy`, or merge to main). The relay needs both before Settings → Account → GitHub shows Enable. Check: `POST /v1/webhooks/github` with no signature answers 401 `invalid_signature` (503 means the secret isn't set).
 
 ## Cloudflare Access on /admin
 
