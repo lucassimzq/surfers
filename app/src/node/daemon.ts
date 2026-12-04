@@ -1,8 +1,8 @@
 /**
- * surfers-node: lightweight daemon that turns any Linux VPS or container into a remote Surfers
- * sandbox computer. Connects outbound over WSS to relay.heysurfers.com with X25519 + ChaCha20-Poly1305
- * end-to-end encryption — zero open ports, zero Tailscale, and the exact same protocol for BYO VPS
- * and future Surfers Cloud sandboxes.
+ * surfers-node: lightweight daemon that turns any Linux VPS, container, or Windows PC into a remote
+ * Surfers sandbox computer. Connects outbound over WSS to relay.heysurfers.com with X25519 +
+ * ChaCha20-Poly1305 end-to-end encryption — zero open ports, zero Tailscale, and the exact same
+ * protocol for BYO VPS, spare Windows PCs, and future Surfers Cloud sandboxes.
  */
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -16,6 +16,7 @@ import { Desktop } from '../server/desktop.js';
 import { KEEP_SCREEN_UP, MAX_FILE, VIEWPORTS, type ActionResult, type ComputerAction, type FileInfo } from '../server/sandboxes.js';
 import type { SandboxExecResult, SandboxViewport } from '../shared/types.js';
 import type { NodeDriver, NodeFrame, NodeInfo, NodeRequest, NodeResponse } from './protocol.js';
+import { WindowsDesktopDriver } from './win-driver.js';
 
 export interface NodeSaved {
   relayUrl: string;
@@ -41,6 +42,8 @@ export interface SurfersNodeOpts {
   name?: string;
   shell?: boolean;
   viewport?: SandboxViewport;
+  downloadsDir?: string;
+  cdpPorts?: number[];
   driver?: NodeDriver;
   log?: (msg: string) => void;
 }
@@ -73,19 +76,23 @@ export class SurfersNode {
     this.dataDir = opts.dataDir;
     this.log = opts.log || ((m) => console.log(`[surfers-node] ${m}`));
     this.saved = this.loadSaved();
+    const driverOpts = {
+      name: this.saved?.name || opts.name || os.hostname(),
+      shell: this.saved?.shell ?? opts.shell ?? true,
+      viewport: this.saved?.viewport || opts.viewport || '1440x900',
+      downloadsDir: opts.downloadsDir,
+      onConfigChange: (patch: { shell?: boolean; viewport?: SandboxViewport }) => {
+        if (!this.saved) return;
+        if (patch.shell !== undefined) this.saved.shell = patch.shell;
+        if (patch.viewport !== undefined) this.saved.viewport = patch.viewport;
+        this.saveState(this.saved);
+      },
+    };
     this.driver =
       opts.driver ||
-      new LocalDesktopDriver({
-        name: this.saved?.name || opts.name || os.hostname(),
-        shell: this.saved?.shell ?? opts.shell ?? true,
-        viewport: this.saved?.viewport || opts.viewport || '1440x900',
-        onConfigChange: (patch) => {
-          if (!this.saved) return;
-          if (patch.shell !== undefined) this.saved.shell = patch.shell;
-          if (patch.viewport !== undefined) this.saved.viewport = patch.viewport;
-          this.saveState(this.saved);
-        },
-      });
+      (process.platform === 'win32'
+        ? new WindowsDesktopDriver({ ...driverOpts, dataDir: this.dataDir, cdpPorts: opts.cdpPorts })
+        : new LocalDesktopDriver(driverOpts));
   }
 
   private stateFile() {
@@ -114,7 +121,7 @@ export class SurfersNode {
   /** Claims a 6-digit pairing code from the Relay, waits for approval if required, and saves credentials. */
   async pair(code: string, opts: { name?: string; shell?: boolean; viewport?: SandboxViewport; pollMs?: number } = {}): Promise<NodeSaved> {
     const keys = newKeyPair();
-    const name = (opts.name || os.hostname() || 'Linux VPS').trim().slice(0, 80);
+    const name = (opts.name || os.hostname() || (process.platform === 'win32' ? 'Windows PC' : 'Linux VPS')).trim().slice(0, 80);
     const res = await fetch(`${this.relayUrl}/v1/pair/claim`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -189,6 +196,7 @@ export class SurfersNode {
     const ws = this.ws;
     this.ws = null;
     if (ws) ws.close(1000);
+    this.driver.close?.();
     this.onState('offline');
   }
 
