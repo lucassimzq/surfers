@@ -224,7 +224,7 @@ export class ProgramInstalls {
         hash.update(chunk);
         got += chunk.length;
         if (total) st.progress = Math.min(99, Math.floor((got / total) * 100));
-        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
       }
     } catch {
       out.destroy();
