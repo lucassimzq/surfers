@@ -438,14 +438,23 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .composer .plus-pop { position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 8px); width: min(300px, 100%); max-height: min(560px, 70vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); z-index: 10; text-align: left; color: var(--ink); animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 /* Inline model chip beside Send: always visible at a glance, 1-click opens ModelMenu above the right edge. */
 .composer-model { display: flex; align-items: center; min-width: 0; }
-.model-chip { height: 30px; max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
+.model-chip { position: relative; height: 30px; max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
 .model-chip:hover:not(:disabled), .model-chip.open { background: var(--hover); color: var(--ink); }
+.model-chip.tone-close { background: color-mix(in srgb, var(--wait) 14%, transparent); color: var(--waitink); }
+.model-chip.tone-close:hover:not(:disabled), .model-chip.tone-close.open { background: color-mix(in srgb, var(--wait) 22%, transparent); }
+.model-chip.tone-limit { background: color-mix(in srgb, var(--del) 15%, transparent); color: var(--del); }
+.model-chip.tone-limit:hover:not(:disabled), .model-chip.tone-limit.open { background: color-mix(in srgb, var(--del) 23%, transparent); }
 .model-chip:disabled { opacity: .45; cursor: default; }
 .model-chip .ag-mark { flex: none; width: 14px; height: 14px; }
 .model-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-chip-t.off { color: var(--sigink); }
 .model-chip-chev { flex: none; color: var(--ink3); transition: transform var(--d2) var(--e-io); }
 .model-chip.open .model-chip-chev { transform: rotate(180deg); color: var(--ink2); }
+/* Slim 2px rounded usage underline tucked along the bottom edge of the model chip (zero extra width or height). */
+.mchip-bar { position: absolute; left: 10px; right: 10px; bottom: 2px; height: 2px; border-radius: 999px; background: color-mix(in srgb, var(--edge) 75%, transparent); overflow: hidden; pointer-events: none; }
+.mchip-bar i { display: block; height: 100%; border-radius: 999px; background: var(--ink3); transition: width var(--d3) var(--e-io), background-color var(--d2) var(--e-io); }
+.model-chip.tone-close .mchip-bar i { background: var(--wait); }
+.model-chip.tone-limit .mchip-bar i { background: var(--del); }
 .composer .model-pop { position: absolute; right: 0; left: auto; top: auto; bottom: calc(100% + 8px); width: min(380px, 100%); max-height: min(560px, 70vh); overflow-y: auto; z-index: 10; transform-origin: bottom right; animation: rise-up var(--d2) var(--e-out); }
 /* Quiet strip above the composer shown only when this chat's AI has reached its plan limit. */
 .composer-limit { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 13px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--edge); font-size: 13px; color: var(--ink2); }
@@ -1794,8 +1803,25 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .modeltag .ag-mark { width: 15px; height: 15px; }
 .tm-menu { width: 380px; max-width: calc(100vw - 32px); }
 .tm-models { display: flex; flex-direction: column; gap: 6px; max-height: min(56vh, 440px); overflow-y: auto; overscroll-behavior: contain; margin: -2px -4px 0; }
-.tm-cap { display: flex; align-items: center; gap: 8px; padding: 4px 8px 2px; font-size: 12px; font-weight: 600; color: var(--ink2); }
+.tm-cap { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 2px; font-size: 12px; font-weight: 600; color: var(--ink2); }
+.tm-cap-l { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.tm-cap-u { font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink3); }
+.tm-cap-u.u-close { color: var(--waitink); font-weight: 600; }
+.tm-cap-u.u-limit { color: var(--del); font-weight: 600; }
 .tm-cap .ag-mark { width: 15px; height: 15px; }
+/* Compact active-AI plan usage card inside ModelMenu. */
+.tm-usage-card { display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 11px; background: var(--raised); }
+.tm-usage-row { display: flex; flex-direction: column; gap: 4px; }
+.tm-usage-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink2); }
+.tm-usage-top small { font-size: 11.5px; color: var(--ink3); }
+.tm-usage-top b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tm-usage-top b.u-close { color: var(--waitink); }
+.tm-usage-top b.u-limit { color: var(--del); }
+.tm-usage-bar { height: 5px; border-radius: 999px; background: var(--bg); overflow: hidden; }
+.tm-usage-bar i { display: block; height: 100%; border-radius: 999px; background: var(--ink2); transition: width var(--d3) var(--e-io), background-color var(--d2) var(--e-io); }
+.tm-usage-bar.u-close i { background: var(--wait); }
+.tm-usage-bar.u-limit i { background: var(--del); }
+.tm-usage-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; font-size: 12px; color: var(--ink3); }
 .tm-item { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; border: 0; border-radius: 7px; padding: 6px 8px 6px 32px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; text-align: left; }
 .tm-item:hover { background: var(--hover); }
 .tm-item.on { font-weight: 600; }

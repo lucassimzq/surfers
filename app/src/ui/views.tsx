@@ -6,7 +6,7 @@ import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
-import { LimitStrip } from './usage';
+import { LimitStrip, ModelUsageBar, PickerUsageCard, chipUsageInfo, useNow } from './usage';
 import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
@@ -1637,13 +1637,14 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
   );
 }
 
-/** The inline model chip inside the message box: the AI's mark, model name, and effort. */
+/** The inline model chip inside the message box: the AI's mark, model name, effort, and slim 2px plan usage underline. */
 function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
   const { name, off } = useModelChoice(ctx, agent, model, effort, path);
   return (
     <>
       <AgentMark id={agent} />
       <span className={'model-chip-t' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
+      <ModelUsageBar ctx={ctx} agent={agent} />
     </>
   );
 }
@@ -1656,9 +1657,12 @@ function ModelStep({ ctx, agent, model, effort, path, note, onClose }: { ctx: Ct
 
 /** The message box's inline model chip (beside Send) and quiet limit strip (only when this AI is at its limit). */
 function nextControls(ctx: Ctx, agent: AgentId, model: string, effort: Effort, path: string, note: string): NextControls {
+  const u = chipUsageInfo(ctx.snap.usage?.[agent], Date.now(), agent);
   return {
     chip: <ModelChip ctx={ctx} agent={agent} model={model} effort={effort} path={path} />,
     label: `Model (${agentLabel(agent)}): ${model || 'default'}, ${effort}`,
+    usageTone: u && u.state !== 'ok' ? u.state : undefined,
+    tip: u?.tip,
     menu: (close) => <ModelStep ctx={ctx} agent={agent} model={model} effort={effort} path={path} note={note} onClose={close} />,
     limit: (onSwitch) => <LimitStrip ctx={ctx} agent={agent} onSwitch={onSwitch} />,
   };
@@ -1671,7 +1675,7 @@ function nextControls(ctx: Ctx, agent: AgentId, model: string, effort: Effort, p
  * from its own cache), so a plan change shows up without waiting for the 5-minute check.
  */
 export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, onClose, def }: {
-  ctx: Pick<Ctx, 'openSettings'>;
+  ctx: Pick<Ctx, 'openSettings'> & { snap?: Ctx['snap'] };
   agent: AgentId;
   model: string;
   effort?: Effort;
@@ -1683,6 +1687,7 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   def?: { label: string; on: boolean; onPick: () => void };
 }) {
   const agents = useAgents();
+  const now = useNow();
   const [asking, setAsking] = useState(false);
   const readyIds = AGENT_IDS.filter((a) => agents.view?.agents.find((x) => x.id === a)?.ready);
   const pinged = useRef(new Set<AgentId>());
@@ -1717,9 +1722,17 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
           const av = agents.view?.agents.find((x) => x.id === a);
           const ready = !av || av.ready;
           const here = a === agent && !def?.on;
+          const gu = chipUsageInfo(ctx.snap?.usage?.[a], now, a);
           return (
             <div key={a} className="tm-group" role="group" aria-label={agentLabel(a)}>
-              <div className="tm-cap"><AgentMark id={a} />{agentLabel(a)}</div>
+              <div className="tm-cap">
+                <span className="tm-cap-l"><AgentMark id={a} />{agentLabel(a)}</span>
+                {gu && (
+                  <span className={'tm-cap-u' + (gu.state === 'limited' ? ' u-limit' : gu.state === 'warning' ? ' u-close' : '')} data-model-group-usage={a}>
+                    {gu.pct}%
+                  </span>
+                )}
+              </div>
               {ready ? (
                 <>
                   {here && !model && (
@@ -1761,6 +1774,9 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
           <span className="muted" style={{ fontSize: 14 }}>Effort</span>
           <EffortSlider value={pickEffort(m, effort)} stops={m.efforts} onChange={onEffort} />
         </div>
+      )}
+      {!def?.on && (
+        <PickerUsageCard usage={ctx.snap?.usage?.[agent]} agent={agent} onAllPlans={() => (onClose(), ctx.openSettings('usage'))} />
       )}
       <div className="tm-foot">
         <span className="faint tm-note">
