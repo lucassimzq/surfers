@@ -29,11 +29,11 @@ try {
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   await page.getByRole('heading', { name: 'KL', level: 1 }).waitFor();
 
-  // Check compact sidebar dimensions (260px wide, 36px avatar).
+  // Check compact sidebar dimensions (260px wide, 40px avatar, App.tsx ProjectAvatar size).
   const sideBox = await page.locator('.side').boundingBox();
   assert.ok(Math.abs(sideBox.width - 260) < 2, `compact sidebar width: ${sideBox.width}`);
   const avBox = await page.locator('.prow .avatar').first().boundingBox();
-  assert.ok(Math.abs(avBox.width - 36) < 2, `compact sidebar avatar: ${avBox.width}`);
+  assert.ok(Math.abs(avBox.width - 40) < 2, `compact sidebar avatar: ${avBox.width}`);
 
   const box = page.getByRole('textbox', { name: 'Message KL' });
   await box.fill('make an artifact'); await box.press('Enter');

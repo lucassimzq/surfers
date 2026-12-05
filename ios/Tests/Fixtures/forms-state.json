@@ -118,11 +118,11 @@
          "type": "choice",
          "help": "Used on all four forms.",
          "options": [
-          "Sim Zhen Quan, preferred name Lucas",
-          "Lucas Sim everywhere"
+          "Tan Wei Ming, preferred name Alex",
+          "Alex Tan everywhere"
          ],
          "other": true,
-         "guess": "Sim Zhen Quan, preferred name Lucas",
+         "guess": "Tan Wei Ming, preferred name Alex",
          "guessSource": "from your CV"
         },
         {
@@ -278,7 +278,7 @@
     "answers": {
      "name": {
       "status": "answered",
-      "value": "Sim Zhen Quan, preferred name Lucas",
+      "value": "Tan Wei Ming, preferred name Alex",
       "keptGuess": true
      },
      "pronouns": {
@@ -383,11 +383,11 @@
          "type": "choice",
          "help": "Used on all four forms.",
          "options": [
-          "Sim Zhen Quan, preferred name Lucas",
-          "Lucas Sim everywhere"
+          "Tan Wei Ming, preferred name Alex",
+          "Alex Tan everywhere"
          ],
          "other": true,
-         "guess": "Sim Zhen Quan, preferred name Lucas",
+         "guess": "Tan Wei Ming, preferred name Alex",
          "guessSource": "from your CV"
         },
         {

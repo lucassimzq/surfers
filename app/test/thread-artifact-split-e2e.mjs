@@ -108,7 +108,7 @@ try {
   const postsBefore = await page.locator('.g-post').count();
   await threadBox.fill('Looks great next to the thread');
   await threadBox.press('Enter');
-  await panel.locator('.g-text', { hasText: 'Looks great next to the thread' }).waitFor({ timeout: 10000 });
+  await panel.locator('.bubble, .g-text', { hasText: 'Looks great next to the thread' }).first().waitFor({ timeout: 10000 });
   assert.equal(await page.locator('.g-post').count(), postsBefore, 'reply went to thread, not a new main group post');
 
   // Screenshots in dark and light for visual verification.

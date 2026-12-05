@@ -857,7 +857,7 @@ export const FAKE_FORM = {
     {
       title: 'Contact and identity',
       questions: [
-        { id: 'name', label: 'Name on forms', type: 'choice', help: 'Used on all four forms.', options: ['Sim Zhen Quan, preferred name Lucas', 'Lucas Sim everywhere'], other: true, guess: 'Sim Zhen Quan, preferred name Lucas', guess_source: 'from your CV' },
+        { id: 'name', label: 'Name on forms', type: 'choice', help: 'Used on all four forms.', options: ['Tan Wei Ming, preferred name Alex', 'Alex Tan everywhere'], other: true, guess: 'Tan Wei Ming, preferred name Alex', guess_source: 'from your CV' },
         { id: 'pronouns', label: 'Pronouns', type: 'choice', help: 'Xero requires this.', options: ['he/him', 'she/her', 'they/them'], other: true, prefer_not: true },
         { id: 'phone', label: 'Phone number', type: 'phone', help: 'With country code.' },
         { id: 'address', label: 'Full address', type: 'address', help: 'Kami needs all four parts.', guess: { city: 'Kuala Lumpur' }, guess_source: 'city from your LinkedIn' },

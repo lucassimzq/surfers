@@ -45,7 +45,7 @@ try {
   // Before any turn: Details has no Usage row.
   await page.locator('.head-pill').click();
   await page.getByRole('tab', { name: 'Details' }).click();
-  await page.locator('[data-ps-more="mcp"]').waitFor();
+  await page.locator('[data-ps-more="job"]').waitFor(); // Apps (mcp) sits under Advanced since #60
   assert.equal(await row.count(), 0, 'no Usage row before anything was used');
 
   // A lead turn: the row shows what the lead used, and opens its page.
@@ -60,7 +60,7 @@ try {
   await usage.waitFor();
   assert.equal(await back.innerText(), 'Usage');
   const words = (await usage.innerText()).replace(/\s+/g, ' ');
-  assert.ok(words.startsWith(leadCost + ' What the lead has used so far, at API prices. Your plan counts usage its own way.'), words);
+  assert.ok(words.startsWith(leadCost + ' What this crew member has used so far, at API prices. Your plan counts usage its own way.'), words);
   for (const kind of ['Read again from its session 310k tokens', 'Added to its session 21k tokens', 'Written by the agent 2k tokens']) assert.ok(words.includes(kind), kind + ' in: ' + words);
   assert.ok(words.includes('Holds 24k tokens now. It summarises its older work before it reaches 150k'), words);
   assert.equal(await usage.getByRole('meter').getAttribute('aria-valuetext'), '24k of 150k tokens');

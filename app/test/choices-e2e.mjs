@@ -26,7 +26,8 @@ try {
   await page.getByRole('heading', { name: 'KL', level: 1 }).waitFor();
   const box = page.getByRole('textbox', { name: 'Message KL' });
   const send = async (text) => { await box.fill(text); await box.press('Enter'); };
-  const pill = page.locator('.pills .pill', { hasText: /Server routing mock|Plan/ });
+  // The pill shows a count; the newest artifact's title is in its label.
+  const pill = page.locator('.pills .pill[aria-label*="artifact"]');
   assert.equal(await pill.count(), 0, 'no Artifacts pill before an artifact');
 
   // Two artifacts, then the first again: the pill shows the newest, +1.
@@ -38,13 +39,15 @@ try {
     if (await page.locator('.aw').count()) { await page.locator('.aw button[aria-label="Close"]').click(); await page.locator('.aw').waitFor({ state: 'detached' }); }
   }
   await assert.doesNotReject(pill.waitFor());
-  assert.match(await pill.innerText(), /Plan\s*\+1/);
+  assert.match(await pill.getAttribute('aria-label'), /^2 artifacts, newest Plan/);
 
   // A reply with choices.
   await send('which way should the sheet close?');
   const card = page.locator('nav.choose').last();
   await card.waitFor();
   assert.equal(await card.locator('.choice').count(), 3);
+  // Replies stream in word by word; the card turns open (with its dot) once the reply is saved.
+  await card.locator('.choose-q .dot').waitFor();
   assert.equal(await card.locator('.choose-q .dot').count(), 1, 'yellow dot while unanswered');
   assert.equal(await card.locator('.choice-rec').count(), 1);
   await page.waitForTimeout(500);
@@ -80,11 +83,6 @@ try {
   await page.mouse.click(compBox.x + 6, compBox.y + 6);
   assert.equal(await focused(), true, 'clicking composer padding focuses editor');
 
-  // Something else… focuses the message box.
-  await card.locator('.choice-else').click();
-  await page.waitForTimeout(200);
-  assert.equal(await box.evaluate((el) => el === document.activeElement || el.contains(document.activeElement)), true);
-
   // Tap B: it is sent as typed, and the card turns answered.
   await card.locator('.choice').nth(1).click();
   await page.locator('.bubble', { hasText: 'B · Close at the top' }).waitFor();
@@ -100,11 +98,8 @@ try {
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(shots, `choices-answered-${scheme}.png`) });
   }
-  // The Tasks pill carries its icon, like the others.
-  await send('build a login page');
-  const tasks = page.locator('.pills .pill', { hasText: 'Tasks' });
-  await tasks.waitFor();
-  assert.equal(await tasks.locator('svg').count(), 1);
+  // The Artifacts pill carries its icon. (Cards have no "Something else…" button and there is no Tasks pill
+  // since the lighter forms and threads; the message box is always there for another answer.)
   assert.equal(await pill.locator('svg').count(), 1);
   await page.waitForTimeout(800);
   await page.locator('.pills').first().screenshot({ path: path.join(shots, 'pills-dark.png') });
