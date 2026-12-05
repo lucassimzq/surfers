@@ -1976,13 +1976,15 @@ function readJson(req: http.IncomingMessage, res: http.ServerResponse): Promise<
     let raw = '';
     let over = false;
     req.on('data', (c) => {
-      // Past the limit nothing more is kept: what still arrives is dropped, and once the 413 is out the connection closes.
+      // Past the limit nothing more is kept: what still arrives is dropped, and the connection closes a moment after
+      // the 413 is out. Not at once: closing with the client's bytes still unread resets the connection, and on
+      // Windows the client then loses the answer it hadn't read yet.
       if (over) return;
       raw += c;
       if (raw.length <= 1e6) return;
       over = true;
       raw = '';
-      res.once('finish', () => req.destroy());
+      res.once('finish', () => setTimeout(() => req.destroy(), 1000).unref());
       reject(new HttpError(413, 'Too large'));
     });
     // An upload that stops halfway settles too.
