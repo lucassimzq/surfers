@@ -78,13 +78,7 @@ final class HomeLooksTests: XCTestCase {
         XCTAssertFalse(RowActions.wasHoldOnly(from: 2, to: 3, reach: 80))
     }
 
-    // MARK: Times and pull request words
-
-    func testYourBubbleDoesNotRepeatTheTimeLineAboveIt() {
-        XCTAssertTrue(Stamp.showsUnderBubble(feed: false, stamped: false))
-        XCTAssertFalse(Stamp.showsUnderBubble(feed: false, stamped: true), "the time line right above just said it")
-        XCTAssertFalse(Stamp.showsUnderBubble(feed: true, stamped: false), "a feed's head has the time")
-    }
+    // MARK: Pull request words
 
     func testChangesRowLeavesOutZeroNotCommitted() {
         XCTAssertEqual(PrWords.uncommitted(nil), "")

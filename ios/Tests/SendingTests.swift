@@ -1,7 +1,7 @@
 import XCTest
 @testable import Surfers
 
-/// What you send shows in its chat at once, with one tick (P08).
+/// What you send shows in its chat at once (P08).
 @MainActor
 final class SendingTests: XCTestCase {
     func testYourMessageIsDrawnAsItWillBeOnceTheMacHasIt() throws {
@@ -9,7 +9,6 @@ final class SendingTests: XCTestCase {
         XCTAssertEqual(bot.role, "user")
         XCTAssertEqual(bot.projectId, "p_a")
         XCTAssertNil(bot.taskId)
-        XCTAssertEqual(bot.delivery, "queued", "one tick: sent, not read yet")
         let task = try XCTUnwrap(AppStore.sendingMessage(id: "s2", "And the legend", files: [], in: "t:t_a", owner: "p_a"))
         XCTAssertEqual(task.taskId, "t_a")
         XCTAssertEqual(task.projectId, "p_a")

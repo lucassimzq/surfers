@@ -23,7 +23,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -1348,7 +1348,6 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
             <div className="g-name">
               {b ? b.name : group.name}
               {b && m.by && <ReplyModel ctx={ctx} m={m} bot={b} task={tasks.filter((t) => t.projectId === b.id).pop()} latest={lastOf.get(b.id) === m.id} chat={msgs} />}
-              <span className="faint" title={stampLabel(m.at)}>{clockTime(m.at)}</span>
             </div>
           )}
           <div className="reply g-reply">

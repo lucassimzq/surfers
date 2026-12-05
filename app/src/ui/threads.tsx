@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Message, Project, PullRequest, Task } from '../shared/types';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import { COMPUTER_LIVE_MS, usingComputer } from '../shared/groups';
@@ -6,7 +6,7 @@ import { chatArtifacts } from '../shared/chat-artifacts';
 import { replyText } from '../shared/reply-text';
 import type { Ctx } from './App';
 import { SandboxScreen, clearComputerHandoff, resolveComputer, useComputerHandoff, useComputers, useProjectComputer } from './computers';
-import { Icon, clockTime, stampLabel, when } from './ui';
+import { Icon, when } from './ui';
 import { recall, remember } from './storage';
 import { Avatar, CaptainAvatar } from './avatar';
 
@@ -14,18 +14,6 @@ import { Avatar, CaptainAvatar } from './avatar';
  * What bot chats and group chats share: a Slack-like feed where everyone posts from the left with a face and a name,
  * work (a task, or a group's thread) as a card with small count pills, and a panel on the right that opens it.
  */
-
-/** A sender's face, name and time over the first of their messages in a row. */
-export function FeedHead({ face, name, at, note }: { face: ReactNode; name: string; at?: number; note?: ReactNode }) {
-  return (
-    <div className="feed-head">
-      <span className="feed-face">{face}</span>
-      <b>{name}</b>
-      {at ? <span className="faint" title={stampLabel(at)}>{clockTime(at)}</span> : null}
-      {note}
-    </div>
-  );
-}
 
 /** You, the captain, in a feed. */
 export function YouFace({ size = 28 }: { size?: number }) {

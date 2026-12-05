@@ -2446,16 +2446,12 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .artifact-card.showing { box-shadow: 0 0 0 2px var(--ink3); }
 @media (prefers-reduced-motion: reduce) { .aw, .aw-pin { animation: none; transition: none; } }
 
-/* ---------- prompt control: queue tray, stop button, delivery ticks ---------- */
+/* ---------- prompt control: queue tray, stop button ---------- */
 .send.is-stop { background: var(--ink); color: var(--on-ink); }
 .send.is-stop:hover { opacity: .88; }
 
-.msg-meta { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding-right: 4px; }
-.msg-meta .waiting-line { margin-top: 0; }
-.msg-time { font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; line-height: 1; user-select: none; -webkit-user-select: none; }
+.user-msg > .waiting-line { padding-right: 4px; }
 .mact-time { font-size: 11px; color: var(--ink3); padding: 0 7px 0 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.msg-ticks { display: inline-flex; align-items: center; color: var(--ink3); line-height: 1; }
-.msg-ticks.read { color: var(--work); }
 
 /* Jump-to-bottom button: centred above the dock when scrolled up. */
 .jump-down { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); display: grid; place-items: center; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .24); z-index: 4; animation: jump-in var(--d2) var(--e-out); transition: background var(--d1), transform var(--d1), opacity var(--d1); }
@@ -2969,7 +2965,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-msg:has(+ .g-msg.grouped) .g-reply > .ab:last-of-type { border-bottom-left-radius: 10px; }
 .g-who { flex: none; width: 28px; padding-top: 2px; display: flex; justify-content: center; }
 .g-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
-/* A thread's names, replies and Next cards read as in a task's feed (.feed-head, .feed .reply, .reply .choose). */
+/* A thread's names, replies and Next cards read as in a task's feed (.feed .reply, .reply .choose). */
 .g-name { font-size: 14px; font-weight: 580; }
 .g-name { display: flex; align-items: center; gap: 4px; }
 .g-name .faint { font-size: 12px; font-weight: 400; margin-left: 2px; }
@@ -3033,10 +3029,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* Classic Split Bubbles + Right Rail (owner's pick, 2026-12-03): your messages sit on the right in the ink bubble,
    crew replies sit on the left in split raised bubbles, and thread replies dock right-aligned directly under your
    bubble with a quiet 2px right rail. Multi-crew threads keep a 28px cat face in the left gutter on each bot's burst. */
-.feed-head { position: relative; display: flex; align-items: baseline; gap: 8px; min-height: 28px; padding-top: 4px; margin: 6px 0 -8px; font-size: 14px; }
-.feed-head b { font-weight: 580; }
-.feed-head .faint { font-size: 12px; }
-.feed-face { position: absolute; left: -40px; top: 0; display: flex; }
 .chatcol .user-msg:not(.has-thread):has(+ .user-msg) > .bubble { border-bottom-right-radius: 10px; }
 .chatcol .user-msg:not(.has-thread) + .user-msg { margin-top: -6px; }
 .chatcol .user-msg:not(.has-thread) + .user-msg > .bubble { border-top-right-radius: 10px; }
