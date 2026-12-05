@@ -167,6 +167,7 @@ struct TaskView: View {
                 .dockBackdrop()
             }
             .modifier(KeyboardUp(up: $keyboard))
+            .environment(\.chatTone, store.project(task.projectId).map { Avatars.tone(for: $0.avatarId) })
             .screenBackground()
             .navigationTitle(task.title)
             .navigationBarTitleDisplayMode(.inline)
