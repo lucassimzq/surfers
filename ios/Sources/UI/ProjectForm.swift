@@ -255,7 +255,7 @@ struct ProjectSettings: View {
                         Text("None").tag("")
                         ForEach(sandboxes) { Text($0.label).tag($0.id) }
                         if !draft.computer.isEmpty && !sandboxes.contains(where: { $0.id == draft.computer }) {
-                            Text("Picked on your Mac").tag(draft.computer)
+                            Text("Picked on your \(Desktop.word)").tag(draft.computer)
                         }
                     }
                     .pickerStyle(.menu)
@@ -309,7 +309,7 @@ struct ProjectSettings: View {
             .navigationTitle("Crew member settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .confirmationDialog("Delete \u{201C}\(project.name)\u{201D}?", isPresented: $asking, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { delete() }
@@ -573,7 +573,7 @@ private struct McpScreen: View {
         Form {
             Section {
                 if store.live.mcpServers.isEmpty {
-                    Text("No MCP servers yet. Add them on your Mac.").foregroundStyle(Theme.ink3)
+                    Text("No MCP servers yet. Add them on your \(Desktop.word).").foregroundStyle(Theme.ink3)
                 }
                 ForEach(store.live.mcpServers) { server in
                     Toggle(server.name, isOn: Binding(
@@ -706,7 +706,7 @@ struct FolderPicker: View {
             }
             .listStyle(.plain)
             .disabled(loading)
-            .navigationTitle(list?.name ?? "Your Mac")
+            .navigationTitle(list?.name ?? "Your \(Desktop.word)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -743,7 +743,7 @@ struct FolderPicker: View {
                 list = next
                 failed = nil
             } catch {
-                failed = error.localizedDescription
+                failed = MacAPI.why(error)
             }
             loading = false
         }

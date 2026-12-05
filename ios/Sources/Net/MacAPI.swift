@@ -107,8 +107,8 @@ extension MacAPI {
     static func why(_ error: Error) -> String {
         if let e = error as? APIError { return e.message }
         if let e = error as? RelayError { return e.message }
-        if error is DecodingError { return "That Mac answered, but not in a way this app understands. Update the app on the Mac." }
-        return "Can't reach your Mac. \(error.localizedDescription)"
+        if error is DecodingError { return "That \(Desktop.word) answered, but not in a way this app understands. Update the app on the \(Desktop.word)." }
+        return "Can't reach your \(Desktop.word). \(error.localizedDescription)"
     }
 }
 

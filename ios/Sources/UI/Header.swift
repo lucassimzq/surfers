@@ -9,6 +9,8 @@ struct NamePill<Lead: View>: View {
     var status: String?
     /// A quiet blue dot when the project has new memory notes waiting inside the pill.
     var dot = false
+    /// The back button beside it is wider than usual (it shows a count): the pill gives up that room.
+    var crowded = false
     @ViewBuilder var lead: Lead
     /// Nil: a title only, not a button (the thread's pill was a button that did nothing, P25).
     let action: (() -> Void)?
@@ -30,23 +32,34 @@ struct NamePill<Lead: View>: View {
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if let status { StatusIcon(status: status) }
+            if let status { StatusIcon(status: status, snug: true) }
             if dot {
                 Circle()
                     .fill(Theme.work)
                     .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
             }
+            // It opens something (the board, or settings and memory): the chevron says so.
+            if action != nil {
+                Image(systemName: "chevron.down")
+                    // A fixed small size: in a bar, a symbol's text style is scaled up by the system.
+                    .font(.system(size: 9, weight: .bold))
+                    .imageScale(.small)
+                    .foregroundStyle(Theme.ink3)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(.leading, Lead.self == EmptyView.self ? 14 : 4)
-        .padding(.trailing, status == nil && !dot ? 14 : 10)
-        .frame(height: 36)
+        .padding(.leading, Lead.self == EmptyView.self ? 14 : 6)
+        .padding(.trailing, 12)
+        // As tall as the back and ⋯ buttons beside it.
+        .frame(height: Theme.hit)
         .pillGlass()
         .contentShape(Capsule())
         // As wide as the name up to the limit: asked for its ideal width, the frame clamps it, and the
         // name gets that much room and ends in "…".
-        .frame(maxWidth: HeaderPill.maxWidth(screen: Self.screenWidth))
+        .frame(maxWidth: HeaderPill.maxWidth(screen: Self.screenWidth, badge: crowded))
         .fixedSize(horizontal: true, vertical: false)
+        .chromeTextCap()
     }
 
     /// The phone's width. The toolbar offers its middle item all the room it likes, so the pill sets its own limit.
@@ -60,7 +73,8 @@ private extension View {
     /// Liquid Glass on iOS 26 and later, matching the back and ⋯ toolbar buttons. Earlier iOS keeps the raised fill.
     @ViewBuilder func pillGlass() -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular.interactive(), in: Capsule())
+            // Plain glass: the interactive kind can take the touch before the button does.
+            glassEffect(.regular, in: Capsule())
         } else {
             background(Theme.raised, in: Capsule())
         }
@@ -68,9 +82,10 @@ private extension View {
 }
 
 extension NamePill where Lead == EmptyView {
-    init(title: String, status: String?, action: (() -> Void)? = nil) {
+    init(title: String, status: String?, crowded: Bool = false, action: (() -> Void)? = nil) {
         self.title = title
         self.status = status
+        self.crowded = crowded
         self.lead = EmptyView()
         self.action = action
     }
@@ -249,17 +264,14 @@ struct StatusCounts: View {
         if !counts.isEmpty {
             Button(action: open) {
                 HStack(spacing: 8) {
-                    ForEach(counts, id: \.kind) { c in
-                        HStack(spacing: 1) {
-                            StatusIcon(status: c.kind.raw)
-                            Text("\(c.count)").font(.footnote.weight(.semibold)).monospacedDigit()
-                        }
-                    }
+                    ForEach(counts, id: \.kind) { c in StatusCount(count: c).font(.footnote) }
                 }
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 8)
-                .frame(height: 24)
+                .frame(minHeight: 24)
                 .background(Theme.raised, in: Capsule())
+                // Never squeezed by a long name beside it: the name ends in … instead.
+                .fixedSize()
                 // 44pt to the finger without making the row taller.
                 .contentShape(Rectangle().inset(by: -10))
             }

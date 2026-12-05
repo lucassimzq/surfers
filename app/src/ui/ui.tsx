@@ -9,11 +9,16 @@ import { copyText, onMenu, quoteInReply } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
 import { mentionMarks } from './mention-marks';
+import { lastSent, rememberSent } from './last-sent';
+import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
 import type { Attachment, Effort, PullRequest, QueuedPrompt, TaskStatus } from '../shared/types';
 import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, resetLabel } from '../shared/types';
-import { prOfLink, shortLink } from '../shared/links';
+import { isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, prOfLink, shortLink } from '../shared/links';
 import { prPillTone, prStatus, prTone } from '../shared/pr-status';
+import { LUCIDE } from './lucide';
+import { SHOW_IN_FINDER } from './platform';
+import { endLook } from '../shared/task-meta';
 export { prOfLink, shortLink };
 
 const PATHS: Record<string, ReactNode> = {
@@ -69,18 +74,31 @@ const PATHS: Record<string, ReactNode> = {
   down: <path d="M8 3.5v9M4 8.5l4 4 4-4" />,
   info: <><circle cx="8" cy="8" r="5.5" /><path d="M8 7.2v3.6" /><circle cx="8" cy="5.1" r=".7" fill="currentColor" stroke="none" /></>,
   video: <><rect x="2" y="4" width="8.5" height="8" rx="1.5" /><path d="M10.5 6.8l3.5-2v6.4l-3.5-2z" /></>,
+  github: <path fill="currentColor" stroke="none" d="M8 .6A7.4 7.4 0 0 0 5.66 15c.37.07.5-.16.5-.35v-1.26c-2.06.45-2.5-.99-2.5-.99-.34-.86-.82-1.09-.82-1.09-.67-.46.05-.45.05-.45.75.05 1.14.77 1.14.77.66 1.13 1.74.81 2.17.62.07-.48.26-.81.47-1-1.65-.19-3.38-.82-3.38-3.67 0-.81.29-1.47.76-1.99-.08-.19-.33-.94.07-1.96 0 0 .62-.2 2.04.76a7.1 7.1 0 0 1 3.7 0c1.42-.96 2.04-.76 2.04-.76.4 1.02.15 1.77.07 1.96.48.52.76 1.18.76 1.99 0 2.86-1.74 3.48-3.4 3.66.27.23.51.68.51 1.38v2.05c0 .2.13.43.51.35A7.4 7.4 0 0 0 8 .6z" />,
+  bitbucket: <path fill="currentColor" stroke="none" d="M2.2 2.5a.6.6 0 0 0-.6.7l1.6 9.8a.8.8 0 0 0 .8.65h7.95a.6.6 0 0 0 .6-.5l1.6-9.95a.6.6 0 0 0-.6-.7H2.2zm7.25 7.45H6.55l-.75-3.9h4.4l-.75 3.9z" />,
+  wrap: <path d="M2.5 4h11M2.5 8h8.5a2 2 0 1 1 0 4H8.5M10 10.5 8.5 12 10 13.5M2.5 12h3" />,
 };
 
-export function Icon({ name, size = 18, sw = 1.5, className }: { name: keyof typeof PATHS | string; size?: number; sw?: number; className?: string }) {
+/**
+ * One icon, by name: the app's own 16px drawings (PATHS), or a Lucide icon (lucide.ts, 24px grid) drawn at the same
+ * weight. label: the icon stands alone for a word, so it is announced and shows the word as its hover tip.
+ */
+export function Icon({ name, size = 18, sw = 1.5, className, label }: { name: keyof typeof PATHS | string; size?: number; sw?: number; className?: string; label?: string }) {
+  const a11y = label ? { role: 'img', 'aria-label': label, 'data-tip': label } : { 'aria-hidden': true as const };
+  const lucide = LUCIDE[name];
+  if (lucide !== undefined) {
+    // The same stroke on a 24 grid looks 1.5x thinner, so scale it up to match the hand-drawn set.
+    return <svg {...a11y} className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw * 1.4} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }} dangerouslySetInnerHTML={{ __html: lucide }} />;
+  }
   return (
-    <svg aria-hidden="true" className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
+    <svg {...a11y} className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
       {PATHS[name]}
     </svg>
   );
 }
 
 /** A status pill. When the status changes, the pill resizes smoothly and the new word slides in. */
-export function Chip({ status }: { status: TaskStatus }) {
+export function Chip({ status, compact, ended }: { status: TaskStatus; compact?: boolean; ended?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const last = useRef<{ status: TaskStatus; width: number } | null>(null);
   const [moved, setMoved] = useState(false);
@@ -93,6 +111,17 @@ export function Chip({ status }: { status: TaskStatus }) {
     if (!moved) setMoved(true);
     if (!reduced() && Math.abs(was.width - width) > 1) el.animate([{ width: was.width + 'px' }, { width: width + 'px' }], { duration: D.d3, easing: EASE.out });
   }, [status]);
+  // compact (thread status lines): Working and Resolved need no word, their icon and colour say it; the word moves to
+  // the tip and label. Resolved shows how it ended (ended: the task's line). Needs you and Ready keep their words.
+  if (compact && (status === 'working' || status === 'done')) {
+    const end = status === 'done' ? endLook(ended) : null;
+    const word = end ? end.word : STATUS_LABEL[status];
+    return (
+      <span ref={ref} className={'chip chip-ic ' + status} role="img" aria-label={word} data-tip={word}>
+        {end ? <Icon name={end.icon} size={14} sw={1.6} className={'ic-' + end.icon} /> : <StatusIcon status={status} bare />}
+      </span>
+    );
+  }
   return (
     <span ref={ref} className={'chip ' + status}>
       <StatusIcon status={status} bare />
@@ -302,6 +331,7 @@ export function stampBefore<T extends { at: number }>(msgs: T[], i: number): str
 
 import { boxOpened } from './box-focus';
 import { clockTime, dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
+import { isMac } from './platform';
 export { clockTime, messageTime };
 
 /**
@@ -362,6 +392,8 @@ type TextProps = {
   onChoose?: (text: string) => void;
   /** A link with no scheme (another file next to this one, in the file viewer). */
   onRelative?: (href: string) => void;
+  /** A local file or relative path link in a chat reply (view in app, open outside, or reveal in Finder). */
+  onFile?: (href: string, action: 'view' | 'open' | 'reveal') => void;
 };
 
 /*
@@ -424,11 +456,40 @@ function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
 }
 
 function MdLink({ href, children }: Tag<'a'>) {
-  const { onRelative, onLink, prs } = useContext(TextCtx);
+  const { onRelative, onLink, onFile, prs } = useContext(TextCtx);
+  // Empty href (e.g. stripped unsafe scheme): never render <a href=""> which resolves to the app's own URL.
+  if (!href) return <span>{children}</span>;
+  // Same-page anchor: stay in-page, never open an external browser window.
+  if (isAnchorLink(href)) return <a href={href}>{children}</a>;
   // A link to another file next to this one (the file viewer): no scheme, not just an anchor.
-  if (onRelative && href && !/^[a-z][\w+.-]*:/i.test(href) && !href.startsWith('#')) return <button type="button" className="lnk-btn" onClick={() => onRelative(href)}>{children}</button>;
-  if (onLink && href && /^https?:/i.test(href)) return <LinkMenu href={href} onLink={onLink}>{linkLabel(href, children, prs)}</LinkMenu>;
-  return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
+  if (onRelative && !/^[a-z][\w+.-]*:/i.test(href)) return <button type="button" className="lnk-btn" onClick={() => onRelative(href)}>{children}</button>;
+  // A local file or relative path link (e.g. 002_member_presets.sql, src/foo.ts, file:///…).
+  if (isFileLink(href)) {
+    if (!onFile) return <span title={href}>{children}</span>;
+    return (
+      <button
+        type="button"
+        className="lnk-btn"
+        title={href}
+        onClick={() => onFile(href, 'view')}
+        onContextMenu={onMenu(() => [
+          { label: 'View', run: () => onFile(href, 'view') },
+          { label: 'Open in another app', run: () => onFile(href, 'open') },
+          { label: SHOW_IN_FINDER, run: () => onFile(href, 'reveal') },
+          '-',
+          { label: 'Copy path', run: () => void copyText(href) },
+        ])}
+      >
+        {children}
+      </button>
+    );
+  }
+  if (isMailtoLink(href)) return <a href={href}>{children}</a>;
+  if (isWebLink(href)) {
+    if (onLink) return <LinkMenu href={href} onLink={onLink}>{linkLabel(href, children, prs)}</LinkMenu>;
+    return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
+  }
+  return <span>{children}</span>;
 }
 
 /** The code inside a rendered code block, as written: no fence, no language tag, no trailing newline. */
@@ -505,7 +566,7 @@ export function Text(props: TextProps) {
   const body = useMemo(() => {
     const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
     return (
-      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS}>
+      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={markdownUrlTransform}>
         {text}
       </Markdown>
     );
@@ -522,19 +583,24 @@ function ChoiceCard({ question, choices, state, onChoose }: { question: string; 
   const open = state?.kind === 'open' && !!onChoose;
   const picked = state?.kind === 'answered' ? matchChoice(choices, state.answer) : -1;
   return (
-    <nav className={'choose' + (open ? ' open' : '')} aria-label={question}>
+    <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
       <div className="choose-q">{open && <span className="dot" aria-label="Needs you" />}{question}</div>
-      {choices.map((c, i) => (
-        <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
-          <span className="choice-top">
-            <span className="choice-name">{c.key && <><b>{c.key}</b><span className="choice-sep"> · </span></>}<b>{c.name}</b></span>
-            {c.recommended && <span className="choice-rec">Recommended</span>}
-            {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={15} sw={1.8} /></span>}
-          </span>
-          {c.line && <span className="choice-line">{c.line}</span>}
-        </button>
-      ))}
-      {open && <button type="button" className="choice-else" onClick={(e) => window.dispatchEvent(new CustomEvent('surfers-focus-box', { detail: { from: e.currentTarget } }))}>Something else…</button>}
+      {choices.map((c, i) => {
+        const key = c.key || String.fromCharCode(65 + i);
+        return (
+          <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
+            <span className="choice-key" aria-hidden="true">{key}</span>
+            <span className="choice-body">
+              <span className="choice-top">
+                <span className="choice-name">{c.name}</span>
+                {c.recommended && <span className="choice-rec">Recommended</span>}
+                {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={14} sw={1.9} /></span>}
+              </span>
+              {c.line && <span className="choice-line">{c.line}</span>}
+            </span>
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -670,7 +736,7 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
             {b.line && <span>{b.line}</span>}
           </span>
           {b.model && <span className="mention-model">{b.model}</span>}
-          {b.busy ? <span className="mention-busy" aria-label="Working" /> : i === hi && !b.model ? <kbd>↵</kbd> : null}
+          {b.busy ? <span className="mention-busy" aria-label="Working" /> : i === hi && !b.model ? <kbd>{isMac ? '↵' : 'Enter'}</kbd> : null}
         </div>
       ))}
     </div>
@@ -678,18 +744,58 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
 }
 
 /**
- * The model and plan for the next message, in the message box's + menu: the + wears the plan's usage ring, the menu
- * has a Model row that opens the model menu one step in, and the plan's limits at the bottom.
+ * Decides whether the composer should be in its expanded stacked layout (text full-width above + and Send)
+ * or compact single-line capsule (text inline between + and the right controls), with hysteresis so auto-collapse never flickers.
  */
+function measureComposerExpand(
+  rowEl: HTMLElement | null,
+  inputSlotEl: HTMLElement | null,
+  rightSlotEl: HTMLElement | null,
+  hasPlus: boolean,
+  text: string,
+  currentlyExpanded: boolean,
+): boolean {
+  if (!text) return false;
+  if (text.includes('\n')) return true;
+  const rich = inputSlotEl?.querySelector<HTMLElement>('.rich');
+  if (!rowEl || !rich) return currentlyExpanded;
+  // Multi-block documents or non-paragraph blocks (lists, quotes, code blocks) always expand.
+  if (rich.children.length > 1) return true;
+  const first = rich.firstElementChild as HTMLElement | null;
+  if (!first) return false;
+  if (first.tagName !== 'P') return true;
+  // Explicit hard breaks (Shift+Enter) expand; ignore ProseMirror's empty-line trailing break.
+  for (const br of Array.from(first.querySelectorAll('br'))) {
+    if (!br.classList.contains('ProseMirror-trailingBreak')) return true;
+  }
+  const rowW = rowEl.clientWidth;
+  if (rowW <= 0) return currentlyExpanded;
+  const rightW = rightSlotEl ? Math.max(30, rightSlotEl.offsetWidth) : 30;
+  const inlineCap = Math.max(80, rowW - (hasPlus ? 36 : 0) - rightW - 12);
+  const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 20;
+  if (first.getBoundingClientRect().height > lineH * 1.45) return true;
+  // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
+  const range = document.createRange();
+  range.selectNodeContents(first);
+  const contentW = range.getBoundingClientRect().width;
+  if (contentW <= 0) return currentlyExpanded;
+  // Expand right before text would wrap in the inline slot; collapse back once comfortably below it.
+  return currentlyExpanded ? contentW >= inlineCap - 26 : contentW >= inlineCap - 8;
+}
+
 export interface NextControls {
-  /** Drawn around the + (PlusRing): how full the plan is, with the exact numbers on hover. */
-  ring?: ReactNode;
-  /** The Model row's content: the AI's mark and the model's name. */
-  row: ReactNode;
-  /** The model menu, one step in. */
+  /** Quiet inline model chip shown left of Send (AI mark + model + effort). */
+  chip: ReactNode;
+  /** Accessible label describing the current model choice. */
+  label: string;
+  /** Optional plan usage warning/limit tone for the model chip. */
+  usageTone?: 'warning' | 'limited';
+  /** Optional hover tooltip for the model chip (e.g. live plan usage summary). */
+  tip?: string;
+  /** The model menu, opening directly above the model chip. */
   menu: (close: () => void) => ReactNode;
-  /** The plan's limits, at the bottom of the menu. */
-  plan?: (close: () => void) => ReactNode;
+  /** Quiet strip shown above the message box only when this AI hits its plan limit. */
+  limit?: (onSwitch: () => void) => ReactNode;
 }
 
 export function Composer({
@@ -765,15 +871,119 @@ export function Composer({
   const setText = (f: string | ((t: string) => string)) => setDraft(draftKey, (d) => ({ ...d, text: typeof f === 'function' ? f(d.text) : f }));
   const ref = useRef<RichBoxHandle>(null);
   const box = useRef<HTMLDivElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const inputSlotRef = useRef<HTMLDivElement>(null);
+  const sendSlotRef = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
-  // The + menu: its first page (Attach files, Run later, Model, the plan), or one step in at Run later or Model.
-  const [plusAt, setPlusAt] = useState<null | 'main' | 'later' | 'model'>(null);
+  const [expanded, setExpanded] = useState(false);
+  const expandedRef = useRef(false);
+  const prevDraftKeyRef = useRef(draftKey);
+  const justSwitchedRef = useRef(false);
+  const flipRef = useRef<{ boxH: number; richLeft: number; richTop: number } | null>(null);
+  const flipCleanupRef = useRef<(() => void) | null>(null);
+  // The + menu: Attach files and Run later (when scheduling is available). Model lives in its own inline chip beside Send.
+  const [plusAt, setPlusAt] = useState<null | 'main' | 'later'>(null);
   const closePlus = useCallback(() => setPlusAt(null), []);
+  const [modelOpen, setModelOpen] = useState(false);
+  const closeModel = useCallback(() => setModelOpen(false), []);
   const [customTime, setCustomTime] = useState('');
   const plusRef = useOutside(!!plusAt, closePlus);
-  const hasMenu = !!next || !!onSchedule;
+  const modelRef = useOutside(modelOpen, closeModel);
+  const hasMenu = !!onSchedule;
+  const hasPlus = !!(hasMenu || projectId);
   const canAttach = !!projectId && !disabled;
+  const syncExpand = useCallback(
+    (animate: boolean) => {
+      const nextExpanded = measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, expandedRef.current);
+      if (nextExpanded === expandedRef.current) return;
+      if (animate && !reduced() && box.current && inputSlotRef.current) {
+        flipCleanupRef.current?.();
+        flipCleanupRef.current = null;
+        const richEl = inputSlotRef.current.querySelector<HTMLElement>('.rich') || inputSlotRef.current;
+        const r = richEl.getBoundingClientRect();
+        flipRef.current = {
+          boxH: box.current.getBoundingClientRect().height,
+          richLeft: r.left,
+          richTop: r.top,
+        };
+      } else {
+        flipRef.current = null;
+      }
+      expandedRef.current = nextExpanded;
+      setExpanded(nextExpanded);
+    },
+    [hasPlus, text],
+  );
+  // Instant check on live typing (ProseMirror DOM is already updated); skip animation when switching chats.
+  useLayoutEffect(() => {
+    const switched = prevDraftKeyRef.current !== draftKey;
+    prevDraftKeyRef.current = draftKey;
+    justSwitchedRef.current = switched;
+    syncExpand(!switched);
+  }, [draftKey, syncExpand, tagsByName, next?.label]);
+  // Follow-up check after RichBox's own useEffect syncs programmatic text changes (Quote, inline paste, Send).
+  useEffect(() => {
+    const animate = !justSwitchedRef.current;
+    justSwitchedRef.current = false;
+    syncExpand(animate);
+  }, [draftKey, syncExpand]);
+  // Re-evaluate when the composer narrows or widens (window resize, side panel / split panel drag).
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncExpand(false));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncExpand]);
+  // Smooth continuous text flow + upward height animation: text starts at its exact pre-transition (x, y) and glides into place while +, model chip and Send stay anchored on the bottom row.
+  useLayoutEffect(() => {
+    const first = flipRef.current;
+    flipRef.current = null;
+    const boxEl = box.current;
+    const rowEl = rowRef.current;
+    const inputEl = inputSlotRef.current;
+    if (!first || !boxEl || !rowEl || !inputEl) return;
+    const richEl = inputEl.querySelector<HTMLElement>('.rich') || inputEl;
+    const endH = boxEl.getBoundingClientRect().height;
+    const clipRow = expanded && !plusAt && !modelOpen;
+
+    boxEl.style.height = `${first.boxH}px`;
+    if (clipRow) rowEl.style.overflow = 'hidden';
+    // Measure where the text sits once the box is pinned to its start height, then invert back to exact pre-transition (x, y).
+    const startRect = richEl.getBoundingClientRect();
+    const dx = first.richLeft - startRect.left;
+    const dy = first.richTop - startRect.top;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      inputEl.style.transition = 'none';
+      inputEl.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+    void boxEl.offsetHeight;
+
+    const ease = `${D.d3}ms ${EASE.out}`;
+    boxEl.style.transition = `height ${ease}, border-radius ${ease}, background-color ${D.d2}ms ${EASE.io}, box-shadow ${D.d2}ms ${EASE.io}`;
+    boxEl.style.height = `${endH}px`;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      inputEl.style.transition = `transform ${ease}`;
+      inputEl.style.transform = 'translate(0, 0)';
+    }
+    const cleanup = () => {
+      boxEl.style.height = '';
+      boxEl.style.transition = '';
+      rowEl.style.overflow = '';
+      inputEl.style.transition = '';
+      inputEl.style.transform = '';
+    };
+    const timer = window.setTimeout(() => {
+      cleanup();
+      flipCleanupRef.current = null;
+    }, D.d3 + 30);
+    flipCleanupRef.current = () => {
+      window.clearTimeout(timer);
+      cleanup();
+    };
+  }, [expanded, modelOpen, plusAt]);
+  useEffect(() => () => { flipCleanupRef.current?.(); }, []);
   const attach = (list: File[]) => {
     if (!canAttach || !list.length) return;
     attachFiles(draftKey, projectId!, list);
@@ -816,6 +1026,7 @@ export function Composer({
     if (!canSend) return;
     const before = getDraft(draftKey);
     const t = text.trim();
+    if (t) rememberSent(draftKey, t);
     setDraft(draftKey, () => ({ text: '', files: [] }));
     try {
       if ((await onSend(t, ready.map((f) => f.att!))) === false) return setDraft(draftKey, (d) => (d.text || d.files.length ? d : before));
@@ -826,6 +1037,17 @@ export function Composer({
     }
   };
   const pickFiles = () => picker.current?.click();
+  // ⌘U attaches, from this box or anywhere in its column while the box has the keyboard.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!cmd(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'u' || !canAttach) return;
+      if (!box.current?.contains(document.activeElement)) return;
+      e.preventDefault();
+      picker.current?.click();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [canAttach]);
   const fileInput = projectId && (
       <input
         ref={picker}
@@ -846,6 +1068,14 @@ export function Composer({
       value={text}
       placeholder={placeholder}
       disabled={disabled}
+      onEmptyUp={() => {
+        // ↑ in an empty box brings your last message here back, to fix a typo or send it again.
+        const last = lastSent(draftKey);
+        if (!last || files.length) return false;
+        setText(last);
+        requestAnimationFrame(() => ref.current?.focusEnd());
+        return true;
+      }}
       onChange={setText}
       onSend={() => void send()}
       mentionNames={mentions?.map((b) => b.name)}
@@ -942,7 +1172,7 @@ export function Composer({
     projectId && (
       <>
         <button type="button" className="attach" aria-label="Attach files" data-tip="Attach files" disabled={!canAttach} onClick={pickFiles}>
-          <Icon name="plus" size={18} sw={1.6} />
+          <Icon name="plus" size={16} sw={1.7} />
         </button>
         {fileInput}
       </>
@@ -952,41 +1182,28 @@ export function Composer({
       <button
         type="button"
         className={'attach plus-btn' + (plusAt ? ' open' : '')}
-        aria-label="Attach, model and more"
+        aria-label="Attach and run later"
         aria-haspopup="dialog"
         aria-expanded={!!plusAt}
         data-plus
-        data-tip={plusAt || next?.ring ? undefined : 'Attach, model and more'}
+        data-tip={plusAt ? undefined : 'Attach and run later'}
         disabled={disabled}
-        onClick={() => setPlusAt((at) => (at ? null : 'main'))}
+        onClick={() => (setModelOpen(false), setPlusAt((at) => (at ? null : 'main')))}
       >
-        {next?.ring}
-        <Icon name="plus" size={18} sw={1.6} />
+        <Icon name="plus" size={16} sw={1.7} />
       </button>
       {fileInput}
       {plusAt === 'main' && (
-        <div className="plus-pop" role="dialog" aria-label="Attach, model and more">
+        <div className="plus-pop" role="dialog" aria-label="Attach and run later">
           {projectId && (
             <button type="button" className="plus-row" disabled={!canAttach} onClick={() => (closePlus(), pickFiles())} data-plus-attach>
-              <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span>
+              <Icon name="clip" size={16} sw={1.5} /><span className="plus-name">Attach files</span><small>{keys('⌘U')}</small>
             </button>
           )}
-          {onSchedule && (
-            <button type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
-              <Icon name="clock" size={16} sw={1.5} /><span className="plus-name">Run later</span>
-              {canSend ? <Icon name="fwd" size={13} /> : <small>Type a message first</small>}
-            </button>
-          )}
-          {next && (
-            <>
-              <div className="plus-sep" />
-              <button type="button" className="plus-row plus-model" onClick={() => setPlusAt('model')} data-plus-model>
-                {next.row}
-                <Icon name="fwd" size={13} />
-              </button>
-            </>
-          )}
-          {next?.plan && next.plan(closePlus)}
+          <button type="button" className="plus-row" disabled={!canSend} onClick={() => setPlusAt('later')} data-plus-later>
+            <Icon name="clock" size={16} sw={1.5} /><span className="plus-name">Run later</span>
+            {canSend ? <Icon name="fwd" size={13} /> : <small>Type a message first</small>}
+          </button>
         </div>
       )}
       {plusAt === 'later' && laterPage && (
@@ -995,10 +1212,27 @@ export function Composer({
           {laterPage}
         </div>
       )}
-      {plusAt === 'model' && next && (
-        <div className="menu tm-menu plus-pop model-page" role="dialog" aria-label="Agent and model">
-          {back('Model')}
-          {next.menu(closePlus)}
+    </div>
+  );
+  const modelControl = next && (
+    <div className="composer-model" ref={modelRef}>
+      <button
+        type="button"
+        className={'model-chip' + (modelOpen ? ' open' : '') + (next.usageTone === 'warning' ? ' tone-close' : next.usageTone === 'limited' ? ' tone-limit' : '')}
+        aria-label={next.label}
+        aria-haspopup="dialog"
+        aria-expanded={modelOpen}
+        data-composer-model
+        data-tip={modelOpen ? undefined : next.tip || 'Change model and effort'}
+        disabled={disabled}
+        onClick={() => (setPlusAt(null), setModelOpen((o) => !o))}
+      >
+        {next.chip}
+        <Icon name="chev" size={12} className="model-chip-chev" />
+      </button>
+      {modelOpen && (
+        <div className="menu tm-menu model-pop" role="dialog" aria-label="Agent and model">
+          {next.menu(closeModel)}
         </div>
       )}
     </div>
@@ -1006,11 +1240,11 @@ export function Composer({
   const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
   const sendButton = showStop ? (
     <button type="button" className="send is-stop" aria-label="Stop" data-tip="Stop" onClick={onStop}>
-      <Icon name="stop" size={24} />
+      <Icon name="stop" size={20} />
     </button>
   ) : (
     <button className="send" aria-label={busy ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && canSend ? 'Queue for next turn' : undefined} onClick={() => void send()}>
-      <Icon name="up" size={18} sw={1.8} />
+      <Icon name="up" size={16} sw={1.9} />
     </button>
   );
   // Clicking anywhere on the composer card (padding, empty toolbar gap, around the field) focuses the editor.
@@ -1019,63 +1253,69 @@ export function Composer({
     if (disabled || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (!target || target.closest('.rich')) return;
-    if (target.closest('button, a, input, textarea, select, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .pend-item, .plus-pop, .tm-menu, .mention-list, .usage-card, .mtag-pop')) return;
+    if (target.closest('button, a, input, textarea, select, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], .pend-item, .plus-pop, .model-pop, .tm-menu, .mention-list, .usage-card, .mtag-pop')) return;
     e.preventDefault();
     ref.current?.focusEnd();
   };
   return (
-    <div
-      ref={box}
-      className={'composer' + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
-      onMouseDown={focusComposer}
-    >
-      {dropping && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
-      {mq && mlist.length > 0 && (
-        <MentionList
-          list={mlist}
-          hi={Math.min(mhi, mlist.length - 1)}
-          query={mq.query}
-          left={Math.max(0, Math.min(mq.left - (box.current?.getBoundingClientRect().left || 0) - 12, (box.current?.clientWidth || 320) - 300))}
-          onPick={pickMention}
-          onHover={setMhi}
+    <>
+      {next?.limit?.(() => (setPlusAt(null), setModelOpen(true)))}
+      <div
+        ref={box}
+        className={'composer' + (expanded ? ' is-expanded' : '') + (files.length ? ' has-files' : '') + (dropping ? ' dropping' : '') + (disabled ? ' disabled' : '')}
+        onMouseDown={focusComposer}
+      >
+        {dropping && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
+        {mq && mlist.length > 0 && (
+          <MentionList
+            list={mlist}
+            hi={Math.min(mhi, mlist.length - 1)}
+            query={mq.query}
+            left={Math.max(0, Math.min(mq.left - (box.current?.getBoundingClientRect().left || 0) - 12, (box.current?.clientWidth || 320) - 300))}
+            onPick={pickMention}
+            onHover={setMhi}
+          />
+        )}
+        <PendingFiles
+          draftKey={draftKey}
+          files={files}
+          onInline={(fileKey) => {
+            const raw = inlineSnippet(draftKey, fileKey);
+            if (!raw) return;
+            setText((t) => (t ? t + '\n' : '') + raw);
+            requestAnimationFrame(() => ref.current?.focusEnd());
+          }}
         />
-      )}
-      <PendingFiles
-        draftKey={draftKey}
-        files={files}
-        onInline={(fileKey) => {
-          const raw = inlineSnippet(draftKey, fileKey);
-          if (!raw) return;
-          setText((t) => (t ? t + '\n' : '') + raw);
-          requestAnimationFrame(() => ref.current?.focusEnd());
-        }}
-      />
-      <div className="composer-row">
-        {plus}
-        {input}
-        {sendButton}
+        <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
+          {plus && <div className="composer-plus">{plus}</div>}
+          <div ref={inputSlotRef} className="composer-input">{input}</div>
+          <div ref={sendSlotRef} className="composer-send">
+            {modelControl}
+            {sendButton}
+          </div>
+        </div>
+        {tagOpen && modelTags && (
+          <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
+            {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
+          </div>
+        )}
+        {hints.length > 0 && (
+          <div className="composer-to" aria-live="polite">
+            {hints.map((h) => <span key={h}>{h}</span>)}
+          </div>
+        )}
+        {named.length > 0 && (
+          <div className="composer-to" aria-live="polite">
+            {named.map((b, i) => (
+              <span key={b.id}>
+                {i ? ', ' : 'Goes to '}
+                <b>{b.name}</b> on {b.model}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
-      {tagOpen && modelTags && (
-        <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
-          {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
-        </div>
-      )}
-      {hints.length > 0 && (
-        <div className="composer-to" aria-live="polite">
-          {hints.map((h) => <span key={h}>{h}</span>)}
-        </div>
-      )}
-      {named.length > 0 && (
-        <div className="composer-to" aria-live="polite">
-          {named.map((b, i) => (
-            <span key={b.id}>
-              {i ? ', ' : 'Goes to '}
-              <b>{b.name}</b> on {b.model}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -1183,7 +1423,7 @@ export function QueueTray({
         const tag = tagOf(q);
         return (
           <div key={q.id} className="qitem">
-            <span className="qitem-ic" title={tag || 'Queued — agent hasn’t read this yet'}>
+            <span className="qitem-ic" title={tag || 'Queued. The agent hasn’t read this yet'}>
               <Icon name={q.kind === 'scheduled' || q.kind === 'after_task' ? 'clock' : 'tick'} size={13} sw={1.9} />
             </span>
             {editing === q.id ? (

@@ -10,6 +10,9 @@ import { FakeEngine, type Engine, type TurnRequest } from '../src/server/engine'
 import { activeLimits, fullestWindow, groupCovers, leftLabel, limitWarning, livePct, usageState } from '../src/shared/types';
 import { taskModelChoices } from '../src/server/prompts';
 
+// Skipped on Windows for now: the stand-in agy is a shell script.
+const WIN = process.platform === 'win32';
+
 const FAKE = path.join(__dirname, 'fixtures', 'fake-claude.mjs');
 const H = 3600_000;
 const tmps: string[] = [];
@@ -189,7 +192,7 @@ describe('askAntigravity', () => {
     return { bin, dir };
   };
 
-  it('runs agy --print /usage --output-format json and parses the reply', async () => {
+  it.skipIf(WIN)('runs agy --print /usage --output-format json and parses the reply', async () => {
     const { bin, dir } = makeFakeAgy(`
       if (process.env.GEMINI_API_KEY) process.exit(9);
       if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true') process.exit(8);
@@ -199,7 +202,7 @@ describe('askAntigravity', () => {
     expect(fromAntigravity(r)?.session?.pct).toBe(60);
   });
 
-  it('returns null when agy exits with code 2 (API key, no plan quota)', async () => {
+  it.skipIf(WIN)('returns null when agy exits with code 2 (API key, no plan quota)', async () => {
     const { bin, dir } = makeFakeAgy('process.exit(2);');
     expect(await askAntigravity(bin, path.join(dir, 'usage'))).toBeNull();
   });
@@ -239,6 +242,43 @@ describe('PlanUsageWatch', () => {
     await watch.refresh('claude', true);
     expect(watch.limited('claude')).toBeUndefined();
     expect(told).toEqual(['Claude limit reached', 'Claude limit reset']);
+    watch.stop();
+    store.close();
+  });
+
+  it('forced refresh bypasses MIN_GAP and queues a fresh check when an unforced check is already in flight', async () => {
+    const store = new Store(tmp());
+    let signedIn = false;
+    let calls = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => (releaseFirst = r));
+    const watch = new PlanUsageWatch(store, {
+      claude: async () => null,
+      codex: async () => null,
+      antigravity: async () => {
+        calls++;
+        if (calls === 1) await firstGate;
+        if (!signedIn) return null;
+        return fromAntigravity({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 0.7 }] }] } } });
+      },
+    });
+
+    // Unforced refresh starts while disconnected, then Antigravity connects mid-flight and forces a refresh.
+    const first = watch.refresh('antigravity');
+    signedIn = true;
+    const forced = watch.refresh('antigravity', true);
+    releaseFirst();
+    await Promise.all([first, forced]);
+
+    expect(calls).toBe(2);
+    expect(store.data.usage?.antigravity?.session?.pct).toBe(30);
+
+    // Disconnecting immediately after still refreshes when forced (not blocked by MIN_GAP).
+    signedIn = false;
+    await watch.refresh('antigravity', true);
+    expect(calls).toBe(3);
+    expect(store.data.usage?.antigravity).toBeUndefined();
+
     watch.stop();
     store.close();
   });

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
+import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubAppStatus, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
 import { DEFAULT_EFFORT, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
-import { accessoryName, accessoryOf, avatarName, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarAccessoryId, type AvatarId } from '../shared/avatars';
+import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarId } from '../shared/avatars';
 import { hasDirectChat, unassignedOnGroupDelete } from '../shared/active-chats';
-import { AccessoryGrid, Avatar, AvatarGrid } from './avatar';
+import { Avatar, AvatarGrid } from './avatar';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -11,6 +11,7 @@ import { confirmFirst, toast } from './menu';
 import { Icon } from './ui';
 import { AgentMark, AgentModelFields, modelsOf, useAgents } from './agents';
 import { DevicesSettings, YourAccount } from './devices-settings';
+import { keys, vault, MAC, shortHome, homeExample } from './platform';
 
 const HOST_LABEL: Record<Folder['host'], string> = { github: 'GitHub', bitbucket: 'Bitbucket', other: 'Other host', none: 'Local only' };
 
@@ -47,7 +48,7 @@ export function FolderRows({ ctx, folders, onChange, onRemoved }: { ctx: Ctx; fo
       {folders.map((f) => (
         <div key={f.path} className="grow">
           <span className="faint" style={{ display: 'flex' }}><Icon name="folder" size={16} sw={1.4} /></span>
-          <span className="frow-name" title={f.path}><b>{f.name}</b><span>{f.path.replace(/^\/(Users|home)\/[^/]+/, '~')}</span></span>
+          <span className="frow-name" title={f.path}><b>{f.name}</b><span>{shortHome(f.path)}</span></span>
           <span className="faint" style={{ fontSize: 13, flex: 'none' }}>{hostText(f)}</span>
           <button
             className="x"
@@ -65,7 +66,7 @@ export function FolderRows({ ctx, folders, onChange, onRemoved }: { ctx: Ctx; fo
         <div className="grow">
           <span className="faint" style={{ display: 'flex' }}><Icon name="folder" size={16} sw={1.4} /></span>
           <label className="sr" htmlFor="fp">Folder path</label>
-          <input id="fp" autoFocus placeholder="~/code/my-repo" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
+          <input id="fp" autoFocus placeholder={homeExample('code/my-repo')} value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => (e.key === 'Enter' ? void submit() : e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), setTyping(false)))} />
           <button className="btn small" disabled={!path.trim()} onClick={() => void submit()}>Add</button>
         </div>
       ) : (
@@ -102,7 +103,7 @@ export function RepoAttachPicker({
   const [repos, setRepos] = useState<GitHubRepoItem[] | null>(null);
   const [query, setQuery] = useState('');
   const [url, setUrl] = useState('');
-  const [dest, setDest] = useState('~/code');
+  const [dest, setDest] = useState(homeExample('code'));
   const [cloning, setCloning] = useState<string | null>(null);
 
   useEffect(() => {
@@ -212,13 +213,14 @@ export function RepoAttachPicker({
  * setup stays effortless; dev crew can expand to pick or clone a repo in one step.
  */
 /** What you typed in New crew member or New group, kept when the dialog closes without adding, for the next time it opens. */
-const botDraft: { name: string; job: string; picked: AvatarId | null; pickedAcc: AvatarAccessoryId | null } = { name: '', job: '', picked: null, pickedAcc: null };
+const botDraft: { name: string; job: string; picked: AvatarId | null } = { name: '', job: '', picked: null };
 const groupDraft: { name: string; about: string; members: string[] } = { name: '', about: '', members: [] };
 
 export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing?: boolean; onClose: () => void; onCreated: (p: Project) => void }) {
   const [name, setName] = useState(botDraft.name);
   const [job, setJob] = useState(botDraft.job);
   const [faces, setFaces] = useState(false);
+  const [more, setMore] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
   const [reposOpen, setReposOpen] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -229,8 +231,7 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
   const { agent, model, effort } = pick || { agent: def, model: first?.id || '', effort: pickEffort(first, DEFAULT_EFFORT) };
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<AvatarId | null>(botDraft.picked);
-  const [pickedAcc, setPickedAcc] = useState<AvatarAccessoryId | null>(botDraft.pickedAcc);
-  useEffect(() => void Object.assign(botDraft, { name, job, picked, pickedAcc }), [name, job, picked, pickedAcc]);
+  useEffect(() => void Object.assign(botDraft, { name, job, picked }), [name, job, picked]);
   // Esc with the face or model picker open closes that picker only, one layer per Esc (escape.ts).
   useEscape(faces || runsOpen, () => {
     if (runsOpen) setRunsOpen(false);
@@ -238,7 +239,6 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
     return true;
   });
   const avatar = picked || suggestAvatar(name + ' ' + job);
-  const accessory = pickedAcc || defaultAccessoryOf(avatar);
   const create = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
@@ -252,9 +252,8 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         model,
         effort,
         avatar,
-        ...(pickedAcc ? { avatarAccessory: pickedAcc } : {}),
       });
-      Object.assign(botDraft, { name: '', job: '', picked: null, pickedAcc: null });
+      Object.assign(botDraft, { name: '', job: '', picked: null });
       onCreated(made);
     });
     setBusy(false);
@@ -264,20 +263,12 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
       <h1>New crew member</h1>
       <div className="nb-face">
         <button type="button" className="nb-face-btn" aria-label="Change face" aria-expanded={faces} onClick={() => setFaces(!faces)}>
-          <Avatar id={avatar} accessory={accessory} size={72} bump={`${avatar}:${accessory}`} />
+          <Avatar id={avatar} size={56} bump={avatar} />
         </button>
-        <span className="nb-face-t">
-          <b>{avatarName(avatar)}{accessory !== 'none' ? ` · ${accessoryName(accessory)}` : ''}</b>
-          <span className="muted">{picked || pickedAcc ? 'Your pick' : name.trim() ? 'Picked from the name' : 'Changes with the name'} · <button type="button" className="linkbtn inline" onClick={() => setFaces(!faces)}>{faces ? 'Done' : 'Change'}</button></span>
-        </span>
       </div>
       {faces && (
         <div className="nb-faces">
-          <AvatarGrid value={avatar} accessory={pickedAcc || undefined} size={40} labels={false} cols={6} onPick={(a) => setPicked(a)} />
-          <div className="pn-pick-acc">
-            <span className="pn-pick-lbl">Accessory</span>
-            <AccessoryGrid avatar={avatar} value={accessory} onPick={(a) => setPickedAcc(a)} />
-          </div>
+          <AvatarGrid value={avatar} size={40} labels={false} cols={6} onPick={(a) => setPicked(a)} />
         </div>
       )}
       <div className="group">
@@ -291,23 +282,11 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         </div>
       </div>
       <div className="group">
-        <div className="grow" data-runs-on>
-          <AgentMark id={agent} />
-          <span className="frow-name"><b>Runs on {agentLabel(agent)}</b><span>{modelName(agent, model, modelsOf(agents.view, agent)) + (agent === def ? ' · your default' : '')}</span></span>
-          <button type="button" className="btn small quiet" aria-expanded={runsOpen} onClick={() => setRunsOpen(!runsOpen)}>{runsOpen ? 'Done' : 'Change'}</button>
-        </div>
-      </div>
-      {runsOpen && (
-        <div className="np-agent">
-          <AgentModelFields view={agents.view} agent={agent} model={model} effort={effort} onChange={setPick} idPrefix="np" folded={false} />
-        </div>
-      )}
-      <div className="group">
         <div className="grow">
           <Icon name="folder" size={16} sw={1.4} />
           <span className="frow-name">
             <b>Folders or git repos</b>
-            <span>{folders.length ? folders.map((f) => f.name).join(', ') : 'Optional — attach a repo now or let it ask later'}</span>
+            <span>{folders.length ? folders.map((f) => f.name).join(', ') : 'Optional. Attach a repo now or let it ask later'}</span>
           </span>
           <button type="button" className="btn small quiet" aria-expanded={reposOpen} onClick={() => setReposOpen(!reposOpen)}>
             {reposOpen ? 'Done' : folders.length ? 'Edit' : 'Add'}
@@ -315,6 +294,23 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         </div>
       </div>
       {reposOpen && <RepoAttachPicker ctx={ctx} folders={folders} onChange={setFolders} />}
+      <button type="button" className="linkbtn nb-more" aria-expanded={more} onClick={() => setMore((v) => !v)}>{more ? 'Fewer options' : 'More options'}</button>
+      {more && (
+        <>
+          <div className="group">
+            <div className="grow" data-runs-on>
+              <AgentMark id={agent} />
+              <span className="frow-name"><b>Runs on {agentLabel(agent)}</b><span>{modelName(agent, model, modelsOf(agents.view, agent)) + (agent === def ? ' · your default' : '')}</span></span>
+              <button type="button" className="btn small quiet" aria-expanded={runsOpen} onClick={() => setRunsOpen(!runsOpen)}>{runsOpen ? 'Done' : 'Change'}</button>
+            </div>
+          </div>
+          {runsOpen && (
+            <div className="np-agent">
+              <AgentModelFields view={agents.view} agent={agent} model={model} effort={effort} onChange={setPick} idPrefix="np" folded={false} />
+            </div>
+          )}
+        </>
+      )}
       <div className="actions">
         <button className="btn quiet" onClick={onClose}>Cancel</button>
         <button className="btn" disabled={!name.trim() || busy} onClick={() => void create()}>Add to crew</button>
@@ -558,8 +554,8 @@ export function DeleteGroupDialog({
                 <b>Keep crew</b>
                 <span>
                   {unassigned.length === 1
-                    ? `${unassigned[0].name} stays out of your sidebar, with its memory intact. Reach it anytime in + New, Add crew, or ⌘K.`
-                    : `${unassigned.map((p) => p.name).join(', ')} stay out of your sidebar, with their memory intact. Reach them anytime in + New, Add crew, or ⌘K.`}
+                    ? `${unassigned[0].name} stays out of your sidebar, with its memory intact. Reach it anytime in + New, Add crew, or ${keys('⌘K')}.`
+                    : `${unassigned.map((p) => p.name).join(', ')} stay out of your sidebar, with their memory intact. Reach them anytime in + New, Add crew, or ${keys('⌘K')}.`}
                 </span>
               </span>
             </button>
@@ -642,7 +638,7 @@ export function ClaudeCodeUpdate({ ctx }: { ctx: Ctx }) {
     <div className="group" style={{ marginTop: 8 }}>
       <div className={'grow' + (busy ? '' : ' mcp-warn')}>
         <span className="frow-name" style={{ whiteSpace: 'normal' }}>
-          <b className={'acct-status ' + (busy ? 'work' : 'need')}>{busy ? 'Updating Claude Code' : 'Claude Code update available'}</b>
+          <b className={busy ? 'acct-status work' : undefined}>{busy ? 'Updating Claude Code' : 'Claude Code update available'}</b>
           <span>{busy ? `Updating${u?.latest ? ' to ' + u.latest : ''}${u && INSTALL_WORD[u.install] ? ' with ' + INSTALL_WORD[u.install] : ''}…` : `${u!.current} → ${u!.latest}` + (u!.canUpdate ? '' : '. Update it the way you installed it.')}</span>
         </span>
         {busy ? <span className="faint" style={{ fontSize: 13 }}>Updating…</span> : u!.canUpdate && <button className="btn small" onClick={update}>Update</button>}
@@ -662,7 +658,7 @@ function Account({ ctx, k, name, state }: { ctx: Ctx; k: AccountKey; name: strin
   }, [editing]);
   const login = 'login' in state ? state.login : undefined;
   const isKey = k === 'claude' || k === 'openai';
-  const sub = !state.set ? (isKey ? 'Not set' : 'Not signed in') : isKey ? (k === 'openai' ? 'Saved in Keychain · billed per image' : 'Saved in Keychain') : login ? 'Signed in as ' + login : 'Token saved in Keychain';
+  const sub = !state.set ? (isKey ? 'Not set' : 'Not signed in') : isKey ? (k === 'openai' ? `Saved in ${vault('Keychain')} · billed per image` : `Saved in ${vault('Keychain')}`) : login ? 'Signed in as ' + login : `Token saved in ${vault('Keychain')}`;
   const save = async () => {
     setBusy(true);
     const ok = await ctx.run(async () => {
@@ -680,8 +676,8 @@ function Account({ ctx, k, name, state }: { ctx: Ctx; k: AccountKey; name: strin
       title: k === 'openai' ? 'Remove the OpenAI API key?' : `Sign out of ${name}?`,
       body:
         k === 'openai'
-          ? 'The key is deleted from this Mac. Images then need your ChatGPT sign-in, or a key pasted again.'
-          : `The saved ${name} token is deleted from this Mac. To use ${name} again, you paste a token again.`,
+          ? `The key is deleted from this ${MAC}. Images then need your ChatGPT sign-in, or a key pasted again.`
+          : `The saved ${name} token is deleted from this ${MAC}. To use ${name} again, you paste a token again.`,
       action: k === 'openai' ? 'Remove' : 'Sign out',
       done: k === 'openai' ? 'Removed the OpenAI API key' : `Signed out of ${name}`,
       run: async () => {
@@ -738,9 +734,12 @@ function GitHubRow({ ctx }: { ctx: Ctx }) {
   const gh = ctx.acc.github;
   if (gh.set) {
     return (
-      <div className="grow">
-        <span className="frow-name"><b>GitHub</b><span style={{ color: 'var(--ink2)' }}>{gh.login ? 'Signed in as ' + gh.login : 'Signed in'} · shared with the gh CLI</span></span>
-      </div>
+      <>
+        <div className="grow">
+          <span className="frow-name"><b>GitHub</b><span style={{ color: 'var(--ink2)' }}>{gh.login ? 'Signed in as ' + gh.login : 'Signed in'} · shared with the gh CLI</span></span>
+        </div>
+        <GitHubInstantRow ctx={ctx} />
+      </>
     );
   }
   if (!gh.gh) {
@@ -752,6 +751,85 @@ function GitHubRow({ ctx }: { ctx: Ctx }) {
     );
   }
   return <GitHubSignIn ctx={ctx} />;
+}
+
+/** 1-click Surfers GitHub App row under GitHub: enables E2E-sealed <1s PR webhooks through Relay. */
+function GitHubInstantRow({ ctx }: { ctx: Ctx }) {
+  const [st, setSt] = useState<GitHubAppStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => {
+    void api<GitHubAppStatus>('GET', '/api/github/app').then(setSt, () => undefined);
+  };
+
+  useEffect(() => {
+    load();
+    const onFocus = () => load();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  const enable = async () => {
+    setBusy(true);
+    try {
+      await api<{ url: string }>('POST', '/api/github/app/install');
+      toast('Finish installing the Surfers app on GitHub, then return here');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const turnOff = async (ids: string[]) => {
+    setBusy(true);
+    try {
+      let last: GitHubAppStatus | null = null;
+      for (const id of ids) last = await api<GitHubAppStatus>('DELETE', `/api/github/app/${encodeURIComponent(id)}`);
+      if (last) setSt(last);
+      toast('Instant PR updates turned off · using smart polling');
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!st) return null;
+
+  const installs = st.installations;
+  const allRepos = installs.some((i) => i.repos === '*');
+  const repoCount = new Set(installs.flatMap((i) => (i.repos === '*' ? [] : i.repos))).size;
+  const activeText = allRepos
+    ? 'On · all repositories'
+    : `On · ${repoCount} ${repoCount === 1 ? 'repository' : 'repositories'}`;
+
+  return (
+    <div className="grow">
+      <span className="frow-name">
+        <b>Instant PR updates</b>
+        <span style={{ color: 'var(--ink2)' }}>
+          {!st.relaySignedIn
+            ? 'Sign in to Surfers above for instant webhooks · using smart polling'
+            : !st.configured
+              ? 'Not enabled on this relay yet · using smart polling'
+              : installs.length > 0
+                ? activeText + (st.relayConnected ? '' : ' · relay offline')
+                : 'Get instant CI, review and merge updates without polling'}
+        </span>
+      </span>
+      {st.relaySignedIn && st.configured && (
+        installs.length > 0 ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="btn small quiet" disabled={busy} onClick={() => void enable()}>Manage</button>
+            <button type="button" className="btn small quiet" disabled={busy} onClick={() => void turnOff(installs.map((i) => i.installationId))}>Turn off</button>
+          </div>
+        ) : (
+          <button type="button" className="btn small" disabled={busy} onClick={() => void enable()}>{busy ? 'Opening…' : 'Enable'}</button>
+        )
+      )}
+    </div>
+  );
 }
 
 /**

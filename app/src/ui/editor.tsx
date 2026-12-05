@@ -212,20 +212,22 @@ export const RichBox = forwardRef<
     onMention?: (q: MentionQuery | null) => void;
     /** A key while the mention list shows. Return true when the list took it. */
     onMentionKey?: (key: MentionKey) => boolean;
+    /** ↑ in an empty box. Return true when it did something (brought the last message back). */
+    onEmptyUp?: () => boolean;
     /** The model by each mentioned bot's name (lower case), shown after "@Name"; a click calls onTag. */
     mentionTags?: Record<string, MentionTag>;
     onTag?: (name: string, el: HTMLElement) => void;
     /** Model words in a block's text, lightly marked. */
     modelSpans?: (text: string) => { from: number; to: number }[];
   }
->(function RichBox({ id, value, placeholder, disabled, onChange, onSend, onPasteFiles, onPasteText, mentionNames, onMention, onMentionKey, mentionTags, onTag, modelSpans }, ref) {
+>(function RichBox({ id, value, placeholder, disabled, onChange, onSend, onPasteFiles, onPasteText, mentionNames, onMention, onMentionKey, onEmptyUp, mentionTags, onTag, modelSpans }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const ed = useRef<Editor | null>(null);
   // The markdown the box last sent out. A value that differs came from outside (switching chats, Quote, a cleared or restored draft).
   const last = useRef(value);
   // Latest callbacks, so the editor (made once) always calls the current ones.
-  const cb = useRef({ onChange, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans });
-  cb.current = { onChange, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans };
+  const cb = useRef({ onChange, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans });
+  cb.current = { onChange, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans };
   // Whether a mention list shows, so its keys go to the list first.
   const mentioning = useRef<MentionQuery | null>(null);
   const tellMention = (editor: Editor) => {
@@ -243,7 +245,7 @@ export const RichBox = forwardRef<
       priority: 1000,
       addKeyboardShortcuts() {
         return {
-          ArrowUp: () => mentionKey('ArrowUp'),
+          ArrowUp: ({ editor }) => mentionKey('ArrowUp') || (editor.isEmpty && !!cb.current.onEmptyUp?.()),
           ArrowDown: () => mentionKey('ArrowDown'),
           Escape: () => mentionKey('Escape'),
           Enter: ({ editor }) => {

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
@@ -25,7 +26,9 @@ import { siteAllowed, siteOf, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import type { ComputerAction } from './sandboxes.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
-import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
+import os from 'node:os';
+import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
+import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
@@ -42,10 +45,12 @@ import { Attachments, attachmentNote, type AttachedFile } from './attachments.js
 import { MemoryLibrary } from './memory.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
+import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
 import { orderByIds, sideIds } from '../shared/order.js';
 import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
+import type { PrNudge } from './relay-crypto.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
@@ -60,9 +65,13 @@ const FACES = ['k', 'r', 's', 'p'] as const;
 const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
 /** How often a Ready task with no open pull request asks the host for one on its branch (settleReady). */
 const LINK_EVERY = 5 * 60_000;
+/** How long a settled task (merged, or finished with nothing to merge) stays Ready with nothing new before it resolves by itself. */
+const QUIET_RESOLVE_MS = Number(process.env.AO_QUIET_RESOLVE_MS) || 3 * 864e5;
 /** What a next step does, so the app can drop ones that can't happen (merge with nothing to merge, a second pull request). */
 const NEXT_ACTIONS = ['merge', 'open_pr', 'screenshots', 'other'] as const;
 /** The step that closes a task kept Ready with nothing to merge (files it made, or changes still coming). */
+/** How a task was before you wrote to it after it finished: a question alone puts it back (backToReady). */
+type AskedAfter = { status: 'ready' | 'done'; line: string; settled?: Task['settled']; reopenedAt?: number };
 const MARK_DONE = (files: boolean): NextStep => ({ label: 'Mark it done', line: files ? 'Closes the task. Your files stay.' : 'Closes the task.' });
 /** The owner's message says the task is done: the Mark it done step, or the same in a few words. */
 export const saysDone = (s: string) => /^(mark (it|this|the task) (as )?(done|resolved)|mark (as )?(done|resolved)|close (it|this|the task)|resolve (it|this))[.!]*$/i.test(s.replace(/\s+/g, ' ').trim());
@@ -102,7 +111,9 @@ export class Orchestrator {
   /** Dedup keys for client-retried sends (e.g. phone offline outbox). */
   private seenKeys = new Set<string>();
   /** Tasks you messaged while they were Ready or Done, and how they were. If the reply changes nothing, they go back to that quietly. */
-  private askedAfterReady = new Map<string, { status: 'ready' | 'done'; line: string }>();
+  private askedAfterReady = new Map<string, AskedAfter>();
+  /** QUIET_RESOLVE_MS; tests shorten it. */
+  quietResolveMs = QUIET_RESOLVE_MS;
   /** For those tasks, during their turn: how things looked when the turn started. */
   private lookBefore = new Map<string, string>();
   /** Tasks or leads you stopped, deleted, or interjected mid-turn, so their turn ends cleanly. */
@@ -415,16 +426,84 @@ export class Orchestrator {
     this.polling = true;
     if (firstPrs) this.schedulePrs(0);
     if (!this.scheduleTimer) {
-      this.scheduleTimer = setInterval(() => this.checkScheduled(), 5_000);
+      this.scheduleTimer = setInterval(() => {
+        this.checkScheduled();
+        this.resolveQuiet();
+      }, 5_000);
       this.scheduleTimer.unref?.();
     }
     this.checkScheduled();
+    this.resolveQuiet();
+  }
+
+  /** Returns true when this GitHub repo is covered by live GitHub App webhooks via Relay (drops poll to 10-min safety net). */
+  isWebhookCovered: (owner: string, repo: string) => boolean = () => false;
+  /** Returns true when a daemon build update is draining active work before swapping; pauses new scheduled triggers. */
+  isDraining?: () => boolean;
+
+  /** Active agent work that should finish before a drain-swap restarts the daemon. */
+  activeWork(): { count: number; tasks: string[]; leads: string[]; jobs: number } {
+    const tasks = this.data.tasks.filter((t) => t.busy && t.status === 'working').map((t) => t.id);
+    const leads = this.data.projects.filter((p) => p.leadBusy).map((p) => p.id);
+    const jobs = this.jobs.list().filter((j) => j.status === 'running').length;
+    return { count: tasks.length + leads.length + jobs, tasks, leads, jobs };
+  }
+
+  /**
+   * After a planned restart (forced daemon swap or in-app update), automatically resumes tasks and leads
+   * that were actively working when the restart happened, instead of leaving them on the Continue card.
+   * Tasks waiting on a permission prompt or user question stay Needs you.
+   */
+  autoResumePlanned(): number {
+    const intent = consumeRestartIntent(this.store.dir);
+    if (!intent) return 0;
+    const taskIds = new Set(intent.tasks);
+    const leadIds = new Set(intent.leads);
+    let resumed = 0;
+    for (const t of this.data.tasks) {
+      if (!taskIds.has(t.id)) continue;
+      if (t.question?.kind !== 'error' || !t.question.text.startsWith('The app was closed while this task was working')) continue;
+      t.question = undefined;
+      t.status = 'working';
+      t.line = 'Continuing after update…';
+      t.updatedAt = Date.now();
+      for (const q of this.data.queued || []) {
+        if (q.kind === 'next' && q.paused && q.projectId === t.projectId && q.taskId === t.id) q.paused = false;
+      }
+      this.queueTurn(t, () => this.taskTurn(t, 'Surfers restarted to apply an update while you were working. Continue where you left off.'));
+      resumed += 1;
+    }
+    for (const p of this.data.projects) {
+      if (!leadIds.has(p.id)) continue;
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId);
+      if (last?.role === 'system' && last.resume) {
+        const idx = this.data.messages.indexOf(last);
+        if (idx >= 0) this.data.messages.splice(idx, 1);
+      }
+      if (p.pending.length) {
+        void this.release(p);
+        resumed += 1;
+      }
+    }
+    if (resumed > 0) this.store.changed();
+    return resumed;
+  }
+
+  /** Re-evaluates the PR poll timer after webhook coverage changes (Relay connect/disconnect or GitHub App install/remove). */
+  reschedulePrs() {
+    this.schedulePrs();
+  }
+
+  private prHasWebhook(pr: PullRequest): boolean {
+    if (pr.host !== 'github') return false;
+    const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
+    return !!(folder?.owner && folder?.repo && this.isWebhookCovered(folder.owner, folder.repo));
   }
 
   private schedulePrs(ms?: number) {
     if (!this.polling) return;
     if (this.prTimer) clearTimeout(this.prTimer);
-    const wait = ms ?? nextDelay(this.livePrs(), this.prChecked, (h) => this.hints[h], Date.now());
+    const wait = ms ?? nextDelay(this.livePrs(), this.prChecked, (h) => this.hints[h], Date.now(), (pr) => this.prHasWebhook(pr));
     this.prTimer = setTimeout(() => void this.refreshPrs(false).catch(() => undefined), wait);
     this.prTimer.unref();
   }
@@ -514,8 +593,16 @@ export class Orchestrator {
     return next;
   }
 
-  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; browserSites?: string[]; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; browserSites?: string[]; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean }): Promise<Project> {
     const p = this.store.project(id);
+    if (patch.pinned !== undefined) {
+      if (!patch.pinned) delete p.pinnedAt;
+      else if (!p.pinnedAt) p.pinnedAt = Date.now();
+    }
+    if (patch.muted !== undefined) {
+      if (patch.muted) p.muted = true;
+      else delete p.muted;
+    }
     if (patch.name !== undefined) {
       if (!patch.name.trim()) throw new HttpError(400, 'Give the bot a name');
       p.name = patch.name.trim();
@@ -568,7 +655,7 @@ export class Orchestrator {
     if (patch.computer !== undefined) {
       const c = String(patch.computer || '');
       if (c && c !== MY_BROWSER_KEY && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
-      if (c === MY_BROWSER_KEY && !this.data.settings?.myBrowser) throw new HttpError(400, 'Turn on My browser in Settings → Computers first');
+      if (c === MY_BROWSER_KEY && !this.data.settings?.myBrowser) throw new HttpError(400, 'Turn on My browser in Settings → Advanced first');
       if (c) p.computer = c;
       else delete p.computer;
     }
@@ -624,7 +711,7 @@ export class Orchestrator {
       else {
         if (!Array.isArray(patch.copyFiles)) throw new HttpError(400, 'copyFiles is a list of paths');
         const list = patch.copyFiles.map((x) => String(x).trim().replace(/^\/+/, '')).filter(Boolean);
-        if (list.some((x) => x.split('/').includes('..') || x.length > 200)) throw new HttpError(400, 'Use paths inside the repo, like .env or app/.env.local');
+        if (list.some((x) => x.split(/[\\/]/).includes('..') || x.length > 200)) throw new HttpError(400, 'Use paths inside the repo, like .env or app/.env.local');
         p.copyFiles = [...new Set(list)];
       }
     }
@@ -990,6 +1077,19 @@ export class Orchestrator {
     for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
 
+  /**
+   * The lead sent a task a message: a tagged card in its chat, so you can find the task (it hangs under from, your
+   * message the turn answers). Once per task and message; none for a task this turn started under that message.
+   */
+  private sentCard(p: Project, t: Task, how: CardSent, from?: string) {
+    if (t.threadId || (from && t.fromMessageId === from)) return;
+    const chat = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && !m.groupId);
+    // Under your message: one per task. With no message of yours (a hand-off): not twice in a row.
+    const same = from ? chat.some((m) => m.cardSent && m.cardTaskId === t.id && m.cardFrom === from) : (() => { const last = chat[chat.length - 1]; return !!last?.cardSent && last.cardTaskId === t.id; })();
+    if (same) return;
+    this.addMessage({ projectId: p.id, role: 'card', text: '', cardTaskId: t.id, cardSent: how, ...(from ? { cardFrom: from } : {}) });
+  }
+
   /** from: your message this turn answers, so a task it starts hangs under it in the chat as a thread. */
   private leadTools(p: Project, choices: TaskAgentChoice[], from?: string): ToolSpec[] {
     return [
@@ -1036,7 +1136,11 @@ export class Orchestrator {
           if (h?.task.id === t.id) h.sentBack = true;
           // Signed with the crew member's name, as the Mac shows it (older saved ones say "From the lead").
           this.sendTask(t.id, a.text, 'From ' + p.name);
-          return was === 'done' ? 'Sent. The task was Resolved, so it reopened and picks up where it left off.' : 'Sent.';
+          // Sent back to the task that passed the request on: you're in that task, so the lead chat needs no card.
+          if (h?.task.id !== t.id) this.sentCard(p, t, was === 'done' ? 'reopened' : 'sent', from);
+          return was === 'done'
+            ? `Sent. "${t.title}" was Resolved, so it reopened and picks up where it left off. Its card shows in the chat; name it by its title when you tell the owner.`
+            : 'Sent.';
         },
       },
       {
@@ -1089,7 +1193,7 @@ export class Orchestrator {
       },
       {
         name: 'set_job',
-        description: "Save your job: what you do for the owner, in one or two plain sentences in their words. Only once the owner agreed to it, or asked you to change it. It shows in your Details and is sent to you every turn.",
+        description: "Save your job: what you do for the owner, in one or two plain sentences in their words. Call this right away as soon as the owner tells you what they want (or asks to change it); don't make them confirm a job description first. It shows in your Details and is sent to you every turn.",
         shape: { job: z.string().describe('One or two plain sentences, like "Keep the books for Surfers: sort expenses each month and chase missing receipts."') },
         run: async (a) => {
           const job = String(a.job || '').trim();
@@ -1114,7 +1218,7 @@ export class Orchestrator {
         kind: z.enum(['folder', 'app', 'computer', 'images']),
         why: z.string().describe('Why you need it, in one short line the owner reads on the card, like "To read your receipts and save the November report."'),
         app: z.string().optional().describe('For kind app: the app, like "Google Sheets"'),
-        path: z.string().optional().describe('For kind folder: the folder, if the owner named one, like ~/Documents/Finance'),
+        path: z.string().optional().describe('For kind folder: the folder, if the owner named one, like ' + (isWin ? 'C:\\Users\\you\\Documents\\Finance' : '~/Documents/Finance')),
       },
       run: async (a) => {
         const kind = a.kind as AccessKind;
@@ -1328,7 +1432,7 @@ export class Orchestrator {
           const baseCommit = (await git(f.path, ['rev-parse', 'HEAD'])).trim();
           t.worktrees.push({ folderPath: f.path, folderName: f.name, path: f.path, baseBranch: st.branch, baseCommit, merged: false, inPlace: true });
           const link = path.join(t.dir, f.name);
-          if (!fs.existsSync(link)) fs.symlinkSync(f.path, link, 'dir');
+          if (!fs.existsSync(link)) linkDir(f.path, link);
           continue;
         }
         await ensureExcluded(f.path);
@@ -1338,7 +1442,7 @@ export class Orchestrator {
         t.worktrees.push({ folderPath: f.path, folderName: f.name, path: dest, ...base, merged: false, branch, ...(leftOut.length ? { leftOut } : {}) });
         // The task's folder keeps one entry per repo, pointing at its copy, so the agent sees them side by side.
         const link = path.join(t.dir, f.name);
-        if (!fs.existsSync(link)) fs.symlinkSync(dest, link, 'dir');
+        if (!fs.existsSync(link)) linkDir(dest, link);
       }
     } catch (e) {
       this.setQuestion(t, { kind: 'error', text: 'Could not make its own copy: ' + (e as Error).message, options: [] });
@@ -1485,13 +1589,15 @@ export class Orchestrator {
   private touchesYourFolder(t: Task, command: string): string | undefined {
     if (t.inPlace) return undefined;
     const p = this.store.project(t.projectId);
-    const home = process.env.HOME || '';
+    const home = os.homedir();
     const forms = (x: string) => {
       const out = new Set([x]);
       try {
-        out.add(fs.realpathSync(x));
+        out.add(realPath(x));
       } catch {}
-      for (const v of [...out]) if (home && v.startsWith(home + '/')) out.add('~' + v.slice(home.length));
+      for (const v of [...out]) if (home && v.startsWith(home + path.sep)) (out.add('~' + v.slice(home.length)), out.add('~' + v.slice(home.length).split(path.sep).join('/')));
+      // Windows: the same folder is also written C:/Users/me/repo and, in Git Bash, /c/Users/me/repo.
+      if (isWin) for (const v of [...out]) for (const w of winSpellings(v)) out.add(w);
       return [...out];
     };
     let rest = command;
@@ -1501,7 +1607,7 @@ export class Orchestrator {
         const i = rest.indexOf(form);
         if (i < 0) continue;
         const next = rest[i + form.length];
-        if (next === undefined || /[\s/'"`;&|)]/.test(next)) return f.path;
+        if (next === undefined || /[\s/\\'"`;&|)]/.test(next)) return f.path;
       }
     }
     return undefined;
@@ -1839,7 +1945,7 @@ export class Orchestrator {
    * The earlier work still waits with its own summary, so there is nothing new to announce. A Done task you
    * only asked something goes back to Done, and the copy made when it reopened goes again.
    */
-  private backToReady(t: Task, was?: { status: 'ready' | 'done'; line: string }) {
+  private backToReady(t: Task, was?: AskedAfter) {
     // Reopened, it stays open until you close it: Ready with Mark it done, not Resolved again.
     const keepOpen = was?.status === 'done' && !!t.reopenedAt;
     t.status = keepOpen ? 'ready' : was?.status || 'ready';
@@ -1847,7 +1953,14 @@ export class Orchestrator {
     if (keepOpen) t.nextSteps = this.openSteps(t, t.nextSteps, writtenFiles(t).length > 0);
     t.question = undefined;
     t.updatedAt = Date.now();
-    if (t.status === 'done') void this.removeCopies(t).then(() => this.store.changed());
+    if (was?.settled) {
+      // Only asked about merged or finished work: it goes back to settled, and the copy made for the question goes again.
+      t.settled = was.settled;
+      if (was.reopenedAt) t.reopenedAt = was.reopenedAt;
+      else delete t.reopenedAt;
+      if (t.settled.kind !== 'finished') t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
+    }
+    if (t.status === 'done' || was?.settled) void this.removeCopies(t).then(() => this.store.changed());
     this.store.changed();
   }
 
@@ -2009,7 +2122,7 @@ export class Orchestrator {
       const prs = this.prsOf(t).filter((r) => r.state !== 'closed');
       const left = await this.unmerged(t);
       if (t.status !== 'done' && (prs.length || local.length) && !left.prs.length && !left.repos.length) {
-        this.markDone(t, local.length ? (aside ? 'Merged into ' + (local[0].baseBranch || 'its base') + ', your folder untouched' : 'Merged here') : 'Merged on ' + prs[0].host);
+        this.settle(t, 'merged', local.length ? (aside ? 'Merged into ' + (local[0].baseBranch || 'its base') + ', your folder untouched' : 'Merged here') : 'Merged on ' + prs[0].host);
       }
     };
     if (!hosted.length && !local.length) return 'Nothing to merge.';
@@ -2185,7 +2298,7 @@ export class Orchestrator {
       {
         name: 'run_background',
         description:
-          'Start a long-running shell command (builds, test suites, benchmarks, downloads) managed by the app. It keeps running after you end your turn, and when it exits the app automatically wakes you up with its exit code and output tail.',
+          'Start a long-running shell command (builds, test suites, benchmarks, downloads) managed by the app. It keeps running after you end your turn, and when it exits the app automatically wakes you up with its exit code and output tail.' + shellNote(),
         shape: {
           command: z.string().describe('The shell command to run'),
           label: z.string().optional().describe('Short label shown in the UI pill, e.g. "iOS test suite"'),
@@ -2394,11 +2507,17 @@ export class Orchestrator {
         this.memory.save(p, { text: n.text, source: 'From ' + t.title + ', ' + day(), unseen: true });
       }
     }
-    if (done) {
-      // Everything on its list is done and there is nothing to merge: no one needs to press anything.
+    if (done && (t.routineId || resolve || this.saidDone(t))) {
+      // A routine run, or you (or the agent, asked by you) said it's done: nothing to merge, so it resolves now.
       this.markDone(t, t.summary || 'Finished', true, quiet);
       return;
     }
+    if (done) {
+      // Finished with nothing to merge: it stays Ready so you can find it and follow up, and resolves after its quiet days.
+      // Its pull request was already merged (the agent merged it itself, e.g. with gh): that counts as merged.
+      t.settled = { kind: this.prsOf(t).some((r) => r.state === 'merged') ? 'merged' : 'finished', at: Date.now() };
+      void this.removeCopies(t).then(() => this.store.changed());
+    } else delete t.settled;
     t.status = 'ready';
     const said = replyText(t.summary);
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
@@ -2765,6 +2884,27 @@ export class Orchestrator {
       return;
     }
     const msg = this.addMessage({ projectId: t.projectId, taskId, role: 'user', text: displayText, delivery: 'queued', ...attachedTo(files) });
+    if (t.settled && t.status === 'ready' && !files.length && saysDone(text)) {
+      // Mark it done on a merged or finished task: nothing for the agent to do, so it resolves without a turn.
+      msg.delivery = 'read';
+      this.markDone(t, (t.line || '').replace(/[.!]+$/, '').trim() || 'Marked resolved', true);
+      return;
+    }
+    if (t.settled && t.status === 'ready') {
+      // A follow-up on merged or finished work: its copy comes back (a new branch from the latest base when its work
+      // was merged) and the same session carries on. Only a question brings it back to how it was (backToReady).
+      this.askedAfterReady.set(t.id, { status: 'ready', line: t.line, settled: t.settled, reopenedAt: t.reopenedAt });
+      delete t.settled;
+      t.question = undefined;
+      t.status = 'working';
+      t.updatedAt = Date.now();
+      this.store.changed();
+      this.queueTurn(t, async () => {
+        const note = await this.reopen(t, true);
+        await this.taskTurn(t, note + text + attachmentNote(files), files, [msg]);
+      });
+      return;
+    }
     if (t.status === 'done') {
       // Writing to a Done task reopens it: its copy comes back and the same session carries on.
       this.askedAfterReady.set(t.id, { status: 'done', line: t.line });
@@ -2796,9 +2936,10 @@ export class Orchestrator {
    * again; when its work was merged (or the branch is gone), a new branch <old>-2, -3… starts from the latest base.
    * Returns what the agent is told before the owner's message.
    */
-  private async reopen(t: Task): Promise<string> {
+  private async reopen(t: Task, settled = false): Promise<string> {
     // It stays open from now until you close it (markDone clears this).
     t.reopenedAt = Date.now();
+    delete t.autoResolved;
     fs.mkdirSync(t.dir, { recursive: true });
     const p = this.store.project(t.projectId);
     const lines: string[] = [];
@@ -2806,10 +2947,10 @@ export class Orchestrator {
     for (const w of t.worktrees) {
       if (w.inPlace) {
         const link = path.join(t.dir, w.folderName);
-        if (!fs.existsSync(link)) fs.symlinkSync(w.path, link, 'dir');
+        if (!fs.existsSync(link)) linkDir(w.path, link);
         continue;
       }
-      if (!w.removed && !w.merged && fs.existsSync(w.path)) continue;
+      if (!w.removed && !w.merged && fs.existsSync(w.path) && ownsGit(w.path)) continue;
       const old = w.branch || t.branch;
       const exists = await branchExists(w.folderPath, old);
       const prMerged = this.prsOf(t).some((r) => r.folderName === w.folderName && r.state === 'merged' && (!r.branch || r.branch === old));
@@ -2819,11 +2960,13 @@ export class Orchestrator {
       try {
         if (!merged && exists) {
           w.path = copyPath(w.folderPath, old);
+          clearLeftover(w.path);
           await addWorktreeOn(w.folderPath, w.path, old);
           lines.push(`${w.folderName}/ is your copy again (a git worktree at ${w.path}), on your branch ${old} as you left it.`);
         } else {
           const branch = merged ? await this.nextBranch(t, w) : old;
           w.path = copyPath(w.folderPath, branch);
+          clearLeftover(w.path);
           const base = await addWorktreeFrom(w.folderPath, w.path, branch, w.baseBranch);
           Object.assign(w, base);
           w.branch = branch;
@@ -2841,12 +2984,12 @@ export class Orchestrator {
       delete w.changed;
       this.changedFull.delete(w.path);
       const link = path.join(t.dir, w.folderName);
-      if (!isLink(link)) fs.symlinkSync(w.path, link, 'dir');
+      if (!isLink(link)) linkDir(w.path, link);
     }
-    this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: 'Reopened' + (made ? ` · new branch ${made.branch} from ${made.base}` : '') });
+    if (!settled || made) this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: (settled ? 'Picked up again' : 'Reopened') + (made ? ` · new branch ${made.branch} from ${made.base}` : '') });
     this.store.changed();
     if (t.worktrees.some((w) => !w.inPlace && !w.removed)) await this.prepareCopies(t);
-    return `[The owner reopened this task after it was Resolved. Carry on from where you left off.${lines.length ? '\n' + lines.join('\n') : ''}\nKeep your Fixed and left list current with update_checklist and call finish again when it is all done. It stays open (Ready) until the owner says it is done; only then call finish with resolve: true.]\n\n`;
+    return `[The owner ${settled ? 'wrote to this task after its work was merged or finished' : 'reopened this task after it was Resolved'}. Carry on from where you left off.${lines.length ? '\n' + lines.join('\n') : ''}\nKeep your Fixed and left list current with update_checklist and call finish again when it is all done. It stays open (Ready) until the owner says it is done; only then call finish with resolve: true.]\n\n`;
   }
 
   /** The next free branch after a merged one: the task's first branch plus -2, -3… (type/slug stays valid). */
@@ -2864,14 +3007,14 @@ export class Orchestrator {
     return {
       name: 'ask_form',
       description:
-        "Ask the owner several questions at once as a form in the chat, instead of listing them in a message. Use it whenever you need three or more answers from the owner. Group questions into short sections; the owner pages through one section at a time and can skip any question. Pre-fill a guess only when you have real grounds and say where it came from. After calling it, end your turn with one short line: the owner's answers arrive as their next message, each under its question id.",
+        "Ask the owner 3 or more structured questions at once as a form in the chat, instead of listing them in a message. Requires at least 3 questions—never use it for 1–2 quick follow-ups or open-ended replies (just ask in plain chat, or use a [!CHOOSE] block for 2–4 fixed options). Group questions into short sections; the owner pages through one section at a time and can skip any question. Pre-fill a guess only when you have real grounds and say where it came from. After calling it, end your turn with one short line: the owner's answers arrive as their next message, each under its question id.",
       shape: formShape,
       run: async (a) => {
         const spec = normalizeSpec(a);
         const n = questionsOf(spec).length;
         // A newer form replaces one you haven't sent in the same chat.
         for (const m of this.data.messages) {
-          if (m.role === 'form' && m.form?.status === 'open' && m.projectId === where.projectId && (m.taskId || '') === (where.taskId || '')) m.form.status = 'withdrawn';
+          if (m.role === 'form' && (m.form?.status === 'open' || m.form?.status === 'dismissed') && m.projectId === where.projectId && (m.taskId || '') === (where.taskId || '')) m.form.status = 'withdrawn';
         }
         const msg = this.addMessage({ ...where, role: 'form', text: spec.title, form: { spec, status: 'open' } });
         const p = this.store.project(where.projectId);
@@ -3135,7 +3278,7 @@ export class Orchestrator {
   /** GET /api/prs/:id/file: one file's diff from the pull request's copy. */
   async prFileDiff(prId: string, file: string): Promise<DiffText> {
     const spot = await this.prSpot(this.prById(prId));
-    if (!spot) throw new HttpError(404, 'This pull request has no copy on this Mac.');
+    if (!spot) throw new HttpError(404, `This pull request has no copy on this ${MAC}.`);
     return fileDiff(spot.cwd, spot.base, file, spot.head);
   }
 
@@ -3216,7 +3359,7 @@ export class Orchestrator {
       if (native.enabled) {
         pr.autoMerge = { mode: 'host', method, headSha: pr.headSha, armedAt: Date.now() };
         pr.updatedAt = Date.now();
-        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your Mac sleeps.`;
+        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your ${MAC} sleeps.`;
         this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
         this.store.changed();
         this.schedulePrs();
@@ -3234,7 +3377,7 @@ export class Orchestrator {
         return { pr, mode: 'merged', note: `All checks already passed — merged pull request #${pr.number} (${method}).` };
       }
     }
-    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your Mac is awake.`;
+    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your ${MAC} is awake.`;
     this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
     this.store.changed();
     this.schedulePrs();
@@ -3309,7 +3452,7 @@ export class Orchestrator {
         if (t.id !== pr.taskId) this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: msg });
         if (t.status === 'done') continue;
         const how = await this.doneBy(t);
-        if (how) this.markDone(t, how);
+        if (how) this.settleBy(t, how);
         else await this.pruneSteps(t);
       }
       this.store.changed();
@@ -3448,7 +3591,7 @@ export class Orchestrator {
     if (t.worktrees.some((w) => w.inPlace)) throw new HttpError(409, 'This task worked straight in your folder, so its changes are already there.');
     let aside = false;
     for (const w of t.worktrees.filter((x) => !x.merged)) if (await this.mergeHere(t, p, w)) aside = true;
-    this.markDone(t, aside ? 'Merged into ' + (t.worktrees[0]?.baseBranch || 'its base') + ', your folder untouched' : 'Merged here');
+    this.settle(t, 'merged', aside ? 'Merged into ' + (t.worktrees[0]?.baseBranch || 'its base') + ', your folder untouched' : 'Merged here');
   }
 
   /** Merges one repo of a task into your folder and removes its copy. True when it went aside (your folder was busy). */
@@ -3765,6 +3908,179 @@ export class Orchestrator {
     return file;
   }
 
+  /**
+   * Resolves a file/path link clicked in a chat reply (relative path, bare filename, `file://` URL, or absolute path)
+   * against the task's and/or project's allowed folders. Never opens anything outside those folders.
+   */
+  chatFile(ref: { href: string; projectId?: string; taskId?: string; groupId?: string }): { file: string; displayPath: string; size: number } {
+    const raw = String(ref.href || '').trim();
+    if (!raw) throw new HttpError(400, 'No file path was given');
+    let cleaned = raw.split('#')[0].split('?')[0].trim();
+    if (!cleaned) throw new HttpError(400, 'No file path was given');
+    if (/^file:/i.test(cleaned)) {
+      try {
+        cleaned = fileURLToPath(cleaned);
+      } catch {
+        cleaned = cleaned.replace(/^file:\/\/(?:localhost)?/i, '');
+        try { cleaned = decodeURIComponent(cleaned); } catch {}
+      }
+    } else {
+      try { cleaned = decodeURIComponent(cleaned); } catch {}
+    }
+
+    const candidates = [cleaned];
+    // Strip trailing :line or :line:col (e.g. src/foo.ts:42:10) as a fallback if the exact path does not exist.
+    const lineMatch = /^(.+?):\d+(?::\d+)?$/.exec(cleaned);
+    if (lineMatch && !/^[a-z]$/i.test(lineMatch[1])) candidates.push(lineMatch[1]);
+
+    const roots: string[] = [];
+    const seenRoots = new Set<string>();
+    const addRoot = (dir: string | undefined) => {
+      if (!dir || !fs.existsSync(dir)) return;
+      const key = realPath(dir);
+      if (seenRoots.has(key)) return;
+      seenRoots.add(key);
+      roots.push(dir);
+    };
+    const removedWorktrees: { from: string; to: string }[] = [];
+
+    if (ref.taskId) {
+      const t = this.data.tasks.find((x) => x.id === ref.taskId);
+      if (t) {
+        addRoot(t.dir);
+        for (const w of t.worktrees) {
+          if (!w.removed && fs.existsSync(w.path)) addRoot(w.path);
+          else if (w.path && w.folderPath) removedWorktrees.push({ from: w.path, to: w.folderPath });
+          addRoot(w.folderPath);
+        }
+        const tp = this.data.projects.find((x) => x.id === t.projectId);
+        if (tp) for (const f of tp.folders) addRoot(f.path);
+      }
+    }
+    if (ref.projectId) {
+      const p = this.data.projects.find((x) => x.id === ref.projectId);
+      if (p) for (const f of p.folders) addRoot(f.path);
+    }
+    if (ref.groupId) {
+      const g = (this.data.groups || []).find((x) => x.id === ref.groupId);
+      if (g) {
+        for (const mid of g.members) {
+          const mp = this.data.projects.find((x) => x.id === mid);
+          if (mp) for (const f of mp.folders) addRoot(f.path);
+        }
+      }
+    }
+
+    const label = path.basename(candidates[candidates.length - 1]) || raw;
+    if (!roots.length) throw new HttpError(404, `Couldn't find ${label} — this chat has no folders`);
+
+    const isAbs = (p: string) => path.isAbsolute(p) || /^[a-z]:[\\/]/i.test(p);
+    const statFile = (file: string): number | null => {
+      try {
+        const st = fs.statSync(file);
+        return st.isFile() ? st.size : null;
+      } catch {
+        return null;
+      }
+    };
+
+    let sawOutsideAbs = false;
+    for (const cand of candidates) {
+      if (isAbs(cand)) {
+        const abs = path.resolve(cand);
+        let inAllowed = false;
+        for (const root of roots) {
+          if (!inside(root, abs)) continue;
+          inAllowed = true;
+          const size = statFile(abs);
+          if (size !== null) {
+            const rel = path.relative(root, abs).replace(/\\/g, '/');
+            return { file: abs, displayPath: rel || path.basename(abs), size };
+          }
+        }
+        // If the task's worktree was removed after merging, map its path back onto the repo's folder.
+        for (const rw of removedWorktrees) {
+          const fromNorm = path.resolve(rw.from);
+          if (abs === fromNorm || abs.startsWith(fromNorm + path.sep)) {
+            const rel = path.relative(fromNorm, abs);
+            const mapped = path.resolve(rw.to, rel);
+            if (inside(rw.to, mapped)) {
+              inAllowed = true;
+              const size = statFile(mapped);
+              if (size !== null) {
+                return { file: mapped, displayPath: rel.replace(/\\/g, '/') || path.basename(mapped), size };
+              }
+            }
+          }
+        }
+        if (!inAllowed) sawOutsideAbs = true;
+        continue;
+      }
+
+      const normRel = cand.replace(/\\/g, '/').replace(/^\.\//, '');
+      // 1. Direct lookup in each allowed root.
+      for (const root of roots) {
+        if (!inside(root, normRel)) continue;
+        const full = path.resolve(root, normRel);
+        const size = statFile(full);
+        if (size !== null) return { file: full, displayPath: normRel, size };
+      }
+
+      // 2. Bounded search inside allowed roots when the link is a bare filename or partial subpath (e.g. 002_member_presets.sql).
+      if (normRel && !normRel.startsWith('..') && !normRel.includes('/../')) {
+        const hit = findFileInRoots(roots, normRel);
+        if (hit) return hit;
+      }
+    }
+
+    if (sawOutsideAbs) throw new HttpError(403, `That file is outside this project's folders`);
+    throw new HttpError(404, `Couldn't find ${label} in this project's folders`);
+  }
+
+  /** doneBy's answer: merged, or closed without merging. */
+  private settleBy(t: Task, how: string) {
+    this.settle(t, /^Closed\b/.test(how) ? 'closed' : 'merged', how);
+  }
+
+  /**
+   * Its work all went in (or its pull requests were closed): it stays Ready, marked merged, instead of resolving, so
+   * a task with several pull requests or a follow-up one stays easy to find. Its copies go, as they did on Done; your
+   * next message brings them back (reopen). It resolves when you say so, or after QUIET_RESOLVE_MS with nothing new.
+   */
+  private settle(t: Task, kind: 'merged' | 'closed', how: string) {
+    if (t.status === 'done' || t.settled?.kind === kind) return;
+    void this.removeCopies(t).then(() => this.store.changed());
+    const now = Date.now();
+    t.status = 'ready';
+    t.settled = { kind, at: now };
+    t.question = undefined;
+    how = how.replace(/[.!]+$/, '');
+    t.line = how + '.';
+    t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
+    t.updatedAt = now;
+    const p = this.store.project(t.projectId);
+    p.pending.push(`Task "${t.title}" (${t.id}) is ${kind}: ${how}. It stays Ready until the owner resolves it.`);
+    this.touch(p, t.title + ': ' + how.toLowerCase(), t);
+    this.store.changed();
+    this.checkScheduled();
+    if (t.threadId) this.settleThread(t.threadId);
+  }
+
+  /**
+   * Settled tasks with nothing new for QUIET_RESOLVE_MS resolve by themselves, without a notification. One you
+   * reopened stays until you close it: you came back to it, so it's yours to close.
+   */
+  resolveQuiet() {
+    const now = Date.now();
+    for (const t of this.data.tasks) {
+      if (t.status !== 'ready' || !t.settled || t.reopenedAt || t.busy || this.running(t)) continue;
+      if (now - Math.max(t.settled.at, t.updatedAt, t.seenAt ?? 0) < this.quietResolveMs) continue;
+      const how = (t.line || '').replace(/[.!]+$/, '').trim();
+      t.autoResolved = true;
+      this.markDone(t, how || 'Resolved', true);
+    }
+  }
+
   /** finished: it became Done by finishing (nothing to merge), so its next steps stay. Merged or closed, they're moot. */
   private markDone(t: Task, how: string, finished = false, quiet = false) {
     void this.removeCopies(t).then(() => this.store.changed());
@@ -3772,6 +4088,7 @@ export class Orchestrator {
     void (this.chains.get('task:' + t.id) || Promise.resolve()).then(() => t.status === 'done' && this.removeScratch(t));
     t.status = 'done';
     delete t.reopenedAt;
+    delete t.settled;
     t.question = undefined;
     how = how.replace(/[.!]+$/, '');
     t.line = how + '.';
@@ -3827,7 +4144,7 @@ export class Orchestrator {
   private unlinkCopy(t: Task, w: Worktree) {
     const link = path.join(t.dir, w.folderName);
     try {
-      if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
+      if (fs.lstatSync(link).isSymbolicLink()) unlinkDir(link);
     } catch {}
   }
 
@@ -3955,10 +4272,44 @@ export class Orchestrator {
     const due = live.filter((pr) => {
       const h = this.hints[pr.host];
       if (h && h.until > now) return false;
-      return force || dueAt(pr, this.prChecked.get(pr.id), h) <= now;
+      return force || dueAt(pr, this.prChecked.get(pr.id), h, this.prHasWebhook(pr)) <= now;
     });
     await pool(due, IN_FLIGHT, (pr) => this.checkPr(pr, true, force));
     await this.settleReady();
+  }
+
+  /**
+   * Handles an E2E-sealed PR webhook nudge from Relay: immediately refreshes ONLY the matching PR(s) (and clears
+   * their details cache so an open PR workspace updates right away), or links newly opened PRs on that repo.
+   */
+  async handlePrNudge(nudge: PrNudge): Promise<{ checked: number }> {
+    const targetRepo = nudge.repo.toLowerCase();
+    const repoMatches = (pr: PullRequest): boolean => {
+      if (pr.host !== 'github') return false;
+      const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
+      return !!(folder?.owner && folder?.repo && `${folder.owner}/${folder.repo}`.toLowerCase() === targetRepo);
+    };
+    const live = this.livePrs().filter(repoMatches);
+    const matched = live.filter((pr) => {
+      if (nudge.prNumber !== undefined) return pr.number === nudge.prNumber;
+      if (nudge.headSha) return pr.headSha === nudge.headSha;
+      return true;
+    });
+    if (matched.length) {
+      for (const pr of matched) this.prDetailCache.delete(pr.id);
+      await pool(matched, IN_FLIGHT, (pr) => this.checkPr(pr, true, false));
+      return { checked: matched.length };
+    }
+    // If a new PR was opened on a tracked repo (e.g. by hand or gh CLI), link Ready tasks right away.
+    if (nudge.event === 'pull_request') {
+      const tasks = this.data.tasks.filter((t) => {
+        if (t.status !== 'ready') return false;
+        const p = this.data.projects.find((x) => x.id === t.projectId);
+        return !!p?.folders.some((f) => f.host === 'github' && f.owner && f.repo && `${f.owner}/${f.repo}`.toLowerCase() === targetRepo);
+      });
+      for (const t of tasks) await this.linkPrs(t).catch(() => undefined);
+    }
+    return { checked: 0 };
   }
 
   /**
@@ -3969,7 +4320,7 @@ export class Orchestrator {
    */
   private async settleReady(): Promise<void> {
     const now = Date.now();
-    for (const t of this.data.tasks.filter((x) => x.status === 'ready' && x.worktrees.some((w) => !w.merged && !w.inPlace))) {
+    for (const t of this.data.tasks.filter((x) => x.status === 'ready' && !x.settled && x.worktrees.some((w) => !w.merged && !w.inPlace))) {
       // Open ones are checked by checkPr; one pushed but never opened (untracked) is looked for on its branch here.
       if (this.running(t) || this.prsOf(t).some((r) => r.state === 'open')) continue;
       if (now - (this.prLinked.get(t.id) ?? -Infinity) >= LINK_EVERY) {
@@ -3977,7 +4328,7 @@ export class Orchestrator {
         await this.linkPrs(t).catch(() => undefined);
       }
       const how = await this.doneBy(t).catch(() => null);
-      if (how?.startsWith('Merged') && t.status === 'ready') this.markDone(t, how);
+      if (how?.startsWith('Merged') && t.status === 'ready') this.settleBy(t, how);
       else await this.pruneSteps(t).catch(() => undefined);
     }
   }
@@ -3987,16 +4338,26 @@ export class Orchestrator {
    * shown: someone is waiting on this check (you asked to check now, the app just pushed or merged, or a task is
    * settling), so its card shows a spinner and "Checking…" meanwhile. The timer's quiet checks don't.
    */
+  private prCheckInFlight = new Map<string, Promise<void>>();
+
   private async checkPr(pr: PullRequest, settle = true, shown = false): Promise<void> {
-    if (!shown) return this.checkPrInner(pr, settle);
-    pr.checking = true;
-    this.store.changed();
-    try {
-      await this.checkPrInner(pr, settle);
-    } finally {
-      delete pr.checking;
+    const running = this.prCheckInFlight.get(pr.id);
+    if (running) await running;
+    const job = (async () => {
+      if (!shown) return this.checkPrInner(pr, settle);
+      pr.checking = true;
       this.store.changed();
-    }
+      try {
+        await this.checkPrInner(pr, settle);
+      } finally {
+        delete pr.checking;
+        this.store.changed();
+      }
+    })().finally(() => {
+      if (this.prCheckInFlight.get(pr.id) === job) this.prCheckInFlight.delete(pr.id);
+    });
+    this.prCheckInFlight.set(pr.id, job);
+    return job;
   }
 
   private async checkPrInner(pr: PullRequest, settle: boolean): Promise<void> {
@@ -4058,7 +4419,7 @@ export class Orchestrator {
       if (news && t.id !== pr.taskId) this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: news });
       if (t.status === 'done') continue;
       const how = await this.doneBy(t);
-      if (how) this.markDone(t, how);
+      if (how) this.settleBy(t, how);
       else {
         if (news) t.line = news;
         await this.pruneSteps(t);
@@ -4073,7 +4434,7 @@ export class Orchestrator {
    * with changes that no pull request carries. Merged when any was merged, else closed without merging.
    */
   private async doneBy(t: Task): Promise<string | null> {
-    if (this.running(t)) return null;
+    if (this.running(t) || t.settled) return null;
     // Reopened, only pull requests merged or closed since then close it: the ones that closed it before don't again.
     const mine = this.prsOf(t).filter((r) => !t.reopenedAt || r.state === 'open' || r.state === 'untracked' || r.updatedAt > t.reopenedAt);
     if (!mine.length || mine.some((x) => x.state === 'open' || x.state === 'untracked')) return null;
@@ -4242,7 +4603,7 @@ export class Orchestrator {
       {
         name: 'make_image',
         description:
-          "Make one image: icons, illustrations, mockups, photos, posters. The owner's chosen image maker draws it (an online service or a model on their Mac). Shows the image in the chat and returns its file path. Online makers take up to a couple of minutes; a model on the Mac can take several.",
+          `Make one image: icons, illustrations, mockups, photos, posters. The owner's chosen image maker draws it (an online service or a model on their ${MAC}). Shows the image in the chat and returns its file path. Online makers take up to a couple of minutes; a model on the ${MAC} can take several.`,
         shape: {
           prompt: z.string().describe('A detailed description: subject, style, colours, composition, and any exact text to show'),
           size: z.enum(['square', 'landscape', 'portrait']).optional().describe('Shape. Empty lets the model choose.'),
@@ -4264,7 +4625,7 @@ export class Orchestrator {
   private readableImage(raw: string, roots: string[]): string {
     const real = (() => {
       try {
-        return fs.realpathSync(path.resolve(roots[0], raw));
+        return realPath(path.resolve(roots[0], raw));
       } catch {
         throw new Error(`${raw} does not exist.`);
       }
@@ -4272,7 +4633,7 @@ export class Orchestrator {
     if (!/\.(png|jpe?g|gif|webp)$/i.test(real)) throw new Error(`${path.basename(real)} is not a PNG, JPEG, GIF or WebP image.`);
     const inside = roots.some((r) => {
       try {
-        const root = fs.realpathSync(r);
+        const root = realPath(r);
         return real === root || real.startsWith(root + path.sep);
       } catch {
         return false;
@@ -4475,6 +4836,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   seenProject(id: string): void {
     const p = this.store.project(id);
     p.seenAt = Date.now();
+    delete p.unread;
+    this.store.changed();
+  }
+
+  /** Mark as unread: a dot on its row until it is opened again. Nothing about what was read changes. */
+  markUnread(id: string): void {
+    const x = this.store.data.projects.find((p) => p.id === id) || this.group(id);
+    x.unread = true;
     this.store.changed();
   }
 
@@ -4574,11 +4943,16 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     }
     const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
     const wasDone = t.status === 'done';
+    const settled = t.status === 'ready' ? t.settled : undefined;
+    if (settled) {
+      this.askedAfterReady.set(t.id, { status: 'ready', line: t.line, settled, reopenedAt: t.reopenedAt });
+      delete t.settled;
+    }
     t.question = undefined;
     t.status = 'working';
     this.store.changed();
     this.queueTurn(t, async () => {
-      const prefix = wasDone ? await this.reopen(t) : '';
+      const prefix = wasDone || settled ? await this.reopen(t, !!settled) : '';
       await this.taskTurn(t, prefix + combined + attachmentNote(files), files, msgs);
     });
     return true;
@@ -4697,6 +5071,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   /** Fires any due scheduled or after_task queued prompts, plus due recurring routines. Safe to call repeatedly. */
   checkScheduled(now = Date.now()): void {
+    if (this.isDraining?.()) return;
     this.checkRoutines(now);
     const list = this.data.queued || [];
     if (!list.length) return;
@@ -4828,7 +5203,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const p = this.store.project(r.projectId);
     const lateNote =
       !eventPrefix && lateByMs > 5 * 60_000
-        ? `[Scheduled for ${resetLabel(scheduledFor)}; running late at ${resetLabel(Date.now())} after the Mac woke.]\n\n`
+        ? `[Scheduled for ${resetLabel(scheduledFor)}; running late at ${resetLabel(Date.now())} after the ${MAC} woke.]\n\n`
         : '';
     const t = await this.startTask(p, {
       title: r.name,
@@ -4848,7 +5223,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       days_of_week: z.array(z.number().int().min(0).max(6)).optional().describe('For weekly: 0=Sun, 1=Mon ... 6=Sat'),
       day_of_month: z.number().int().min(1).max(31).optional().describe('For monthly: day of month (1-31)'),
       every_minutes: z.number().int().min(15).max(10080).optional().describe('For interval: repeat every N minutes (min 15)'),
-      timezone: z.string().optional().describe('IANA timezone, e.g. Asia/Singapore (defaults to this Mac timezone)'),
+      timezone: z.string().optional().describe(`IANA timezone, e.g. Asia/Singapore (defaults to this ${MAC} timezone)`),
     };
     const toSchedule = (a: {
       kind: RoutineSchedule['kind'];
@@ -4872,7 +5247,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       {
         name: 'create_routine',
         description:
-          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a compact Routine card in the chat.',
+          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a quiet Routine status line in the chat.',
         shape: {
           name: z.string().describe('Short plain title, e.g. "Daily Staff iOS job search"'),
           prompt: z.string().describe('Clear instructions for what each scheduled run should do'),
@@ -5118,8 +5493,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return g;
   }
 
-  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown }): Group {
+  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean }): Group {
     const g = this.group(id);
+    if (patch.pinned !== undefined) {
+      if (!patch.pinned) delete g.pinnedAt;
+      else if (!g.pinnedAt) g.pinnedAt = Date.now();
+    }
     if (patch.name !== undefined) {
       if (!String(patch.name).trim()) throw new HttpError(400, 'Give the group a name');
       g.name = String(patch.name).trim().slice(0, 80);
@@ -5183,6 +5562,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   seenGroup(id: string): void {
     this.group(id).seenAt = Date.now();
+    delete this.group(id).unread;
     this.store.changed();
   }
 
@@ -5799,7 +6179,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** Deletes a folder the app made, never anything outside its data folder. */
   private removeDir(dir: string) {
     if (!inside(this.store.dir, dir) || path.resolve(dir) === path.resolve(this.store.dir)) return;
-    fs.rmSync(dir, { recursive: true, force: true });
+    clearTemp(dir);
   }
 
   // ---------- helpers ----------
@@ -5816,6 +6196,18 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
     const msg = { ...m, id: newId('m'), at: Date.now() };
+    if (m.role === 'user' && !m.groupId) {
+      // Replying directly in chat supersedes any open form so it collapses quietly instead of lingering.
+      for (const x of this.data.messages) {
+        if (x.role === 'form' && x.form?.status === 'open' && x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '')) {
+          x.form.status = 'dismissed';
+        }
+      }
+      if (m.taskId) {
+        const t = this.data.tasks.find((x) => x.id === m.taskId);
+        if (t?.question?.kind === 'form') t.question = undefined;
+      }
+    }
     // You wrote while the agent is still at work (an answer to its question, say): its live steps move
     // below your message and carry on there, so what it does next reads in order.
     if (m.role === 'user') {
@@ -6073,7 +6465,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const who = { name: v.current.name, email: v.current.email };
     return {
       ...req,
-      env: { ...req.env, ...commitEnv(who) },
+      env: { ...req.env, ...agentGitEnv(), ...commitEnv(who) },
       system: req.system + '\n\n' + commitBrief(who, v.current.from) + (v.warn ? ' Warning for the owner: ' + v.warn : ''),
       tools: [...(req.tools || []).filter((x) => x.name !== 'set_commit_identity'), this.commitTool(p)],
     };
@@ -6293,7 +6685,8 @@ function writtenFiles(t: Task): { path: string; size: number }[] {
       } else if (d.isFile() && out.length < 200) {
         try {
           const st = fs.statSync(abs);
-          out.push({ path: path.relative(t.dir, abs), size: st.size, at: st.mtimeMs });
+          // Always with forward slashes, as the window and the iPhone split them (Windows reads them back fine).
+          out.push({ path: path.relative(t.dir, abs).split(path.sep).join('/'), size: st.size, at: st.mtimeMs });
         } catch {}
       }
     }
@@ -6310,10 +6703,54 @@ function inside(dir: string, file: string): boolean {
   let cur = abs;
   while (!fs.existsSync(cur) && path.dirname(cur) !== cur) cur = path.dirname(cur);
   try {
-    real = path.join(fs.realpathSync(cur), path.relative(cur, abs));
+    real = path.join(realPath(cur), path.relative(cur, abs));
   } catch {}
-  const root = fs.existsSync(dir) ? fs.realpathSync(dir) : dir;
+  const root = fs.existsSync(dir) ? realPath(dir) : dir;
   return real === root || real.startsWith(root + path.sep);
+}
+
+const SKIP_SEARCH_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.nuxt', 'target', '.turbo', '.cache', 'vendor', '__pycache__', '.venv', '.surfers', '.ao']);
+
+/** Bounded search inside allowed roots for a relative path or bare filename (e.g. `002_member_presets.sql`). */
+function findFileInRoots(roots: string[], normRel: string): { file: string; displayPath: string; size: number } | null {
+  const want = normRel.replace(/^\/+/, '');
+  const wantSlash = '/' + want;
+  let visited = 0;
+  const MAX_VISITED = 4000;
+  const MAX_DEPTH = 7;
+
+  for (const root of roots) {
+    const queue: { dir: string; prefix: string; depth: number }[] = [{ dir: root, prefix: '', depth: 0 }];
+    while (queue.length && visited < MAX_VISITED) {
+      const cur = queue.shift()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(cur.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) {
+        if (++visited > MAX_VISITED) break;
+        if (e.isSymbolicLink()) continue;
+        const rel = cur.prefix ? `${cur.prefix}/${e.name}` : e.name;
+        const full = path.join(cur.dir, e.name);
+        if (e.isDirectory()) {
+          if (cur.depth < MAX_DEPTH && !SKIP_SEARCH_DIRS.has(e.name)) {
+            queue.push({ dir: full, prefix: rel, depth: cur.depth + 1 });
+          }
+          continue;
+        }
+        if (e.isFile() && (rel === want || rel.endsWith(wantSlash))) {
+          if (!inside(root, full)) continue;
+          try {
+            const st = fs.statSync(full);
+            if (st.isFile()) return { file: full, displayPath: rel, size: st.size };
+          } catch {}
+        }
+      }
+    }
+  }
+  return null;
 }
 
 
@@ -6337,7 +6774,7 @@ async function deleteMergedBranchIn(repo: string, branch: string, base: string) 
 /** A path with links resolved (an old data-folder path goes through the link the move left), or as is. */
 function realOr(p: string): string {
   try {
-    return fs.realpathSync(p);
+    return realPath(p);
   } catch {
     return p;
   }
@@ -6465,8 +6902,20 @@ export function prIgnoreKeys(pr: Pick<PullRequest, 'projectId' | 'folderName' | 
 }
 
 /** Commits what a task left uncommitted in its copy. Never in your own folder, and not in a removed copy. */
+/** Clears what is left of an earlier copy at this path (a folder without its .git), so a new copy can go there. */
+function clearLeftover(dir: string) {
+  if (!fs.existsSync(dir) || ownsGit(dir)) return;
+  try {
+    fs.rmSync(dir, RM_TREE);
+  } catch {
+    // Still held by a program: making the copy says so in its own words.
+  }
+}
+
 async function saveWork(w: Worktree, title: string, who: () => Promise<CommitPerson>): Promise<boolean> {
   if (w.inPlace || w.removed || w.merged) return false;
+  // A folder left behind without its .git isn't the copy any more: a commit there would land in your own repo.
+  if (!ownsGit(w.path)) return false;
   return commitAll(w.path, title, who).catch(() => false);
 }
 

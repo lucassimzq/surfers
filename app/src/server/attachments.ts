@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Attachment } from '../shared/types.js';
 import { HttpError, newId } from './store.js';
+import { RM_TREE, fileNameAnywhere } from './platform.js';
 
 /** Biggest file you can attach. */
 export const MAX_ATTACHMENT = 30 * 1024 * 1024;
@@ -46,12 +47,12 @@ export class Attachments {
       for await (const chunk of body) {
         size += chunk.length;
         if (size > MAX_ATTACHMENT) throw new HttpError(413, `${name} is bigger than ${MAX_ATTACHMENT / 1024 / 1024} MB.`);
-        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
       }
       await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
     } catch (e) {
       out.destroy();
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, RM_TREE);
       throw e;
     }
     return { id, name, size, mime: cleanMime(mime, name) };
@@ -97,7 +98,7 @@ export class Attachments {
   }
 
   remove(projectId: string): void {
-    fs.rmSync(this.dirOf(projectId), { recursive: true, force: true });
+    fs.rmSync(this.dirOf(projectId), RM_TREE);
   }
 }
 
@@ -126,7 +127,8 @@ export function cleanName(raw: string): string {
     const ext = path.extname(name).slice(0, 12);
     name = name.slice(0, 120 - ext.length) + ext;
   }
-  return name;
+  // CON, NUL, COM1…: Windows would open a device, not a file.
+  return fileNameAnywhere(name);
 }
 
 function cleanMime(mime: string, name: string): string {

@@ -30,7 +30,8 @@ describe('LiveTexts', () => {
     await sleep(80);
     expect(out[0].text).toBe('w0 ');
     // About 100 ms of words at one event per 50 ms: a handful, not twenty.
-    expect(out.length).toBeLessThanOrEqual(5);
+    // Windows timers tick every 15 ms or so, so the same twenty short sleeps take about three times as long there.
+    expect(out.length).toBeLessThanOrEqual(process.platform === 'win32' ? 12 : 5);
     expect(out.at(-1)!.text).toBe(Array.from({ length: 20 }, (_, i) => 'w' + i + ' ').join(''));
     expect(live.now().map((e) => e.text)).toEqual([out.at(-1)!.text]);
   });

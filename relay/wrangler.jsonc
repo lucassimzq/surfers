@@ -22,17 +22,20 @@
       "migrations_dir": "migrations"
     }
   ],
-  // GOOGLE_CLIENT_SECRET, ADMIN_PASSWORD and the APNs key (APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID) are secrets:
-  // `wrangler secret put <NAME>`, or `make relay-push-key` for the APNs three.
+  // GOOGLE_CLIENT_SECRET, ADMIN_PASSWORD, GITHUB_WEBHOOK_SECRET and the APNs key (APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID)
+  // are secrets: `wrangler secret put <NAME>`, `make relay-push-key`, or `make relay-github-app`.
   // Not set yet (README.md): APPLE_BUNDLE_ID "com.heysurfers.ios" once that App ID has Sign in with Apple (setting it
   // shows the Apple button); APPLE_SERVICE_ID (Apple sign-in on the Mac); DEVICE_APPROVAL "1" once the new apps are
-  // out; ACCESS_TEAM_DOMAIN and ACCESS_AUD (Cloudflare Access on /admin).
+  // out; ACCESS_TEAM_DOMAIN and ACCESS_AUD (Cloudflare Access on /admin); IPHONE_APP_URL (the TestFlight invite, later the
+  // App Store link) so the /join page the Mac's iPhone QR code opens can link the download.
   // Email codes go out through Cloudflare Email Service (Workers Paid; heysurfers.com onboarded under Email Sending).
   // EMAIL_DAILY_LIMIT (var, default 500) caps codes per day across everyone.
   "send_email": [{ "name": "EMAIL" }],
   "vars": {
     "GOOGLE_CLIENT_ID": "569689072-68ev6fcffu8oft5huopt59p030gc5m39.apps.googleusercontent.com",
     "APNS_TOPIC": "com.heysurfers.ios",
-    "EMAIL_FROM": "Surfers <hello@heysurfers.com>"
+    "EMAIL_FROM": "Surfers <hello@heysurfers.com>",
+    // The Surfers GitHub App (github.com/apps/surfers-pr) for instant PR updates; its webhook secret is GITHUB_WEBHOOK_SECRET.
+    "GITHUB_APP_SLUG": "surfers-pr"
   }
 }

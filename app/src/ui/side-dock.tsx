@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AGENTS, agentLabel, fullestWindow, livePct, resetLabel, usageState, type AgentId, type Group, type PlanUsage, type Project } from '../shared/types';
 import { liveActivityItems, type LiveActivityItem } from '../shared/active-chats';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { api } from './api';
 import { Avatar } from './avatar';
-import { AgentMark, connectAgent, useAgents } from './agents';
+import { AgentMark, useAgents } from './agents';
 import { SettingsGear } from './app-update';
 import { useEscape } from './escape';
 import { GroupFace } from './groups';
@@ -14,11 +14,8 @@ import { Icon, WorkDots, useOutside } from './ui';
 import { Bar, Ring, limitRows, useNow } from './usage';
 
 /**
- * Bottom-left control dock replacing the static "This Mac" footer:
- * 1. Live Activity strip (only shown when something is working or needs you): overlapping crew faces + live count;
- *    click opens a jump-and-stop popover listing Needs-you first, then Working runs across all groups & crew.
- * 2. Bottom row: clickable Plan Usage pill (works everywhere, including Group chats) or "Connect an AI" when none is ready,
- *    plus the Settings gear (keeping the Claude Code update dot & card).
+ * Bottom-left control dock. One status line: what is running (or what needs you), otherwise plan usage
+ * or "Connect an AI". Updates live in Settings, About. The gear opens Settings.
  */
 export function SideDock({
   ctx,
@@ -26,8 +23,11 @@ export function SideDock({
   onSettings,
   onOpenGroup,
   onOpenProject,
+  top,
 }: {
   ctx: Ctx;
+  /** Shown above the dock's own rows: the setup ring (setup.tsx). */
+  top?: ReactNode;
   down: boolean;
   onSettings: () => void;
   onOpenGroup: (g: Group, threadId?: string | null) => void;
@@ -108,9 +108,12 @@ export function SideDock({
         : `${workingItems.length} working`
       : `${needsItems.length} needs you`;
 
+  const busy = items.length > 0;
   return (
     <div className="side-dock" ref={dockRef}>
-      {items.length > 0 && (
+      {top}
+      <div className="side-foot-wrap">
+        {busy ? (
         <button
           type="button"
           className={'act-strip' + (pop === 'activity' ? ' open' : '') + (needsItems.length > 0 ? ' has-needs' : '')}
@@ -129,19 +132,12 @@ export function SideDock({
             <WorkDots />
           ) : null}
           {workingItems.length > 0 && faces.length > 0 && <WorkDots />}
-          <span className="act-lbl">{actLabel}</span>
-          {needsItems.length > 0 && (
-            workingItems.length > 0
-              ? <span className="act-needs" aria-label={`${needsItems.length} needs you`}>{needsItems.length}</span>
-              : <span className="dot" aria-hidden="true" />
-          )}
+          <span className="act-lbl" data-tip={actLabel}>{actLabel.endsWith(' working') ? workingItems.length : actLabel}</span>
+          {needsItems.length > 0 && <span className="dot" aria-label={`${needsItems.length} needs you`} />}
           <Icon name="chev" size={12} className="act-chev" />
         </button>
-      )}
-
-      <div className="side-foot-wrap">
-        {view && !ready.length ? (
-          <button className="side-status need" onClick={() => connectAgent(view.default)} data-connect-ai>
+        ) : view && !ready.length ? (
+          <button className="side-status need" onClick={() => ctx.openSettings('models')} data-connect-ai>
             <span className="dot" aria-hidden="true" />
             <span style={{ flex: 1 }}>Connect an AI</span>
           </button>
@@ -162,14 +158,18 @@ export function SideDock({
             data-usage-dock
             onClick={() => setPop((p) => (p === 'usage' ? null : 'usage'))}
           >
+            {/* The AI's logo says which plan; the word lives in the tip. The other AIs show as their logos. */}
+            <AgentMark id={topPlan.agent} />
             <Ring pct={topPlan.pct} />
-            <span className="usage-dock-t">
+            <span className="usage-dock-t" data-tip={`${AGENTS[topPlan.agent].label} · ${topPlan.pct}% used`}>
               {topPlan.state === 'limited' && topPlan.u.limitedUntil
                 ? `Back at ${resetLabel(topPlan.u.limitedUntil, now)}`
-                : `${AGENTS[topPlan.agent].label} · ${topPlan.pct}%`}
+                : `${topPlan.pct}%`}
             </span>
             {rankedPlans.length > 1 && (
-              <span className="usage-dock-more" aria-hidden="true">+{rankedPlans.length - 1}</span>
+              <span className="usage-dock-more side-logos" aria-hidden="true">
+                {rankedPlans.slice(1, 3).map((p) => <AgentMark key={p.agent} id={p.agent} />)}
+              </span>
             )}
           </button>
         ) : (
@@ -254,9 +254,9 @@ export function SideDock({
             <button
               type="button"
               className="linkbtn"
-              onClick={() => (setPop(null), ctx.openSettings('models'))}
+              onClick={() => (setPop(null), ctx.openSettings('usage'))}
             >
-              AI &amp; Usage →
+              Usage →
             </button>
           </div>
           {rankedPlans.length > 0 ? (

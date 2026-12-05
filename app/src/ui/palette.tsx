@@ -11,6 +11,7 @@ import { Icon, StatusIcon, when } from './ui';
 import { ProjectAvatar } from './avatar';
 import { toast } from './menu';
 import { YOU_NAME } from './threads';
+import { cmdKey, keys } from './platform';
 
 type Group = 'Groups' | 'Crew' | 'Tasks' | 'Messages' | 'This crew member' | 'Settings' | 'Go to' | 'New' | 'Keyboard';
 
@@ -26,6 +27,8 @@ interface Item {
   icon?: ReactNode;
   /** A second line under the label, like the words around a match in a message. */
   sub?: ReactNode;
+  /** Left out until something is typed. */
+  quiet?: boolean;
   run: () => void;
 }
 
@@ -65,6 +68,9 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
           label: `Run ${project.name} on ${agentLabel(a)}`,
           words: 'switch agent ai model change move',
           hint: !v ? '' : ready ? 'Connected' : 'Connect first',
+          // An AI that isn't connected can't be switched to in one step, so it shows only once you type for it:
+          // four "Connect first" rows used to fill the first screen and push Go to and New out of sight.
+          quiet: !ready,
           icon: <AgentMark id={a} />,
           run: () => (ready ? switchTo(ctx, project, a) : connectAgent(a)),
         });
@@ -86,25 +92,27 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     set('default-ai', 'AI & Usage', 'agent model claude chatgpt grok gemini usage limits', 'models');
     out.push({ id: 'connect', group: 'Settings', label: 'Connect an AI', words: 'agent plan api key sign in claude chatgpt grok gemini', hint: 'Settings', icon: <Icon name="plug" size={16} />, run: () => ctx.openSettings('models') });
     set('your-account', 'Account & Devices', 'google sign in sign out account iphone phone github', 'accounts');
-    set('mcp', 'Apps & Tools (MCP)', 'mcp servers tools import connectors', 'mcp');
-    set('computers', 'Computers & Routines', 'sandbox browser docker schedule routines', 'computers');
-    set('storage', 'Storage & Data', 'export delete copies disk developer', 'storage');
-    out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job project repo', hint: '⌘N', icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
-    out.push({ id: 'new-group', group: 'New', label: 'New group', words: 'create team channel bots together', icon: <Icon name="plus" size={16} />, run: () => onNew('newgroup') });
+    set('mcp', 'Apps', 'mcp servers tools import connectors apps', 'mcp');
+    set('routines', 'Routines', 'schedule routines recurring', 'routines');
+    set('advanced', 'Advanced', 'sandbox browser docker computers storage copies disk developer', 'computers');
+    set('general', 'General', 'general theme dark light mode notify notifications mute about updates', 'general');
+    out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job project repo', hint: keys('⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
+    out.push({ id: 'new-group', group: 'New', label: 'New group', words: 'create team channel bots together', hint: keys('⇧⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newgroup') });
     // The shortcuts worth knowing, each one runnable from here too. The rest show next to their item above.
     const key = (id: string, label: string, hint: string, words: string, run: () => void) => out.push({ id: 'key-' + id, group: 'Keyboard', label, hint, words: 'keyboard shortcut keys ' + words, run });
-    key('prev', 'Chat above in the sidebar', '⌥⌘↑', 'previous up crew group', () => onNav('prev'));
-    key('next', 'Chat below in the sidebar', '⌥⌘↓', 'next down crew group', () => onNav('next'));
-    key('needs', 'Next that needs you', '⌥⌘N', 'waiting question answer', () => onNav('needs'));
-    key('find', 'Find in this chat', '⌘F', 'search text page', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', metaKey: true, bubbles: true }))));
-    key('back', 'Back to the chat', '⌘[', 'close task thread', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', metaKey: true, bubbles: true }))));
-    key('settings', 'Settings', '⌘,', 'preferences', () => ctx.openSettings());
+    key('prev', 'Chat above in the sidebar', keys('⌥⌘↑'), 'previous up crew group', () => onNav('prev'));
+    key('next', 'Chat below in the sidebar', keys('⌥⌘↓'), 'next down crew group', () => onNav('next'));
+    key('needs', 'Next that needs you', keys('⌥⌘N'), 'waiting question answer', () => onNav('needs'));
+    key('find', 'Find in this chat', keys('⌘F'), 'search text page', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', [cmdKey]: true, bubbles: true }))));
+    key('back', 'Back to the chat', keys('⌘['), 'close task thread', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', [cmdKey]: true, bubbles: true }))));
+    key('side', 'Fold or open the sidebar', keys('⌘\\'), 'collapse hide show narrow faces', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', [cmdKey]: true, bubbles: true }))));
+    key('settings', 'Settings', keys('⌘,'), 'preferences', () => ctx.openSettings());
     return out;
   }, [project, view]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const found = useMemo(() => findThings(ctx, words, onOpen, onOpenGroup), [ctx.snap, q]);
   const matches = (i: Item) => words.every((w) => (i.hay ?? i.label + ' ' + (i.words || '') + ' ' + i.group).toLowerCase().includes(w));
-  const shown = rank([...found, ...items.filter(matches)], q);
+  const shown = rank([...found, ...items.filter((i) => matches(i) && (words.length > 0 || !i.quiet))], q);
   const pick = Math.min(at, Math.max(0, shown.length - 1));
   useEffect(() => setAt(0), [q]);
   useEffect(() => {

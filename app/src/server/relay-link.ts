@@ -20,11 +20,12 @@ import zlib from 'node:zlib';
 import WebSocket from 'ws';
 import { HttpError } from './store.js';
 import type { Secrets } from './secrets.js';
-import { type KeyPair, Parts, newKeyPair, open, seal, sharedKey, split } from './relay-crypto.js';
+import { type KeyPair, type PrNudge, Parts, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
-import type { RelayCounts, RelayDeviceView, RelayMethod, RelayView } from '../shared/types.js';
+import type { GitHubAppInstallation, GitHubAppStatus, RelayCounts, RelayDeviceView, RelayMethod, RelayView } from '../shared/types.js';
+import { MAC } from './platform.js';
 
 export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurfers.com';
 
@@ -49,14 +50,14 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['PUT', /^\/api\/projects\/order$/],
   ['PATCH', /^\/api\/projects\/[\w-]+$/],
   ['DELETE', /^\/api\/projects\/[\w-]+$/],
-  ['POST', /^\/api\/projects\/[\w-]+\/(messages|seen|stop|uploads|retry|computer\/open|queue\/resume|queued)$/],
+  ['POST', /^\/api\/projects\/[\w-]+\/(messages|seen|unread|stop|uploads|retry|computer\/open|queue\/resume|queued)$/],
   // A bot's access card: give it what it asked for, or not now.
   ['POST', /^\/api\/access\/[\w-]+$/],
   // Groups and their threads: make, change, delete, post, answer "keep going?", stop, mark seen.
   ['POST', /^\/api\/groups$/],
   ['PATCH', /^\/api\/groups\/[\w-]+$/],
   ['DELETE', /^\/api\/groups\/[\w-]+$/],
-  ['POST', /^\/api\/groups\/[\w-]+\/(messages|seen)$/],
+  ['POST', /^\/api\/groups\/[\w-]+\/(messages|seen|unread)$/],
   ['POST', /^\/api\/threads\/[\w-]+\/(messages|answer|stop|seen|resolve)$/],
   // Reply in thread / Move to a thread in a bot's chat: starts (or finds) the task under that message.
   ['POST', /^\/api\/messages\/[\w-]+\/thread$/],
@@ -379,7 +380,7 @@ export class RelayLink {
 
   /** Opens Apple or Google in the browser, then asks the relay every 2 seconds whether you finished. */
   async signIn(method: 'apple' | 'google' = 'google'): Promise<void> {
-    if (this.token) throw new HttpError(400, 'This Mac is already signed in.');
+    if (this.token) throw new HttpError(400, `This ${MAC} is already signed in.`);
     this.cancelSignIn();
     this.email = null;
     const verifier = crypto.randomBytes(32).toString('base64url');
@@ -400,7 +401,10 @@ export class RelayLink {
     return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(this.base) ? 'test' : method;
   }
 
-  /** This Mac, as it introduces itself when signing in. */
+  /**
+   * This computer, as it introduces itself when signing in. The kind stays 'mac' on Windows too: to the relay and
+   * the iPhone it means "the desktop app" (the phone looks for it by that word), and 'computer' is a sandbox server.
+   */
   private async device(keys: KeyPair) {
     const c = await this.counts().catch((): RelayCounts => ({}));
     return { name: macName(), kind: 'mac', publicKey: keys.publicKey, ...(c.model ? { model: c.model } : {}), ...(c.appVersion ? { appVersion: c.appVersion } : {}), ...(c.osVersion ? { osVersion: c.osVersion } : {}) };
@@ -408,7 +412,7 @@ export class RelayLink {
 
   /** Emails a 6-digit code (Continue with email). The code is typed on the next screen. */
   async emailStart(address: string): Promise<void> {
-    if (this.token) throw new HttpError(400, 'This Mac is already signed in.');
+    if (this.token) throw new HttpError(400, `This ${MAC} is already signed in.`);
     const email = address.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'That doesn’t look like an email address.');
     this.cancelSignIn();
@@ -671,6 +675,58 @@ export class RelayLink {
   /** Called when a remote webhook delivery arrives from the Relay Room (live or queued while Mac slept). */
   onHook: (ev: { routineId: string; token?: string; event?: string; body?: string; at?: number }) => void = () => {};
 
+  /** Called when an E2E-sealed GitHub App PR webhook nudge arrives from Relay (live or queued while Mac slept). */
+  onPrNudge: (nudge: PrNudge) => void = () => {};
+
+  /** Called when this account's GitHub App installations change (installed, repos updated, or removed). */
+  onGitHubAppChange: () => void = () => {};
+
+  private ghAppCache: { configured: boolean; slug?: string; installations: GitHubAppInstallation[] } = { configured: false, installations: [] };
+
+  /** Fetches this account's linked GitHub App installations from Relay and caches them for poll scheduling. */
+  async refreshGitHubApp(): Promise<GitHubAppStatus> {
+    if (!this.signedInReady()) {
+      this.ghAppCache = { configured: false, installations: [] };
+      return { relaySignedIn: false, relayConnected: false, configured: false, installations: [] };
+    }
+    try {
+      const res = (await this.call('GET', '/v1/github/app')) as { configured?: boolean; slug?: string; installations?: GitHubAppInstallation[] };
+      this.ghAppCache = {
+        configured: !!res?.configured,
+        ...(res?.slug ? { slug: res.slug } : {}),
+        installations: Array.isArray(res?.installations) ? res.installations : [],
+      };
+      this.onGitHubAppChange();
+    } catch {
+      // Relay unreachable or older relay without /v1/github/app: keep smart polling cleanly.
+    }
+    return {
+      relaySignedIn: this.signedInReady(),
+      relayConnected: this.connected,
+      ...this.ghAppCache,
+    };
+  }
+
+  /** Starts the 1-click GitHub App installation flow on Relay and returns the GitHub install URL. */
+  async startGitHubAppInstall(): Promise<{ state: string; url: string; expiresAt?: number }> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Account first.');
+    return (await this.call('POST', '/v1/github/app/install')) as { state: string; url: string; expiresAt?: number };
+  }
+
+  /** Unlinks a GitHub App installation from this Surfers account so Relay stops forwarding webhooks for it. */
+  async removeGitHubAppInstall(installationId: string): Promise<GitHubAppStatus> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Account first.');
+    await this.call('DELETE', `/v1/github/app/${encodeURIComponent(installationId)}`);
+    return this.refreshGitHubApp();
+  }
+
+  /** True only while Relay WS is connected AND this GitHub repo is covered by a linked GitHub App installation. */
+  isRepoCoveredByWebhook(owner: string, repo: string): boolean {
+    if (!this.connected || !this.ghAppCache.configured || !this.ghAppCache.installations.length) return false;
+    const full = `${owner}/${repo}`.toLowerCase();
+    return this.ghAppCache.installations.some((inst) => inst.repos === '*' || inst.repos.some((r) => r.toLowerCase() === full));
+  }
+
   /** Registers a personal webhook URL for a routine on the Relay. Best effort; undefined if not signed in. */
   async registerWebhook(routineId: string, token: string): Promise<string | undefined> {
     if (!this.signedInReady()) return undefined;
@@ -699,6 +755,16 @@ export class RelayLink {
     if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Accounts first.');
     const body = name?.trim() ? { name: name.trim().slice(0, 80) } : {};
     return (await this.call('POST', '/v1/pair', body)) as { code: string; expiresAt: number };
+  }
+
+  /**
+   * A single-use 10-minute code your iPhone joins this account with, as the link its Camera opens from the QR code in
+   * Setup: <relay>/join#c=<code>. The code sits after #, so the page reads it and the relay never logs it.
+   */
+  async createPhoneCode(): Promise<{ url: string; expiresAt: number }> {
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers first.');
+    const r = (await this.call('POST', '/v1/pair', { for: 'iphone' })) as { code: string; expiresAt: number };
+    return { url: `${this.relayUrl.replace(/\/+$/, '')}/join#c=${encodeURIComponent(r.code)}`, expiresAt: r.expiresAt };
   }
 
   /** Every remote computer device on this account (approved or waiting for approval). */
@@ -794,7 +860,7 @@ export class RelayLink {
     }
     if (r.status === 401 && this.token) {
       await this.forget();
-      throw new HttpError(401, 'This Mac was signed out. Sign in again.');
+      throw new HttpError(401, `This ${MAC} was signed out. Sign in again.`);
     }
     if (r.status === 204) return null;
     const out = (await r.json().catch(() => ({}))) as { message?: string; error?: string };
@@ -843,7 +909,7 @@ export class RelayLink {
       this.onChange();
       if (code === 4001) return void this.forget();
       if (code === 4002) {
-        this.problem = 'This Mac connected from another copy of the app. Quit the other one.';
+        this.problem = `This ${MAC} connected from another copy of the app. Quit the other one.`;
         return;
       }
       if (this.token && !this.stopped) {
@@ -866,7 +932,9 @@ export class RelayLink {
     this.retry = this.pinger = null;
     const ws = this.ws;
     this.ws = null;
+    const wasConnected = this.connected;
     this.connected = false;
+    if (wasConnected) this.onGitHubAppChange();
     this.streams.keepOnly(new Set());
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
@@ -898,11 +966,21 @@ export class RelayLink {
         this.problem = '';
         this.reachable = true;
         await this.refreshDevices();
+        void this.refreshGitHubApp();
         void this.report();
       }
       return this.onChange();
     }
     if (m.t === 'devices') return void this.refreshDevices();
+    if (m.t === 'github_app') return void this.refreshGitHubApp();
+    if (m.t === 'pr_nudge') {
+      const n = m as unknown as { id?: unknown; epk?: unknown; sealed?: unknown };
+      if (this.keys && typeof n.id === 'string' && typeof n.epk === 'string' && typeof n.sealed === 'string') {
+        const plain = openPrNudge(this.keys, n.id, n.epk, n.sealed);
+        if (plain) this.onPrNudge(plain);
+      }
+      return;
+    }
     if (m.t === 'hook' && typeof (m as { routineId?: unknown }).routineId === 'string') {
       return void this.onHook(m as unknown as { routineId: string; token?: string; event?: string; body?: string; at?: number });
     }
@@ -1007,7 +1085,7 @@ export class RelayLink {
       return await this.local(method, p + url.search, pass, method === 'GET' ? null : body);
     } catch (e) {
       console.error(e);
-      return json(500, { error: 'Something went wrong on the Mac' });
+      return json(500, { error: `Something went wrong on the ${MAC}` });
     }
   }
 
@@ -1083,5 +1161,5 @@ export function macName(): string {
       /* fall through */
     }
   }
-  return os.hostname().replace(/\.local$/, '').slice(0, 80) || 'Mac';
+  return os.hostname().replace(/\.local$/, '').slice(0, 80) || `${MAC}`;
 }

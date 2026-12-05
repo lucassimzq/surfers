@@ -73,9 +73,9 @@ final class TaskLifecycleTests: XCTestCase {
     }
 
     func testDoneTaskMessageBoxStaysOpenAndSaysItReopens() throws {
-        XCTAssertEqual(try task().composerPlaceholder, "Add to this task. It picks up where it left off")
+        XCTAssertEqual(try task().composerPlaceholder, "Add to this task")
         XCTAssertEqual(try task(status: "working").composerPlaceholder, "Message this task")
-        XCTAssertEqual(try task(#","question":{"id":"q","kind":"question","text":"Which?","options":["A"]}"#, status: "needs").composerPlaceholder, "Or type another answer")
+        XCTAssertEqual(try task(#","question":{"id":"q","kind":"question","text":"Which?","options":["A"]}"#, status: "needs").composerPlaceholder, "Or type an answer")
     }
 
     func testReopenedLineIsQuiet() {

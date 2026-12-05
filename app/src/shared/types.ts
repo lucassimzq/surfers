@@ -1,3 +1,4 @@
+import type { SetupState } from './setup.js';
 // Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -197,6 +198,12 @@ export interface Project {
   commitRefused?: string;
   /** Hidden from the active-chats sidebar (created inline for a group, or DM closed by user). Still alive in groups, + New, and ⌘K; sending a direct message clears it. */
   hiddenFromSidebar?: boolean;
+  /** When you pinned it to the top of the sidebar; pinned rows keep that order instead of moving with new work. */
+  pinnedAt?: number;
+  /** You marked it unread, to come back to: a dot on its row until you open it again. */
+  unread?: boolean;
+  /** No notifications for this crew member (the Dock count and "needs you" in the app still show). */
+  muted?: boolean;
 }
 
 export type WorkIn = 'copy' | 'folder';
@@ -416,8 +423,8 @@ export interface FormDraftAnswer {
 
 export interface FormState {
   spec: FormSpec;
-  /** withdrawn: the agent asked a newer form in the same chat. */
-  status: 'open' | 'sent' | 'withdrawn';
+  /** withdrawn: the agent asked a newer form in the same chat. dismissed: you replied in chat instead of submitting. */
+  status: 'open' | 'sent' | 'withdrawn' | 'dismissed';
   draft?: Record<string, FormDraftAnswer>;
   /** Which step you were on, so the phone and the Mac open on the same one. */
   step?: number;
@@ -482,6 +489,14 @@ export interface Task {
    * merging its new work) it stays open: finishing with nothing new to merge leaves it Ready, not Resolved.
    */
   reopenedAt?: number;
+  /**
+   * Its work is all settled but it stays Ready, so you can still find it and send follow-ups: every pull request
+   * merged (or closed), or it finished with nothing to merge. Its copies are gone. It resolves when you say so, or
+   * by itself after a few quiet days (never when you reopened it). Writing to it again clears this.
+   */
+  settled?: { kind: 'merged' | 'closed' | 'finished'; at: number };
+  /** It was resolved by itself after its quiet days, so no Resolved notification. */
+  autoResolved?: boolean;
   /** When you last opened it. Ready after this means an unread badge. */
   seenAt?: number;
   /** What the task left behind when it finished, shown at the end of its thread. */
@@ -531,6 +546,13 @@ export interface Task {
 export interface ChecklistItem {
   text: string;
   done: boolean;
+}
+
+/** How far an AI's program has got while it installs. */
+export interface InstallProgress {
+  percent?: number;
+  since?: number;
+  note?: string;
 }
 
 /** One step on a task's Next card. Tapping it sends label as the owner's message. At most one is recommended: the first. */
@@ -620,6 +642,13 @@ export interface Message {
   text: string;
   /** For role 'card': the task shown. */
   cardTaskId?: string;
+  /**
+   * For role 'card' in a lead or bot chat: the lead sent this task a message (message_task) rather than starting it.
+   * 'reopened' when the task was Resolved and reopened, 'sent' otherwise. The chat tags the task's row with it.
+   */
+  cardSent?: CardSent;
+  /** For a cardSent card: your message the lead was answering, so the task hangs under it like a started one. */
+  cardFrom?: string;
   /** For role 'run': what the agent did during one turn, in phases. */
   run?: Run;
   /** For role 'user': files you attached. For role 'image': the image an agent made (text is its prompt). For role 'artifact': the page itself. */
@@ -753,6 +782,9 @@ export interface Group {
   lastActivity: number;
   lastLine: string;
   seenAt?: number;
+  /** As on a crew member: pinned to the top of the sidebar, and marked unread by you. */
+  pinnedAt?: number;
+  unread?: boolean;
   /** The group's live data store revision (its Apps' data); bumps on every write so open Apps refresh. */
   dataRev?: number;
 }
@@ -801,6 +833,9 @@ export interface Thread {
 }
 
 export type MessageDelivery = 'queued' | 'read';
+
+/** How the lead reached a task it didn't start (Message.cardSent): it reopened a Resolved one, or sent an open one a message. */
+export type CardSent = 'reopened' | 'sent';
 
 /** When a queued prompt should run: 'next' after the current turn, 'scheduled' at runAt, 'after_task' when another task finishes, or 'paused' until resumed. */
 export type QueuedPromptKind = 'next' | 'scheduled' | 'after_task' | 'paused';
@@ -979,6 +1014,24 @@ export interface PrAutoMerge {
   paused?: string;
 }
 
+/** Linked Surfers GitHub App installation on the Relay for instant E2E-sealed PR webhooks. */
+export interface GitHubAppInstallation {
+  installationId: string;
+  accountLogin?: string;
+  /** '*' when installed on all repositories, or an array of lowercase 'owner/repo' strings. */
+  repos: '*' | string[];
+  updatedAt: number;
+}
+
+/** GET /api/github/app */
+export interface GitHubAppStatus {
+  relaySignedIn: boolean;
+  relayConnected: boolean;
+  configured: boolean;
+  slug?: string;
+  installations: GitHubAppInstallation[];
+}
+
 export interface PullRequest {
   id: string;
   projectId: string;
@@ -1121,6 +1174,23 @@ export interface LiveText {
   end?: boolean;
 }
 
+/** Persistent background daemon state (Mac app). Used for drain-then-swap updates without stopping running agents. */
+export interface DaemonState {
+  /** Content hash of the running server+UI build (from build.json). */
+  buildId?: string;
+  /** True when running detached from the Mac window as a persistent background daemon. */
+  persistent?: boolean;
+  /** Set when a newer build is staged and waiting for active turns/jobs to finish before swapping. */
+  pendingUpdate?: {
+    buildId: string;
+    version?: string;
+    stagedAt: number;
+    activeCount: number;
+  };
+  /** True briefly while the daemon is handing off to the newly staged build. */
+  swapping?: boolean;
+}
+
 export interface Snapshot {
   projects: Project[];
   tasks: Task[];
@@ -1150,6 +1220,8 @@ export interface Snapshot {
   claudeCode?: ClaudeCodeState;
   /** Updates of the Mac app itself (app-update.ts): the gear's dot, its card and Settings, About read it. */
   appUpdate?: AppUpdateState;
+  /** Persistent daemon build & pending drain-swap status (Mac app). */
+  daemon?: DaemonState;
   /** Prompts waiting to be sent (queued behind a live turn, paused after Stop/restart, scheduled, or waiting on another task). */
   queued?: QueuedPrompt[];
   /** App-managed background jobs started by tasks (survive across turns and report back on exit). */
@@ -1426,6 +1498,17 @@ export interface AppSettings {
   myBrowser?: boolean;
   /** Which browser My browser uses, by bundle id ("com.brave.Browser"). Missing means the first one found. */
   myBrowserApp?: string;
+  /** First-run setup: the one screen and the sidebar's ring (shared/setup.ts). */
+  setup?: SetupState;
+  /** Which things notify, on this computer and the phone. A missing one is on. */
+  notify?: NotifyPrefs;
+}
+
+/** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */
+export interface NotifyPrefs {
+  needs?: boolean;
+  ready?: boolean;
+  done?: boolean;
 }
 
 /**
@@ -1441,8 +1524,13 @@ export const APP_UPDATE_MODES: { id: AppUpdateMode; label: string; line: string 
   { id: 'download', label: 'Download first', line: 'Downloads updates in the background, then asks you to restart.' },
 ];
 
-export function appUpdateMode(s: AppSettings | undefined): AppUpdateMode {
-  return s?.appUpdates === 'auto' || s?.appUpdates === 'ask' ? s.appUpdates : 'download';
+/**
+ * The update setting in use. Windows can't install while you quit (its installer opens the app again), so Auto
+ * isn't offered there and a saved Auto counts as Download first: it downloads, then asks you to restart.
+ */
+export function appUpdateMode(s: AppSettings | undefined, win = false): AppUpdateMode {
+  const mode = s?.appUpdates === 'auto' || s?.appUpdates === 'ask' ? s.appUpdates : 'download';
+  return win && mode === 'auto' ? 'download' : mode;
 }
 
 /** The Mac app's own updates, as the shell last reported them (app-update.ts). */
@@ -1522,8 +1610,15 @@ export interface AgentView {
   retry?: boolean;
   /** The program is on disk but couldn't start (e.g. ENOEXEC after a broken update): offer Try again and Reinstall. */
   broken?: boolean;
-  /** The app is installing the agent's program from the Connect sheet (Claude Code, Grok Build, Gemini CLI), or it failed. */
-  setup?: { state: 'installing' | 'failed'; progress?: number; error?: string };
+  /** The app is installing or upgrading the agent's program (Claude Code, Grok Build, Gemini CLI), or it failed. */
+  setup?: { state: 'installing' | 'failed'; kind?: 'install' | 'upgrade'; progress?: number; error?: string; since?: number; note?: string };
+  /** A 1-click CLI upgrade is available (e.g. legacy v1 Grok CLI -> Unified Grok Build 2.0). */
+  upgrade?: { label: string; note?: string };
+  /**
+   * While waiting is 'install', whichever way the program arrives (the app's own download, or the maker's installer):
+   * percent when the size is known (0 to 99), when it started (ms), and the installer's latest line when it says one.
+   */
+  progress?: InstallProgress;
   /** Why the last plan sign-in didn't work (ChatGPT: Codex couldn't download or start, or the sign-in failed). */
   error?: string;
   /** The models your sign-in can use, as the AI's own program last said. Empty until it has answered. */
@@ -1695,7 +1790,7 @@ export interface OpenAIView {
   chatgpt: boolean;
   key: boolean;
   /** Codex, the OpenAI app that signs in with ChatGPT. The app downloads its own copy unless you have one. */
-  codex: { state: 'missing' | 'installing' | 'ready' | 'failed'; progress?: number; error?: string };
+  codex: { state: 'missing' | 'installing' | 'ready' | 'failed'; progress?: number; error?: string; since?: number };
   /** A ChatGPT sign-in in progress in your browser, or the last one that failed. */
   signIn?: { status: 'waiting'; url?: string } | { status: 'error'; error: string };
 }
@@ -1809,6 +1904,8 @@ export interface ImageMakersView {
   local: LocalModelView[];
   servers: ImageServer[];
   mac: { memoryGB: number; freeBytes: number };
+  /** Why models can't run on this computer (Windows, for now): shown in place of Browse. */
+  localUnsupported?: string;
 }
 
 export interface AccountsView {
@@ -1823,6 +1920,8 @@ export interface AccountsView {
   engine: 'sdk' | 'fake';
   /** True when the Mac app started the server, false in a browser. */
   inApp: boolean;
+  /** First-run setup shows on an empty Mac (shared/setup.ts). Off on the fake engine unless SURFERS_SETUP=1, so e2e scripts keep working. */
+  setup?: boolean;
   /** Developer mode is in this build (builds from source only). */
   devTools: boolean;
   /** Image making is shown. Hidden for now unless the server runs with SURFERS_IMAGES=1. */

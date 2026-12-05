@@ -6,6 +6,14 @@ import SwiftUI
 // the Mac decides when a task is done, the agent suggests next steps, and Open pull request, Merge here and Update from
 // main wait in the task's … menu (RepoPlan).
 
+enum PrWords {
+    /// After a repo's file count: how many changes aren't committed yet. Nothing when all are.
+    static func uncommitted(_ n: Int?) -> String {
+        guard let n, n > 0 else { return "" }
+        return " · \(n) not committed"
+    }
+}
+
 extension AppStore {
     /// This task's pull requests, open ones first, then merged. Closed ones are left out.
     func prs(of taskId: String) -> [PullRequest] {
@@ -64,12 +72,8 @@ struct PrsPill: View {
                             Text("· \(ready) ready").fontWeight(.semibold).foregroundStyle(Theme.add)
                         }
                     }
-                    .font(.footnote.weight(.medium))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 7)
-                    .background(Theme.raised, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPillPress())
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
@@ -114,7 +118,7 @@ struct PrsSheet: View {
                 guard !taskId.isEmpty, let api = store.api else { return }
                 local = try? await api.get("/api/tasks/\(taskId)/changes")
             }
-            .navigationTitle("Pull requests")
+            .navigationTitle(prs.isEmpty ? "Changes" : "Pull requests")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -122,6 +126,7 @@ struct PrsSheet: View {
         // "Link copied" over the sheet: the one on the screen underneath is hidden by it.
         .notices()
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)
     }
 
@@ -138,7 +143,7 @@ struct PrsSheet: View {
                 Image(systemName: "chevron.left.forwardslash.chevron.right").font(.subheadline).foregroundStyle(Theme.ink2).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Not in a PR yet").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
-                    Text("\(r.folderName) · \(r.files.count) file\(r.files.count == 1 ? "" : "s")\(r.uncommitted.map { " · \($0) not committed" } ?? "")")
+                    Text("\(r.folderName) · \(r.files.count) file\(r.files.count == 1 ? "" : "s")\(PrWords.uncommitted(r.uncommitted))")
                         .font(.footnote).foregroundStyle(Theme.ink3)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

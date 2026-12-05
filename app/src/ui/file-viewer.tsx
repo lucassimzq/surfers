@@ -8,6 +8,7 @@ import { useEscape } from './escape';
 import { colourFile } from './review-colour';
 import { copyText, openMenu, toast } from './menu';
 import { Icon, Text } from './ui';
+import { SHOW_IN_FINDER, MAC } from './platform';
 
 export interface ViewFile {
   path: string;
@@ -50,6 +51,28 @@ export const taskSource = (taskId: string): FileSource => ({
   raw: (p) => rawUrl(taskId, p),
   open: (p) => openOutside(taskId, p),
   reveal: (p) => showInFinder(taskId, p),
+});
+
+export interface ChatFileScope {
+  projectId?: string;
+  taskId?: string;
+  groupId?: string;
+}
+
+const chatFileQuery = (scope: ChatFileScope, href: string) => {
+  const q = new URLSearchParams({ href });
+  if (scope.projectId) q.set('projectId', scope.projectId);
+  if (scope.taskId) q.set('taskId', scope.taskId);
+  if (scope.groupId) q.set('groupId', scope.groupId);
+  return q.toString();
+};
+
+/** A file opened from a markdown link in a chat reply. */
+export const chatFileSource = (scope: ChatFileScope): FileSource => ({
+  text: (href) => api<FileText>('GET', `/api/chat-file/text?${chatFileQuery(scope, href)}`),
+  raw: (href) => `/api/chat-file/raw?${chatFileQuery(scope, href)}&t=${encodeURIComponent(token)}`,
+  open: (href) => api('POST', '/api/chat-file/open', { ...scope, href }),
+  reveal: (href) => api('POST', '/api/chat-file/reveal', { ...scope, href }),
 });
 
 /** Whether a file opens in the viewer (true) or straight in another app (false). */
@@ -130,7 +153,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
     const r = e.currentTarget.getBoundingClientRect();
     openMenu(r.right - 220, r.bottom + 6, [
       { label: kind === 'html' ? 'Open in browser' : 'Open in another app', run: () => run(() => source.open(f.path)) },
-      { label: 'Show in Finder', run: () => run(() => source.reveal(f.path)) },
+      { label: SHOW_IN_FINDER, run: () => run(() => source.reveal(f.path)) },
       ...(f.title ? [] : [{ label: 'Copy path', run: () => void copyText(f.path) }]),
       ...(text && !text.binary ? ['-' as const, { label: kind === 'html' ? 'Copy source' : 'Copy text', run: () => void copyText(text.text) }] : []),
     ], e.currentTarget);
@@ -183,7 +206,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
           {error ? (
             <Cannot title="Couldn't open this file" line={error} onOpen={() => run(() => source.open(f.path))} />
           ) : shown === 'external' ? (
-            <Cannot title="The app can't show this file" line={`It opens in the app your Mac uses for ${extOf(f.path)} files.`} onOpen={() => run(() => source.open(f.path))} onReveal={() => run(() => source.reveal(f.path))} />
+            <Cannot title="The app can't show this file" line={`It opens in the app your ${MAC} uses for ${extOf(f.path)} files.`} onOpen={() => run(() => source.open(f.path))} onReveal={() => run(() => source.reveal(f.path))} />
           ) : kind === 'image' ? (
             <Picture key={f.path} src={source.raw(f.path)} alt={base(f.path)} />
           ) : kind === 'pdf' ? (
@@ -230,7 +253,7 @@ function Cannot({ title, line, onOpen, onReveal }: { title: string; line: string
       <p>{line}</p>
       <span className="answers">
         <button className="btn" onClick={onOpen}>Open in another app</button>
-        {onReveal && <button className="btn quiet" onClick={onReveal}>Show in Finder</button>}
+        {onReveal && <button className="btn quiet" onClick={onReveal}>{SHOW_IN_FINDER}</button>}
       </span>
     </div>
   );

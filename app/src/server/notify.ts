@@ -101,9 +101,12 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     // Ready and Resolved wait for the turn to end: an agent often calls finish and then writes its last reply, and the
     // ping should come after that reply, not before it.
     if (t.busy || t.appStep) continue;
-    if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
+    // Merged (or closed) while it waited in Ready: one Merged ping, instead of Ready again or Resolved.
+    const shipped = t.status === 'ready' && t.settled && t.settled.kind !== 'finished' ? t.settled : undefined;
+    if (shipped && (t.seenAt ?? 0) < shipped.at && !quietRoutine) out.push({ ...task, key: `merged:${t.id}:${shipped.at}`, kind: 'done', category: 'DONE', body: shorten(replyText(t.line || 'Merged.')) });
+    else if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
     const done = doneAt.get(t.id);
-    if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });
+    if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine && !t.autoResolved) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });
   }
 
   for (const r of data.routines || []) {
@@ -164,6 +167,7 @@ export class Notifier {
   private doneAt = new Map<string, number>();
   private status = new Map<string, TaskStatus>();
   private started = false;
+  private quiet: (t: Thing) => boolean = () => false;
   private needs = 0;
   private badgeSent = -1;
   private awayTimer: NodeJS.Timeout | null = null;
@@ -185,6 +189,10 @@ export class Notifier {
       ids.add(t.id);
     }
     for (const id of this.status.keys()) if (!ids.has(id)) this.status.delete(id);
+    // Kinds you turned off in Settings and crew members you muted never notify. They still count for the Dock.
+    const off = data.settings?.notify || {};
+    const muted = new Set(data.projects.filter((p) => p.muted).map((p) => p.id));
+    this.quiet = (t) => off[t.kind] === false || muted.has(t.projectId);
     const things = thingsOf(data, this.doneAt);
     const keys = new Set(things.map((t) => t.key));
     for (const id of this.doneAt.keys()) if (!keys.has('done:' + id)) this.doneAt.delete(id);
@@ -225,7 +233,7 @@ export class Notifier {
   }
 
   private queue(t: Thing) {
-    if (this.viewed(t)) return;
+    if (this.viewed(t) || this.quiet(t)) return;
     const w = this.waiting.get(t.projectId);
     if (w) return void w.things.push(t);
     const timer = setTimeout(() => this.flush(t.projectId), this.groupMs);

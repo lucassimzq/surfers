@@ -6,6 +6,7 @@ import { startApp, checkAgentKey } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { PHONE_ROUTES } from '../src/server/relay-link';
+import { MAC } from '../src/server/platform';
 
 /** The fake engine, remembering every turn it was given. */
 class Spy extends FakeEngine {
@@ -55,7 +56,7 @@ describe('main agents', () => {
     expect(v.agents.map((a: any) => a.id)).toEqual(['claude', 'codex', 'grok', 'gemini', 'antigravity']);
     expect(v.agents.find((a: any) => a.id === 'antigravity')).toMatchObject({ installed: false, canPlan: true, canKey: true, ready: false, line: 'Not connected · installs Antigravity CLI when you connect' });
     const gem = v.agents.find((a: any) => a.id === 'gemini');
-    expect(gem).toMatchObject({ canPlan: false, canKey: true, ready: false, line: 'Not connected · Gemini CLI is on this Mac, API key only', tone: '' });
+    expect(gem).toMatchObject({ canPlan: false, canKey: true, ready: false, line: `Not connected · Gemini CLI is on this ${MAC}, API key only`, tone: '' });
     await expect(api('POST', '/api/agents/gemini/sign-in')).rejects.toMatchObject({ status: 404 });
   });
 
@@ -115,7 +116,7 @@ describe('main agents', () => {
       await expect(api('POST', '/api/agents/antigravity/sign-in')).rejects.toMatchObject({ status: 400 });
       expect(agy(await api('POST', '/api/agents/antigravity/install', { program: true }))).toMatchObject({ waiting: 'install', setup: { state: 'installing', progress: 0 } });
       await until(async () => agy(await api('GET', '/api/agents')).installed);
-      expect(agy(await api('GET', '/api/agents'))).toMatchObject({ ready: false, line: 'Not connected · Antigravity CLI is on this Mac' });
+      expect(agy(await api('GET', '/api/agents'))).toMatchObject({ ready: false, line: `Not connected · Antigravity CLI is on this ${MAC}` });
       // Cancel stops the wait without signing in.
       expect(agy(await api('POST', '/api/agents/antigravity/sign-in'))).toMatchObject({ waiting: 'sign-in', tone: 'work', line: 'Finish signing in, in your browser' });
       expect(agy(await api('DELETE', '/api/agents/antigravity/sign-in')).waiting).toBeUndefined();
@@ -248,6 +249,68 @@ describe('main agents', () => {
     expect(v.agents.find((a: any) => a.id === 'gemini')).toMatchObject({ key: true, ready: true, tone: 'ok' });
     await api('DELETE', '/api/accounts/gemini');
     expect((await api('GET', '/api/agents')).agents.find((a: any) => a.id === 'gemini').key).toBe(false);
+  });
+
+  it('pushes SSE agents events when Antigravity or Codex finishes background install or sign-in', async () => {
+    process.env.SURFERS_FAKE_INSTALL_MS = '80';
+    process.env.SURFERS_FAKE_SIGNIN_MS = '120';
+    const ac = new AbortController();
+    const events: string[] = [];
+    const sseReady = fetch(`http://127.0.0.1:${app.port}/api/events?t=tok`, { signal: ac.signal })
+      .then(async (res) => {
+        const reader = res.body!.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() || '';
+          for (const line of lines) {
+            if (line.startsWith('data: ')) events.push(line.slice(6).trim());
+          }
+        }
+      })
+      .catch(() => undefined);
+
+    try {
+      // Initial load (like ConnectHost on app startup) settles Claude's initial models list first.
+      await api('GET', '/api/agents');
+      await new Promise((r) => setTimeout(r, 30));
+      await until(async () => events.includes('changed'));
+      const countAgents = () => events.filter((e) => e === 'agents').length;
+
+      // Install Antigravity: POST emits one 'agents' event, and install completion emits another without polling.
+      const beforeInstall = countAgents();
+      await api('POST', '/api/agents/antigravity/install', { program: true });
+      await until(async () => countAgents() >= beforeInstall + 2);
+      const afterInstall = await api('GET', '/api/agents');
+      expect(afterInstall.agents.find((a: any) => a.id === 'antigravity').installed).toBe(true);
+
+      // Sign in to Antigravity: POST emits one 'agents' event, and sign-in completion emits another without polling.
+      const beforeSignIn = countAgents();
+      await api('POST', '/api/agents/antigravity/sign-in');
+      await until(async () => countAgents() >= beforeSignIn + 2);
+      const afterSignIn = await api('GET', '/api/agents');
+      expect(afterSignIn.agents.find((a: any) => a.id === 'antigravity')).toMatchObject({
+        plan: true,
+        ready: true,
+        models: [{ id: 'gemini-4-neon' }, { id: 'claude-opus-5-5' }],
+      });
+
+      // Sign in to Codex: POST emits one 'agents' event, and sign-in completion emits another without polling.
+      const beforeCodex = countAgents();
+      await api('POST', '/api/agents/codex/sign-in');
+      await until(async () => countAgents() >= beforeCodex + 2);
+      const afterCodex = await api('GET', '/api/agents');
+      expect(afterCodex.agents.find((a: any) => a.id === 'codex')).toMatchObject({ plan: true, ready: true });
+    } finally {
+      ac.abort();
+      await sseReady;
+      delete process.env.SURFERS_FAKE_INSTALL_MS;
+      delete process.env.SURFERS_FAKE_SIGNIN_MS;
+    }
   });
 
   it('lets your phone read agents and pick the default, but not connect one', () => {

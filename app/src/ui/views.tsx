@@ -1,14 +1,14 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { AgentId, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
-import { AGENT_IDS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
+import type { AgentId, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
+import { AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
-import { PlanLimits, PlusRing } from './usage';
+import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
 import { api } from './api';
-import { AppStepLine, Chip, Composer, type NextControls, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
+import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyText, onMenu, openMenu, toast, type MenuItem } from './menu';
@@ -27,8 +27,8 @@ import { PrsListPill, PrsPill, hasChanges, projectDirectPrs, projectOpenPrs, tas
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
-import { checklistCount, nextCardPlace } from '../shared/next-steps';
-import { taskMeta } from '../shared/task-meta';
+import { nextCardPlace } from '../shared/next-steps';
+import { shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
@@ -36,15 +36,16 @@ import { replyText, chooseQuestion } from '../shared/reply-text';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
 import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
-import { computerKey, resolveComputer, startComputerHandoff, useComputers } from './computers';
+import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
-import { askedBy, botThreads } from '../shared/bot-threads';
+import { askedBy, botThreads, sentKey } from '../shared/bot-threads';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
+import { keys, SHOW_IN_FINDER, MAC, shortHome, homeExample, drag, isMac } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
 function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
@@ -109,13 +110,13 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       const under = threads.under.get(m.id);
       return (
         <UserMessage key={m.id} m={m} className={fresh(m.id) + (under ? ' has-thread' : '') + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames}>
-          {under?.map((t) => <TaskThread key={t.id} ctx={ctx} task={t} titled={under.length > 1} />)}
+          {under?.map((t) => <TaskThread key={t.id} ctx={ctx} task={t} titled={under.length > 1} sent={threads.sent.get(sentKey(m.id, t.id))} />)}
         </UserMessage>
       );
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} onContinue={m.resume && m.id === resumeId && !project.leadBusy ? () => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: 'Continue where you left off.' })) : undefined} />;
-    if (m.role === 'run') return m.run ? <RunBlock key={m.id} run={m.run} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : null;
+    if (m.role === 'run') return m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (liveNote ? noteLine(liveNote) : prog.live ? noteLine(prog.live.text) : undefined) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
     if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
@@ -131,11 +132,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       if (!t || t.threadId) return null;
       const tip = tipFor(ctx, t);
       // Always a pair, so the card isn't rebuilt when its tip comes or goes.
-      return [<TaskCard key={m.id} ctx={ctx} task={t} fresh={!!fresh(m.id)} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
+      return [<TaskCard key={m.id} ctx={ctx} task={t} fresh={!!fresh(m.id)} sent={m.cardSent} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
     }
     const sendStep = (step: string) => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: step }));
     const onNext = m.id === lastReply ? sendStep : undefined;
-    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply onNext={onNext} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} /><MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
+    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply onNext={onNext} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} /><MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -145,7 +146,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const crewFaces = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   const depsOf = (m: Message): unknown[] => {
     const base = [m, fresh(m.id), ctx.taskId, ctx.acc];
-    if (m.role === 'user') return [...base, !!threadAction(m), crewNames.join('\n'), ownFace, ...tasksOf(threads.under.get(m.id))];
+    if (m.role === 'user') return [...base, !!threadAction(m), crewNames.join('\n'), ownFace, ...tasksOf(threads.under.get(m.id)), ...(threads.under.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
     if (m.role === 'card') {
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
       return [...base, threads.hidden.has(m.id), t ? tipFor(ctx, t) : '', ownFace, ...tasksOf(t ? [t] : [])];
@@ -156,7 +157,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'talk') return [...base, project, crewFaces];
     if (m.role === 'run') {
       const n = prog.notes.get(m.id);
-      return [...base, n?.length, n?.[n.length - 1]];
+      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? liveNote : '', m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', ownFace];
     }
     if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
     if (m.role === 'assistant') return [...base, m.id === lastReply, JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : null];
@@ -164,10 +165,16 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
     return [...base, project, m.id === resumeId];
   };
-  // The working line under the chat. A live bubble says it is writing by itself: the line shows again under it only
-  // when the AI is slow or retrying, so the saved message takes the bubble's place without the chat moving.
+  // The working line under the chat. When a live RunBlock is already at the end of the chat, it displays
+  // the single shimmer line (including any live progress note) itself, so Activity only appears before the
+  // first step or when a slow/retrying/stalled health banner needs to show.
   const special = !!project.leadHealth && project.leadHealth.phase !== 'active';
-  const working = project.leadBusy && (prog.live || liveNote || !runShowsAtEnd(msgs) || special) && (!live.on || special);
+  // A task card hanging under your message isn't drawn here, so the live run above it still ends the chat.
+  // Nor is a card whose task is gone or lives in a group thread (msgItem draws nothing for those).
+  const unshown = new Set(threads.hidden);
+  for (const m of msgs) if (m.role === 'card') { const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId); if (!t || t.threadId) unshown.add(m.id); }
+  const runAtEnd = runShowsAtEnd(msgs, unshown);
+  const working = project.leadBusy && (!runAtEnd || special) && (!live.on || special);
   return (
     <div className="chatbody">
       <div ref={box} className="scroll">
@@ -283,9 +290,9 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
         {getting
           ? `${getting.line}. Your message is saved and sends by itself when it's done.`
           : b.why === 'off'
-          ? `This crew member runs on ${name}, which isn't set up on this Mac. Your message is saved and sends as soon as an AI is ready.`
+          ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. Your message is saved and sends as soon as an AI is ready.`
           : b.why === 'error'
-          ? `${b.error || 'Something went wrong.'} Your message is saved — try again or run it on another AI.`
+          ? `${b.error || 'Something went wrong.'} Your message is saved. Try again or run it on another AI.`
           : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}Your message is saved${resets ? ' and sends then by itself' : ''}, or run it on another AI now.`}
       </p>
       <div className="block-acts">
@@ -395,7 +402,7 @@ function waitDuration(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60 ? ` ${s % 60}s` : ''}`;
 }
 
-/** An agent at work: typing dots in a small bubble, what it is doing right now, and live retry/slow/stalled health. */
+/** An agent at work: crew avatar + clean human shimmer title, plus live retry/slow/stalled health. */
 function Activity({
   project,
   label,
@@ -426,7 +433,7 @@ function Activity({
   }, [special]);
   const ai = agentLabel(agent || project.agent || 'claude');
   const alt = onSwitch ? (view?.agents || []).find((a) => a.ready && a.id !== (agent || project.agent || 'claude')) : undefined;
-  let shown = label;
+  let shown = note ? label : shimmerTitle(label);
   if (health?.phase === 'retrying') {
     const left = health.retryAt ? Math.max(1, Math.ceil((health.retryAt - now) / 1000)) : undefined;
     const count = health.attempt && health.maxAttempts ? ` (${health.attempt} of ${health.maxAttempts})` : '';
@@ -439,8 +446,8 @@ function Activity({
   const verb = note ? 'think' : /^Search/.test(shown) ? 'search' : /^(Brows|Read|Switch)/.test(shown) ? 'browse' : 'think';
   return (
     <div className={'activity is-' + verb + (special ? ' is-health' : '')} role="status" aria-live="polite" title={note ? label : project.name}>
-      <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
-      <span className={'activity-label' + (note && !special ? ' is-note' : '')} key={special ? health!.phase : growing ? 'growing' : label}>{shown}</span>
+      <span className="shimmer-av" aria-hidden="true"><ProjectAvatar project={project} size={22} /></span>
+      <span className={special ? 'activity-label is-health' : 'shimmer-text'} key={special ? health!.phase : growing ? 'growing' : shown}>{shown}</span>
       {health?.phase === 'stalled' && (onRetry || alt) && (
         <span className="health-acts">
           {onRetry && <button type="button" className="qtray-act strong" onClick={onRetry}>Retry</button>}
@@ -955,27 +962,24 @@ export function lastSentId(msgs: Message[]): string {
  * A task in a chat, like a thread in a team chat: its title and status, what it's doing or asks, small count pills
  * for what it made, and a replies line. A click opens it in the panel on the right.
  */
-export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: boolean }) {
+/** The tag on a task the lead sent a message to rather than started (Message.cardSent). */
+function SentTag({ sent }: { sent: CardSent }) {
+  return sent === 'reopened' ? <span className="sent-tag reopened"><Icon name="reload" size={11} sw={1.8} />Reopened</span> : <span className="sent-tag">Sent</span>;
+}
+
+export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fresh?: boolean; sent?: CardSent }) {
   const open = ctx.taskId === task.id;
   // The card eases to its new height when a question opens or closes.
   const ref = useAutoHeight<HTMLDivElement>();
-  const computers = useComputers();
-  useComputerExpiry([task]);
-  const bot = ctx.snap.projects.find((p) => p.id === task.projectId);
   const mine = taskMessages(ctx.snap.messages, task.id);
   const said = mine.filter((m) => m.role === 'assistant' && !m.progress);
-  const onPc = usingComputer(task) && !!bot?.computer;
-  // Its question shows right on the card, so no Asks you pill here.
-  const counts = {
-    ...countsOf([task], mine, taskPrs(ctx.snap, task.id)),
-    computer: onPc && bot?.computer ? resolveComputer(computers, bot.computer).name : undefined,
-  };
+  const counts = countsOf([task], mine, taskPrs(ctx.snap, task.id));
   const openIt = () => ctx.openTask(task.id);
-  const openComputer = onPc ? () => ctx.openTask(task.id, { computer: true }) : undefined;
   return (
     <div className={'tthread' + (fresh ? ' fresh' : '')}>
       <div ref={ref} className={'card tap task-card tcard' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} onClick={() => !window.getSelection()?.toString() && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
         <span className="tcard-top">
+          {sent && <SentTag sent={sent} />}
           <button className="card-title" onClick={(e) => (e.stopPropagation(), openIt())}>{task.title}</button>
           <Chip status={task.status} />
         </span>
@@ -987,10 +991,10 @@ export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: b
           <span className="card-line"><AppStepLine step={task.appStep} /></span>
         ) : task.line ? (
           // What it is doing now changes every few seconds: one line, so the card keeps its height and the chat stays still.
-          <span className={'card-line' + (task.status === 'working' ? ' card-live' : '')} title={replyText(task.line)}>{replyText(task.line)}</span>
+          <span className={'card-line' + (task.status === 'working' ? ' card-live' : '')} title={task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}>{task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}</span>
         ) : null}
         <OverlapLine ctx={ctx} task={task} />
-        <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
+        <CountPills c={counts} working={task.status === 'working'} onOpen={openIt} />
       </div>
       <RepliesLine replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
     </div>
@@ -1002,32 +1006,27 @@ export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: b
  * it waits on, count pills, and a replies line that opens it in the panel on the right. titled: more than one task
  * hangs under the same message, so each says which it is.
  */
-export function TaskThread({ ctx, task, titled }: { ctx: Ctx; task: Task; titled?: boolean }) {
+/** sent: the lead sent it a message rather than started it, so it always shows its title, tagged. */
+export function TaskThread({ ctx, task, titled, sent }: { ctx: Ctx; task: Task; titled?: boolean; sent?: CardSent }) {
   const open = ctx.taskId === task.id;
-  const computers = useComputers();
-  useComputerExpiry([task]);
-  const bot = ctx.snap.projects.find((p) => p.id === task.projectId);
   const mine = taskMessages(ctx.snap.messages, task.id);
   const said = mine.filter((m) => m.role === 'assistant' && !m.progress);
-  const onPc = usingComputer(task) && !!bot?.computer;
-  const counts = {
-    ...countsOf([task], mine, taskPrs(ctx.snap, task.id)),
-    computer: onPc && bot?.computer ? resolveComputer(computers, bot.computer).name : undefined,
-  };
+  const counts = countsOf([task], mine, taskPrs(ctx.snap, task.id));
   const openIt = () => ctx.openTask(task.id);
-  const openComputer = onPc ? () => ctx.openTask(task.id, { computer: true }) : undefined;
-  const live = task.appStep ? task.appStep + '…' : task.status === 'working' ? stepLine(task) || replyText(task.line) : '';
+  const live = task.appStep ? task.appStep : task.status === 'working' ? stepLine(task) || shimmerTitle(replyText(task.line)) : '';
   return (
     <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
-      {titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
+      {sent ? (
+        <span className="bthread-head"><SentTag sent={sent} /><button className="bthread-title" onClick={openIt}>{task.title}</button></span>
+      ) : titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
       <div className="g-post-stat" onClick={openIt}>
-        <span className="g-stat"><Chip status={task.status} /></span>
+        <span className="g-stat"><Chip status={task.status} compact ended={task.line} /></span>
         {live && (task.status === 'working' || task.appStep) && <span className={'g-post-ask bthread-live' + (task.appStep ? ' app-step' : '')} title={live}>{live}</span>}
-        <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
+        <CountPills c={counts} working={task.status === 'working'} onOpen={openIt} />
       </div>
       {task.status === 'needs' && task.question && !open && <div className="bthread-ask"><QuestionBody ctx={ctx} task={task} /></div>}
       <OverlapLine ctx={ctx} task={task} />
-      <RepliesLine faces={bot ? <ProjectAvatar project={bot} size={20} /> : undefined} replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
+      <RepliesLine replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
     </div>
   );
 }
@@ -1072,7 +1071,7 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
           <button className="btn" data-take-over onClick={takeOver}>
             {q.computer?.site ? 'Take over to sign in' : 'Take over'}
           </button>
-          <button className="btn quiet" {...sendingProps('Done — hand back')} onClick={(e) => (e.stopPropagation(), void answer('Done — hand back'))}>Done — hand back</button>
+          <button className="btn quiet" {...sendingProps('Done — hand back')} onClick={(e) => (e.stopPropagation(), void answer('Done — hand back'))}>Done, hand back</button>
           <button className="btn quiet" {...sendingProps('Skip for now')} onClick={(e) => (e.stopPropagation(), void answer('Skip for now'))}>Skip for now</button>
         </span>
       </>
@@ -1110,6 +1109,9 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
 }
 
 /** Live pill for app-managed background jobs in a task. Hidden when there are none. */
+/** A finished job's result as an icon: passed green check, stopped grey stop, failed red x. */
+const JOB_END_ICON: Record<string, string> = { done: 'circle-check', stopped: 'circle-stop', failed: 'circle-x' };
+
 function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: boolean; onToggle: () => void }) {
   const jobs = (ctx.snap.jobs || []).filter((j) => j.taskId === task.id);
   const running = jobs.filter((j) => j.status === 'running');
@@ -1123,12 +1125,13 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
   const first = running[0] || jobs[jobs.length - 1];
   const label = running.length === 1 ? first.label : running.length > 1 ? `${running.length} jobs running` : jobs.length === 1 ? first.label : `${jobs.length} jobs`;
   const elapsed = waitDuration((first.endedAt || now) - first.startedAt);
+  const ended = first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
-      <button className="pill" aria-expanded={open} onClick={onToggle}>
-        {running.length > 0 ? <WorkDots /> : <Icon name="term" size={14} />}
+      <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${running.length > 0 ? elapsed : ended}`}>
+        {running.length > 0 ? <WorkDots /> : <Icon name="terminal" size={14} />}
         <span className="pill-job-label">{label}</span>
-        <span className="pill-job-t">{running.length > 0 ? elapsed : first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed'}</span>
+        {running.length > 0 ? <span className="pill-job-t">{elapsed}</span> : <Icon name={JOB_END_ICON[first.status] || 'circle-x'} size={14} className={'pill-job-end ' + first.status} label={ended} />}
       </button>
       {open && (
         <div className="pop jobs-pop" role="group" aria-label="Background jobs">
@@ -1177,9 +1180,9 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
       <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />
       <PrsPill ctx={ctx} task={task} />
       {hasComputer && (
-        <button className="pill" data-computer-pill onClick={onComputer}>
-          {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
+          {livePc && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       {hasApps && <AppsPill messages={ctx.snap.messages} projectId={task.projectId} chat={'task:' + task.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />}
@@ -1201,23 +1204,31 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   return (
     <div className="pills" ref={ref}>
       {tasks.length > 0 && (
-        <button className="pill" aria-expanded={open === 'tasks'} onClick={() => setOpen(open === 'tasks' ? '' : 'tasks')}>
-          <Icon name="board" size={14} />
-          Tasks <b>{tasks.length}</b>
-          {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-label="One needs you" />}
+        <button
+          className="pill"
+          aria-expanded={open === 'tasks'}
+          onClick={() => setOpen(open === 'tasks' ? '' : 'tasks')}
+          aria-label={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}${needs ? ', one needs you' : ''}`}
+          data-tip={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}`}
+        >
+          <Icon name="square-kanban" size={14} />
+          <b>{tasks.length}</b>
+          <span className="pill-word">{tasks.length === 1 ? 'task' : 'tasks'}</span>
+          {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-hidden="true" />}
         </button>
       )}
       <PrsListPill prs={prs} chat={'lead:' + project.id} />
       {project.computer && (
-        <button className="pill" data-computer-pill onClick={() => ctx.openBrowser()}>
-          {livePc ? <span className="g-livedot" aria-hidden="true" /> : <Icon name="screen" size={14} />}
-          Computer
+        <button className="pill pill-ic" data-computer-pill onClick={() => ctx.openBrowser()} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
+          {livePc && <span className="g-livedot" aria-hidden="true" />}
+          <Icon name="monitor" size={14} />
         </button>
       )}
       <AppsPill messages={ctx.snap.messages} projectId={project.id} chat={'lead:' + project.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />
       <ArtifactsPill msgs={msgs} open={open === 'artifacts'} onToggle={() => setOpen(open === 'artifacts' ? '' : 'artifacts')} onClose={() => setOpen('')} />
       {shown === 'tasks' && (
         <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Open tasks">
+          <div className="prlist-head"><span>Open tasks</span></div>
           {tasks.length === 0 && <div className="empty-pop">No open tasks.</div>}
           {tasks.map((t) => (
             <button key={t.id} className="poprow" onClick={() => (setOpen(''), ctx.openTask(t.id))} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
@@ -1243,7 +1254,7 @@ export function UserMessage({ m, className = '', onLink, thread, mentions, child
       <span className="msg-time" title={stampLabel(m.at)}>{messageTime(m.at)}</span>
       <span
         className={'msg-ticks' + (isRead ? ' read' : '')}
-        title={isRead ? 'Read by agent' : m.waiting ? 'Waiting to send' : 'Sent — not read yet'}
+        title={isRead ? 'Read by agent' : m.waiting ? 'Waiting to send' : 'Sent, not read yet'}
         aria-label={isRead ? 'Read by agent' : 'Sent, not read yet'}
       >
         <Icon name={isRead ? 'ticks' : 'tick'} size={13} sw={1.9} />
@@ -1280,7 +1291,7 @@ export function BackButton({ ctx, project, leadNew, onBack, toChat }: { ctx: Ctx
         {leadNew > 0 && <span key={leadNew} className="nb">{leadNew > 99 ? '99+' : leadNew}</span>}
       </span>
       <span className="task-peek" role="tooltip">
-        <small>{project.name}{leadNew ? ` · ${leadNew} new` : ''} · ⌘[ to go back</small>
+        <small>{project.name}{leadNew ? ` · ${leadNew} new` : ''} · {keys('⌘[')} to go back</small>
         {peek && <span>{peek.length > 240 ? peek.slice(0, 240).trimEnd() + '…' : peek}</span>}
       </span>
     </button>
@@ -1317,13 +1328,14 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? writingNote : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
     item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>,
   ];
-  const live = t.busy && !t.question && (prog.live || writingNote || !runShowsAtEnd(msgs) || (t.liveHealth && t.liveHealth.phase !== 'active')) && project;
+  const taskHealthAlert = !!t.liveHealth && t.liveHealth.phase !== 'active';
+  const live = t.busy && !t.question && (!runShowsAtEnd(msgs) || taskHealthAlert || !!t.appStep) && project;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
@@ -1341,7 +1353,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? <RunBlock key={m.id} run={m.run} notes={prog.notes.get(m.id)} /> : null
+                m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined) : undefined} notes={prog.notes.get(m.id)} /> : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1360,7 +1372,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
@@ -1460,13 +1472,13 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
       <aside ref={panelRef} className={'g-panel task-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Task: ' + t.title}>
-        <header className="g-phead" data-tauri-drag-region="deep">
+        <header className="g-phead" data-tauri-drag-region={drag('deep')}>
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
             <Icon name="back" size={16} />
           </button>
         ) : promoted && project ? (
-          <button className="g-back" aria-label={`Back to ${project.name}`} data-tip={`Back to ${project.name}  ⌘[`} onClick={onClose}>
+          <button className="g-back" aria-label={`Back to ${project.name}`} data-tip={`Back to ${project.name}  ${keys('⌘[')}`} onClick={onClose}>
             <Icon name="back" size={16} />
             <span>{project.name}</span>
           </button>
@@ -1477,7 +1489,6 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
             <StatusIcon status={t.status} />
             {STATUS_LABEL[t.status]}
             <span> · {agentLabel(agent)}</span>
-            {checklistCount(t) && <span title="Fixed and left"> · {checklistCount(t)}</span>}
           </span>
         </span>
         {t.status !== 'done' && (
@@ -1621,42 +1632,67 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
   );
 }
 
-/** The + menu's Model row: the AI's mark and the model, with effort. */
-function ModelRow({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
+/** The inline model chip inside the message box: the AI's mark, model name, effort, and crisp 14px plan usage ring. */
+function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
   const { name, off } = useModelChoice(ctx, agent, model, effort, path);
   return (
     <>
       <AgentMark id={agent} />
-      <span className="plus-name">Model</span>
-      <span className={'plus-val' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
+      <span className={'model-chip-t' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
+      <ModelUsageRing ctx={ctx} agent={agent} />
     </>
   );
 }
 
-/** The model menu, one step into the + menu. */
+/** The model menu, opening directly above the inline model chip. */
 function ModelStep({ ctx, agent, model, effort, path, note, onClose }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string; note: string; onClose: () => void }) {
   const { patch, pick } = useModelChoice(ctx, agent, model, effort, path);
   return <ModelMenu ctx={ctx} agent={agent} model={model} effort={effort} note={note} onPick={pick} onEffort={(e) => void patch({ effort: e })} onClose={onClose} />;
 }
 
-/** The message box's model and plan (its + menu and the usage ring around the +). */
+/** The message box's inline model chip (beside Send) and quiet limit strip (only when this AI is at its limit). */
 function nextControls(ctx: Ctx, agent: AgentId, model: string, effort: Effort, path: string, note: string): NextControls {
+  const u = chipUsageInfo(ctx.snap.usage?.[agent], Date.now(), agent);
   return {
-    ring: <PlusRing ctx={ctx} agent={agent} />,
-    row: <ModelRow ctx={ctx} agent={agent} model={model} effort={effort} path={path} />,
+    chip: <ModelChip ctx={ctx} agent={agent} model={model} effort={effort} path={path} />,
+    label: `Model (${agentLabel(agent)}): ${model || 'default'}, ${effort}`,
+    usageTone: u && u.state !== 'ok' ? u.state : undefined,
+    tip: u?.tip,
     menu: (close) => <ModelStep ctx={ctx} agent={agent} model={model} effort={effort} path={path} note={note} onClose={close} />,
-    plan: (close) => <PlanLimits ctx={ctx} agent={agent} onSettings={() => (close(), ctx.openSettings('models'))} />,
+    limit: (onSwitch) => <LimitStrip ctx={ctx} agent={agent} onSwitch={onSwitch} />,
   };
 }
 
+/** Short effort names, so every level fits on one line of the picker's switch. */
+const EFFORT_SHORT: Partial<Record<Effort, string>> = { medium: 'Med', xhigh: 'X-High' };
+
+/** The picker's effort switch: one button per level the model offers. */
+function EffortSeg({ value, stops, onChange }: { value: Effort; stops: Effort[]; onChange: (e: Effort) => void }) {
+  const list = ALL_EFFORTS.filter((e) => stops.includes(e.id));
+  return (
+    <div className="tm-eff">
+      <span>Effort</span>
+      <div className="tm-seg" role="radiogroup" aria-label="Effort">
+        {list.map((e) => (
+          <button key={e.id} type="button" role="radio" aria-checked={e.id === value} aria-label={e.label} title={e.label} className={e.id === value ? 'on' : ''} onClick={() => onChange(e.id)}>
+            {EFFORT_SHORT[e.id] || e.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
- * The inside of every model menu: the connected AIs' models, grouped, then effort, then a note and a way to connect
- * more. AIs that aren't connected are left out (the current one stays, offering Connect, so you can see why).
+ * The inside of every model menu. It opens on one AI (the one in use): its models, its plan limits and effort.
+ * "All AIs" goes back to one row per connected AI, with the model in use there and how full its plan is, so you can
+ * see every plan without switching; tapping a row opens that AI. AIs that aren't connected are left out (the current
+ * one stays, offering Connect, so you can see why).
  * Opening it asks each connected AI for its models when its list is over a minute old (cheap: each program answers
  * from its own cache), so a plan change shows up without waiting for the 5-minute check.
  */
-export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, onClose, def }: {
-  ctx: Pick<Ctx, 'openSettings'>;
+export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, onClose, onResize, def }: {
+  ctx: Pick<Ctx, 'openSettings'> & { snap?: Ctx['snap'] };
   agent: AgentId;
   model: string;
   effort?: Effort;
@@ -1664,15 +1700,31 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   onPick: (a: AgentId, id: string) => void;
   onEffort: (e: Effort) => void;
   onClose: () => void;
+  /** Called after it changes between one AI and All AIs, for menus that place themselves by their height. */
+  onResize?: () => void;
   /** A "Use its default" row on top, for picks that can be cleared (the message box's tags). */
   def?: { label: string; on: boolean; onPick: () => void };
 }) {
   const agents = useAgents();
+  const now = useNow();
   const [asking, setAsking] = useState(false);
+  // Which AI is open (null: the list of all AIs), and which way the last move went, for the slide.
+  const [open, setOpen] = useState<AgentId | null>(agent);
+  const [dir, setDir] = useState<'' | 'in' | 'out'>('');
   const readyIds = AGENT_IDS.filter((a) => agents.view?.agents.find((x) => x.id === a)?.ready);
+  const pinged = useRef(new Set<AgentId>());
   useEffect(() => {
-    for (const a of readyIds) void api('POST', `/api/agents/${a}/models`, { soon: true }).catch(() => undefined);
-  }, []);
+    for (const a of readyIds) {
+      if (pinged.current.has(a)) continue;
+      pinged.current.add(a);
+      void api('POST', `/api/agents/${a}/models`, { soon: true }).catch(() => undefined);
+    }
+  }, [readyIds.join(',')]);
+  const first = useRef(true);
+  useLayoutEffect(() => {
+    if (first.current) return void (first.current = false);
+    onResize?.();
+  }, [open]);
   const again = () => {
     setAsking(true);
     void Promise.all(readyIds.map(refreshModels)).finally(() => setAsking(false));
@@ -1684,76 +1736,129 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
     return !agents.view || !av || av.ready || (a === agent && !def?.on);
   });
   const hidden = AGENT_IDS.length - shownIds.length;
-  return (
-    <>
-      <div className="tm-models" role="listbox" aria-label="Model">
-        {def && (
-          <button role="option" aria-selected={def.on} className={'tm-item tm-def' + (def.on ? ' on' : '')} onClick={def.onPick}>
-            <span>{def.label}</span>
-            {def.on && <Icon name="check" size={13} sw={2.2} />}
+  const multi = shownIds.length > 1 || hidden > 0;
+  const go = (a: AgentId | null) => (setDir(a ? 'in' : 'out'), setOpen(a));
+  // Toned like the open AI's lines: close from 85% even before the AI warns.
+  const usageOf = (a: AgentId) => {
+    const u = chipUsageInfo(ctx.snap?.usage?.[a], now, a);
+    return u && u.state === 'ok' && u.pct >= 85 ? { ...u, state: 'warning' as const } : u;
+  };
+  const anyUsage = shownIds.some((a) => usageOf(a));
+  const allPlans = () => (onClose(), ctx.openSettings('usage'));
+
+  const aiList = (
+    <div className="tm-ais" role="list" aria-label="AIs">
+      {shownIds.map((a) => {
+        const av = agents.view?.agents.find((x) => x.id === a);
+        const ready = !av || av.ready;
+        const models = menuModels(modelsOf(agents.view, a));
+        const here = a === agent && !def?.on;
+        const gu = usageOf(a);
+        const sub = !ready
+          ? av?.waiting ? av.line : 'Not connected'
+          : here ? (model ? modelName(a, model, modelsOf(agents.view, a)) : defaultEntry(modelsOf(agents.view, a)))
+          : models.length ? `${models.length} model${models.length === 1 ? '' : 's'}`
+          : av?.modelsChecking || asking ? 'Asking for its models…' : 'Models not listed yet';
+        return (
+          <button key={a} type="button" role="listitem" className={'tm-ai' + (here ? ' here' : '')} onClick={() => go(a)} data-model-ai={a} aria-label={`${agentLabel(a)}${gu ? `, ${gu.pct}% of plan used` : ''}`}>
+            <AgentMark id={a} />
+            <span className="tm-ai-t">
+              <b>{agentLabel(a)}</b>
+              <span>{sub}</span>
+            </span>
+            {gu && (
+              <>
+                <span className={'tm-pct' + usageTone(gu.state)} data-model-group-usage={a}>{gu.pct}%</span>
+                <PlanRing pct={gu.pct} state={gu.state} />
+              </>
+            )}
+            <Icon name="chev" size={14} className="tm-go" />
           </button>
-        )}
-        {shownIds.map((a) => {
-          const av = agents.view?.agents.find((x) => x.id === a);
-          const ready = !av || av.ready;
-          const here = a === agent && !def?.on;
-          return (
-            <div key={a} className="tm-group" role="group" aria-label={agentLabel(a)}>
-              <div className="tm-cap"><AgentMark id={a} />{agentLabel(a)}</div>
-              {ready ? (
-                <>
-                  {here && !model && (
-                    <button role="option" aria-selected className="tm-item on" onClick={onClose}>
-                      <span>{defaultEntry(modelsOf(agents.view, a))}</span>
-                      <Icon name="check" size={13} sw={2.2} />
-                    </button>
-                  )}
-                  {menuModels(modelsOf(agents.view, a)).map((x) => {
-                    const on = here && x.id === model;
-                    return (
-                      <button key={x.id} role="option" aria-selected={on} className={'tm-item' + (on ? ' on' : '')} onClick={() => onPick(a, x.id)}>
-                        <span>{x.label}</span>
-                        {on && <Icon name="check" size={13} sw={2.2} />}
-                      </button>
-                    );
-                  })}
-                  {here && !!model && !menuModels(modelsOf(agents.view, a)).some((x) => x.id === model) && (
-                    <button role="option" aria-selected className="tm-item on" onClick={onClose}>
-                      <span>{m?.label || model}</span>
-                      <Icon name="check" size={13} sw={2.2} />
-                    </button>
-                  )}
-                  {!menuModels(modelsOf(agents.view, a)).length && (
-                    <span className="tm-item tm-none faint" data-models-none={a}>
-                      {av?.modelsChecking || asking ? 'Asking for its models…' : av?.modelsError ? `Couldn't get its models` : 'Models not listed yet'}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <button className="tm-item tm-connect" onClick={() => (onClose(), connectAgent(a))}>{av?.waiting ? av.line : `Connect ${agentLabel(a)}…`}</button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {!def?.on && m && m.efforts.length > 1 && (
-        <div>
-          <span className="muted" style={{ fontSize: 14 }}>Effort</span>
-          <EffortSlider value={pickEffort(m, effort)} stops={m.efforts} onChange={onEffort} />
-        </div>
+        );
+      })}
+    </div>
+  );
+
+  const b = open || agent;
+  const bv = agents.view?.agents.find((x) => x.id === b);
+  const bReady = !bv || bv.ready;
+  const bHere = b === agent && !def?.on;
+  const bModels = menuModels(modelsOf(agents.view, b));
+  const bu = usageOf(b);
+  const oneAi = (
+    <>
+      {multi && (
+        <button type="button" className="tm-back" onClick={() => go(null)} data-models-all>
+          <Icon name="chev" size={14} className="tm-back-i" />
+          <span>All AIs</span>
+        </button>
       )}
+      <div className="tm-title">
+        <AgentMark id={b} />
+        <b>{agentLabel(b)}</b>
+        {bu && <span className={'tm-pct' + usageTone(bu.state)} data-model-group-usage={b}>{bu.pct}%</span>}
+      </div>
+      <div className="tm-models" role="listbox" aria-label={`${agentLabel(b)} models`}>
+        {bReady ? (
+          <>
+            {bHere && !model && (
+              <button role="option" aria-selected className="tm-item on" onClick={onClose}>
+                <span>{defaultEntry(modelsOf(agents.view, b))}</span>
+                <Icon name="check" size={13} sw={2.2} />
+              </button>
+            )}
+            {bModels.map((x) => {
+              const on = bHere && x.id === model;
+              return (
+                <button key={x.id} role="option" aria-selected={on} className={'tm-item' + (on ? ' on' : '')} onClick={() => onPick(b, x.id)}>
+                  <span>{x.label}</span>
+                  {on && <Icon name="check" size={13} sw={2.2} />}
+                </button>
+              );
+            })}
+            {bHere && !!model && !bModels.some((x) => x.id === model) && (
+              <button role="option" aria-selected className="tm-item on" onClick={onClose}>
+                <span>{m?.label || model}</span>
+                <Icon name="check" size={13} sw={2.2} />
+              </button>
+            )}
+            {!bModels.length && (
+              <span className="tm-item tm-none faint" data-models-none={b}>
+                {bv?.modelsChecking || asking ? 'Asking for its models…' : bv?.modelsError ? `Couldn't get its models` : 'Models not listed yet'}
+              </span>
+            )}
+          </>
+        ) : (
+          <button className="tm-item tm-connect" onClick={() => (onClose(), connectAgent(b))}>{bv?.waiting ? bv.line : `Connect ${agentLabel(b)}…`}</button>
+        )}
+      </div>
+      <PickerUsageCard usage={ctx.snap?.usage?.[b]} agent={b} />
+      {bHere && m && m.efforts.length > 1 && <EffortSeg value={pickEffort(m, effort)} stops={m.efforts} onChange={onEffort} />}
+    </>
+  );
+
+  return (
+    <div className={'tm' + (dir ? ' tm-' + dir : '')} key={open || '-'} data-model-view={open || 'all'}>
+      {def && (
+        <button role="option" aria-selected={def.on} className={'tm-item tm-def' + (def.on ? ' on' : '')} onClick={def.onPick}>
+          <span>{def.label}</span>
+          {def.on && <Icon name="check" size={13} sw={2.2} />}
+        </button>
+      )}
+      {open ? oneAi : aiList}
       <div className="tm-foot">
         <span className="faint tm-note">
-          {note && <span>{note}</span>}
-          {hidden > 0 && (
+          {note && open && <span>{note}</span>}
+          {!open && hidden > 0 && (
             <span data-models-connect>
               Models not showing up? <button type="button" className="linkbtn inline" onClick={() => (onClose(), ctx.openSettings('models'))}>Connect them here</button>
             </span>
           )}
         </span>
-        <button type="button" className="btn small quiet" disabled={asking} onClick={again} title="Ask each AI which models your plan allows" data-models-refresh>{asking ? 'Checking…' : '↻'}</button>
+        {anyUsage && <button type="button" className="linkbtn tm-plans" onClick={allPlans} data-picker-all-usage>All plans →</button>}
+        <button type="button" className="btn small quiet tm-refresh" disabled={asking} onClick={again} title="Ask each AI which models your plan allows" aria-label="Check models again" data-models-refresh>{asking ? '…' : '↻'}</button>
       </div>
-    </>
+    </div>
   );
 }
 
@@ -1789,10 +1894,11 @@ function ColHead({ c, n, as: Tag }: { c: TaskStatus; n: number; as: 'h2' | 'h3' 
   );
 }
 
-/** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. */
-function CardMeta({ ctx, t, now }: { ctx: Ctx; t: Task; now: number }) {
+/** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. The sidebar's task rows use it too. */
+export function CardMeta({ ctx, t, now, prIcon }: { ctx: Ctx; t: Task; now: number; prIcon?: boolean }) {
   const m = taskMeta(t, { prs: ctx.snap.prs, msgs: ctx.snap.messages, now });
-  if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{m.pr.text}</span>;
+  if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{prIcon && <Icon name="git-pull-request" size={12} className="bpr-ic" />}{m.pr.text}</span>;
+  if (m.icon) return <span className="bmeta" data-tip={m.tip} aria-label={m.tip + ' · ' + m.text}><Icon name={m.icon} size={13} className={'bmeta-ic ic-' + m.icon} /><span className="bmeta-t">{m.text}</span></span>;
   return <span className="bmeta" title={m.text}>{m.text}</span>;
 }
 
@@ -1810,7 +1916,7 @@ function useColumns(ctx: Ctx, project: Project) {
 }
 
 /** The time now, updated each minute, for "· 12m" on working cards. */
-function useMinute() {
+export function useMinute() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 60_000);
@@ -1897,14 +2003,14 @@ export function taskMenu(ctx: Ctx, t: Task): MenuItem[] {
     { label: 'Open', run: () => ctx.openTask(t.id) },
     '-',
     ...(t.worktrees.length ? [{ label: 'Copy branch name', run: () => void copyText(live?.branch || t.worktrees.find((w) => !w.inPlace)?.branch || t.branch) }] : []),
-    ...(hasFolder ? [{ label: 'Show in Finder', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
+    ...(hasFolder ? [{ label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
     // Was under the branch chip in the task header, which now shows the task's pull requests.
     ...(live ? [{ label: 'Open in VS Code', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/editor`, { folder: live.folderName })) }] : []),
-    ...(live ? [{ label: 'Open in Terminal', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/terminal`, { folder: live.folderName })) }] : []),
+    ...(live ? [{ label: isMac ? 'Open in Terminal' : 'Open in a console window', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/terminal`, { folder: live.folderName })) }] : []),
     '-',
     ...(t.status !== 'done' ? [{ label: 'Mark as resolved', run: () => resolveTask(ctx, t) }] : []),
     { label: 'Stop task', disabled: !running, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/stop`)) },
-    { label: 'Delete task…', key: '⌘⌫', danger: true, run: () => deleteTask(ctx, t) },
+    { label: 'Delete task…', key: keys('⌘⌫'), danger: true, run: () => deleteTask(ctx, t) },
   ];
 }
 
@@ -2031,7 +2137,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
       <span className="access-ic"><Icon name={icon} size={18} sw={1.5} /></span>
       <div className="access-main">
         <b>{folder ? folder.name : title}</b>
-        <span className="access-why">{folder ? folder.path.replace(/^\/(Users|home)\/[^/]+/, '~') : a.why}</span>
+        <span className="access-why">{folder ? shortHome(folder.path) : a.why}</span>
         {folder ? (
           <span className="answers">
             <button className="btn quiet" onClick={() => void send({ path: folder.path, canChange: false })}>Read only</button>
@@ -2039,7 +2145,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
           </span>
         ) : typing ? (
           <span className="answers access-path">
-            <input autoFocus className="mono" placeholder="~/Documents/Finance" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && typed()} aria-label="Folder path" />
+            <input autoFocus className="mono" placeholder={homeExample('Documents/Finance')} value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && typed()} aria-label="Folder path" />
             <button className="btn" disabled={!path.trim()} onClick={typed}>Use it</button>
           </span>
         ) : a.kind === 'computer' && sandboxes.length > 0 ? (

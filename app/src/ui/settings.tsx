@@ -1,47 +1,51 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, Project } from '../shared/types';
+import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, NotifyPrefs, Project } from '../shared/types';
 import { formatBytes } from '../shared/format';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
-import { AccountsSection } from './dialogs';
+import { AccountsSection, ClaudeCodeUpdate } from './dialogs';
 import { ImageMakersSettings } from './image-makers';
 import { ComputersSettings } from './computers';
 import { RoutinesSettings } from './routines';
-import { AboutSettings } from './app-update';
+import { AboutSettings, DaemonUpdateNotice } from './app-update';
 import { CopiesStorage } from './copy-ui';
 import { Glide } from './motion';
 import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { AgentMark } from './agents';
 import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
 import { Foam } from './surf';
+import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
+import { setTheme, themeMode, type ThemeMode } from './theme';
 
-export type SettingsSection = 'accounts' | 'models' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
+export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
-type NavTab = 'models' | 'mcp' | 'computers' | 'accounts' | 'storage' | 'about';
+type NavTab = 'general' | 'models' | 'mcp' | 'routines' | 'accounts' | 'advanced';
 
 const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
+  { id: 'general', label: 'General', icon: <Icon name="sliders" size={16} /> },
   { id: 'models', label: 'AI & Usage', icon: <Icon name="layers" size={16} /> },
-  { id: 'mcp', label: 'Apps & Tools', icon: <Icon name="plug" size={16} /> },
-  { id: 'computers', label: 'Computers', icon: <Icon name="screen" size={16} /> },
+  { id: 'mcp', label: 'Apps', icon: <Icon name="plug" size={16} /> },
+  { id: 'routines', label: 'Routines', icon: <Icon name="clock" size={16} /> },
   { id: 'accounts', label: 'Account', icon: <Icon name="person" size={16} /> },
-  { id: 'storage', label: 'Storage & Data', icon: <Icon name="folder" size={16} /> },
-  { id: 'about', label: 'About', icon: <Icon name="info" size={16} /> },
+  { id: 'advanced', label: 'Advanced', icon: <Icon name="settings" size={16} /> },
 ];
 
-/** Maps any legacy or deep-linked SettingsSection onto one of the top-level tabs. */
+/** Maps any legacy or deep-linked SettingsSection onto one of the six sections. About lives under General. */
 function navOf(s: SettingsSection): NavTab {
-  if (s === 'routines') return 'computers';
-  if (s === 'devices') return 'accounts';
-  if (s === 'developer') return 'storage';
-  return s;
+  if (s === 'usage' || s === 'models') return 'models';
+  if (s === 'about' || s === 'general') return 'general';
+  if (s === 'routines') return 'routines';
+  if (s === 'devices' || s === 'accounts') return 'accounts';
+  if (s === 'computers' || s === 'storage' || s === 'developer') return 'advanced';
+  return 'mcp';
 }
 
 export const USE_BY_LABEL: Record<McpUseBy, string> = { all: 'All', tasks: 'Tasks only', lead: 'Chat only' };
 const RULE_LABEL: Record<McpToolRule, string> = { allow: 'Allow', ask: 'Ask', block: 'Block' };
 
-/** Settings: 5 calm sections on the left and a spacious single-column detail view on the right. */
+/** Settings: six sections on the left and a spacious single-column detail view on the right. */
 export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: Ctx; section: SettingsSection; onSection: (s: SettingsSection) => void; onClose: () => void; closing?: boolean }) {
   useEscape(!closing, onClose);
   const activeTab = navOf(section);
@@ -51,70 +55,78 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
         <Glide items="button" current="[aria-current]" className="set-nav" role="navigation" aria-label="Settings sections">
           <h1>Settings</h1>
           {NAV_TABS.map((s) => (
-            <button key={s.id} aria-current={s.id === activeTab ? 'page' : undefined} onClick={() => onSection(s.id)}>
+            <button
+              key={s.id}
+              aria-current={s.id === activeTab ? 'page' : undefined}
+              onClick={() => {
+                if (s.id === 'advanced') {
+                  if (navOf(section) !== 'advanced') onSection('computers');
+                  return;
+                }
+                onSection(s.id === 'general' && section === 'about' ? 'about' : s.id);
+              }}
+            >
               {s.icon}
               <span>{s.label}</span>
             </button>
           ))}
           <span style={{ flex: 1 }} />
-          {ctx.acc.engine === 'fake' && <p className="faint" style={{ margin: '0 10px', fontSize: 12.5 }}>Running on the fake engine. No agent calls are made.</p>}
+          {ctx.acc.engine === 'fake' && <p className="faint" style={{ margin: '0 10px', fontSize: 13 }}>Running on the fake engine. No agent calls are made.</p>}
         </Glide>
         <div className="set-body">
-          {activeTab === 'models' && <ImageMakersSettings ctx={ctx} />}
+          {activeTab === 'general' && (
+            <Page title="General" intro="How Surfers looks, what it tells you about, and this copy of the app.">
+              <GeneralSettings ctx={ctx} />
+              <div>
+                <div className="gcap"><span>About</span></div>
+                <AboutSettings ctx={ctx} />
+                <DaemonUpdateNotice ctx={ctx} />
+                <ClaudeCodeUpdate ctx={ctx} />
+              </div>
+            </Page>
+          )}
+          {activeTab === 'models' && <ImageMakersSettings ctx={ctx} section={section} onSection={onSection} />}
           {activeTab === 'mcp' && <McpSettings ctx={ctx} />}
-          {activeTab === 'computers' && (
+          {activeTab === 'routines' && (
+            <Page title="Routines" intro="Work that runs on a schedule, without you starting it.">
+              <RoutinesSettings ctx={ctx} />
+            </Page>
+          )}
+          {activeTab === 'advanced' && (
             <Page
-              title="Computers"
-              intro="Sandboxes your crew can browse in, and recurring routines that run on a schedule."
+              title="Advanced"
+              intro="Sandboxes your crew can browse in, and the copies and data kept on this computer."
               subtabs={
-                <div className="set-subtabs" role="tablist" aria-label="Computers and routines">
-                  <button type="button" role="tab" aria-selected={section !== 'routines'} className={section !== 'routines' ? 'on' : ''} onClick={() => onSection('computers')}>
+                <div className="set-subtabs" role="tablist" aria-label="Advanced">
+                  <button type="button" role="tab" aria-selected={section !== 'storage' && section !== 'developer'} className={section !== 'storage' && section !== 'developer' ? 'on' : ''} onClick={() => onSection('computers')}>
                     Sandboxes
                   </button>
-                  <button type="button" role="tab" aria-selected={section === 'routines'} className={section === 'routines' ? 'on' : ''} onClick={() => onSection('routines')}>
-                    Routines
+                  <button type="button" role="tab" aria-selected={section === 'storage'} className={section === 'storage' ? 'on' : ''} onClick={() => onSection('storage')}>
+                    Storage
                   </button>
+                  {ctx.acc.devTools && (
+                    <button type="button" role="tab" aria-selected={section === 'developer'} className={section === 'developer' ? 'on' : ''} onClick={() => onSection('developer')}>
+                      Developer
+                    </button>
+                  )}
                 </div>
               }
             >
-              {section === 'routines' ? <RoutinesSettings ctx={ctx} /> : <ComputersSettings ctx={ctx} />}
+              {section === 'developer' && ctx.acc.devTools ? (
+                <DeveloperSettings ctx={ctx} />
+              ) : section === 'storage' ? (
+                <>
+                  <YourData ctx={ctx} />
+                  <CopiesStorage ctx={ctx} />
+                </>
+              ) : (
+                <ComputersSettings ctx={ctx} />
+              )}
             </Page>
           )}
           {activeTab === 'accounts' && (
             <Page title="Account" intro="Your Surfers account, paired devices, and connected Git accounts.">
               <AccountsSection ctx={ctx} />
-            </Page>
-          )}
-          {activeTab === 'storage' && (
-            <Page
-              title="Storage & Data"
-              intro="Export your data, manage git working copies, and free disk space."
-              subtabs={
-                ctx.acc.devTools ? (
-                  <div className="set-subtabs" role="tablist" aria-label="Storage and developer">
-                    <button type="button" role="tab" aria-selected={section !== 'developer'} className={section !== 'developer' ? 'on' : ''} onClick={() => onSection('storage')}>
-                      Storage
-                    </button>
-                    <button type="button" role="tab" aria-selected={section === 'developer'} className={section === 'developer' ? 'on' : ''} onClick={() => onSection('developer')}>
-                      Developer
-                    </button>
-                  </div>
-                ) : undefined
-              }
-            >
-              {section === 'developer' && ctx.acc.devTools ? (
-                <DeveloperSettings ctx={ctx} />
-              ) : (
-                <>
-                  <YourData ctx={ctx} />
-                  <CopiesStorage ctx={ctx} />
-                </>
-              )}
-            </Page>
-          )}
-          {activeTab === 'about' && (
-            <Page title="About" intro="Your version of Surfers and how it updates.">
-              <AboutSettings ctx={ctx} />
             </Page>
           )}
           <button className="iconbtn set-close" aria-label="Close settings" onClick={onClose}>
@@ -123,6 +135,60 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
         </div>
       </div>
     </div>
+  );
+}
+
+const THEMES: { id: ThemeMode; label: string }[] = [
+  { id: 'system', label: 'Match system' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+];
+const NOTIFY: { id: keyof NotifyPrefs; label: string; note: string }[] = [
+  { id: 'needs', label: 'Needs you', note: 'A question or a permission is waiting on you' },
+  { id: 'ready', label: 'Ready', note: 'A task finished and is ready to look at' },
+  { id: 'done', label: 'Replies and Resolved', note: 'A crew member replied, or a task was resolved' },
+];
+
+/** Appearance (kept on this computer) and which things notify (kept with the app's settings, so the phone follows). */
+function GeneralSettings({ ctx }: { ctx: Ctx }) {
+  const [mode, setMode] = useState<ThemeMode>(themeMode());
+  const prefs = ctx.snap.settings?.notify || {};
+  return (
+    <>
+      <div>
+        <div className="gcap"><span>Appearance</span></div>
+        <div className="group">
+          <div className="grow">
+            <span className="frow-name">
+              <b>Theme</b>
+              <span>Artifacts and Apps keep following your system</span>
+            </span>
+            <div className="set-seg set-theme" role="radiogroup" aria-label="Theme">
+              {THEMES.map((t) => (
+                <button key={t.id} type="button" role="radio" aria-checked={mode === t.id} aria-selected={mode === t.id} onClick={() => (setTheme(t.id), setMode(t.id))}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div className="gcap"><span>Notifications</span><span>On this computer and your iPhone</span></div>
+        <div className="group">
+          {NOTIFY.map((n) => (
+            <label key={n.id} className="grow" style={{ cursor: 'pointer' }}>
+              <span className="frow-name">
+                <b>{n.label}</b>
+                <span>{n.note}</span>
+              </span>
+              <input type="checkbox" className="cm-switch" aria-label={n.label} checked={prefs[n.id] !== false} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { notify: { [n.id]: e.target.checked } }))} />
+            </label>
+          ))}
+        </div>
+        <p className="set-note faint">To quiet one crew member, right-click it in the sidebar and pick Mute notifications.</p>
+      </div>
+    </>
   );
 }
 
@@ -196,7 +262,7 @@ function ImportSheet({ ctx, found, onClose }: { ctx: Ctx; found: FoundMcpView; o
     <div className="mcp-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="mcp-sheet im-sheet" role="dialog" aria-modal="true" aria-label="Import from your AI tools" data-import-sheet>
         <h2>Import from your AI tools</h2>
-        <p style={{ margin: 0, fontSize: 14, color: 'var(--ink2)' }}>Found on this Mac. Pick what to bring. Nothing changes in those tools, and every AI here can use what you import.</p>
+        <p style={{ margin: 0, fontSize: 14, color: 'var(--ink2)' }}>Found on this {MAC}. Pick what to bring. Nothing changes in those tools, and every AI here can use what you import.</p>
         {found.tools.map((t) => (
           <div key={t.tool}>
             <div className="gcap"><span className="row" style={{ gap: 6 }}><AgentMark id={TOOL_AGENT[t.tool]} />{t.label}</span><span title={t.file}>{t.servers.length} {t.servers.length === 1 ? 'server' : 'servers'}</span></div>
@@ -317,7 +383,7 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
           <div className="set-narrow">
             <div className="im-title" style={{ paddingRight: 36 }}>
               <div>
-                <h2 className="set-h">Apps &amp; Tools</h2>
+                <h2 className="set-h">Apps</h2>
                 <p className="set-intro">Apps and MCP servers your crew can use, whichever AI they run on. Turn them on per crew member.</p>
               </div>
               <button className="btn small row" style={{ gap: 6 }} onClick={() => setSel('new')} data-add-mcp>
@@ -408,7 +474,7 @@ function CliBridgeCard() {
   return (
     <div style={{ marginTop: 18 }}>
       <div className="gcap">
-        <span>Terminal &amp; external agents</span>
+        <span>{isMac ? 'Terminal' : 'Command line'} &amp; external agents</span>
         <span>Local bridge</span>
       </div>
       <div className="group">
@@ -453,7 +519,7 @@ function removeServer(s: McpServer, then?: () => void) {
   confirmFirst({
     title: `Remove ${s.name}?`,
     body:
-      s.auth === 'oauth' ? <>It's removed from every crew member, and <b>your sign-in is deleted from this Mac</b>.</>
+      s.auth === 'oauth' ? <>It's removed from every crew member, and <b>your sign-in is deleted from this {MAC}</b>.</>
       : s.secrets.length ? <>It's removed from every crew member, and <b>its saved {s.secrets.length === 1 ? 'secret is' : 'secrets are'} deleted</b>.</>
       : "It's removed from every crew member.",
     action: 'Remove',
@@ -506,7 +572,7 @@ function SecretRow({ label, saved, onSave, onRemove, placeholder }: { label: str
   return (
     <div className="grow">
       <span className={'lbl' + (label === 'Token' ? '' : ' mono')} style={label === 'Token' ? undefined : { fontSize: 13 }}>{label}</span>
-      <span style={{ flex: 1, color: 'var(--ink2)', fontSize: 14 }}>{saved ? 'Saved in Keychain' : 'Not set'}</span>
+      <span style={{ flex: 1, color: 'var(--ink2)', fontSize: 14 }}>{saved ? `Saved in ${vault('Keychain')}` : 'Not set'}</span>
       {saved && onRemove && <button className="btn small quiet" onClick={onRemove}>Remove</button>}
       <button className={'btn small' + (saved ? ' quiet' : '')} onClick={() => setEditing(true)}>{saved ? 'Change' : 'Add'}</button>
     </div>
@@ -577,7 +643,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
           </div>
         )}
         <div>
-          <div className="gcap"><span>Connection</span>{s.kind === 'local' && <span>Runs on this Mac</span>}</div>
+          <div className="gcap"><span>Connection</span>{s.kind === 'local' && <span>Runs on this {MAC}</span>}</div>
           <div className="group">
             {s.kind === 'remote' && s.auth ? (
               <>
@@ -592,7 +658,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
                       onClick={() =>
                         confirmFirst({
                           title: `Sign out of ${s.name}?`,
-                          body: `Your sign-in is deleted from this Mac. Agents can't use ${s.name} until you sign in again.`,
+                          body: `Your sign-in is deleted from this ${MAC}. Agents can't use ${s.name} until you sign in again.`,
                           action: 'Sign out',
                           done: `Signed out of ${s.name}`,
                           run: () => api('POST', `/api/mcp/${s.id}/sign-out`),
@@ -653,7 +719,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
             )}
           </div>
           {s.kind === 'local' && <p className="faint set-note">Secrets are passed to the program as environment variables.</p>}
-          {s.auth === 'oauth' && <p className="faint set-note">Your sign-in is kept in the macOS Keychain. Agents never see it. Signing out removes it from this Mac.</p>}
+          {s.auth === 'oauth' && <p className="faint set-note">Your sign-in is kept in {vault('the macOS Keychain')}. Agents never see it. Signing out removes it from this {MAC}.</p>}
         </div>
         <div className="set-two">
           <div>
@@ -794,7 +860,7 @@ function AddServer({ ctx, initial, onBack, onAdded }: { ctx: Ctx; initial: AddKi
                 <span className="faint" style={{ fontSize: 13 }}>Optional</span>
               </div>
             </div>
-            <p className="faint set-note">Leave the token empty if the server has a sign-in: you can sign in after adding it. A token is saved in your Keychain and sent as the Authorization header. Agents never see it.</p>
+            <p className="faint set-note">Leave the token empty if the server has a sign-in: you can sign in after adding it. A token is saved in {vault('your Keychain')} and sent as the Authorization header. Agents never see it.</p>
           </>
         )}
         {kind === 'cmd' && (
@@ -821,7 +887,7 @@ function AddServer({ ctx, initial, onBack, onAdded }: { ctx: Ctx; initial: AddKi
                 <span>Add a secret</span>
               </button>
             </div>
-            <p className="muted set-note">This runs on your Mac with your access to files. Only add commands you trust.</p>
+            <p className="muted set-note">This runs on your {MAC} with your access to files. Only add commands you trust.</p>
           </>
         )}
         {kind === 'json' && (
@@ -842,7 +908,7 @@ function AddServer({ ctx, initial, onBack, onAdded }: { ctx: Ctx; initial: AddKi
               </div>
             </div>
             <p className="faint set-note">
-              {json.trim() && found === null ? "That isn't valid JSON yet." : 'The format most MCP servers show in their setup steps. Env and header values go to your Keychain.'}
+              {json.trim() && found === null ? "That isn't valid JSON yet." : `The format most MCP servers show in their setup steps. Env and header values go to ${vault('your Keychain')}.`}
             </p>
           </>
         )}
@@ -939,7 +1005,7 @@ function DeveloperSettings({ ctx }: { ctx: Ctx }) {
           <label className="grow cm-share">
             <span className="frow-name">
               <b>Record raw requests</b>
-              <span className="dev-wrap">Saves every request the app sends to Claude and every reply, on this Mac only. Turns itself off after 24 hours.{ctx.acc.claude.via === 'claude-code' ? ' Runs on your Claude Code sign-in are not recorded.' : ''}</span>
+              <span className="dev-wrap">Saves every request the app sends to Claude and every reply, on this {MAC} only. Turns itself off after 24 hours.{ctx.acc.claude.via === 'claude-code' ? ' Runs on your Claude Code sign-in are not recorded.' : ''}</span>
             </span>
             <input type="checkbox" role="switch" className="cm-switch" checked={v.recording} onChange={(e) => patch({ recording: e.target.checked })} />
           </label>
@@ -969,14 +1035,14 @@ function DeveloperSettings({ ctx }: { ctx: Ctx }) {
                 {v.recording && v.until ? ' · ' + stopsIn(v.until) : ''}
               </span>
             </span>
-            <button className="btn small quiet" onClick={() => void ctx.run(() => api('POST', '/api/dev/show'))}>Show in Finder</button>
+            <button className="btn small quiet" onClick={() => void ctx.run(() => api('POST', '/api/dev/show'))}>{SHOW_IN_FINDER}</button>
             {v.runs > 0 && (
               <button
                 className="btn small quiet danger-text"
                 onClick={() =>
                   confirmFirst({
                     title: 'Delete all recordings?',
-                    body: <>Every saved request and reply is deleted from this Mac. <b>Your chats stay.</b></>,
+                    body: <>Every saved request and reply is deleted from this {MAC}. <b>Your chats stay.</b></>,
                     action: 'Delete',
                     done: 'Deleted recordings',
                     run: async () => setV(await api<DevView>('DELETE', '/api/dev/recordings')),
@@ -1010,7 +1076,7 @@ function YourData({ ctx }: { ctx: Ctx }) {
       run: () => api('POST', '/api/delete-everything', { confirm: 'delete' }),
     });
   return (
-    <div data-your-data style={{ marginBottom: 22 }}>
+    <div data-your-data>
       <div className="gcap"><span>Your data</span></div>
       <div className="group">
         <div className="grow">
@@ -1018,7 +1084,7 @@ function YourData({ ctx }: { ctx: Ctx }) {
           <button className="btn small" onClick={exportAll}>Export</button>
         </div>
         <div className="grow">
-          <span className="frow-name"><b>Delete everything</b><span>Removes your whole crew from this Mac. Your folders and branches stay.</span></span>
+          <span className="frow-name"><b>Delete everything</b><span>Removes your whole crew from this {MAC}. Your folders and branches stay.</span></span>
           <button className="btn small quiet danger-text" disabled={n === 0} onClick={deleteAll}>Delete…</button>
         </div>
       </div>

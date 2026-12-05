@@ -60,7 +60,10 @@ const PAGE_SCRIPT = `(function(){
   var finder = null;
   window.addEventListener('keydown', function (e) {
     var k = (e.key || '').toLowerCase();
-    if (!e.metaKey || e.altKey || e.ctrlKey || (k !== 'f' && k !== 'g')) return;
+    // The shortcut key: Command on a Mac, Ctrl on Windows.
+    var mac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+    var mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey || (k !== 'f' && k !== 'g')) return;
     e.preventDefault();
     e.stopPropagation();
     parent.postMessage({ aoPage: 'findKey', key: k, shift: e.shiftKey }, '*');

@@ -1,17 +1,17 @@
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort } from '../shared/types';
+import type { AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort, InstallProgress } from '../shared/types';
 import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, menuModels, pickEffort, pickModel } from '../shared/types';
-import { PlanUsageGroups } from './usage';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { confirmFirst, copyText, openMenu, toast } from './menu';
-import { INSTALL_PLAN, type InstallPlan } from '../shared/install-plan';
+import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
+import { InstallBar, InstallWait } from './install-bar';
 import { EffortSlider, Icon, effortLabel } from './ui';
-import { ClaudeCodeUpdate } from './dialogs';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
 import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
 import { Foam } from './surf';
+import { isWindows, vault, MAC, TERMINAL } from './platform';
 
 /**
  * Main agents in the UI: who does a project's work. Claude, ChatGPT (through Codex), Grok (Grok Build), Gemini
@@ -29,9 +29,9 @@ const KEY_HELP: Record<AgentId, { href: string; label: string; placeholder: stri
 };
 /** What the plan sign-in uses, in the maker's words. */
 const PLAN: Partial<Record<AgentId, { button: string; text: string }>> = {
-  claude: { button: 'Sign in with Claude Code', text: 'Uses your Pro or Max plan through Claude Code on this Mac. You sign in to Claude Code in Terminal; the app never sees it.' },
+  claude: { button: 'Sign in with Claude Code', text: `Uses your Pro or Max plan through Claude Code on this ${MAC}. You sign in to Claude Code in ${TERMINAL}; the app never sees it.` },
   codex: { button: 'Sign in with ChatGPT', text: 'Uses your ChatGPT plan. Codex opens your browser and keeps the sign-in itself; the app never sees it.' },
-  grok: { button: 'Sign in with Grok', text: 'Uses your SuperGrok or X Premium+ plan. Grok Build signs you in, in Terminal, and keeps the sign-in itself.' },
+  grok: { button: 'Sign in with Grok', text: `Uses your Grok Build, SuperGrok or X Premium+ plan. Grok Build signs you in, in ${TERMINAL}, and keeps the sign-in itself.` },
   antigravity: { button: 'Sign in with Google', text: 'Uses your Google AI Pro or Ultra plan. Antigravity CLI opens your browser and keeps the sign-in itself; the app never sees it.' },
 };
 
@@ -50,9 +50,12 @@ let pollTimer: number | undefined;
 const agentSubs = new Set<() => void>();
 const agentsChanged = () => {
   agentSubs.forEach((f) => f());
-  // While a sign-in is under way or an AI is being asked for its models, look again shortly.
-  const busy = !!agentsView?.agents.some((a) => a.waiting || a.modelsChecking);
-  if (busy && agentUsers && pollTimer === undefined) pollTimer = window.setInterval(() => void loadAgents(), 2000);
+  // While an interactive sign-in or install is under way, look again shortly (model refreshes push over SSE).
+  const busy = !!agentsView?.agents.some((a) => a.waiting);
+  if (busy && agentUsers && pollTimer === undefined)
+    pollTimer = window.setInterval(() => {
+      if (!document.hidden) void loadAgents();
+    }, 2000);
   if ((!busy || !agentUsers) && pollTimer !== undefined) (clearInterval(pollTimer), (pollTimer = undefined));
 };
 function setAgentsView(v: AgentsView) {
@@ -225,6 +228,7 @@ export function AgentMark({ id, big }: { id: AgentId; big?: boolean }) {
 /** Settings, Agents and models: one row per agent, its status, how to connect it, and the dot for the default. */
 export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   const { view, setView, load, error } = useAgents();
+  const [adding, setAdding] = useState(false);
   if (!view) {
     if (error) {
       const msg = /\bENOEXEC\b/.test(error) ? "A program file couldn't be started (it may be incomplete from an update). Try again or reinstall Claude Code." : error;
@@ -249,32 +253,43 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   }
   const act = (fn: () => Promise<AgentsView>) => ctx.run(async () => setView(await fn()));
   const setDefault = (id: AgentId) => act(() => api('POST', '/api/agents/default', { agent: id }));
+  const connected = view.agents.filter((a) => a.ready || !!a.waiting || a.broken || a.retry);
+  const rest = view.agents.filter((a) => !connected.includes(a));
+  const row = (a: (typeof view.agents)[number]) => (
+    <AgentRow key={a.id} ctx={ctx} a={a} isDefault={view.default === a.id} onDefault={() => void setDefault(a.id)} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />
+  );
   return (
     <section className="im-kind" aria-label="Your AI" data-main-agents>
-      <PlanUsageGroups ctx={ctx} />
       <div>
         <div className="gcap"><span>Connected AIs</span><span>Default</span></div>
         <div className="group" role="radiogroup" aria-label="Your AI">
-          {view.agents.map((a) => (
-            <AgentRow key={a.id} ctx={ctx} a={a} isDefault={view.default === a.id} recommend={view.default === a.id && !view.agents.some((x) => x.ready)} onDefault={() => void setDefault(a.id)} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />
-          ))}
+          {connected.map(row)}
+          {rest.length > 0 && (
+            <button type="button" className="grow" aria-expanded={adding} onClick={() => setAdding((v) => !v)} data-add-ai>
+              <Icon name="plus" size={16} />
+              <span className="frow-name"><b>Add another AI</b></span>
+              <span className="faint">{rest.length}</span>
+            </button>
+          )}
+          {adding && rest.map(row)}
         </div>
-        {view.agents.find((a) => a.id === 'claude' && a.plan) && <ClaudeUpdateRow ctx={ctx} />}
       </div>
-      <p className="ag-foot">Keys stay in your Mac Keychain. Plan sign-ins stay inside each AI's own program; Surfers never sees them.</p>
+      <p className="ag-foot">Keys stay in {vault('your Mac Keychain')}. Plan sign-ins stay inside each AI's own program; Surfers never sees them.</p>
     </section>
   );
 }
 
-function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; isDefault: boolean; recommend?: boolean; onDefault: () => void; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
+function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; isDefault: boolean; onDefault: () => void; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
   const name = agentLabel(a.id);
   const install = () => act(() => api('POST', `/api/agents/${a.id}/install`));
   const reinstall = () => act(() => api('POST', `/api/agents/${a.id}/install`, { program: true }));
+  const upgrade = () => act(() => api('POST', `/api/agents/${a.id}/install`, { upgrade: true }));
   const cancel = () => act(() => api('DELETE', `/api/agents/${a.id}/sign-in`));
   const claudeVia = ctx.acc.claude.via;
   const menu = (x: number, y: number, el: HTMLElement | null) => {
     const items: Parameters<typeof openMenu>[2] = [];
     items.push({ label: 'Check for new models', run: () => void act(() => api('POST', `/api/agents/${a.id}/models`)).then((ok) => ok && toast(`${name}’s models are up to date`)) });
+    if (a.upgrade && a.waiting !== 'install') items.push({ label: a.upgrade.label, run: () => void upgrade() });
     if (a.canPlan && a.canKey) items.push({ label: a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'Use an API key instead…' : 'Use my plan instead…', run: () => onConnect(a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'key' : 'plan') });
     if (a.id === 'claude' && claudeVia === 'api-key' && a.key) items.push({ label: 'Change API key…', run: () => onConnect('key') });
     if ((a.plan && a.id !== 'claude') || a.key) items.push('-');
@@ -295,7 +310,7 @@ function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload
     const sharedGemini = a.id === 'gemini' || a.id === 'antigravity';
     confirmFirst({
       title: `Remove the ${KEY_HELP[a.id].maker} API key?`,
-      body: <>It's deleted from your Keychain.{sharedGemini ? ' Gemini and Antigravity share this key, so removing it affects both.' : ''}{a.id === 'codex' && ctx.acc.images ? ' Images that use the OpenAI key stop too.' : ''}{a.plan ? '' : ` Messages to projects on ${name} wait until you connect it again or switch them.`}</>,
+      body: <>It's deleted from {vault('your Keychain')}.{sharedGemini ? ' Gemini and Antigravity share this key, so removing it affects both.' : ''}{a.id === 'codex' && ctx.acc.images ? ' Images that use the OpenAI key stop too.' : ''}{a.plan ? '' : ` Messages to projects on ${name} wait until you connect it again or switch them.`}</>,
       action: 'Remove',
       run: async () => {
         await api('DELETE', `/api/accounts/${k}`);
@@ -309,7 +324,14 @@ function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload
   let buttons: JSX.Element;
   if (a.waiting === 'sign-in') buttons = <button className="btn small quiet" onClick={() => void cancel()}>Cancel</button>;
   else if (a.waiting === 'install') buttons = <></>;
-  else if (a.ready) buttons = <></>;
+  else if (a.ready)
+    buttons = a.upgrade ? (
+      <button className="btn small quiet" title={a.upgrade.note} onClick={() => void upgrade()} data-agent-upgrade={a.id}>
+        {a.upgrade.label}
+      </button>
+    ) : (
+      <></>
+    );
   else if (a.broken)
     buttons = (
       <>
@@ -317,14 +339,19 @@ function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload
         <button className="btn small" onClick={() => void reinstall()}>Reinstall</button>
       </>
     );
-  else if (a.retry) buttons = <button className="btn small" onClick={() => void install()}>Try again</button>;
+  else if (a.retry) buttons = <button className="btn small" onClick={() => void (a.setup?.kind === 'upgrade' ? upgrade() : install())}>Try again</button>;
   else
     // Same two ways in for every AI: your plan, or an API key. Connect installs the program first when it's missing.
-    // Quiet on every row (one primary per group): filled only on the default while nothing is connected yet.
+    // The same quiet buttons on every row: no AI is put ahead of the others (the owner's pick, 2026-12-03).
     buttons = (
       <>
-        {a.canKey && <button className={'btn small' + (recommend && !a.canPlan ? '' : ' quiet')} onClick={() => onConnect('key')}>Add API key</button>}
-        {a.canPlan && <button className={'btn small' + (recommend ? '' : ' quiet')} onClick={() => onConnect('plan')}>Use my plan</button>}
+        {a.upgrade && (
+          <button className="btn small quiet" title={a.upgrade.note} onClick={() => void upgrade()} data-agent-upgrade={a.id}>
+            {a.upgrade.label}
+          </button>
+        )}
+        {a.canKey && <button className="btn small quiet" onClick={() => onConnect('key')}>Add API key</button>}
+        {a.canPlan && <button className="btn small quiet" onClick={() => onConnect('plan')}>Use my plan</button>}
       </>
     );
   const hasMenu = a.ready;
@@ -334,6 +361,7 @@ function AgentRow({ ctx, a, isDefault, recommend, onDefault, onConnect, onReload
       <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
         <b>{name}</b>
         <StatusLine a={a} />
+        {a.waiting === 'install' && <InstallBar p={a.progress} label={`${a.setup?.kind === 'upgrade' ? 'Upgrading' : 'Installing'} ${AGENTS[a.id].program}`} />}
       </span>
       {buttons}
       {hasMenu && (
@@ -428,7 +456,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   };
   const needsInstall = claude ? !!cc && (!cc.path || !!cc.broken) : !a.installed && a.id !== 'codex';
   // Claude on an API key needs no Claude Code of yours (the app downloads its own), so only the plan asks to install.
-  const installPlan = INSTALL_PLAN[a.id];
+  const installPlan = installPlans(isWindows)[a.id];
   const showInstall = needsInstall && !!installPlan && (!claude || pick === 'plan');
   const [installClicked, setInstallClicked] = useState(false);
   const installing = installClicked || a.setup?.state === 'installing';
@@ -475,12 +503,8 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
       await ctx.refreshAcc();
       return (next = await api<AgentsView>('GET', '/api/agents'));
     });
-    if (ok && wasReady) done();
-    // Claude Code is downloading: the row shows how far, and Claude connects by itself when it's done.
-    else if (ok && next?.agents.find((x) => x.id === a.id)?.waiting === 'install') {
-      toast('Downloading Claude Code. Claude connects when it’s done.');
-      onClose();
-    }
+    // Claude Code downloading after the key: the sheet stays open on its bar (fetching) and closes when Claude connects.
+    if (ok && wasReady && next?.agents.find((x) => x.id === a.id)?.waiting !== 'install') done();
   };
   // Busy from the click on, before the server answers; clicks while busy or waiting do nothing.
   const signIn = async () => {
@@ -515,10 +539,19 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
     else void go(() => api('DELETE', `/api/agents/${a.id}/sign-in`));
   };
   const keyName = help.keyName || help.maker + ' API key';
-  const planText = claude && cc?.signedIn ? 'Claude Code on this Mac is already signed in. Projects on Claude use your plan from now on.' : PLAN[a.id]?.text;
+  const planText = claude && cc?.signedIn ? `Claude Code on this ${MAC} is already signed in. Projects on Claude use your plan from now on.` : PLAN[a.id]?.text;
   const onPlan = pick === 'plan';
   const risk = PLAN_RISK[a.id];
   const [riskSeen] = useState(() => !!risk && localStorage.getItem(planRiskSeenKey(a.id)) === '1');
+  // The app is downloading the program itself (Codex before ChatGPT's sign-in, Claude Code after you save a key):
+  // the sheet stays on the bar until it's there, then goes on (to the browser, or to "connected").
+  const fetching = a.waiting === 'install' && !showInstall;
+  // Already connected and changing the key: nothing else closes the sheet once the download is in.
+  const [fetched, setFetched] = useState(false);
+  useEffect(() => {
+    if (fetching) setFetched(true);
+    else if (fetched && a.ready && wasReady) done();
+  }, [fetching, a.ready]);
   const showRisk = !!risk && !riskSeen && onPlan && !showInstall && stage !== 'waiting' && !(claude && cc?.signedIn && a.plan);
 
   if (stage === 'connected')
@@ -538,7 +571,9 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   return (
     <ConnectLayer onClose={onClose} name={name} id={a.id} stage={onPlan ? stage : 'choose'}>
       <h2 className="ag-sheet-h"><AgentMark id={a.id} big />Connect {name}</h2>
-      {onPlan && stage === 'waiting' ? (
+      {fetching ? (
+        <InstallWait program={AGENTS[a.id].program} p={a.progress} from={a.id === 'codex' ? 'From OpenAI’s releases on GitHub' : 'From registry.npmjs.org'} />
+      ) : onPlan && stage === 'waiting' ? (
         <div className="ag-wait" data-sign-in-wait>
           <b>{waitLine(a.id)}</b>
           <span className="cm-bar indet" style={{ width: '100%' }} role="progressbar" aria-label="Waiting for sign-in"><span /></span>
@@ -553,7 +588,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
             </div>
           )}
           {showInstall && !claude ? (
-            <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.setup?.progress} />
+            <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.progress} />
           ) : a.canPlan ? (
             <div className="im-opts" role="radiogroup" aria-label="How to connect">
               <button role="radio" aria-checked={onPlan} className="im-opt" disabled={stage === 'starting'} onClick={() => setPick('plan')}>
@@ -562,11 +597,11 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
               </button>
               <button role="radio" aria-checked={!onPlan} className="im-opt" disabled={stage === 'starting'} onClick={() => setPick('key')}>
                 <span className="cm-radio" />
-                <span><b>{keyName}</b><span>Pay per use, billed by {help.maker}. Saved in your Mac's Keychain.</span></span>
+                <span><b>{keyName}</b><span>Pay per use, billed by {help.maker}. Saved in {vault('your Mac’s Keychain')}.</span></span>
               </button>
             </div>
           ) : (
-            <p style={{ fontSize: 13, margin: 0 }}>Paste a {keyName}. It's billed by {help.maker} and saved in your Mac's Keychain.{a.id === 'gemini' && ' Google no longer lets Gemini CLI use a Google AI Pro or Ultra plan, so a key is the only way here. Antigravity can use your plan.'}{a.id === 'antigravity' && ' It’s the same key Gemini uses.'}</p>
+            <p style={{ fontSize: 13, margin: 0 }}>Paste a {keyName}. It's billed by {help.maker} and saved in {vault('your Mac’s Keychain')}.{a.id === 'gemini' && ' Google no longer lets Gemini CLI use a Google AI Pro or Ultra plan, so a key is the only way here. Antigravity can use your plan.'}{a.id === 'antigravity' && ' It’s the same key Gemini uses.'}</p>
           )}
           {showRisk && (
             <div className="ag-risk" role="note" data-plan-risk>
@@ -574,7 +609,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
               <span>{risk!.text}</span>
             </div>
           )}
-          {showInstall && claude && <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.setup?.progress} />}
+          {showInstall && claude && <InstallStep id={a.id} plan={installPlan!} installing={installing} failed={installFailed} error={a.setup?.error} progress={a.progress} />}
           {!showInstall && !onPlan && (
             <div className="group">
               <div className="grow">
@@ -592,13 +627,15 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
           )}
           {claude && !onPlan && cc && (
             <p className={'ag-cc-note' + (cc.path || cc.appCopy ? ' found' : '')}>
-              {cc.path ? `Uses Claude Code already on this Mac${cc.version ? ` (${cc.version})` : ''}.` : cc.appCopy ? 'Uses the copy of Claude Code the app downloaded.' : 'Claude Code isn’t on this Mac. The app downloads it (about 140 MB) after you save the key.'}
+              {cc.path ? `Uses Claude Code already on this ${MAC}${cc.version ? ` (${cc.version})` : ''}.` : cc.appCopy ? 'Uses the copy of Claude Code the app downloaded.' : `Claude Code isn’t on this ${MAC}. The app downloads it (about 140 MB) after you save the key.`}
             </p>
           )}
         </>
       )}
       <div className="mcp-sheet-foot">
-        {onPlan && stage === 'waiting' ? (
+        {fetching ? (
+          <button className="btn small quiet" onClick={onClose}>Close</button>
+        ) : onPlan && stage === 'waiting' ? (
           <>
             <button className="btn small quiet" onClick={cancelSignIn}>Cancel</button>
             {a.id === 'codex' && <button className="btn small" onClick={() => void ctx.run(() => api('POST', '/api/accounts/openai/open'))}>Open browser again</button>}
@@ -641,24 +678,13 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
  * click), then a progress bar while the app installs it, or why it couldn't with the maker's command to run by hand
  * and their install guide. The sheet's foot holds the Install / Try again button.
  */
-function InstallStep({ id, plan, installing, failed, error, progress }: { id: AgentId; plan: InstallPlan; installing: boolean; failed: boolean; error?: string; progress?: number }) {
+function InstallStep({ id, plan, installing, failed, error, progress }: { id: AgentId; plan: InstallPlan; installing: boolean; failed: boolean; error?: string; progress?: InstallProgress }) {
   const [yourself, setYourself] = useState(false);
   const program = AGENTS[id].program;
-  if (installing)
-    return (
-      <div className="ag-wait" data-install-progress>
-        <b>{progress !== undefined ? `Downloading ${program}… ${progress}%` : `Installing ${program}…`}</b>
-        {progress !== undefined ? (
-          <span className="cm-bar" style={{ width: '100%' }} role="progressbar" aria-label={`Installing ${program}`} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${progress}%` }} /></span>
-        ) : (
-          <span className="cm-bar indet" style={{ width: '100%' }} role="progressbar" aria-label={`Installing ${program}`}><span /></span>
-        )}
-        <span className="faint">{plan.from}. You can close this: it keeps going, and Settings shows how far it’s got.</span>
-      </div>
-    );
+  if (installing) return <InstallWait program={program} p={progress} from={plan.from} />;
   const byHand = (
     <div className="ag-byhand">
-      <span>{failed ? 'Or install it yourself in Terminal, then come back:' : 'Run this in Terminal, then come back:'}</span>
+      <span>{failed ? `Or install it yourself in ${installShell(isWindows)}, then come back:` : `Run this in ${installShell(isWindows)}, then come back:`}</span>
       <CommandLine text={plan.yourself} />
       <a className="faint" href={plan.docs} target="_blank" rel="noreferrer">{AGENTS[id].maker}’s install guide</a>
     </div>
@@ -676,7 +702,7 @@ function InstallStep({ id, plan, installing, failed, error, progress }: { id: Ag
   return (
     <>
       <div className="ag-connect" data-install-needed>
-        <span className="t">{program} isn’t on this Mac yet. {agentLabel(id)} needs it to run.</span>
+        <span className="t">{program} isn’t on this {MAC} yet. {agentLabel(id)} needs it to run.</span>
       </div>
       <div className="ag-what" data-install-plan>
         <b>What Install does</b>
@@ -718,11 +744,6 @@ function ConnectLayer({ id, name, stage, onClose, children }: { id: AgentId; nam
       </div>
     </div>
   );
-}
-
-/** Only when a newer Claude Code is out: the versions and Update, under the list, while Claude runs on your plan. */
-function ClaudeUpdateRow({ ctx }: { ctx: Ctx }) {
-  return <ClaudeCodeUpdate ctx={ctx} />;
 }
 
 /**

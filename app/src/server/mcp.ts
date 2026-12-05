@@ -6,6 +6,7 @@
  * its tools so you can set Allow, Ask or Block per tool.
  */
 // The MCP client SDK is loaded when a server is first checked (probeServer), not at start (over 100 ms).
+import fs from 'node:fs';
 import type { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 let HttpErrorClass: typeof StreamableHTTPError | undefined;
 import type { FoundMcpView, McpCatalogView, McpServer, McpTool, McpToolRule, McpUseBy, Project } from '../shared/types.js';
@@ -17,6 +18,7 @@ import { alreadyHave, findToolServers, foundView } from './mcp-import.js';
 import { CALLBACK_PORTS, McpOAuth, NeedsSignIn, redirectUri, type SignInTarget } from './mcp-oauth.js';
 import type { GoogleBroker } from './google-relay.js';
 import { GrafanaProgram, checkGrafana, grafanaEnv, grafanaSettings, type GrafanaInput } from './grafana-mcp.js';
+import { findProgramFile, MAC } from './platform.js';
 
 const GOOGLE_CLIENT = 'mcp:google-client' as const;
 
@@ -64,7 +66,9 @@ export interface McpPatch {
 }
 
 /** Splits a command line the way a shell would for plain words and quotes. No variables, pipes or globs. */
-export function splitCommand(line: string): string[] {
+export function splitCommand(line: string, win = process.platform === 'win32'): string[] {
+  // Windows paths are full of backslashes (C:\tools\server.exe), so there a backslash only escapes a quote or a space.
+  const escapes = (next: string) => !win || next === '"' || next === "'" || /\s/.test(next);
   const out: string[] = [];
   let cur = '';
   let quote: '"' | "'" | null = null;
@@ -73,12 +77,12 @@ export function splitCommand(line: string): string[] {
     const c = line[i];
     if (quote) {
       if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"' && i + 1 < line.length) cur += line[++i];
+      else if (c === '\\' && quote === '"' && i + 1 < line.length && (!win || line[i + 1] === '"')) cur += line[++i];
       else cur += c;
     } else if (c === '"' || c === "'") {
       quote = c;
       has = true;
-    } else if (c === '\\' && i + 1 < line.length) {
+    } else if (c === '\\' && i + 1 < line.length && escapes(line[i + 1])) {
       cur += line[++i];
       has = true;
     } else if (/\s/.test(c)) {
@@ -112,6 +116,31 @@ function cleanKey(k: string): string {
 export function parseToolName(name: string): { key: string; tool: string } | null {
   const m = name.match(/^mcp__([a-z0-9_-]+?)__(.+)$/);
   return m ? { key: m[1], tool: m[2] } : null;
+}
+
+/**
+ * A local server's command as an agent's program can start it. On Windows npx, uvx and friends are script wrappers
+ * (npx.cmd), which nothing starts by a bare name: they go through cmd.exe, by their full path. Unchanged on a Mac.
+ */
+export function winCommand(
+  command: string,
+  args: string[],
+  find: (name: string) => string | undefined = findProgramFile,
+  win = process.platform === 'win32',
+  exists: (file: string) => boolean = fs.existsSync,
+): { command: string; args: string[] } {
+  if (!win) return { command, args };
+  const file = /[\\/]/.test(command) ? command : find(command);
+  if (!file) return { command, args };
+  // npx and npm are thin wrappers around a Node script next to node.exe. Started as Node itself they skip cmd.exe,
+  // which cuts a line at the first space in "C:\Program Files" once an argument has quotes too, and splits on & | ^ %.
+  const npm = /^(.*)[\\/](npx|npm)\.cmd$/i.exec(file);
+  if (npm) {
+    const node = `${npm[1]}\\node.exe`;
+    const cli = `${npm[1]}\\node_modules\\npm\\bin\\${npm[2].toLowerCase()}-cli.js`;
+    if (exists(node) && exists(cli)) return { command: node, args: [cli, ...args] };
+  }
+  return /\.(cmd|bat)$/i.test(file) ? { command: process.env.comspec || 'cmd.exe', args: ['/d', '/c', file, ...args] } : { command: file, args };
 }
 
 export class McpLibrary {
@@ -657,7 +686,7 @@ export class McpLibrary {
       if (v !== undefined) values[k] = v;
     }
     // Apps opened from Finder get a bare PATH, so add the usual places for npx, uvx and friends.
-    if (s.kind === 'local') return { type: 'stdio', command: s.command!, args: s.args || [], env: { PATH: toolEnv().PATH || '', ...values } };
+    if (s.kind === 'local') return { type: 'stdio', ...winCommand(s.command!, s.args || []), env: { PATH: toolEnv().PATH || '', ...values } };
     return { type: s.transport || 'http', url: s.url!, headers: values };
   }
 
@@ -683,7 +712,7 @@ function checkUrl(u: unknown): string {
     throw new HttpError(400, 'Paste the full URL, starting with https://');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname))) {
-    throw new HttpError(400, 'Use an https:// URL (plain http only works for this Mac)');
+    throw new HttpError(400, `Use an https:// URL (plain http only works for this ${MAC})`);
   }
   return url.toString();
 }
@@ -700,7 +729,8 @@ function googleSetupHint(s: McpServer): string {
 
 function shortError(msg: string): string {
   const line = msg.split('\n').map((l) => l.trim()).filter(Boolean).pop() || msg;
-  if (/ENOENT/.test(msg)) return "Couldn't find that command on this Mac";
+  // Windows says it in cmd.exe's words when the command went through a .cmd wrapper.
+  if (/ENOENT|is not recognized as an internal or external command/.test(msg)) return `Couldn't find that command on this ${MAC}`;
   if (/ECONNREFUSED|ENOTFOUND|fetch failed/i.test(msg)) return "Couldn't reach the server";
   if (/timed out/i.test(msg)) return 'No answer after 20 seconds';
   return line.length > 160 ? line.slice(0, 157) + '…' : line;

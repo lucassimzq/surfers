@@ -14,23 +14,37 @@ import type { Message, Project, PullRequest, Task } from './types.js';
 
 export interface TaskMeta {
   text: string;
+  /** A Lucide icon name that stands for the words left out of text (see stepLook, endLook). */
+  icon?: string;
+  /** The full words, for the hover tip and screen readers, when the icon replaced some of them. */
+  tip?: string;
   /** Ready with a pull request: shown as a chip, green when it is ready to merge. */
   pr?: { text: string; tone: PrTone };
 }
 
-/** Plain words for a raw step line ("Ran npm test -- --run" → "Running tests"). */
+/** Classifies a raw shell command into a short plain-English activity phrase. */
+function shellActivity(cmd: string): string {
+  if (/\b(test|tests|vitest|jest|pytest|mocha|playwright|e2e|make check|xcodebuild test)\b/.test(cmd)) return 'Running tests';
+  if (/^(git|gh)\b/.test(cmd) || /\b(git|gh)\s+(status|diff|log|branch|checkout|commit|push|pull|merge|pr)\b/.test(cmd)) return 'Using git';
+  if (/\b(npm|pnpm|yarn|bun)\s+(i|install|ci|add)\b|\bpip install\b|\bbrew install\b/.test(cmd)) return 'Installing packages';
+  if (/\b(build|tsc|vite build|cargo build|make app)\b/.test(cmd)) return 'Building';
+  if (/\b(lint|eslint|prettier)\b/.test(cmd)) return 'Checking the code';
+  return 'Running commands';
+}
+
+/** Plain words for a raw step line ("Ran npm test -- --run" → "Running tests", "Running cmd='...'" → "Running commands"). */
 export function activityOf(step: string): string {
-  const s = step.trim().replace(/[.]+$/, '');
+  const s = step.trim().replace(/[.…]+$/, '');
+  if (!s) return '';
   let m: RegExpMatchArray | null;
-  if ((m = s.match(/^Ran\s+(.*)$/s))) {
-    const cmd = m[1];
-    if (/\b(test|tests|vitest|jest|pytest|mocha|playwright|e2e|make check|xcodebuild test)\b/.test(cmd)) return 'Running tests';
-    if (/^(git|gh)\b/.test(cmd)) return 'Using git';
-    if (/\b(npm|pnpm|yarn|bun)\s+(i|install|ci|add)\b|\bpip install\b|\bbrew install\b/.test(cmd)) return 'Installing packages';
-    if (/\b(build|tsc|vite build|cargo build|make app)\b/.test(cmd)) return 'Building';
-    if (/\b(lint|eslint|prettier)\b/.test(cmd)) return 'Checking the code';
-    return 'Running commands';
+  if ((m = s.match(/^Ran\s+(.*)$/s))) return shellActivity(m[1]);
+  // ACP / CLI raw tool titles like "Running cmd='cd ... && ...'" or "Run cd /Users/..." or "Running bash ..."
+  if ((m = s.match(/^(?:Running|Run)\s+(?:cmd\s*=\s*['"]?(.+?)['"]?|command\s+(.+)|(?:cd|bash|sh|zsh|python|node|curl|grep|rg|ls|cat|find|git|gh|npm|pnpm|yarn)\b.*)$/is))) {
+    return shellActivity(m[1] || m[2] || s.replace(/^(?:Running|Run)\s+/i, ''));
   }
+  if (/\bcmd\s*=\s*['"]/.test(s)) return shellActivity(s.replace(/^.*?\bcmd\s*=\s*['"]?/, ''));
+  if (/^Run\s+mcp_/i.test(s)) return mcpActivity(s.replace(/^Run\s+mcp_/i, ''));
+  if ((m = s.match(/^Used\s+(.+?)\s+\(([^)]+)\)$/))) return mcpActivity(m[1], m[2]);
   if (/^Read\s+https?:/.test(s)) return 'Reading a web page';
   if (/^Read memory\b/.test(s)) return 'Reading memory';
   if (/^Read\s/.test(s)) return 'Reading files';
@@ -39,7 +53,115 @@ export function activityOf(step: string): string {
   if (/^Searched the web\b/.test(s)) return 'Searching the web';
   if (/^(Searched for|Looked for)\b/.test(s)) return 'Searching the code';
   if (/^Setting up its copy\b/.test(s)) return 'Setting up its copy';
+  if ((m = s.match(/^Made\s+[“"](.+?)[”"]$/))) return 'Updating ' + m[1];
+  if ((m = s.match(/^Opened\s+(.+?)\s+on the sandbox$/))) return 'Checking ' + m[1];
+  if (/^Read the (?:whole )?page on the sandbox$/.test(s)) return 'Reading a web page';
+  if (/on the sandbox$|^Looked at the sandbox|^Checked the sandbox|^Copied .+ from the sandbox$/.test(s)) return 'Using the sandbox';
+  if (/^(?:Saved|Changed|Removed)\b.*memory$/i.test(s)) return 'Updating memory';
+  if (/^Searched memory\b/.test(s)) return 'Checking memory';
+  if ((m = s.match(/^Started a task:\s*(.+)$/))) return 'Starting ' + clip(m[1], 44);
+  if ((m = s.match(/^Asked a helper to\s+(.+)$/))) return m[1].charAt(0).toUpperCase() + m[1].slice(1);
   return s;
+}
+
+/** Human-readable label for an internal or MCP tool name. */
+function mcpActivity(tool: string, server?: string): string {
+  const t = tool.toLowerCase().replace(/^surfers_/, '').replace(/_/g, ' ').trim();
+  if (/^data read\b/.test(t)) return 'Checking saved data';
+  if (/^data write\b/.test(t)) return 'Updating saved data';
+  if (/^(run background|check job|stop job)\b/.test(t)) return 'Running in the background';
+  if (/^ask crew\b/.test(t)) return 'Checking with crew';
+  if (/^(read|save|delete) skill\b/.test(t)) return 'Checking playbooks';
+  if (/^list prs\b/.test(t)) return 'Checking pull requests';
+  if (/^open pr\b/.test(t)) return 'Opening a pull request';
+  if (/^merge\b/.test(t)) return 'Merging changes';
+  if (/^show artifact\b/.test(t)) return 'Updating the page';
+  if (/^(read|search) memory\b/.test(t)) return 'Checking memory';
+  if (/^(remember|forget)\b/.test(t)) return 'Updating memory';
+  if (/^computer /.test(t)) return 'Using the sandbox';
+  if (/^(set plan|update checklist)\b/.test(t)) return 'Planning next steps';
+  if (server && server !== 'surfers') return `Using ${server}`;
+  return 'Using tools';
+}
+
+/**
+ * Clean, human-readable shimmer title for a live chat status line (never leaks raw shell commands,
+ * file paths, flags, or MCP tool identifiers).
+ */
+export function shimmerTitle(raw: string | undefined): string {
+  const s = (raw || '').trim().replace(/[\s.…:;,]+$/, '');
+  if (!s) return 'Thinking';
+  // Explicit web search query → keep it informative if short and clean.
+  const web = s.match(/^Searched the web for\s+[“"]?([^”"]+)[”"]?$/);
+  if (web && web[1] && web[1].length <= 44 && !/[|&;`]/.test(web[1])) return 'Searching ' + web[1].trim();
+  // Explicit web fetch URL → show host cleanly.
+  const url = s.match(/^Read\s+(https?:\/\/\S+)$/);
+  if (url) {
+    try {
+      const host = new URL(url[1]).host.replace(/^www\./, '');
+      if (host) return 'Reading ' + host;
+    } catch {}
+    return 'Reading a web page';
+  }
+  const clean = activityOf(s);
+  // Final safety net: if an unknown ACP tool title still looks like a shell command or raw path, soften it.
+  if (/\b(cmd=|&&|\|\||--[a-z])/i.test(clean) || /(?:^|\s)\/(?:Users|home|var|tmp|private)\//.test(clean)) {
+    return shellActivity(clean);
+  }
+  return clip(clean, 64) || 'Thinking';
+}
+
+/*
+ * Fewer words, more icons (owner's pick, 2026-12-03): a step in plain words (activityOf) becomes an icon and a short
+ * rest, like "Editing styles.css" → pencil + "styles.css". Steps with no fitting icon (a set_plan phase the agent
+ * named itself) keep their words. The phone's TaskLooks.stepLook is the same table: keep them in step.
+ */
+const STEP_LOOKS: [RegExp, string, string | null][] = [
+  [/^Running tests$/, 'flask-conical', 'Tests'],
+  [/^Using git$/, 'git-branch', 'Git'],
+  [/^Installing packages$/, 'package', 'Packages'],
+  [/^Building$/, 'hammer', 'Build'],
+  [/^Checking the code$/, 'list-checks', 'Checks'],
+  [/^Running commands$/, 'terminal', 'Commands'],
+  [/^Reading a web page$/, 'globe', 'Web page'],
+  [/^Reading memory$/, 'bookmark', 'Memory'],
+  [/^Reading files$/, 'book-open', 'Files'],
+  [/^Editing (.+)$/, 'pencil', null],
+  [/^Writing (.+)$/, 'file-plus', null],
+  [/^Searching the web$/, 'globe', 'Search'],
+  [/^Searching the code$/, 'search', 'Code'],
+  [/^Setting up its copy$/, 'wrench', 'Setup'],
+];
+
+/** A step in plain words as an icon and what is left: "Editing styles.css" → { icon: 'pencil', text: 'styles.css' }. */
+export function stepLook(doing: string): { icon?: string; text: string } {
+  for (const [re, icon, short] of STEP_LOOKS) {
+    const m = doing.match(re);
+    if (m) return { icon, text: short ?? m[1] };
+  }
+  return { text: doing };
+}
+
+/**
+ * A Ready task whose work is settled: "Merged #47 #48 #51" (up to three numbers, then +N), "Closed" or "Finished".
+ * The phone's BoardLook.settled says the same.
+ */
+export function settledLook(t: Task, prs: PullRequest[]): TaskMeta {
+  const kind = t.settled?.kind;
+  if (kind === 'finished') return { icon: 'circle-check', text: 'Finished', tip: 'Finished, nothing to merge' };
+  if (kind === 'closed') return { icon: 'circle-x', text: 'Closed', tip: 'Closed without merging' };
+  const nums = [...new Set(prs.filter((r) => prOfTask(r, t.id) && r.state === 'merged' && r.number).map((r) => r.number!))].sort((a, b) => a - b);
+  const shown = nums.slice(-3).map((n) => '#' + n).join(' ');
+  return { icon: 'git-merge', text: ['Merged', shown, nums.length > 3 ? '+' + (nums.length - 3) : ''].filter(Boolean).join(' '), tip: 'Merged' };
+}
+
+/** How a Resolved task ended, as an icon and its word: merged, closed or just resolved. */
+export function endLook(line: string | undefined): { icon: string; word: string } {
+  const how = (line || '').trim();
+  if (/^Merged\b/.test(how)) return { icon: 'git-merge', word: 'Merged' };
+  if (/^Closed without merging\b/.test(how)) return { icon: 'circle-x', word: 'Closed without merging' };
+  if (/^Closed\b/.test(how)) return { icon: 'circle-x', word: 'Closed' };
+  return { icon: 'circle-check', word: 'Resolved' };
 }
 
 /** "now", "5m", "2h", "3d". */
@@ -93,18 +215,21 @@ export function taskMeta(t: Task, ctx: { prs: PullRequest[]; msgs: Message[]; no
     const plan = livePlan(ctx.msgs, t.id);
     const last = t.steps[t.steps.length - 1];
     const doing = plan.phase || (last ? activityOf(last) : '') || activityOf(replyText(t.line || '')) || 'Starting';
-    return { text: clip(doing, 60) + ' · ' + since(plan.startedAt || t.createdAt, now) };
+    const look = stepLook(doing);
+    const ago = since(plan.startedAt || t.createdAt, now);
+    return look.icon ? { icon: look.icon, text: clip(look.text, 60) + ' · ' + ago, tip: doing } : { text: clip(doing, 60) + ' · ' + ago };
   }
   if (t.status === 'needs') return { text: askOf(t) };
   if (t.status === 'ready') {
     const mine = ctx.prs.filter((r) => prOfTask(r, t.id) && r.state === 'open');
     const pr = mine[0];
     if (pr) return { text: '', pr: { text: (pr.number ? '#' + pr.number + ' ' : '') + prStatus(pr).toLowerCase(), tone: prTone(pr) } };
-    return { text: 'Ready for review' };
+    if (t.settled) return settledLook(t, ctx.prs);
+    // One of the four status words. How it ended (Merged, Closed, Finished) stays on settled tasks.
+    return { text: 'Ready' };
   }
-  const how = (t.line || '').trim();
-  const word = /^Merged\b/.test(how) ? 'Merged' : /^Closed without merging\b/.test(how) ? 'Closed without merging' : /^Closed\b/.test(how) ? 'Closed' : 'Resolved';
-  return { text: word + ' · ' + endedLabel(t.updatedAt, now) };
+  const end = endLook(t.line);
+  return { icon: end.icon, text: endedLabel(t.updatedAt, now), tip: end.word };
 }
 
 /** Whether a project or bot is running: its lead is busy or any of its tasks is working. The sidebar's green dot and Stop all work use it (the phone's AppStore.busy is the same rule). */

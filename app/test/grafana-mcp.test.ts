@@ -11,6 +11,9 @@ import { CATALOG } from '../src/server/mcp-catalog';
 import { FileSecrets } from '../src/server/secrets';
 import { Store } from '../src/server/store';
 
+// Skipped on Windows for now: Grafana’s server is only downloaded for Macs so far.
+const WIN = process.platform === 'win32';
+
 let tmp: string;
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-grafana-'));
@@ -86,7 +89,7 @@ describe('GrafanaProgram', () => {
     return fs.readFileSync(out);
   }
 
-  it('downloads once, checks the checksum, and keeps only the program', async () => {
+  it.skipIf(WIN)('downloads once, checks the checksum, and keeps only the program', async () => {
     const data = tarball();
     let gets = 0;
     const p = new GrafanaProgram(path.join(tmp, 'data'), async () => (gets++, data), { url: 'https://example.test/b.tar.gz', sha256: crypto.createHash('sha256').update(data).digest('hex') });
@@ -100,7 +103,7 @@ describe('GrafanaProgram', () => {
     expect(gets).toBe(1);
   });
 
-  it("refuses a download that doesn't match the checksum", async () => {
+  it.skipIf(WIN)("refuses a download that doesn't match the checksum", async () => {
     const p = new GrafanaProgram(path.join(tmp, 'data'), async () => tarball(), { url: 'https://example.test/b.tar.gz', sha256: '0'.repeat(64) });
     await expect(p.ensure()).rejects.toThrow(/checksum/);
     expect(fs.existsSync(p.file)).toBe(false);

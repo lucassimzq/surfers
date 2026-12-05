@@ -1,24 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   APP_UPDATE_MODES,
-  appUpdateCard,
-  appUpdateDot,
   appUpdateMode,
-  type AppUpdateCard,
   type AppUpdateMode,
   type AppUpdateState,
 } from "../shared/types";
 import type { Ctx } from "./App";
 import { api } from "./api";
-import { ClaudeGear } from "./claude-update";
 import { toast } from "./menu";
-import { Icon, useOutside } from "./ui";
-import { usePresence } from "./motion";
+import { Icon } from "./ui";
+import { isMac, isWindows, keys } from "./platform";
 
 /**
- * The gear at the bottom of the sidebar. A Surfers update waiting for you comes first: an 8px yellow dot, and a
- * click opens its card (Ask: Update or Later; Download first: Restart now or Later). Otherwise it's the Claude Code
- * gear (claude-update.tsx), which opens Settings when there's nothing to say.
+ * The gear at the bottom of the sidebar. It opens Settings. An update waiting for you is in Settings, About,
+ * not a dot on this button.
  */
 export function SettingsGear({
   ctx,
@@ -27,15 +22,48 @@ export function SettingsGear({
   ctx: Ctx;
   onSettings: () => void;
 }) {
-  const u = ctx.snap.appUpdate;
-  const mode = appUpdateMode(ctx.snap.settings);
-  useUpdatedNote(u);
-  const card = appUpdateCard(u, mode);
-  // The card stays once it's open (downloading, restarting, an error) even though the dot has gone.
-  const [open, setOpen] = useState(false);
-  if (appUpdateDot(u, mode) || (open && card))
-    return <AppGear ctx={ctx} card={card} open={open} setOpen={setOpen} />;
-  return <ClaudeGear ctx={ctx} onSettings={onSettings} />;
+  useUpdatedNote(ctx.snap.appUpdate);
+  return (
+    <button
+      className="iconbtn side-gear"
+      aria-label="Settings"
+      data-tip={`Settings  ${keys("⌘,")}`}
+      onClick={onSettings}
+    >
+      <Icon name="settings" />
+    </button>
+  );
+}
+
+/** A new build of this app is ready to restart. Shown in Settings, About, not on the sidebar. */
+export function DaemonUpdateNotice({ ctx }: { ctx: Ctx }) {
+  const daemon = ctx.snap.daemon;
+  const pending = daemon?.pendingUpdate;
+  const swapping = !!daemon?.swapping;
+  if (!pending && !swapping) return null;
+  return (
+    <div className="group" data-daemon-swap={swapping ? "swapping" : "pending"} style={{ marginTop: 8 }}>
+      <div className="grow">
+        <span className="frow-name" style={{ whiteSpace: "normal" }}>
+          <b>{swapping ? "Updating Surfers…" : "Update ready"}</b>
+          <span>
+            {swapping
+              ? "Switching to the new build."
+              : "A new build is ready. It restarts once active work finishes, or you can restart now."}
+          </span>
+        </span>
+        {!swapping && (
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => void ctx.run(() => api("POST", "/api/daemon/restart-now"))}
+          >
+            Restart now
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 /** After an update: "Surfers updated to 0.2.0" once. */
@@ -46,189 +74,6 @@ function useUpdatedNote(u: AppUpdateState | undefined) {
     toast(`Surfers updated to ${up.to}`);
     void api("POST", "/api/app-update/seen").catch(() => undefined);
   }, [up?.to, up?.seen]);
-}
-
-function AppGear({
-  ctx,
-  card,
-  open,
-  setOpen,
-}: {
-  ctx: Ctx;
-  card: AppUpdateCard | null;
-  open: boolean;
-  setOpen: (v: boolean) => void;
-}) {
-  const close = () => setOpen(false);
-  const ref = useOutside(open, close);
-  const last = useRef<AppUpdateCard | null>(null);
-  if (card) last.current = card;
-  const [shown, leaving] = usePresence(open && !!card);
-  useEffect(() => {
-    if (open && !card) close();
-  }, [open, card]);
-  const s = card || last.current;
-  const version = s && "version" in s ? s.version : undefined;
-  return (
-    <div className="gear-wrap" ref={ref}>
-      <button
-        className={"iconbtn side-gear" + (open ? " open" : "")}
-        aria-label="Settings, Surfers update available"
-        data-tip={open ? undefined : "Surfers update available"}
-        aria-expanded={open}
-        data-app-update="dot"
-        onClick={() => setOpen(!open)}
-      >
-        <Icon name="settings" />
-        <span className="gear-dot" aria-hidden="true" />
-      </button>
-      {shown && s && (
-        <div
-          className={"cc-pop" + (leaving ? " leaving" : "")}
-          role="dialog"
-          aria-label="Surfers update"
-          data-app-card={s.kind}
-        >
-          <AppUpdateCardView
-            s={s}
-            onInstall={() =>
-              void ctx.run(() => api("POST", "/api/app-update/install"))
-            }
-            onLater={() => (
-              close(),
-              void ctx.run(() =>
-                api("POST", "/api/app-update/later", { version }),
-              )
-            )}
-            onClose={close}
-            onSettings={() => (close(), ctx.openSettings("about"))}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AppUpdateCardView({
-  s,
-  onInstall,
-  onLater,
-  onClose,
-  onSettings,
-}: {
-  s: AppUpdateCard;
-  onInstall: () => void;
-  onLater: () => void;
-  onClose: () => void;
-  onSettings: () => void;
-}) {
-  const settings = (
-    <button
-      className="linkbtn"
-      style={{ marginRight: "auto", fontSize: 13 }}
-      onClick={onSettings}
-    >
-      Settings
-    </button>
-  );
-  if (s.kind === "offer")
-    return (
-      <>
-        <h4>
-          <span className="sdot" aria-hidden="true" />
-          Surfers {s.version} is out
-        </h4>
-        <p>
-          {s.current ? `You have ${s.current}. ` : ""}Surfers restarts to
-          finish. Your chats stay where they are.
-        </p>
-        <div className="cc-actions">
-          {settings}
-          <button className="btn small quiet" onClick={onLater}>
-            Later
-          </button>
-          <button className="btn small" onClick={onInstall} data-app-install>
-            Update
-          </button>
-        </div>
-      </>
-    );
-  if (s.kind === "ready")
-    return (
-      <>
-        <h4>
-          <span className="sdot" aria-hidden="true" />
-          Surfers {s.version} is ready
-        </h4>
-        <p>Restart to use it now, or it installs the next time you quit.</p>
-        <div className="cc-actions">
-          <button className="btn small quiet" onClick={onLater}>
-            Later
-          </button>
-          <button className="btn small" onClick={onInstall} data-app-install>
-            Restart now
-          </button>
-        </div>
-      </>
-    );
-  if (s.kind === "downloading")
-    return (
-      <>
-        <h4>
-          Downloading Surfers {s.version}…
-          {s.progress ? ` ${Math.round(s.progress * 100)}%` : ""}
-        </h4>
-        <ProgressBar
-          value={s.progress}
-          label={`Downloading Surfers ${s.version}`}
-        />
-        <p className="faint">Surfers restarts by itself when it’s done.</p>
-      </>
-    );
-  if (s.kind === "installing")
-    return (
-      <>
-        <h4>Restarting Surfers{s.version ? ` ${s.version}` : ""}…</h4>
-        <span className="cc-bar" role="progressbar" aria-label="Restarting">
-          <i />
-        </span>
-      </>
-    );
-  return (
-    <>
-      <h4>Couldn’t update Surfers</h4>
-      <p>{s.error}</p>
-      <div className="cc-actions">
-        <button className="btn small quiet" onClick={onClose}>
-          Close
-        </button>
-        <button className="btn small" onClick={onInstall}>
-          Try again
-        </button>
-      </div>
-    </>
-  );
-}
-
-function ProgressBar({ value, label }: { value?: number; label: string }) {
-  if (!value)
-    return (
-      <span className="cc-bar" role="progressbar" aria-label={label}>
-        <i />
-      </span>
-    );
-  return (
-    <span
-      className="cc-bar"
-      role="progressbar"
-      aria-label={label}
-      aria-valuenow={Math.round(value * 100)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-    >
-      <b style={{ width: `${Math.round(value * 100)}%` }} />
-    </span>
-  );
 }
 
 /** One line on where updates are, for Settings, About. */
@@ -264,7 +109,7 @@ function statusLine(
 /** Settings, About: the version, how updates come, and Check now. */
 export function AboutSettings({ ctx }: { ctx: Ctx }) {
   const u = ctx.snap.appUpdate;
-  const mode = appUpdateMode(ctx.snap.settings);
+  const mode = appUpdateMode(ctx.snap.settings, isWindows);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (busy && u?.state !== "checking") setBusy(false);
@@ -274,7 +119,7 @@ export function AboutSettings({ ctx }: { ctx: Ctx }) {
       <div className="group" data-about>
         <div className="grow">
           <span className="frow-name">
-            <b>Updates come with the Mac app</b>
+            <b>Updates come with the {isMac ? 'Mac' : 'Windows'} app</b>
             <span>
               This is the browser version, built from your own copy of the code.
               Pull and rebuild to update it.
@@ -330,7 +175,7 @@ export function AboutSettings({ ctx }: { ctx: Ctx }) {
           <span>Updates</span>
         </div>
         <div className="group" role="radiogroup" aria-label="Updates">
-          {APP_UPDATE_MODES.map((m) => (
+          {APP_UPDATE_MODES.filter((m) => m.id !== 'auto' || !isWindows).map((m) => (
             <button
               key={m.id}
               className="grow cp-choice"

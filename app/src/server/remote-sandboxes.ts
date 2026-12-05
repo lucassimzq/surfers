@@ -11,6 +11,7 @@ import type { PairCodeView, SandboxActivity, SandboxActor, SandboxExecResult, Sa
 import type { RelayLink } from './relay-link.js';
 import { VIEWPORTS, type ActionResult, type ComputerAction, type FileInfo } from './sandboxes.js';
 import { HttpError } from './store.js';
+import { cleanName } from './attachments.js';
 
 interface RemoteMeta {
   id: string;
@@ -195,8 +196,10 @@ export class RemoteSandboxes {
     const r = await this.act(id, { action: 'read_file', name: clean });
     const dir = path.join(os.homedir(), 'Downloads');
     fs.mkdirSync(dir, { recursive: true });
-    let dest = path.join(dir, clean);
-    for (let n = 2; fs.existsSync(dest); n++) dest = path.join(dir, clean.replace(/(\.[^.]*)?$/, ` (${n})$1`));
+    // The name on this computer: a Linux file name can hold characters Windows refuses or reads as something else.
+    const here = cleanName(clean);
+    let dest = path.join(dir, here);
+    for (let n = 2; fs.existsSync(dest); n++) dest = path.join(dir, here.replace(/(\.[^.]*)?$/, ` (${n})$1`));
     fs.writeFileSync(dest, Buffer.from(r.file || '', 'base64'));
     return { path: dest };
   }

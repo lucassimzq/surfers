@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { ToolSpec } from './engine.js';
 import { fileKind } from '../shared/file-kinds.js';
 import { cleanIcon, usesLiveData } from '../shared/apps.js';
+import { realPath, MAC } from './platform.js';
 
 /** Biggest artifact the app keeps. */
 export const MAX_ARTIFACT = 10 * 1024 * 1024;
@@ -46,14 +47,14 @@ export const artifactMime = (name: string) => MIME[name.toLowerCase().split('.')
 export function readableArtifact(raw: string, roots: string[]): string {
   const real = (() => {
     try {
-      return fs.realpathSync(path.resolve(roots[0] || '/', raw));
+      return realPath(path.resolve(roots[0] || '/', raw));
     } catch {
       throw new Error(`${raw} does not exist.`);
     }
   })();
   const inside = roots.some((r) => {
     try {
-      const root = fs.realpathSync(r);
+      const root = realPath(r);
       return real === root || real.startsWith(root + path.sep);
     } catch {
       return false;
@@ -109,7 +110,7 @@ export function artifactTool(roots: () => string[], show: (a: ArtifactInput) => 
   return {
     name: 'show_artifact',
     description:
-      "Show the owner something to look at, inside this app: an HTML page (a mock, prototype, app, report, diagram, dashboard or slide), a Markdown document, or an image or PDF. The app keeps a copy and opens it for the owner right away, on their Mac and their phone. HTML runs in a locked-down frame: one self-contained file, CSS and JavaScript inline; scripts, styles and fonts may load from https CDNs; it can't read local files or reach this computer directly. For live data (trackers, dashboards, mini-apps), use the injected window.surfers.data API backed by data_read/data_write so data updates refresh the open artifact automatically without calling show_artifact again. To change the UI itself, call show_artifact again with the same title. A page that keeps its own data is an App: it lives on this bot's page and Apps pill, not just this chat, and showing it again with the same title updates it in place with its data kept. Pages that use window.surfers.data become Apps by themselves; pass kind 'app' when the owner asks to keep a page as an App, and give Apps an icon.",
+      `Show the owner something to look at, inside this app: an HTML page (a mock, prototype, app, report, diagram, dashboard or slide), a Markdown document, or an image or PDF. The app keeps a copy and opens it for the owner right away, on their ${MAC} and their phone. HTML runs in a locked-down frame: one self-contained file, CSS and JavaScript inline; scripts, styles and fonts may load from https CDNs; it can't read local files or reach this computer directly. For live data (trackers, dashboards, mini-apps), use the injected window.surfers.data API backed by data_read/data_write so data updates refresh the open artifact automatically without calling show_artifact again. To change the UI itself, call show_artifact again with the same title. A page that keeps its own data is an App: it lives on this bot's page and Apps pill, not just this chat, and showing it again with the same title updates it in place with its data kept. Pages that use window.surfers.data become Apps by themselves; pass kind 'app' when the owner asks to keep a page as an App, and give Apps an icon.`,
     shape: {
       title: z.string().describe('Short name in sentence case, like "Server routing mock"'),
       content: z.string().optional().describe('The whole HTML page or Markdown document.' + (canWrite ? ' Use this unless the file belongs in the repo.' : '')),

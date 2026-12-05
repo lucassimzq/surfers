@@ -9,6 +9,7 @@ import { forwardMessage, freshFrom, lostSession } from './engine.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
+import { MAC, isWin, killTree } from './platform.js';
 
 /** Runs the app's own rules before auto mode's check model. No decision leaves it to the check model. */
 function preCheckHook(check: NonNullable<TurnRequest['preCheck']>): HookCallback {
@@ -48,6 +49,8 @@ export class SdkEngine implements Engine {
     return {
       spawnClaudeCodeProcess: (o: SpawnOptions) => {
         const child = spawnBin(o.command, o.args, { cwd: o.cwd, env: o.env, signal: o.signal, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+        // Windows: the signal ends only claude.exe; what it started (shells, dev servers) would keep ports and the copy's folder.
+        if (isWin) o.signal?.addEventListener('abort', () => void killTree(child), { once: true });
         timing?.spawned();
         child.stderr.resume(); // never let a full stderr pipe block it
         procs.track(child.pid);
@@ -67,7 +70,7 @@ export class SdkEngine implements Engine {
   private async once(req: TurnRequest): Promise<TurnResult> {
     if (!req.apiKey) return { error: 'Add your Claude API key in Settings first.' };
     const exe = await this.claudePath?.();
-    if (this.claudePath && !exe) return { error: 'Claude Code isn’t on this Mac yet. Settings, Agents and models shows its download.' };
+    if (this.claudePath && !exe) return { error: `Claude Code isn’t on this ${MAC} yet. Settings, Agents and models shows its download.` };
     const { query, createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
     const server = createSdkMcpServer({
       name: TOOLS_SERVER,

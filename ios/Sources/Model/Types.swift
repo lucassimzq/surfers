@@ -389,6 +389,9 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     let createdAt: Double
     var updatedAt: Double
     var readyAt: Double?
+    /// Its work is settled but it stays Ready until you resolve it (or a few quiet days pass): kind is "merged",
+    /// "closed" or "finished". Missing on older Macs.
+    @Lenient var settled: TaskSettled? = nil
     var seenAt: Double?
     /// One per repo it works in. Empty for research and bot work.
     var worktrees: [WorktreeRef]?
@@ -442,11 +445,33 @@ struct AgentTask: Decodable, Identifiable, Hashable {
 
     var composerPlaceholder: String {
         switch question?.kind {
-        case "question": return "Or type another answer"
-        case "form": return "Or type a message instead"
-        default: return status == "done" ? "Add to this task. It picks up where it left off" : "Message this task"
+        case "question": return ComposerWords.answer
+        case "form": return ComposerWords.insteadOfForm
+        default: return status == "done" ? ComposerWords.reopen : ComposerWords.task
         }
     }
+}
+
+/// The grey words in an empty message box. Short enough to fit on one line on the smallest iPhone: the box never
+/// cuts them off, and the name of who you're writing to is already in the bar above.
+enum ComposerWords {
+    static let task = "Message this task"
+    static let answer = "Or type an answer"
+    static let insteadOfForm = "Or type a message"
+    /// On a Resolved task: what you send reopens it.
+    static let reopen = "Add to this task"
+    static let group = "Message the crew"
+    static let thread = "Reply in thread"
+    static let artifact = "Reply about this"
+    static let pinning = "Tap to pin a note"
+
+    /// A crew member's chat. While it works, what you send waits its turn.
+    static func chat(busy: Bool) -> String { busy ? "Follow up (queues next)" : "Message" }
+
+    /// Every one of them, for the test that keeps them short.
+    static let all = [task, answer, insteadOfForm, reopen, group, thread, artifact, pinning, chat(busy: true), chat(busy: false)]
+    /// The longest that fits beside "+" and Send at the default text size on a 375pt-wide iPhone.
+    static let maxLength = 24
 }
 
 /// A field from a newer Mac that may be missing or shaped differently: nil then, instead of failing the whole snapshot.
@@ -467,6 +492,12 @@ extension KeyedDecodingContainer {
 }
 
 /// One line of a task's "Fixed and left" list.
+/// A Ready task whose work all went in (merged), was closed, or finished with nothing to merge.
+struct TaskSettled: Decodable, Hashable {
+    let kind: String
+    let at: Double
+}
+
 struct ChecklistItem: Decodable, Hashable {
     let text: String
     let done: Bool
@@ -635,6 +666,11 @@ struct Message: Decodable, Identifiable, Hashable {
     let role: String
     let text: String
     var cardTaskId: String?
+    /// For role "card" in a bot's chat: the lead sent this task a message rather than starting it, "reopened" (it was
+    /// Resolved) or "sent". The task's row or card is tagged with it.
+    var cardSent: String?
+    /// For a cardSent card: your message the lead was answering, so the task hangs under it like a started one.
+    var cardFrom: String?
     var run: Run?
     var attachments: [Attachment]?
     /// For role "memory": a note an agent saved, changed or removed, with Edit and Undo.

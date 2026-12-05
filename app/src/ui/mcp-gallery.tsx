@@ -11,9 +11,11 @@ import { Icon } from './ui';
 import { confirmFirst, copyText } from './menu';
 import { BRAND_ICONS } from './brand-icons';
 import { Foam } from './surf';
+import { vault, MAC } from './platform';
 
 export type AddKind = 'url' | 'cmd' | 'json';
-const CATS = ['All', 'Dev', 'Docs', 'Design', 'Data', 'Money', 'Google', 'Other'] as const;
+/** The six apps on the first Apps screen. Search and Browse all still reach the rest. */
+const POPULAR = ['notion', 'linear', 'atlassian', 'sentry', 'datadog', 'github'];
 
 export function useCatalog(deps: unknown[] = []) {
   const [cat, setCat] = useState<McpCatalogView | null>(null);
@@ -54,15 +56,15 @@ export function Gallery({ ctx, onPick, onOwn, onGoogleClient, onBack }: { ctx: C
   const servers = ctx.snap.mcpServers || [];
   const { cat } = useCatalog([servers.length]);
   const [q, setQ] = useState('');
-  const [group, setGroup] = useState<(typeof CATS)[number]>('All');
+  const [browse, setBrowse] = useState(false);
   const entries = cat?.entries || [];
   const text = q.trim().toLowerCase();
-  const match = (e: McpCatalogEntry) => (group === 'All' || e.category === group) && (!text || `${e.name} ${e.blurb} ${e.by}`.toLowerCase().includes(text));
+  const match = (e: McpCatalogEntry) => !text || `${e.name} ${e.blurb} ${e.by}`.toLowerCase().includes(text);
   // Google is one click when Surfers can sign you in with its own Google client (signed in to Surfers).
   const googleQuick = !!cat?.googleRelay;
-  const oneClick = (e: McpCatalogEntry) => !e.form && (e.auth === 'oauth' || e.auth === 'github' || (e.auth === 'google' && googleQuick));
-  const quick = entries.filter((e) => oneClick(e) && match(e));
-  const more = entries.filter((e) => !oneClick(e) && match(e));
+  const matched = entries.filter(match);
+  const popular = POPULAR.map((id) => matched.find((e) => e.id === id)).filter((e): e is McpCatalogEntry => !!e);
+  const shown = text || browse ? matched : popular;
   const tile = (e: McpCatalogEntry) => {
     const added = servers.find((s) => s.catalogId === e.id);
     const tag =
@@ -88,44 +90,40 @@ export function Gallery({ ctx, onPick, onOwn, onGoogleClient, onBack }: { ctx: C
         {onBack && (
           <button type="button" className="set-back" onClick={onBack}>
             <Icon name="back" size={14} />
-            Apps &amp; Tools
+            Apps
           </button>
         )}
         <div style={{ paddingRight: 36 }}>
           <h2 className="set-h">Add an app or server</h2>
           <p className="set-intro" style={{ marginTop: 6 }}>Official MCP servers, each run by its own company. Sign in once and any crew member can use it.</p>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <label className="set-search" style={{ marginBottom: 0 }}>
-            <Icon name="search" size={14} />
-            <input autoFocus placeholder="Search Notion, Linear, Gmail…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search servers" />
-          </label>
-          <div className="mcp-cats" role="tablist">
-            {CATS.map((c) => (
-              <button key={c} role="tab" aria-selected={group === c} onClick={() => setGroup(c)}>{c}</button>
-            ))}
-          </div>
-        </div>
+        <label className="set-search" style={{ marginBottom: 0 }}>
+          <Icon name="search" size={14} />
+          <input autoFocus placeholder="Search Notion, Linear, Gmail…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search servers" />
+        </label>
         </div>
         {!cat && <Foam rows={4} />}
-        {quick.length > 0 && (
+        {shown.length > 0 && (
           <div>
-            <div className="gcap"><span>Sign in with one click</span><span>{quick.length}</span></div>
-            <div className="mcp-gal">{quick.map(tile)}</div>
-            {googleQuick && quick.some((e) => e.auth === 'google') && (
+            <div className="gcap"><span>{text ? 'Matches' : browse ? 'All apps' : 'Popular'}</span><span>{shown.length}</span></div>
+            <div className="mcp-gal">{shown.map(tile)}</div>
+            {googleQuick && shown.some((e) => e.auth === 'google') && (
               <button className="linkbtn" style={{ fontSize: 13, color: 'var(--ink3)', fontWeight: 400, marginTop: 8 }} onClick={onGoogleClient} data-google-own>
                 {cat?.googleClient ? 'Google signs in with your own Google Cloud client' : 'Use your own Google Cloud client instead'}
               </button>
             )}
           </div>
         )}
-        {more.length > 0 && (
-          <div>
-            <div className="gcap"><span>Needs a little setup</span><span>{more.length}</span></div>
-            <div className="mcp-gal">{more.map(tile)}</div>
+        {cat && !text && !browse && entries.length > popular.length && (
+          <div className="group">
+            <button type="button" className="grow set-li" onClick={() => setBrowse(true)} data-browse-apps>
+              <Icon name="plus" size={14} />
+              <span className="frow-name"><b>Browse all apps</b></span>
+              <span className="faint">{entries.length}</span>
+            </button>
           </div>
         )}
-        {cat && !quick.length && !more.length && (
+        {cat && !shown.length && (
           <div className="group">
             <div className="grow"><span className="frow-name" style={{ whiteSpace: 'normal' }}><span style={{ fontSize: 14, color: 'var(--ink2)' }}>Nothing here matches “{q}”. Add it yourself below.</span></span></div>
           </div>
@@ -270,7 +268,7 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
         <div className="mcp-sheet-foot">
           <button className="btn small quiet" onClick={onClose}>Cancel</button>
           {needGitHub ? (
-            <button className="btn small" onClick={() => (onClose(), ctx.openSettings('accounts'))}>Open Accounts</button>
+            <button className="btn small" onClick={() => (onClose(), ctx.openSettings('accounts'))}>Open Account</button>
           ) : (
             <button className="btn small" autoFocus disabled={busy} aria-busy={busy || undefined} onClick={() => void go()} data-connect>
               {busy && <span className="btn-spin" aria-hidden="true" />}
@@ -424,7 +422,7 @@ export function GrafanaSheet({ ctx, entry, onClose, onDone, onCloud }: { ctx: Ct
         {busy ? (
           <div className="mcp-bar"><span /></div>
         ) : (
-          <p>Works with Grafana Cloud and your own Grafana. {basic ? 'Your password' : 'The token'} is kept in your Keychain. Agents never see it.</p>
+          <p>Works with Grafana Cloud and your own Grafana. {basic ? 'Your password' : 'The token'} is kept in {vault('your Keychain')}. Agents never see it.</p>
         )}
         <div className="group">
           {field('g-url', 'Grafana URL', url, setUrl, { placeholder: 'https://your-org.grafana.net', auto: true })}
@@ -534,7 +532,7 @@ export function GoogleSetup({ ctx, entry, onBack, onSignIn }: { ctx: Ctx; entry:
           </ol>
         </div>
         <div>
-          <div className="gcap"><span>Your Google client</span><span>Saved in your Keychain</span></div>
+          <div className="gcap"><span>Your Google client</span><span>Saved in {vault('your Keychain')}</span></div>
           <div className="group">
             {has ? (
               <div className="grow">
@@ -546,8 +544,8 @@ export function GoogleSetup({ ctx, entry, onBack, onSignIn }: { ctx: Ctx; entry:
                     confirmFirst({
                       title: 'Remove your Google client?',
                       body: relay
-                        ? <>It's deleted from your Keychain. Gmail, Calendar and Drive sign in with Surfers' Google client next time.</>
-                        : <>It's deleted from your Keychain. <b>Gmail, Calendar and Drive servers stop signing in</b> until you add it again.</>,
+                        ? <>It's deleted from {vault('your Keychain')}. Gmail, Calendar and Drive sign in with Surfers' Google client next time.</>
+                        : <>It's deleted from {vault('your Keychain')}. <b>Gmail, Calendar and Drive servers stop signing in</b> until you add it again.</>,
                       action: 'Remove',
                       done: 'Removed Google client',
                       run: async () => {
@@ -601,7 +599,7 @@ export function LaterPage({ entry, onBack, onOwn }: { entry: McpCatalogEntry; on
         </p>
         <div className="group">
           <div className="grow">
-            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>What you can do now</b><span>Run a community {entry.name} server on your Mac with a token you make yourself.</span></span>
+            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b style={{ fontWeight: 500 }}>What you can do now</b><span>Run a community {entry.name} server on your {MAC} with a token you make yourself.</span></span>
             <button className="btn small quiet" onClick={() => onOwn('cmd')}>Run a command</button>
           </div>
         </div>

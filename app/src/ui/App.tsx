@@ -9,7 +9,7 @@ import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, StatusIcon, when } from './ui';
 import { ProjectAvatar } from './avatar';
-import { Board, Chat, TaskPanel, deleteTask, editNext, taskMenu } from './views';
+import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow } from './groups';
@@ -29,6 +29,8 @@ import { latestFirst } from '../shared/order';
 import { recall, remember } from './storage';
 import { PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
+import { SetupRing, SetupScreen } from './setup';
+import { showSetupScreen } from '../shared/setup';
 import { leadUnread, projectUnread, taskUnread } from '../shared/unread';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
@@ -38,6 +40,9 @@ import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
+import { cmd, keys as shortcut, SHOW_IN_FINDER, drag, altGr } from './platform';
+import { FileViewer, chatFileSource, viewsInApp, type FileSource, type ViewFile } from './file-viewer';
+import { isOwnServerUrl } from '../shared/links';
 
 // Rare screens in their own files, fetched just after the first paint (lazy-screen.tsx, M16).
 const Memory = lazyScreen(() => import('./memory').then((m) => m.Memory));
@@ -57,6 +62,8 @@ export interface Ctx {
   openBrowser: () => void;
   /** Opens a link from a reply in the project's sandbox, or in your own browser. From a task's reply, the task stays open. */
   openLink: (projectId: string, url: string, where?: 'here' | 'external', fromTask?: boolean) => void;
+  /** Opens a local file/path link from a reply (in the file viewer, in another app, or in Finder). */
+  openFile: (opts: { projectId?: string; taskId?: string; groupId?: string; href: string; action?: 'view' | 'open' | 'reveal' }) => void;
   /** Opens Settings, at a section if given. */
   openSettings: (section?: SettingsSection) => void;
   /** Shows the project's Memory, with one note open to edit when given. */
@@ -71,7 +78,7 @@ export interface Ctx {
 }
 
 /** Every function on Ctx, for the window's stable copy of it. */
-const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector'] as const satisfies readonly (keyof Ctx)[];
+const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openFile', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector'] as const satisfies readonly (keyof Ctx)[];
 
 /**
  * Accounts until /api/accounts answers (it waits on the Keychain and a GitHub call). The window draws as soon as the
@@ -92,6 +99,19 @@ const ACC_PENDING: AccountsView = {
 };
 
 const OPENED_KEY = 'surfers-opened';
+const SIDE_W_KEY = 'surfers-side-w';
+const SIDE_FOLD_KEY = 'surfers-side-collapsed';
+const SIDE_DEFAULT_W = 260;
+const SIDE_RAIL_W = 92; // 16 + the traffic lights (60) + 16, see .side.collapsed in styles.css
+const SIDE_MIN_W = 200;
+const SIDE_MAX_W = 380;
+const SIDE_SNAP_COLLAPSE = 150;
+const SIDE_SNAP_EXPAND = 128;
+
+function clampSideW(w: number): number {
+  return Math.max(SIDE_MIN_W, Math.min(SIDE_MAX_W, Math.round(w)));
+}
+
 function openedOnMac(): Record<string, string> {
   try {
     const v = JSON.parse(recall(OPENED_KEY) || '{}');
@@ -121,6 +141,66 @@ export function App() {
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: (recall('surfers-panel-tab') as PanelTab | null) || 'details' }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
+  // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to the 92px rail).
+  const appRef = useRef<HTMLDivElement>(null);
+  const [sideW, setSideW] = useState<number>(() => {
+    const saved = Number(recall(SIDE_W_KEY));
+    return saved >= SIDE_MIN_W && saved <= SIDE_MAX_W ? Math.round(saved) : SIDE_DEFAULT_W;
+  });
+  const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => recall(SIDE_FOLD_KEY) === '1');
+  const [sideDragging, setSideDragging] = useState(false);
+  const [sideSnapZone, setSideSnapZone] = useState(false);
+  useEffect(() => {
+    remember(SIDE_W_KEY, sideW === SIDE_DEFAULT_W ? null : String(sideW));
+  }, [sideW]);
+  useEffect(() => {
+    remember(SIDE_FOLD_KEY, sideCollapsed ? '1' : null);
+  }, [sideCollapsed]);
+  useEffect(() => {
+    document.body.classList.toggle('col-resizing', sideDragging);
+    return () => document.body.classList.remove('col-resizing');
+  }, [sideDragging]);
+  const startSideResize = useCallback(
+    (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      const appEl = appRef.current;
+      if (!appEl) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const wasCollapsed = sideCollapsed;
+      const startW = wasCollapsed ? SIDE_RAIL_W : sideW;
+      let nextCollapsed = wasCollapsed;
+      let nextW = sideW;
+      setSideDragging(true);
+      const onMove = (ev: PointerEvent) => {
+        const raw = startW + (ev.clientX - startX);
+        const snap = wasCollapsed ? raw < SIDE_SNAP_EXPAND : raw < SIDE_SNAP_COLLAPSE;
+        nextCollapsed = snap;
+        setSideSnapZone(snap);
+        if (snap) {
+          appEl.style.setProperty('--side-w', SIDE_RAIL_W + 'px');
+          appEl.querySelector<HTMLElement>('.side')?.classList.add('collapsed');
+        } else {
+          nextW = clampSideW(raw);
+          appEl.style.setProperty('--side-w', nextW + 'px');
+          appEl.querySelector<HTMLElement>('.side')?.classList.remove('collapsed');
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setSideDragging(false);
+        setSideSnapZone(false);
+        setSideCollapsed(nextCollapsed);
+        if (!nextCollapsed) setSideW(nextW);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [sideCollapsed, sideW],
+  );
   const openArt = useOpenArtifact();
   const artMode = openArt?.mode ?? null;
   useEffect(() => {
@@ -242,13 +322,20 @@ export function App() {
     };
   }, [feed, refreshAcc]);
 
+  const [viewingFile, setViewingFile] = useState<{ source: FileSource; file: ViewFile; projectId?: string } | null>(null);
   // In the Mac window, links meant for a new tab open in the default browser instead.
   const inApp = !!acc?.inApp;
   useEffect(() => {
-    if (!inApp) return;
     const onClick = (e: MouseEvent) => {
       const a = (e.target as Element | null)?.closest?.('a[target="_blank"]') as HTMLAnchorElement | null;
-      if (!a || !a.href) return;
+      if (!a) return;
+      const raw = a.getAttribute('href')?.trim() || '';
+      // Never open empty, relative, non-web, or Surfers-origin links in an external browser (they would hit the auth gate).
+      if (!raw || !/^https?:\/\//i.test(raw) || isOwnServerUrl(a.href, window.location.origin)) {
+        e.preventDefault();
+        return;
+      }
+      if (!inApp) return;
       e.preventDefault();
       api('POST', '/api/open', { url: a.href }).catch(() => {});
     };
@@ -389,25 +476,25 @@ export function App() {
   const nav = useRef<{ step: (by: number) => void; needs: () => void } | null>(null);
   keys.current = (e: KeyboardEvent) => {
     const typing = !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]');
-    if (e.metaKey && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
+    if (cmd(e) && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
       e.preventDefault();
       nav.current?.step(e.key === 'ArrowUp' ? -1 : 1);
-    } else if (e.metaKey && e.altKey && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
+    } else if (cmd(e) && e.altKey && !altGr(e) && !e.shiftKey && e.code === 'KeyN' && !modal && !palette) {
       e.preventDefault();
       nav.current?.needs();
-    } else if (e.metaKey && e.key.toLowerCase() === 'i') {
+    } else if (cmd(e) && e.key.toLowerCase() === 'i') {
       if (!modal && group) toggleGroupPanel();
       else if (!modal && project) togglePanel('details');
-    } else if (e.metaKey && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
+    } else if (cmd(e) && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
       const tab = panelTabs()[Number(e.key) - 1];
       if (!tab) return;
       e.preventDefault();
       togglePanel(tab);
-    } else if (e.metaKey && e.key === '[' && !modal && gid && threadId) {
+    } else if (cmd(e) && e.key === '[' && !modal && gid && threadId) {
       e.preventDefault();
       closeArtifact();
       setThreadId(null);
-    } else if (e.metaKey && e.key === '[' && !modal && (taskId || browser || view !== 'chat')) {
+    } else if (cmd(e) && e.key === '[' && !modal && (taskId || browser || view !== 'chat')) {
       e.preventDefault();
       if (taskId) (closeArtifact(), setTaskId(null));
       else ctxRef.current?.openChat();
@@ -431,20 +518,26 @@ export function App() {
   const ctxRef = useRef<Ctx | null>(null);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === 'k') {
+      if (cmd(e) && e.key === 'k') {
         e.preventDefault();
         setPalette((o) => !o);
-      } else if (e.metaKey && !e.altKey && e.key === 'n') {
+      } else if (cmd(e) && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setModal('newgroup');
+      } else if (cmd(e) && !e.altKey && e.key === 'n') {
         e.preventDefault();
         setModal('newbot');
-      } else if (e.metaKey && e.key === ',') {
+      } else if (cmd(e) && e.key === ',') {
         e.preventDefault();
         setModal('settings');
+      } else if (cmd(e) && !e.altKey && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        setSideCollapsed((c) => !c);
       } else keys.current(e);
     };
     // ⌘I toggles Details from anywhere, the message box too: caught before the box's own ⌘I (italic) sees it.
     const details = (e: KeyboardEvent) => {
-      if (!(e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i')) return;
+      if (!(cmd(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i')) return;
       e.preventDefault();
       e.stopPropagation();
       keys.current(e);
@@ -506,6 +599,8 @@ export function App() {
     if (arrived.current !== project.id) {
       arrived.current = project.id;
       setNewSince(leadNew ? { pid: project.id, at: project.seenAt ?? 0 } : (n) => (n?.pid === project.id ? n : null));
+      // Opening it again clears your own "Mark as unread" (marking the open one keeps its dot until you come back).
+      if (project.unread && !leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
     }
     if (leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
   }, [project, looking, chatShown, leadNew]);
@@ -593,6 +688,8 @@ export function App() {
   const chatCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => leadScope(s, scopePid), [scopePid]));
   const scopeTask = taskId || '';
   const taskCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => taskScope(s, scopeTask), [scopeTask]));
+  // For "· 12m" on a working task's line under its crew in the sidebar.
+  const now = useMinute();
 
   if (!token) {
     return (
@@ -643,6 +740,28 @@ export function App() {
         if (!fromTask) setTaskId(null);
         ctx.openBrowser();
         await api('POST', `/api/projects/${projectId}/computer/open`, { url });
+      }),
+    openFile: ({ projectId, taskId: tid, groupId, href, action = 'view' }) =>
+      void run(async () => {
+        const scope = { projectId, taskId: tid, groupId };
+        if (action === 'open') {
+          await api('POST', '/api/chat-file/open', { ...scope, href });
+          return;
+        }
+        if (action === 'reveal') {
+          await api('POST', '/api/chat-file/reveal', { ...scope, href });
+          return;
+        }
+        const q = new URLSearchParams({ href });
+        if (projectId) q.set('projectId', projectId);
+        if (tid) q.set('taskId', tid);
+        if (groupId) q.set('groupId', groupId);
+        const info = await api<{ path: string; size: number }>('GET', `/api/chat-file/info?${q.toString()}`);
+        if (viewsInApp(info.path)) {
+          setViewingFile({ source: chatFileSource(scope), file: { path: info.path, size: info.size }, projectId });
+        } else {
+          await api('POST', '/api/chat-file/open', { ...scope, href: info.path });
+        }
       }),
     openSettings: (s) => {
       if (s) setSetSec(s);
@@ -724,24 +843,28 @@ export function App() {
   const projectMenu = (p: Project, isOpen: boolean): MenuItem[] => {
     const show: MenuItem[] =
       p.folders.length === 1
-        ? [{ label: 'Show in Finder', run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, {})) }]
+        ? [{ label: SHOW_IN_FINDER, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, {})) }]
         : p.folders.length > 1
-          ? [{ head: 'Show in Finder' }, ...p.folders.map((f) => ({ label: f.name, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, { folder: f.path })) }))]
+          ? [{ head: SHOW_IN_FINDER }, ...p.folders.map((f) => ({ label: f.name, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, { folder: f.path })) }))]
           : [];
     return [
       ...(!isOpen ? [{ label: 'Open', run: () => pick(p) }, '-' as const] : []),
       { label: 'Rename…', run: () => setRenaming(p.id) },
-      { label: 'Crew member settings…', key: '⌘I', run: () => (pick(p), showPanel('details')) },
+      { label: 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showPanel('details')) },
       ...(show.length ? ['-' as const, ...show] : []),
+      '-',
+      { label: p.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt })) },
+      ...(p.unread ? [] : [{ label: 'Mark as unread', run: () => void run(() => api('POST', `/api/projects/${p.id}/unread`)) }]),
+      { label: p.muted ? 'Turn notifications on' : 'Mute notifications', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { muted: !p.muted })) },
       '-',
       { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)) },
       { label: 'Hide from sidebar', run: () => hideProject(p) },
       '-',
-      { label: 'Delete crew member…', key: '⌘⌫', danger: true, run: () => del(p) },
+      { label: 'Delete crew member…', key: shortcut('⌘⌫'), danger: true, run: () => del(p) },
     ];
   };
   const delKey = (fn: () => void) => (e: React.KeyboardEvent) => {
-    if (e.metaKey && e.key === 'Backspace') {
+    if (cmd(e) && e.key === 'Backspace') {
       e.preventDefault();
       fn();
     }
@@ -757,9 +880,15 @@ export function App() {
       onKeyDown={delKey(() => deleteTask(ctx, t))}
       tabIndex={leaving ? -1 : undefined}
     >
-      <span className="srow-name">{t.title}</span>
+      {/* Option C of the denser rows mock (2026-12-03): no tree line, status in front, and a second line with what it's doing, asks, its PR, or how it ended. */}
       <StatusIcon status={t.status} />
-      {taskUnread(t) && taskId !== t.id && <Badge n={1} />}
+      <span className="srow-main">
+        <span className="srow-top">
+          <span className="srow-name">{t.title}</span>
+          {taskUnread(t) && taskId !== t.id ? <span className="nb" aria-label="1 new">1</span> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
+        </span>
+        <CardMeta ctx={ctx} t={t} now={now} prIcon />
+      </span>
     </button>
   );
 
@@ -772,13 +901,16 @@ export function App() {
     ...(!isOpen ? [{ label: 'Open', run: () => pickGroup(g) }] : []),
     {
       label: 'Group details…',
-      key: '⌘I',
+      key: shortcut('⌘I'),
       run: () => {
         if (gid !== g.id) pickGroup(g, null);
         else setThreadId(null);
         setGroupPanelOpen(true);
       },
     },
+    '-',
+    { label: g.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/groups/${g.id}`, { pinned: !g.pinnedAt })) },
+    ...(g.unread ? [] : [{ label: 'Mark as unread', run: () => void run(() => api('POST', `/api/groups/${g.id}/unread`)) }]),
     '-',
     {
       label: 'Delete group…',
@@ -797,18 +929,30 @@ export function App() {
   };
   // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
   const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : projectUnread(p, { messages: leadMessages(snap.messages, p.id), tasks: snap.tasks }));
+  // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
+  const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
+    const subLine = blockedLine(p) || replyText(p.lastLine);
+    const needNow = needs(p);
+    const tipText = sideCollapsed
+      ? `${p.name}${needNow ? ' · Needs you' : fresh > 0 ? ` · ${fresh} new` : subLine ? ' · ' + subLine.slice(0, 48) : ''}`
+      : undefined;
     return (
       <>
         <RowTag
-          className={'prow' + (fresh ? ' has-new' : '')}
+          className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
           aria-current={open ? 'page' : undefined}
+          aria-label={sideCollapsed ? p.name : undefined}
+          data-tip={tipText}
           {...(renaming === p.id ? {} : { onClick: () => pick(p), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
-          <ProjectAvatar project={p} size={40} running={busy(p)} />
+          <span className="prow-av">
+            <ProjectAvatar project={p} size={40} running={busy(p)} />
+            {needNow ? <span className="av-dot" aria-hidden="true" /> : fresh > 0 ? <span className="av-nb" aria-hidden="true">{fresh > 99 ? '99+' : fresh}</span> : null}
+          </span>
           <span className="prow-main">
             <span className="prow-top">
               {renaming === p.id ? (
@@ -822,12 +966,14 @@ export function App() {
               ) : (
                 <span className="prow-name">{p.name}</span>
               )}
+              {p.pinnedAt && <Icon name="pin" size={11} className="prow-pin" label="Pinned" />}
+              {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
               <span className="prow-when">{when(p.lastActivity)}</span>
             </span>
             <span className="prow-line">
-              <span>{blockedLine(p) || replyText(p.lastLine)}</span>
-              {fresh > 0 && <Badge n={fresh} />}
-              {needs(p) && <span className="dot" aria-label="Needs you" />}
+              <span>{subLine}</span>
+              {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
+              {needNow && <span className="dot" aria-label="Needs you" />}
             </span>
           </span>
         </RowTag>
@@ -874,7 +1020,7 @@ export function App() {
   };
   const sideRow = (x: (typeof sideItems)[number]) =>
     x.g ? (
-      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
+      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} collapsed={sideCollapsed} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
     ) : x.p ? (
       row(x.p)
     ) : null;
@@ -883,7 +1029,7 @@ export function App() {
       {sideItems.length > 0 ? (
         <LatestList items={sideItems} row={sideRow} />
       ) : projects.length > 0 ? (
-        <p className="side-empty">No active chats in your sidebar. Click + or press ⌘K to start a group or message any crew member.</p>
+        <p className="side-empty">No active chats in your sidebar. Click + or press {shortcut('⌘K')} to start a group or message any crew member.</p>
       ) : (
         <p className="side-empty">Add a crew member or create a group to get started.</p>
       )}
@@ -891,11 +1037,15 @@ export function App() {
   );
 
   return (
-    <div className="app">
-      <nav className="side" aria-label="Active chats">
+    <div
+      ref={appRef}
+      className={'app' + (sideDragging ? ' side-dragging' : '') + (sideSnapZone ? ' side-snap' : '')}
+      style={{ '--side-w': (sideCollapsed ? SIDE_RAIL_W : sideW) + 'px' } as React.CSSProperties}
+    >
+      <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label="Active chats">
         {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
-        <div className="side-bar" data-tauri-drag-region="deep">
-          <button className="iconbtn" aria-label="Search" data-tip="Search  ⌘K" onClick={() => setPalette(true)}>
+        <div className="side-bar" data-tauri-drag-region={drag('deep')}>
+          <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
           <button
@@ -918,8 +1068,8 @@ export function App() {
                 r.left,
                 r.bottom + 6,
                 [
-                  { label: 'New group', run: () => setModal('newgroup') },
-                  { label: 'New crew member', key: '⌘N', run: () => setModal('newbot') },
+                  { label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') },
+                  { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') },
                   ...dmItems,
                 ],
                 e.currentTarget,
@@ -932,12 +1082,40 @@ export function App() {
         <div className="side-scroll">{sections}</div>
         <SideDock
           ctx={ctx}
+          top={<SetupRing ctx={ctx} relay={relayView} />}
           down={down}
           onSettings={() => setModal('settings')}
           onOpenGroup={(g, th) => pickGroup(g, th)}
           onOpenProject={(p, tId) => pick(p, tId)}
         />
       </nav>
+      <div
+        className={'side-gutter' + (sideDragging ? ' dragging' : '') + (sideSnapZone ? ' snap' : '')}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`Resize sidebar. Drag to resize, drag left to collapse to avatars, double-click to reset, or press ${shortcut('⌘\\')}`}
+        aria-valuenow={sideCollapsed ? SIDE_RAIL_W : sideW}
+        aria-valuemin={SIDE_RAIL_W}
+        aria-valuemax={SIDE_MAX_W}
+        tabIndex={0}
+        onPointerDown={startSideResize}
+        onDoubleClick={() => {
+          setSideCollapsed(false);
+          setSideW(SIDE_DEFAULT_W);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            if (sideCollapsed) return;
+            if (sideW - 24 < SIDE_MIN_W) setSideCollapsed(true);
+            else setSideW(clampSideW(sideW - 24));
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (sideCollapsed) setSideCollapsed(false);
+            else setSideW(clampSideW(sideW + 24));
+          }
+        }}
+      />
 
       {group ? (
         <GroupMain
@@ -964,8 +1142,8 @@ export function App() {
             <Motto />
             <p className="muted">You're the captain. Start a group or add a crew member and tell them what you need: write code, keep the books, find a job, post on social media.</p>
             <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
-              <button className="btn" onClick={() => setModal('newgroup')}>New group</button>
-              <button className="btn quiet" onClick={() => setModal('newbot')}>New crew member</button>
+              {projects.length >= 2 && <button className="btn quiet" onClick={() => setModal('newgroup')}>New group</button>}
+              <button className="btn" onClick={() => setModal('newbot')}>{projects.length ? 'New crew member' : 'Add your first crew member'}</button>
             </div>
           </div>
         </main>
@@ -1105,7 +1283,20 @@ export function App() {
           }}
         />
       )}
+      {viewingFile && (
+        <FileViewer
+          source={viewingFile.source}
+          files={[viewingFile.file]}
+          index={0}
+          onIndex={() => {}}
+          onClose={() => setViewingFile(null)}
+          onLink={viewingFile.projectId ? (u, w) => ctx.openLink(viewingFile.projectId!, u, w) : undefined}
+        />
+      )}
       <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => arm(id, 3000)} />
+      {/* First run: one screen with everything filled in, until Start or Skip (setup.tsx). */}
+      {showSetupScreen(snap.settings, projects.length, groups.length) &&
+        (accNow === ACC_PENDING ? <div className="au-screen su-screen" /> : accNow.setup ? <SetupScreen ctx={ctx} onStarted={(p) => void refresh().then(() => pick(p))} /> : null)}
       {signSheet && relayView && <SignInSheet v={relayView} setV={setRelayView} onClose={closeSignSheet} />}
       <ApproveHost v={relayView} setV={setRelayView} />
       <MenuHost />
@@ -1152,7 +1343,7 @@ function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismi
             <button
               type="button"
               className="toast-undo"
-              title="Undo  ⌘Z"
+              title={`Undo  ${shortcut('⌘Z')}`}
               onClick={(e) => {
                 e.stopPropagation();
                 t.undo!();
@@ -1244,19 +1435,25 @@ function Badge({ n }: { n: number }) {
   );
 }
 
-/** True while the window is in front and visible, so what is on screen counts as seen. */
+/** True while the window is in front and visible, so what is on screen counts as seen. Also pauses CSS animations when unfocused/hidden. */
 function useLooking() {
   const get = () => document.visibilityState === 'visible' && document.hasFocus();
   const [on, setOn] = useState(get);
   useEffect(() => {
-    const update = () => setOn(get());
-    window.addEventListener('focus', update);
-    window.addEventListener('blur', update);
-    document.addEventListener('visibilitychange', update);
+    const sync = () => {
+      const active = get();
+      document.documentElement.classList.toggle('anim-paused', !active);
+      setOn(active);
+    };
+    sync();
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', sync);
+    document.addEventListener('visibilitychange', sync);
     return () => {
-      window.removeEventListener('focus', update);
-      window.removeEventListener('blur', update);
-      document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('blur', sync);
+      document.removeEventListener('visibilitychange', sync);
+      document.documentElement.classList.remove('anim-paused');
     };
   }, []);
   return on;

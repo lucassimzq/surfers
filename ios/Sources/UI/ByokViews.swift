@@ -20,7 +20,7 @@ struct AgentChip: View {
                     Button {
                         Task { @MainActor in await store.move(project, to: a.id) }
                     } label: {
-                        if a.id == agent { Label(a.label, systemImage: "checkmark") } else { Text(ready ? a.label : "\(a.label) · connect on your Mac") }
+                        if a.id == agent { Label(a.label, systemImage: "checkmark") } else { Text(ready ? a.label : "\(a.label) · connect on your \(Desktop.word)") }
                     }
                     .disabled(a.id == agent || !ready)
                 }
@@ -77,7 +77,7 @@ struct BlockCard: View {
                     Button("Try again now") { Task { @MainActor in await store.retry(project: project) } }
                         .buttonStyle(InkButton(quiet: true, wide: true))
                 } else if block.why == "off", others.isEmpty {
-                    Text("Connect an AI on your Mac, in Settings, Agents and models.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
+                    Text("Connect an AI on your \(Desktop.word), in Settings, Agents and models.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
                 }
             }
         }
@@ -89,7 +89,7 @@ struct BlockCard: View {
 
     private func detail(_ name: String, _ project: Project?) -> String {
         if block.why == "off" {
-            return "This crew member runs on \(name), which isn't set up on your Mac. Your message is saved and sends as soon as an AI is ready."
+            return "This crew member runs on \(name), which isn't set up on your \(Desktop.word). Your message is saved and sends as soon as an AI is ready."
         }
         if block.why == "error" {
             return "\(block.error ?? "Something went wrong.") Your message is saved — try again or run it on another AI."
@@ -173,8 +173,8 @@ struct TipCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.hover, lineWidth: 1) }
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(Theme.hover, lineWidth: 1) }
     }
 }
 
@@ -205,7 +205,7 @@ struct BoardEmpty: View {
             }
             .padding(14)
             .frame(maxWidth: 300, alignment: .leading)
-            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hover, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
+            .overlay { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.hover, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
             .opacity(0.85)
             .accessibilityHidden(true)
             .padding(.vertical, 4)

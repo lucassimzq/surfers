@@ -79,7 +79,7 @@ extension AppStore {
             }
             draftFiles[key, default: []].append(p)
             guard p.uploading, let api else {
-                if p.uploading { update(key, p.id) { $0.state = .failed("Can't reach your Mac") } }
+                if p.uploading { update(key, p.id) { $0.state = .failed("Can't reach your \(Desktop.word)") } }
                 continue
             }
             let id = p.id
@@ -225,8 +225,13 @@ struct AttachButton: View {
     @Environment(AppStore.self) private var store
     let draftKey: String
     let projectId: String
+    /// Other ways to send what's typed, shown under the attachments when they apply. The same two are on a long
+    /// press of Send; here they can be seen.
+    var onSendNow: (() -> Void)? = nil
+    var onRunLater: (() -> Void)? = nil
     @State private var photos = false
     @State private var files = false
+    @State private var camera = false
     @State private var picked: [PhotosPickerItem] = []
     /// Whether a picture or file is copied, so the menu offers Paste. Read from the pasteboard's types alone,
     /// which never shows iOS's "Allow Paste" prompt; only choosing Paste reads what was copied.
@@ -238,10 +243,22 @@ struct AttachButton: View {
     var body: some View {
         let room = AttachLimits.maxFiles - (store.draftFiles[draftKey]?.count ?? 0)
         Menu {
-            Button("Photos & videos", systemImage: "photo.on.rectangle") { open(.photos) }
-            Button("Files", systemImage: "folder") { open(.files) }
-            if canPaste {
-                Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+            Section {
+                // No camera on a simulator or an iPhone that restricts it: the row is left out.
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("Take photo", systemImage: "camera") { open(.camera) }
+                }
+                Button("Photos & videos", systemImage: "photo.on.rectangle") { open(.photos) }
+                Button("Files", systemImage: "folder") { open(.files) }
+                if canPaste {
+                    Button("Paste", systemImage: "doc.on.clipboard") { paste() }
+                }
+            }
+            if onSendNow != nil || onRunLater != nil {
+                Section {
+                    if let onSendNow { Button("Send now (interrupt)", systemImage: "bolt.fill", action: onSendNow) }
+                    if let onRunLater { Button("Run later…", systemImage: "clock", action: onRunLater) }
+                }
             }
         } label: {
             RoundIcon(systemName: "plus", fill: Theme.hover, tint: Theme.ink2)
@@ -258,6 +275,14 @@ struct AttachButton: View {
                     let out = urls.compactMap(Pick.file)
                     if out.count < urls.count { store.notice = "Couldn't read \(urls.count - out.count == 1 ? "a file" : "some files")" }
                     store.attach(out, to: draftKey, project: projectId)
+                }
+                .fullScreenCover(isPresented: $camera) {
+                    CameraPicker { image in
+                        guard let image, let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
+                        Pick.resetSeq()
+                        store.attach([PickedFile(data: jpeg, name: Pick.stampName(ext: "jpg"), mime: "image/jpeg")], to: draftKey, project: projectId)
+                    }
+                    .ignoresSafeArea()
                 }
         }
         .onAppear { canPaste = Paste.hasFiles() }
@@ -280,7 +305,7 @@ struct AttachButton: View {
         }
     }
 
-    enum Picker { case photos, files }
+    enum Picker { case photos, files, camera }
 
     /// The menu's Paste: attaches the copied pictures and files, the same as pasting into the text.
     private func paste() {
@@ -300,7 +325,40 @@ struct AttachButton: View {
             switch picker {
             case .photos: photos = true
             case .files: files = true
+            case .camera: camera = true
             }
+        }
+    }
+}
+
+/// The iPhone's camera, for Take photo in the "+" menu. Hands back the picture, or nil when you cancel.
+struct CameraPicker: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let done: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: CameraPicker
+        init(_ parent: CameraPicker) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            parent.done(info[.originalImage] as? UIImage)
+            parent.dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.done(nil)
+            parent.dismiss()
         }
     }
 }
@@ -348,7 +406,7 @@ private struct PendingChip: View {
             .opacity(file.uploading ? 0.45 : 1)
             .overlay { if file.uploading { ProgressView().controlSize(.small) } }
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                     .strokeBorder(file.error != nil ? Theme.del : Theme.line, lineWidth: 1)
             }
             .overlay(alignment: .topTrailing) {
@@ -383,7 +441,7 @@ private struct PendingChip: View {
                 .resizable()
                 .scaledToFill()
                 .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                 .overlay {
                     if file.isVideo {
                         Image(systemName: "play.fill")
@@ -426,7 +484,7 @@ private struct PendingChip: View {
             .padding(.trailing, 14)
             .frame(height: 56)
             .frame(maxWidth: onInline != nil ? 280 : 220, alignment: .leading)
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
         }
     }
 }

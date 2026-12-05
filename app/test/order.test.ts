@@ -17,6 +17,12 @@ describe('sidebar order', () => {
     expect(ids(latestFirst(groups, bots))).toEqual(['dev', 'g1', 'social', 'g2', 'books']);
   });
 
+  it('keeps pinned rows on top in the order they were pinned, whatever worked last', () => {
+    const groups = [{ id: 'g1', lastActivity: 50, pinnedAt: 200 }];
+    const bots = [{ id: 'dev', lastActivity: 90 }, { id: 'books', lastActivity: 5, pinnedAt: 100 }, { id: 'social', lastActivity: 30 }];
+    expect(ids(latestFirst(groups, bots))).toEqual(['books', 'g1', 'dev', 'social']);
+  });
+
   it('keeps ties in their order, groups before bots', () => {
     expect(ids(latestFirst([{ id: 'g', lastActivity: 7 }], [{ id: 'a', lastActivity: 7 }, { id: 'b', lastActivity: 7 }]))).toEqual(['g', 'a', 'b']);
   });

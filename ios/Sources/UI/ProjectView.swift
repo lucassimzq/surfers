@@ -74,6 +74,7 @@ struct ProjectView: View {
                     showBoard = false
                 }
                 .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.bg)
             }
     }
 
@@ -118,7 +119,7 @@ struct ProjectView: View {
                     QueueTray(projectId: project.id, busy: project.leadBusy, collapsed: keyboard)
                     // The other bots: tagging one makes this bot ask it (ask_crew).
                     CrewComposer(except: project.id, composer: Composer(
-                        placeholder: project.leadBusy ? "Type a follow-up (queues next)" : "Message \(project.name)",
+                        placeholder: ComposerWords.chat(busy: project.leadBusy),
                         draftKey: "p:" + id,
                         projectId: project.id,
                         busy: project.leadBusy,
@@ -168,15 +169,9 @@ struct ProjectPills: View {
                             Image(systemName: "square.grid.2x2")
                                 .foregroundStyle(Theme.app)
                                 .accessibilityHidden(true)
-                            Text(newest.title).foregroundStyle(Theme.ink).lineLimit(1)
-                            if apps.count > 1 {
-                                Text("+\(apps.count - 1)").foregroundStyle(Theme.ink3).monospacedDigit()
-                            }
+                            Text("Apps").foregroundStyle(Theme.ink2)
+                            Text("\(apps.count)").fontWeight(.semibold).foregroundStyle(Theme.ink).monospacedDigit()
                         }
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 13)
-                        .frame(minHeight: 34)
-                        .frame(maxWidth: 190)
                     }
                     .buttonStyle(GlassPillPress())
                     .accessibilityLabel("Apps: \(newest.title)\(apps.count > 1 ? ", \(apps.count - 1) more" : "")")
@@ -185,26 +180,15 @@ struct ProjectPills: View {
                 if !tasks.isEmpty {
                     Button(action: openBoard) {
                         HStack(spacing: 6) {
+                            Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.ink2).accessibilityHidden(true)
+                            Text("Board").foregroundStyle(Theme.ink2)
                             if counts.isEmpty {
-                                Image(systemName: "rectangle.stack")
-                                    .foregroundStyle(Theme.ink2)
-                                    .accessibilityHidden(true)
-                                Text("Board").foregroundStyle(Theme.ink2)
                                 Text("\(tasks.count)").fontWeight(.semibold).foregroundStyle(Theme.ink)
                             } else {
-                                ForEach(counts, id: \.kind) { c in
-                                    HStack(spacing: 1) {
-                                        StatusIcon(status: c.kind.raw)
-                                        Text("\(c.count)").fontWeight(.semibold).monospacedDigit()
-                                    }
-                                }
-                                Text("· Board").foregroundStyle(Theme.ink2)
+                                ForEach(counts, id: \.kind) { c in StatusCount(count: c) }
                             }
                         }
-                        .font(.footnote.weight(.medium))
                         .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 13)
-                        .frame(minHeight: 34)
                     }
                     .buttonStyle(GlassPillPress())
                     .accessibilityLabel(counts.isEmpty ? "Board, \(tasks.count) resolved" : "Board, \(TaskSheetLook.spoken(counts))")
@@ -301,10 +285,19 @@ struct BoardCard: View {
                     .foregroundStyle(resolved ? Theme.ink2 : Theme.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(meta.text)
-                    .font(.footnote.weight(meta.ready || meta.fail ? .semibold : .regular))
-                    .foregroundStyle(meta.fail ? Theme.del : meta.ready ? Theme.add : task.status == "needs" ? Theme.sigInk : Theme.ink3)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if let symbol = meta.symbol {
+                        Image(systemName: symbol)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.symbolTint(symbol) ?? Theme.ink3)
+                    }
+                    Text(meta.text)
+                        .font(.footnote.weight(meta.ready || meta.fail ? .semibold : .regular))
+                        .foregroundStyle(meta.fail ? Theme.del : meta.ready ? Theme.add : task.status == "needs" ? Theme.sigInk : Theme.ink3)
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(meta.label)
             }
             Spacer(minLength: 0)
             if here {
@@ -321,6 +314,10 @@ struct BoardCard: View {
                         .padding(.vertical, 5)
                         .background(Theme.bg, in: Capsule())
                         .overlay { Capsule().strokeBorder(Theme.edge) }
+                        // 44pt to the finger: a near miss used to open the task instead.
+                        .frame(minWidth: Theme.hit, minHeight: Theme.hit)
+                        .contentShape(Rectangle())
+                        .padding(.vertical, -9)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Mark \(task.title) as resolved")
@@ -377,7 +374,10 @@ struct Memory: View {
                             Button("Copy", systemImage: "doc.on.doc") { store.copy(note.text) }
                             Button("Delete", systemImage: "trash", role: .destructive) { deleting = note }
                         } label: {
-                            Image(systemName: "ellipsis").foregroundStyle(Theme.ink3).frame(width: 30, height: 24).contentShape(Rectangle())
+                            Image(systemName: "ellipsis").foregroundStyle(Theme.ink3).frame(width: 30, height: 24)
+                                .frame(width: Theme.hit, height: Theme.hit)
+                                .contentShape(Rectangle())
+                                .padding(-10)
                         }
                         .accessibilityLabel("More")
                     }
@@ -427,7 +427,8 @@ struct Memory: View {
 
     private func noteText(_ note: Note, isNew: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            (isNew ? Text("New · ").font(.callout.weight(.semibold)).foregroundStyle(Theme.ink) + Text(note.text).font(.callout) : Text(note.text).font(.callout))
+            // Inline Markdown, as in a reply: `code` and **bold** read as written, not as marks.
+            (isNew ? Text("New · ").font(.callout.weight(.semibold)).foregroundStyle(Theme.ink) + Text(ReplyText.inline(note.text)).font(.callout) : Text(ReplyText.inline(note.text)).font(.callout))
             if let was = note.recentlyReplaced {
                 (Text("Replaced ") + Text(was).strikethrough()).font(.footnote).foregroundStyle(Theme.ink3)
             }
@@ -454,7 +455,7 @@ struct NoteEditSheet: View {
                     .lineLimit(3...10)
                     .focused($focused)
                     .padding(12)
-                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                 Text(note.recentlyReplaced.map { "\(note.source) · replaced \u{201C}\($0)\u{201D}" } ?? note.source)
                     .font(.footnote)
                     .foregroundStyle(Theme.ink3)
@@ -485,6 +486,7 @@ struct NoteEditSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)
         .onAppear {
             text = note.text
@@ -498,7 +500,7 @@ extension View {
     func card() -> some View {
         padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
     }
 }
 

@@ -139,6 +139,8 @@ export class MacBrowser {
   /** The browser picked in Settings (a bundle id), set by main. */
   prefer: () => string | undefined = () => undefined;
   private desk: { port: number; d: Desktop } | null = null;
+  /** The page's size in the last screenshot, like "1280x800": what computer_screenshot reports. */
+  private size = '1440x900';
   private starting: Promise<number> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -261,7 +263,7 @@ export class MacBrowser {
       const port = await this.port();
       if (port) return port;
     }
-    throw new HttpError(504, `${found.name} didn't start in time${found.tested ? '' : ', or it may not let Surfers drive it'}. Try again, or pick another browser in Settings → Computers.`);
+    throw new HttpError(504, `${found.name} didn't start in time${found.tested ? '' : ', or it may not let Surfers drive it'}. Try again, or pick another browser in Settings → Advanced.`);
   }
 
   /** First start: Downloads go to the profile's own folder without asking, and the profile is called Surfers. */
@@ -322,7 +324,9 @@ export class MacBrowser {
     const page = await SandboxPage.latest(port);
     if (!page) throw new HttpError(409, 'My browser has no page open.');
     try {
-      return await page.shot(Math.max(20, Math.min(90, quality)));
+      const f = await page.shot(Math.max(20, Math.min(90, quality)));
+      if (f.width && f.height) this.size = `${f.width}x${f.height}`;
+      return f;
     } finally {
       page.close();
     }
@@ -361,13 +365,27 @@ export class MacBrowser {
         if (id) await fetch(`http://127.0.0.1:${port}/json/activate/${id}`).catch(() => undefined);
       },
       shotFile: '',
-      input: {
-        click: (x, y, button, double) => withPage((p) => p.click(x, y, button, double)),
-        keys: (combos) => withPage((p) => p.press(combos)),
-        type: (text) => withPage((p) => p.typeKeys(text)),
-        wheel: (x, y, direction, clicks) => withPage((p) => p.wheel(x, y, direction, clicks)),
-        shot: () => withPage(async (p) => (await p.shot(70)).image),
-      },
+      // Mouse, keys and screenshots through the browser itself, not xdotool and scrot (desktop.ts's optional host hooks).
+      click: (x, y, button, double) => withPage((p) => p.click(x, y, button, double)),
+      key: (combos) => withPage((p) => p.press(combos)),
+      type: (text) => withPage((p) => p.typeKeys(text)),
+      scroll: (x, y, direction, clicks) => withPage((p) => p.wheel(x, y, direction, clicks)),
+      shot: (waitMs, frames) =>
+        withPage(async (p) => {
+          // Screenshots until two in a row match (the page has settled), like the sandbox's.
+          if (waitMs > 0) await sleep(waitMs);
+          const first = await p.shot(70);
+          if (first.width && first.height) this.size = `${first.width}x${first.height}`;
+          let last = first.image;
+          for (let i = 1; i < frames; i++) {
+            await sleep(120);
+            const next = (await p.shot(70)).image;
+            if (next === last) break;
+            last = next;
+          }
+          return Buffer.from(last, 'base64');
+        }),
+      screenSize: () => this.size,
     });
     this.desk = { port, d };
     return d;

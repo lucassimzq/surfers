@@ -28,17 +28,31 @@ struct ReplyText: View {
     @Environment(\.feed) private var feed
 
     var body: some View {
-        if flat {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(ReplyCache.shared.blocks(text).enumerated()), id: \.offset) { index, block in
-                    view(block, first: index == 0)
+        Group {
+            if flat {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(ReplyCache.shared.blocks(text).enumerated()), id: \.offset) { index, block in
+                        view(block, first: index == 0)
+                    }
                 }
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                bubbles
             }
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            bubbles
         }
+        .environment(\.openURL, OpenURLAction { url in
+            let scheme = url.scheme?.lowercased()
+            if scheme == "http" || scheme == "https" || scheme == "mailto" {
+                return .systemAction
+            }
+            // Local file or relative path link (e.g. 002_member_presets.sql, file:///…): copy its path cleanly instead of failing.
+            let path = url.isFileURL ? url.path : url.relativeString
+            if !path.isEmpty {
+                store.copy(path, said: "Path copied")
+            }
+            return .handled
+        })
     }
 
     @ViewBuilder
@@ -73,16 +87,17 @@ struct ReplyText: View {
     }
 
     private func bubbleView(_ bubble: ReplyBubble, top: Bool, bottom: Bool) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? 18 : 6, bottomLeadingRadius: bottom ? 18 : 6, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: (top && !groupedTop) ? Theme.Radius.bubble : 6, bottomLeadingRadius: bottom ? Theme.Radius.bubble : 6, bottomTrailingRadius: Theme.Radius.bubble, topTrailingRadius: Theme.Radius.bubble, style: .continuous)
         let plain = feed && bubble.kind != .wide && bubble.kind != .warn
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(bubble.blocks.enumerated()), id: \.offset) { index, block in
                 view(block, first: index == 0)
             }
         }
+        .font(.callout)
         .textSelection(.enabled)
-        .padding(.horizontal, plain ? 0 : bubble.kind == .wide ? 6 : 15)
-        .padding(.vertical, plain ? 2 : bubble.kind == .wide ? 6 : 11)
+        .padding(.horizontal, plain ? 0 : bubble.kind == .wide ? 6 : 13)
+        .padding(.vertical, plain ? 2 : bubble.kind == .wide ? 6 : 8)
         .frame(maxWidth: bubble.kind == .wide ? CGFloat.infinity : nil, alignment: .leading)
         .background(bubble.kind == .warn ? Theme.del.opacity(0.10) : .clear, in: shape)
         .background(plain ? Color.clear : Theme.raised, in: shape)
@@ -108,7 +123,7 @@ struct ReplyText: View {
             ForEach(Array(choices.enumerated()), id: \.offset) { _, c in
                 Button { onPick?(c.text) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2) }
+                        if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize() }
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(inl(c.name)).font(.subheadline.weight(.semibold))

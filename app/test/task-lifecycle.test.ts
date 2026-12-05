@@ -10,6 +10,7 @@ import { FileSecrets } from '../src/server/secrets';
 import { cleanChecklist, noPrWanted } from '../src/server/orchestrator';
 import { checklistCount, nextCardPlace } from '../src/shared/next-steps';
 import { prOfTask } from '../src/shared/pr-status';
+import { botThreads, sentKey } from '../src/shared/bot-threads';
 import type { Message, PullRequest, Task } from '../src/shared/types';
 
 /* Automatic Done, the Fixed and left list, the agent's next steps, and reopening a Done task by writing to it. */
@@ -124,7 +125,7 @@ const settle = async () => {
 };
 
 describe('automatic Done', { timeout: 20_000 }, () => {
-  it('keeps a code task Ready until its pull request is merged on the host, then Done', async () => {
+  it('keeps a code task Ready until its pull request is merged on the host, then stays Ready as merged', async () => {
     const p = await project();
     const t = await task(p.id);
     expect(t.status).toBe('ready');
@@ -135,41 +136,47 @@ describe('automatic Done', { timeout: 20_000 }, () => {
     pr7 = { merged: true, state: 'closed' };
     await api('POST', '/api/prs/refresh');
     const s = await state();
-    expect(s.tasks[0]).toMatchObject({ status: 'done', line: 'Merged on github.' });
-    expect(s.tasks[0].nextSteps).toBeUndefined();
+    expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
+    expect(s.tasks[0].nextSteps).toEqual([{ label: 'Mark it done', line: 'Closes the task.', recommended: true }]);
+    expect(app.store.project(p.id).pending.some((x) => x.includes('is merged:'))).toBe(true);
+    await settle();
+    expect(app.store.task(t.id).worktrees[0].removed).toBe(true);
   });
 
-  it('is Done with "Closed without merging." when its only pull request is closed', async () => {
+  it('settles as closed with "Closed without merging." when its only pull request is closed', async () => {
     const p = await project();
     const t = await task(p.id);
     await api('POST', `/api/tasks/${t.id}/open-pr`);
     pr7 = { merged: false, state: 'closed' };
     await api('POST', '/api/prs/refresh');
-    expect((await state()).tasks[0]).toMatchObject({ status: 'done', line: 'Closed without merging.' });
+    expect((await state()).tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'closed' }, line: 'Closed without merging.' });
+    expect(app.store.project(p.id).pending.some((x) => x.includes('is closed:'))).toBe(true);
   });
 
-  it('is Done after Merge here', async () => {
+  it('settles as merged after Merge here', async () => {
     const p = await project('local');
     const t = await task(p.id);
     expect(t.status).toBe('ready');
     await api('POST', `/api/tasks/${t.id}/merge`);
-    expect((await state()).tasks[0]).toMatchObject({ status: 'done', line: 'Merged here.' });
+    expect((await state()).tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged here.' });
   });
 
-  it('is Done straight away with nothing to merge and nothing made, and skips Ready', async () => {
+  it('settles as finished, staying Ready, with nothing to merge and nothing made', async () => {
     const p = await project('none');
     engine.script = async (req) => {
       await toolOf(req, 'finish').run({ summary: 'Checked it: the button already works.' });
       return { sessionId: 's1' };
     };
     const t = await task(p.id);
-    expect(t.status).toBe('done');
+    expect(t).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
     expect(t.nextSteps).toBeUndefined();
-    expect(app.store.project(p.id).pending.some((x) => x.includes('is resolved:'))).toBe(true);
+    expect(app.store.project(p.id).pending.some((x) => x.includes('is ready:'))).toBe(true);
 
     const q = await project('local');
     const m = await task(q.id, 'Check the login button');
-    expect(m).toMatchObject({ status: 'done', hasChanges: false });
+    expect(m).toMatchObject({ status: 'ready', settled: { kind: 'finished' }, hasChanges: false });
+    await settle();
+    expect(app.store.task(m.id).worktrees[0].removed).toBe(true);
   });
 
   it('waits Ready, not Resolved, when it made files for you outside the repos, with steps to go on', async () => {
@@ -214,7 +221,7 @@ describe('automatic Done', { timeout: 20_000 }, () => {
     // Working straight in your folder: its changes are there already, so nothing is left to merge.
     const t0 = await app.orch.startTask(app.store.project(q.id), { title: 'Tweak the page', brief: 'Tweak the page', inPlace: true });
     await app.orch.idle();
-    expect(app.store.task(t0.id).status).toBe('done');
+    expect(app.store.task(t0.id)).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
     engine.script = async (req) => {
       if (/mark it done/i.test(req.prompt)) return undefined;
       fs.writeFileSync(path.join(app.store.task(t0.id).worktrees[0].path, 'header.css'), 'h1 { color: green }\n');
@@ -296,7 +303,7 @@ describe('Mark as resolved from the ⋯ menu', { timeout: 20_000 }, () => {
   });
 });
 
-describe('Done after a merge, whatever branch the task is on', { timeout: 20_000 }, () => {
+describe('Settled after a merge, whatever branch the task is on', { timeout: 20_000 }, () => {
   const BRANCH = 'fix/pill-tooltip-cursor';
   const PR7 = { number: 7, html_url: 'https://github.com/me/app/pull/7', title: 'Pill tooltip', state: 'open', merged_at: null, head: { sha: 'abc' }, base: { ref: 'main' } };
 
@@ -316,7 +323,7 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     };
   };
 
-  it('is Done when it merges the pull request it opened from its own branch with its merge tool', async () => {
+  it('settles as merged when it merges the pull request it opened from its own branch with its merge tool', async () => {
     const p = await project();
     onBranch(BRANCH, (req) => toolOf(req, 'open_pr').run({}));
     const t = await task(p.id);
@@ -325,10 +332,10 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     expect(t.branch).not.toBe(BRANCH);
     expect(await text(toolOf(taskTurns()[0], 'merge').run({}))).toContain('Merged https://github.com/me/app/pull/7.');
     await settle();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
 
-  it("is Done when the lead's merge_task merges it", async () => {
+  it("settles as merged when the lead's merge_task merges it", async () => {
     const p = await project();
     onBranch(BRANCH);
     listed[BRANCH] = PR7;
@@ -339,10 +346,10 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     const lead = engine.reqs.find((r) => r.role === 'lead')!;
     expect(await text(toolOf(lead, 'merge_task').run({ task_id: t.id }))).toBe('Merged https://github.com/me/app/pull/7.');
     await settle();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
 
-  it('is Done when its pull request, opened with gh, is squash merged on GitHub by hand', async () => {
+  it('settles as merged when its pull request, opened with gh, is squash merged on GitHub by hand', async () => {
     const p = await project();
     const a = path.join(tmp, 'app');
     onBranch(BRANCH);
@@ -357,7 +364,7 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     pr7 = { merged: true, state: 'closed' };
     await api('POST', '/api/prs/refresh');
     await settle();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
 
   it('settles a task an older build left Ready with its pull request already merged', async () => {
@@ -371,10 +378,10 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     expect(now.status).toBe('ready');
     await app.orch.refreshPrs();
     await settle();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
 
-  it("is Done when the pull request of another task it pushed to is merged, and shows that pull request once", async () => {
+  it("settles as merged when the pull request of another task it pushed to is merged, and shows that pull request once", async () => {
     const p = await project();
     const first = await task(p.id);
     await api('POST', `/api/tasks/${first.id}/open-pr`);
@@ -398,7 +405,7 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     await api('POST', '/api/prs/refresh');
     await settle();
     s = await state();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
     expect(app.store.task(first.id)).toMatchObject({ status: 'done', line: 'Closed: handed on.' });
     expect(s.prs).toHaveLength(1);
   });
@@ -419,7 +426,7 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     pr7 = { merged: true, state: 'closed' };
     await app.orch.refreshPrs();
     await settle();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
 
   it('stays Ready with two repos when only one is merged', async () => {
@@ -445,7 +452,7 @@ describe('Done after a merge, whatever branch the task is on', { timeout: 20_000
     const t = await task(p.id);
     await text(toolOf(taskTurns()[0], 'merge').run({}));
     await settle();
-    expect(app.store.task(t.id).status).toBe('done');
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'Also the caret' });
     await app.orch.idle();
     let now = app.store.task(t.id);
@@ -649,7 +656,7 @@ describe('next steps', { timeout: 20_000 }, () => {
       return { sessionId: 's1' };
     };
     const t = await task(p.id);
-    expect(t.status).toBe('done');
+    expect(t).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
     expect(t.nextSteps).toEqual([{ label: 'Make it shorter', recommended: true }]);
   });
 
@@ -662,7 +669,7 @@ describe('next steps', { timeout: 20_000 }, () => {
     const said = await text(toolOf(req, 'merge').run({}));
     expect(said).toContain('Merged https://github.com/me/app/pull/7.');
     await settle();
-    expect(app.store.task(t.id)).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
 });
 
@@ -693,7 +700,7 @@ describe("waiting on the owner's pick", { timeout: 20_000 }, () => {
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'B · Grid' });
     await settle();
     t = app.store.task(t.id);
-    expect(t.status).toBe('done');
+    expect(t).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
   });
 
   it('shows working from the moment you write while its turn is still ending, and does not go back to Needs you', async () => {
@@ -723,11 +730,12 @@ describe("waiting on the owner's pick", { timeout: 20_000 }, () => {
     expect(app.store.task(t.id)).toMatchObject({ status: 'working', busy: true });
     release();
     await app.orch.idle();
-    // Busy and Working throughout, until your turn ends; only your turn decides how (a plain answer, so Resolved).
+    // Busy and Working throughout, until your turn ends; only your turn decides how (a plain answer, so Ready, settled as finished).
     const end = after.findIndex((x) => x.endsWith('idle'));
     expect(end).toBeGreaterThan(0);
     expect(after.slice(0, end).filter((x) => x !== 'working busy')).toEqual([]);
-    expect(after.slice(end).filter((x) => x !== 'done idle')).toEqual([]);
+    expect(after.slice(end).filter((x) => x !== 'ready idle')).toEqual([]);
+    expect(app.store.task(t.id).settled?.kind).toBe('finished');
     // The lead isn't told it waits on your pick: you already answered.
     expect(app.store.project(p.id).pending.some((x) => x.includes("waits for the owner's pick"))).toBe(false);
   });
@@ -889,7 +897,7 @@ describe("waiting on the owner's pick", { timeout: 20_000 }, () => {
 
   it('leaves a card the agent worked past as history, and uses a card with only notes after it', async () => {
     const p = await project('none');
-    // It showed a card, decided itself, built and finished: Resolved, not Needs you.
+    // It showed a card, decided itself, built and finished: Ready (settled as finished), not Needs you.
     engine.script = async (req) => {
       req.onText(CHOICE);
       req.onStep('Edited drawer.tsx', 'Edit');
@@ -898,7 +906,7 @@ describe("waiting on the owner's pick", { timeout: 20_000 }, () => {
       return { sessionId: 's1' };
     };
     const t = await task(p.id);
-    expect(t.status).toBe('done');
+    expect(t).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
     expect(app.store.data.messages.filter((m: Message) => m.taskId === t.id && m.role === 'assistant')).toHaveLength(2);
     // A card, a note, a tool, then finish waiting with no closing text: the card is the question; nobody is sent back.
     const q = await project('none');
@@ -937,13 +945,25 @@ describe("waiting on the owner's pick", { timeout: 20_000 }, () => {
     };
     await api('POST', `/api/tasks/${t.id}/answer`, { questionId: t.question!.id, answer: 'Continue' });
     await settle();
-    expect(app.store.task(t.id).status).toBe('done');
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
   });
 
   it('keeps an open form as the question when a turn ends on it', async () => {
     const p = await project('none');
     engine.script = async (req) => {
-      await toolOf(req, 'ask_form').run({ title: 'Drawer', sections: [{ title: 'Look', questions: [{ id: 'size', label: 'How wide?', type: 'text' }] }] });
+      await toolOf(req, 'ask_form').run({
+        title: 'Drawer',
+        sections: [
+          {
+            title: 'Look',
+            questions: [
+              { id: 'size', label: 'How wide?', type: 'text' },
+              { id: 'side', label: 'Which side?', type: 'text' },
+              { id: 'pin', label: 'Keep pinned?', type: 'yesno' },
+            ],
+          },
+        ],
+      });
       req.onText(CHOICE);
       return { sessionId: 's1' };
     };
@@ -1023,7 +1043,7 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
     expect(turn.fallback).toContain('- [x] Check the result');
   });
 
-  it('starts a new branch from the latest base when its work was merged, and says so', async () => {
+  it('starts a new branch from the latest base when you write to it after its work was merged, and says so', async () => {
     const p = await project('local');
     const a = path.join(tmp, 'app');
     const t = await task(p.id);
@@ -1040,7 +1060,7 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
     // The new copy starts from main, which has the merged work.
     expect(fs.readFileSync(path.join(now.worktrees[0].path, 'FAKE_CHANGE.md'), 'utf8')).toContain('Fake change');
     const lines = (await state()).messages.filter((m: Message) => m.taskId === t.id && m.role === 'system').map((m: Message) => m.text);
-    expect(lines).toContain(`Reopened · new branch ${branch}-2 from main`);
+    expect(lines).toContain(`Picked up again · new branch ${branch}-2 from main`);
     const turn = taskTurns().at(-1)!;
     expect(turn.prompt).toContain(`on a new branch ${branch}-2`);
     expect(turn.prompt).toContain('Your earlier work is already merged into main');
@@ -1060,6 +1080,10 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
     const t = await task(p.id);
     await api('POST', `/api/tasks/${t.id}/merge`);
     await settle();
+    // Merged, it stays Ready (settled); you resolve it, then reopen it by writing.
+    await api('POST', `/api/tasks/${t.id}/done`);
+    await settle();
+    expect(app.store.task(t.id).status).toBe('done');
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'which file did you change?' });
     await settle();
     let now = app.store.task(t.id);
@@ -1091,6 +1115,9 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
     await text(toolOf(taskTurns()[0], 'open_pr').run({}));
     await text(toolOf(taskTurns()[0], 'merge').run({}));
     await settle();
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
+    await api('POST', `/api/tasks/${t.id}/done`);
+    await settle();
     expect(app.store.task(t.id).status).toBe('done');
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'Does it handle empty names?' });
     await settle();
@@ -1112,14 +1139,38 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
     expect(lead.system).toContain('send it to that task with message_task instead of starting a new one');
     expect(lead.system).toContain('Use close_task only when the owner asks');
     const said = await text(toolOf(lead, 'message_task').run({ task_id: t.id, text: 'Add the pricing page too' }));
-    expect(said).toBe('Sent. The task was Resolved, so it reopened and picks up where it left off.');
+    expect(said).toBe(`Sent. "${t.title}" was Resolved, so it reopened and picks up where it left off. Its card shows in the chat; name it by its title when you tell the owner.`);
     await app.orch.idle();
+    // That turn started the task under the same message of yours: it already hangs there, so no second card.
+    expect((await state()).messages.some((m: Message) => m.cardSent)).toBe(false);
     const msgs = (await state()).messages.filter((m: Message) => m.taskId === t.id);
     // Signed with the crew member's name, as the Mac calls it, not "the lead".
     expect(msgs.some((m: Message) => m.role === 'user' && m.text === `From ${p.name}: Add the pricing page too`)).toBe(true);
     expect(msgs.some((m: Message) => /^From the lead:/.test(m.text))).toBe(false);
     expect(msgs.some((m: Message) => m.role === 'system' && m.text === 'Reopened')).toBe(true);
     expect(taskTurns().at(-1)!.prompt).toContain('Add the pricing page too');
+  });
+
+  it('leaves a tagged card under your message when the lead reopens or messages a task', async () => {
+    const p = await project('none');
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'design a feature' });
+    await app.orch.idle();
+    const t = (await state()).tasks[0];
+    await app.orch.resolveTask(t.id);
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'the feature needs a pricing page' });
+    await app.orch.idle();
+    const ask = (await state()).messages.find((m: Message) => m.role === 'user' && m.text === 'the feature needs a pricing page')!;
+    const lead = engine.reqs.filter((r) => r.role === 'lead').at(-1)!;
+    await text(toolOf(lead, 'message_task').run({ task_id: t.id, text: 'Add the pricing page' }));
+    // Twice in the same turn: still one card.
+    expect(await text(toolOf(lead, 'message_task').run({ task_id: t.id, text: 'And a FAQ' }))).toBe('Sent.');
+    const cards = (await state()).messages.filter((m: Message) => m.role === 'card' && m.cardSent);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ cardTaskId: t.id, cardSent: 'reopened', cardFrom: ask.id });
+    const s = await state();
+    const out = botThreads(s.messages.filter((m: Message) => m.projectId === p.id && !m.taskId), s.tasks);
+    expect(out.under.get(ask.id)?.map((x: Task) => x.id)).toEqual([t.id]);
+    expect(out.sent.get(sentKey(ask.id, t.id))).toBe('reopened');
   });
 
   it('reopens through the phone message endpoint the same way, and waits Ready with your change', async () => {
@@ -1159,5 +1210,103 @@ describe('no pull request wanted', () => {
     expect(noPrWanted(['No PR.', 'Thanks', 'Now open a PR'])).toBe(false);
     expect(noPrWanted(['Open a PR', 'Never mind, no PR'])).toBe(true);
     expect(noPrWanted(['No PR.', 'Looks good'])).toBe(true);
+  });
+});
+
+describe('settled tasks', { timeout: 20_000 }, () => {
+  /** A task on GitHub whose pull request #7 was merged on the host. */
+  async function mergedTask() {
+    const p = await project();
+    const t = await task(p.id);
+    await api('POST', `/api/tasks/${t.id}/open-pr`);
+    pr7 = { merged: true, state: 'closed' };
+    await api('POST', '/api/prs/refresh');
+    await settle();
+    return { p, t: app.store.task(t.id) };
+  }
+
+  /** A task with no repos that finished with nothing to merge. */
+  async function finishedTask(brief = 'Check the login button') {
+    const p = await project('none');
+    engine.script = async (req) => {
+      await toolOf(req, 'finish').run({ summary: 'Checked it.' });
+      return { sessionId: 's1' };
+    };
+    const t = await task(p.id, brief);
+    engine.script = undefined;
+    return app.store.task(t.id);
+  }
+
+  it('stays Ready after a merge, marked merged, and its card says which pull requests', async () => {
+    const { t } = await mergedTask();
+    expect(t).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
+    expect(t.settled!.at).toBeTypeOf('number');
+    expect(t.worktrees[0].removed).toBe(true);
+    const { taskMeta, settledLook } = await import('../src/shared/task-meta');
+    const s = await state();
+    expect(taskMeta(t, { prs: s.prs, msgs: s.messages, now: Date.now() })).toMatchObject({ icon: 'git-merge', text: 'Merged #7' });
+    // Several merged pull requests: the newest three, then +N.
+    const many = [3, 9, 5, 12, 7].map((n) => ({ ...s.prs[0], id: 'pr' + n, number: n, state: 'merged' }));
+    expect(settledLook(t, many).text).toBe('Merged #7 #9 #12 +2');
+    expect(settledLook({ ...t, settled: { kind: 'finished', at: 1 } }, []).text).toBe('Finished');
+    expect(settledLook({ ...t, settled: { kind: 'closed', at: 1 } }, []).text).toBe('Closed');
+  });
+
+  it('resolves on Mark it done without an agent turn', async () => {
+    const { t } = await mergedTask();
+    const turns = engine.reqs.length;
+    await api('POST', `/api/tasks/${t.id}/messages`, { text: 'Mark it done' });
+    await settle();
+    expect(engine.reqs.length).toBe(turns);
+    const now = app.store.task(t.id);
+    expect(now).toMatchObject({ status: 'done', line: 'Merged on github.' });
+    expect(now.settled).toBeUndefined();
+  });
+
+  it('resolves by itself after its quiet days, with no notification, but not when you reopened it', async () => {
+    const a = await finishedTask();
+    const b = await finishedTask('Check the logout button');
+    expect(a).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
+    app.store.task(b.id).reopenedAt = Date.now();
+    // Not quiet long enough yet.
+    app.orch.resolveQuiet();
+    expect(app.store.task(a.id).status).toBe('ready');
+    app.orch.quietResolveMs = 0;
+    app.orch.resolveQuiet();
+    const now = app.store.task(a.id);
+    expect(now).toMatchObject({ status: 'done', autoResolved: true, line: 'Checked it.' });
+    expect(now.settled).toBeUndefined();
+    expect(app.store.task(b.id).status).toBe('ready');
+    const { thingsOf } = await import('../src/server/notify');
+    const things = thingsOf(await state(), new Map([[a.id, Date.now() + 1]]));
+    expect(things.some((x) => x.taskId === a.id)).toBe(false);
+  });
+
+  it('pings once as merged, not Ready, when it merges while you were away', async () => {
+    const { t } = await mergedTask();
+    const { thingsOf } = await import('../src/server/notify');
+    const mine = thingsOf(await state(), new Map()).filter((x) => x.taskId === t.id);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ key: `merged:${t.id}:${t.settled!.at}`, kind: 'done', body: 'Merged on github.' });
+    // Seen: no ping.
+    app.store.task(t.id).seenAt = Date.now() + 1;
+    expect(thingsOf(await state(), new Map()).filter((x) => x.taskId === t.id)).toHaveLength(0);
+  });
+
+  it('goes back to merged, with its copy gone again, when you only ask about it', async () => {
+    const p = await project('local');
+    const t = await task(p.id);
+    await api('POST', `/api/tasks/${t.id}/merge`);
+    await settle();
+    expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged here.' });
+    await api('POST', `/api/tasks/${t.id}/messages`, { text: 'which file did you change?' });
+    expect(app.store.task(t.id).status).toBe('working');
+    await settle();
+    const now = app.store.task(t.id);
+    expect(now).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged here.' });
+    expect(now.reopenedAt).toBeUndefined();
+    expect(now.nextSteps?.map((s) => s.label)).toEqual(['Mark it done']);
+    expect(now.worktrees[0].removed).toBe(true);
+    expect(taskTurns().at(-1)!.prompt).toContain('after its work was merged or finished');
   });
 });

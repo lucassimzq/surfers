@@ -5,6 +5,7 @@ import type { ImageMakerView, ImageMakersView, ImageServer, Project } from '../s
 import { freeBytes, type LocalModels } from './local-models.js';
 import { placeholderPng, type ImageRequest, type OpenAIImages } from './openai.js';
 import { newId } from './store.js';
+import { MAC, renameOver } from './platform.js';
 
 export interface MadeBy {
   data: Buffer;
@@ -47,7 +48,7 @@ export class ImageMakers {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.cfg, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    renameOver(tmp, this.file);
   }
 
   async makers(): Promise<ImageMakerView[]> {
@@ -58,7 +59,7 @@ export class ImageMakers {
     }
     for (const m of await this.local.view()) {
       if (m.state === 'none') continue;
-      const detail = m.state === 'ready' ? 'On this Mac' : m.state === 'installing' ? 'Installing' : m.state === 'paused' ? 'Install stopped' : "Install didn't finish";
+      const detail = m.state === 'ready' ? `On this ${MAC}` : m.state === 'installing' ? 'Installing' : m.state === 'paused' ? 'Install stopped' : "Install didn't finish";
       out.push({ id: 'local:' + m.id, name: m.name, kind: 'local', ready: m.state === 'ready', detail });
     }
     for (const s of this.cfg.servers) out.push({ id: 'server:' + s.id, name: s.name, kind: 'server', ready: true, detail: hostOf(s.url) });
@@ -72,6 +73,7 @@ export class ImageMakers {
       local: await this.local.view(),
       servers: this.cfg.servers,
       mac: this.mac(),
+      ...(this.local.unsupported() ? { localUnsupported: this.local.unsupported() } : {}),
     };
   }
 

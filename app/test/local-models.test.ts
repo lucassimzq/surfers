@@ -12,6 +12,9 @@ import { ImageMakers } from '../src/server/image-makers';
 import { CATALOG } from '../src/server/image-catalog';
 import { placeholderPng } from '../src/server/openai';
 
+// Skipped on Windows for now: local image models are Mac only.
+const WIN = process.platform === 'win32';
+
 let tmp: string;
 let servers: http.Server[] = [];
 
@@ -228,7 +231,7 @@ describe.skipIf(!uv)('installing a model with uv', () => {
 });
 
 describe('uv download', () => {
-  it('takes uv from its PyPI wheel after checking the SHA-256', async () => {
+  it.skipIf(WIN)('takes uv from its PyPI wheel after checking the SHA-256', async () => {
     const stage = path.join(tmp, 'stage');
     fs.mkdirSync(path.join(stage, `uv-${UV_VERSION}.data/scripts`), { recursive: true });
     fs.writeFileSync(path.join(stage, `uv-${UV_VERSION}.data/scripts/uv`), '#!/bin/sh\necho fake uv\n');

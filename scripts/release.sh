@@ -68,21 +68,36 @@ TGZ="$OUT/Surfers_${V}_$UARCH.app.tar.gz"
 COPYFILE_DISABLE=1 tar -C "$TAURI/target/dmg" -czf "$TGZ" Surfers.app
 SIG=$(node "$TAURI/scripts/update-key.mjs" sign "$TGZ" "$V")
 
+# The Windows installer is built on a Windows machine (the release workflow's Windows job, or
+# node app/src-tauri/scripts/build-windows.mjs on a PC) and handed over as WINDOWS_INSTALLER=<the -setup.exe>.
+# It joins the same release: signed with the same update key, and listed in latest.json for Windows PCs.
+WIN=${WINDOWS_INSTALLER:-}
+WIN_SIG=
+if [ -n "$WIN" ]; then
+  [ -f "$WIN" ] || die "No Windows installer at $WIN"
+  case "$(basename "$WIN")" in *"_${V}_"*) ;; *) die "$(basename "$WIN") isn't version $V" ;; esac
+  cp -f "$WIN" "$OUT/$(basename "$WIN")"
+  WIN="$OUT/$(basename "$WIN")"
+  WIN_SIG=$(node "$TAURI/scripts/update-key.mjs" sign "$WIN" "$V")
+fi
+
 REPO=${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
 URL="https://github.com/$REPO/releases/download/v$V/$(basename "$TGZ")"
 NOTES=${NOTES:-}
 # A universal app serves both chips from the same archive.
 node -e '
-const [v, notes, platforms, url, signature, out] = process.argv.slice(1);
+const [v, notes, platforms, url, signature, out, winUrl, winSignature] = process.argv.slice(1);
 const doc = { version: v, notes, pub_date: new Date().toISOString(), platforms: {} };
 for (const p of platforms.split(" ")) doc.platforms[p] = { signature, url };
+// Windows PCs (64-bit Intel and AMD; ARM PCs run the same build) update from the installer itself.
+if (winUrl) doc.platforms["windows-x86_64"] = { signature: winSignature, url: winUrl };
 require("fs").writeFileSync(out, JSON.stringify(doc, null, 2) + "\n");
-' "$V" "$NOTES" "$PLATFORMS" "$URL" "$SIG" "$OUT/latest.json"
+' "$V" "$NOTES" "$PLATFORMS" "$URL" "$SIG" "$OUT/latest.json" "${WIN:+https://github.com/$REPO/releases/download/v$V/$(basename "$WIN")}" "$WIN_SIG"
 SUMS="$OUT/SHA256SUMS.txt"
-(cd "$OUT" && shasum -a 256 "$(basename "$DMG")" "$(basename "$TGZ")" latest.json) > "$SUMS"
+(cd "$OUT" && shasum -a 256 "$(basename "$DMG")" "$(basename "$TGZ")" ${WIN:+"$(basename "$WIN")"} latest.json) > "$SUMS"
 
 if [ -n "${DRY_RUN:-}" ]; then
-  echo "Dry run: built $DMG, $TGZ and $OUT/latest.json. Nothing committed, tagged or published."
+  echo "Dry run: built $DMG, $TGZ${WIN:+, took $WIN} and $OUT/latest.json. Nothing committed, tagged or published."
   exit 0
 fi
 
@@ -96,7 +111,7 @@ git push -q origin "v$V"
 ARGS=(--title "Surfers $V")
 [ -n "${DRAFT:-}" ] && ARGS+=(--draft)
 if [ -n "$NOTES" ]; then ARGS+=(--notes "$NOTES"); else ARGS+=(--generate-notes); fi
-gh release create "v$V" "$DMG" "$TGZ" "$OUT/latest.json" "$SUMS" "${ARGS[@]}"
+gh release create "v$V" "$DMG" "$TGZ" ${WIN:+"$WIN"} "$OUT/latest.json" "$SUMS" "${ARGS[@]}"
 if [ -n "${DRAFT:-}" ]; then
   echo "Drafted Surfers $V: https://github.com/$REPO/releases (press Publish there; until then no installed app sees it)"
 else

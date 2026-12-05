@@ -19,6 +19,8 @@ describe('Store async persistence', () => {
   it('coalesces rapid mutations and writes state.json asynchronously', async () => {
     const dir = tempDir();
     const store = new Store(dir);
+    expect(store.saveEvery).toBe(5000);
+    store.saveEvery = 120;
     for (let i = 0; i < 5; i++) {
       store.data.projects.push({
         id: `p_${i}`,
@@ -32,8 +34,8 @@ describe('Store async persistence', () => {
     }
     // Debounce hasn't fired yet
     expect(fs.existsSync(path.join(dir, 'state.json'))).toBe(false);
-    // Wait for the save (within saveEvery, 1 s) + async write
-    await new Promise((r) => setTimeout(r, 1150));
+    // Wait for the debounced async save
+    await new Promise((r) => setTimeout(r, 250));
     const saved = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
     expect(saved.projects).toHaveLength(5);
     expect(fs.existsSync(path.join(dir, 'state.json.tmp'))).toBe(false);
@@ -43,9 +45,10 @@ describe('Store async persistence', () => {
   it('close() flushes synchronously and prevents later async overwrites', async () => {
     const dir = tempDir();
     const store = new Store(dir);
+    store.saveEvery = 80;
     store.data.projects.push({ id: 'p_1', name: 'First', kind: 'bot', folders: [], lastActivity: 1, createdAt: 1 } as never);
     store.changed();
-    await new Promise((r) => setTimeout(r, store.saveEvery + 5));
+    await new Promise((r) => setTimeout(r, store.saveEvery + 25));
     // Immediately mutate and close synchronously
     store.data.projects.push({ id: 'p_2', name: 'Final', kind: 'bot', folders: [], lastActivity: 2, createdAt: 2 } as never);
     store.close();

@@ -19,13 +19,22 @@ It runs on your own AI plan or key: Claude (Claude Code sign-in or API key), Cha
 On a Mac with Node 22+, git, Rust and the Xcode command line tools:
 
 ```sh
-make app-dev     # build Surfers.app and open it
+make app-dev     # build Surfers.app and open it (keeps active agents running; FORCE=1 swaps immediately)
+make app-stop    # quit Surfers and stop the background daemon
 make start       # or run it in your browser
 make demo        # the same on a fake engine: no AI plan, no agent calls
-make check       # typecheck and tests (app and relay)
+make check       # typecheck, tests, and the style scale (app and relay)
 ```
 
 The iPhone app: `make -C ios dev` opens it in Xcode, `make phone TEAM=<your team id>` installs it on your iPhone. Run `make` to list every command.
+
+On a Windows PC (Node 22+) you want to pair as a remote test sandbox in **Settings → Computers**:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows-node.ps1 -Pair <code-from-Mac> -Name "Windows Test PC"
+```
+
+Pass `-InstallStartup` after pairing to auto-start it in your interactive desktop session on logon.
 
 ## Read more
 

@@ -1,3 +1,4 @@
+import { isMac } from './platform';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MemoryFile, MemoryFileView, Note, Project, SortedFile } from '../shared/types';
 import { SHARED_MEMORY, WAS_FOR } from '../shared/types';
@@ -101,7 +102,7 @@ export function NoteEditor({ ctx, n, onDone }: { ctx: Ctx; n: Note; onDone: () =
         }}
       />
       <div className="note-edit-row">
-        <small>Return to save · Esc to cancel</small>
+        <small>{isMac ? 'Return' : 'Enter'} to save · Esc to cancel</small>
         <span className="answers">
           <button className="btn quiet" onClick={onDone}>Cancel</button>
           <button className="btn" disabled={!text.trim()} onClick={save}>Save</button>
@@ -177,7 +178,7 @@ function PathField({ value, placeholder, depth, onSave, onCancel }: { value: str
           Save
         </button>
       </div>
-      <span className="mem-path-hint">Return to save · Esc to cancel</span>
+      <span className="mem-path-hint">{isMac ? 'Return' : 'Enter'} to save · Esc to cancel</span>
     </div>
   );
 }
@@ -223,7 +224,7 @@ export function MemoryList({ ctx, project, current, onOpen }: { ctx: Ctx; projec
           </button>
         );
       })}
-      {!files.length && <p className="pn-empty">{shared ? 'Nothing every project shares yet.' : 'No files yet.'}</p>}
+      {!files.length && <p className="pn-empty">{shared ? 'Nothing shared by all crew yet.' : 'No files yet.'}</p>}
     </div>
   );
   return (
@@ -376,7 +377,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
             </div>
           );
         })}
-        {!files.length && !(adding?.shared === shared) && <p className="mem-empty-grp">{shared ? 'Nothing every project shares yet.' : 'No files yet.'}</p>}
+        {!files.length && !(adding?.shared === shared) && <p className="mem-empty-grp">{shared ? 'Nothing shared by all crew yet.' : 'No files yet.'}</p>}
       </>
     );
   };

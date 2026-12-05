@@ -32,6 +32,9 @@ struct NextStepsCard: View {
                     }
                 } label: {
                     HStack(spacing: 10) {
+                        if let symbol = NextIcon.of(step.label) {
+                            Image(systemName: symbol).font(.subheadline.weight(.semibold)).frame(width: 20).accessibilityHidden(true)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(step.label).font(.subheadline.weight(.semibold))
                             if let line = step.line, !line.isEmpty {
@@ -47,8 +50,8 @@ struct NextStepsCard: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                    .background(filled ? Theme.ink : Theme.hover, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(filled ? Theme.ink : Theme.hover, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                 }
                 .buttonStyle(CardPress(radius: 12))
             }
@@ -79,16 +82,23 @@ struct ChecklistCard: View {
             Button {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "checklist").font(.caption)
-                    Text(Self.summary(items))
+                let done = items.filter(\.done).count
+                HStack(spacing: 7) {
+                    // How far along, at a glance: the ring fills as items are ticked, then a green check.
+                    if done == items.count {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.add)
+                    } else {
+                        ProgressRing(part: Double(done) / Double(max(items.count, 1)), size: 15)
+                    }
+                    Text(Self.summary(items)).fontWeight(.medium)
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.bold))
+                        .foregroundStyle(Theme.ink3)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
-                .font(.footnote)
-                .foregroundStyle(Theme.ink3)
-                .frame(minHeight: 44)
+                .font(.subheadline)
+                .foregroundStyle(Theme.ink2)
+                .frame(minHeight: Theme.hit)
                 .contentShape(Rectangle())
                 .padding(.vertical, -8)
             }

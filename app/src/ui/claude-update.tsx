@@ -5,6 +5,7 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { Icon, useOutside } from './ui';
 import { usePresence } from './motion';
+import { keys } from './platform';
 
 /** How long the card stays after an update worked. */
 export const DONE_CLOSE_MS = 4000;
@@ -60,7 +61,7 @@ export function ClaudeGear({ ctx, onSettings }: { ctx: Ctx; onSettings: () => vo
       <button
         className={'iconbtn side-gear' + (open ? ' open' : '')}
         aria-label={dot ? 'Settings, Claude Code update available' : 'Settings'}
-        data-tip={open ? undefined : dot ? 'Claude Code update available' : 'Settings  ⌘,'}
+        data-tip={open ? undefined : dot ? 'Claude Code update available' : `Settings  ${keys('⌘,')}`}
         aria-expanded={dot || open ? open : undefined}
         data-claude-update={dot ? 'dot' : undefined}
         onClick={() => (open ? close() : dot ? setOpenedAt(Date.now()) : onSettings())}

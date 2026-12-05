@@ -8,6 +8,7 @@ import type { FormAnswer, FormDraftAnswer, FormQuestion, FormSpec, FormState, Fo
 import { answerText, questionsOf } from '../shared/forms.js';
 export { answersFrom, questionsOf } from '../shared/forms.js';
 
+export const MIN_QUESTIONS = 3;
 export const MAX_QUESTIONS = 40;
 const MAX_SECTIONS = 10;
 
@@ -87,6 +88,11 @@ export function normalizeSpec(raw: RawSpec): FormSpec {
     }),
   })).filter((s) => s.questions.length);
   if (!count) throw new Error('The form has no questions.');
+  if (count < MIN_QUESTIONS) {
+    throw new Error(
+      `A form is only for ${MIN_QUESTIONS} or more structured questions (you sent ${count}). For 1–2 quick questions, just ask in plain chat — or offer a [!CHOOSE] card if there are 2–4 fixed options.`,
+    );
+  }
   if (count > MAX_QUESTIONS) throw new Error(`A form holds at most ${MAX_QUESTIONS} questions. Ask the most important ones first.`);
   return { title: clip(raw.title, 100) || 'A few questions', ...(raw.intro ? { intro: clip(raw.intro, 300) } : {}), sections };
 }

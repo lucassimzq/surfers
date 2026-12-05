@@ -56,8 +56,10 @@ describe('form answers', () => {
     expect(changed).not.toContain('Name on forms');
   });
 
-  it('refuses a choice without options and forms that are too long', () => {
+  it('refuses a choice without options, forms with fewer than 3 questions, and forms that are too long', () => {
     expect(() => normalizeSpec({ title: 'x', sections: [{ title: 'a', questions: [{ id: 'a', label: 'A', type: 'choice', options: ['one'] }] }] } as any)).toThrow('at least two options');
+    expect(() => normalizeSpec({ title: 'x', sections: [{ title: 'a', questions: [{ id: 'a', label: 'A', type: 'text' }] }] } as any)).toThrow('3 or more structured questions');
+    expect(() => normalizeSpec({ title: 'x', sections: [{ title: 'a', questions: [{ id: 'a', label: 'A', type: 'text' }, { id: 'b', label: 'B', type: 'text' }] }] } as any)).toThrow('3 or more structured questions');
     const many = Array.from({ length: 41 }, (_, i) => ({ id: 'q' + i, label: 'Q', type: 'text' }));
     expect(() => normalizeSpec({ title: 'x', sections: [{ title: 'a', questions: many }] } as any)).toThrow('at most 40');
   });
@@ -118,6 +120,21 @@ describe('forms in the app', () => {
     await app.orch.idle();
     s = await api('GET', '/api/state');
     expect(s.messages.at(-1).text).toContain('1 answer came back');
+  });
+
+  it('auto-dismisses an open form when you reply in chat instead of submitting it', async () => {
+    const b = await api('POST', '/api/projects', { name: 'Subs', kind: 'bot', job: 'Track subscriptions' });
+    await api('POST', `/api/projects/${b.id}/messages`, { text: 'send me a questionnaire first' });
+    await app.orch.idle();
+    let s = await api('GET', '/api/state');
+    const form = s.messages.find((m: any) => m.role === 'form');
+    expect(form.form.status).toBe('open');
+
+    // Reply directly in chat instead of filling the form.
+    await api('POST', `/api/projects/${b.id}/messages`, { text: '1. Claude 4 Dec\n2. Grok 4 Dec' });
+    await app.orch.idle();
+    s = await api('GET', '/api/state');
+    expect(s.messages.find((m: any) => m.id === form.id).form.status).toBe('dismissed');
   });
 
   it('a task waits on its form as Needs you, even if you message it meanwhile, and a newer form replaces it', async () => {

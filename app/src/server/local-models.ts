@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { CatalogModel, HubModel, InstallStep, LocalModelView, ModelFile } from '../shared/types.js';
 import { CATALOG } from './image-catalog.js';
 import { placeholderPng, type ImageRequest } from './openai.js';
+import { RM_TREE, MAC, renameOver } from './platform.js';
 
 /**
  * Image models that run on this Mac, for make_image.
@@ -106,7 +107,7 @@ export class LocalModels {
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.saved, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    renameOver(tmp, this.file);
   }
 
   ready(id: string): boolean {
@@ -159,8 +160,19 @@ export class LocalModels {
 
   // ---------- installing ----------
 
+  /**
+   * Why models can't run on this computer, when they can't: they run on MLX, which is built for Macs, and the
+   * install uses a Mac's tools. Windows gets told so instead of an install that fails halfway. Never on the fake engine.
+   */
+  unsupported(): string | undefined {
+    if (this.opts.fake || this.opts.uv || process.platform !== 'win32') return undefined;
+    return 'Image models that run on your own computer need a Mac for now. On Windows, use OpenAI or your own image server.';
+  }
+
   /** Starts installing in the background. Picks up a stopped install where it left off. */
   install(id: string, variantId: string, accept: boolean, freeBytes: number): void {
+    const no = this.unsupported();
+    if (no) throw new Error(no);
     const m = this.model(id);
     const v = m.variants.find((x) => x.id === variantId);
     if (!v) throw new Error('No such size');
@@ -168,7 +180,7 @@ export class LocalModels {
     const s = this.saved.models[id];
     if (!accept && !s?.accepted) throw new Error('Accept the licence first.');
     const need = v.files.reduce((n, f) => n + f.bytes, 0) - this.bytesOnDisk(id, v.files);
-    if (need > freeBytes) throw new Error(`Needs ${gb(need)} more free disk. This Mac has ${gb(freeBytes)} free.`);
+    if (need > freeBytes) throw new Error(`Needs ${gb(need)} more free disk. This ${MAC} has ${gb(freeBytes)} free.`);
     this.saved.models[id] = { ...s, variant: v.id, state: 'partial', accepted: s?.accepted || Date.now() };
     delete this.saved.models[id].testSeconds;
     this.save();
@@ -285,14 +297,14 @@ export class LocalModels {
       fs.chmodSync(src, 0o755);
       fs.mkdirSync(path.dirname(dir), { recursive: true });
       const stage = dir + '.tmp';
-      fs.rmSync(stage, { recursive: true, force: true });
+      fs.rmSync(stage, RM_TREE);
       fs.mkdirSync(stage);
-      fs.renameSync(src, path.join(stage, 'uv'));
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.renameSync(stage, dir);
+      renameOver(src, path.join(stage, 'uv'));
+      fs.rmSync(dir, RM_TREE);
+      renameOver(stage, dir);
       return bin;
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 
@@ -312,7 +324,7 @@ export class LocalModels {
     const env = this.envDir(m.id);
     const marker = path.join(env, '.surfers-runner');
     // Envs set up before the rename have the marker as .ao-runner.
-    if (!fs.existsSync(marker) && fs.existsSync(path.join(env, '.ao-runner'))) fs.renameSync(path.join(env, '.ao-runner'), marker);
+    if (!fs.existsSync(marker) && fs.existsSync(path.join(env, '.ao-runner'))) renameOver(path.join(env, '.ao-runner'), marker);
     const want = JSON.stringify(m.runner.packages);
     if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === want && fs.existsSync(this.command(m))) return;
     fs.mkdirSync(path.dirname(env), { recursive: true });
@@ -331,7 +343,7 @@ export class LocalModels {
   // ---------- making images ----------
 
   async make(id: string, req: ImageRequest): Promise<Buffer> {
-    if (!this.ready(id)) throw new Error(`${this.model(id).name} isn't installed on this Mac yet.`);
+    if (!this.ready(id)) throw new Error(`${this.model(id).name} isn't installed on this ${MAC} yet.`);
     const [width, height] = req.size === 'landscape' ? [1536, 1024] : req.size === 'portrait' ? [1024, 1536] : [1024, 1024];
     return this.run(this.model(id), this.saved.models[id].variant, { prompt: req.prompt, width, height, references: req.references, signal: req.signal });
   }
@@ -371,7 +383,7 @@ export class LocalModels {
       if (!fs.existsSync(output)) throw new Error(`${m.name} made no image.`);
       return fs.readFileSync(output);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
   }
 
@@ -458,7 +470,7 @@ async function downloadOne(fx: typeof fetch, url: string, dest: string, f: Model
         n += chunk.length;
         if (f.bytes >= 0 && n > f.bytes) throw new Error('the file is bigger than expected');
         hash.update(chunk);
-        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
         onBytes(n);
       }
     } finally {
@@ -478,7 +490,7 @@ async function downloadFresh(res: Response, part: string, dest: string, f: Model
       n += chunk.length;
       if (f.bytes >= 0 && n > f.bytes) throw new Error('the file is bigger than expected');
       hash.update(chunk);
-      if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+      if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
       onBytes(n);
     }
   } finally {
@@ -494,7 +506,7 @@ function finish(part: string, dest: string, f: ModelFile, sha: string): void {
     fs.rmSync(part, { force: true });
     throw new Error("the file didn't match its checksum, so it was deleted");
   }
-  fs.renameSync(part, dest);
+  renameOver(part, dest);
 }
 
 // ---------- helpers ----------

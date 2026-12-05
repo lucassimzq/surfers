@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { MainAgents, type AgentDeps } from '../src/server/agents';
+import { MainAgents, MODELS_FOR, RETRY_AFTER, isModelAuthError, type AgentDeps } from '../src/server/agents';
 import type { AgentModel } from '../src/shared/types';
 
 const FREE: AgentModel[] = [
@@ -104,13 +104,70 @@ describe("ChatGPT's models in MainAgents", () => {
     expect(s.told).toBe(2);
   });
 
-  it('asks again once the list is five minutes old', async () => {
+  it('asks again once the list is older than MODELS_FOR (one hour)', async () => {
     const { s, agents } = setup();
     await agents.refreshModels('codex', true);
     await agents.refreshModels('codex');
     expect(s.asks).toBe(1);
-    (agents as any).models.get('codex').at -= 5 * 60 * 1000 + 1;
+    (agents as any).models.get('codex').at -= MODELS_FOR + 1;
     await agents.refreshModels('codex');
+    expect(s.asks).toBe(2);
+  });
+
+  it('backs off exponentially on repeated non-auth failures and suppresses duplicate onChange', async () => {
+    const { s, agents } = setup();
+    const changes: string[] = [];
+    (agents as any).d.onChange = (a: string) => changes.push(a);
+    s.fail = true;
+
+    await agents.one('codex');
+    await settle();
+    expect(s.asks).toBe(1);
+    expect(changes).toEqual(['codex']);
+
+    // Within 1m backoff: skipped.
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(1);
+
+    // Past 1m: 2nd failure doubles wait to 2m and does not re-broadcast unchanged error.
+    (agents as any).asked.set('codex', Date.now() - RETRY_AFTER - 10);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(2);
+    expect(changes).toEqual(['codex']);
+
+    // At 1m + 10ms after 2nd failure: still inside 2m backoff, skipped.
+    (agents as any).asked.set('codex', Date.now() - RETRY_AFTER - 10);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(2);
+
+    // Past 2m: allowed again.
+    (agents as any).asked.set('codex', Date.now() - RETRY_AFTER * 2 - 10);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(3);
+  });
+
+  it('stops auto-retrying models on Authentication required until fresh refresh or connection change', async () => {
+    expect(isModelAuthError('Authentication required')).toBe(true);
+    expect(isModelAuthError('HTTP 401 Unauthorized')).toBe(true);
+    expect(isModelAuthError('offline')).toBe(false);
+
+    const { s, agents } = setup();
+    (agents as any).d.codex.models = async () => {
+      s.asks++;
+      throw new Error('Authentication required');
+    };
+    await agents.one('codex');
+    await settle();
+    expect(s.asks).toBe(1);
+
+    // Even hours later, background refresh stays paused on auth errors.
+    (agents as any).asked.set('codex', Date.now() - 24 * 60 * 60 * 1000);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(1);
+
+    // Explicit fresh refresh clears the pause and tries again.
+    (agents as any).d.codex.models = async () => (s.asks++, FREE);
+    expect(await agents.refreshModels('codex', true)).toEqual(FREE);
     expect(s.asks).toBe(2);
   });
 
@@ -133,5 +190,111 @@ describe("ChatGPT's models in MainAgents", () => {
     expect(claude.tone).toBe('need');
     expect(claude.line).toMatch(/couldn't start/i);
     expect(claude.line).not.toMatch(/ENOEXEC/);
+  });
+
+  it('notifies onConnection and clears a prior failure when an AI connects or changes', async () => {
+    const { s, agents } = setup();
+    const connections: [string, string][] = [];
+    const changes: string[] = [];
+    (agents as any).d.onConnection = (a: string, via: string) => connections.push([a, via]);
+    (agents as any).d.onChange = (a: string) => changes.push(a);
+
+    // Fails while connected via key (no cached models yet, so failed + asked are set).
+    s.chatgpt = false;
+    s.key = true;
+    s.fail = true;
+    await agents.one('codex');
+    await settle();
+    expect(s.asks).toBe(1);
+    expect(changes).toContain('codex');
+    expect((await agents.one('codex')).modelsChecking).toBeUndefined();
+
+    // Switching to plan immediately clears the retry throttle and asks again without waiting 60s.
+    s.fail = false;
+    s.chatgpt = true;
+    await agents.one('codex');
+    await settle();
+    expect(connections).toEqual([['codex', 'plan']]);
+    expect(s.asks).toBe(2);
+    expect(agents.modelsOf('codex').list).toEqual(FREE);
+  });
+
+  it('re-asks models if the connection changes while an earlier ask is still in flight', async () => {
+    const { s, agents } = setup();
+    s.chatgpt = false;
+    s.key = true;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    (agents as any).d.codex.models = async () => {
+      s.asks++;
+      if (s.asks === 1) {
+        await gate;
+        return API;
+      }
+      return FREE;
+    };
+    await agents.one('codex');
+    // Connection switches to plan while the key ask is still in flight.
+    s.chatgpt = true;
+    await agents.one('codex');
+    release();
+    await settle();
+    expect(s.asks).toBe(2);
+    expect(agents.modelsOf('codex').list).toEqual(FREE);
+    expect(s.told).toBe(1);
+  });
+
+  it('Antigravity background sign-in completion immediately syncs connection, models and change events', async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-agy-sync-')), 'agent-models.json');
+    const connections: [string, string][] = [];
+    const changes: string[] = [];
+    const models: string[] = [];
+    let finishSignIn!: () => void;
+    const agyModels: AgentModel[] = [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [] }];
+    const agents = new MainAgents({
+      store: { data: {} },
+      secrets: { get: async () => null },
+      openai: { view: async () => ({ chatgpt: false, codex: { state: 'missing' } }), codexPath: () => undefined },
+      antigravity: {
+        signIn: () => new Promise<void>((r) => (finishSignIn = r)),
+        models: async () => agyModels,
+      },
+      terminal: async () => undefined,
+      find: async (name: string) => (name === 'agy' ? '/fake/agy' : undefined),
+      claude: async () => ({ ready: false, line: '', tone: '', plan: false, key: false }),
+      modelsFile: file,
+      onModels: (a) => models.push(a),
+      onConnection: (a, via) => connections.push([a, via]),
+      onChange: (a) => changes.push(a),
+    } as unknown as AgentDeps);
+
+    // Mock antigravityRow so the test doesn't depend on the host machine's ~/.gemini/antigravity-cli state.
+    let signedIn = false;
+    (agents as any).antigravityRow = async (_key: boolean, shown: any) => ({
+      ...shown(signedIn ? 'plan' : ''),
+      installed: true,
+      plan: signedIn,
+      ready: signedIn,
+      canPlan: true,
+      canKey: true,
+      line: signedIn ? 'Connected' : 'Not connected',
+      tone: signedIn ? 'ok' : '',
+      ...((agents as any).agySignIn ? { waiting: 'sign-in' as const } : {}),
+    });
+
+    // Seed initial disconnected state, then start sign-in.
+    await agents.one('antigravity');
+    await agents.signIn('antigravity');
+    expect((await agents.one('antigravity')).waiting).toBe('sign-in');
+
+    // Simulate agy finishing OAuth in the browser and becoming signed in.
+    signedIn = true;
+    finishSignIn();
+    await settle();
+
+    expect(changes).toContain('antigravity');
+    expect(connections).toEqual([['antigravity', 'plan']]);
+    expect(models).toContain('antigravity');
+    expect(agents.modelsOf('antigravity').list).toEqual(agyModels);
   });
 });

@@ -63,6 +63,40 @@ export function open(key: Buffer, sealed: string, from: string, to: string, id: 
   }
 }
 
+export interface PrNudge {
+  repo: string;
+  prNumber?: number;
+  headSha?: string;
+  event: string;
+  action?: string;
+  at: number;
+}
+
+const PR_NUDGE_SALT = Buffer.from('surfers-pr-nudge-v1');
+
+/**
+ * Opens an E2E-sealed PR webhook nudge from the Relay (relay/src/github-app.ts):
+ * ephemeral X25519 -> HKDF-SHA256 (salt "surfers-pr-nudge-v1", info id) -> AES-256-GCM (AAD = id).
+ */
+export function openPrNudge(mine: KeyPair, id: string, epk: string, sealed: string): PrNudge | null {
+  try {
+    const priv = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', x: mine.publicKey, d: mine.privateKey }, format: 'jwk' });
+    const pub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: epk }, format: 'jwk' });
+    const secret = crypto.diffieHellman({ privateKey: priv, publicKey: pub });
+    const aes = Buffer.from(crypto.hkdfSync('sha256', secret, PR_NUDGE_SALT, Buffer.from(id), 32));
+    const box = Buffer.from(sealed, 'base64url');
+    if (box.length < 28) return null;
+    const d = crypto.createDecipheriv('aes-256-gcm', aes, box.subarray(0, 12));
+    d.setAAD(Buffer.from(id));
+    d.setAuthTag(box.subarray(box.length - 16));
+    const text = Buffer.concat([d.update(box.subarray(12, box.length - 16)), d.final()]).toString('utf8');
+    const parsed = JSON.parse(text) as PrNudge;
+    return typeof parsed?.repo === 'string' && typeof parsed?.event === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Splits sealed text into room messages: "<part>/<parts>/<text>", counting from 1. */
 export function split(sealed: string): string[] {
   const n = Math.max(1, Math.ceil(sealed.length / PART_CHARS));

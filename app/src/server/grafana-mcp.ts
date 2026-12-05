@@ -9,16 +9,23 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isWin, RM_TREE, tarProgram, MAC, renameOver } from './platform.js';
 
 export const GRAFANA_MCP_VERSION = '2.3.0';
 /** From mcp-grafana_<version>_checksums.txt on Grafana's GitHub release. */
 const BUILDS: Record<string, { asset: string; sha256: string }> = {
-  arm64: { asset: 'mcp-grafana_Darwin_arm64.tar.gz', sha256: 'f62f4ab218c1778b5e34aa6bd135c8e28be95571c3404c959844bc310100e584' },
-  x64: { asset: 'mcp-grafana_Darwin_x86_64.tar.gz', sha256: '544d082c37e3c43154951131119a75a73a700faf2a4244fbc7a129d4a689aeb1' },
+  'darwin-arm64': { asset: 'mcp-grafana_Darwin_arm64.tar.gz', sha256: 'f62f4ab218c1778b5e34aa6bd135c8e28be95571c3404c959844bc310100e584' },
+  'darwin-x64': { asset: 'mcp-grafana_Darwin_x86_64.tar.gz', sha256: '544d082c37e3c43154951131119a75a73a700faf2a4244fbc7a129d4a689aeb1' },
+  // Windows builds come as a .zip with mcp-grafana.exe inside.
+  'win32-arm64': { asset: 'mcp-grafana_Windows_arm64.zip', sha256: 'ae003c1fe75b707d4a53d4ddbb3cc0593747c22db4b27332e3d6c7a463fcc492' },
+  'win32-x64': { asset: 'mcp-grafana_Windows_x86_64.zip', sha256: '13049249ff4e5251ee60ba38ea47e6aba96c20939fbf133915b482a93827edfe' },
 };
 
-export function grafanaBuildUrl(arch = process.arch): { url: string; sha256: string } | undefined {
-  const b = BUILDS[arch];
+/** The program's file name inside the download and in the app's folder. */
+const PROGRAM = isWin ? 'mcp-grafana.exe' : 'mcp-grafana';
+
+export function grafanaBuildUrl(arch: string = process.arch, platform: string = process.platform): { url: string; sha256: string } | undefined {
+  const b = BUILDS[`${platform}-${arch}`];
   return b && { url: `https://github.com/grafana/mcp-grafana/releases/download/v${GRAFANA_MCP_VERSION}/${b.asset}`, sha256: b.sha256 };
 }
 
@@ -88,9 +95,9 @@ export async function checkGrafana(s: GrafanaSettings, fetchFn: typeof fetch = f
     res = await fetchFn(s.url + '/api/search?limit=1', { headers, redirect: 'manual', signal: AbortSignal.timeout(15_000) });
   } catch (e) {
     const msg = String((e as Error)?.message || e) + ' ' + String((e as { cause?: { code?: string; message?: string } })?.cause?.code || (e as { cause?: Error })?.cause?.message || '');
-    if (/CERT|certificate|self.signed/i.test(msg)) throw new Error(`${host}'s certificate isn't trusted by this Mac`);
-    if (/timeout|aborted/i.test(msg)) throw new Error(`${host} didn't answer in 15 seconds. Is this Mac on the same network (or Tailscale)?`);
-    throw new Error(`Couldn't reach ${host}. Check the address, and that this Mac can open it.`);
+    if (/CERT|certificate|self.signed/i.test(msg)) throw new Error(`${host}'s certificate isn't trusted by this ${MAC}`);
+    if (/timeout|aborted/i.test(msg)) throw new Error(`${host} didn't answer in 15 seconds. Is this ${MAC} on the same network (or Tailscale)?`);
+    throw new Error(`Couldn't reach ${host}. Check the address, and that this ${MAC} can open it.`);
   }
   if (res.status === 401) throw new Error('token' in s.auth ? 'Grafana didn’t accept the token' : 'Grafana didn’t accept the username or password');
   if (res.status === 403) throw new Error('Signed in, but this account can’t read dashboards. Give the service account the Viewer role or higher.');
@@ -108,7 +115,8 @@ const download: Downloader = async (url) => {
 };
 
 function untar(file: string, dir: string): Promise<void> {
-  return new Promise((resolve, reject) => execFile('/usr/bin/tar', ['-xzf', file, '-C', dir, 'mcp-grafana'], { timeout: 60_000 }, (e) => (e ? reject(e) : resolve())));
+  // Windows' own tar reads .zip files too; -xf works out which kind it got.
+  return new Promise((resolve, reject) => execFile(tarProgram(), ['-xf', file, '-C', dir, PROGRAM], { timeout: 60_000, windowsHide: true }, (e) => (e ? reject(e) : resolve())));
 }
 
 /** Gets Grafana's server once into the app's folder and returns its path. Calls at the same time share one download. */
@@ -121,7 +129,7 @@ export class GrafanaProgram {
   ) {}
 
   get file() {
-    return path.join(this.root, 'mcp-grafana', GRAFANA_MCP_VERSION, 'mcp-grafana');
+    return path.join(this.root, 'mcp-grafana', GRAFANA_MCP_VERSION, PROGRAM);
   }
 
   ensure(): Promise<string> {
@@ -131,7 +139,7 @@ export class GrafanaProgram {
 
   private async install(): Promise<string> {
     const build = this.build;
-    if (!build) throw new Error('Grafana’s server has no build for this Mac');
+    if (!build) throw new Error(`Grafana’s server has no build for this ${MAC}`);
     let data: Buffer;
     try {
       data = await this.get(build.url);
@@ -146,11 +154,11 @@ export class GrafanaProgram {
       const tgz = path.join(tmp, 'build.tar.gz');
       fs.writeFileSync(tgz, data);
       await untar(tgz, tmp);
-      fs.chmodSync(path.join(tmp, 'mcp-grafana'), 0o755);
+      fs.chmodSync(path.join(tmp, PROGRAM), 0o755);
       fs.mkdirSync(dir, { recursive: true });
-      fs.renameSync(path.join(tmp, 'mcp-grafana'), this.file);
+      renameOver(path.join(tmp, PROGRAM), this.file);
     } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, RM_TREE);
     }
     return this.file;
   }

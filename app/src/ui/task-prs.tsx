@@ -59,9 +59,10 @@ export function PrsListPill({ prs, chat, changes }: { prs: PullRequest[]; chat: 
   const live = prs.filter(isOpen);
   const note = prPillNote(prs);
   return (
-    <button className="pill" aria-expanded={open} aria-label={prs.length ? 'Pull requests' : 'Changes'} onClick={() => togglePrWorkspace(chat)}>
+    <button className="pill" aria-expanded={open} aria-label={prs.length ? `${live.length || prs.length} pull requests${note ? ', ' + note.text : ''}` : 'Changes'} data-tip={prs.length ? 'Pull requests' : undefined} onClick={() => togglePrWorkspace(chat)}>
       {prs.length ? <PrPillIcon prs={prs} /> : <Icon name="code" size={14} />}
-      {prs.length ? <>PRs <b>{live.length || prs.length}</b></> : 'Changes'}
+      {prs.length ? <b>{live.length || prs.length}</b> : 'Changes'}
+      {prs.length > 0 && !note && <span className="pill-word">{(live.length || prs.length) === 1 ? 'PR' : 'PRs'}</span>}
       {note && <span className={'pill-' + note.tone}>{note.text}</span>}
     </button>
   );

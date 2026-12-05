@@ -61,4 +61,4 @@ icon: ## Redraw the app icon (black and white Surfers cat, light and dark) with 
 	cd ../app && npx tsx scripts/app-icon.ts ios $(CURDIR)/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-dark.png dark
 
 clean: ## Remove the generated project and build output
-	rm -rf Surfers.xcodeproj Support/Info.plist Support/NotifyExtension-Info.plist build
+	rm -rf Surfers.xcodeproj Support/Info.plist Support/NotifyExtension-Info.plist Support/ShareExtension-Info.plist Support/WidgetExtension-Info.plist build

@@ -8,6 +8,9 @@ import { AppUpdateWatch, type ShellOp } from '../src/server/app-update';
 import { Store } from '../src/server/store';
 import { appUpdateCard, appUpdateDot, appUpdateMode, type AppUpdateMode } from '../src/shared/types';
 
+// Skipped on Windows for now: the update key lives in the Mac Keychain.
+const WIN = process.platform === 'win32';
+
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-appu-'));
 
 function setup(mode?: AppUpdateMode, current = '0.1.0', store = new Store(tmp())) {
@@ -114,7 +117,7 @@ describe('outside the Mac app', () => {
 
 describe('the update key script', () => {
   const script = path.join(__dirname, '..', 'src-tauri', 'scripts', 'update-key.mjs');
-  it('signs in the minisign format the updater checks, with the version in the trusted comment', async () => {
+  it.skipIf(WIN)('signs in the minisign format the updater checks, with the version in the trusted comment', async () => {
     // Load the script's signing with a throwaway key (no Keychain): run it as a module with a stub `security`.
     const dir = tmp();
     const { privateKey } = crypto.generateKeyPairSync('ed25519');

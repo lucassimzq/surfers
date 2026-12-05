@@ -4,11 +4,45 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChangeFile, Folder, FolderList, Host, ReviewFile } from '../shared/types.js';
 import { pathHit } from './mac-privacy.js';
+import { folderSizeMB, fromGit, isWin, realPath, RM_TREE, MAC, gitProgram } from './platform.js';
 
-export function git(cwd: string, args: string[], timeout = 0): Promise<string> {
+/**
+ * Windows: Git's file watcher (core.fsmonitor, a choice in Git for Windows' installer) starts a helper that stays
+ * in a folder and holds it open, so a task copy could never be removed. The app's own git calls go without it.
+ */
+// core.longpaths: a task copy sits deeper than the repo, and Git for Windows stops at 260 characters without it.
+/** What to say when git itself isn't on this computer. */
+export const NO_GIT = isWin ? 'Git isn’t installed on this PC. Install Git for Windows from git-scm.com, then try again.' : 'Git isn’t installed on this Mac. Run xcode-select --install in Terminal, then try again.';
+
+const GIT_FIRST = isWin ? ['-c', 'core.fsmonitor=false', '-c', 'core.longpaths=true'] : [];
+
+/**
+ * Whether a folder is a repo or a copy of one itself: it has its own .git. A copy's folder that was left behind
+ * half removed has none, and git run there would quietly act on the repo around it (yours), so nothing is read
+ * from or saved in such a folder.
+ */
+export function ownsGit(dir: string): boolean {
+  return fs.existsSync(path.join(dir, '.git'));
+}
+
+/**
+ * Git for a task's copy, and only for it. A copy sits inside your repo (<repo>/.surfers/worktrees/…), so when its
+ * folder is being removed, or was left half removed, plain git there finds the repo around it and acts on that:
+ * a branch check would answer "main", and a commit would land in your own folder. Here git may not look above
+ * the copy's folder, so it fails instead (callers treat that as "no copy").
+ */
+export function gitIn(copy: string, args: string[], timeout = 0): Promise<string> {
+  return git(copy, args, timeout, { GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(copy)) });
+}
+
+export function git(cwd: string, args: string[], timeout = 0, env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, timeout, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
-      if (err) reject(new Error((stderr || err.message).trim()));
+    // GCM_INTERACTIVE: Git Credential Manager (Windows) would otherwise pop a sign-in window from a background fetch.
+    execFile(gitProgram(), [...GIT_FIRST, ...args], { cwd, timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...env } }, (err, stdout, stderr) => {
+      // No git at all: say what to install, not "spawn git ENOENT".
+      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT' && !fs.existsSync(cwd)) reject(new Error(`That folder is gone: ${cwd}`));
+      else if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') reject(new Error(NO_GIT));
+      else if (err) reject(new Error((stderr || err.message).trim()));
       else resolve(stdout);
     });
   });
@@ -33,10 +67,10 @@ function guardedByMac(p: string, home: string): boolean {
 }
 
 export function listFolders(p: string): FolderList {
-  const home = fs.realpathSync(os.homedir());
+  const home = realPath(os.homedir());
   let abs: string;
   try {
-    abs = fs.realpathSync(path.resolve((p || home).replace(/^~(?=$|\/)/, home)));
+    abs = realPath(path.resolve((p || home).replace(/^~(?=$|[\\/])/, home)));
   } catch {
     throw new Error('No such folder');
   }
@@ -45,7 +79,7 @@ export function listFolders(p: string): FolderList {
   try {
     entries = fs.readdirSync(abs, { withFileTypes: true });
   } catch {
-    throw new Error("This Mac won't let the app read that folder");
+    throw new Error(`This ${MAC} won't let the app read that folder`);
   }
   const openedGuarded = guardedByMac(abs, home);
   const folders = entries
@@ -58,17 +92,17 @@ export function listFolders(p: string): FolderList {
 }
 
 export async function describeFolder(p: string): Promise<Folder> {
-  const abs = path.resolve(p.replace(/^~(?=$|\/)/, process.env.HOME || '~'));
+  const abs = path.resolve(p.replace(/^~(?=$|[\\/])/, os.homedir()));
   const st = fs.statSync(abs, { throwIfNoEntry: false });
   if (!st || !st.isDirectory()) throw new Error('Not a folder: ' + abs);
   const name = path.basename(abs);
   let top = '';
   try {
-    top = (await git(abs, ['rev-parse', '--show-toplevel'])).trim();
+    top = fromGit((await git(abs, ['rev-parse', '--show-toplevel'])).trim());
   } catch {
     return { path: abs, name, isGit: false, host: 'none' };
   }
-  if (fs.realpathSync(top) !== fs.realpathSync(abs)) {
+  if (realPath(top) !== realPath(abs)) {
     // A folder inside a repo is treated as a plain folder: worktrees work per repo root.
     return { path: abs, name, isGit: false, host: 'none' };
   }
@@ -136,10 +170,10 @@ function by(who?: { name: string; email: string }): string[] {
 
 /** Commits everything in the worktree. who can be a function, so the identity is only looked up when there is something to commit. */
 export async function commitAll(worktree: string, message: string, who?: { name: string; email: string } | (() => Promise<{ name: string; email: string }>)): Promise<boolean> {
-  await git(worktree, ['add', '-A']);
-  const staged = (await git(worktree, ['diff', '--cached', '--name-only'])).trim();
+  await gitIn(worktree, ['add', '-A']);
+  const staged = (await gitIn(worktree, ['diff', '--cached', '--name-only'])).trim();
   if (!staged) return false;
-  await git(worktree, [...by(typeof who === 'function' ? await who() : who), 'commit', '-q', '-m', message]);
+  await gitIn(worktree, [...by(typeof who === 'function' ? await who() : who), 'commit', '-q', '-m', message]);
   return true;
 }
 
@@ -164,7 +198,8 @@ export async function forkPoint(worktree: string, baseBranch: string, baseCommit
 
 /** The branch a worktree is on now. The agent may have made its own; null when detached. */
 export async function headBranch(worktree: string): Promise<string | null> {
-  const b = (await git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD')).trim();
+  if (!ownsGit(worktree)) return null;
+  const b = (await gitIn(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => 'HEAD')).trim();
   return b && b !== 'HEAD' ? b : null;
 }
 
@@ -302,7 +337,23 @@ function conflictText(base: string, e: unknown): string {
 }
 
 export async function removeWorktree(repo: string, wt: string): Promise<void> {
+  // A file watcher someone's own git started there (see GIT_FIRST) is told to stop first.
+  if (isWin && ownsGit(wt)) await git(wt, ['fsmonitor--daemon', 'stop'], 5000).catch(() => undefined);
   await git(repo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+  // Windows won't remove a folder while any program stands in it, and the app's own git calls (a status check
+  // for the changes list) stand in a copy for a moment each. So there the removal is tried again a few times,
+  // and what is still left goes with the folder itself; the prune below then drops git's record of it.
+  for (let i = 0; isWin && i < 5 && fs.existsSync(wt); i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    await git(repo, ['worktree', 'remove', '--force', wt]).catch(() => undefined);
+  }
+  if (isWin && fs.existsSync(wt)) {
+    try {
+      fs.rmSync(wt, RM_TREE);
+    } catch {
+      // Still held: it stays on disk, listed under leftover copies, and can be cleared from there later.
+    }
+  }
   await git(repo, ['worktree', 'prune']).catch(() => undefined);
 }
 
@@ -376,13 +427,14 @@ export async function listWorktrees(repo: string): Promise<{ path: string; branc
     const p = block.match(/^worktree (.+)$/m)?.[1];
     if (!p) continue;
     const b = block.match(/^branch refs\/heads\/(.+)$/m)?.[1] || null;
-    list.push({ path: p, branch: b });
+    list.push({ path: fromGit(p), branch: b });
   }
   return list.slice(1);
 }
 
 /** Size of a folder in MB (du), or undefined when it can't be read in 20 seconds. */
 export function folderMB(dir: string): Promise<number | undefined> {
+  if (isWin) return folderSizeMB(dir);
   return new Promise((resolve) => {
     execFile('du', ['-sk', dir], { timeout: 20000 }, (err, out) => {
       const kb = Number(String(out).split(/\s/)[0]);
@@ -480,8 +532,8 @@ export async function cloneRepo(rawUrl: string, parentDir?: string): Promise<Fol
   const rawName = parsed.repo || url.replace(/\/+$/, '').split(/[/:]/).pop()?.replace(/\.git$/, '') || '';
   const name = rawName.replace(/[^A-Za-z0-9._-]/g, '');
   if (!name || name === '.' || name === '..') throw new Error("Couldn't read a repository name from that URL.");
-  const home = fs.realpathSync(os.homedir());
-  const baseRaw = (parentDir || '~/code').trim().replace(/^~(?=$|\/)/, home);
+  const home = realPath(os.homedir());
+  const baseRaw = (parentDir || '~/code').trim().replace(/^~(?=$|[\\/])/, home);
   const base = path.resolve(baseRaw);
   if (base !== home && !base.startsWith(home + path.sep)) {
     throw new Error('Clone destination must be inside your home folder.');
@@ -493,7 +545,7 @@ export async function cloneRepo(rawUrl: string, parentDir?: string): Promise<Fol
     throw new Error(`A non-git folder already exists at ${dest}. Pick a different destination.`);
   }
   await new Promise<void>((resolve, reject) => {
-    execFile('git', ['clone', '--', url, dest], { cwd: base, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, _out, stderr) => {
+    execFile(gitProgram(), [...GIT_FIRST, 'clone', '--', url, dest], { cwd: base, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, _out, stderr) => {
       if (err) reject(new Error((stderr || err.message).trim() || 'git clone failed'));
       else resolve();
     });

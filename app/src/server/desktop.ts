@@ -27,22 +27,18 @@ export interface DesktopHost {
   openUrl(url: string): Promise<void>;
   /** Where screenshots are written on the desktop. */
   shotFile: string;
-  /**
-   * For a browser with no X display of its own (My browser on the Mac): mouse, keys and screenshots
-   * go through the browser itself instead of xdotool and scrot. Coordinates are the page's.
-   */
-  input?: DesktopInput;
-}
-
-export interface DesktopInput {
-  click(x: number, y: number, button: 'left' | 'middle' | 'right', double: boolean): Promise<void>;
-  /** xdotool-style combos, like ["ctrl+a", "Return"]. */
-  keys(combos: string[]): Promise<void>;
-  /** Text key by key, where it can't go straight into a field. */
-  type(text: string): Promise<void>;
-  wheel(x: number, y: number, direction: 'up' | 'down', clicks: number): Promise<void>;
-  /** A screenshot (JPEG, base64). */
-  shot(): Promise<string>;
+  /** Optional native screen capture (used on Windows instead of scrot). */
+  shot?(waitMs: number, frames: number): Promise<Buffer>;
+  /** Optional native mouse click (used on Windows instead of xdotool). */
+  click?(x: number, y: number, button: 'left' | 'middle' | 'right', double: boolean): Promise<void>;
+  /** Optional native text typing (used on Windows instead of xdotool). */
+  type?(text: string): Promise<void>;
+  /** Optional native key chords (used on Windows instead of xdotool). */
+  key?(keys: string[]): Promise<void>;
+  /** Optional native wheel scroll (used on Windows instead of xdotool). */
+  scroll?(x: number, y: number, direction: 'up' | 'down', clicks: number): Promise<void>;
+  /** Optional live screen dimensions ("WxH") when the host's screen size differs from viewport. */
+  screenSize?(): string;
 }
 
 /** The actions Desktop handles; the rest (files, shell) are each host's own. */
@@ -71,31 +67,17 @@ export class Desktop {
 
   /** A screenshot (JPEG, base64), once the screen stops changing when `frames` > 1. */
   async look(waitMs = 0, frames = 1): Promise<string> {
-    const input = this.host.input;
-    if (input) {
-      if (waitMs > 0) await sleep(waitMs);
-      let last = await input.shot();
-      for (let i = 1; i < frames; i++) {
-        await sleep(120);
-        const next = await input.shot();
-        if (next === last) break;
-        last = next;
-      }
-      return last;
-    }
-    return (await this.host.bytes(shotScript(this.host.shotFile, waitMs, frames))).toString('base64');
+    const buf = this.host.shot ? await this.host.shot(waitMs, frames) : await this.host.bytes(shotScript(this.host.shotFile, waitMs, frames));
+    return buf.toString('base64');
   }
 
   /** Handles a screen action; null for actions that aren't Desktop's (files, shell). */
   async act(a: ComputerAction): Promise<ActionResult | null> {
     if (!SCREEN_ACTIONS.has(a.action)) return null;
     if (a.action === 'screenshot') {
-      if (this.host.input) {
-        const image = await this.look();
-        return { text: 'This is the page in My browser, without its toolbar.', image };
-      }
-      const [w, h] = this.viewport.split('x');
-      return { text: `Screen is ${w} x ${h}.`, image: await this.look() };
+      const image = await this.look();
+      const [w, h] = (this.host.screenSize?.() || this.viewport).split('x');
+      return { text: `Screen is ${w} x ${h}.`, image };
     }
     if (a.action === 'batch') return this.batch(a.steps);
     const r = await this.step(a, false);
@@ -176,8 +158,13 @@ export class Desktop {
     switch (a.action) {
       case 'click': {
         const [x, y] = xy(a.x, a.y);
-        const button = { left: '1', middle: '2', right: '3' }[a.button || 'left'] || '1';
-        const image = await withPage(await watch(), (p) => this.react(p, () => (this.host.input ? this.host.input.click(Number(x), Number(y), a.button || 'left', !!a.double) : this.host.run(['xdotool', 'mousemove', x, y, 'click', ...(a.double ? ['--repeat', '2', '--delay', '80'] : []), button]).then(() => undefined)), quiet));
+        const btnName = a.button === 'middle' || a.button === 'right' ? a.button : 'left';
+        const button = { left: '1', middle: '2', right: '3' }[btnName];
+        const doClick = () =>
+          this.host.click
+            ? this.host.click(Number(x), Number(y), btnName, !!a.double)
+            : this.host.run(['xdotool', 'mousemove', x, y, 'click', ...(a.double ? ['--repeat', '2', '--delay', '80'] : []), button]).then(() => undefined);
+        const image = await withPage(await watch(), (p) => this.react(p, doClick, quiet));
         return { text: `Clicked at ${x}, ${y}.`, image };
       }
       case 'type': {
@@ -186,13 +173,21 @@ export class Desktop {
         const image = await withPage(await this.host.page(true).catch(() => null), async (p) => {
           // Into a field on the page: all at once. Elsewhere (the address bar, a terminal) or with a new line: key by key.
           const direct = !!p && !text.includes('\n') && (await p.typingIntoPage());
-          return this.react(p, () => (direct ? p!.insertText(text) : this.host.input ? this.host.input.type(text) : this.host.run(['xdotool', 'type', '--delay', '8', '--', text], { timeout: 60_000 }).then(() => undefined)), quiet);
+          const doType = () =>
+            direct
+              ? p!.insertText(text)
+              : this.host.type
+                ? this.host.type(text)
+                : this.host.run(['xdotool', 'type', '--delay', '8', '--', text], { timeout: 60_000 }).then(() => undefined);
+          return this.react(p, doType, quiet);
         });
         return { text: 'Typed ' + a.text.length + ' characters.', image };
       }
       case 'key': {
         if (!/^[\w+ -]{1,80}$/.test(String(a.keys || ''))) throw bad(400, 'Keys look like Return, ctrl+l or ctrl+shift+t');
-        const image = await withPage(await watch(), (p) => this.react(p, () => (this.host.input ? this.host.input.keys(String(a.keys).split(/\s+/).filter(Boolean)) : this.host.run(['xdotool', 'key', '--', ...String(a.keys).split(/\s+/).filter(Boolean)]).then(() => undefined)), quiet));
+        const list = String(a.keys).split(/\s+/).filter(Boolean);
+        const doKey = () => (this.host.key ? this.host.key(list) : this.host.run(['xdotool', 'key', '--', ...list]).then(() => undefined));
+        const image = await withPage(await watch(), (p) => this.react(p, doKey, quiet));
         return { text: 'Pressed ' + a.keys + '.', image };
       }
       case 'scroll': {
@@ -205,7 +200,7 @@ export class Desktop {
           const legacy = a.amount && !a.distance ? Math.max(1, Math.min(20, Math.round(Number(a.amount)) || 1)) : 0;
           const n = legacy || wheelClicks(distance, viewH, this.pxPerClick);
           await page?.snapshot().catch(() => undefined);
-          if (this.host.input) await this.host.input.wheel(Number(x), Number(y), direction, n);
+          if (this.host.scroll) await this.host.scroll(Number(x), Number(y), direction, n);
           else await this.host.run(['xdotool', 'mousemove', x, y, 'click', '--repeat', String(n), '--delay', '30', direction === 'up' ? '4' : '5']);
           // Smooth scrolling takes a moment to land.
           await sleep(300);
@@ -241,7 +236,7 @@ export class Desktop {
           if (quiet) return void (await sleep(2000));
           return this.look(1500, 15);
         });
-        return { text: 'Opened ' + url + (this.host.input ? ' in My browser.' : ' in Chromium.'), image };
+        return { text: 'Opened ' + url + ' in Chromium.', image };
       }
       case 'wait': {
         const ms = Math.max(0, Math.min(10_000, Math.round(Number(a.ms) || 1000)));

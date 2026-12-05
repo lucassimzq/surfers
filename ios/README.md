@@ -27,12 +27,14 @@ That builds, installs and opens the app on the first iPhone it finds (`PHONE_ID=
 
 Push notifications need a paid Apple Developer Program team (a free team can't sign the Push Notifications capability) and an APNs key added on the Mac (see `docs/phone-api.md` in the Mac repo). Debug builds register with Apple's sandbox push service and release builds with production; the app tells the Mac which. Without a paid team, remove the `CODE_SIGN_ENTITLEMENTS` lines from `project.yml` to build; everything else works, without notifications.
 
-Other commands: `make build` (build for the simulator), `make build-tests` (build app and tests without booting a simulator), `make test` (run the tests), `make test-only` (run already-built tests), `make clean`, `make help`.
+Other commands: `make build` (build for the simulator), `make build-tests` (build app and tests without booting a simulator; run on PRs in CI), `make test` (run the tests), `make test-only` (run already-built tests; run on `main` and nightly in CI), `make clean`, `make help`.
 
 ## Link it to your Mac
 
 1. Mac app: Settings, Accounts, **Continue with Google**.
 2. iPhone app: **Continue with Google** with the same account. It goes straight to your projects; there is no code to scan and nothing to allow.
+
+Or, with the Mac set up first: scan the QR code in its Setup with the iPhone Camera. The relay's page opens `surfers://join?c=<code>`, and the app joins the Mac's account at once (`POST /v1/pair/claim`), with no sign-in and no number to check. The code is read by `Sources/Model/JoinLink.swift`; a link that comes while signed in is ignored.
 
 Both apps keep a connection to the relay, and every call between them is sealed end to end, so the relay can't read it. How it works and what it protects against: `docs/relay-api.md` in the Mac repo. Remove a device under Settings, Devices on the Mac; the phone's Settings (the Mac pill at the top left) has only Notifications and Sign out.
 
@@ -52,11 +54,18 @@ To try it against a relay on your Mac (`make relay-dev` in the Mac repo), point 
 - **Memory** (add a note, keep or drop one a task suggests, delete a kept one) and, for bots, **Results** (filter by status, open an item, change its status, remove it, delete a list).
 - **Sandbox**: start a stopped sandbox. Its live screen doesn't come through the relay yet; watch it on the Mac.
 
-- **Notifications**, sent by the Mac through Apple's push service. Right after you sign in (or the first time the app opens already signed in) it asks to show alerts, badges and sounds, then sends this iPhone's push token to your Mac. You get one when a task needs you, when one is ready, and when one is resolved; they group per project. A permission question has **Allow** and **Deny** right on the notification, answered without opening the app; a ready task has **Review** and **Merge** (Merge asks you to unlock first). Tapping one opens its chat, its task, or a ready task's buttons. Answered or seen on the Mac, it disappears here too, and the badge follows. While the app is open you get a banner for anything except the chat you're looking at. Settings (the Mac pill at the top left) has a Notifications row: On, Off in iOS or Not asked yet. Tapping it asks when it never has, registers this iPhone again when it's on, and opens iOS Settings when it was turned off. The token is also sent again every time the app opens while signed in.
+- **Notifications**, sent by the Mac through Apple's push service. Once, right after this iPhone is in, a short screen says what they bring ("Know when your crew needs you") with **Turn on notifications** and **Not now**. Only Turn on puts iOS's question (alerts, badges and sounds); either way the screen never comes back, and it isn't shown when iOS already asked. When they're on, the app sends this iPhone's push token to your Mac. You get one when a task needs you, when one is ready, and when one is resolved; they group per project. A permission question has **Allow** and **Deny** right on the notification, answered without opening the app; a ready task has **Review** and **Merge** (Merge asks you to unlock first). Tapping one opens its chat, its task, or a ready task's buttons. Answered or seen on the Mac, it disappears here too, and the badge follows. While the app is open you get a banner for anything except the chat you're looking at. Settings (the Mac pill at the top left) has a Notifications row: On, Off in iOS or Not asked yet. Tapping it asks when it never has, registers this iPhone again when it's on, and opens iOS Settings when it was turned off. The token is also sent again every time the app opens while signed in.
 
 Everything that deletes or merges asks first.
 
 Left on the Mac on purpose, and the Mac refuses them from a phone: your Claude key and sign-ins, the MCP server library (adding, removing, signing in), installing or removing a sandbox, and the Mac's own sign-in.
+
+## Share to Surfers, and the widget
+
+- **Share from another app.** In Photos, Safari or Files, tap Share, then Surfers. Pick a crew member or a group, add a note, Send. The Share extension can't reach your Mac itself (the connection and its keys live in the app), so it keeps what you shared on the phone and the app sends it the next time you open it, the same way as a file attached with "+". Up to 10 files, 30 MB each.
+- **Widget.** A small Home Screen widget and two Lock Screen ones show "2 need you · 3 working". The app updates the numbers while it is open; iOS decides when the widget redraws, so it can be a little behind.
+
+Both read a small file the app keeps in an App Group (`group.com.heysurfers.ios`): three counts and the names of your crew members and groups, nothing else. Signing out removes it. `make phone` needs a paid Apple Developer team that can make the App Group and the two new bundle ids (`com.heysurfers.ios.share`, `com.heysurfers.ios.widget`); Xcode's automatic signing sets them up.
 
 ## Not there yet
 
@@ -91,7 +100,7 @@ The app icon is the black and white Surfers cat (solid head, eyes cut out, no ha
 | Sign-in, devices and the relay connection | `Sources/Net/RelayLink.swift` |
 | Sealing (X25519, HKDF, ChaCha20-Poly1305) | `Sources/Net/RelayCrypto.swift` |
 | Secrets on the phone (Keychain) | `Sources/Net/Keychain.swift` |
-| Sign-in screen | `Sources/UI/DevicesScreen.swift` |
+| Sign-in, waiting, notifications primer and set up your Mac screens | `Sources/UI/SignInView.swift` |
 | Settings (Mac pill): Notifications, Account, Sign out | `Sources/UI/SettingsSheet.swift` |
 | State, connection loop, actions | `Sources/App/AppStore.swift` |
 | Push notifications: permission, token, buttons, clearing | `Sources/App/Notifications.swift`, `Sources/Model/Push.swift` |

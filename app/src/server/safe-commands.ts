@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isWin, realPath } from './platform.js';
 
 export interface CommandCheck {
   /** Every part is read-only or allowed by a rule. */
@@ -69,7 +70,8 @@ export function splitCommand(cmd: string): string[][] | null {
       let j = i + 1;
       let s = '';
       for (; j < cmd.length && cmd[j] !== '"'; j++) {
-        if (cmd[j] === '\\' && j + 1 < cmd.length) {
+        // As bash reads it: inside "…" a backslash only escapes $ ` " \ (and a line end); before anything else it stays.
+        if (cmd[j] === '\\' && j + 1 < cmd.length && '$`"\\\n'.includes(cmd[j + 1])) {
           s += cmd[++j];
           continue;
         }
@@ -315,7 +317,7 @@ export function riskOf(command: string, task?: TaskPaths): Risk | undefined {
 }
 
 /** A delete target that names something outside the working folder, or all of it. Inside it (node_modules, dist) runs on its own. */
-const outsideLooking = (x: string) => /^(\/|~|\$HOME|\$\{HOME\}|\$\{?(TMPDIR|TMP|TEMP)\}?|\.\.)/.test(x) || x === '.' || x === './' || x === '*' || x === '.*';
+const outsideLooking = (x: string) => /^(\/|~|\$HOME|\$\{HOME\}|\$\{?(TMPDIR|TMP|TEMP)\}?|\.\.|[A-Za-z]:[\\/]|\\\\)/.test(x) || x === '.' || x === './' || x === '*' || x === '.*';
 
 /** Where a task's commands run and its scratch folder, for telling its own temporary files from everything else. */
 export interface TaskPaths {
@@ -343,7 +345,7 @@ function physical(start: string, rest: string[]): string {
     }
     const next = path.join(cur, part);
     try {
-      cur = fs.realpathSync(next);
+      cur = realPath(next);
     } catch {
       // Missing from here on: the rest can only be read as written.
       return path.resolve(next, ...rest.slice(i + 1).filter(Boolean));
@@ -354,7 +356,7 @@ function physical(start: string, rest: string[]): string {
 
 const realOr = (p: string) => {
   try {
-    return fs.realpathSync(p);
+    return realPath(p);
   } catch {
     return path.resolve(p);
   }
@@ -367,13 +369,27 @@ const realOr = (p: string) => {
  */
 export function targetPath(word: string, task: TaskPaths, cwd = task.cwd): { path: string; glob: boolean } | undefined {
   const home = task.home ?? os.homedir();
-  const w = word
-    .replace(/^~(?=\/|$)/, home)
-    .replace(/^\$(HOME|\{HOME\})(?=\/|$)/, home)
-    .replace(/^\$(TMPDIR|TMP|TEMP|\{TMPDIR\}|\{TMP\}|\{TEMP\})(?=\/|$)/, task.scratch);
+  let w = word
+    .replace(/^~(?=[\\/]|$)/, home)
+    .replace(/^\$(HOME|\{HOME\})(?=[\\/]|$)/, home)
+    .replace(/^\$(TMPDIR|TMP|TEMP|\{TMPDIR\}|\{TMP\}|\{TEMP\})(?=[\\/]|$)/, task.scratch);
   if (!w || w.includes('$') || w.startsWith('~')) return undefined;
-  const parts = w.split('/');
-  const start = w.startsWith('/') ? '/' : realOr(cwd);
+  let parts: string[];
+  let start: string;
+  if (isWin) {
+    // Git Bash writes drives as /c/Users/me and keeps /tmp for the temp folder. Any other /… is a folder inside Git
+    // Bash itself, never the task's: not read here, so it asks.
+    const drive = /^\/([A-Za-z])(?=\/|$)/.exec(w);
+    if (drive) w = `${drive[1].toUpperCase()}:\\${w.slice(3)}`;
+    else if (/^\/tmp(?=\/|$)/.test(w)) w = os.tmpdir() + w.slice(4);
+    else if (/^[\\/]/.test(w)) return undefined;
+    const abs = /^[A-Za-z]:(?=[\\/]|$)/.test(w);
+    parts = (abs ? w.slice(2) : w).split(/[\\/]/);
+    start = abs ? w.slice(0, 2).toUpperCase() + '\\' : realOr(cwd);
+  } else {
+    parts = w.split('/');
+    start = w.startsWith('/') ? '/' : realOr(cwd);
+  }
   const g = parts.findIndex((x) => GLOB.test(x));
   if (g < 0) return { path: physical(start, parts), glob: false };
   // Only the last part may be a glob, with nothing after it: deeper globs or a trailing slash can follow links out.
@@ -381,10 +397,16 @@ export function targetPath(word: string, task: TaskPaths, cwd = task.cwd): { pat
   return { path: physical(start, parts.slice(0, g)), glob: true };
 }
 
-const within = (dir: string, p: string) => p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/');
+/** Inside a folder, or the folder itself. Windows: either slash, and c:\Users is C:\users. */
+const within = (dir: string, p: string) => {
+  if (!isWin) return p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/');
+  const [d, q] = [dir, p].map((x) => x.replace(/\//g, '\\').toLowerCase());
+  return q === d || q.startsWith(d.endsWith('\\') ? d : d + '\\');
+};
 
 /** The system's temp folders: /tmp, /private/tmp, /var/folders/…/T and os.tmpdir(), symlinks resolved. */
 function tempRoots(): string[] {
+  if (isWin) return [realOr(os.tmpdir())];
   return [...new Set(['/tmp', '/private/tmp', os.tmpdir()].map(realOr))];
 }
 
@@ -398,7 +420,7 @@ type Kind = { kind: 'scratch' } | { kind: 'own'; path: string; age: number; fold
 
 /** Is this delete target in the scratch folder, a temp folder this task made, or anything else? */
 function kindOf(word: string, task: TaskPaths, cwd: string | undefined): Kind {
-  const t = cwd === undefined && !/^(\/|~|\$)/.test(word) ? undefined : targetPath(word, task, cwd);
+  const t = cwd === undefined && !(isWin ? /^(\/|~|\$|[A-Za-z]:[\\/])/ : /^(\/|~|\$)/).test(word) ? undefined : targetPath(word, task, cwd);
   if (!t) return { kind: 'other' };
   const scratch = realOr(task.scratch);
   if (within(scratch, t.path)) return { kind: 'scratch' };

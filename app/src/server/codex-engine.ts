@@ -23,6 +23,7 @@ import { RpcProcess } from './jsonrpc.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
+import { MAC } from './platform.js';
 
 const CLIENT = { name: 'agent_orchestrator', title: 'Surfers', version: '0.1.0' };
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -115,7 +116,7 @@ export class CodexEngine implements Engine {
   /** Starts Codex's app-server and says hello. The caller stops it. */
   async open(args: string[], cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {}, extraEnv?: Record<string, string>): Promise<RpcProcess> {
     const bin = this.host.codexPath();
-    if (!bin) throw new Error('Codex isn’t on this Mac yet. In Settings, Agents and models, sign in to ChatGPT; the app downloads Codex then.');
+    if (!bin) throw new Error(`Codex isn’t on this ${MAC} yet. In Settings, Agents and models, sign in to ChatGPT; the app downloads Codex then.`);
     const rpc = new RpcProcess(bin, [...args, 'app-server'], { cwd, env: this.env(extraEnv), jsonrpcField: false, procs: this.procs, ...o });
     await rpc.request('initialize', { clientInfo: CLIENT, capabilities: { experimentalApi: false, requestAttestation: false } }, 30_000);
     rpc.notify('initialized');
@@ -315,5 +316,5 @@ export function friendlyCodexError(text: string): string {
     return 'ChatGPT isn’t signed in any more. In Settings, Agents and models, sign in with ChatGPT again or add an OpenAI API key.';
   }
   if (/usage limit|rate limit|429|quota/i.test(text)) return 'ChatGPT says you’ve hit your limit for now: ' + text.trim().slice(0, 200);
-  return text.trim().split('\n').slice(-3).join(' ').slice(0, 400) || 'Codex stopped without saying why.';
+  return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Codex stopped without saying why.';
 }

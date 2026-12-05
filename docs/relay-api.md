@@ -80,8 +80,9 @@ Every call below sends `Authorization: Bearer <token>`. A removed device gets `4
 | `DELETE /v1/account` | Delete the account from any device: every device is signed out (connections close with 4001) and the account, its ways in and its counts are erased. Projects and chats stay on the Mac. `204` |
 | `DELETE /v1/devices/:id` | Remove a device of your account, from any of your devices (the phone can remove the Mac too). Its connection drops at once (close code 4001). `204` |
 | `POST /v1/signout` | Remove this device. `204` |
-| `POST /v1/pair` `{ name? }` | Mint a single-use 10-minute 6-digit code (`{ code: "849-201", expiresAt }`) for pairing a remote computer (`surfers-node` on a BYO VPS or Surfers Cloud) |
-| `POST /v1/pair/claim` `{ code, device }` | Unauthenticated. Consumes the pairing code once and adds `device` (`kind: "computer"` only) to the account. Returns the same `{ status, token, account, device, number? }` shape as sign-in (`waiting_for_approval` when `DEVICE_APPROVAL=1`) |
+| `POST /v1/pair` `{ name?, for? }` | Mint a single-use 10-minute code. Without `for`: a 6-digit code (`{ code: "849-201", expiresAt }`) for pairing a remote computer (`surfers-node` on a BYO VPS or Surfers Cloud). With `for: "iphone"`: a 32-character base64url code for your iPhone, which the Mac shows as a QR code of `<relay>/join#c=<code>` |
+| `POST /v1/pair/claim` `{ code, device }` | Unauthenticated. Consumes the code once and adds `device` to the account; each code adds only the kind it was made for (`computer` or `iphone`, else `400 bad_device`, and the code stays). Returns the same `{ status, token, account, device, number? }` shape as sign-in. A computer gets `waiting_for_approval` when `DEVICE_APPROVAL=1`; an iPhone is in at once, because a device that is in made its code |
+| `GET /join` | Public page the iPhone Camera opens from the Mac's QR code. Its own script reads `#c=<code>` (never sent to the relay) and its Open Surfers button hands it to the app as `surfers://join?c=<code>`; it links `IPHONE_APP_URL` (TestFlight, later the App Store) when set |
 
 Connected devices are told when the list changes (`{"t":"devices"}` on the room) so their lists update.
 
@@ -183,3 +184,17 @@ All three need an allowed device's token.
 **Sealing.** X25519 between `epk` and `publicKey`, then HKDF-SHA256 (salt `surfers-google-v1`, info the flow id) to an AES-256-GCM key. `sealed` is base64url(12-byte IV ‖ ciphertext ‖ 16-byte tag), with the flow id as additional data. Inside: `{ access_token, refresh_token, expires_in, scope, token_type }`.
 
 **Google Cloud setup, once.** On the Google client the relay uses: tick "Use this client for an AI-powered agent"; in its project turn on `gmail.googleapis.com`, `gmailmcp.googleapis.com`, `calendar-json.googleapis.com`, `calendarmcp.googleapis.com`, `drive.googleapis.com` and `drivemcp.googleapis.com`; add the scopes from `app/src/server/mcp-catalog.ts` to the consent screen (Data access). Gmail and Drive read scopes are restricted: until Google verifies the app, only test users on the consent screen can connect, and they see an unverified-app warning.
+
+## Instant GitHub PR webhooks (`relay/src/github-app.ts`)
+
+Optional 1-click GitHub App webhooks so the Mac learns about CI checks, reviews and merges in under a second without users managing keys.
+
+| Call | Behaviour |
+|---|---|
+| `GET /v1/github/app` | `200 { configured, slug?, installations: [{ installationId, accountLogin?, repos: "*" \| string[], updatedAt }] }` |
+| `POST /v1/github/app/install` | `200 { state, url, expiresAt }`. Opens GitHub's 1-click App install page; `503 github_app_not_set_up` if unset on the relay |
+| `GET /v1/github/callback?installation_id=&state=` | GitHub Setup URL redirect. Links the installation to the account and notifies its Room (`{ t: "github_app" }`) |
+| `DELETE /v1/github/app/:installationId` | `204`. Unlinks the installation and stops forwarding webhooks for this account |
+| `POST /v1/webhooks/github` | Public GitHub webhook receiver verified via `X-Hub-Signature-256` (`GITHUB_WEBHOOK_SECRET`). Handles `installation`, `installation_repositories`, and PR/CI events (`pull_request`, `check_run`, `check_suite`, `status`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`) |
+
+**Sealing & offline queueing.** For each approved `mac` device on the account, Relay seals `{ repo, prNumber?, headSha?, event, action?, at }` with ephemeral X25519 → HKDF-SHA256 (salt `surfers-pr-nudge-v1`, info `id`) → AES-256-GCM (AAD `id`) and pushes `{ t: "pr_nudge", id, epk, sealed, at }` over the Room WebSocket. When a Mac is offline, the Room DO queues only the sealed ciphertexts coalesced by `sha256(accountId:repo:prNumber|headSha)` (up to 40 entries, 24h TTL) and flushes them on reconnect. Plaintext never enters the Room DO or storage.

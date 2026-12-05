@@ -15,6 +15,7 @@ import { useEscape } from './escape';
 import { toast } from './menu';
 import { reduced } from './motion';
 import { Icon, when } from './ui';
+import { MAC, drag } from './platform';
 
 /** Your account as the server sees it, fresh on every "relay" event and every 30 s ("last seen" has no event). */
 export function useRelay() {
@@ -56,7 +57,8 @@ export function reviewDevice(id: string) {
 }
 
 export const METHOD_NAME: Record<RelayMethod, string> = { apple: 'Apple', google: 'Google', email: 'Email' };
-const KIND_NAME = { iphone: 'iPhone', mac: 'Mac', computer: 'computer' } as const;
+// Kind 'mac' is any desktop: a Windows PC signs in as one too (the iPhone finds the desktop by it). Its model line says which.
+const KIND_NAME = { iphone: 'iPhone', mac: 'computer', computer: 'computer' } as const;
 
 /** What Surfers counts, word for word on the welcome, in Settings and on the iPhone. */
 export function CountsList() {
@@ -277,7 +279,7 @@ function SignInSteps({ v, setV, sheet }: { v: RelayView; setV: Set; sheet: boole
       {v.problem && !error && <p className="au-err" role="alert">{v.problem}</p>}
       {!sheet && (
         <p className="au-fine" data-use-offline>
-          <button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/skip')}>Use offline</button> · Everything works on this Mac. Sign in later in Settings to add your iPhone.
+          <button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/skip')}>Use offline</button> · Everything works on this {MAC}. Sign in later in Settings to add your iPhone.
         </p>
       )}
       {!offline && <p className="au-fine">Surfers counts sign-ups, the days you use it, your devices and app versions, and which AIs you connect. Never your chats, files or prompts.</p>}
@@ -360,8 +362,8 @@ export function SignInScreen({ v, setV }: { v: RelayView; setV: Set }) {
     inner = (
       <div className="au-step" data-sign-in="waiting">
         <AppAvatar size={72} />
-        <h1>Allow this Mac on your other device</h1>
-        <p className="muted au-lede">Open Surfers on your iPhone or another Mac you use. Check it shows this number, then click Allow.</p>
+        <h1>Allow this {MAC} on your other device</h1>
+        <p className="muted au-lede">Open Surfers on your iPhone or another {MAC} you use. Check it shows this number, then click Allow.</p>
         <div className="au-match" aria-label={`Number ${v.waiting.number.split('').join(' ')}`}>{v.waiting.number}</div>
         <div className="au-wait"><span className="dv-spin" aria-hidden="true" />Waiting for your other device…</div>
         {error && <p className="au-err" role="alert">{error}</p>}
@@ -375,7 +377,7 @@ export function SignInScreen({ v, setV }: { v: RelayView; setV: Set }) {
     inner = (
       <div className="au-step" data-sign-in="refused">
         <AppAvatar size={72} />
-        <h1>This Mac wasn't allowed</h1>
+        <h1>This {MAC} wasn't allowed</h1>
         <p className="muted au-lede">{v.refused === 'expired' ? 'Nobody answered in 30 minutes. Try again when your other device is nearby.' : 'Your other device said no. If that was a mistake, try again.'}</p>
         <div className="au-col">
           <button className="au-btn ink" onClick={() => void send('POST', '/api/relay/start-over')}>Try again</button>
@@ -385,7 +387,7 @@ export function SignInScreen({ v, setV }: { v: RelayView; setV: Set }) {
     );
   } else inner = <SignInSteps v={v} setV={setV} sheet={false} />;
   return (
-    <div className="au-screen" data-tauri-drag-region>
+    <div className="au-screen" data-tauri-drag-region={drag(true)}>
       <main className="au-main">{inner}</main>
     </div>
   );

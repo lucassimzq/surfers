@@ -3,20 +3,25 @@ import CryptoKit
 import SwiftUI
 import UIKit
 
-/// What the app shows first: sign in, wait to be allowed, set up your Mac, then Home. Each moves on by itself.
+/// What the app shows first: sign in (or join from the Mac's QR code), wait to be allowed, the notifications primer,
+/// set up your Mac, then Home. Each moves on by itself.
 @MainActor
 struct RootView: View {
     @Environment(AppStore.self) private var store
 
-    private enum Stage { case signIn, waiting, refused, setUpMac, home }
+    private enum Stage { case signIn, waiting, refused, notify, setUpMac, home }
 
     private var stage: Stage {
         let relay = store.relay
-        if !relay.signedIn { return .signIn }
+        // Joining stays on the welcome's spinner until the Mac is known.
+        if !relay.signedIn || store.joining { return .signIn }
         switch relay.standing {
         case .waiting: return .waiting
         case .denied, .expired: return .refused
-        case .approved: return relay.mac == nil ? .setUpMac : .home
+        case .approved:
+            // Before "Now set up your Mac" too: that screen waits for "Allow this Mac?", which needs notifications.
+            if store.primerDue == true { return .notify }
+            return relay.mac == nil ? .setUpMac : .home
         }
     }
 
@@ -26,12 +31,19 @@ struct RootView: View {
             case .signIn: SignInView()
             case .waiting: WaitingView()
             case .refused: RefusedView()
+            case .notify: NotifyPrimerView()
             case .setUpMac: SetUpMacView()
             case .home: HomeView()
             }
         }
         .animation(.easeInOut(duration: 0.25), value: stage)
         .modifier(ApproveHost())
+        // The Mac's QR code, through the relay's page. Only surfers://join: sign-in callbacks on the same scheme belong
+        // to the sign-in sheet. Already signed in, the link is ignored.
+        .onOpenURL { url in
+            guard let code = JoinLink.code(from: url), !store.signedIn else { return }
+            store.join(code: code)
+        }
     }
 }
 
@@ -59,33 +71,49 @@ struct SignInView: View {
             VStack(spacing: 14) {
                 Spacer(minLength: 20)
                 Motto()
-                Text("Sign in to get started. Use the same account on your Mac.")
+                Text("Sign in to get started. Use the same account on your \(Desktop.word).")
                     .font(.body)
                     .foregroundStyle(Theme.ink2)
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
                 Spacer(minLength: 20)
-                if let failed {
+                if let failed = failed ?? store.joinFailed {
                     Text(failed)
                         .font(.footnote)
                         .foregroundStyle(Theme.del)
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.updatesFrequently)
                 }
-                VStack(spacing: 10) {
-                    if offers.contains("apple") { apple }
-                    if offers.contains("google") {
-                        GoogleButton(working: working == "google") { browser("google") }
-                            .disabled(working != nil)
+                if store.joining {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Joining your \(Desktop.word)'s account…")
                     }
-                    if offers.contains("email") {
-                        WayInButton(title: "Continue with email", icon: "envelope") {
-                            failed = nil
-                            path = [.email]
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink2)
+                    .frame(minHeight: 48)
+                } else {
+                    VStack(spacing: 10) {
+                        if offers.contains("apple") { apple }
+                        if offers.contains("google") {
+                            GoogleButton(working: working == "google") { browser("google") }
+                                .disabled(working != nil)
                         }
-                        .disabled(working != nil)
+                        if offers.contains("email") {
+                            WayInButton(title: "Continue with email", icon: "envelope") {
+                                failed = nil
+                                store.joinFailed = nil
+                                path = [.email]
+                            }
+                            .disabled(working != nil)
+                        }
                     }
                 }
+                Text("Using Surfers on your \(Desktop.word)? Scan the QR code in its Setup with your Camera.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink2)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 4)
                 Text("Surfers counts sign-ups, the days you use it, your devices and app versions, and which AIs you connect. Never your chats, files or prompts.")
                     .font(.caption)
                     .foregroundStyle(Theme.ink3)
@@ -106,6 +134,13 @@ struct SignInView: View {
         .tint(Theme.ink)
         .task {
             await store.relay.loadOffers()
+        }
+        // The QR code was scanned while on the email or code step: back to the welcome, where the spinner shows.
+        .onChange(of: store.joining) { _, now in
+            if now {
+                path = []
+                failed = nil
+            }
         }
     }
 
@@ -149,6 +184,7 @@ struct SignInView: View {
     private func run(_ which: String, _ work: @escaping () async throws -> Void) {
         working = which
         failed = nil
+        store.joinFailed = nil
         Task { @MainActor in
             do {
                 try await work()
@@ -304,9 +340,9 @@ private struct CodeStep: View {
             .font(.system(size: 26, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                     .strokeBorder(failed != nil ? Theme.del : on ? Theme.work : .clear, lineWidth: 2)
             )
             .accessibilityHidden(true)
@@ -467,11 +503,11 @@ struct WaitingView: View {
         VStack(spacing: 14) {
             Spacer()
             AppAvatar(size: 80)
-            Text("Allow this iPhone on your Mac")
+            Text("Allow this iPhone on your \(Desktop.word)")
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
-            Text("Open Surfers on your Mac, or another iPhone you use. Check it shows this number, then allow it.")
+            Text("Open Surfers on your \(Desktop.word), or another iPhone you use. Check it shows this number, then allow it.")
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
             Text(number)
@@ -513,7 +549,7 @@ struct RefusedView: View {
                 .font(.title2.weight(.bold))
                 .padding(.top, 4)
             Text(store.relay.standing == .expired
-                ? "Nobody answered in 30 minutes. Try again when your Mac is nearby."
+                ? "Nobody answered in 30 minutes. Try again when your \(Desktop.word) is nearby."
                 : "Your other device said no. If that was a mistake, try again.")
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
@@ -545,32 +581,32 @@ struct SetUpMacView: View {
                 AvatarView(id: Avatars.appFace, size: 84).zIndex(1)
                 AvatarView(id: "maine-coon", size: 64)
             }
-            Text("Now set up your Mac")
+            Text("Now set up your \(Desktop.word)")
                 .font(.title2.weight(.bold))
                 .padding(.top, 6)
             Group {
                 if let who = account?.email ?? account?.name {
-                    Text("Your crew works on your Mac. Get Surfers for Mac and sign in there as **\(who)**. You'll allow it here.")
+                    Text("Your crew works on your \(Desktop.word). Get Surfers for Mac or Windows and sign in there as **\(who)**. You'll allow it here.")
                 } else {
-                    Text("Your crew works on your Mac. Get Surfers for Mac and sign in there with the same account. You'll allow it here.")
+                    Text("Your crew works on your \(Desktop.word). Get Surfers for Mac or Windows and sign in there with the same account. You'll allow it here.")
                 }
             }
             .foregroundStyle(Theme.ink2)
             .multilineTextAlignment(.center)
             HStack(spacing: 8) {
                 ProgressView()
-                Text("Waiting for your Mac…")
+                Text("Waiting for your \(Desktop.word)…")
             }
             .font(.subheadline)
             .foregroundStyle(Theme.ink3)
             .padding(.top, 6)
             Spacer()
-            ShareLink(item: Self.macLink, subject: Text("Surfers for Mac"), message: Text("Get Surfers for Mac")) {
-                Label("Send me the Mac link", systemImage: "square.and.arrow.up")
+            ShareLink(item: Self.macLink, subject: Text("Surfers for Mac and Windows"), message: Text("Get Surfers for Mac or Windows")) {
+                Label("Send me the download link", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(BigInkButton())
             HStack(spacing: 4) {
-                Text("Used a different sign-in on your Mac?")
+                Text("Used a different sign-in on your \(Desktop.word)?")
                 Button("Sign out") { Task { await store.signOut() } }
                     .fontWeight(.semibold)
                     .foregroundStyle(Theme.work)
@@ -581,8 +617,93 @@ struct SetUpMacView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()
-        // So "Allow this Mac?" can reach you if you put the phone down while the Mac signs in.
+        // So "Allow this Mac?" can reach you if you put the phone down while the Mac signs in. Turned on in the primer.
         .task { await AppDelegate.start() }
+    }
+}
+
+// MARK: Notifications primer
+
+/// Once, right after this iPhone is in: what notifications bring, before iOS asks. Shown only while iOS hasn't asked
+/// and it wasn't answered here. Either button goes on, and it never comes back.
+@MainActor
+struct NotifyPrimerView: View {
+    @Environment(AppStore.self) private var store
+    @State private var working = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            AppAvatar(size: 80)
+            Text("Know when your crew needs you")
+                .font(.title2.weight(.bold))
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+            Text("A tap when a job is done or a crew member has a question.")
+                .foregroundStyle(Theme.ink2)
+                .multilineTextAlignment(.center)
+            VStack(spacing: 10) {
+                SampleNotification(title: "Done", text: "The landing page is ready for you to look at.", when: "now")
+                SampleNotification(title: "Needs you", text: "A crew member has a question before going on.", when: "2m ago")
+            }
+            .padding(.top, 12)
+            // Examples, not real notifications: one line for screen readers.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Example notifications: Done, and Needs you.")
+            Spacer()
+            Button(action: turnOn) {
+                if working { ProgressView().tint(Theme.onInk) } else { Text("Turn on notifications") }
+            }
+            .buttonStyle(BigInkButton())
+            .disabled(working)
+            Button("Not now") { store.primerAnswered() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.ink2)
+                .padding(.vertical, 6)
+                .disabled(working)
+        }
+        .padding(24)
+        .frame(maxWidth: 460, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .screenBackground()
+    }
+
+    /// iOS's own question, then on, whatever the answer.
+    private func turnOn() {
+        working = true
+        Task { @MainActor in
+            await AppDelegate.start(ask: true)
+            store.primerAnswered()
+        }
+    }
+}
+
+/// A made-up notification in the shape of iOS's: the app's logo, a title, a line and when.
+private struct SampleNotification: View {
+    let title: String
+    let text: String
+    let when: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            AppAvatar(size: 26)
+                .frame(width: 38, height: 38)
+                .background(Theme.bg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+                    Spacer(minLength: 8)
+                    Text(when).font(.caption).foregroundStyle(Theme.ink3)
+                }
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -652,7 +773,7 @@ struct ApproveSheet: View {
                 Spacer(minLength: 0)
             }
             .padding(14)
-            .background(Theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             Text(number)
                 .font(.system(size: 52, weight: .bold, design: .rounded))
                 .monospacedDigit()

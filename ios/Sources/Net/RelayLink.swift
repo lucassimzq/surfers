@@ -18,6 +18,8 @@ struct RelayDevice: Codable, Equatable, Identifiable {
     var state: String? = nil
     /// "iPhone17,1", "MacBook Pro". What the device said it is.
     var model: String? = nil
+    /// "macOS 27.1", "Windows 11 Pro", "iOS 27.1". The system it said it runs.
+    var osVersion: String? = nil
     /// A rough place, like "Austin, US", from where it signed in.
     var place: String? = nil
     /// The 2-digit number the relay worked out, while waiting. The phone works it out itself (pairNumber).
@@ -26,7 +28,8 @@ struct RelayDevice: Codable, Equatable, Identifiable {
     /// In: the other devices talk only to these.
     var approved: Bool { state == nil || state == "approved" }
     var waiting: Bool { state == "waiting" }
-    var kindName: String { kind == "mac" ? "Mac" : kind == "iphone" ? "iPhone" : "computer" }
+    /// A desktop joins as kind "mac" whether it's a Mac or a Windows PC; the system it reported says which.
+    var kindName: String { kind == "mac" ? Desktop.word(os: osVersion) : kind == "iphone" ? "iPhone" : "computer" }
 }
 
 struct RelayAccount: Codable, Equatable {
@@ -67,7 +70,7 @@ struct RelayCodeError: LocalizedError {
 struct RelayError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
-    static let macOffline = RelayError(message: "Your Mac is asleep or the app is closed there.")
+    static var macOffline: RelayError { RelayError(message: "Your \(Desktop.word) is asleep or the app is closed there.") }
 }
 
 /// Your account and devices, through the relay. Signing in with Google adds this iPhone to your account; the Mac
@@ -82,7 +85,10 @@ final class RelayLink {
 
     private(set) var account: RelayAccount?
     private(set) var deviceId: String?
-    private(set) var devices: [RelayDevice] = []
+    private(set) var devices: [RelayDevice] = [] {
+        // Which system your computer runs, for "your Mac" or "your PC" in every sentence (Desktop).
+        didSet { Desktop.note(os: mac?.osVersion) }
+    }
     private(set) var online: Set<String> = []
     private(set) var connected = false
     /// Signing in with Google right now.
@@ -323,6 +329,19 @@ final class RelayLink {
         try signedIn(data, key: newKey)
     }
 
+    /// The QR code in the Mac's Setup (JoinLink): joins the Mac's account at once, already allowed, with no sign-in of
+    /// its own. Sent without a token: only a signed-out phone joins. A used or expired code throws the relay's words.
+    func join(code: String) async throws {
+        guard token == nil else { return }
+        let newKey = Curve25519.KeyAgreement.PrivateKey()
+        let (status, data) = try await raw("POST", "/v1/pair/claim", ["code": code, "device": Self.device(newKey)])
+        guard (200..<300).contains(status) else { throw Self.failure(status, data) }
+        try signedIn(data, key: newKey)
+        // The answer names only this iPhone. Reading the devices now finds the Mac, so the app goes straight on rather
+        // than showing "Now set up your Mac" until the room says hello.
+        if standing == .approved { await refreshDevices() }
+    }
+
     /// What this iPhone tells the relay about itself when it signs in.
     private static func device(_ key: Curve25519.KeyAgreement.PrivateKey) -> [String: Any] {
         var d: [String: Any] = ["name": UIDevice.current.name, "kind": "iphone", "publicKey": B64URL.encode(key.publicKey.rawRepresentation)]
@@ -433,6 +452,7 @@ final class RelayLink {
         standing = .approved
         Keychain.delete(service: Self.service, account: "token")
         Keychain.delete(service: Self.service, account: "key")
+        Desktop.forget()
         token = nil
         key = nil
         account = nil
@@ -705,7 +725,7 @@ final class RelayLink {
     func request(to mac: String, _ method: String, _ path: String, headers: [String: String] = [:], body: Data? = nil, timeout: Double = 20) async throws -> (Int, [String: String], Data) {
         guard let ws = socket, connected, let me = deviceId else { throw RelayError(message: "Not connected yet. Trying again.") }
         guard online.contains(mac) else { throw RelayError.macOffline }
-        guard let key = sharedKey(mac) else { throw RelayError(message: "This iPhone doesn't know your Mac's key yet. Try again in a moment.") }
+        guard let key = sharedKey(mac) else { throw RelayError(message: "This iPhone doesn't know your \(Desktop.word)'s key yet. Try again in a moment.") }
         let id: String = "r" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
         let make = { @Sendable () throws -> [String] in
             var req: [String: Any] = ["t": "req", "method": method, "path": path, "headers": headers]
@@ -725,7 +745,7 @@ final class RelayLink {
                     self?.pending.removeValue(forKey: id)?.resume(throwing: RelayError(message: "Couldn't send that. Check your internet connection."))
                 }
                 try? await Task.sleep(for: .seconds(timeout))
-                self?.pending.removeValue(forKey: id)?.resume(throwing: RelayError(message: "Your Mac didn't answer in time."))
+                self?.pending.removeValue(forKey: id)?.resume(throwing: RelayError(message: "Your \(Desktop.word) didn't answer in time."))
             }
         }
     }

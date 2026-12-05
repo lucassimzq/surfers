@@ -12,12 +12,16 @@ import type { ToolSpec } from './engine.js';
 import type { SandboxViewport } from '../shared/types.js';
 import { MAX_FILE, type ActionResult, type ComputerAction } from './sandboxes.js';
 import { MAX_STEPS } from './desktop.js';
+import { realPath, MAC } from './platform.js';
+import { cleanName } from './attachments.js';
 
 export interface ComputerTarget {
   /** "Linux 1", or "Linux 1 on home-pc": what the owner calls it. */
   label: string;
   /** The project's computer key, like "local:<id>". */
   key?: string;
+  /** Sandbox OS; defaults to linux (Docker / Linux VPS). */
+  os?: 'linux' | 'windows';
   /** Whether shell execution (computer_exec) is enabled on this sandbox. */
   shell?: boolean;
   /** Current viewport resolution, e.g. "1440x900". */
@@ -47,14 +51,14 @@ export function readableFile(raw: string, roots: string[]): { real: string; size
   if (!raw || typeof raw !== 'string') throw new Error('Give the path of a file.');
   let real: string;
   try {
-    real = fs.realpathSync(path.resolve(roots[0] || '.', raw));
+    real = realPath(path.resolve(roots[0] || '.', raw));
   } catch {
     throw new Error(`${raw} does not exist.`);
   }
   const root = roots
     .map((r) => {
       try {
-        return fs.realpathSync(r);
+        return realPath(r);
       } catch {
         return '';
       }
@@ -109,10 +113,13 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
   const xy = { x: z.number().describe('Pixels from the left of the latest screenshot'), y: z.number().describe('Pixels from the top') };
   const vp = target.viewport || '1440x900';
   const [vw, vh] = vp.split('x');
+  const win = target.os === 'windows';
+  const osDesktop = win ? 'a Windows desktop' : 'a Linux desktop with Chromium';
+  const shellKind = win ? 'Windows shell (Git Bash or PowerShell)' : 'Linux shell';
   return [
     {
       name: 'computer_screenshot',
-      description: `Take a screenshot of the sandbox computer (${target.label}): a Linux desktop with Chromium, ${vw} x ${vh}.`,
+      description: `Take a screenshot of the sandbox computer (${target.label}): ${osDesktop}, ${vw} x ${vh}.`,
       shape: {},
       run: () => shot({ action: 'screenshot' }),
     },
@@ -249,7 +256,8 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
           const r = await target.act({ action: 'read_file', name: a.name });
           const dir = path.join(saveDir, 'downloads');
           fs.mkdirSync(dir, { recursive: true });
-          const dest = path.join(dir, path.basename(String(a.name)));
+          // A Linux file name can hold characters Windows refuses (: * ? " < > |).
+          const dest = path.join(dir, cleanName(String(a.name)));
           fs.writeFileSync(dest, Buffer.from(r.file || '', 'base64'));
           return `Saved to ${path.relative(saveDir, dest)} in your working folder.`;
         } catch (e) {
@@ -262,7 +270,7 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
           {
             name: 'computer_exec',
             description:
-              `Run a Linux shell command inside the sandbox computer (${target.label}) and return exit code, stdout, and stderr. Use this for scripts, Playwright/tests, curl, or untrusted repos inside the sandbox instead of on the owner's Mac.`,
+              `Run a ${shellKind} command inside the sandbox computer (${target.label}) and return exit code, stdout, and stderr. Use this for scripts, Playwright/tests, curl, or untrusted repos inside the sandbox instead of on the owner's ${MAC}.`,
             shape: {
               command: z.string().max(8000).describe('Shell command to run inside the sandbox'),
               timeout_ms: z.number().optional().describe('Optional timeout in milliseconds (default 30000, max 120000)'),
@@ -305,18 +313,21 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
   ];
 }
 
-export function computerRules(label: string, role: 'lead' | 'task', opts: { shell?: boolean; viewport?: SandboxViewport; localhostBridge?: boolean; myBrowser?: boolean } = {}): string {
+export function computerRules(label: string, role: 'lead' | 'task', opts: { os?: 'linux' | 'windows'; shell?: boolean; viewport?: SandboxViewport; localhostBridge?: boolean; myBrowser?: boolean } = {}): string {
   const lead = role === 'lead';
   if (opts.myBrowser) return myBrowserRules(lead);
   const vp = (opts.viewport || '1440x900').replace('x', ' x ');
+  const win = opts.os === 'windows';
+  const osDesktop = win ? `a Windows desktop (${vp})` : `a Linux desktop with Chromium (${vp})`;
+  const cmdWord = win ? 'Windows commands (Git Bash or PowerShell)' : 'Linux commands';
   const extra = [
-    opts.shell ? `- Shell access is enabled on "${label}": use computer_exec to run Linux commands, scripts, or tests inside the sandbox instead of on the owner's Mac.` : '',
-    opts.localhostBridge ? `- Mac localhost bridge is enabled: apps running on the owner's Mac (like localhost:3000) are reachable inside the sandbox at http://host.docker.internal:<port>.` : '',
+    opts.shell ? `- Shell access is enabled on "${label}": use computer_exec to run ${cmdWord}, scripts, or tests inside the sandbox instead of on the owner's ${MAC}.` : '',
+    opts.localhostBridge ? `- ${MAC} localhost bridge is enabled: apps running on the owner's ${MAC} (like localhost:3000) are reachable inside the sandbox at http://host.docker.internal:<port>.` : '',
   ]
     .filter(Boolean)
     .join('\n');
   return `
-- This project has a sandbox computer called "${label}": a Linux desktop with Chromium (${vp}), separate from the owner's machine. When the owner says "${label}", "the sandbox", "the computer" or asks you to go to a page, use the computer_ tools on it.${lead ? ' You can use it directly for quick things (open a page, click a filter, fill a search box); longer jobs go to a task.' : ' Use it for pages that need a real browser: downloads, opening files, popup windows, desktop apps.'}
+- This project has a sandbox computer called "${label}": ${osDesktop}, separate from the owner's machine. When the owner says "${label}", "the sandbox", "the computer" or asks you to go to a page, use the computer_ tools on it.${lead ? ' You can use it directly for quick things (open a page, click a filter, fill a search box); longer jobs go to a task.' : ' Use it for pages that need a real browser: downloads, opening files, popup windows, desktop apps.'}
 - Open exactly the address the owner gives. If it looks like a typo or does not load, say so and ask; never swap in a different site on your own.
 - The owner can watch it live and may click in it too. Look first, then act. Coordinates are pixels on the latest screenshot. After each action, check the new screenshot.
 - Work fast: each call costs the owner waiting time. On web pages, computer_read_page is quicker than a screenshot: it lists the links, buttons and fields with numbers, for computer_click_item and computer_fill_item. Take a screenshot when the look matters (images, layout, a canvas) or the page isn't Chromium's.

@@ -8,7 +8,9 @@ import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { Bitbucket, GitHub, githubMergeable } from '../src/server/hosts';
-import { BITBUCKET_ACTIVE_EVERY, BITBUCKET_EVERY, GITHUB_ACTIVE_EVERY, GITHUB_EVERY, GITHUB_QUIET_EVERY, HostHints, IDLE_EVERY, RateLimited, nextDelay, pool } from '../src/server/pr-poll';
+import crypto from 'node:crypto';
+import { BITBUCKET_ACTIVE_EVERY, BITBUCKET_EVERY, GITHUB_ACTIVE_EVERY, GITHUB_EVERY, GITHUB_QUIET_EVERY, GITHUB_WEBHOOK_AUTOMERGE_EVERY, GITHUB_WEBHOOK_EVERY, HostHints, IDLE_EVERY, RateLimited, everyFor, nextDelay, pool } from '../src/server/pr-poll';
+import { newKeyPair, openPrNudge } from '../src/server/relay-crypto';
 import type { Folder, PullRequest } from '../src/shared/types';
 
 const folder = { host: 'github', owner: 'me', repo: 'app' } as Folder;
@@ -39,6 +41,32 @@ describe('pull request schedule', () => {
     expect(nextDelay([{ ...pr('a'), draft: true }], new Map([['a', now]]), of, now)).toBe(GITHUB_QUIET_EVERY);
     expect(nextDelay([{ ...pr('a'), mergeable: 'blocked' }], new Map([['a', now]]), of, now)).toBe(GITHUB_QUIET_EVERY);
     expect(nextDelay([{ ...pr('b', 'bitbucket'), checks: 'pending' }], new Map([['b', now]]), of, now)).toBe(BITBUCKET_ACTIVE_EVERY);
+    // Live GitHub App webhooks drop polling to a 10-min safety net (60s if app-side auto-merge is armed).
+    expect(everyFor({ ...pr('a'), checks: 'pending' }, undefined, { webhook: true })).toBe(GITHUB_WEBHOOK_EVERY);
+    expect(everyFor({ ...pr('a'), autoMerge: { mode: 'app', method: 'squash', armedAt: now } }, undefined, { webhook: true })).toBe(GITHUB_WEBHOOK_AUTOMERGE_EVERY);
+    expect(nextDelay([pr('a')], new Map([['a', now]]), of, now, () => true)).toBe(IDLE_EVERY);
+  });
+
+  it('opens E2E-sealed PR nudges from Relay and rejects tampered ids or wrong keys', () => {
+    const mac = newKeyPair();
+    const other = newKeyPair();
+    const nudgeId = 'ndg_123';
+    const plain = { repo: 'lucassimzq/surfers', prNumber: 30, headSha: 'abc', event: 'check_run', action: 'completed', at: 1234 };
+    // Simulate Relay's WebCrypto sealPrNudge (ephemeral X25519 -> HKDF-SHA256 -> AES-256-GCM).
+    const eph = newKeyPair();
+    const priv = crypto.createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', x: eph.publicKey, d: eph.privateKey }, format: 'jwk' });
+    const pub = crypto.createPublicKey({ key: { kty: 'OKP', crv: 'X25519', x: mac.publicKey }, format: 'jwk' });
+    const shared = crypto.diffieHellman({ privateKey: priv, publicKey: pub });
+    const aes = Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.from('surfers-pr-nudge-v1'), Buffer.from(nudgeId), 32));
+    const iv = crypto.randomBytes(12);
+    const c = crypto.createCipheriv('aes-256-gcm', aes, iv);
+    c.setAAD(Buffer.from(nudgeId));
+    const ct = Buffer.concat([c.update(JSON.stringify(plain), 'utf8'), c.final()]);
+    const sealed = Buffer.concat([iv, ct, c.getAuthTag()]).toString('base64url');
+
+    expect(openPrNudge(mac, nudgeId, eph.publicKey, sealed)).toEqual(plain);
+    expect(openPrNudge(mac, 'wrong_id', eph.publicKey, sealed)).toBeNull();
+    expect(openPrNudge(other, nudgeId, eph.publicKey, sealed)).toBeNull();
   });
 
   it('runs at most a few at once', async () => {
@@ -173,7 +201,7 @@ describe('polling through the app', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('checks right after opening, skips what is not due, gets 304s, and marks the task done once merged', async () => {
+  it('checks right after opening, skips what is not due, gets 304s, and marks the task merged once merged', async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-poll-'));
     const bare = path.join(tmp, 'remote.git');
     execFileSync('git', ['init', '-q', '--bare', bare]);
@@ -230,7 +258,7 @@ describe('polling through the app', () => {
     expect(asks.at(-1)).toEqual({ inm: '"open"', status: 304 });
     expect((await api('GET', '/api/state')).tasks[0].status).not.toBe('done');
 
-    // Merged on GitHub: the next round sees it and the task is done.
+    // Merged on GitHub: the next round sees it and the task settles as merged (still Ready).
     merged = true;
     vi.setSystemTime(Date.now() + 46_000);
     await app.orch.refreshPrs(false);
@@ -238,6 +266,6 @@ describe('polling through the app', () => {
     const s = await api('GET', '/api/state');
     expect(s.prs[0].state).toBe('merged');
     expect(s.prs[0].mergeable).toBeUndefined();
-    expect(s.tasks[0].status).toBe('done');
+    expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
   });
 });

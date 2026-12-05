@@ -55,7 +55,7 @@ try {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`http://127.0.0.1:${PORT}/?t=${TOKEN}`);
     if (scheme === 'light') {
-      await page.getByRole('button', { name: 'New crew member' }).first().click();
+      await page.getByRole('button', { name: /Add your first crew member|New crew member/ }).first().click();
       await page.getByLabel('Name').fill('Job Applier');
       await page.getByRole('button', { name: 'Add to crew' }).click();
     }
@@ -64,7 +64,7 @@ try {
 
     // 1. Settings → Computers: the experimental switch.
     await page.keyboard.press('Meta+,');
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Computers' }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Advanced' }).click();
     await page.locator('[data-my-browser]').waitFor();
     if (scheme === 'light') {
       assert.equal(await page.locator('[data-my-browser] [data-computer="My browser"]').count(), 0, 'no My browser row while off');
@@ -82,7 +82,7 @@ try {
     // 3. Open it and put the job page in front, as crew would.
     await call('POST', '/api/computers/mac/open');
     const r = await call('POST', '/api/computers/mac/act', { action: 'open_url', url: jobUrl });
-    assert.match(r.text, /in My browser/);
+    assert.match(r.text, /^Opened /);
     const read = await call('POST', '/api/computers/mac/act', { action: 'read_page' });
     assert.match(read.text, /Senior Product Manager/);
     assert.match(read.text, /button "Next"/);

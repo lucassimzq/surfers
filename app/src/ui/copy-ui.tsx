@@ -4,6 +4,7 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { Icon } from './ui';
 import { withUndo } from './menu';
+import { MAC } from './platform';
 
 /** A quiet line on a task card when another open task changed some of the same files. Grey, since nothing is needed from you yet. */
 export function OverlapLine({ ctx, task }: { ctx: Ctx; task: Task }) {
@@ -146,7 +147,7 @@ export function CopiesStorage({ ctx }: { ctx: Ctx }) {
       {list === null ? (
         <p className="faint" style={{ paddingLeft: 14 }}>Measuring…</p>
       ) : shown.length === 0 ? (
-        <p className="faint" style={{ paddingLeft: 14 }}>No task copies on this Mac.</p>
+        <p className="faint" style={{ paddingLeft: 14 }}>No task copies on this {MAC}.</p>
       ) : (
         <div className="group">
           {shown.map((c) => (
@@ -156,7 +157,8 @@ export function CopiesStorage({ ctx }: { ctx: Ctx }) {
                 <span>
                   {c.projectName ? c.projectName + ' · ' : ''}
                   {/* The repo too: a task working in two repos has a worktree in each, alike in everything else. */}
-                  <span className="mono">{c.folderName}{c.branch ? ' · ' + c.branch : ''}</span>
+                  <span className="mono">{c.folderName}</span>
+                  {c.branch && <>{' · '}<span className="mono">{c.branch}</span></>}
                   {' · '}
                   {c.leftover ? 'Left behind' : c.status === 'ready' ? 'Ready' : c.status === 'needs' ? 'Needs you' : 'Working'}
                 </span>

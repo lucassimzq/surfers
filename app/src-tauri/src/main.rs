@@ -1,4 +1,4 @@
-// The Mac window. It starts the Node sidecar (the same server `make start` runs),
+// The app's window, on a Mac and on Windows. It starts the Node sidecar (the same server `make start` runs),
 // waits until the sidecar prints its link, and loads that link in the app's web view.
 // The UI then talks to the sidecar over HTTP on 127.0.0.1, exactly as in the browser.
 // Agents browse in sandbox computers (Docker), not in this window, so a plain Tauri web view is enough.
@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -22,9 +23,17 @@ fn kept() -> StateFlags {
 mod update;
 
 #[cfg(target_os = "macos")]
+mod daemon;
+#[cfg(target_os = "macos")]
 mod notify;
-/// Elsewhere (the shell only ever ran on Linux for tests) there are no notifications.
-#[cfg(not(target_os = "macos"))]
+/// Windows-only pieces: the sidecar's job (everything it starts ends with the app) and no console windows.
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+#[path = "notify_win.rs"]
+mod notify;
+/// Elsewhere (Linux, where the shell only runs for tests) there are no notifications.
+#[cfg(not(any(target_os = "macos", windows)))]
 mod notify {
     pub fn setup(_: Box<dyn Fn(String, bool) + Send + Sync>) {}
     pub fn show(_: &str) {}
@@ -37,11 +46,25 @@ struct Sidecar(Mutex<Option<Child>>);
 type Log = Arc<Mutex<Option<File>>>;
 
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Windows starts a second copy when you open the app again (a Mac brings the running one forward). The second
+    // copy's server would find the port taken and show an error, so it hands over to the first one's window instead.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(kept()).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Sidecar(Mutex::new(None)))
-        .manage(update::Updates::default())
+        .manage(update::Updates::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(daemon::DaemonState(Mutex::new(None)));
+    let app = builder
         .setup(|app| {
             update::clean_old(app.handle());
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -51,17 +74,35 @@ fn main() {
             // No title bar: the page fills the whole window, and the traffic lights sit over the top of the sidebar,
             // level with the chat's header. The page marks where the window can be dragged (data-tauri-drag-region),
             // which capabilities/window-drag.json allows.
+            // The red light sits exactly 16pt from the left and 16pt from the top (owner's pick, 2026-12-05). The lights
+            // are 14pt circles; x is the red light's left edge, and its top edge lands at y - 9 (measured on macOS 27 with
+            // tao's inset code: y 22 put it 13pt down). So they span x 16-76 and are centred 23pt down; styles.css follows.
             #[cfg(target_os = "macos")]
             let builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(22.0, 22.0));
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 25.0));
+            // Windows, for the start-up check (scripts/windows-smoke.mjs): extra switches for the web view, like a
+            // DevTools port, on top of the ones Tauri sets itself. Nothing sets this in normal use.
+            #[cfg(windows)]
+            let builder = match std::env::var("SURFERS_WEBVIEW_ARGS") {
+                Ok(extra) if !extra.trim().is_empty() => {
+                    builder.additional_browser_args(&format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"))
+                }
+                _ => builder,
+            };
+            let sidecar_port = Arc::new(AtomicU16::new(0));
+            let win_port = sidecar_port.clone();
             let window = builder
                 // Let the page get dropped files (attach to chat) instead of Tauri's own drop events.
                 .disable_drag_drop_handler()
-                // Links the UI opens in a new window go to your default browser.
-                .on_new_window(|url, _| {
-                    open_in_default_browser(&url);
+                // Links the UI opens in a new window go to your default browser, except Surfers' own
+                // local server origin without a token (e.g. a stray relative/file link), which would
+                // only land on the "Open the link from the app" error page.
+                .on_new_window(move |url, _| {
+                    if !is_own_server_url(&url, win_port.load(Ordering::Relaxed)) {
+                        open_in_default_browser(&url);
+                    }
                     NewWindowResponse::Deny
                 })
                 .build()?;
@@ -85,13 +126,38 @@ fn main() {
                 to_sidecar(&on_action, &line);
             }));
             let handle = app.handle().clone();
-            let loading_url = window.url().ok();
-            std::thread::spawn(move || match start_sidecar(&handle, loading_url.clone()) {
-                Ok((child, url)) => {
-                    *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
-                    let _ = window.navigate(url);
+            // The loading page's own address, to come back to with an error. Windows is asked by name: its web view
+            // still says about:blank this early, and an error sent there showed as an empty white window.
+            let loading_url = if cfg!(windows) { Url::parse("http://tauri.localhost/index.html").ok() } else { window.url().ok() };
+            std::thread::spawn(move || {
+                #[cfg(target_os = "macos")]
+                if !cfg!(debug_assertions) && std::env::var("SURFERS_DAEMON").as_deref() != Ok("0") {
+                    match sidecar_paths(&handle).and_then(|(node, dir)| {
+                        let log_path = daemon::log_file_path(&handle);
+                        daemon::attach_or_start(&handle, &node, &dir, &path_env(&node), &log_path)
+                    }) {
+                        Ok((conn, url)) => {
+                            if let Some(port) = url.port_or_known_default() {
+                                sidecar_port.store(port, Ordering::Relaxed);
+                            }
+                            *handle.state::<daemon::DaemonState>().0.lock().unwrap() = Some(conn.clone());
+                            daemon::start_shell_bridge(handle.clone(), window.clone(), conn);
+                            let _ = window.navigate(url);
+                        }
+                        Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
+                    }
+                    return;
                 }
-                Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
+                match start_sidecar(&handle, loading_url.clone()) {
+                    Ok((child, url)) => {
+                        if let Some(port) = url.port_or_known_default() {
+                            sidecar_port.store(port, Ordering::Relaxed);
+                        }
+                        *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
+                        let _ = window.navigate(url);
+                    }
+                    Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
+                }
             });
             Ok(())
         })
@@ -107,8 +173,14 @@ fn main() {
     });
 }
 
-/// Writes a line (ending in a newline) to the sidecar's stdin.
+/// Sends a shell command line to the sidecar (over HTTP in persistent daemon mode, or stdin in child mode).
 pub fn to_sidecar(app: &AppHandle, line: &str) {
+    #[cfg(target_os = "macos")]
+    if let Some(conn) = app.state::<daemon::DaemonState>().0.lock().unwrap().clone() {
+        let msg = line.to_string();
+        std::thread::spawn(move || daemon::send_command(&conn, &msg));
+        return;
+    }
     if let Some(child) = app.state::<Sidecar>().0.lock().unwrap().as_mut() {
         if let Some(stdin) = child.stdin.as_mut() {
             let _ = stdin.write_all(line.as_bytes());
@@ -135,33 +207,73 @@ pub fn stop_sidecar(handle: &AppHandle) {
     }
 }
 
+/// True when `url` points at Surfers' own local server without an auth token (`?t=`),
+/// which would open the "Open the link from the app" error page in an external browser.
+fn is_own_server_url(url: &Url, port: u16) -> bool {
+    if port == 0 || (url.scheme() != "http" && url.scheme() != "https") {
+        return false;
+    }
+    if url.port_or_known_default() != Some(port) {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("");
+    let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]");
+    is_loopback && !url.query_pairs().any(|(k, _)| k == "t")
+}
+
 pub fn open_in_default_browser(url: &Url) {
     if url.scheme() != "http" && url.scheme() != "https" {
         return;
     }
-    let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let _ = Command::new(cmd).arg(url.as_str()).spawn();
+    // Windows: the same thing Explorer does for a link, without a console window flashing up.
+    #[cfg(windows)]
+    let _ = win::quiet(Command::new("rundll32").args(["url.dll,FileProtocolHandler", url.as_str()])).spawn();
+    #[cfg(not(windows))]
+    {
+        let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = Command::new(cmd).arg(url.as_str()).spawn();
+    }
 }
 
 /// Where the Node binary and the built server live.
 /// Release: Node sits in the hidden helper app (Contents/Frameworks/Surfers Helper.app, see
 /// scripts/node-helper.sh) so the dev servers agents run on it never show in the Dock, and the
 /// server in Resources/sidecar.
+/// Windows release: both are plain resources next to Surfers.exe (node\node.exe and sidecar\); Windows has no Dock
+/// to keep Node out of.
 /// Debug (`make app-debug`): Node from PATH and the server straight from app/dist.
 fn sidecar_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     if cfg!(debug_assertions) {
         let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("dist");
         return Ok((PathBuf::from("node"), dist));
     }
+    let resources = plain_path(app.path().resource_dir().map_err(|e| e.to_string())?);
+    let dir = resources.join("sidecar");
+    if cfg!(windows) {
+        return Ok((resources.join("node").join("node.exe"), dir));
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let contents = exe.parent().and_then(|d| d.parent()).ok_or("app binary has no folder")?;
     let node = contents.join("Frameworks").join("Surfers Helper.app").join("Contents").join("MacOS").join("node");
-    let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("sidecar");
     Ok((node, dir))
+}
+
+/// Windows hands out the app's folder in its long form (\\?\C:\Users\…), which Node cannot start a script from
+/// ("EISDIR: lstat 'C:'"). This is the same folder written the everyday way. Other paths come back as they are.
+fn plain_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().into_owned();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{share}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => path,
+    }
 }
 
 /// Apps opened from Finder get a bare PATH. Put our Node first (the Agent SDK and git are
 /// found through PATH too), then the usual places Homebrew and Xcode tools live.
+/// Windows apps get the full PATH, so there only our Node is added (the server knows the usual install folders).
 fn path_env(node: &PathBuf) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(dir) = node.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -169,6 +281,9 @@ fn path_env(node: &PathBuf) -> String {
     }
     if let Ok(existing) = std::env::var("PATH") {
         parts.push(existing);
+    }
+    if cfg!(windows) {
+        return parts.join(";");
     }
     parts.push("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into());
     parts.join(":")
@@ -198,10 +313,20 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     let (log, log_path) = open_log(app);
     let server = dir.join("server").join("main.js");
     if !server.exists() {
-        return Err(format!("The server is missing at {}. Rebuild with `make app`.", server.display()));
+        let how = if cfg!(windows) { "node app/src-tauri/scripts/build-windows.mjs" } else { "make app" };
+        return Err(format!("The server is missing at {}. Rebuild the app (`{how}`).", server.display()));
     }
 
-    let mut child = Command::new(&node)
+    let mut command = Command::new(&node);
+    // Windows: Node is a console program; without this a black window opens next to the app.
+    #[cfg(windows)]
+    win::quiet(&mut command);
+    // Windows: a word only the server knows, which its "Launch:" lines must carry (see below).
+    #[cfg(windows)]
+    let launch_key = win::new_key();
+    #[cfg(windows)]
+    command.env("SURFERS_SHELL_KEY", &launch_key);
+    let mut child = command
         .arg(&server)
         .current_dir(&dir)
         .env("PATH", path_env(&node))
@@ -214,6 +339,10 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Could not start Node ({}): {e}", node.display()))?;
+    // Windows: whatever the server starts (agents, their dev servers) ends when the app does, even after a crash.
+    // A Mac does this through the parent pipe and the leftovers check at the next start.
+    #[cfg(windows)]
+    win::end_with_app(&child);
 
     // Keep the last lines of stderr for the error screen; everything goes to the log file.
     let tail = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -258,7 +387,11 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     std::thread::spawn(move || {
         for line in lines.map_while(Result::ok) {
             if let (Some(n), Some(w)) = (line.strip_prefix("Badge: ").and_then(|n| n.trim().parse::<i64>().ok()), window.as_ref()) {
+                // A Mac shows the number on the Dock icon; Windows gets a red dot on the taskbar button.
+                #[cfg(not(windows))]
                 let _ = w.set_badge_count(if n > 0 { Some(n) } else { None });
+                #[cfg(windows)]
+                let _ = w.set_overlay_icon(if n > 0 { Some(win::needs_you_dot()) } else { None });
                 continue;
             }
             if let Some(json) = line.strip_prefix("Notify: ") {
@@ -267,6 +400,32 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
             }
             if let Some(json) = line.strip_prefix("Unnotify: ") {
                 notify::hide(json);
+                continue;
+            }
+            // "Pick: {json}" asks for Windows' folder picker; the answer goes back as "Picked: {json}" on stdin.
+            // (A Mac's picker is opened by the server itself, with AppleScript.)
+            #[cfg(windows)]
+            if let Some(json) = line.strip_prefix("Pick: ") {
+                let ask: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let (app, window) = (monitor_handle.clone(), window.clone());
+                std::thread::spawn(move || {
+                    let title = ask["title"].as_str().unwrap_or("Choose a folder");
+                    let path = win::pick_folder(window.as_ref(), title).map(|p| p.display().to_string());
+                    to_sidecar(&app, &format!("Picked: {}\n", serde_json::json!({ "id": ask["id"], "path": path })));
+                });
+                continue;
+            }
+            // "Launch: {json}" asks the shell to start something you keep using after the app quits: a console
+            // window, Docker Desktop, your editor. Started by the server they would sit in its job (win.rs) and close
+            // with the app. The line must carry the key given to the server, so text that merely got logged can't ask.
+            #[cfg(windows)]
+            if let Some(json) = line.strip_prefix("Launch: ") {
+                let ask: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                if ask["key"].as_str() == Some(launch_key.as_str()) {
+                    if let Err(e) = win::launch(&ask) {
+                        log_line(&log, &format!("could not launch: {e}"));
+                    }
+                }
                 continue;
             }
             // "Update: {json}" asks the shell to check for, download or install a newer Surfers (update.rs).

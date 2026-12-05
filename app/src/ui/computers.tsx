@@ -17,6 +17,7 @@ import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { LIVE, screenStep } from './screen-watch';
 import { Foam } from './surf';
 import { MY_BROWSER_KEY } from '../shared/my-browser';
+import { MAC, isMac, altGr } from './platform';
 
 export const IMAGES: { id: SandboxImage; name: string; sub: string }[] = [
   { id: 'chromium', name: 'Chromium desktop', sub: 'Debian, a light desktop and Chromium' },
@@ -210,11 +211,14 @@ export function stateLabel(s: SandboxView): string {
 }
 
 /** What Docker runs in here, by name: "OrbStack", "Docker Desktop", or just "Docker". */
+/** Where to get Docker: Docker Desktop's own page for this system. */
+const DOCKER_LINK = isMac ? 'https://docs.docker.com/desktop/setup/install/mac-install/' : 'https://docs.docker.com/desktop/setup/install/windows-install/';
+
 export const dockerApp = (v: ComputersView | null) => v?.docker.app || 'Docker';
 
 /** Why an offline sandbox is offline, as a sentence. */
 export function offlineWhy(v: ComputersView | null): string {
-  if (v?.docker.state === 'missing') return "Docker isn't installed on this Mac.";
+  if (v?.docker.state === 'missing') return `Docker isn't installed on this ${MAC}.`;
   if (v?.docker.state === 'stopped') return `${dockerApp(v)} isn't running.`;
   return 'It was deleted outside the app.';
 }
@@ -297,7 +301,7 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
       <div data-computers>
         <p className="set-intro">A sandbox gives crew members a computer with a browser to use sites on. Crew sharing one sandbox share its logins and Downloads.</p>
         <div className="gcap">
-          <span>On this Mac</span>
+          <span>On this {MAC}</span>
           <span>Optional</span>
         </div>
         <div className="group">
@@ -341,7 +345,7 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
               ) : (
                 <button className="btn small quiet" onClick={() => void refreshComputers()}>Check again</button>
               )}
-              {docker === 'missing' && <a className="btn small" href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noreferrer">Get Docker</a>}
+              {docker === 'missing' && <a className="btn small" href={DOCKER_LINK} target="_blank" rel="noreferrer">Get Docker</a>}
             </div>
           ) : adding ? (
             <AddSandbox ctx={ctx} taken={v.local.map((s) => s.name)} onStart={setPending} onFail={() => setPending(null)} onDone={() => setAdding(false)} />
@@ -369,7 +373,7 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
                 <b>Sign in to pair remote servers</b>
                 <span>Connect your own Linux VPS over the Surfers Relay with no open ports.</span>
               </span>
-              <button className="btn small quiet" onClick={() => ctx.openSettings('accounts')}>Open Accounts</button>
+              <button className="btn small quiet" onClick={() => ctx.openSettings('accounts')}>Open Account</button>
             </div>
           ) : (
             <button className="grow cm-add" data-add-remote onClick={() => setPairing(true)}>
@@ -718,7 +722,7 @@ function removeComputer(s: SandboxView) {
     ) : s.state === 'offline' ? (
       <>The app stops showing it. It's no longer in Docker, so there's nothing else to delete.</>
     ) : (
-      <>The sandbox is deleted from this Mac with <b>everything on it</b>, including sites you signed in to in its browser.</>
+      <>The sandbox is deleted from this {MAC} with <b>everything on it</b>, including sites you signed in to in its browser.</>
     ),
     action: 'Remove',
     done: `Removed ${s.name}`,
@@ -757,7 +761,7 @@ function SandboxRow({ ctx, s, all, docker, onConfigure }: { ctx: Ctx; s: Sandbox
   }, [s.state]);
   const { assigned, driving, queued } = sandboxCrew(ctx.snap, s);
   const sizeNote = s.sizeBytes && s.state !== 'installing' && s.state !== 'failed' ? ' · ' + formatBytes(s.sizeBytes) : '';
-  const extras = [s.shell ? 'Shell on' : '', s.localhostBridge ? 'Mac localhost' : ''].filter(Boolean).join(' · ');
+  const extras = [s.shell ? 'Shell on' : '', s.localhostBridge ? `${MAC} localhost` : ''].filter(Boolean).join(' · ');
   return (
     <div
       className={'grow cm-row' + (ready ? ' ready' : '')}
@@ -929,7 +933,10 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
   const openTerm = () =>
     void ctx.run(async () => {
       const r = await api<{ command: string; opened: boolean }>('POST', `${base}/terminal`);
-      if (!r.opened) await copyText(r.command);
+      if (!r.opened) {
+        await copyText(r.command);
+        toast('Command copied. Paste it in a terminal.');
+      }
     });
 
   const total = storage?.totalBytes || s.sizeBytes || 0;
@@ -950,7 +957,7 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
         {isRemote && <span className="cm-tag add">E2E encrypted</span>}
         {s.place && <span className="cm-tag">{s.place}</span>}
         {s.shell && <span className="cm-tag work">Shell on</span>}
-        {!isRemote && s.localhostBridge && <span className="cm-tag add">Mac localhost</span>}
+        {!isRemote && s.localhostBridge && <span className="cm-tag add">{MAC} localhost</span>}
         {!isRemote && s.attached && <span className="cm-tag">Attached</span>}
       </div>
 
@@ -972,14 +979,14 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
           {!isRemote && (
             <label className="grow cm-share">
               <span className="frow-name">
-                <b>Reach apps on this Mac</b>
+                <b>Reach apps on this {MAC}</b>
                 <span>Lets this sandbox open your local dev servers at http://host.docker.internal:&lt;port&gt;.</span>
               </span>
               <input
                 type="checkbox"
                 className="cm-switch"
                 checked={!!s.localhostBridge}
-                onChange={(e) => patch({ localhostBridge: e.target.checked }, e.target.checked ? 'Mac localhost bridge enabled' : 'Mac localhost bridge disabled')}
+                onChange={(e) => patch({ localhostBridge: e.target.checked }, e.target.checked ? `${MAC} localhost bridge enabled` : `${MAC} localhost bridge disabled`)}
               />
             </label>
           )}
@@ -1014,7 +1021,7 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
             <div className="grow cm-share" style={{ flexWrap: 'wrap' }}>
               <span className="frow-name">
                 <b>{stateLabel(s)}{s.place ? ' · ' + s.place : ''}</b>
-                <span>All actions, screenshots, and files are end-to-end encrypted between this Mac and your server.</span>
+                <span>All actions, screenshots, and files are end-to-end encrypted between this {MAC} and your server.</span>
               </span>
               <button type="button" className="btn small quiet" onClick={() => removeRemoteComputer(s, onBack)}>Disconnect…</button>
             </div>
@@ -1023,7 +1030,7 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
       ) : (
         <>
           <div>
-            <div className="gcap"><span>Connect from this Mac</span><span>For debugging and installing tools</span></div>
+            <div className="gcap"><span>Connect from this {MAC}</span><span>For debugging and installing tools</span></div>
             <div className="group">
               <div className="grow cm-share" style={{ flexWrap: 'wrap' }}>
                 <span className="frow-name">
@@ -1032,7 +1039,7 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
                 </span>
                 <span className="row" style={{ gap: 6 }}>
                   <button type="button" className="btn small quiet" onClick={() => void copyText(execCmd)}>Copy</button>
-                  {s.state === 'running' && <button type="button" className="btn small quiet" onClick={openTerm}>Open Terminal</button>}
+                  {s.state === 'running' && <button type="button" className="btn small quiet" onClick={openTerm}>{isMac ? 'Open Terminal' : 'Open a console window'}</button>}
                 </span>
               </div>
             </div>
@@ -1240,7 +1247,7 @@ function AddSandbox({ ctx, taken, onStart, onFail, onDone }: { ctx: Ctx; taken: 
               {loadingExisting ? (
                 <span className="faint" style={{ fontSize: 13 }}>Looking for containers…</span>
               ) : existing.length === 0 ? (
-                <span className="faint" style={{ fontSize: 13 }}>No other Docker containers found on this Mac.</span>
+                <span className="faint" style={{ fontSize: 13 }}>No other Docker containers found on this {MAC}.</span>
               ) : (
                 existing.map((c) => (
                   <button key={c.name} type="button" role="radio" aria-checked={pickedExisting === c.name} className="cm-image" onClick={() => setPickedExisting(c.name)}>
@@ -1275,7 +1282,7 @@ function AddSandbox({ ctx, taken, onStart, onFail, onDone }: { ctx: Ctx; taken: 
           </label>
           <label className="cm-adv-row" style={{ cursor: 'pointer' }}>
             <span className="frow-name" style={{ flexDirection: 'column', gap: 0 }}>
-              <b>Reach apps on this Mac</b>
+              <b>Reach apps on this {MAC}</b>
               <span>Allows opening localhost dev servers via host.docker.internal</span>
             </span>
             <input type="checkbox" className="cm-switch" checked={localhostBridge} onChange={(e) => setLocalhostBridge(e.target.checked)} />
@@ -1382,7 +1389,7 @@ export function NoSandbox({ ctx, project, corner, onClose }: { ctx: Ctx; project
       </div>
       <div className="b-empty" style={{ borderRadius: 12 }}>
         <span className="pill-opt">Optional</span>
-        <p className="muted">{any ? 'Pick the sandbox this project uses. Agents browse there, and you can watch and take over.' : 'Agents can test sites in a sandbox: a small Linux computer with Chromium, on this Mac or on your own VPS.'}</p>
+        <p className="muted">{any ? 'Pick the sandbox this crew member uses. Agents browse there, and you can watch and take over.' : `Agents can test sites in a sandbox: a small Linux computer with Chromium, on this ${MAC} or on your own VPS.`}</p>
         {!any && (
           <div className="block-acts">
             <button className="btn" onClick={() => ctx.openSettings('computers')}>Add a sandbox</button>
@@ -1417,10 +1424,10 @@ export function SandboxScreen({
   const v = useComputers(true);
   const s = picked.sandbox;
   const isRemote = picked.key.startsWith('remote:');
-  const isMac = picked.key === MY_BROWSER_KEY;
+  const onMyBrowser = picked.key === MY_BROWSER_KEY;
   // My browser's page is whatever size its Chrome window is: the pane takes its shape from the frames.
   const [macShape, setMacShape] = useState('');
-  const waking = !!s && !isRemote && !isMac && (isOpening(s) || !!s.waking);
+  const waking = !!s && !isRemote && !onMyBrowser && (isOpening(s) || !!s.waking);
   const running = s?.state === 'running';
   const live = s ? sandboxCrew(ctx.snap, s) : { assigned: [], driving: null, queued: [] };
   const [handingBack, setHandingBack] = useState(false);
@@ -1446,7 +1453,7 @@ export function SandboxScreen({
     setUrl('');
     setError('');
     see({ type: 'healed' });
-    if (!running || isRemote || isMac) return;
+    if (!running || isRemote || onMyBrowser) return;
     let gone = false;
     api<{ url: string }>('POST', `/api/computers/${id}/screen`).then(
       (r) => !gone && setUrl(r.url),
@@ -1501,12 +1508,12 @@ export function SandboxScreen({
   };
   const vp = s?.viewport || '1440x900';
   const [vpW, vpH] = vp.split('x').map(Number);
-  const screenReady = isRemote || isMac ? running : phase === 'live' && !!url;
+  const screenReady = isRemote || onMyBrowser ? running : phase === 'live' && !!url;
   // Take over on My browser: the real Chrome window comes to the front on the Mac, where passkeys and Touch ID work.
   const showChrome = () => void ctx.run(() => api('POST', '/api/computers/mac/front'));
   useEffect(() => {
-    if (isMac && handoff && running) showChrome();
-  }, [isMac, handoff?.questionId, running]);
+    if (onMyBrowser && handoff && running) showChrome();
+  }, [onMyBrowser, handoff?.questionId, running]);
 
   return (
     <div className="b-wrap" data-sandbox={picked.name}>
@@ -1518,7 +1525,7 @@ export function SandboxScreen({
             <button type="button" role="tab" aria-selected={paneMode === 'shell'} aria-pressed={paneMode === 'shell'} onClick={() => setPaneMode('shell')}>Shell</button>
           </div>
         )}
-        {s && running && paneMode === 'screen' && !s.attached && !isMac && (
+        {s && running && paneMode === 'screen' && !s.attached && !onMyBrowser && (
           <div className="cm-seg cm-vp-seg" role="group" aria-label="Viewport size">
             {VIEWPORT_OPTIONS.map((v) => (
               <button key={v.id} type="button" disabled={resizing} aria-pressed={vp === v.id} title={v.label} onClick={() => switchViewport(v.id)}>
@@ -1531,10 +1538,10 @@ export function SandboxScreen({
           <span className="cm-status">
             <Dot s={waking ? { ...s, state: 'installing' } : s} />
             {waking ? 'Starting' : stateLabel(s)}
-            {isRemote ? (s.place ? ' · ' + s.place : ' · VPS') : isMac ? '' : s.localhostBridge ? ' · localhost' : ''}
+            {isRemote ? (s.place ? ' · ' + s.place : ' · VPS') : onMyBrowser ? '' : s.localhostBridge ? ' · localhost' : ''}
           </span>
         )}
-        {s && isMac && running && (
+        {s && onMyBrowser && running && (
           <button className="btn small quiet" data-show-chrome onClick={showChrome}>Show {s.browser || 'browser'}</button>
         )}
         {corner}
@@ -1547,7 +1554,7 @@ export function SandboxScreen({
       ) : !running ? (
         <div className="b-empty" style={{ borderRadius: 12 }}>
           <div className={'b-progress b-progress-top' + (s.state === 'installing' || waking ? ' on' : '')} aria-hidden="true" />
-          {isMac ? (
+          {onMyBrowser ? (
             s.state === 'offline' ? (
               <>
                 <p className="muted" data-offline>My browser needs a Chromium browser on this Mac, like Chrome, Brave, Edge or Ego Lite.</p>
@@ -1577,6 +1584,8 @@ export function SandboxScreen({
                 <button className="btn" onClick={() => openDocker(ctx, s.id)}>Open {dockerApp(v)}</button>
               ) : v?.docker.state === 'stopped' ? (
                 <p className="faint">Open {dockerApp(v)} and it comes back here.</p>
+              ) : v?.docker.state === 'missing' ? (
+                <a className="btn" href={DOCKER_LINK} target="_blank" rel="noreferrer">Get Docker</a>
               ) : (
                 <button className="btn quiet" onClick={() => ctx.openSettings('computers')}>Open Settings</button>
               )}
@@ -1598,10 +1607,10 @@ export function SandboxScreen({
         <div className="b-frame cm-body" style={{ borderRadius: 12 }}>
           <div
             className={'cm-screen' + (watch ? ' watch' : '') + (driving ? ' driving' : '') + (vp === '390x844' ? ' is-mobile' : '')}
-            style={{ aspectRatio: isMac && macShape ? macShape : `${vpW || 1440} / ${vpH || 900}` }}
+            style={{ aspectRatio: onMyBrowser && macShape ? macShape : `${vpW || 1440} / ${vpH || 900}` }}
           >
-            {isRemote || isMac ? (
-              <RemoteScreenCanvas id={id} s={s} watch={watch} driving={driving} frameKey={frameKey} base={isMac ? '/api/computers/mac' : undefined} onShape={isMac ? setMacShape : undefined} />
+            {isRemote || onMyBrowser ? (
+              <RemoteScreenCanvas id={id} s={s} watch={watch} driving={driving} frameKey={frameKey} base={onMyBrowser ? '/api/computers/mac' : undefined} onShape={onMyBrowser ? setMacShape : undefined} />
             ) : phase !== 'live' ? (
               <div className="cm-stopped" data-screen-state={phase}>
                 <div className={'b-progress b-progress-top' + (phase === 'healing' || phase === 'restarting' ? ' on' : '')} aria-hidden="true" />
@@ -1646,9 +1655,9 @@ export function SandboxScreen({
               <div className="cm-handoff-bar" data-handoff-bar>
                 <span className="cm-handoff-who">
                   <Avatar id={avatarOf(project)} accessory={accessoryOf(project)} size={20} />
-                  <span>{handoff.site ? `Signing in to ${handoff.site}` : `Taking over for ${project.name}`}{isMac ? ` in ${s.browser || 'My browser'}` : ''}</span>
+                  <span>{handoff.site ? `Signing in to ${handoff.site}` : `Taking over for ${project.name}`}{onMyBrowser ? ` in ${s.browser || 'My browser'}` : ''}</span>
                 </span>
-                {isMac && <button className="btn small quiet" onClick={showChrome}>Show {s.browser || 'browser'}</button>}
+                {onMyBrowser && <button className="btn small quiet" onClick={showChrome}>Show {s.browser || 'browser'}</button>}
                 <button
                   className="btn small"
                   disabled={handingBack}
@@ -1663,7 +1672,7 @@ export function SandboxScreen({
                       });
                   }}
                 >
-                  {handingBack ? 'Handing back…' : 'Done — hand back'}
+                  {handingBack ? 'Handing back…' : 'Done, hand back'}
                 </button>
               </div>
             )}
@@ -1764,7 +1773,8 @@ function RemoteScreenCanvas({ id, s, watch, driving, frameKey, base = `/api/comp
       PageUp: 'Page_Up',
       PageDown: 'Page_Down',
     };
-    if (e.ctrlKey || e.metaKey || e.altKey) {
+    // AltGr types a character (Windows reports it as Ctrl+Alt): it falls through to typing below.
+    if ((e.ctrlKey || e.metaKey || e.altKey) && !(altGr(e) && e.key.length === 1)) {
       const mod = e.altKey ? 'alt' : 'ctrl';
       const k = special[e.key] || e.key.toLowerCase();
       void sendAct({ action: 'key', keys: `${mod}+${k}` });
@@ -1855,7 +1865,7 @@ function SandboxShell({ id, s, remote }: { id: string; s: SandboxView; remote?: 
       <div className="cm-shell-out" ref={outRef}>
         {entries.length === 0 && (
           <div className="cm-shell-welcome">
-            {remote ? `Shell inside ${s.name}. Commands run on your remote server over E2E encrypted Relay.` : `Shell inside ${s.name}. Commands run in the Linux container, not on your Mac.`}
+            {remote ? `Shell inside ${s.name}. Commands run on your remote server over E2E encrypted Relay.` : `Shell inside ${s.name}. Commands run in the Linux container, not on your ${MAC}.`}
           </div>
         )}
         {entries.map((e, i) => (

@@ -6,7 +6,10 @@ import { useEscape } from './escape';
 import { Icon } from './ui';
 import { confirmFirst, onMenu, openMenu } from './menu';
 import { MainAgentsSection, connectAgent } from './agents';
+import { PlanUsageGroups } from './usage';
+import type { SettingsSection } from './settings';
 import { Foam } from './surf';
+import { SHOW_IN_FINDER, MAC } from './platform';
 
 /**
  * Settings, Agents and models. Models agents can use, by kind; images is the first kind:
@@ -48,13 +51,17 @@ function useMakers() {
   return { view, setView, load };
 }
 
-export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
+export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; section?: SettingsSection; onSection?: (s: SettingsSection) => void }) {
   const { view, setView } = useMakers();
-  const [tab, setTab] = useState<'ai' | 'images'>('ai');
+  const [tab, setTab] = useState<'ai' | 'usage' | 'images'>(section === 'usage' ? 'usage' : 'ai');
   const [page, setPage] = useState<'list' | 'browse'>('list');
   const [install, setInstall] = useState<LocalModelView | null>(null);
   const [addServer, setAddServer] = useState(false);
   const wasBusy = useRef(false);
+  useEffect(() => {
+    if (section === 'usage') setTab('usage');
+    else if (section === 'models') setTab((t) => (t === 'usage' ? 'ai' : t));
+  }, [section]);
   // When an install ends, the rest of the app hears about the new maker.
   useEffect(() => {
     const busy = !!view?.local.some((m) => m.state === 'installing');
@@ -62,7 +69,49 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
     wasBusy.current = busy;
   }, [view]);
 
-  if (!view) return <div className="set-detail"><div className="set-narrow"><h2 className="set-h">AI &amp; Usage</h2><Foam /></div></div>;
+  const selectTab = (next: 'ai' | 'usage' | 'images') => {
+    setTab(next);
+    onSection?.(next === 'usage' ? 'usage' : 'models');
+  };
+  const subtabs = ctx.acc.images ? (
+    <div className="set-subtabs" role="tablist" aria-label="Connected AIs and plan usage">
+      <button type="button" role="tab" aria-selected={tab === 'ai'} className={tab === 'ai' ? 'on' : ''} onClick={() => selectTab('ai')} data-settings-tab="ai">
+        Connected AIs
+      </button>
+      <button type="button" role="tab" aria-selected={tab === 'usage'} className={tab === 'usage' ? 'on' : ''} onClick={() => selectTab('usage')} data-settings-tab="usage">
+        Plan usage
+      </button>
+      {ctx.acc.images && (
+        <button type="button" role="tab" aria-selected={tab === 'images'} className={tab === 'images' ? 'on' : ''} onClick={() => selectTab('images')} data-settings-tab="images">
+          Image models
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  if (tab === 'usage') {
+    return (
+      <div className="set-detail" data-image-makers>
+        <div className="set-narrow">
+          <div className="im-title">
+            <div>
+              <h2 className="set-h">AI &amp; Usage</h2>
+              <p className="set-intro">Connected AIs, default models, and live plan usage limits.</p>
+            </div>
+          </div>
+          {subtabs || (
+            <button type="button" className="set-back" onClick={() => selectTab('ai')}>
+              <Icon name="back" size={14} />
+              Connected AIs
+            </button>
+          )}
+          <PlanUsageGroups ctx={ctx} showEmpty />
+        </div>
+      </div>
+    );
+  }
+
+  if (!view) return <div className="set-detail"><div className="set-narrow"><h2 className="set-h">AI &amp; Usage</h2>{subtabs}<Foam /></div></div>;
   const act = (fn: () => Promise<ImageMakersView>) => ctx.run(async () => (setView(await fn()), await ctx.refreshAcc()));
   const sheets = (
     <>
@@ -118,23 +167,14 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
         <div className="im-title">
           <div>
             <h2 className="set-h">AI &amp; Usage</h2>
-            <p className="set-intro">Plan limits, connected AIs, and the default model for new crew.</p>
+            <p className="set-intro">Connected AIs, default models, and live plan usage limits.</p>
           </div>
-          {ctx.acc.images && tab === 'images' && (
+          {ctx.acc.images && tab === 'images' && !view.localUnsupported && (
             <button className="btn small" onClick={() => setPage('browse')} data-browse>Browse models…</button>
           )}
         </div>
-        {ctx.acc.images && (
-          <div className="set-subtabs" role="tablist" aria-label="AI and image models">
-            <button type="button" role="tab" aria-selected={tab === 'ai'} className={tab === 'ai' ? 'on' : ''} onClick={() => setTab('ai')}>
-              Chat AIs &amp; usage
-            </button>
-            <button type="button" role="tab" aria-selected={tab === 'images'} className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
-              Image models
-            </button>
-          </div>
-        )}
-        {(!ctx.acc.images || tab === 'ai') && <MainAgentsSection ctx={ctx} />}
+        {subtabs}
+        {tab === 'ai' && <MainAgentsSection ctx={ctx} />}
         {ctx.acc.images && tab === 'images' && (
         <section className="im-kind" aria-label="Images">
         <p>Crew ask for an image and the one marked Default draws it. Any crew member can pick another in its settings.</p>
@@ -151,15 +191,15 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
           </div>
         )}
         <div>
-          <div className="gcap"><span>On this Mac</span><span>{gb(view.mac.freeBytes)} free</span></div>
-          <div className="group" role="radiogroup" aria-label="Image models on this Mac">
+          <div className="gcap"><span>On this {MAC}</span><span>{gb(view.mac.freeBytes)} free</span></div>
+          <div className="group" role="radiogroup" aria-label={`Image models on this ${MAC}`}>
             {local.map((m) => (
               <LocalRow key={m.id} m={m} radio={radio('local:' + m.id, m.state === 'ready', m.name)} act={act} onResume={() => setInstall(m)} />
             ))}
             {!local.length && (
-              <div className="grow">
-                <span className="frow-name"><span>No image models on this Mac yet</span></span>
-                <button className="btn small quiet" onClick={() => setPage('browse')}>Browse…</button>
+              <div className="grow" data-local-none>
+                <span className="frow-name"><span>{view.localUnsupported || `No image models on this ${MAC} yet`}</span></span>
+                {!view.localUnsupported && <button className="btn small quiet" onClick={() => setPage('browse')}>Browse…</button>}
               </div>
             )}
           </div>
@@ -208,13 +248,13 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
   const remove = () =>
     confirmFirst({
       title: `Remove ${m.name}?`,
-      body: <>Deletes its model files{m.used ? <> (<b>{gb(m.used)}</b>)</> : null} and its Python from this Mac. Projects that use it go back to your Default.</>,
+      body: <>Deletes its model files{m.used ? <> (<b>{gb(m.used)}</b>)</> : null} and its Python from this {MAC}. Projects that use it go back to your Default.</>,
       action: 'Remove',
       run: () => act(() => api('DELETE', `/api/image-models/${m.id}`)),
       done: `${m.name} removed`,
     });
   const menu = (x: number, y: number, el: HTMLElement | null) =>
-    openMenu(x, y, [{ label: 'Show in Finder', run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Remove…', danger: true, run: remove }], el);
+    openMenu(x, y, [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Remove…', danger: true, run: remove }], el);
 
   if (m.state === 'installing') {
     const at = STEPS.findIndex((s) => s.id === m.step);
@@ -335,7 +375,7 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
     : m.state === 'paused' || m.state === 'failed' ? <span className="mcp-tag">Stopped</span>
     : fitsModel(m) ? <span className="mcp-tag im-go">Ready to install</span>
     : m.variants.some((v) => fits(v, view.mac).mem !== false) ? <span className="mcp-tag">Needs more disk</span>
-    : <span className="mcp-tag">Too big for this Mac</span>;
+    : <span className="mcp-tag">Too big for this {MAC}</span>;
 
   return (
     <div className="set-detail im-browse" data-model-browser>
@@ -352,12 +392,12 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
           </label>
           <div className="mcp-cats" role="tablist">
             {(['all', 'fits', 'installed'] as Filter[]).map((f) => (
-              <button key={f} role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'fits' ? 'Fits this Mac' : 'Installed'}</button>
+              <button key={f} role="tab" aria-selected={filter === f} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'fits' ? `Fits this ${MAC}` : 'Installed'}</button>
             ))}
           </div>
           <div className="im-results">
             {(catalog.length > 0 || filter !== 'installed') && (
-              <div className="gcap"><span>{filter === 'installed' ? 'On this Mac' : 'Image models in the app'}</span><span>{filter === 'installed' ? '' : 'one click to install'}</span></div>
+              <div className="gcap"><span>{filter === 'installed' ? `On this ${MAC}` : 'Image models in the app'}</span><span>{filter === 'installed' ? '' : 'one click to install'}</span></div>
             )}
             {catalog.map((m) => (
               <button key={m.id} className="im-item" aria-selected={pick?.kind === 'catalog' && pick.id === m.id} onClick={() => setPick({ kind: 'catalog', id: m.id })} data-catalog-item={m.id}>
@@ -367,7 +407,7 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
               </button>
             ))}
             {catalog.length === 0 && filter !== 'installed' && <p className="faint im-empty">Nothing in the app's list matches.</p>}
-            {filter === 'installed' && catalog.length === 0 && <p className="faint im-empty">No models on this Mac yet.</p>}
+            {filter === 'installed' && catalog.length === 0 && <p className="faint im-empty">No models on this {MAC} yet.</p>}
             {filter !== 'installed' && (
               <>
                 <div className="gcap" style={{ marginTop: 10 }}><span>From Hugging Face</span><span>{searching ? 'Searching…' : q.trim() ? '' : 'Most downloaded'}</span></div>
@@ -424,7 +464,7 @@ function ModelDetail({ m, mac, via, onInstall }: { m: LocalModelView; mac: Image
               <b>{v.name}</b>
               <span>
                 {gb(v.bytes)} download · {v.memoryGB === null ? "memory use not given" : `about ${v.memoryGB} GB memory`} ·{' '}
-                {mine ? (m.state === 'ready' ? 'installed' : 'started') : !f.disk ? 'not enough free disk' : f.mem === false ? 'needs more memory than this Mac has' : f.mem ? <span className="im-ok">fits this Mac</span> : 'should fit on disk'}
+                {mine ? (m.state === 'ready' ? 'installed' : 'started') : !f.disk ? 'not enough free disk' : f.mem === false ? `needs more memory than this ${MAC} has` : f.mem ? <span className="im-ok">fits this {MAC}</span> : 'should fit on disk'}
               </span>
             </div>
           );
@@ -485,7 +525,7 @@ function InstallSheet({ model, mac, onClose, onInstall }: { model: LocalModelVie
                 <span className="cm-radio" />
                 <span>
                   <b>{x.name}</b>
-                  <span>{gb(x.bytes)} · {x.memoryGB === null ? 'memory use not given' : `about ${x.memoryGB} GB memory while drawing`}{!ok.disk ? ' · not enough free disk' : ok.mem === false ? ' · too big for this Mac' : ''}</span>
+                  <span>{gb(x.bytes)} · {x.memoryGB === null ? 'memory use not given' : `about ${x.memoryGB} GB memory while drawing`}{!ok.disk ? ' · not enough free disk' : ok.mem === false ? ` · too big for this ${MAC}` : ''}</span>
                   <span>{x.detail}</span>
                 </span>
               </button>

@@ -134,7 +134,7 @@ struct PRDetailView: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.footnote).foregroundStyle(Theme.ink2).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
+        Text(text).font(.footnote).foregroundStyle(Theme.ink2).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
     }
 
     // MARK: Checks
@@ -211,7 +211,7 @@ struct PRDetailView: View {
     }
 
     private func bubble(_ text: String) -> some View {
-        Text(text).font(.subheadline).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10))
+        Text(text).font(.subheadline).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.small))
     }
 
     private func askButton(_ title: String, _ text: @escaping () -> String) -> some View {
@@ -409,7 +409,7 @@ struct FileDiffView: View {
                     Text(error).font(.footnote).foregroundStyle(Theme.ink2).padding(16)
                 } else if let text {
                     if text.binary == true {
-                        Text("A binary file. Open it on the Mac to look at it.").font(.footnote).foregroundStyle(Theme.ink2).padding(16)
+                        Text("A binary file. Open it on the \(Desktop.word) to look at it.").font(.footnote).foregroundStyle(Theme.ink2).padding(16)
                     } else {
                         let lines = PRView.parse(text.diff)
                         ScrollView(.horizontal) {

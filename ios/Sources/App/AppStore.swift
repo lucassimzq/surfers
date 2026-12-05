@@ -91,6 +91,11 @@ final class AppStore {
     /// "<deviceId>|<token>|<env>" last registered with the relay, so it goes once per sign-in and token in each run.
     @ObservationIgnored private var pushSentTo: String?
 
+    /// What the widget and the Share extension were last told (Shared.swift), so it is written only when it changes.
+    @ObservationIgnored var lastGlance: Glance?
+    /// True while what you shared from other apps is being sent, so two wake-ups don't send it twice.
+    @ObservationIgnored var sendingShared = false
+
     /// Signed in at the last relay change: going from signed in to out forgets the account (forgetAccount).
     @ObservationIgnored private var wasSignedIn = false
 
@@ -106,6 +111,7 @@ final class AppStore {
             if let mac = relay.mac?.id { startFromKept(mac: mac) }
             relay.connect()
         }
+        Task { await checkPrimer() }
     }
 
     /// Set while the kept state (with its delta cursor) is being read at launch: the first fetch waits for it.
@@ -138,7 +144,7 @@ final class AppStore {
 
     var signedIn: Bool { relay.signedIn }
     /// The Mac's name, for "Can't reach …".
-    var macName: String { relay.mac?.name ?? "your Mac" }
+    var macName: String { relay.mac?.name ?? "your \(Desktop.word)" }
 
     var api: MacAPI? {
         #if DEBUG
@@ -359,6 +365,12 @@ final class AppStore {
         live.take(state)
         index.apply(computed, touched: touched)
         if !loaded { loaded = true }
+        // Not against a test's fake Mac: its made-up crew has no place on the widget.
+        #if DEBUG
+        if MacAPI.fake == nil { saveGlance() }
+        #else
+        saveGlance()
+        #endif
         // A chat opened while this update was worked out isn't in it: its look, made from the messages before, would
         // stay one update behind until the Mac changed again. Made again from these.
         for key in index.watching where ChatLook.isChat(key) && computed.chatLooks[key] == nil { relook(key) }
@@ -416,6 +428,54 @@ final class AppStore {
         Task { await relay.refreshDevices() }
     }
 
+    // MARK: Joining from the Mac's QR code
+
+    /// Claiming a code from the Mac's QR code. The welcome shows a spinner meanwhile, and stays up until the Mac is
+    /// known, so "Now set up your Mac" never flashes by.
+    private(set) var joining = false
+    /// Why the last join didn't work, for the welcome. Cleared by the next try.
+    var joinFailed: String?
+
+    /// surfers://join?c=<code> opened the app. Only a signed-out phone joins: signed in, the link is ignored.
+    func join(code: String) {
+        guard !relay.signedIn, !joining else { return }
+        joining = true
+        joinFailed = nil
+        Task {
+            do {
+                try await relay.join(code: code)
+            } catch {
+                joinFailed = MacAPI.why(error)
+            }
+            joining = false
+        }
+    }
+
+    // MARK: Notifications primer
+
+    static let primerKey = "surfers.notifyPrimerAnswered"
+
+    /// Whether to show "Know when your crew needs you" once this iPhone is in: iOS hasn't asked yet and the primer
+    /// wasn't answered. Nil until iOS says, a moment after launch.
+    private(set) var primerDue: Bool? = UserDefaults.standard.bool(forKey: AppStore.primerKey) ? false : nil
+
+    /// Asks iOS where notifications stand. Already decided (asked before this screen existed, or in iOS Settings)
+    /// counts as answered, so the question is never put again.
+    func checkPrimer() async {
+        guard primerDue == nil else { return }
+        if await AppDelegate.standing() == .notAsked {
+            primerDue = true
+        } else {
+            primerAnswered()
+        }
+    }
+
+    /// Turn on or Not now: never shown again.
+    func primerAnswered() {
+        UserDefaults.standard.set(true, forKey: Self.primerKey)
+        primerDue = false
+    }
+
     /// What the phone kept of an account, gone on sign-out, so a different account never sees it or replays its
     /// queued edits: drafts and attached files, messages waiting to go, Apps' pages, data and queued edits, downloaded
     /// files, which thread or task was open, folded briefs, and the email typed to sign in.
@@ -443,6 +503,7 @@ final class AppStore {
         handledArtifacts = []
         tipsHidden = []
         dataSignal = [:]
+        forgetShared()
     }
 
     static func loadDrafts(_ defaults: UserDefaults = .standard) -> [String: String] {
@@ -507,6 +568,17 @@ final class AppStore {
     }
 
     /// Waits for the Mac to be reachable, for a notification's button pressed while the app was closed.
+    /// The Mac, once it can be reached: for work that starts as the app opens (Shared.swift).
+    func liveAPI(seconds: Double = 15) async -> MacAPI? { await waitUntilLive(seconds: seconds) }
+
+    /// Signed in, or a test's fake Mac stands in for the account.
+    var signedInOrFake: Bool {
+        #if DEBUG
+        if MacAPI.fake != nil { return true }
+        #endif
+        return signedIn
+    }
+
     private func waitUntilLive(seconds: Double = 15) async -> MacAPI? {
         connect()
         let end = Date().addingTimeInterval(seconds)
@@ -1096,6 +1168,18 @@ final class AppStore {
     func seen(task: AgentTask) {
         guard Unread.task(task), let api else { return }
         Task { try? await api.send("POST", "/api/tasks/\(task.id)/seen") }
+    }
+
+    /// Mark as read on a Home row: the crew member's chat and every finished task of its you haven't opened.
+    func markRead(project: Project) {
+        seen(project: project)
+        for t in index.project(project.id).ownTasks where Unread.task(t) { seen(task: t) }
+    }
+
+    /// Mark as read on a group's Home row: the group and its threads with something new.
+    func markRead(group: ChatGroup) {
+        seen(group: group)
+        for t in live.threads where t.groupId == group.id { seen(thread: t) }
     }
 
     // MARK: Bring your own AI

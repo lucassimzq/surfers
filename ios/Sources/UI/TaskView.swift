@@ -72,6 +72,14 @@ struct TaskView: View {
             },
             footer: showReport ? AnyView(report(task)) : nil,
             header: AnyView(VStack(alignment: .leading, spacing: 14) {
+                // The whole title: the pill in the bar only has room for its start.
+                Text(task.title)
+                    .font(.headline)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
                 BriefCard(taskId: task.id, text: task.brief, replied: ends?.replied ?? false)
                 if task.workflow != nil { TaskStepsView(task: task) { shots = $0 } }
             }),
@@ -93,6 +101,7 @@ struct TaskView: View {
             .sheet(isPresented: $showCopy) {
                 CopySheet(task: task)
                     .presentationDetents([.medium, .large])
+                    .presentationBackground(Theme.bg)
                     .presentationDragIndicator(.visible)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -107,7 +116,7 @@ struct TaskView: View {
                         }
                         .padding(14)
                         .foregroundStyle(Theme.sigInk)
-                        .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
                         .padding(.horizontal, 12)
                         .padding(.top, 8)
                         .sheet(isPresented: $answering) { FormSheet(messageId: formId) }
@@ -115,7 +124,7 @@ struct TaskView: View {
                         QuestionBody(task: task, onYellow: true)
                             .padding(16)
                             .foregroundStyle(Theme.sigInk)
-                            .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
                             .padding(.horizontal, 12)
                             .padding(.top, 8)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -168,8 +177,7 @@ struct TaskView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { BackToLead(task: task) { dismiss() } }
                 ToolbarItem(placement: .principal) {
-                    // No chevron, as on the Mac: the pill's shape says it can be tapped.
-                    NamePill(title: task.title, status: task.status) { switching = true }
+                    TaskNamePill(task: task) { switching = true }
                         .accessibilityLabel("\(task.title), \(Words.status(task.status))")
                         .accessibilityHint("Shows the crew member's tasks")
                 }
@@ -190,6 +198,7 @@ struct TaskView: View {
                     switching = false
                 }
                 .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.bg)
             }
             .confirmationDialog("Delete \u{201C}\(task.title)\u{201D}?", isPresented: $asking, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
@@ -501,40 +510,55 @@ struct BriefCard: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
         .onChange(of: taskId) { folded = FoldedBriefs.folded(taskId, replied: replied) }
     }
 }
 
 /// Top left of a task: back to the lead. The project's avatar shows the lead's unread replies plus other tasks'
 /// (there's no sidebar on the phone), and a yellow dot when another task needs you.
+/// The task's name pill. It reads what the back button beside it shows (a count takes room) in a view of its own:
+/// read by the task screen, every step of a sibling task drew the whole screen again.
+@MainActor
+struct TaskNamePill: View {
+    @Environment(AppStore.self) private var store
+    let task: AgentTask
+    let action: () -> Void
+
+    var body: some View {
+        NamePill(title: task.title, status: task.status, crowded: BackToLead.news(store, task).shows, action: action)
+    }
+}
+
 struct BackToLead: View {
     @Environment(AppStore.self) private var store
     let task: AgentTask
     let back: () -> Void
 
+    /// What's new in the rest of the project: replies and finished tasks you haven't seen, and whether another task
+    /// needs you. `shows`: the button carries a mark for it, so it is wider.
+    @MainActor static func news(_ store: AppStore, _ task: AgentTask) -> (count: Int, needs: Bool, shows: Bool) {
+        let slice = store.index.project(task.projectId)
+        let others = slice.ownTasks.filter { $0.id != task.id }
+        let count = slice.leadUnread + others.filter { Unread.task($0) }.count
+        let needs = others.contains { $0.status == "needs" }
+        return (count, needs, count > 0 || needs)
+    }
+
     var body: some View {
         let project = store.project(task.projectId)
-        let others = store.index.project(task.projectId).ownTasks.filter { $0.id != task.id }
-        let count = store.index.project(task.projectId).leadUnread + others.filter { Unread.task($0) }.count
-        let needs = others.contains { $0.status == "needs" }
+        let (count, needs, _) = Self.news(store, task)
         Button(action: back) {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left").font(.body.weight(.semibold))
-                if let project {
-                    ProjectAvatar(project: project, size: 24)
-                        .overlay(alignment: .topLeading) {
-                            HStack(spacing: 3) {
-                                if count > 0 { UnreadBadge(count: count) }
-                                if needs { NeedsDot() }
-                            }
-                            .offset(x: 15, y: -9)
-                            .fixedSize()
-                        }
-                }
+                if let project { ProjectAvatar(project: project, size: 24) }
+                // What's new elsewhere in the project, after the face and not on top of it. One mark, so the title
+                // keeps its room: the count, or the yellow dot when nothing is new but another task needs you.
+                if count > 0 { UnreadBadge(count: count) } else if needs { NeedsDot() }
             }
             .foregroundStyle(Theme.ink)
-            .padding(.trailing, count > 0 || needs ? 12 : 0)
+            .padding(.trailing, count > 0 || needs ? 2 : 0)
+            .chromeTextCap()
         }
         .accessibilityLabel("Back to \(project?.name ?? "the chat")\(count > 0 ? ", \(count) new" : "")\(needs ? ", another task needs you" : "")")
     }
@@ -571,13 +595,16 @@ struct JobsPill: View {
                             Text(running.count > 1 ? "\(running.count) jobs running" : first.label)
                                 .lineLimit(1)
                                 .foregroundStyle(Theme.ink)
-                            Text(running.isEmpty ? (first.status == "done" ? "Passed" : first.status == "stopped" ? "Stopped" : "Failed") : elapsed(first, now: ctx.date))
-                                .foregroundStyle(Theme.ink3)
-                                .monospacedDigit()
+                            if running.isEmpty {
+                                // Its result as a symbol: passed green check, stopped grey stop, failed red x.
+                                let end = first.status == "done" ? ("checkmark.circle", "Passed", Theme.add) : first.status == "stopped" ? ("stop.circle", "Stopped", Theme.ink3) : ("xmark.circle", "Failed", Theme.del)
+                                Image(systemName: end.0).foregroundStyle(end.2).accessibilityLabel(end.1)
+                            } else {
+                                Text(elapsed(first, now: ctx.date))
+                                    .foregroundStyle(Theme.ink3)
+                                    .monospacedDigit()
+                            }
                         }
-                        .font(.footnote.weight(.medium))
-                        .padding(.horizontal, 13)
-                        .frame(minHeight: 34)
                     }
                     .buttonStyle(GlassPillPress())
                     Spacer(minLength: 0)
@@ -610,7 +637,7 @@ struct JobsPill: View {
                                     .foregroundStyle(Theme.ink2)
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
                             }
                         }
                         .padding(.vertical, 4)
@@ -622,6 +649,7 @@ struct JobsPill: View {
                     }
                 }
                 .presentationDetents([.medium, .large])
+                .presentationBackground(Theme.bg)
             }
         }
     }

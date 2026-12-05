@@ -29,6 +29,7 @@ import { RpcProcess } from './jsonrpc.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
+import { clearTemp, MAC } from './platform.js';
 
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -86,10 +87,12 @@ export function acpModels(resp: any): AgentModel[] {
   return models.filter((m) => m.id).map((m) => ({ ...m, label: prettyModel(m.label), efforts, ...(current ? { defaultEffort: current } : {}) }));
 }
 
-/** "grok-4.6" → "Grok 4.6", "gemini-3.1-pro-preview" → "Gemini 3.1 Pro Preview". Names that already read well stay. */
+/** "grok-4.6" → "Grok 4.6", "anthropic/claude-sonnet-5" → "Claude Sonnet 5", "gemini-3.1-pro-preview" → "Gemini 3.1 Pro Preview". Names that already read well stay. */
 export function prettyModel(s: string): string {
-  if (/\s/.test(s) || !/^[a-z]/.test(s)) return s;
-  return s
+  if (/\s/.test(s)) return s;
+  const base = s.includes('/') ? s.split('/').pop() || s : s;
+  if (!/^[a-z]/.test(base)) return base;
+  return base
     .split('-')
     .map((w) => (/^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1)))
     .join(' ');
@@ -114,7 +117,16 @@ export function permissionFor(tc: any, cwd: string, servers: string[] = []): { n
   if (named) files.push(named);
   switch (tc?.kind) {
     case 'execute':
-      return { name: 'Bash', inputs: [{ command: String(raw.command || raw.cmd || tc?.title || '') }] };
+      return {
+        name: 'Bash',
+        inputs: [
+          {
+            command: String(raw.command || raw.cmd || tc?.title || ''),
+            ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
+            ...(typeof raw.toolSummary === 'string' ? { toolSummary: raw.toolSummary } : {}),
+          },
+        ],
+      };
     case 'edit':
     case 'delete':
     case 'move':
@@ -198,10 +210,10 @@ export class AcpEngine implements Engine {
   /** Starts the program, says hello and signs in. The caller stops it. */
   async open(req: Pick<TurnRequest, 'model' | 'extraDirs' | 'writeRoots' | 'agentKey' | 'env'>, cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {}): Promise<{ rpc: RpcProcess; init: any }> {
     const bin = await this.setup.find();
-    if (!bin) throw new Error(`${this.label} isn’t installed on this Mac. In Settings, Agents and models, choose Install.`);
+    if (!bin) throw new Error(`${this.label} isn’t installed on this ${MAC}. In Settings, Agents and models, choose Install.`);
     if (this.setup.agent === 'gemini' && !req.agentKey) throw new Error('Gemini needs an API key. Add one in Settings, Agents and models.');
-    // Antigravity on your Google AI plan leaves the key out, so the plan is what it uses.
-    const plan = this.setup.agent === 'antigravity' && !!(await this.setup.signedIn?.());
+    // Antigravity and Grok on your plan leave the API key out, so the plan (and its full model list) is what they use.
+    const plan = (this.setup.agent === 'antigravity' || this.setup.agent === 'grok') && !!(await this.setup.signedIn?.());
     const key = plan ? undefined : req.agentKey;
     if (this.setup.agent === 'antigravity' && !plan && !key) throw new Error('Antigravity isn’t signed in. In Settings, Agents and models, sign in with Google or add a Gemini API key.');
     const rpc = new RpcProcess(bin, acpArgs(this.setup.agent, req), { cwd, env: this.env(key, req.env), jsonrpcField: true, procs: this.procs, ...o });
@@ -239,7 +251,7 @@ export class AcpEngine implements Engine {
     } finally {
       signal.removeEventListener('abort', stop);
       rpc.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      clearTemp(dir);
     }
   }
 
@@ -254,7 +266,7 @@ export class AcpEngine implements Engine {
       await rpc.request('logout', {}, 30_000);
     } finally {
       rpc.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      clearTemp(dir);
     }
   }
 
@@ -266,7 +278,7 @@ export class AcpEngine implements Engine {
       return acpModels(await rpc.request('session/new', { cwd: dir, mcpServers: [] }, 60_000));
     } finally {
       rpc.stop();
-      fs.rmSync(dir, { recursive: true, force: true });
+      clearTemp(dir);
     }
   }
 
@@ -337,8 +349,11 @@ export class AcpEngine implements Engine {
         sessionId = String(s?.sessionId || '');
         if (!sessionId) return { error: `${this.label} didn’t start a conversation.` };
       }
-      if (this.setup.agent === 'grok' && EFFORT_IDS.has(req.effort)) {
-        await rpc.request('session/set_config_option', { sessionId, configId: 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
+      if (this.setup.agent === 'grok') {
+        const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
+        const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
+        if (req.model) await rpc.request('session/set_config_option', { sessionId, configId: optId('model', 'model') || 'model', value: req.model }, 15_000).catch(() => undefined);
+        if (EFFORT_IDS.has(req.effort)) await rpc.request('session/set_config_option', { sessionId, configId: optId('thought_level', 'reasoning_effort') || 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
       }
       if (this.setup.agent === 'antigravity') {
         // agy takes its model, effort and auto mode per session.
@@ -416,7 +431,7 @@ export class AcpEngine implements Engine {
       return 'Gemini didn’t accept the API key. Check it in Settings, Agents and models.';
     }
     if (/429|quota|rate limit|resource exhausted/i.test(text)) return `${this.label} says you’ve hit your limit for now: ` + text.trim().slice(0, 200);
-    return text.trim().split('\n').slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
+    return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
   }
 }
 

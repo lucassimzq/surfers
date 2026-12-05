@@ -2,6 +2,8 @@
 Surfers.xcodeproj
 Support/Info.plist
 Support/NotifyExtension-Info.plist
+Support/ShareExtension-Info.plist
+Support/WidgetExtension-Info.plist
 build/
 DerivedData/
 .DS_Store

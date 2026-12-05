@@ -136,13 +136,17 @@ try {
     // A failing PR opens on Checks, with the failed one's log.
     await ws.locator('.prw-log', { hasText: 'AssertionError' }).waitFor();
     assert.ok(await ws.getByRole('button', { name: 'Merge' }).isDisabled(), 'no merge while checks fail');
-    await ws.getByRole('button', { name: 'Ask crew: fix checks' }).waitFor();
+    await ws.getByRole('button', { name: 'Fix checks' }).waitFor();
+    await ws.getByRole('button', { name: 'Open on GitHub' }).waitFor();
+    await ws.locator('.prw-branch-pill', { hasText: 'main' }).waitFor();
     await ws.locator('.prw-strip', { hasText: '4 behind main' }).waitFor();
     await page.screenshot({ path: path.join(shots, `prw-checks-${scheme}.png`) });
 
-    // Files come from the copy, uncommitted change included, with the review comment on its line.
+    // Files come from the copy, uncommitted change included, with the review comment on its line and Wrap on by default.
     await ws.getByRole('tab', { name: /^Files/ }).click();
     await ws.getByRole('option', { name: /diff\.ts/ }).click();
+    await ws.locator('.df-code.wrap').waitFor();
+    await ws.getByRole('button', { name: 'Wrap' }).waitFor();
     await ws.locator('.df-line.add', { hasText: 'readCopy' }).waitFor();
     await ws.locator('.prw-cmt', { hasText: 'Is readCopy cached?' }).waitFor();
     await page.screenshot({ path: path.join(shots, `prw-files-${scheme}.png`) });
@@ -155,7 +159,7 @@ try {
 
     // Work in no pull request yet, from the relay copy.
     await ws.getByRole('tab', { name: /relay · not in a PR/ }).click();
-    await ws.getByRole('button', { name: 'Ask crew: open a PR' }).waitFor();
+    await ws.getByRole('button', { name: 'Open PR' }).waitFor();
     await ws.getByRole('option', { name: /FAKE_CHANGE\.md/ }).waitFor();
 
     // A merged one shows its files from the host.

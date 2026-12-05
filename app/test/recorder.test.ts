@@ -99,7 +99,8 @@ describe('Recorder', () => {
     expect(calls[0].resHeaders['request-id']).toBe('req_1');
     // Files only you can read.
     const file = path.join(dir, 'recordings', 'p1', rec.id + '.jsonl');
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no such file modes; there the data folder is in your own profile.
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     rec.stop();
     r.close();
   });

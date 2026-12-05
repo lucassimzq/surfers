@@ -5,7 +5,7 @@ import path from 'node:path';
 import { startApp } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { Desktop, type DesktopInput } from '../src/server/desktop';
+import { Desktop } from '../src/server/desktop';
 import { cdpKey } from '../src/server/sandbox-page';
 import { computerRules, type ComputerTarget } from '../src/server/computer-tools';
 import { MacBrowser } from '../src/server/mac-browser';
@@ -59,19 +59,23 @@ describe('cdpKey', () => {
   });
 });
 
-describe('Desktop with browser input', () => {
+describe('Desktop with browser hooks', () => {
   function fake() {
     const calls: string[] = [];
-    let n = 0;
-    const input: DesktopInput = {
-      click: async (x, y, b, d) => void calls.push(`click ${x},${y} ${b}${d ? ' double' : ''}`),
-      keys: async (k) => void calls.push('keys ' + k.join(' ')),
+    const d = new Desktop({
+      run: async () => {
+        throw new Error('no xdotool here');
+      },
+      bytes: async () => Buffer.alloc(0),
+      page: async () => null,
+      openUrl: async () => undefined,
+      shotFile: '',
+      click: async (x, y, b, dbl) => void calls.push(`click ${x},${y} ${b}${dbl ? ' double' : ''}`),
+      key: async (k) => void calls.push('keys ' + k.join(' ')),
       type: async (t) => void calls.push('type ' + t),
-      wheel: async (x, y, dir, c) => void calls.push(`wheel ${x},${y} ${dir} ${c}`),
-      // Two different frames, then it settles.
-      shot: async () => (++n < 3 ? 'frame' + n : 'still'),
-    };
-    const d = new Desktop({ run: async () => { throw new Error('no xdotool here'); }, bytes: async () => Buffer.alloc(0), page: async () => null, openUrl: async () => undefined, shotFile: '', input });
+      scroll: async (x, y, dir, c) => void calls.push(`wheel ${x},${y} ${dir} ${c}`),
+      shot: async () => Buffer.from('still'),
+    });
     return { d, calls };
   }
   it('clicks, presses and types through the browser, never xdotool', async () => {
@@ -81,10 +85,6 @@ describe('Desktop with browser input', () => {
     await d.act({ action: 'type', text: 'hi\nthere' } as ComputerAction);
     await d.act({ action: 'scroll', x: 5, y: 6, direction: 'up', distance: 'small' } as ComputerAction);
     expect(calls).toEqual(['click 10,20 right', 'keys ctrl+a Return', 'type hi\nthere', expect.stringMatching(/^wheel 5,6 up \d+$/)]);
-  });
-  it('takes screenshots from the browser until the page settles', async () => {
-    const { d } = fake();
-    expect(await d.look(0, 6)).toBe('still');
   });
 });
 

@@ -173,7 +173,7 @@ describe('the pull request rule', () => {
 });
 
 describe('agents merge when asked', () => {
-  it('merges the task\'s pull request from the task itself, opening it first, and the task is done', async () => {
+  it('merges the task\'s pull request from the task itself, opening it first, and the task settles as merged', async () => {
     const p = await project();
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix it' });
     await app.orch.idle();
@@ -184,7 +184,7 @@ describe('agents merge when asked', () => {
     await app.orch.idle();
     const s = await api('GET', '/api/state');
     expect(s.prs[0].state).toBe('merged');
-    expect(s.tasks[0].status).toBe('done');
+    expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
     expect(s.tasks[0].line).toBe('Merged on github.');
   });
 
@@ -200,7 +200,7 @@ describe('agents merge when asked', () => {
     expect(said).toBe('Merged https://github.com/me/app/pull/7.');
     expect(merges[0].body).toEqual({ merge_method: 'merge' });
     expect(opened).toBe(1);
-    expect((await api('GET', '/api/state')).tasks[0].status).toBe('done');
+    expect((await api('GET', '/api/state')).tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
   });
 
   it("says why when the host won't merge, and leaves the task open", async () => {
@@ -231,7 +231,7 @@ describe('agents merge when asked', () => {
     const said = await text(toolOf(turns('lead')[0], 'merge_task')!.run({ task_id: task.id }));
     expect(said).toBe("Merged local into the owner's folder.");
     expect(fs.existsSync(path.join(a, 'FAKE_CHANGE.md'))).toBe(true);
-    expect((await api('GET', '/api/state')).tasks[0]).toMatchObject({ status: 'done', line: 'Merged here.' });
+    expect((await api('GET', '/api/state')).tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged here.' });
   });
 });
 

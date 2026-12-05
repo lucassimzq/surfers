@@ -7,11 +7,14 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
+import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
+import { recentRepos } from './setup.js';
+import { SETUP_ITEMS, type SetupItemId, type SetupState } from '../shared/setup.js';
 import { StateDeltaTracker } from './state-delta.js';
 import { dataFolders, moveDataFolder, moveScratchRoot, pickDataDir } from './data-move.js';
 import type { FileInput } from './memory.js';
@@ -23,11 +26,11 @@ import { AgentRouter, FakeEngine, type Engine } from './engine.js';
 import { CodexEngine } from './codex-engine.js';
 import { AcpEngine } from './acp-engine.js';
 import { agySignedIn } from './antigravity.js';
-import { MainAgents, findProgram } from './agents.js';
+import { MainAgents, findProgram, forgetProgram, grokAuthForget, grokPlanSignedIn } from './agents.js';
 import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
-import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, type ClaudeUsageReply } from './plan-usage.js';
+import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, isUsageAgent, type ClaudeUsageReply } from './plan-usage.js';
 import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
 import { ClaudeUpdateWatch } from './claude-update.js';
@@ -45,6 +48,7 @@ import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
 import { asking, logOpen } from './open-log.js';
 import { rawMime } from '../shared/file-kinds.js';
+import { isOwnServerUrl } from '../shared/links.js';
 import { McpLibrary } from './mcp.js';
 import { Recorder } from './recorder.js';
 import { type GhRun, ghFetch, ghPath, ghRunner, ghToken, listGitHubRepos } from './gh-cli.js';
@@ -54,6 +58,7 @@ import type { ComputersView, SandboxImage } from '../shared/types.js';
 import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
 import { RelayPush } from './phone-push.js';
 import { awayFromMac } from './away.js';
+import { DaemonController, cleanOldDaemonBuilds, readBuildId, writeRestartIntent, type StagedBuild } from './daemon.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -87,6 +92,12 @@ export interface AppOptions {
    * answers sooner. On for the app itself; tests leave it off and get them at once.
    */
   deferChores?: boolean;
+  /** Override build identity (tests). Default: buildId from dist/build.json or SURFERS_BUILD_ID. */
+  buildId?: string;
+  /** Override persistent daemon mode (tests). Default: SURFERS_DAEMON === '1'. */
+  persistent?: boolean;
+  /** Tests: intercept daemon handoff instead of closing and spawning a new process. */
+  onSwap?: (target: StagedBuild, opts: { force: boolean }) => Promise<void>;
 }
 
 /**
@@ -134,8 +145,23 @@ export async function startApp(opts: AppOptions = {}) {
   // The main agents. Claude runs through the Agent SDK or your Claude Code; the others through their makers' own programs.
   const codexEngine = new CodexEngine(openai, turnTools, procs);
   // Missing programs the Connect sheet installs: Gemini CLI into the app's folder, Claude Code and Grok Build with their makers' scripts.
-  const installs = new ProgramInstalls(dataDir, { fx, fake: fakeMode, find: (a) => (a === 'claude' ? findClaude() : findProgram(a)) });
-  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir }, turnTools, procs);
+  const installs = new ProgramInstalls(dataDir, {
+    fx,
+    fake: fakeMode,
+    find: (a) => (a === 'claude' ? findClaude() : findProgram(a)),
+    onChange: (a) => {
+      forgetProgram(a === 'antigravity' ? 'agy' : a);
+      if (a === 'claude') {
+        ccStatus = null;
+        claudeForSdk.forget();
+      }
+      if (a === 'grok') grokAuthForget();
+      void agents.one(a).catch(() => undefined);
+      if (a === 'grok' && !installs.state('grok')) void agents.refreshModels('grok', true).catch(() => undefined);
+      tell('agents');
+    },
+  });
+  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir, signedIn: async () => grokPlanSignedIn(await findProgram('grok'), true) }, turnTools, procs);
   // Your own Gemini CLI first; else the copy the app installed.
   const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
   // Antigravity: your own agy first; else the copy the app installed. It runs on your Google AI plan when signed in.
@@ -209,9 +235,24 @@ export async function startApp(opts: AppOptions = {}) {
   const claudeForSdk = new ClaudeForSdk(dataDir, fx);
   sdkClaudePath = () => claudeForSdk.path();
   let ccStatus: { at: number; view: ClaudeCodeView } | null = null;
+  let ccPending: Promise<ClaudeCodeView> | null = null;
+  const CC_TTL = 30_000;
+  const CC_QUICK_TTL = 60_000;
+  const askClaudeStatus = (find?: () => Promise<string | undefined>): Promise<ClaudeCodeView> => {
+    if (ccPending) return ccPending;
+    ccPending = claudeCodeStatus(find)
+      .then((view) => {
+        ccStatus = { at: Date.now(), view };
+        return view;
+      })
+      .finally(() => {
+        ccPending = null;
+      });
+    return ccPending;
+  };
   const claudeCodeNow = async () => {
-    if (!ccStatus || Date.now() - ccStatus.at > 15_000) ccStatus = { at: Date.now(), view: await claudeCodeStatus(() => claudeForSdk.installed()) };
-    return ccStatus.view;
+    if (ccStatus && Date.now() - ccStatus.at <= CC_TTL) return ccStatus.view;
+    return askClaudeStatus(() => claudeForSdk.installed());
   };
   /** Claude's row on an API key. With a key and no Claude Code anywhere, the download starts by itself. */
   async function claudeOnKey(key: boolean) {
@@ -222,12 +263,12 @@ export async function startApp(opts: AppOptions = {}) {
     if (key) {
       if (!dl) void claudeForSdk.download();
       const st = claudeForSdk.state;
-      return { ready: false, plan: false, key, line: `Downloading Claude Code… ${st?.progress ?? 0}%${st?.got ? ' · ' + sizeLine(st.got, st.total) : ''}`, tone: 'work' as const, waiting: 'install' as const };
+      return { ready: false, plan: false, key, line: `Downloading Claude Code… ${st?.progress ?? 0}%${st?.got ? ' · ' + sizeLine(st.got, st.total) : ''}`, tone: 'work' as const, waiting: 'install' as const, progress: st?.progress ?? 0, since: st?.since };
     }
     let line = 'Not connected · downloads Claude Code when you connect';
     if (found?.from === 'mac') {
       const st = await claudeCodeNow();
-      line = `Not connected · Claude Code${st.version ? ' ' + st.version : ''} is on this Mac${st.signedIn ? ' and signed in' : ''}`;
+      line = `Not connected · Claude Code${st.version ? ' ' + st.version : ''} is on this ${MAC}${st.signedIn ? ' and signed in' : ''}`;
     } else if (found) line = 'Not connected · Claude Code is downloaded';
     return { ready: false, plan: false, key, line, tone: '' as const };
   }
@@ -247,7 +288,7 @@ export async function startApp(opts: AppOptions = {}) {
     claudeModels: {
       ask: async () => {
         const bin = (await findClaude()) || claudeForSdk.ownPath();
-        if (!bin) throw new Error("Claude Code isn't on this Mac");
+        if (!bin) throw new Error(`Claude Code isn't on this ${MAC}`);
         const [list, version] = await Promise.all([askClaudeModels(bin, path.join(dataDir, 'usage')), claudeVersion(bin)]);
         return { list, version };
       },
@@ -259,6 +300,13 @@ export async function startApp(opts: AppOptions = {}) {
       tell('agents');
       orch.fitModels(a);
     },
+    onConnection: (a) => {
+      tell('agents');
+      if (isUsageAgent(a)) void usage.refresh(a, true);
+    },
+    onChange: () => {
+      tell('agents');
+    },
     claude: async (quick) => {
       const via = store.data.settings?.claudeVia || 'api-key';
       const key = !!(await secrets.get('claude'));
@@ -266,12 +314,13 @@ export async function startApp(opts: AppOptions = {}) {
       if (via === 'api-key' && fakeMode && !key && process.env.SURFERS_FAKE_CLAUDE !== 'off') return { ready: true, plan: false, key, line: 'Connected · fake engine, no key needed', tone: 'ok' };
       if (via === 'api-key' && fakeMode) return { ready: key, plan: false, key, line: key ? 'Connected · Claude API key, billed per use' : 'Not connected · your Claude plan or an API key', tone: key ? 'ok' : '' };
       if (via === 'api-key') return claudeOnKey(key);
-      // Before a turn, a signed-in answer from the last 15 seconds stands (claude auth status is about 165 ms);
-      // a signed-out or broken one is asked again, so a fresh sign-in is never kept waiting.
+      // Cache signed-in answers (60 s for quick/background checks, 30 s for UI loads) and share one in-flight
+      // `claude auth status` across concurrent callers so polling never stacks duplicate CLI processes.
       let st: ClaudeCodeView;
+      const ttl = quick ? CC_QUICK_TTL : CC_TTL;
       if (fakeMode) st = fakeClaudeCode();
-      else if (quick && ccStatus?.view.signedIn && Date.now() - ccStatus.at <= 15_000) st = ccStatus.view;
-      else ccStatus = { at: Date.now(), view: (st = await claudeCodeStatus()) };
+      else if (ccStatus && (ccStatus.view.signedIn || quick) && Date.now() - ccStatus.at <= ttl) st = ccStatus.view;
+      else st = await askClaudeStatus();
       if (st.broken) {
         return { ready: false, plan: false, key, line: st.error || "Claude Code couldn't start · its program file looks incomplete. Try again or reinstall it.", tone: 'need', broken: true, error: st.error };
       }
@@ -279,6 +328,14 @@ export async function startApp(opts: AppOptions = {}) {
     },
   });
   orch.agents = agents;
+  openai.onChange = () => {
+    void agents.one('codex').catch(() => undefined);
+    tell('agents');
+  };
+  claudeForSdk.onChange = () => {
+    void agents.one('claude').catch(() => undefined);
+    tell('agents');
+  };
   // Plan limits for Claude (Claude Code sign-in) and ChatGPT (ChatGPT plan through Codex), from their own programs.
   // The fake engine makes up Claude numbers, so the ring shows in the demo.
   const usage = new PlanUsageWatch(store, {
@@ -299,16 +356,27 @@ export async function startApp(opts: AppOptions = {}) {
       return r ? fromCodex(r) : null;
     },
     antigravity: async () => {
-      if (fakeMode || !(await agySignedIn())) return null;
+      if (fakeMode || !(await agySignedIn(undefined, true))) return null;
       const bin = (await findProgram('agy')) || installs.ownAgy();
       if (!bin) return null;
       const r = await askAntigravity(bin, path.join(dataDir, 'usage'));
       return r ? fromAntigravity(r) : null;
     },
   });
+  // Re-attachable shell channel: writes to stdout when started with SURFERS_PARENT_PIPE=1, and broadcasts over
+  // /api/shell/events SSE when running as a persistent background daemon (SURFERS_DAEMON=1).
+  const shellClients = new Set<http.ServerResponse>();
+  const pipeShell = process.env.SURFERS_PARENT_PIPE === '1';
+  const persistentDaemon = opts.persistent ?? process.env.SURFERS_DAEMON === '1';
+  const hasShell = () => pipeShell || persistentDaemon || shellClients.size > 0;
+  const emitShell = (line: string) => {
+    if (pipeShell) process.stdout.write(line + '\n');
+    for (const c of shellClients) if (!c.writableEnded) c.write(`data: ${line}\n\n`);
+  };
+
   usage.notify = (title, body) => {
-    // The Mac app reads "Notify: <json>" from our stdout and shows a notification.
-    if (process.env.SURFERS_PARENT_PIPE === '1') process.stdout.write('Notify: ' + JSON.stringify({ title, body }) + '\n');
+    // The Mac app reads "Notify: <json>" and shows a notification.
+    if (hasShell()) emitShell('Notify: ' + JSON.stringify({ title, body }));
   };
   usage.onReset = () => void orch.checkWaiting().catch(() => undefined);
   orch.usage = usage;
@@ -343,17 +411,18 @@ export async function startApp(opts: AppOptions = {}) {
     store,
     fakeAppUpdate
       ? fakeShell((r) => fakeReport(r), { fail: fakeAppUpdate === 'fail' })
-      : process.env.SURFERS_PARENT_PIPE === '1'
-        ? (op) => process.stdout.write('Update: ' + JSON.stringify(op) + '\n')
+      : pipeShell || persistentDaemon
+        ? (op) => emitShell('Update: ' + JSON.stringify(op))
         : null,
     fakeAppUpdate ? process.env.SURFERS_APP_VERSION || '0.1.0' : process.env.SURFERS_APP_VERSION,
   );
   fakeReport = (r) => appUpdates.report(r);
   appUpdates.start(fakeAppUpdate ? 1500 : 20_000);
   // Every connected AI's model list: asked at start (a few seconds in, from the copy on disk until then), then
-  // again whenever it's five minutes old. Checked each minute, so a Mac waking from sleep catches up at once.
+  // again whenever it's an hour old. Checked every 5 minutes so a Mac waking from sleep catches up promptly without
+  // churning background CLI checks.
   setTimeout(() => void agents.checkAll(), fakeMode ? 500 : 8_000).unref();
-  const modelsTimer = setInterval(() => void agents.checkAll(), 60_000);
+  const modelsTimer = setInterval(() => void agents.checkAll(), 5 * 60_000);
   modelsTimer.unref();
   orch.startPolling(!opts.deferChores);
   chore(() => orch.checkPrsNow());
@@ -384,7 +453,7 @@ export async function startApp(opts: AppOptions = {}) {
   macBrowser.prefer = () => store.data.settings?.myBrowserApp;
   const myBrowserOn = () => !!store.data.settings?.myBrowser;
   const needMyBrowser = () => {
-    if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Computers.');
+    if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Advanced.');
   };
   remoteSandboxes.onChange = () => {
     tell('computers');
@@ -398,7 +467,7 @@ export async function startApp(opts: AppOptions = {}) {
   const facts = () => (macInfo ||= macFacts());
   chore(() => void facts());
   relayLink.counts = async () => {
-    const [facts_, view] = await Promise.all([facts(), agents.view().catch(() => null)]);
+    const [facts_, view] = await Promise.all([facts(), agents.view(true).catch(() => null)]);
     const ais = view ? view.agents.filter((a) => a.ready).map((a) => a.id).sort() : undefined;
     return { ...facts_, ...(ais ? { ais } : {}) };
   };
@@ -416,6 +485,13 @@ export async function startApp(opts: AppOptions = {}) {
   relayLink.onHook = (ev) => {
     void orch.fireWebhook({ routineId: ev.routineId, event: ev.event, body: ev.body }).catch((e) => console.error('[webhook]', e));
   };
+  relayLink.onPrNudge = (nudge) => {
+    void orch.handlePrNudge(nudge).catch((e) => console.error('[pr-nudge]', e));
+  };
+  relayLink.onGitHubAppChange = () => {
+    orch.reschedulePrs();
+  };
+  orch.isWebhookCovered = (owner, repo) => relayLink.isRepoCoveredByWebhook(owner, repo);
   // Tasks get computer_ tools when their project uses a sandbox, here or on a paired remote server.
   orch.computerFor = async (p, task) => {
     const [kind, a] = (p.computer || '').split(':');
@@ -454,6 +530,7 @@ export async function startApp(opts: AppOptions = {}) {
       return {
         label: s.name,
         key: p.computer,
+        os: /win/i.test(s.imageName || '') ? 'windows' : 'linux',
         shell: s.shell,
         viewport: s.viewport,
         act: (x) => remoteSandboxes.act(a, x, actor),
@@ -487,11 +564,11 @@ export async function startApp(opts: AppOptions = {}) {
   // A comment line now and then, so an open event stream isn't dropped as idle.
   const heartbeat = setInterval(() => {
     for (const c of clients) if (!c.writableEnded) c.write(': ping\n\n');
+    for (const c of shellClients) if (!c.writableEnded) c.write(': ping\n\n');
   }, 20_000);
   let pending: NodeJS.Timeout | null = null;
-  // The Mac app reads "Badge: <n>" from our stdout and puts it on the Dock icon: the number of things that need you.
+  // The Mac app reads "Badge: <n>" and puts it on the Dock icon: the number of things that need you.
   // It waits a moment, so a question answered right away never blinks on the Dock.
-  const shell = process.env.SURFERS_PARENT_PIPE === '1';
   let badge = -1;
   let dockTimer: NodeJS.Timeout | null = null;
   const tellDock = () => {
@@ -499,18 +576,18 @@ export async function startApp(opts: AppOptions = {}) {
     dockTimer = setTimeout(() => {
       dockTimer = null;
       const n = notifier.badge;
-      if (n !== badge && shell) process.stdout.write(`Badge: ${n}\n`);
+      if (n !== badge && hasShell()) emitShell(`Badge: ${n}`);
       badge = n;
     }, 1500);
   };
 
-  // Notifications (notify.ts): on the Mac through the app's shell ("Notify: {json}" and "Unnotify: [ids]" on stdout),
+  // Notifications (notify.ts): on the Mac through the app's shell ("Notify: {json}" and "Unnotify: [ids]"),
   // and pushed to your iPhone, sealed, through the relay (phone-push.ts) while you're away from the Mac.
   const push = new RelayPush(relayLink);
   const notifier = new Notifier(
     {
-      show: (n) => shell && process.stdout.write('Notify: ' + JSON.stringify(n) + '\n'),
-      hide: (ids) => shell && process.stdout.write('Unnotify: ' + JSON.stringify(ids) + '\n'),
+      show: (n) => hasShell() && emitShell('Notify: ' + JSON.stringify(n)),
+      hide: (ids) => hasShell() && emitShell('Unnotify: ' + JSON.stringify(ids)),
       badge: () => tellDock(),
       ...opts.notify,
       push,
@@ -535,7 +612,64 @@ export async function startApp(opts: AppOptions = {}) {
       },
     });
 
+  const buildId = opts.buildId ?? readBuildId(path.join(here, '..'));
+  let closeApp: () => Promise<void> = async () => undefined;
+  let listenPort = opts.port ?? Number(process.env.SURFERS_PORT || 4317);
+  const daemon = new DaemonController(buildId, persistentDaemon, {
+    activeCount: () => orch.activeWork().count,
+    onState: (state) => {
+      store.data.daemon = state;
+      store.changed();
+    },
+    onSwap: async (target, { force }) => {
+      if (opts.onSwap) {
+        await opts.onSwap(target, { force });
+        return;
+      }
+      if (force) {
+        const w = orch.activeWork();
+        if (w.tasks.length || w.leads.length) {
+          writeRestartIntent(dataDir, { at: Date.now(), reason: 'swap', tasks: w.tasks, leads: w.leads });
+        }
+      }
+      emitShell('Swap: ' + JSON.stringify({ port: listenPort, buildId: target.buildId }));
+      for (const c of clients) if (!c.writableEnded) c.write('data: swapping\n\n');
+      await new Promise((r) => setTimeout(r, 150));
+      await closeApp();
+      const logDir = process.platform === 'darwin'
+        ? path.join(os.homedir(), 'Library', 'Logs', 'com.heysurfers.mac')
+        : dataDir;
+      let logFd: number | 'ignore' = 'ignore';
+      try {
+        fs.mkdirSync(logDir, { recursive: true });
+        logFd = fs.openSync(path.join(logDir, 'sidecar.log'), 'a');
+      } catch {}
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      delete env.SURFERS_PARENT_PIPE;
+      delete env.AO_PARENT_PIPE;
+      env.SURFERS_DAEMON = '1';
+      env.SURFERS_PORT = String(listenPort);
+      env.SURFERS_TOKEN = token;
+      env.SURFERS_BUILD_ID = target.buildId;
+      if (target.version) env.SURFERS_APP_VERSION = target.version;
+      const child = spawn(target.nodePath, [target.serverPath], {
+        cwd: dataDir,
+        env,
+        detached: true,
+        stdio: ['ignore', logFd, logFd],
+      });
+      child.unref();
+      if (typeof logFd === 'number') {
+        try { fs.closeSync(logFd); } catch {}
+      }
+      process.exit(0);
+    },
+  });
+  orch.isDraining = () => daemon.isDraining();
+  if (buildId || persistentDaemon) store.data.daemon = daemon.getState();
+
   store.onChange(() => {
+    daemon.checkDrain();
     if (pending) return;
     pending = setTimeout(() => {
       pending = null;
@@ -560,9 +694,11 @@ export async function startApp(opts: AppOptions = {}) {
       imageMakers,
       bitbucket: { set: !!(bb && bbu), login: logins.bitbucket || bbu },
       claude: { set: !!cl, via: store.data.settings?.claudeVia || 'api-key' },
-      canPickFolder: process.platform === 'darwin',
+      // A Mac asks with its own dialog; on Windows the app's window shows Windows' picker (not the browser version).
+      canPickFolder: process.platform === 'darwin' || (isWin && process.env.SURFERS_PARENT_PIPE === '1'),
       engine: engine.kind,
-      inApp: process.env.SURFERS_PARENT_PIPE === '1',
+      inApp: hasShell(),
+      setup: engine.kind !== 'fake' || process.env.SURFERS_SETUP === '1',
       devTools: recorder.built,
       images: imagesOn(),
     };
@@ -573,6 +709,7 @@ export async function startApp(opts: AppOptions = {}) {
     return recorder;
   };
 
+  let ownOrigin = '';
   const routes: [string, RegExp, (m: RegExpMatchArray, body: any, url: URL) => Promise<unknown>][] = [
     ['GET', /^\/api\/state$/, async () => (runChores(3000), store.data)],
     ['GET', /^\/api\/state\/delta$/, async (_m, _b, url) => stateDelta.response(store.data, store.seq, url.searchParams.get('since'), () => store.takeDirty())],
@@ -587,6 +724,25 @@ export async function startApp(opts: AppOptions = {}) {
       },
     ],
     ['GET', /^\/api\/accounts$/, async () => accounts()],
+    // First-run setup (shared/setup.ts): git repos you worked on lately, and where setup stands on this Mac.
+    ['GET', /^\/api\/setup\/repos$/, async () => recentRepos(process.env.SURFERS_SETUP_HOME || os.homedir())],
+    [
+      'PUT',
+      /^\/api\/setup$/,
+      async (_m, b) => {
+        const was = store.data.settings?.setup || {};
+        const at = Date.now();
+        const next: SetupState = { ...was };
+        if (b?.shown && !was.shownAt) next.shownAt = at;
+        if (b?.done && !was.doneAt) next.doneAt = at;
+        if (b?.hidden) next.hiddenAt = at;
+        if (typeof b?.skip === 'string' && (SETUP_ITEMS as readonly string[]).includes(b.skip)) next.skipped = [...new Set([...(was.skipped || []), b.skip as SetupItemId])];
+        store.data.settings = { ...store.data.settings, setup: next };
+        store.changed();
+        return next;
+      },
+    ],
+
     [
       'POST',
       /^\/api\/accounts$/,
@@ -596,11 +752,18 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.name === 'claude') {
           if (!/^sk-ant-/.test(value)) throw new HttpError(400, 'That does not look like a Claude API key. It starts with sk-ant-.');
           await secrets.set('claude', value);
+          void agents.one('claude').catch(() => undefined);
         } else if (b.name === 'openai') {
           await openai.saveKey(value).catch((e) => Promise.reject(new HttpError(400, e.message)));
+          void agents.one('codex').catch(() => undefined);
         } else if (b.name === 'xai' || b.name === 'gemini') {
           await checkAgentKey(b.name, value, fakeMode ? undefined : fx);
           await secrets.set(b.name, value);
+          if (b.name === 'xai') void agents.one('grok').catch(() => undefined);
+          else {
+            void agents.one('gemini').catch(() => undefined);
+            void agents.one('antigravity').catch(() => undefined);
+          }
           tell('agents');
         } else if (b.name === 'bitbucket') {
           const user = String(b.user || '').trim();
@@ -655,6 +818,8 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.via !== 'api-key' && b.via !== 'claude-code') throw new HttpError(400, 'Pick API key or Claude Code');
         store.data.settings = { ...store.data.settings, claudeVia: b.via };
         store.changed();
+        ccStatus = null;
+        void agents.one('claude').catch(() => undefined);
         void usage.refresh('claude', true);
         return accounts();
       },
@@ -700,8 +865,8 @@ export async function startApp(opts: AppOptions = {}) {
       async () => {
         if (engine.kind === 'fake') return { opened: false };
         const bin = await findClaude();
-        if (!bin) throw new HttpError(400, "Claude Code isn't installed on this Mac yet.");
-        if (process.platform !== 'darwin') throw new HttpError(400, `Run "${bin} auth login" in a terminal, then check again.`);
+        if (!bin) throw new HttpError(400, `Claude Code isn't installed on this ${MAC} yet.`);
+        if (process.platform !== 'darwin' && !isWin) throw new HttpError(400, `Run "${bin} auth login" in a terminal, then check again.`);
         await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
         return { opened: true };
       },
@@ -743,7 +908,11 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/accounts\/openai\/chatgpt$/,
       async () => {
         if (openai.signingIn) openai.cancelSignIn();
-        else await openai.signOut();
+        else {
+          await openai.signOut();
+          void agents.one('codex').catch(() => undefined);
+          void usage.refresh('codex', true);
+        }
         return accounts();
       },
     ],
@@ -754,6 +923,13 @@ export async function startApp(opts: AppOptions = {}) {
         await secrets.remove(m[1] as 'claude');
         if (m[1] === 'bitbucket') await secrets.remove('bitbucket-user');
         delete logins[m[1] as 'bitbucket'];
+        if (m[1] === 'claude') void agents.one('claude').catch(() => undefined);
+        else if (m[1] === 'openai') void agents.one('codex').catch(() => undefined);
+        else if (m[1] === 'xai') void agents.one('grok').catch(() => undefined);
+        else if (m[1] === 'gemini') {
+          void agents.one('gemini').catch(() => undefined);
+          void agents.one('antigravity').catch(() => undefined);
+        }
         return accounts();
       },
     ],
@@ -786,7 +962,7 @@ export async function startApp(opts: AppOptions = {}) {
           ccStatus = null;
           claudeForSdk.forget();
         }
-        await agents.install(m[1] as 'grok', { program: b?.program === true }).catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
+        await agents.install(m[1] as 'grok', { program: b?.program === true, upgrade: b?.upgrade === true }).catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
         return agents.view();
       },
     ],
@@ -826,7 +1002,14 @@ export async function startApp(opts: AppOptions = {}) {
       'POST',
       /^\/api\/folders\/pick$/,
       async () => {
-        if (process.platform !== 'darwin') throw new HttpError(501, 'The folder picker needs macOS. Type the path instead.');
+        // Windows: the app's window opens Windows' own picker (the shell's "Pick:" line, answered on stdin).
+        if (isWin && process.env.SURFERS_PARENT_PIPE === '1') {
+          logOpen('a folder picker', '');
+          const picked = await askShell('Pick', { title: 'Add a folder to this project' });
+          if (!picked?.path) return { cancelled: true };
+          return describeFolder(String(picked.path));
+        }
+        if (process.platform !== 'darwin') throw new HttpError(501, 'The folder picker needs the Surfers app. Type the path instead.');
         logOpen('a folder picker', '');
         const p = await new Promise<string>((resolve) =>
           execFile('osascript', ['-e', 'POSIX path of (choose folder with prompt "Add a folder to this project")'], (err, out) => resolve(err ? '' : out.trim())),
@@ -842,6 +1025,7 @@ export async function startApp(opts: AppOptions = {}) {
         // The Mac window has no tabs, so links that would open a new tab go to the default browser.
         const link = String(b.url || '');
         if (!/^https?:\/\//.test(link)) throw new HttpError(400, 'Only web links can be opened');
+        if (ownOrigin && isOwnServerUrl(link, ownOrigin)) throw new HttpError(400, 'That link points to Surfers itself');
         openBrowser(link);
         return { ok: true };
       },
@@ -909,6 +1093,11 @@ export async function startApp(opts: AppOptions = {}) {
         // The old one closes; the new one starts with its own profile next time crew use it.
         await macBrowser.stop().catch(() => undefined);
         next.myBrowserApp = b.myBrowserApp as string;
+      }
+      if (b.notify && typeof b.notify === 'object') {
+        const n = { ...next.notify };
+        for (const k of ['needs', 'ready', 'done'] as const) if (typeof b.notify[k] === 'boolean') n[k] = b.notify[k];
+        next.notify = n;
       }
       const modeChanged = (b.appUpdates === 'auto' || b.appUpdates === 'ask' || b.appUpdates === 'download') && b.appUpdates !== next.appUpdates;
       if (modeChanged) next.appUpdates = b.appUpdates;
@@ -1026,6 +1215,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/threads\/([\w-]+)\/resolve$/, async (m) => orch.resolveThread(m[1])],
     // Unread badges: the window tells the server what you have looked at.
     ['POST', /^\/api\/projects\/([\w-]+)\/seen$/, async (m) => orch.seenProject(m[1])],
+    ['POST', /^\/api\/(?:projects|groups)\/([\w-]+)\/unread$/, async (m) => orch.markUnread(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/seen$/, async (m) => orch.seenTask(m[1])],
     ['DELETE', /^\/api\/tasks\/([\w-]+)$/, async (m) => orch.deleteTask(m[1])],
     // An image an agent made: once more with the same prompt, show it in Finder, or copy it.
@@ -1066,7 +1256,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/export$/, async () => ({ path: saveToDownloads(`Surfers export ${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(orch.exportAll(), null, 2)) })],
     ['POST', /^\/api\/projects\/([\w-]+)\/memory\/export$/, async (m) => {
       const md = orch.memoryMarkdown(m[1]);
-      return { path: saveToDownloads(`${md.name.replace(/[\/:*?"<>|]/g, '-')} memory.md`, md.text) };
+      return { path: saveToDownloads(`${fileNameAnywhere(md.name.replace(/[\\/:*?"<>|]/g, '-'))} memory.md`, md.text) };
     }],
     ['POST', /^\/api\/delete-everything$/, async (_m, b) => {
       if (b.confirm !== 'delete') throw new HttpError(400, 'Confirm first');
@@ -1110,6 +1300,39 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/tasks\/([\w-]+)\/done$/, async (m) => orch.resolveTask(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/files\/open$/, async (m, b) => showFolder(orch.taskFile(m[1], String(b.path || '')))],
     ['POST', /^\/api\/tasks\/([\w-]+)\/files\/reveal$/, async (m, b) => revealFile(orch.taskFile(m[1], String(b.path || '')))],
+    // A local file or relative path link clicked inside a chat reply.
+    ['GET', /^\/api\/chat-file\/info$/, async (_m, _b, url) => {
+      const r = orch.chatFile({
+        href: url.searchParams.get('href') || '',
+        projectId: url.searchParams.get('projectId') || undefined,
+        taskId: url.searchParams.get('taskId') || undefined,
+        groupId: url.searchParams.get('groupId') || undefined,
+      });
+      return { path: r.displayPath, size: r.size };
+    }],
+    ['GET', /^\/api\/chat-file\/text$/, async (_m, _b, url) => {
+      const r = orch.chatFile({
+        href: url.searchParams.get('href') || '',
+        projectId: url.searchParams.get('projectId') || undefined,
+        taskId: url.searchParams.get('taskId') || undefined,
+        groupId: url.searchParams.get('groupId') || undefined,
+      });
+      const out = readText(r.file);
+      if (url.searchParams.get('colour') !== '1' || out.binary) return out;
+      return { ...out, lines: safeColour(r.displayPath, out.text) };
+    }],
+    ['POST', /^\/api\/chat-file\/open$/, async (_m, b) => showFolder(orch.chatFile({
+      href: String(b.href || ''),
+      projectId: b.projectId ? String(b.projectId) : undefined,
+      taskId: b.taskId ? String(b.taskId) : undefined,
+      groupId: b.groupId ? String(b.groupId) : undefined,
+    }).file)],
+    ['POST', /^\/api\/chat-file\/reveal$/, async (_m, b) => revealFile(orch.chatFile({
+      href: String(b.href || ''),
+      projectId: b.projectId ? String(b.projectId) : undefined,
+      taskId: b.taskId ? String(b.taskId) : undefined,
+      groupId: b.groupId ? String(b.groupId) : undefined,
+    }).file)],
     // The in-app viewer: a task's file as text (first 2 MB). Images and PDFs come from /files/raw instead.
     // With colour=1 (the phone), code also comes as one line of HTML each, in Review's six colours, or lines: null when plain.
     ['GET', /^\/api\/tasks\/([\w-]+)\/files\/text$/, async (m, _b, url) => {
@@ -1151,7 +1374,21 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/projects\/([\w-]+)\/data\/mutate$/, async (m, b) => orch.mutateData(m[1], b as unknown as import('../shared/types.js').DataMutation)],
     ['POST', /^\/api\/messages\/([\w-]+)\/undo-data$/, async (m) => orch.undoData(m[1])],
     ['POST', /^\/api\/prs\/refresh$/, async () => orch.refreshPrs()],
-    ['POST', /^\/api\/open-external$/, async (_m, b) => openExternal(String(b.url || ''))],
+    // Instant GitHub PR webhooks via the official Surfers GitHub App on Relay.
+    ['GET', /^\/api\/github\/app$/, async () => relayLink.refreshGitHubApp()],
+    ['POST', /^\/api\/github\/app\/install$/, async () => {
+      const r = await relayLink.startGitHubAppInstall();
+      try {
+        openExternal(r.url);
+      } catch {}
+      return r;
+    }],
+    ['DELETE', /^\/api\/github\/app\/(\d{1,20})$/, async (m) => relayLink.removeGitHubAppInstall(m[1])],
+    ['POST', /^\/api\/open-external$/, async (_m, b) => {
+      const link = String(b.url || '');
+      if (ownOrigin && isOwnServerUrl(link, ownOrigin)) throw new HttpError(400, 'That link points to Surfers itself');
+      return openExternal(link);
+    }],
     // Sandbox computers, through Docker on this Mac.
     ['GET', /^\/api\/computers$/, async () => computers()],
     // "Open in the sandbox" on a link: opens it in the project's sandbox.
@@ -1244,6 +1481,8 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/start-over$/, async () => (await relayLink.startOver(), relayLink.view())],
     ['POST', /^\/api\/relay\/devices\/([\w-]+)\/(allow|deny)$/, async (m) => (await relayLink.answerDevice(m[1], m[2] === 'allow'), relayLink.view())],
     ['DELETE', /^\/api\/relay\/account$/, async () => (await relayLink.deleteAccount(), relayLink.view())],
+    // Your iPhone joins this account from a QR code in Setup: a single-use 10-minute code, no sign-in on the phone.
+    ['POST', /^\/api\/relay\/iphone-code$/, async () => relayLink.createPhoneCode()],
     ['POST', /^\/api\/relay\/sign-in\/reopen$/, async () => (relayLink.reopen(), relayLink.view())],
     ['POST', /^\/api\/relay\/sign-in\/cancel$/, async () => (relayLink.cancelSignIn(), relayLink.view())],
     ['POST', /^\/api\/relay\/reconnect$/, async () => (relayLink.reconnect(), relayLink.view())],
@@ -1255,10 +1494,57 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/link\/dismiss$/, async () => (relayLink.dismissLinkProblem(), relayLink.view())],
     ['DELETE', /^\/api\/relay\/logins\/(apple|google|email)$/, async (m) => (await relayLink.unlink(m[1] as 'apple' | 'google' | 'email'), relayLink.view())],
     ['DELETE', /^\/api\/relay\/devices\/([\w-]+)$/, async (m) => (await relayLink.removeDevice(m[1]), relayLink.view())],
+    // Persistent daemon lifecycle & re-attachable shell IPC (Mac app).
+    ['GET', /^\/api\/daemon\/status$/, async () => ({
+      pid: process.pid,
+      port: listenPort,
+      version: process.env.SURFERS_APP_VERSION,
+      ...daemon.getState(),
+      activeCount: orch.activeWork().count,
+    })],
+    ['POST', /^\/api\/daemon\/stage$/, async (_m, b) => {
+      const nextBuildId = typeof b?.buildId === 'string' ? b.buildId.trim() : '';
+      const nodePath = typeof b?.nodePath === 'string' ? b.nodePath.trim() : '';
+      const serverPath = typeof b?.serverPath === 'string' ? b.serverPath.trim() : '';
+      const version = typeof b?.version === 'string' ? b.version.trim() : undefined;
+      if (!nextBuildId || !nodePath || !serverPath) throw new HttpError(400, 'buildId, nodePath, and serverPath are required');
+      if (!fs.existsSync(nodePath) || !fs.existsSync(serverPath)) throw new HttpError(400, 'Staged daemon files do not exist');
+      return daemon.stage({ buildId: nextBuildId, nodePath, serverPath, version, force: b?.force === true });
+    }],
+    ['POST', /^\/api\/daemon\/restart-now$/, async () => daemon.restartNow()],
+    ['POST', /^\/api\/daemon\/shutdown$/, async () => {
+      setTimeout(() => void closeApp().then(() => process.exit(0)), 50).unref();
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/shell\/command$/, async (_m, b) => {
+      const kind = typeof b?.kind === 'string' ? b.kind : '';
+      if (kind === 'action') {
+        void notifyAction(b.data);
+        return { ok: true };
+      }
+      if (kind === 'update') {
+        appUpdates.report(b.data);
+        return { ok: true };
+      }
+      if (kind === 'picked') {
+        answerShell(typeof b.data === 'string' ? b.data : JSON.stringify(b.data));
+        return { ok: true };
+      }
+      throw new HttpError(400, 'Unknown shell command');
+    }],
   ];
 
   /** One /api call, after the caller has checked who is asking. */
   async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    if (url.pathname === '/api/shell/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(`data: Badge: ${notifier.badge}\n\n`);
+      shellClients.add(res);
+      req.on('close', () => {
+        shellClients.delete(res);
+      });
+      return;
+    }
     if (url.pathname === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('data: changed\n\n');
@@ -1305,6 +1591,29 @@ export async function startApp(opts: AppOptions = {}) {
           'Content-Disposition': (mime ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(path.basename(file)),
           'X-Content-Type-Options': 'nosniff',
           // An SVG is a document that could carry script: sandboxed, it draws and does nothing else.
+          ...(mime === 'image/svg+xml' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" } : {}),
+          'Cache-Control': 'no-store',
+        });
+        fs.createReadStream(file).pipe(res);
+        return;
+      } catch (e) {
+        return send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
+      }
+    }
+    if (req.method === 'GET' && CHAT_FILE_RAW_PATH.test(url.pathname)) {
+      try {
+        const { file } = orch.chatFile({
+          href: url.searchParams.get('href') || '',
+          projectId: url.searchParams.get('projectId') || undefined,
+          taskId: url.searchParams.get('taskId') || undefined,
+          groupId: url.searchParams.get('groupId') || undefined,
+        });
+        const mime = rawMime(file);
+        res.writeHead(200, {
+          'Content-Type': mime || 'application/octet-stream',
+          'Content-Length': fs.statSync(file).size,
+          'Content-Disposition': (mime ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(path.basename(file)),
+          'X-Content-Type-Options': 'nosniff',
           ...(mime === 'image/svg+xml' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" } : {}),
           'Cache-Control': 'no-store',
         });
@@ -1402,7 +1711,7 @@ export async function startApp(opts: AppOptions = {}) {
     }
     if (url.pathname.startsWith('/api/')) {
       // EventSource and <img> cannot send headers, so the event stream and attached files take the token in the query.
-      const inQuery = url.pathname === '/api/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname)));
+      const inQuery = url.pathname === '/api/events' || url.pathname === '/api/shell/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname) || CHAT_FILE_RAW_PATH.test(url.pathname)));
       const given = (inQuery && url.searchParams.get('t')) || header(req, 'token');
       if (!given || !safeEqual(String(given), token)) return send(res, 401, { error: 'Missing or wrong token. Open the link the app printed.' });
       return api(req, res, url);
@@ -1430,14 +1739,29 @@ export async function startApp(opts: AppOptions = {}) {
     server.listen(opts.port ?? Number(process.env.SURFERS_PORT || 4317), '127.0.0.1', resolve);
   });
   const port = (server.address() as { port: number }).port;
+  listenPort = port;
+  ownOrigin = `http://127.0.0.1:${port}`;
   // No window asked for the state (a server on its own): the chores run a little later anyway.
   if (opts.deferChores) setTimeout(() => runChores(0), 10_000).unref();
   const runtimeFile = path.join(dataDir, 'runtime.json');
   try {
-    fs.writeFileSync(runtimeFile, JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+    fs.writeFileSync(
+      runtimeFile,
+      JSON.stringify({
+        port,
+        token,
+        pid: process.pid,
+        ...(buildId ? { buildId } : {}),
+        ...(persistentDaemon ? { persistent: true } : {}),
+      }),
+      { mode: 0o600 },
+    );
   } catch {}
+  if (persistentDaemon && buildId) cleanOldDaemonBuilds(dataDir, [buildId]);
   mcp.relay = { base: `http://127.0.0.1:${port}/mcp-relay`, secret: relaySecret };
   turnTools.base = `http://127.0.0.1:${port}`;
+  // Auto-resume any tasks interrupted by a planned restart (forced daemon swap or app update).
+  orch.autoResumePlanned();
   // A request from your phone, already opened and checked by relayLink, runs as if this Mac's window sent it.
   // Sandbox screens reach your phone through the relay too (screen-relay.ts), with tickets only that phone can use.
   relayLink.screens = sandboxes;
@@ -1451,6 +1775,34 @@ export async function startApp(opts: AppOptions = {}) {
     return { status: r.status, headers: out, body: Buffer.from(await r.arrayBuffer()) };
   };
   void relayLink.start();
+  closeApp = async () => {
+    if (dockTimer) clearTimeout(dockTimer);
+    daemon.stop();
+    notifier.stop();
+    clearInterval(heartbeat);
+    clearInterval(waitTimer);
+    clearInterval(modelsTimer);
+    orch.stop();
+    usage.stop();
+    claudeUpdates.stop();
+    appUpdates.stop();
+    // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
+    procs.stopAll();
+    relayLink.stop();
+    githubSignIn.cancel();
+    mcp.oauth.stop();
+    for (const c of clients) c.end();
+    for (const c of shellClients) c.end();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    store.close();
+    stateDelta.save(cursorFile, store.data, store.seq, stateFile);
+    recorder.close();
+    try {
+      const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+      if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
+    } catch {}
+  };
   return {
     port,
     token,
@@ -1464,37 +1816,14 @@ export async function startApp(opts: AppOptions = {}) {
     notifier,
     notifyAction,
     appUpdates,
-    async close() {
-      if (dockTimer) clearTimeout(dockTimer);
-      notifier.stop();
-      clearInterval(heartbeat);
-      clearInterval(waitTimer);
-      clearInterval(modelsTimer);
-      orch.stop();
-      usage.stop();
-      claudeUpdates.stop();
-      appUpdates.stop();
-      // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
-      procs.stopAll();
-      relayLink.stop();
-      githubSignIn.cancel();
-      mcp.oauth.stop();
-      for (const c of clients) c.end();
-      server.closeAllConnections();
-      await new Promise((r) => server.close(r));
-      store.close();
-      stateDelta.save(cursorFile, store.data, store.seq, stateFile);
-      recorder.close();
-      try {
-        const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
-        if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
-      } catch {}
-    },
+    daemon,
+    close: closeApp,
   };
 }
 
 const FILE_PATH = /^\/api\/projects\/([\w-]+)\/files\/(f_[\w-]+)\/([^/]+)$/;
 const TASK_RAW_PATH = /^\/api\/tasks\/([\w-]+)\/files\/raw$/;
+const CHAT_FILE_RAW_PATH = /^\/api\/chat-file\/raw$/;
 
 /** The parts of a memory file a request may set. Left out: unchanged (or the default, for a new file). */
 function memoryFileBody(b: any): FileInput {
@@ -1565,11 +1894,11 @@ export function cacheControl(rel: string): string {
   return /^assets\/[^/]+-[\w-]{8,}\.\w+$/.test(rel.split(path.sep).join('/')) ? 'public, max-age=31536000, immutable' : 'no-cache';
 }
 
-/** macOS only: puts text on the clipboard with pbcopy. Resolves false anywhere else or on failure. */
+/** Puts text on the clipboard: pbcopy on a Mac, clip.exe on Windows. Resolves false anywhere else or on failure. */
 function copyToClipboard(text: string): Promise<boolean> {
-  if (process.platform !== 'darwin') return Promise.resolve(false);
+  if (process.platform !== 'darwin' && !isWin) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const p = spawn('pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'] });
+    const p = spawn(isWin ? 'clip.exe' : 'pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
     p.on('error', () => resolve(false));
     p.on('close', (code) => resolve(code === 0));
     p.stdin.end(text);
@@ -1585,23 +1914,58 @@ function bad<T>(fn: () => T): T {
   }
 }
 
-/** Opens Terminal in a folder. Mac only. */
+/** Opens Terminal in a folder: Terminal on a Mac, Windows Terminal or a console window on Windows. */
 function openTerminal(dir: string) {
   logOpen('in Terminal', dir);
   if (process.platform === 'darwin') execFile('open', ['-a', 'Terminal', dir], () => undefined);
+  else if (isWin) openConsole({ dir });
+  else throw new HttpError(400, 'Opening a terminal isn’t set up for this system. Copy the folder path instead.');
   return { ok: true };
 }
 
 /** VS Code, then VS Code Insiders, by bundle id so it works wherever the app is installed. */
 const VSCODE_IDS = ['com.microsoft.VSCode', 'com.microsoft.VSCodeInsiders'];
 
+/**
+ * Questions the server asks the app's window (the Tauri shell), which only it can answer, like showing Windows'
+ * folder picker. Asked as a "<Kind>: {json}" line on stdout with an id; the answer comes back on stdin with that id.
+ */
+const shellAsks = new Map<string, (answer: any) => void>();
+
+function askShell(kind: 'Pick', body: Record<string, unknown>): Promise<any> {
+  const id = crypto.randomBytes(6).toString('hex');
+  return new Promise((resolve) => {
+    shellAsks.set(id, resolve);
+    console.log(`${kind}: ${JSON.stringify({ id, ...body })}`);
+  });
+}
+
+function answerShell(json: string) {
+  try {
+    const answer = JSON.parse(json);
+    const resolve = shellAsks.get(String(answer.id));
+    shellAsks.delete(String(answer.id));
+    resolve?.(answer);
+  } catch {
+    /* not ours */
+  }
+}
+
 /** Opens a folder in VS Code: by bundle id on a Mac, with the `code` command elsewhere. A 400 when it isn't installed. */
 async function openInVSCode(dir: string) {
   logOpen('in VS Code', dir);
-  const run = (cmd: string, args: string[]) => new Promise<boolean>((resolve) => execFile(cmd, args, (err) => resolve(!err)));
+  const run = (cmd: string, args: string[]) =>
+    new Promise<boolean>((resolve) => {
+      // Windows: `code` is code.cmd, which starts through cmd.exe (platform.ts).
+      const s = startLine(cmd, args);
+      execFile(s.file, s.args, { windowsHide: true, windowsVerbatimArguments: s.verbatim }, (err) => resolve(!err));
+    });
+  // Windows: started by the app's window, so VS Code stays open when Surfers quits.
+  const code = isWin ? findProgramFile('code') : undefined;
+  if (code && launchApart({ file: code, args: [dir], quiet: true })) return { ok: true };
   if (process.platform === 'darwin') {
     for (const id of VSCODE_IDS) if (await run('open', ['-b', id, dir])) return { ok: true };
-  } else if (await run('code', [dir])) return { ok: true };
+  } else if (await run((isWin && findProgramFile('code')) || 'code', [dir])) return { ok: true };
   throw new HttpError(400, "VS Code isn't installed on this computer. Copy the folder path to open it in another editor.");
 }
 
@@ -1689,6 +2053,8 @@ async function recentGitFolders(used: string[]): Promise<Folder[]> {
 function revealFile(file: string) {
   logOpen('in Finder', file);
   if (process.platform === 'darwin') execFile('open', ['-R', file], () => undefined);
+  // File Explorer selects the file too. It wants the comma form as one piece, and answers 1 even when it worked.
+  else if (isWin) execFile('explorer.exe', [`/select,"${file}"`], { windowsVerbatimArguments: true }, () => undefined);
   else showFolder(path.dirname(file));
   return { ok: true };
 }
@@ -1716,10 +2082,10 @@ function fakeClaudeUsage(): ClaudeUsageReply {
   };
 }
 
-/** The fake engine's stand-in for your installed Claude Code, so Settings can be tried without one. */
+/** The fake engine's stand-in for your installed Claude Code, so Settings can be tried without one. SURFERS_FAKE_CLAUDE_CODE=signed-out signs it out. */
 let fakeClaudeVersion = '2.5.3';
 function fakeClaudeCode(): ClaudeCodeView {
-  return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn: true };
+  return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn: process.env.SURFERS_FAKE_CLAUDE_CODE !== 'signed-out' };
 }
 /** On the fake engine a newer version is out until you update, which takes two seconds. */
 const fakeClaudeUpdate = {
@@ -1742,6 +2108,16 @@ const fakeClaudeUpdate = {
 async function openInTerminal(dataDir: string, argv: string[]) {
   const dir = path.join(dataDir, 'tmp');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (isWin) {
+    // Windows: a console window running the same command, from a small .cmd file that deletes itself at the end.
+    const file = path.join(dir, `sign-in-${crypto.randomBytes(4).toString('hex')}.cmd`);
+    const line = startLine(argv[0], argv.slice(1));
+    const command = line.verbatim ? line.args[3].slice(1, -1) : [line.file, ...line.args].map((a) => cmdQuote(a)).join(' ');
+    fs.writeFileSync(file, `@echo off\r\n${command}\r\necho.\r\necho You can close this window and go back to Surfers.\r\n(goto) 2>nul & del "%~f0"\r\n`);
+    return void (await new Promise<void>((resolve, reject) =>
+      openConsole({ command: `"${file}"` }, (e) => (e ? reject(new HttpError(500, "Couldn't open a console window: " + e.message)) : resolve())),
+    ));
+  }
   const file = path.join(dir, `claude-sign-in-${crypto.randomBytes(4).toString('hex')}.command`);
   const q = (a: string) => "'" + a.replace(/'/g, `'\\''`) + "'";
   fs.writeFileSync(file, `#!/bin/zsh -l\nrm -f ${q(file)}\n${argv.map(q).join(' ')}\necho\necho 'You can close this window and go back to Surfers.'\n`, { mode: 0o700 });
@@ -1778,7 +2154,8 @@ export function header(req: Pick<http.IncomingMessage, 'headers'>, name: 'name' 
 function openBrowser(url: string) {
   logOpen('in the browser', url.replace(/([?&#](t|token|code)=)[^&#]*/g, '$1…'));
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-  execFile(cmd, [url], (err) => err && console.log('Could not open the browser. Open the link above yourself.'));
+  // explorer.exe answers 1 even when it opened the link, so only the others can say it failed.
+  execFile(cmd, [url], (err) => err && !isWin && console.log('Could not open the browser. Open the link above yourself.'));
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
@@ -1819,6 +2196,7 @@ if (isMain) {
           }
           return;
         }
+        if (line.startsWith('Picked: ')) return answerShell(line.slice(8));
         if (!line.startsWith('Action: ')) return;
         try {
           void app.notifyAction(JSON.parse(line.slice(8)));
@@ -1857,7 +2235,8 @@ function openExternal(url: string) {
 async function macFacts(): Promise<{ appVersion?: string; osVersion?: string; model?: string }> {
   const run = (cmd: string, args: string[]) => new Promise<string>((resolve) => execFile(cmd, args, { timeout: 5000 }, (err, out) => resolve(err ? '' : String(out).trim())));
   const appVersion = process.env.SURFERS_APP_VERSION || undefined;
-  if (process.platform !== 'darwin') return { appVersion, osVersion: `${os.type()} ${os.release()}`.slice(0, 40) };
+  // Windows names itself in full ("Windows 11 Pro"); os.type() there is only "Windows_NT".
+  if (process.platform !== 'darwin') return { appVersion, osVersion: (isWin ? os.version() : `${os.type()} ${os.release()}`).slice(0, 40) };
   const [osVersion, hw] = await Promise.all([run('sw_vers', ['-productVersion']), run('system_profiler', ['SPHardwareDataType'])]);
   const model = /Model Name:\s*(.+)/.exec(hw)?.[1]?.trim();
   return { appVersion, ...(osVersion ? { osVersion: 'macOS ' + osVersion } : {}), ...(model ? { model: model.slice(0, 40) } : {}) };
