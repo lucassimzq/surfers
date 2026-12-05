@@ -192,13 +192,24 @@ describe('Claude Code and Grok Build, with their makers’ scripts', () => {
     expect(ran).toEqual([GROK_SCRIPT_WIN, CLAUDE_SCRIPT_WIN]);
   });
 
-  it.skipIf(WIN)('upgrades a legacy Grok CLI to the Unified channel', async () => {
+  it.skipIf(WIN)('upgrades a legacy Grok CLI to the Unified channel, falling back to the unified installer on unknown channel', async () => {
     const ran: string[] = [];
     const run: ScriptRunner = async (c, _t, onLine) => (ran.push(c), onLine?.('Updating to unified 2.0.0…'), { code: 0, out: 'Updated' });
     const ins = new ProgramInstalls(path.join(tmp, 'd4-up'), { run, find: async () => '/Users/me/.grok/bin/grok' });
     await ins.install('grok', { upgrade: true, bin: '/Users/me/.grok/bin/grok' });
     expect(ran).toEqual(["'/Users/me/.grok/bin/grok' update --channel unified"]);
     expect(ins.state('grok')).toBeUndefined();
+
+    const ran2: string[] = [];
+    const run2: ScriptRunner = async (c) => {
+      ran2.push(c);
+      if (c.includes('--channel unified')) return { code: 1, out: 'Error: unknown channel "unified".' };
+      return { code: 0, out: 'Installed unified' };
+    };
+    const ins2 = new ProgramInstalls(path.join(tmp, 'd4-up2'), { run: run2, find: async () => '/Users/me/.grok/bin/grok' });
+    await ins2.install('grok', { upgrade: true, bin: '/Users/me/.grok/bin/grok' });
+    expect(ran2).toEqual(["'/Users/me/.grok/bin/grok' update --channel unified", GROK_SCRIPT]);
+    expect(ins2.state('grok')).toBeUndefined();
   });
 
   it('fails when the script did but the program still isn’t found', async () => {
