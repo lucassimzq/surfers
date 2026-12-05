@@ -42,8 +42,8 @@ import { Bitbucket, GitHub } from './hosts.js';
 import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js';
 import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
-import { MacBrowser, listBrowsers } from './mac-browser.js';
-import { MY_BROWSER_KEY } from '../shared/my-browser.js';
+import { MacBrowser, findBrowser, listBrowsers, openEgoLite } from './mac-browser.js';
+import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
 import { asking, logOpen } from './open-log.js';
@@ -455,6 +455,14 @@ export async function startApp(opts: AppOptions = {}) {
   const needMyBrowser = () => {
     if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Advanced.');
   };
+  // "Use Ego's own tools": crew drive your everyday Ego Lite with its ego-browser CLI (ego-tools.ts). Only while Ego Lite is the pick.
+  const egoToolsOn = () => myBrowserOn() && !!store.data.settings?.myBrowserEgoTools && findBrowser(store.data.settings?.myBrowserApp)?.id === EGO_LITE_ID;
+  /** Surfers' own screen on My browser: not in Ego mode, where your everyday Ego Lite is the browser and Surfers starts none. */
+  const needOwnScreen = () => {
+    needMyBrowser();
+    if (egoToolsOn()) throw new HttpError(409, "Crew use Ego Lite's own tools, so watch them in Ego Lite. Turn off \"Use Ego's own tools\" in Settings → Advanced to use Surfers' screen.");
+  };
+  orch.egoMode = (p) => p.computer === MY_BROWSER_KEY && egoToolsOn();
   remoteSandboxes.onChange = () => {
     tell('computers');
   };
@@ -518,6 +526,8 @@ export async function startApp(opts: AppOptions = {}) {
     }
     if (kind === 'mac') {
       if (!myBrowserOn()) return null;
+      // Ego mode: no Surfers screen and no separate Ego instance, so the CLI can only reach your everyday Ego Lite.
+      if (egoToolsOn()) return { label: 'Ego Lite', key: p.computer, myBrowser: true, egoTools: true, act: async () => { throw new Error("Use Ego Lite's own ego-browser command line in this mode."); } };
       return { label: 'My browser', key: p.computer, myBrowser: true, act: (x) => macBrowser.act(x), currentUrl: () => macBrowser.currentUrl() };
     }
     if (kind === 'remote') {
@@ -541,6 +551,8 @@ export async function startApp(opts: AppOptions = {}) {
   async function computers(): Promise<ComputersView> {
     const [docker, local] = await Promise.all([sandboxes.docker(), sandboxes.list()]);
     const mac = myBrowserOn() ? await macBrowser.view() : undefined;
+    // Ego mode: the browser is your everyday Ego Lite, ready whenever it's installed; Surfers' own profile isn't used.
+    if (mac && egoToolsOn()) Object.assign(mac, { egoTools: true, state: 'running', signedIn: false });
     return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady(), ...(mac ? { mac } : {}) };
   }
   const token = opts.token || process.env.SURFERS_TOKEN || crypto.randomBytes(24).toString('hex');
@@ -1087,6 +1099,8 @@ export async function startApp(opts: AppOptions = {}) {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
       if (typeof b.myBrowser === 'boolean') next.myBrowser = b.myBrowser;
+      const egoChanged = typeof b.myBrowserEgoTools === 'boolean' && b.myBrowserEgoTools !== !!next.myBrowserEgoTools;
+      if (egoChanged) next.myBrowserEgoTools = b.myBrowserEgoTools as boolean;
       const switchBrowser = typeof b.myBrowserApp === 'string' && b.myBrowserApp !== next.myBrowserApp;
       if (switchBrowser) {
         if (!listBrowsers().some((x) => x.id === b.myBrowserApp)) throw new HttpError(400, 'That browser is not on this Mac');
@@ -1104,7 +1118,9 @@ export async function startApp(opts: AppOptions = {}) {
       store.data.settings = next;
       store.changed();
       if (modeChanged) appUpdates.modeChanged();
-      if (switchBrowser) tell('computers');
+      // Turning Ego mode on closes Surfers' own Ego Lite, so ego-browser can only reach your everyday one.
+      if (egoChanged && b.myBrowserEgoTools) await macBrowser.stop().catch(() => undefined);
+      if (switchBrowser || egoChanged) tell('computers');
       if (typeof b.myBrowser === 'boolean') {
         // Turning it off closes it and takes it away from crew; sign-ins stay in its profile until Forget.
         if (!b.myBrowser) {
@@ -1426,12 +1442,24 @@ export async function startApp(opts: AppOptions = {}) {
     // Remote computers (BYO VPS / Surfers Cloud paired via E2E Relay).
     ['POST', /^\/api\/computers\/pair$/, async (_m, b) => remoteSandboxes.createPair(typeof b.name === 'string' ? b.name : undefined)],
     // My browser (experimental). Before the general /api/computers/:id routes, which would take "mac" as an id.
-    ['POST', /^\/api\/computers\/mac\/open$/, async () => (needMyBrowser(), await macBrowser.start(true), tell('computers'), { ok: true })],
-    ['POST', /^\/api\/computers\/mac\/front$/, async () => (needMyBrowser(), await macBrowser.front(), { ok: true })],
+    ['POST', /^\/api\/computers\/mac\/open$/, async () => {
+      needMyBrowser();
+      // Ego mode: your everyday Ego Lite, as you'd open it yourself (no separate profile, no DevTools).
+      if (egoToolsOn()) return (openEgoLite(findBrowser(EGO_LITE_ID)), { ok: true });
+      await macBrowser.start(true);
+      tell('computers');
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/computers\/mac\/front$/, async () => {
+      needMyBrowser();
+      if (egoToolsOn()) return (openEgoLite(findBrowser(EGO_LITE_ID)), { ok: true });
+      await macBrowser.front();
+      return { ok: true };
+    }],
     ['POST', /^\/api\/computers\/mac\/stop$/, async () => (await macBrowser.stop(), { ok: true })],
     ['DELETE', /^\/api\/computers\/mac\/profile$/, async () => (await macBrowser.forget(), { ok: true })],
-    ['GET', /^\/api\/computers\/mac\/frame$/, async (_m, _b, u) => (needMyBrowser(), macBrowser.frame(Number(u.searchParams.get('q')) || 55))],
-    ['POST', /^\/api\/computers\/mac\/act$/, async (_m, b) => (needMyBrowser(), macBrowser.act(b as never))],
+    ['GET', /^\/api\/computers\/mac\/frame$/, async (_m, _b, u) => (needOwnScreen(), macBrowser.frame(Number(u.searchParams.get('q')) || 55))],
+    ['POST', /^\/api\/computers\/mac\/act$/, async (_m, b) => (needOwnScreen(), macBrowser.act(b as never))],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/allow$/, async (m) => (await remoteSandboxes.allow(m[1]), { ok: true })],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/deny$/, async (m) => (await remoteSandboxes.deny(m[1]), { ok: true })],
     ['PATCH', /^\/api\/computers\/remote\/([\w-]+)$/, async (m, b) => remoteSandboxes.configure(m[1], {

@@ -6,6 +6,9 @@
 /** The project computer key for My browser. */
 export const MY_BROWSER_KEY = 'mac:browser';
 
+/** Ego Lite's bundle id: the one browser with "Use Ego's own tools". */
+export const EGO_LITE_ID = 'com.citrolabs.ego.lite';
+
 /** Second-level names that sit under a country code, so "seek.co.nz" counts as one site, not "co.nz". */
 const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'gob', 'nic', 'mil', 'ltd', 'plc', 'sch', 'nom', 'biz', 'info', 'gen', 'web', 'gr', 'lg', 'my']);
 

@@ -60,6 +60,7 @@ import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
 import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
+import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 
 const FACES = ['k', 'r', 's', 'p'] as const;
 const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
@@ -141,6 +142,8 @@ export class Orchestrator {
   private prForce = false;
   /** The sandbox computer a project picked, if it can be reached. Set by main. */
   computerFor: (p: Project, task?: Task) => Promise<ComputerTarget | null> = async () => null;
+  /** Whether a project's crew drive the owner's everyday Ego Lite with Ego's own ego-browser CLI (ego-tools.ts). Set by main. */
+  egoMode: (p: Project) => boolean = () => false;
   /** The MCP server library from Settings. Set by main; tests may leave it out. */
   mcp?: McpLibrary;
   recorder?: Recorder;
@@ -969,7 +972,7 @@ export class Orchestrator {
       model: p.model,
       effort: p.effort,
       system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: await this.secrets.get('claude'),
@@ -1686,12 +1689,13 @@ export class Orchestrator {
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
-        ...(t.workflow ? this.workflowTools(t, computer) : []),
+        ...(t.workflow ? this.workflowTools(t, computer?.egoTools ? null : computer) : []),
         ...(t.worktrees.some((w) => !w.inPlace) ? [this.openPrTool(t), this.mergeTool(t)] : []),
         ...this.dataTools(p, t),
         ...this.imageTools(p, { projectId: p.id, taskId: t.id }, [...this.writeRoots(t), ...p.folders.map((f) => f.path)]),
         run.tool(),
-        ...(computer
+        // Ego mode: crew drive Ego Lite with its own CLI through Bash, so no computer_ tools.
+        ...(computer && !computer.egoTools
           ? computerTools(
               computer,
               t.dir,
@@ -2676,7 +2680,8 @@ export class Orchestrator {
    * on the crew member's allowed list. The lead can't stop for a card, so it only gets allowed sites.
    */
   private browserGate(p: Project, t: Task | null, c: ComputerTarget): ComputerTarget {
-    if (!c.myBrowser) return c;
+    // Ego mode drives Ego Lite through its own CLI, which Surfers can't see into: no per-site ask (Settings says so).
+    if (!c.myBrowser || c.egoTools) return c;
     const check = async (site: string) => {
       if (!site) return;
       const now = this.store.project(p.id) || p;
@@ -2745,15 +2750,21 @@ export class Orchestrator {
     }
     // Going into a folder macOS guards, or changing or running something outside the given folders, asks the owner
     // in every mode, so macOS never pops up unasked and the owner sees where and why.
+    const p = this.store.project(t.projectId);
+    // Ego Lite's own tools: its everyday calls run without a card in Ego mode, and never while the mode is off
+    // (Ego's skill tells agents to prefer it over everything else, so crew reach for it on their own).
+    if (egoSkill(name, input)) return this.egoMode(p) ? { decision: 'allow' } : { decision: 'deny', message: EGO_OFF };
+    const ego = name === 'Bash' ? egoCalls(String(input.command || '')) : undefined;
+    if (ego?.uses && !this.egoMode(p)) return { decision: 'deny', message: EGO_OFF };
     if (this.privacyHit(t, name, input)) return { decision: 'ask' };
     if (READ_TOOLS.includes(name)) return { decision: 'allow' };
-    const p = this.store.project(t.projectId);
     if (name === 'Bash') {
       const command = String(input.command || '');
       const yours = this.touchesYourFolder(t, command);
       if (yours) return { decision: 'deny', message: `That command names the owner's own folder ${yours}. Work only in your copy (${t.worktrees.map((w) => w.path).join(', ')}); the owner merges when ready.` };
       const bad = branchesMadeBy(command).find((b) => !validBranch(b));
       if (bad) return { decision: 'deny', message: branchRuleMessage(bad, t.branch || 'your branch') };
+      if (ego?.only && !t.readOnly) return { decision: 'allow' };
       // Its own temporary files: never asks, in any mode.
       if (scratchOnly(command, this.taskPaths(t))) return { decision: 'allow' };
       // Can't be undone: asks in every mode, even after Allow for this task.

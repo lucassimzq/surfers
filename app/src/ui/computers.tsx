@@ -16,7 +16,7 @@ import { Glide, usePresence } from './motion';
 import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { LIVE, screenStep } from './screen-watch';
 import { Foam } from './surf';
-import { MY_BROWSER_KEY } from '../shared/my-browser';
+import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser';
 import { MAC, isMac, altGr } from './platform';
 
 export const IMAGES: { id: SandboxImage; name: string; sub: string }[] = [
@@ -403,6 +403,9 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
       action: 'Forget sign-ins',
       run: () => api('DELETE', '/api/computers/mac/profile').then(refreshComputers),
     });
+  const egoPicked = m?.browserId === EGO_LITE_ID;
+  const ego = !!m?.egoTools;
+  const turnEgo = (next: boolean) => void ctx.run(() => api('PATCH', '/api/settings', { myBrowserEgoTools: next }).then(refreshComputers));
   const removeSite = (p: Project, site: string) => void ctx.run(() => api('PATCH', `/api/projects/${p.id}`, { browserSites: (p.browserSites || []).filter((x) => x !== site) }));
   return (
     <>
@@ -434,7 +437,26 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
             </span>
           </div>
         )}
-        {on && m && (
+        {on && m && egoPicked && (
+          <label className="grow" style={{ cursor: 'pointer' }} data-ego-tools>
+            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
+              <b>Use Ego's own tools</b>
+              <span>Crew drive your everyday Ego Lite with Ego's own tool, using the sign-ins you already have there. Surfers can't ask you before each new site in this mode, and you watch crew in Ego Lite, not in the Computer tab. Crew still ask before anything final, like submitting or paying.</span>
+            </span>
+            <input type="checkbox" className="cm-switch" aria-label="Use Ego's own tools" checked={!!ctx.snap.settings?.myBrowserEgoTools} onChange={(e) => turnEgo(e.target.checked)} />
+          </label>
+        )}
+        {on && m && ego && (
+          <div className="grow cm-row" data-computer="My browser" data-state={m.state}>
+            <Dot s={m} />
+            <span className="frow-name cm-row-main">
+              <b>Ego Lite</b>
+              <span className="cm-step">{['Your everyday Ego Lite', using.length ? `Used by ${using.slice(0, 2).map((p) => p.name).join(', ')}${using.length > 2 ? ` +${using.length - 2}` : ''}` : ''].filter(Boolean).join(' · ')}</span>
+            </span>
+            <button className="btn small" data-ego-open onClick={() => act(api('POST', '/api/computers/mac/open'))}>Open Ego Lite</button>
+          </div>
+        )}
+        {on && m && !ego && (
           <div className="grow cm-row" data-computer="My browser" data-state={m.state}>
             <Dot s={m} />
             <span className="frow-name cm-row-main">
@@ -454,6 +476,7 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
           </div>
         )}
         {on &&
+          !ego &&
           allowed.map((p) => (
             <div key={p.id} className="grow" data-browser-sites={p.name}>
               <Avatar id={avatarOf(p)} accessory={accessoryOf(p)} size={20} />
@@ -1541,7 +1564,7 @@ export function SandboxScreen({
             {isRemote ? (s.place ? ' · ' + s.place : ' · VPS') : onMyBrowser ? '' : s.localhostBridge ? ' · localhost' : ''}
           </span>
         )}
-        {s && onMyBrowser && running && (
+        {s && onMyBrowser && running && !s.egoTools && (
           <button className="btn small quiet" data-show-chrome onClick={showChrome}>Show {s.browser || 'browser'}</button>
         )}
         {corner}
@@ -1550,6 +1573,11 @@ export function SandboxScreen({
         <div className="b-empty" style={{ borderRadius: 12 }}>
           <p className="muted">This sandbox isn't available right now.</p>
           <button className="btn quiet" onClick={() => ctx.openSettings('computers')}>Open Settings</button>
+        </div>
+      ) : onMyBrowser && s.egoTools ? (
+        <div className="b-empty" style={{ borderRadius: 12 }} data-ego-tools>
+          <p className="muted">Crew use Ego Lite's own tool in your everyday Ego Lite. Watch them there.</p>
+          <button className="btn" onClick={() => void ctx.run(() => api('POST', '/api/computers/mac/open'))}>Open Ego Lite</button>
         </div>
       ) : !running ? (
         <div className="b-empty" style={{ borderRadius: 12 }}>

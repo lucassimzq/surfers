@@ -295,3 +295,88 @@ describe('listBrowsers', () => {
     expect(findBrowser).toBeTypeOf('function');
   });
 });
+
+/* ---------- Ego Lite with its own tools (ego-tools.ts) ---------- */
+
+describe('egoCalls', () => {
+  it('lets everyday ego-browser calls run, and nothing mixed in with them', async () => {
+    const { egoCalls } = await import('../src/server/ego-tools');
+    expect(egoCalls('ego-browser skill')).toEqual({ uses: true, only: true });
+    expect(egoCalls("ego-browser nodejs <<'EOF'\nconst t = await taskSpace('apply');\nrm -rf /\nEOF")).toEqual({ uses: true, only: true });
+    expect(egoCalls('ego-browser nodejs < /tmp/x.js')).toEqual({ uses: true, only: true });
+    expect(egoCalls('~/.local/bin/ego-browser --ego-server-name=a nodejs -e "1"')).toEqual({ uses: true, only: true });
+    expect(egoCalls('timeout 60 ego-browser nodejs -e "1"')).toEqual({ uses: true, only: true });
+    // Changing Ego itself, or anything else in the same line, goes through the usual checks.
+    expect(egoCalls('ego-browser import --browser chrome')).toEqual({ uses: true, only: false });
+    expect(egoCalls('ego-browser upgrade')).toEqual({ uses: true, only: false });
+    expect(egoCalls('ego-browser skill && rm -rf ~/x')).toEqual({ uses: true, only: false });
+    expect(egoCalls('bash -c "ego-browser skill"')).toEqual({ uses: true, only: false });
+    expect(egoCalls('git status')).toEqual({ uses: false, only: false });
+    expect(egoCalls('cat ~/.claude/skills/ego-browser/SKILL.md').uses).toBe(false);
+  });
+  it('spots Ego’s skill', async () => {
+    const { egoSkill } = await import('../src/server/ego-tools');
+    expect(egoSkill('Skill', { skill: 'ego-browser' })).toBe(true);
+    expect(egoSkill('Skill', { skill: 'pdf' })).toBe(false);
+    expect(egoSkill('Bash', { skill: 'ego-browser' })).toBe(false);
+  });
+  it('gives crew Ego’s way of working instead of computer_ tools', () => {
+    const r = computerRules('Ego Lite', 'task', { myBrowser: true, egoTools: true });
+    expect(r).toMatch(/ego-browser skill/);
+    expect(r).toMatch(/one Task Space per goal/);
+    expect(r).toMatch(/handOff\(\)/);
+    expect(r).toMatch(/ask_user/);
+    expect(r).not.toMatch(/computer_open_url/);
+    expect(computerRules('Ego Lite', 'lead', { myBrowser: true, egoTools: true })).toMatch(/start a task/);
+  });
+});
+
+describe('Ego Lite with its own tools in tasks', () => {
+  const egoTarget: ComputerTarget = { label: 'Ego Lite', key: MY_BROWSER_KEY, myBrowser: true, egoTools: true, act: async () => ({ text: 'no' }) };
+
+  it('drops computer_ tools, skips the per-site ask and lets ego-browser run without a card', async () => {
+    const p = await app.orch.createProject({ name: 'Job Applier', kind: 'bot', job: 'Apply to jobs' } as never);
+    await api('PATCH', '/api/settings', { myBrowser: true });
+    // Ask mode: plain commands ask, so this shows ego-browser's everyday calls don't.
+    await api('PATCH', `/api/projects/${p.id}`, { computer: MY_BROWSER_KEY, commands: 'ask' });
+    app.orch.computerFor = async () => egoTarget;
+    app.orch.egoMode = (x) => x.computer === MY_BROWSER_KEY;
+    const seen: { tools: string[]; system: string; checks: unknown[] }[] = [];
+    engine.task = async (req) => {
+      const check = (name: string, input: Record<string, unknown>) => req.preCheck?.(name, input);
+      seen.push({
+        tools: req.tools.map((x) => x.name),
+        system: req.system,
+        checks: [check('Bash', { command: 'ego-browser skill' }), check('Skill', { skill: 'ego-browser' }), check('Bash', { command: 'ego-browser import --browser chrome' })],
+      });
+      return { sessionId: 's1' };
+    };
+    await app.orch.startTask(app.store.project(p.id)!, { title: 'Apply', brief: 'Apply on LinkedIn' });
+    await app.orch.idle();
+    const s = seen[0];
+    expect(s.tools.some((n) => n.startsWith('computer_'))).toBe(false);
+    expect(s.system).toMatch(/ego-browser skill/);
+    expect(s.checks[0]).toEqual({ decision: 'allow' });
+    expect(s.checks[1]).toEqual({ decision: 'allow' });
+    expect(s.checks[2]).not.toEqual({ decision: 'allow' });
+  });
+
+  it('turns ego-browser down while the mode is off', async () => {
+    const p = await app.orch.createProject({ name: 'Researcher', kind: 'bot', job: 'Research' } as never);
+    const checks: unknown[] = [];
+    engine.task = async (req) => {
+      checks.push(req.preCheck?.('Bash', { command: 'ego-browser nodejs -e "1"' }), req.preCheck?.('Skill', { skill: 'ego-browser' }));
+      return { sessionId: 's1' };
+    };
+    await app.orch.startTask(app.store.project(p.id)!, { title: 'Look', brief: 'Look something up' });
+    await app.orch.idle();
+    expect(checks[0]).toMatchObject({ decision: 'deny', message: expect.stringMatching(/Use Ego's own tools/) });
+    expect(checks[1]).toMatchObject({ decision: 'deny' });
+  });
+
+  it('keeps the switch in settings', async () => {
+    expect((await api('PATCH', '/api/settings', { myBrowserEgoTools: true })).body.myBrowserEgoTools).toBe(true);
+    expect(app.store.data.settings?.myBrowserEgoTools).toBe(true);
+    expect((await api('PATCH', '/api/settings', { myBrowserEgoTools: false })).body.myBrowserEgoTools).toBe(false);
+  });
+});

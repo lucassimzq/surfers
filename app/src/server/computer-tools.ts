@@ -14,6 +14,7 @@ import { MAX_FILE, type ActionResult, type ComputerAction } from './sandboxes.js
 import { MAX_STEPS } from './desktop.js';
 import { realPath, MAC } from './platform.js';
 import { cleanName } from './attachments.js';
+import { egoToolsRules } from './ego-tools.js';
 
 export interface ComputerTarget {
   /** "Linux 1", or "Linux 1 on home-pc": what the owner calls it. */
@@ -30,6 +31,8 @@ export interface ComputerTarget {
   localhostBridge?: boolean;
   /** My browser (experimental): Chrome on the owner's Mac with their sign-ins, not a sandbox. */
   myBrowser?: boolean;
+  /** My browser on Ego Lite in "Use Ego's own tools" mode: crew drive it with the ego-browser CLI, not computer_ tools. */
+  egoTools?: boolean;
   /** My browser: the address crew are on, for asking before each new site. */
   currentUrl?: () => Promise<string>;
   act(a: ComputerAction): Promise<ActionResult>;
@@ -313,8 +316,9 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
   ];
 }
 
-export function computerRules(label: string, role: 'lead' | 'task', opts: { os?: 'linux' | 'windows'; shell?: boolean; viewport?: SandboxViewport; localhostBridge?: boolean; myBrowser?: boolean } = {}): string {
+export function computerRules(label: string, role: 'lead' | 'task', opts: { os?: 'linux' | 'windows'; shell?: boolean; viewport?: SandboxViewport; localhostBridge?: boolean; myBrowser?: boolean; egoTools?: boolean } = {}): string {
   const lead = role === 'lead';
+  if (opts.egoTools) return egoToolsRules(lead);
   if (opts.myBrowser) return myBrowserRules(lead);
   const vp = (opts.viewport || '1440x900').replace('x', ' x ');
   const win = opts.os === 'windows';
