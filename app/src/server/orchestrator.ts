@@ -2756,6 +2756,8 @@ export class Orchestrator {
     if (egoSkill(name, input)) return this.egoMode(p) ? { decision: 'allow' } : { decision: 'deny', message: EGO_OFF };
     const ego = name === 'Bash' ? egoCalls(String(input.command || '')) : undefined;
     if (ego?.uses && !this.egoMode(p)) return { decision: 'deny', message: EGO_OFF };
+    // Driving Ego Lite counts as using its computer: the screen shows Working and "Using Ego Lite".
+    if (ego?.uses) t.computerAt = Date.now();
     if (this.privacyHit(t, name, input)) return { decision: 'ask' };
     if (READ_TOOLS.includes(name)) return { decision: 'allow' };
     if (name === 'Bash') {

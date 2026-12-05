@@ -380,3 +380,60 @@ describe('Ego Lite with its own tools in tasks', () => {
     expect((await api('PATCH', '/api/settings', { myBrowserEgoTools: false })).body.myBrowserEgoTools).toBe(false);
   });
 });
+
+describe('watching crew in Ego mode', () => {
+  it('only counts running ego-browser, not reading it', async () => {
+    const { egoCalls } = await import('../src/server/ego-tools');
+    const bin = '/Applications/ego lite.app/Contents/Frameworks/x/Helpers/ego-browser';
+    expect(egoCalls(`strings "${bin}" | grep taskSpace`).uses).toBe(false);
+    expect(egoCalls('ls -la ~/.local/bin/ego-browser').uses).toBe(false);
+    expect(egoCalls(`"${bin}" nodejs -e "1"`)).toEqual({ uses: true, only: true });
+    expect(egoCalls('E=~/.local/bin/ego-browser; "$E" nodejs < x.js').uses).toBe(true);
+    expect(egoCalls('echo skill | xargs ego-browser').uses).toBe(true);
+  });
+
+  it('finds the crew member’s Space by its name, never yours', async () => {
+    const { spaceFor } = await import('../src/server/ego-watch');
+    const mine = { id: 0, name: 'Personal stuff', ownership: 'user' };
+    const js = { id: 3, name: 'Job Searcher: LinkedIn NZ', ownership: 'agent' };
+    const other = { id: 4, name: 'Researcher: prices', ownership: 'agent' };
+    expect(spaceFor('Job Searcher', [mine, js, other])).toEqual(js);
+    expect(spaceFor('Carddy', [mine, js, other])).toBeUndefined();
+    // A space crew opened without the prefix still shows when it's the only crew space.
+    const bare = { id: 5, name: 'LinkedIn job search NZ AU', ownership: 'agent' };
+    expect(spaceFor('Job Searcher', [mine, bare])).toEqual(bare);
+    expect(spaceFor('Job Searcher', [mine])).toBeUndefined();
+  });
+
+  it('lists Spaces and screenshots one through the CLI, and never looks into yours', async () => {
+    const { EgoWatch } = await import('../src/server/ego-watch');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-ego-'));
+    const bin = path.join(dir, 'ego-browser');
+    // A stand-in CLI: answers listTaskSpaces, and writes a 2x1 PNG for a screenshot.
+    fs.writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+let s = ''; process.stdin.on('data', (d) => (s += d)); process.stdin.on('end', () => {
+  const mark = '__surfers_ego__';
+  if (s.includes('listTaskSpaces')) return console.error(mark + JSON.stringify([{ id: 0, name: 'Mine', ownership: 'user' }, { id: 7, name: 'Job Searcher: NZ', ownership: 'agent' }]));
+  const file = /path: "([^"]+)"/.exec(s)[1];
+  const png = Buffer.alloc(24); png.writeUInt32BE(0x49484452, 12); png.writeUInt32BE(2, 16); png.writeUInt32BE(1, 20);
+  require('fs').writeFileSync(file, png);
+  console.error(mark + JSON.stringify({ url: 'https://www.linkedin.com/jobs', title: 'Jobs' }));
+});`,
+    );
+    fs.chmodSync(bin, 0o755);
+    const w = new EgoWatch(dir, bin);
+    const spaces = await w.spaces();
+    expect(spaces.map((s) => s.id)).toEqual([0, 7]);
+    const f = await w.frame(spaces[1]);
+    expect(f).toMatchObject({ width: 2, height: 1, mime: 'image/png', url: 'https://www.linkedin.com/jobs' });
+    await expect(w.frame(spaces[0])).rejects.toThrow(/yours/);
+    expect(new EgoWatch(dir, path.join(dir, 'missing')).available()).toBe(false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('tells crew to name their Spaces after themselves', () => {
+    expect(computerRules('Ego Lite', 'task', { myBrowser: true, egoTools: true, crew: 'Job Searcher' })).toMatch(/"Job Searcher: "/);
+  });
+});

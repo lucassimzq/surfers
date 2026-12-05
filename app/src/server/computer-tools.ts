@@ -33,6 +33,8 @@ export interface ComputerTarget {
   myBrowser?: boolean;
   /** My browser on Ego Lite in "Use Ego's own tools" mode: crew drive it with the ego-browser CLI, not computer_ tools. */
   egoTools?: boolean;
+  /** Ego mode: the crew member's name, which starts the names of the Task Spaces it opens (ego-watch.ts). */
+  crew?: string;
   /** My browser: the address crew are on, for asking before each new site. */
   currentUrl?: () => Promise<string>;
   act(a: ComputerAction): Promise<ActionResult>;
@@ -316,9 +318,9 @@ export function computerTools(target: ComputerTarget, saveDir: string, readRoots
   ];
 }
 
-export function computerRules(label: string, role: 'lead' | 'task', opts: { os?: 'linux' | 'windows'; shell?: boolean; viewport?: SandboxViewport; localhostBridge?: boolean; myBrowser?: boolean; egoTools?: boolean } = {}): string {
+export function computerRules(label: string, role: 'lead' | 'task', opts: { os?: 'linux' | 'windows'; shell?: boolean; viewport?: SandboxViewport; localhostBridge?: boolean; myBrowser?: boolean; egoTools?: boolean; crew?: string } = {}): string {
   const lead = role === 'lead';
-  if (opts.egoTools) return egoToolsRules(lead);
+  if (opts.egoTools) return egoToolsRules(lead, opts.crew);
   if (opts.myBrowser) return myBrowserRules(lead);
   const vp = (opts.viewport || '1440x900').replace('x', ' x ');
   const win = opts.os === 'windows';

@@ -43,6 +43,7 @@ import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js'
 import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
 import { MacBrowser, findBrowser, listBrowsers, openEgoLite } from './mac-browser.js';
+import { EgoWatch, spaceFor } from './ego-watch.js';
 import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
@@ -463,6 +464,34 @@ export async function startApp(opts: AppOptions = {}) {
     if (egoToolsOn()) throw new HttpError(409, "Crew use Ego Lite's own tools, so watch them in Ego Lite. Turn off \"Use Ego's own tools\" in Settings → Advanced to use Surfers' screen.");
   };
   orch.egoMode = (p) => p.computer === MY_BROWSER_KEY && egoToolsOn();
+  // Ego mode: Surfers looks at crew's Task Spaces through Ego's own CLI, for the live view and the Working line (ego-watch.ts).
+  const egoWatch = new EgoWatch(dataDir);
+  const egoProject = (id: string) => {
+    const p = store.project(id);
+    if (!orch.egoMode(p)) throw new HttpError(409, "This crew member doesn't use Ego Lite's own tools.");
+    return p;
+  };
+  // While a crew member on Ego works and has a Space open, it counts as using its computer, whatever AI drives it
+  // (some never show Surfers their commands). Every 5 s, and only while such a task is working.
+  const egoTimer = setInterval(() => {
+    if (!egoToolsOn() || !egoWatch.available()) return;
+    const working = store.data.tasks.filter((t) => t.status === 'working' && orch.egoMode(store.project(t.projectId)));
+    if (!working.length) return;
+    void egoWatch
+      .spaces()
+      .then((spaces) => {
+        let changed = false;
+        for (const t of working) {
+          if (spaceFor(store.project(t.projectId).name, spaces)) {
+            t.computerAt = Date.now();
+            changed = true;
+          }
+        }
+        if (changed) store.changed();
+      })
+      .catch(() => undefined);
+  }, 5000);
+  egoTimer.unref();
   remoteSandboxes.onChange = () => {
     tell('computers');
   };
@@ -527,7 +556,7 @@ export async function startApp(opts: AppOptions = {}) {
     if (kind === 'mac') {
       if (!myBrowserOn()) return null;
       // Ego mode: no Surfers screen and no separate Ego instance, so the CLI can only reach your everyday Ego Lite.
-      if (egoToolsOn()) return { label: 'Ego Lite', key: p.computer, myBrowser: true, egoTools: true, act: async () => { throw new Error("Use Ego Lite's own ego-browser command line in this mode."); } };
+      if (egoToolsOn()) return { label: 'Ego Lite', key: p.computer, myBrowser: true, egoTools: true, crew: p.name, act: async () => { throw new Error("Use Ego Lite's own ego-browser command line in this mode."); } };
       return { label: 'My browser', key: p.computer, myBrowser: true, act: (x) => macBrowser.act(x), currentUrl: () => macBrowser.currentUrl() };
     }
     if (kind === 'remote') {
@@ -1459,6 +1488,23 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/computers\/mac\/stop$/, async () => (await macBrowser.stop(), { ok: true })],
     ['DELETE', /^\/api\/computers\/mac\/profile$/, async () => (await macBrowser.forget(), { ok: true })],
     ['GET', /^\/api\/computers\/mac\/frame$/, async (_m, _b, u) => (needOwnScreen(), macBrowser.frame(Number(u.searchParams.get('q')) || 55))],
+    // Ego mode: the crew member's open Task Space, and a screenshot of its tab in front, for the Computer tab.
+    ['GET', /^\/api\/projects\/([\w-]+)\/ego$/, async (m) => {
+      const p = egoProject(m[1]);
+      if (!egoWatch.available()) return { available: false };
+      const space = spaceFor(p.name, await egoWatch.spaces().catch(() => []));
+      return { available: true, ...(space ? { space: { id: space.id, name: space.name, ownership: space.ownership } } : {}) };
+    }],
+    ['GET', /^\/api\/projects\/([\w-]+)\/ego\/frame$/, async (m) => {
+      const p = egoProject(m[1]);
+      const space = spaceFor(p.name, await egoWatch.spaces());
+      if (!space) throw new HttpError(404, `${p.name} has no Space open in Ego Lite right now.`);
+      try {
+        return await egoWatch.frame(space);
+      } catch (e) {
+        throw new HttpError(502, (e as Error).message);
+      }
+    }],
     ['POST', /^\/api\/computers\/mac\/act$/, async (_m, b) => (needOwnScreen(), macBrowser.act(b as never))],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/allow$/, async (m) => (await remoteSandboxes.allow(m[1]), { ok: true })],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/deny$/, async (m) => (await remoteSandboxes.deny(m[1]), { ok: true })],
@@ -1809,6 +1855,7 @@ export async function startApp(opts: AppOptions = {}) {
     notifier.stop();
     clearInterval(heartbeat);
     clearInterval(waitTimer);
+    clearInterval(egoTimer);
     clearInterval(modelsTimer);
     orch.stop();
     usage.stop();
