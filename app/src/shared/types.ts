@@ -487,6 +487,14 @@ export interface Task {
    * merging its new work) it stays open: finishing with nothing new to merge leaves it Ready, not Resolved.
    */
   reopenedAt?: number;
+  /**
+   * Its work is all settled but it stays Ready, so you can still find it and send follow-ups: every pull request
+   * merged (or closed), or it finished with nothing to merge. Its copies are gone. It resolves when you say so, or
+   * by itself after a few quiet days (never when you reopened it). Writing to it again clears this.
+   */
+  settled?: { kind: 'merged' | 'closed' | 'finished'; at: number };
+  /** It was resolved by itself after its quiet days, so no Resolved notification. */
+  autoResolved?: boolean;
   /** When you last opened it. Ready after this means an unread badge. */
   seenAt?: number;
   /** What the task left behind when it finished, shown at the end of its thread. */
@@ -632,6 +640,13 @@ export interface Message {
   text: string;
   /** For role 'card': the task shown. */
   cardTaskId?: string;
+  /**
+   * For role 'card' in a lead or bot chat: the lead sent this task a message (message_task) rather than starting it.
+   * 'reopened' when the task was Resolved and reopened, 'sent' otherwise. The chat tags the task's row with it.
+   */
+  cardSent?: CardSent;
+  /** For a cardSent card: your message the lead was answering, so the task hangs under it like a started one. */
+  cardFrom?: string;
   /** For role 'run': what the agent did during one turn, in phases. */
   run?: Run;
   /** For role 'user': files you attached. For role 'image': the image an agent made (text is its prompt). For role 'artifact': the page itself. */
@@ -816,6 +831,9 @@ export interface Thread {
 }
 
 export type MessageDelivery = 'queued' | 'read';
+
+/** How the lead reached a task it didn't start (Message.cardSent): it reopened a Resolved one, or sent an open one a message. */
+export type CardSent = 'reopened' | 'sent';
 
 /** When a queued prompt should run: 'next' after the current turn, 'scheduled' at runAt, 'after_task' when another task finishes, or 'paused' until resumed. */
 export type QueuedPromptKind = 'next' | 'scheduled' | 'after_task' | 'paused';

@@ -241,8 +241,8 @@ describe('task copies', () => {
     expect(fs.existsSync(path.join(a, 'FAKE_CHANGE.md'))).toBe(true);
     expect(git(a, 'worktree', 'list').split('\n')).toHaveLength(1);
     expect(app.store.task(second.id).waitingFor).toBeUndefined();
-    // Its changes are already in your folder, so there is nothing to merge: Done.
-    expect(app.store.task(second.id).status).toBe('done');
+    // Its changes are already in your folder, so there is nothing to merge: settled as finished, still Ready.
+    expect(app.store.task(second.id)).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
     const rv = await api('GET', `/api/tasks/${first.id}/review`);
     expect(rv.repos[0].inPlace).toBe(true);
     expect(rv.repos[0].files.map((f: any) => f.path)).toEqual(['FAKE_CHANGE.md']);

@@ -101,9 +101,12 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     // Ready and Resolved wait for the turn to end: an agent often calls finish and then writes its last reply, and the
     // ping should come after that reply, not before it.
     if (t.busy || t.appStep) continue;
-    if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
+    // Merged (or closed) while it waited in Ready: one Merged ping, instead of Ready again or Resolved.
+    const shipped = t.status === 'ready' && t.settled && t.settled.kind !== 'finished' ? t.settled : undefined;
+    if (shipped && (t.seenAt ?? 0) < shipped.at && !quietRoutine) out.push({ ...task, key: `merged:${t.id}:${shipped.at}`, kind: 'done', category: 'DONE', body: shorten(replyText(t.line || 'Merged.')) });
+    else if (taskUnread(t) && !quietRoutine) out.push({ ...task, key: `ready:${t.id}:${t.readyAt}`, kind: 'ready', category: readyCategory(t), body: 'Ready: ' + shorten(replyText(t.summary || t.line || t.title)) });
     const done = doneAt.get(t.id);
-    if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });
+    if (t.status === 'done' && done && (t.seenAt ?? 0) < done && !quietRoutine && !t.autoResolved) out.push({ ...task, key: `done:${t.id}`, kind: 'done', category: 'DONE', body: 'Resolved: ' + shorten(replyText(t.line || 'Finished.')) });
   }
 
   for (const r of data.routines || []) {

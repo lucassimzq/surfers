@@ -389,6 +389,9 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     let createdAt: Double
     var updatedAt: Double
     var readyAt: Double?
+    /// Its work is settled but it stays Ready until you resolve it (or a few quiet days pass): kind is "merged",
+    /// "closed" or "finished". Missing on older Macs.
+    @Lenient var settled: TaskSettled? = nil
     var seenAt: Double?
     /// One per repo it works in. Empty for research and bot work.
     var worktrees: [WorktreeRef]?
@@ -489,6 +492,12 @@ extension KeyedDecodingContainer {
 }
 
 /// One line of a task's "Fixed and left" list.
+/// A Ready task whose work all went in (merged), was closed, or finished with nothing to merge.
+struct TaskSettled: Decodable, Hashable {
+    let kind: String
+    let at: Double
+}
+
 struct ChecklistItem: Decodable, Hashable {
     let text: String
     let done: Bool
@@ -657,6 +666,11 @@ struct Message: Decodable, Identifiable, Hashable {
     let role: String
     let text: String
     var cardTaskId: String?
+    /// For role "card" in a bot's chat: the lead sent this task a message rather than starting it, "reopened" (it was
+    /// Resolved) or "sent". The task's row or card is tagged with it.
+    var cardSent: String?
+    /// For a cardSent card: your message the lead was answering, so the task hangs under it like a started one.
+    var cardFrom: String?
     var run: Run?
     var attachments: [Attachment]?
     /// For role "memory": a note an agent saved, changed or removed, with Edit and Undo.

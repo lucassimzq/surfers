@@ -142,6 +142,19 @@ export function stepLook(doing: string): { icon?: string; text: string } {
   return { text: doing };
 }
 
+/**
+ * A Ready task whose work is settled: "Merged #47 #48 #51" (up to three numbers, then +N), "Closed" or "Finished".
+ * The phone's BoardLook.settled says the same.
+ */
+export function settledLook(t: Task, prs: PullRequest[]): TaskMeta {
+  const kind = t.settled?.kind;
+  if (kind === 'finished') return { icon: 'circle-check', text: 'Finished', tip: 'Finished, nothing to merge' };
+  if (kind === 'closed') return { icon: 'circle-x', text: 'Closed', tip: 'Closed without merging' };
+  const nums = [...new Set(prs.filter((r) => prOfTask(r, t.id) && r.state === 'merged' && r.number).map((r) => r.number!))].sort((a, b) => a - b);
+  const shown = nums.slice(-3).map((n) => '#' + n).join(' ');
+  return { icon: 'git-merge', text: ['Merged', shown, nums.length > 3 ? '+' + (nums.length - 3) : ''].filter(Boolean).join(' '), tip: 'Merged' };
+}
+
 /** How a Resolved task ended, as an icon and its word: merged, closed or just resolved. */
 export function endLook(line: string | undefined): { icon: string; word: string } {
   const how = (line || '').trim();
@@ -211,6 +224,7 @@ export function taskMeta(t: Task, ctx: { prs: PullRequest[]; msgs: Message[]; no
     const mine = ctx.prs.filter((r) => prOfTask(r, t.id) && r.state === 'open');
     const pr = mine[0];
     if (pr) return { text: '', pr: { text: (pr.number ? '#' + pr.number + ' ' : '') + prStatus(pr).toLowerCase(), tone: prTone(pr) } };
+    if (t.settled) return settledLook(t, ctx.prs);
     return { icon: 'eye', text: 'Review', tip: 'Ready for review' };
   }
   const end = endLook(t.line);

@@ -1,4 +1,4 @@
-import type { Message, Task } from './types.js';
+import type { CardSent, Message, Task } from './types.js';
 
 /*
  * A bot's chat works like a group (owner's pick, 2026-11-27): quick answers stay in the chat, and work the bot starts
@@ -14,15 +14,21 @@ export interface BotThreads {
   hidden: Set<string>;
   /** Task id → the message it hangs under. */
   host: Map<string, string>;
+  /** Tasks the lead reached with message_task rather than started (sentKey(message, task)) → how. Their rows are tagged. */
+  sent: Map<string, CardSent>;
 }
+
+/** The key of BotThreads.sent: your message and the task hanging under it. */
+export const sentKey = (msgId: string, taskId: string) => msgId + ' ' + taskId;
 
 /**
  * Where each task of a bot chat shows. A task hangs under the message it came from (Task.fromMessageId); an older
  * task without one hangs under your message right before its card. A task a routine or another task started (no
- * message of yours asked for it) keeps its card.
+ * message of yours asked for it) keeps its card. A task the lead sent a message to (Message.cardSent) also hangs under
+ * your message that led there, tagged Reopened or Sent; with no such message it keeps its tagged card.
  */
 export function botThreads(msgs: Message[], tasks: Task[]): BotThreads {
-  const out: BotThreads = { under: new Map(), hidden: new Set(), host: new Map() };
+  const out: BotThreads = { under: new Map(), hidden: new Set(), host: new Map(), sent: new Map() };
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const yours = new Set(msgs.filter((m) => m.role === 'user').map((m) => m.id));
   let lastYours = '';
@@ -30,7 +36,20 @@ export function botThreads(msgs: Message[], tasks: Task[]): BotThreads {
     if (m.role === 'user') lastYours = m.id;
     if (m.role !== 'card' || !m.cardTaskId) continue;
     const t = byId.get(m.cardTaskId);
-    if (!t || t.threadId || out.host.has(t.id)) continue;
+    if (!t || t.threadId) continue;
+    if (m.cardSent) {
+      // The lead sent it a message: it hangs under your message that led there too, tagged, unless it's already there.
+      const host = m.cardFrom && yours.has(m.cardFrom) ? m.cardFrom : '';
+      if (!host) continue;
+      out.hidden.add(m.id);
+      const list = out.under.get(host);
+      if (list?.some((x) => x.id === t.id)) continue;
+      out.sent.set(sentKey(host, t.id), m.cardSent);
+      if (list) list.push(t);
+      else out.under.set(host, [t]);
+      continue;
+    }
+    if (out.host.has(t.id)) continue;
     const host = t.fromMessageId ? (yours.has(t.fromMessageId) ? t.fromMessageId : '') : t.routineId || t.handedFrom ? '' : lastYours;
     if (!host) continue;
     out.host.set(t.id, host);

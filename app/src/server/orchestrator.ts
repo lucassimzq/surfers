@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
@@ -62,9 +62,13 @@ const FACES = ['k', 'r', 's', 'p'] as const;
 const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
 /** How often a Ready task with no open pull request asks the host for one on its branch (settleReady). */
 const LINK_EVERY = 5 * 60_000;
+/** How long a settled task (merged, or finished with nothing to merge) stays Ready with nothing new before it resolves by itself. */
+const QUIET_RESOLVE_MS = Number(process.env.AO_QUIET_RESOLVE_MS) || 3 * 864e5;
 /** What a next step does, so the app can drop ones that can't happen (merge with nothing to merge, a second pull request). */
 const NEXT_ACTIONS = ['merge', 'open_pr', 'screenshots', 'other'] as const;
 /** The step that closes a task kept Ready with nothing to merge (files it made, or changes still coming). */
+/** How a task was before you wrote to it after it finished: a question alone puts it back (backToReady). */
+type AskedAfter = { status: 'ready' | 'done'; line: string; settled?: Task['settled']; reopenedAt?: number };
 const MARK_DONE = (files: boolean): NextStep => ({ label: 'Mark it done', line: files ? 'Closes the task. Your files stay.' : 'Closes the task.' });
 /** The owner's message says the task is done: the Mark it done step, or the same in a few words. */
 export const saysDone = (s: string) => /^(mark (it|this|the task) (as )?(done|resolved)|mark (as )?(done|resolved)|close (it|this|the task)|resolve (it|this))[.!]*$/i.test(s.replace(/\s+/g, ' ').trim());
@@ -104,7 +108,9 @@ export class Orchestrator {
   /** Dedup keys for client-retried sends (e.g. phone offline outbox). */
   private seenKeys = new Set<string>();
   /** Tasks you messaged while they were Ready or Done, and how they were. If the reply changes nothing, they go back to that quietly. */
-  private askedAfterReady = new Map<string, { status: 'ready' | 'done'; line: string }>();
+  private askedAfterReady = new Map<string, AskedAfter>();
+  /** QUIET_RESOLVE_MS; tests shorten it. */
+  quietResolveMs = QUIET_RESOLVE_MS;
   /** For those tasks, during their turn: how things looked when the turn started. */
   private lookBefore = new Map<string, string>();
   /** Tasks or leads you stopped, deleted, or interjected mid-turn, so their turn ends cleanly. */
@@ -417,10 +423,14 @@ export class Orchestrator {
     this.polling = true;
     if (firstPrs) this.schedulePrs(0);
     if (!this.scheduleTimer) {
-      this.scheduleTimer = setInterval(() => this.checkScheduled(), 5_000);
+      this.scheduleTimer = setInterval(() => {
+        this.checkScheduled();
+        this.resolveQuiet();
+      }, 5_000);
       this.scheduleTimer.unref?.();
     }
     this.checkScheduled();
+    this.resolveQuiet();
   }
 
   /** Returns true when this GitHub repo is covered by live GitHub App webhooks via Relay (drops poll to 10-min safety net). */
@@ -1008,6 +1018,19 @@ export class Orchestrator {
     for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
 
+  /**
+   * The lead sent a task a message: a tagged card in its chat, so you can find the task (it hangs under from, your
+   * message the turn answers). Once per task and message; none for a task this turn started under that message.
+   */
+  private sentCard(p: Project, t: Task, how: CardSent, from?: string) {
+    if (t.threadId || (from && t.fromMessageId === from)) return;
+    const chat = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && !m.groupId);
+    // Under your message: one per task. With no message of yours (a hand-off): not twice in a row.
+    const same = from ? chat.some((m) => m.cardSent && m.cardTaskId === t.id && m.cardFrom === from) : (() => { const last = chat[chat.length - 1]; return !!last?.cardSent && last.cardTaskId === t.id; })();
+    if (same) return;
+    this.addMessage({ projectId: p.id, role: 'card', text: '', cardTaskId: t.id, cardSent: how, ...(from ? { cardFrom: from } : {}) });
+  }
+
   /** from: your message this turn answers, so a task it starts hangs under it in the chat as a thread. */
   private leadTools(p: Project, choices: TaskAgentChoice[], from?: string): ToolSpec[] {
     return [
@@ -1054,7 +1077,11 @@ export class Orchestrator {
           if (h?.task.id === t.id) h.sentBack = true;
           // Signed with the crew member's name, as the Mac shows it (older saved ones say "From the lead").
           this.sendTask(t.id, a.text, 'From ' + p.name);
-          return was === 'done' ? 'Sent. The task was Resolved, so it reopened and picks up where it left off.' : 'Sent.';
+          // Sent back to the task that passed the request on: you're in that task, so the lead chat needs no card.
+          if (h?.task.id !== t.id) this.sentCard(p, t, was === 'done' ? 'reopened' : 'sent', from);
+          return was === 'done'
+            ? `Sent. "${t.title}" was Resolved, so it reopened and picks up where it left off. Its card shows in the chat; name it by its title when you tell the owner.`
+            : 'Sent.';
         },
       },
       {
@@ -1859,7 +1886,7 @@ export class Orchestrator {
    * The earlier work still waits with its own summary, so there is nothing new to announce. A Done task you
    * only asked something goes back to Done, and the copy made when it reopened goes again.
    */
-  private backToReady(t: Task, was?: { status: 'ready' | 'done'; line: string }) {
+  private backToReady(t: Task, was?: AskedAfter) {
     // Reopened, it stays open until you close it: Ready with Mark it done, not Resolved again.
     const keepOpen = was?.status === 'done' && !!t.reopenedAt;
     t.status = keepOpen ? 'ready' : was?.status || 'ready';
@@ -1867,7 +1894,14 @@ export class Orchestrator {
     if (keepOpen) t.nextSteps = this.openSteps(t, t.nextSteps, writtenFiles(t).length > 0);
     t.question = undefined;
     t.updatedAt = Date.now();
-    if (t.status === 'done') void this.removeCopies(t).then(() => this.store.changed());
+    if (was?.settled) {
+      // Only asked about merged or finished work: it goes back to settled, and the copy made for the question goes again.
+      t.settled = was.settled;
+      if (was.reopenedAt) t.reopenedAt = was.reopenedAt;
+      else delete t.reopenedAt;
+      if (t.settled.kind !== 'finished') t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
+    }
+    if (t.status === 'done' || was?.settled) void this.removeCopies(t).then(() => this.store.changed());
     this.store.changed();
   }
 
@@ -2029,7 +2063,7 @@ export class Orchestrator {
       const prs = this.prsOf(t).filter((r) => r.state !== 'closed');
       const left = await this.unmerged(t);
       if (t.status !== 'done' && (prs.length || local.length) && !left.prs.length && !left.repos.length) {
-        this.markDone(t, local.length ? (aside ? 'Merged into ' + (local[0].baseBranch || 'its base') + ', your folder untouched' : 'Merged here') : 'Merged on ' + prs[0].host);
+        this.settle(t, 'merged', local.length ? (aside ? 'Merged into ' + (local[0].baseBranch || 'its base') + ', your folder untouched' : 'Merged here') : 'Merged on ' + prs[0].host);
       }
     };
     if (!hosted.length && !local.length) return 'Nothing to merge.';
@@ -2414,11 +2448,17 @@ export class Orchestrator {
         this.memory.save(p, { text: n.text, source: 'From ' + t.title + ', ' + day(), unseen: true });
       }
     }
-    if (done) {
-      // Everything on its list is done and there is nothing to merge: no one needs to press anything.
+    if (done && (t.routineId || resolve || this.saidDone(t))) {
+      // A routine run, or you (or the agent, asked by you) said it's done: nothing to merge, so it resolves now.
       this.markDone(t, t.summary || 'Finished', true, quiet);
       return;
     }
+    if (done) {
+      // Finished with nothing to merge: it stays Ready so you can find it and follow up, and resolves after its quiet days.
+      // Its pull request was already merged (the agent merged it itself, e.g. with gh): that counts as merged.
+      t.settled = { kind: this.prsOf(t).some((r) => r.state === 'merged') ? 'merged' : 'finished', at: Date.now() };
+      void this.removeCopies(t).then(() => this.store.changed());
+    } else delete t.settled;
     t.status = 'ready';
     const said = replyText(t.summary);
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
@@ -2741,6 +2781,27 @@ export class Orchestrator {
       return;
     }
     const msg = this.addMessage({ projectId: t.projectId, taskId, role: 'user', text: displayText, delivery: 'queued', ...attachedTo(files) });
+    if (t.settled && t.status === 'ready' && !files.length && saysDone(text)) {
+      // Mark it done on a merged or finished task: nothing for the agent to do, so it resolves without a turn.
+      msg.delivery = 'read';
+      this.markDone(t, (t.line || '').replace(/[.!]+$/, '').trim() || 'Marked resolved', true);
+      return;
+    }
+    if (t.settled && t.status === 'ready') {
+      // A follow-up on merged or finished work: its copy comes back (a new branch from the latest base when its work
+      // was merged) and the same session carries on. Only a question brings it back to how it was (backToReady).
+      this.askedAfterReady.set(t.id, { status: 'ready', line: t.line, settled: t.settled, reopenedAt: t.reopenedAt });
+      delete t.settled;
+      t.question = undefined;
+      t.status = 'working';
+      t.updatedAt = Date.now();
+      this.store.changed();
+      this.queueTurn(t, async () => {
+        const note = await this.reopen(t, true);
+        await this.taskTurn(t, note + text + attachmentNote(files), files, [msg]);
+      });
+      return;
+    }
     if (t.status === 'done') {
       // Writing to a Done task reopens it: its copy comes back and the same session carries on.
       this.askedAfterReady.set(t.id, { status: 'done', line: t.line });
@@ -2772,9 +2833,10 @@ export class Orchestrator {
    * again; when its work was merged (or the branch is gone), a new branch <old>-2, -3… starts from the latest base.
    * Returns what the agent is told before the owner's message.
    */
-  private async reopen(t: Task): Promise<string> {
+  private async reopen(t: Task, settled = false): Promise<string> {
     // It stays open from now until you close it (markDone clears this).
     t.reopenedAt = Date.now();
+    delete t.autoResolved;
     fs.mkdirSync(t.dir, { recursive: true });
     const p = this.store.project(t.projectId);
     const lines: string[] = [];
@@ -2821,10 +2883,10 @@ export class Orchestrator {
       const link = path.join(t.dir, w.folderName);
       if (!isLink(link)) linkDir(w.path, link);
     }
-    this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: 'Reopened' + (made ? ` · new branch ${made.branch} from ${made.base}` : '') });
+    if (!settled || made) this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: (settled ? 'Picked up again' : 'Reopened') + (made ? ` · new branch ${made.branch} from ${made.base}` : '') });
     this.store.changed();
     if (t.worktrees.some((w) => !w.inPlace && !w.removed)) await this.prepareCopies(t);
-    return `[The owner reopened this task after it was Resolved. Carry on from where you left off.${lines.length ? '\n' + lines.join('\n') : ''}\nKeep your Fixed and left list current with update_checklist and call finish again when it is all done. It stays open (Ready) until the owner says it is done; only then call finish with resolve: true.]\n\n`;
+    return `[The owner ${settled ? 'wrote to this task after its work was merged or finished' : 'reopened this task after it was Resolved'}. Carry on from where you left off.${lines.length ? '\n' + lines.join('\n') : ''}\nKeep your Fixed and left list current with update_checklist and call finish again when it is all done. It stays open (Ready) until the owner says it is done; only then call finish with resolve: true.]\n\n`;
   }
 
   /** The next free branch after a merged one: the task's first branch plus -2, -3… (type/slug stays valid). */
@@ -3287,7 +3349,7 @@ export class Orchestrator {
         if (t.id !== pr.taskId) this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: msg });
         if (t.status === 'done') continue;
         const how = await this.doneBy(t);
-        if (how) this.markDone(t, how);
+        if (how) this.settleBy(t, how);
         else await this.pruneSteps(t);
       }
       this.store.changed();
@@ -3426,7 +3488,7 @@ export class Orchestrator {
     if (t.worktrees.some((w) => w.inPlace)) throw new HttpError(409, 'This task worked straight in your folder, so its changes are already there.');
     let aside = false;
     for (const w of t.worktrees.filter((x) => !x.merged)) if (await this.mergeHere(t, p, w)) aside = true;
-    this.markDone(t, aside ? 'Merged into ' + (t.worktrees[0]?.baseBranch || 'its base') + ', your folder untouched' : 'Merged here');
+    this.settle(t, 'merged', aside ? 'Merged into ' + (t.worktrees[0]?.baseBranch || 'its base') + ', your folder untouched' : 'Merged here');
   }
 
   /** Merges one repo of a task into your folder and removes its copy. True when it went aside (your folder was busy). */
@@ -3872,6 +3934,50 @@ export class Orchestrator {
     throw new HttpError(404, `Couldn't find ${label} in this project's folders`);
   }
 
+  /** doneBy's answer: merged, or closed without merging. */
+  private settleBy(t: Task, how: string) {
+    this.settle(t, /^Closed\b/.test(how) ? 'closed' : 'merged', how);
+  }
+
+  /**
+   * Its work all went in (or its pull requests were closed): it stays Ready, marked merged, instead of resolving, so
+   * a task with several pull requests or a follow-up one stays easy to find. Its copies go, as they did on Done; your
+   * next message brings them back (reopen). It resolves when you say so, or after QUIET_RESOLVE_MS with nothing new.
+   */
+  private settle(t: Task, kind: 'merged' | 'closed', how: string) {
+    if (t.status === 'done' || t.settled?.kind === kind) return;
+    void this.removeCopies(t).then(() => this.store.changed());
+    const now = Date.now();
+    t.status = 'ready';
+    t.settled = { kind, at: now };
+    t.question = undefined;
+    how = how.replace(/[.!]+$/, '');
+    t.line = how + '.';
+    t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
+    t.updatedAt = now;
+    const p = this.store.project(t.projectId);
+    p.pending.push(`Task "${t.title}" (${t.id}) is ${kind}: ${how}. It stays Ready until the owner resolves it.`);
+    this.touch(p, t.title + ': ' + how.toLowerCase(), t);
+    this.store.changed();
+    this.checkScheduled();
+    if (t.threadId) this.settleThread(t.threadId);
+  }
+
+  /**
+   * Settled tasks with nothing new for QUIET_RESOLVE_MS resolve by themselves, without a notification. One you
+   * reopened stays until you close it: you came back to it, so it's yours to close.
+   */
+  resolveQuiet() {
+    const now = Date.now();
+    for (const t of this.data.tasks) {
+      if (t.status !== 'ready' || !t.settled || t.reopenedAt || t.busy || this.running(t)) continue;
+      if (now - Math.max(t.settled.at, t.updatedAt, t.seenAt ?? 0) < this.quietResolveMs) continue;
+      const how = (t.line || '').replace(/[.!]+$/, '').trim();
+      t.autoResolved = true;
+      this.markDone(t, how || 'Resolved', true);
+    }
+  }
+
   /** finished: it became Done by finishing (nothing to merge), so its next steps stay. Merged or closed, they're moot. */
   private markDone(t: Task, how: string, finished = false, quiet = false) {
     void this.removeCopies(t).then(() => this.store.changed());
@@ -3879,6 +3985,7 @@ export class Orchestrator {
     void (this.chains.get('task:' + t.id) || Promise.resolve()).then(() => t.status === 'done' && this.removeScratch(t));
     t.status = 'done';
     delete t.reopenedAt;
+    delete t.settled;
     t.question = undefined;
     how = how.replace(/[.!]+$/, '');
     t.line = how + '.';
@@ -4110,7 +4217,7 @@ export class Orchestrator {
    */
   private async settleReady(): Promise<void> {
     const now = Date.now();
-    for (const t of this.data.tasks.filter((x) => x.status === 'ready' && x.worktrees.some((w) => !w.merged && !w.inPlace))) {
+    for (const t of this.data.tasks.filter((x) => x.status === 'ready' && !x.settled && x.worktrees.some((w) => !w.merged && !w.inPlace))) {
       // Open ones are checked by checkPr; one pushed but never opened (untracked) is looked for on its branch here.
       if (this.running(t) || this.prsOf(t).some((r) => r.state === 'open')) continue;
       if (now - (this.prLinked.get(t.id) ?? -Infinity) >= LINK_EVERY) {
@@ -4118,7 +4225,7 @@ export class Orchestrator {
         await this.linkPrs(t).catch(() => undefined);
       }
       const how = await this.doneBy(t).catch(() => null);
-      if (how?.startsWith('Merged') && t.status === 'ready') this.markDone(t, how);
+      if (how?.startsWith('Merged') && t.status === 'ready') this.settleBy(t, how);
       else await this.pruneSteps(t).catch(() => undefined);
     }
   }
@@ -4209,7 +4316,7 @@ export class Orchestrator {
       if (news && t.id !== pr.taskId) this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: news });
       if (t.status === 'done') continue;
       const how = await this.doneBy(t);
-      if (how) this.markDone(t, how);
+      if (how) this.settleBy(t, how);
       else {
         if (news) t.line = news;
         await this.pruneSteps(t);
@@ -4224,7 +4331,7 @@ export class Orchestrator {
    * with changes that no pull request carries. Merged when any was merged, else closed without merging.
    */
   private async doneBy(t: Task): Promise<string | null> {
-    if (this.running(t)) return null;
+    if (this.running(t) || t.settled) return null;
     // Reopened, only pull requests merged or closed since then close it: the ones that closed it before don't again.
     const mine = this.prsOf(t).filter((r) => !t.reopenedAt || r.state === 'open' || r.state === 'untracked' || r.updatedAt > t.reopenedAt);
     if (!mine.length || mine.some((x) => x.state === 'open' || x.state === 'untracked')) return null;
@@ -4733,11 +4840,16 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     }
     const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
     const wasDone = t.status === 'done';
+    const settled = t.status === 'ready' ? t.settled : undefined;
+    if (settled) {
+      this.askedAfterReady.set(t.id, { status: 'ready', line: t.line, settled, reopenedAt: t.reopenedAt });
+      delete t.settled;
+    }
     t.question = undefined;
     t.status = 'working';
     this.store.changed();
     this.queueTurn(t, async () => {
-      const prefix = wasDone ? await this.reopen(t) : '';
+      const prefix = wasDone || settled ? await this.reopen(t, !!settled) : '';
       await this.taskTurn(t, prefix + combined + attachmentNote(files), files, msgs);
     });
     return true;

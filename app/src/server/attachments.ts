@@ -47,7 +47,7 @@ export class Attachments {
       for await (const chunk of body) {
         size += chunk.length;
         if (size > MAX_ATTACHMENT) throw new HttpError(413, `${name} is bigger than ${MAX_ATTACHMENT / 1024 / 1024} MB.`);
-        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
       }
       await new Promise<void>((resolve, reject) => out.end((e?: Error | null) => (e ? reject(e) : resolve())));
     } catch (e) {
