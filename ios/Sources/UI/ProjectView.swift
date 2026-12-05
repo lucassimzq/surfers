@@ -135,7 +135,6 @@ struct ProjectView: View {
                 .dockBackdrop()
             }
             .modifier(KeyboardUp(up: $keyboard))
-            .environment(\.chatTone, Avatars.tone(for: project.avatarId))
             // Looking at the chat clears its unread count, now and as replies arrive.
             .onAppear {
                 store.seen(project: project)

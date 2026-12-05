@@ -1,11 +1,10 @@
-import { createContext, useContext, useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import {
   AVATAR_ACCESSORIES,
   AVATAR_IDS,
   accessoryOf,
   avatarName,
   avatarOf,
-  avatarTone,
   type AvatarAccessoryId,
   type AvatarId,
 } from '../shared/avatars';
@@ -93,21 +92,6 @@ export function ProjectAvatar({
   noBlink?: boolean;
 }) {
   return <Avatar id={avatarOf(project)} accessory={accessoryOf(project)} size={size} bump={bump} running={running} noBlink={noBlink} />;
-}
-
-/** Inline CSS variables for a crew chat's Grok-style color-toned owner bubbles and Send button. */
-export function chatToneStyle(project: Pick<Project, 'id' | 'avatar'> | undefined): CSSProperties | undefined {
-  if (!project) return undefined;
-  const t = avatarTone(avatarOf(project));
-  const style: Record<string, string> = {
-    '--chat-bg-d': t.bubbleDark,
-    '--chat-bg-l': t.bubbleLight,
-    '--chat-fg-d': t.bubbleTextDark,
-    '--chat-fg-l': t.bubbleTextLight,
-  };
-  if (t.mentionDark) style['--chat-mention-d'] = t.mentionDark;
-  if (t.mentionLight) style['--chat-mention-l'] = t.mentionLight;
-  return style as CSSProperties;
 }
 
 /** Every cat breed. */

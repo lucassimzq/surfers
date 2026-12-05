@@ -56,74 +56,31 @@ struct AppAvatar: View {
     }
 }
 
-/// Pick a cat breed (6x2 grid) and mix-and-match surfer accessory.
+/// Pick a cat breed (6x2 grid).
 struct AvatarPicker: View {
     @Binding var avatar: String
     @Binding var accessory: String?
 
-    private var activeAccessory: String {
-        if let acc = accessory, Avatars.isAccessory(acc) { return acc }
-        return Avatars.defaultAccessory(for: avatar)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 6), spacing: 4) {
-                ForEach(Avatars.all) { face in
-                    let on = face.id == avatar
-                    Button {
-                        withAnimation(.bouncy(duration: 0.3)) { avatar = face.id }
-                    } label: {
-                        AvatarView(id: face.id, accessory: accessory, size: 44, blink: false)
-                            .scaleEffect(on ? 1.08 : 1)
-                            .padding(5)
-                            .frame(maxWidth: .infinity)
-                            .background(on ? Theme.hover : Color.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    // Without this, a tap anywhere on a form row would press every button in it.
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(face.name)
-                    .accessibilityAddTraits(on ? .isSelected : [])
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 6), spacing: 4) {
+            ForEach(Avatars.all) { face in
+                let on = face.id == avatar
+                Button {
+                    withAnimation(.bouncy(duration: 0.3)) { avatar = face.id }
+                } label: {
+                    AvatarView(id: face.id, size: 44, blink: false)
+                        .scaleEffect(on ? 1.08 : 1)
+                        .padding(5)
+                        .frame(maxWidth: .infinity)
+                        .background(on ? Theme.hover : Color.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-            }
-            .sensoryFeedback(.selection, trigger: avatar)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Accessory")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.ink3)
-                    .padding(.horizontal, 4)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Avatars.accessories) { item in
-                            let on = item.id == activeAccessory
-                            Button {
-                                withAnimation(.snappy(duration: 0.22)) { accessory = item.id }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    if item.id != "none" {
-                                        AvatarView(id: avatar, accessory: item.id, size: 22, blink: false)
-                                    }
-                                    Text(item.name)
-                                        .font(.caption.weight(on ? .semibold : .medium))
-                                }
-                                .padding(.vertical, 5)
-                                .padding(.leading, item.id == "none" ? 11 : 6)
-                                .padding(.trailing, 10)
-                                .foregroundStyle(on ? Theme.onInk : Theme.ink2)
-                                .background(on ? Theme.ink : Theme.bg, in: Capsule())
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(item.name)
-                            .accessibilityAddTraits(on ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                }
-                .sensoryFeedback(.selection, trigger: activeAccessory)
+                // Without this, a tap anywhere on a form row would press every button in it.
+                .buttonStyle(.borderless)
+                .accessibilityLabel(face.name)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .sensoryFeedback(.selection, trigger: avatar)
     }
 }
 

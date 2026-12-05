@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentId, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
 import { AGENT_IDS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
-import { AppAvatar, Avatar, ProjectAvatar, StillFaces, chatToneStyle } from './avatar';
+import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
@@ -1467,7 +1467,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
   return (
     <>
       {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
-      <aside ref={panelRef} className={'g-panel task-panel' + (promoted ? ' g-promoted' : '')} data-chat-tone={project ? '' : undefined} style={{ ...(promoted ? undefined : panelStyle(width)), ...chatToneStyle(project) }} aria-label={'Task: ' + t.title}>
+      <aside ref={panelRef} className={'g-panel task-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Task: ' + t.title}>
         <header className="g-phead" data-tauri-drag-region={drag('deep')}>
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
