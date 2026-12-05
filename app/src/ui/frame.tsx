@@ -21,7 +21,7 @@ import { drag } from './platform';
  * The window's frame (decisions.md, "Cleaner Mac layout"): the header with the name pill in the middle of the sheet,
  * and the side panel on the right with Details, Board and Computer
  * (Memory is a row inside Details, as in the phone's project settings). Sizes and grounds are CSS variables
- * at the top of styles.css (--side-w, --panel-w, --sheet-inset, --sheet-r, --ground).
+ * at the top of styles.css (--side-w, --panel-w, --top-h, --divider, --ground).
  */
 
 export type PanelTab = 'details' | 'board' | 'computer';

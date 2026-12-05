@@ -102,7 +102,7 @@ const OPENED_KEY = 'surfers-opened';
 const SIDE_W_KEY = 'surfers-side-w';
 const SIDE_FOLD_KEY = 'surfers-side-collapsed';
 const SIDE_DEFAULT_W = 260;
-const SIDE_RAIL_W = 74;
+const SIDE_RAIL_W = 92; // 16 + the traffic lights (60) + 16, see .side.collapsed in styles.css
 const SIDE_MIN_W = 200;
 const SIDE_MAX_W = 380;
 const SIDE_SNAP_COLLAPSE = 150;
@@ -141,7 +141,7 @@ export function App() {
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: (recall('surfers-panel-tab') as PanelTab | null) || 'details' }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
-  // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to 74px rail).
+  // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to the 92px rail).
   const appRef = useRef<HTMLDivElement>(null);
   const [sideW, setSideW] = useState<number>(() => {
     const saved = Number(recall(SIDE_W_KEY));

@@ -40,11 +40,19 @@
   /* Motion. Appear eases out, move eases in-out, snap uses the spring, leaving is faster than arriving. */
   --d1: 120ms; --d2: 180ms; --d3: 260ms;
   --e-out: cubic-bezier(.2, .8, .2, 1); --e-io: cubic-bezier(.65, 0, .35, 1); --e-spring: cubic-bezier(.22, 1.2, .36, 1); --e-in: cubic-bezier(.4, 0, 1, 1);
-  /* Layout (decisions.md, "Cleaner Mac layout"): the sidebar and the side panel sit on the darker ground, the chat
-     is a lighter sheet with rounded corners between them. No lines: the grounds tell them apart. Adjust it here. */
+  /* Layout (decisions.md, "Cleaner Mac layout"; flat since 2026-12-05): the sidebar and the side panel sit on the darker
+     ground, the chat is a lighter sheet flush to the window's top, right and bottom. One 1px --divider runs down each
+     region's left edge (sheet, split panes, side panel) as a real border-left, never an inset shadow, which the message
+     box's own background would paint over; nothing is rounded or inset. Adjust it here. */
   /* Keyboard focus, everywhere: a ring around buttons and rows, the same colour as a border on text fields. */
   --focus: var(--work);
-  --side-w: 260px; --panel-w: clamp(320px, 28vw, 400px); --sheet-inset: 8px; --sheet-r: 16px;
+  --side-w: 260px; --panel-w: clamp(320px, 28vw, 400px);
+  /* The top band: the traffic lights (src-tauri/src/main.rs: red light 16px from the left and 16px from the top, 14px
+     lights, so centred 23px down and spanning x 16-76), the sidebar's buttons, the chat header's pill and the split
+     panes' headers all centre on the same line, 23px down, in a 46px band. */
+  --top-h: 46px;
+  --divider: #E0E0DB;
+  --sb-thumb: color-mix(in srgb, var(--ink3) 28%, transparent); --sb-thumb-on: color-mix(in srgb, var(--ink3) 40%, transparent);
   --ground: #EFEFEC; /* raised */
   --sheet: #FAFAF9; /* bg: the sheet's ground, for the strip that slides with the side panel */
 }
@@ -59,6 +67,8 @@
     --shadow: 0 0 0 1px var(--edge), 0 18px 44px rgba(0, 0, 0, 0.55);
     --ground: #08080A; /* bg */
     --sheet: #101012; /* chat sheet, as .main below */
+    --divider: #1E1E23;
+    --sb-thumb: color-mix(in srgb, var(--ink3) 22%, transparent);
   }
 }
 /* Grounds. Whatever sits on a ground keeps one step above it, so each region shifts the surface tokens:
@@ -84,14 +94,16 @@ button, input, textarea { font: inherit; color: inherit; }
 /* Lighter than typed text, so an example never reads as a value already filled in. */
 ::placeholder { color: color-mix(in srgb, var(--ink3) 62%, transparent); opacity: 1; }
 /* Thin overlay scroll bars everywhere: an 8px hit area with a 4px thumb (a 2px clear border on each side), no track.
-   The thumb shows while the area scrolls (scrollbars.ts adds .scrolling and takes it off about 1s after scrolling
-   stops) or while the pointer is over it, in ink3 at 45%. The 8px are always the same, so nothing moves when it shows.
+   The thumb shows only while the area scrolls (scrollbars.ts adds .scrolling and takes it off about 1s after scrolling
+   stops) or while the pointer is on the thumb itself, never just because the pointer is over the list. Quiet: ink3 at
+   22% (dark) or 28% (light), 40% under the pointer. The 8px are always the same, so nothing moves when it shows.
    WebKit (the Mac app) can't fade a scroll bar, so it goes at once. Don't set scrollbar-width or scrollbar-color
    anywhere: Chrome then ignores these rules. */
 ::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb { min-height: 28px; min-width: 28px; border: 2px solid transparent; border-radius: 999px; background-color: transparent; background-clip: padding-box; }
-.scrolling::-webkit-scrollbar-thumb, :hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--ink3) 45%, transparent); }
+.scrolling::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--sb-thumb-on); }
 /* While a dialog is open (Settings, New bot…), scroll bars behind it stay hidden. The Mac app (WebKit) draws a
    scrolling area's bar on its own layer, over the dialog, whenever the chat behind scrolls (a reply streaming in). */
 .app:has(.backdrop) :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { background-color: transparent; }
@@ -103,7 +115,7 @@ button, input, textarea { font: inherit; color: inherit; }
 /* frame */
 .app { display: flex; height: 100%; background: var(--ground); }
 .side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; user-select: none; min-height: 0; }
-.side-gutter { flex: 0 0 8px; width: 8px; margin: var(--sheet-inset) -4px var(--sheet-inset) -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
+.side-gutter { flex: 0 0 8px; width: 8px; margin: 0 -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
 .side-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: 0; transition: opacity var(--d1), height var(--d1), background-color var(--d1); }
 .side-gutter:hover::after, .side-gutter:focus-visible::after, .side-gutter.dragging::after { opacity: .65; height: 48px; }
 .side-gutter.snap::after { background: var(--work); opacity: 1; height: 68px; }
@@ -115,9 +127,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .av-run { bottom: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--add); box-shadow: 0 0 0 2px var(--bg); }
 .prow[aria-current='page'] :is(.av-dot, .av-nb, .av-run) { box-shadow: 0 0 0 2px var(--raised); }
 
-/* Avatar-only collapsed sidebar rail (drag left past 150px or press ⌘\). */
+/* Avatar-only collapsed sidebar rail (drag left past 150px or press ⌘\). 92px (SIDE_RAIL_W in App.tsx) = 16 + the
+   traffic lights' 60 + 16, so the lights sit centred over the avatars (both centred at x 46). */
 .side.collapsed { padding: 0 8px 10px; align-items: center; }
-.side.collapsed .side-bar { justify-content: center; padding: 12px 0 0; }
+.side.collapsed .side-bar { justify-content: center; padding: 0; }
 .side.collapsed .side-bar .iconbtn { display: none; }
 .side.collapsed .side-scroll { width: 100%; margin: 0; padding: 2px 0; align-items: center; }
 .side.collapsed .psec, .side.collapsed .plist { align-items: center; width: 100%; }
@@ -141,10 +154,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .side.collapsed .cc-pop { left: 0; right: auto; max-width: calc(100vw - 24px); }
 .side-top { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px 0 10px; font-weight: 600; font-size: 14px; color: var(--ink2); }
 /* Top of the sidebar: search and new on the right. In the Mac app the window has no title bar, so the traffic lights
-   sit on the left of this row and its empty space drags the window. The buttons sit level with the traffic lights
-   (centred 29px down); the row is only as tall as they need and cancels the sidebar's gap, so the first heading
-   sits close under it instead of leaving an empty band. */
-.side-bar { flex: none; height: 46px; margin-bottom: -10px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 12px 2px 0; }
+   sit on the left of this row and its empty space drags the window. The 34px buttons sit level with the traffic lights
+   (centred 23px down, see --top-h); the row is only as tall as the band and cancels the sidebar's gap, so the first
+   heading sits close under it instead of leaving an empty band. */
+.side-bar { flex: none; height: var(--top-h); margin-bottom: -10px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: calc(var(--top-h) / 2 - 17px) 2px 0; }
 .side-bar .iconbtn { width: 34px; height: 34px; }
 /* A Mac's window buttons sit over the top of the sidebar, so the row leaves them room. Windows has its own title bar above the page. */
 .not-mac .side-bar { height: 40px; padding-top: 6px; }
@@ -202,12 +215,13 @@ button, input, textarea { font: inherit; color: inherit; }
 .iconbtn { width: 30px; height: 30px; border: 0; border-radius: 10px; background: transparent; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .iconbtn:hover { background: var(--raised); color: var(--ink); }
 
-/* The sheet: the chat (or a task, Memory, Board, Results, the large sandbox) under the header, inset from the
-   window's edge with rounded corners; flush to the sidebar. The side panel, when open, sits to its right. */
-.main { container: sheet / inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; margin: var(--sheet-inset) var(--sheet-inset) var(--sheet-inset) 0; border-radius: var(--sheet-r); background: var(--bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 45%, transparent); overflow: hidden; position: relative; }
+/* The sheet: the chat (or a task, Memory, Board, Results, the large sandbox) under the header, flush to the window's
+   top, right and bottom, with one 1px divider on its left against the sidebar. The side panel, when open, sits to its right. */
+.main { container: sheet / inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--divider); overflow: hidden; position: relative; }
 .col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-/* Header: the back button on the left, the pill in the middle, empty on the right so the pill stays centred. */
-.head { min-height: 54px; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 8px 14px; user-select: none; }
+/* Header: the back button on the left, the pill in the middle, empty on the right so the pill stays centred.
+   The 38px pill is centred in the --top-h band, level with the traffic lights. */
+.head { min-height: var(--top-h); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 14px; user-select: none; }
 .head-side { min-width: 0; display: flex; align-items: center; }
 .head-end { justify-content: flex-end; }
 /* The header is its own layer above everything under it, so its tooltips and menus drop over the
@@ -283,7 +297,7 @@ button, input, textarea { font: inherit; color: inherit; }
    and dissolve smoothly over 88px to the very top edge (--fade-s: 0px). Only the scroll area moves up: the header
    keeps its place (and the window drag), and .chatbody stays below it. The column starts lower so the first message
    opens clear of the pill; scroll-padding keeps jumps (flashMessage, Find) clear of it. */
-.main > .col > .chatbody > .scroll { --head-h: 54px; --fade-s: 0px; --fade-t: 88px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
+.main > .col > .chatbody > .scroll { --head-h: var(--top-h); --fade-s: 0px; --fade-t: 88px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
 .main > .col > .chatbody > .scroll > .chatcol { padding-top: calc(var(--head-h) + 20px); }
 /* Open task & group thread panels get a matching smooth eased top fade under their header. */
 .g-panel .chatbody > .scroll { --fade-s: 0px; --fade-t: 32px; }
@@ -2058,9 +2072,9 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
    sheet at most, so in a narrow window it never shows past the sheet's left edge. */
 .panel { flex: none; width: 0; height: 100%; position: relative; color: var(--ink); user-select: none; }
 .panel.room { width: var(--panel-w); }
-.panel::before { content: ''; position: absolute; z-index: -1; top: var(--sheet-inset); bottom: var(--sheet-inset); right: calc(var(--panel-w) + var(--sheet-inset)); width: min(calc(var(--panel-w) + var(--sheet-r)), calc(100vw - var(--side-w) - var(--sheet-inset) - var(--panel-w))); border-radius: var(--sheet-r); background: var(--sheet); pointer-events: none; transform: translateX(var(--panel-w)); transition: transform var(--d2) var(--e-in); }
+.panel::before { content: ''; position: absolute; z-index: -1; top: 0; bottom: 0; right: var(--panel-w); width: min(var(--panel-w), calc(100vw - var(--side-w) - var(--panel-w))); background: var(--sheet); pointer-events: none; transform: translateX(var(--panel-w)); transition: transform var(--d2) var(--e-in); }
 .panel.in::before { transform: none; transition: transform var(--d3) var(--e-out); }
-.panel-in { position: absolute; top: 0; right: 0; width: var(--panel-w); height: 100%; display: flex; flex-direction: column; background: var(--bg); visibility: hidden; opacity: 0; transform: translateX(100%); transition: transform var(--d2) var(--e-in), opacity var(--d2) var(--e-in), visibility 0s var(--d2); }
+.panel-in { position: absolute; top: 0; right: 0; width: var(--panel-w); height: 100%; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--divider); visibility: hidden; opacity: 0; transform: translateX(100%); transition: transform var(--d2) var(--e-in), opacity var(--d2) var(--e-in), visibility 0s var(--d2); }
 .panel.in .panel-in { visibility: visible; opacity: 1; transform: none; transition: transform var(--d3) var(--e-out), opacity var(--d2) var(--e-out); }
 /* Reduced motion: no slide, a fade only. */
 @media (prefers-reduced-motion: reduce) {
@@ -2069,7 +2083,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
   .panel-in { transition: opacity 100ms var(--e-in), visibility 0s 100ms; }
   .panel.in .panel-in { transition: opacity 100ms var(--e-out); }
 }
-.panel-top { flex: none; height: 46px; display: flex; align-items: flex-start; justify-content: flex-end; padding: 10px 10px 0; }
+.panel-top { flex: none; height: var(--top-h); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-h) / 2 - 15px) 10px 0; }
 .panel-id { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 20px 14px; text-align: center; }
 .panel-id .faint { font-size: 13px; }
 /* The avatar is the look setting: hovering shows a soft "Change", a click opens the faces under it. */
@@ -2319,30 +2333,29 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .use-meter b { width: 38px; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* The artifact viewer (artifact-window.tsx):
-   - Split panel (.aw-split): a resizable twin sheet on the right of .main, separated by .aw-gutter.
+   - Split panel (.aw-split): a resizable pane on the right of .main, on the same surface, split by a 1px divider;
+     the .aw-gutter drag zone sits over that line and takes no room of its own.
    - Picture in picture (.aw-pip): floats over .chatbody; drag by the header and resize from any side or corner.
    - Full screen (.aw-full): covers the entire app window edge-to-edge. */
 .aw-split-slot { display: contents; }
-.app:has(.aw-split) .main { margin-right: 0; }
-.aw-gutter, .split-gutter { flex: 0 0 10px; width: 10px; margin: var(--sheet-inset) 0; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
-.aw-gutter::after, .split-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: .22; transition: opacity var(--d1), height var(--d1); }
+.aw-gutter, .split-gutter { flex: 0 0 8px; width: 8px; margin: 0 -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
+.aw-gutter::after, .split-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: 0; transition: opacity var(--d1), height var(--d1); }
 .aw-gutter:hover::after, .aw-gutter.dragging::after, .split-gutter:hover::after, .split-gutter:focus-visible::after, .split-gutter.dragging::after { opacity: .72; height: 48px; }
 .split-gutter:focus-visible { outline: none; }
 .aw { display: flex; flex-direction: column; min-width: 0; background: var(--bg); overflow: hidden; outline: none; }
-.aw.aw-split { flex: none; margin: var(--sheet-inset) var(--sheet-inset) var(--sheet-inset) 0; border-radius: var(--sheet-r); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 45%, transparent); animation: aw-split-in var(--d3) var(--e-out); }
+.aw.aw-split { flex: none; border-left: 1px solid var(--divider); animation: aw-split-in var(--d3) var(--e-out); }
 @keyframes aw-split-in { from { opacity: 0; transform: translateX(16px); } }
 .aw.aw-pip { position: absolute; z-index: 6; border-radius: 16px; box-shadow: var(--shadow); animation: win-in var(--d3) var(--e-out); transition: right var(--d2) var(--e-out), top var(--d2) var(--e-out), width var(--d2) var(--e-out), height var(--d2) var(--e-out); }
 .aw.aw-full { position: fixed; inset: 0; z-index: 25; border-radius: 0; animation: aw-full-in var(--d2) var(--e-out); }
 @keyframes aw-full-in { from { opacity: 0; transform: scale(.985); } }
 .aw.moving { transition: none; user-select: none; -webkit-user-select: none; }
 .aw.moving iframe { pointer-events: none; }
-.aw-head { flex: none; height: 48px; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 14px; user-select: none; -webkit-user-select: none; touch-action: none; }
+.aw-head { flex: none; height: var(--top-h); display: flex; align-items: center; gap: 2px; padding: 0 8px 0 14px; user-select: none; -webkit-user-select: none; touch-action: none; }
 .aw.aw-pip .aw-head { cursor: grab; }
 .aw.aw-pip.moving .aw-head { cursor: grabbing; }
-/* Full screen runs under the traffic lights. Measured from the owner's screenshots (macOS 27), the lights span x 22–82
-   and are centred about 19px down, so the header is 38px tall (centred level with them) and starts 14px after the
-   green light instead of touching it. */
-.aw.aw-full .aw-head { background: var(--ground); height: 38px; padding: 0 14px 0 96px; }
+/* Full screen runs under the traffic lights. They span x 16–76 and are centred 23px down (see --top-h), so the header
+   is the --top-h band (centred level with them) and starts 14px after the green light instead of touching it. */
+.aw.aw-full .aw-head { background: var(--ground); padding: 0 14px 0 90px; }
 /* Windows has its own title bar above the page, with no traffic lights to leave room for. */
 .not-mac .aw.aw-full .aw-head { padding-left: 14px; }
 .aw-head .iconbtn { width: 28px; height: 28px; }
@@ -2833,17 +2846,16 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 /* Pause all animations while the Mac window is unfocused or hidden so WebKit + Metal GPU can sleep at 0 FPS. */
 html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { animation-play-state: paused !important; }
 
-/* The thread panel: a twin sheet on the right of the main chat; when an artifact opens in split mode, the thread
-   promotes into the left sheet (.g-promoted) and the artifact sits on its right in #artifact-split-slot. */
-.app:has(> .g-panel) > .main { margin-right: 0; }
+/* The thread panel: a pane on the right of the main chat, on the same surface, split by a 1px divider; when an
+   artifact opens in split mode, the thread promotes into the left pane (.g-promoted) and the artifact sits on its
+   right in #artifact-split-slot. */
 .main.g-main-away { display: none; }
-.g-panel { container: sheet / inline-size; flex: none; width: clamp(360px, 34vw, 480px); position: relative; display: flex; flex-direction: column; min-width: 0; margin: var(--sheet-inset) var(--sheet-inset) var(--sheet-inset) var(--sheet-inset); border-radius: var(--sheet-r); background: var(--bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 45%, transparent); overflow: hidden; animation: aw-split-in var(--d3) var(--e-out); transition: width var(--d3) var(--e-out); }
-.split-gutter + .g-panel { margin-left: 0; }
+.g-panel { container: sheet / inline-size; flex: none; width: clamp(360px, 34vw, 480px); position: relative; display: flex; flex-direction: column; min-width: 0; background: var(--bg); border-left: 1px solid var(--divider); overflow: hidden; animation: aw-split-in var(--d3) var(--e-out); transition: width var(--d3) var(--e-out); }
 .g-panel.wide { width: clamp(480px, 52vw, 860px); }
-.g-panel.g-promoted { flex: 1; width: auto; min-width: 0; margin: var(--sheet-inset) 0 var(--sheet-inset) 0; animation: g-promote-in var(--d3) var(--e-out); transition: none; }
+.g-panel.g-promoted { flex: 1; width: auto; min-width: 0; animation: g-promote-in var(--d3) var(--e-out); transition: none; }
 @keyframes g-promote-in { from { opacity: .7; transform: translateX(18px); } }
 @media (prefers-reduced-motion: reduce) { .g-panel.g-promoted { animation: none; } }
-.g-phead { flex: none; min-height: 56px; display: flex; align-items: center; gap: 2px; padding: 8px 8px 4px 16px; user-select: none; -webkit-user-select: none; }
+.g-phead { flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 2px; padding: 3px 8px 3px 16px; user-select: none; -webkit-user-select: none; }
 .g-phead > .iconbtn:first-child { margin-left: -8px; margin-right: 4px; }
 .g-back { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 45%; height: 32px; margin-left: -8px; margin-right: 6px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 600; cursor: pointer; }
 .g-back:hover { background: var(--raised); color: var(--ink); }
@@ -3136,7 +3148,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .dock-pop { position: absolute; left: 0; bottom: calc(100% + 8px); width: 324px; max-width: calc(100vw - 24px); max-height: min(440px, 65vh); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--sheet); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .22); z-index: 22; overflow-y: auto; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 @media (prefers-color-scheme: dark) {
   .dock-pop { box-shadow: 0 0 0 1px var(--edge), 0 20px 48px rgba(0, 0, 0, .55); }
-  .main, .aw.aw-split, .g-panel { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
   .reply > .ab { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 }
 .dock-pop.leaving { animation: shrink-out 100ms var(--e-in) forwards; pointer-events: none; }
@@ -3169,8 +3180,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* Group Details right-hand side panel (#6 Model 1) */
 .g-side-panel .panel-top { justify-content: flex-start; gap: 8px; padding-left: 16px; }
-.gp-top-lbl { font-size: 13px; font-weight: 550; color: var(--ink2); }
-.gp-back { display: inline-flex; align-items: center; gap: 5px; max-width: 240px; border: 0; border-radius: 10px; padding: 4px 8px 4px 4px; margin-left: -6px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 540; cursor: pointer; }
+/* Both are 30px tall like the close button beside them, so they centre on the top band's line (--top-h). */
+.gp-top-lbl { font-size: 13px; font-weight: 550; line-height: 30px; color: var(--ink2); }
+.gp-back { display: inline-flex; align-items: center; gap: 5px; height: 30px; max-width: 240px; border: 0; border-radius: 10px; padding: 4px 8px 4px 4px; margin-left: -6px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 540; cursor: pointer; }
 .gp-back:hover { background: var(--raised); color: var(--ink); }
 .gp-back span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-body { display: flex; flex-direction: column; gap: 18px; }
@@ -3248,8 +3260,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
    full screen (.aw.aw-full). One tab per pull request on top, then the PR's head, a summary strip, sub tabs, and the body.
    Diffs keep the .df-* line styles. Amber (wait) is checks running; red is failing; purple is merged; green is ready. */
 .prw { background: var(--bg); }
-.prw-top { position: relative; flex: none; min-height: 48px; display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-.aw.aw-full .prw-top { background: var(--ground); padding-left: 96px; }
+.prw-top { position: relative; flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
+.aw.aw-full .prw-top { background: var(--ground); padding-left: 90px; }
 .not-mac .aw.aw-full .prw-top { padding-left: 14px; }
 .prw-top .iconbtn { width: 28px; height: 28px; flex: none; }
 .prw-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; font-weight: 560; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
