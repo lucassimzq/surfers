@@ -1,21 +1,21 @@
 import SwiftUI
 
-/// Native vector renderer for the 12 Surfers natural ink & fur cats (plus Captain), matching app/src/ui/cat-svg.tsx
-/// in exact geometry: 86x86 tight viewBox (16..102, 17..103), fixed 3/4-right round mochi cat head, crisp blinking
-/// vertical pill eyes, calm neutral fur tones, no pink ears, no colored noses, and no accessories.
+/// Native vector renderer for the 12 Surfers cat breeds (plus the Captain gray tabby), matching app/src/ui/cat-svg.tsx
+/// in exact geometry: 86x86 tight viewBox (16..102, 17..103), fixed 3/4-right round mochi cat head, vertical pill eyes +
+/// tiny nose, clean floating flat look (no background, border, or accessories), and organic staggered eye blink.
 struct CatAvatarView: View {
     let id: String
     var accessory: String? = nil
     var size: CGFloat = 44
     var blink: Bool = true
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var eyeScaleY: CGFloat = 1
 
+    private var palette: CatPalette { CatPalette.forBreed(id) }
+
     var body: some View {
-        let pal = CoatPalette.forBreed(id)
-        let coat = pal.coat(colorScheme)
+        let pal = palette
         let s = size / 86.0
 
         ZStack {
@@ -28,12 +28,20 @@ struct CatAvatarView: View {
                 ctx.rotate(by: .degrees(-3.2))
                 ctx.translateBy(x: -60, y: -66)
 
+                // Clipped coat + breed markings
                 let head = CatVector.headPath
                 ctx.drawLayer { layer in
                     layer.clip(to: head)
-                    layer.fill(Path(CGRect(x: 0, y: 0, width: 120, height: 120)), with: .color(coat))
+                    layer.fill(Path(CGRect(x: 0, y: 0, width: 120, height: 120)), with: .color(pal.coat))
                     CatVector.drawMarkings(id, in: &layer)
                 }
+
+                // Inner ears
+                ctx.fill(CatVector.innerEarNear, with: .color(pal.ear))
+                ctx.fill(CatVector.innerEarFar, with: .color(pal.ear))
+
+                // Tiny nose
+                ctx.fill(CatVector.nosePath, with: .color(pal.nose))
             }
 
             // Animated vertical pill eyes (lightweight layer so blinking never redraws the canvas)
@@ -76,55 +84,60 @@ private struct CatEyesOverlay: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-            // Left (near) vertical pill eye: x=53.8, y=62.5, w=7.8, h=14.4
+            // Left (near) vertical pill eye: x=54.2, y=63.0, w=7.2, h=13.8 (in 16..102, 17..103 space)
             Capsule()
                 .fill(eyeColor)
-                .frame(width: 7.8 * unit, height: 14.4 * unit)
+                .frame(width: 7.2 * unit, height: 13.8 * unit)
                 .scaleEffect(x: 1, y: scaleY, anchor: UnitPoint(x: 0.5, y: 0.54))
-                .offset(x: (53.8 - 16) * unit, y: (62.5 - 17) * unit)
+                .offset(x: (54.2 - 16) * unit, y: (63.0 - 17) * unit)
 
-            // Right (far) vertical pill eye: x=75.6, y=62.5, w=7.2, h=14.2
+            // Right (far) vertical pill eye: x=76.0, y=63.0, w=6.6, h=13.6
             Capsule()
                 .fill(eyeColor)
-                .frame(width: 7.2 * unit, height: 14.2 * unit)
+                .frame(width: 6.6 * unit, height: 13.6 * unit)
                 .scaleEffect(x: 1, y: scaleY, anchor: UnitPoint(x: 0.5, y: 0.54))
-                .offset(x: (75.6 - 16) * unit, y: (62.5 - 17) * unit)
+                .offset(x: (76.0 - 16) * unit, y: (63.0 - 17) * unit)
         }
         .frame(width: 86 * unit, height: 86 * unit)
+        // Match the head group's -3.2 deg tilt around (60, 66) -> normalized anchor ((60-16)/86, (66-17)/86)
         .rotationEffect(.degrees(-3.2), anchor: UnitPoint(x: 44.0 / 86.0, y: 49.0 / 86.0))
     }
 }
 
-private struct CoatPalette {
-    let dark: UInt32
-    let light: UInt32
+private struct CatPalette {
+    let coat: Color
+    let ear: Color
     let eye: Color
+    let nose: Color
 
-    init(_ hex: UInt32, light: UInt32? = nil, eye: UInt32 = 0x141518) {
-        self.dark = hex
-        self.light = light ?? hex
-        self.eye = Color(hex: eye)
-    }
-
-    func coat(_ scheme: ColorScheme) -> Color {
-        Color(hex: scheme == .dark ? dark : light)
-    }
-
-    static func forBreed(_ id: String) -> CoatPalette {
+    static func forBreed(_ id: String) -> CatPalette {
         switch id {
-        case "calico":       return CoatPalette(0xEAE4DC)
-        case "maine-coon":   return CoatPalette(0x5E534B, eye: 0xF3EFEA)
-        case "orange-tabby": return CoatPalette(0xC7AE91)
-        case "siamese":      return CoatPalette(0xE6DED2)
-        case "tuxedo":       return CoatPalette(0xEAE6DF)
-        case "bombay":       return CoatPalette(0x2C2E36, light: 0x22242A, eye: 0xF3F3F5)
-        case "ragdoll":      return CoatPalette(0xD5CBBF)
-        case "silver-tabby": return CoatPalette(0xC4C8D0)
-        case "bengal":       return CoatPalette(0xC2AA8A)
-        case "abyssinian":   return CoatPalette(0xA67C65)
-        case "snow-white":   return CoatPalette(0xF0EDE7, light: 0xDCD9D2)
-        case "captain":      return CoatPalette(0x8E94A0)
-        default:             return CoatPalette(0x7E8694)
+        case "calico":
+            return CatPalette(coat: Color(hex: 0xFFFBF4), ear: Color(hex: 0xF3B7B2), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xE899A1))
+        case "maine-coon":
+            return CatPalette(coat: Color(hex: 0xA37C58), ear: Color(hex: 0xEFE1CA), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x593B28))
+        case "orange-tabby":
+            return CatPalette(coat: Color(hex: 0xF39B4A), ear: Color(hex: 0xFCD8B0), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xE0867E))
+        case "siamese":
+            return CatPalette(coat: Color(hex: 0xF6EDE0), ear: Color(hex: 0x8C7266), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x3C2D25))
+        case "tuxedo":
+            return CatPalette(coat: Color(hex: 0xFCFAF6), ear: Color(hex: 0xC99DA2), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xE89CA4))
+        case "bombay":
+            return CatPalette(coat: Color(hex: 0x2E3037), ear: Color(hex: 0x585562), eye: Color(hex: 0xF7CA57), nose: Color(hex: 0x55505C))
+        case "ragdoll":
+            return CatPalette(coat: Color(hex: 0xFBF9F5), ear: Color(hex: 0xE9C3C7), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xE8A2AA))
+        case "silver-tabby":
+            return CatPalette(coat: Color(hex: 0xCFD6DE), ear: Color(hex: 0xE8C4C8), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xD48A8F))
+        case "bengal":
+            return CatPalette(coat: Color(hex: 0xE3A94D), ear: Color(hex: 0xF5D8A8), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x7D482A))
+        case "abyssinian":
+            return CatPalette(coat: Color(hex: 0xCC724C), ear: Color(hex: 0xF2CEAC), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x733520))
+        case "snow-white":
+            return CatPalette(coat: .white, ear: Color(hex: 0xF5B7C0), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xEC99A6))
+        case "captain":
+            return CatPalette(coat: Color(hex: 0x9A9FA8), ear: Color(hex: 0xDFB8C0), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x6F646B))
+        default:
+            return CatPalette(coat: Color(hex: 0x8E9BB0), ear: Color(hex: 0xC7BAC3), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x4E586B))
         }
     }
 }
@@ -148,6 +161,38 @@ private enum CatVector {
         return p
     }()
 
+    static let innerEarNear: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 34.6, y: 36.8))
+        p.addCurve(to: CGPoint(x: 32.9, y: 43.0), control1: CGPoint(x: 33.2, y: 37.4), control2: CGPoint(x: 32.5, y: 39.6))
+        p.addCurve(to: CGPoint(x: 36.6, y: 47.4), control1: CGPoint(x: 33.2, y: 45.6), control2: CGPoint(x: 34.4, y: 47.4))
+        p.addCurve(to: CGPoint(x: 41.4, y: 43.7), control1: CGPoint(x: 39.0, y: 47.4), control2: CGPoint(x: 41.0, y: 45.6))
+        p.addCurve(to: CGPoint(x: 34.6, y: 36.8), control1: CGPoint(x: 41.7, y: 41.8), control2: CGPoint(x: 38.0, y: 35.6))
+        p.closeSubpath()
+        return p
+    }()
+
+    static let innerEarFar: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 83.2, y: 37.6))
+        p.addCurve(to: CGPoint(x: 85.6, y: 42.9), control1: CGPoint(x: 84.6, y: 37.8), control2: CGPoint(x: 85.6, y: 39.8))
+        p.addCurve(to: CGPoint(x: 82.6, y: 47.2), control1: CGPoint(x: 85.6, y: 45.5), control2: CGPoint(x: 84.5, y: 47.2))
+        p.addCurve(to: CGPoint(x: 79.0, y: 44.0), control1: CGPoint(x: 80.8, y: 47.2), control2: CGPoint(x: 79.3, y: 45.7))
+        p.addCurve(to: CGPoint(x: 83.2, y: 37.6), control1: CGPoint(x: 78.7, y: 42.3), control2: CGPoint(x: 81.0, y: 37.3))
+        p.closeSubpath()
+        return p
+    }()
+
+    static let nosePath: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 66.2, y: 75.2))
+        p.addCurve(to: CGPoint(x: 72.0, y: 75.2), control1: CGPoint(x: 66.2, y: 74.3), control2: CGPoint(x: 72.0, y: 74.3))
+        p.addCurve(to: CGPoint(x: 69.1, y: 78.5), control1: CGPoint(x: 72.0, y: 76.5), control2: CGPoint(x: 70.1, y: 78.5))
+        p.addCurve(to: CGPoint(x: 66.2, y: 75.2), control1: CGPoint(x: 68.1, y: 78.5), control2: CGPoint(x: 66.2, y: 76.5))
+        p.closeSubpath()
+        return p
+    }()
+
     private static func ellipse(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> Path {
         Path(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
     }
@@ -161,102 +206,141 @@ private enum CatVector {
         return base.applying(t)
     }
 
-    private static func drawForeheadStripes(in ctx: inout GraphicsContext, color: Color) {
-        let bar = Path(roundedRect: CGRect(x: 65.2, y: 41.5, width: 3.8, height: 10.5), cornerRadius: 1.9)
+    private static func drawTabbyStripes(in ctx: inout GraphicsContext, color: Color, yOff: CGFloat = 0) {
+        let bar = Path(roundedRect: CGRect(x: 65.2, y: 40.5 + yOff, width: 4.0, height: 11.5), cornerRadius: 2.0)
         ctx.fill(bar, with: .color(color))
         var s1 = Path()
-        s1.move(to: CGPoint(x: 56.8, y: 44.0))
-        s1.addQuadCurve(to: CGPoint(x: 59.6, y: 51.8), control: CGPoint(x: 58.6, y: 48.8))
-        ctx.stroke(s1, with: .color(color), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+        s1.move(to: CGPoint(x: 56.8, y: 43.0 + yOff))
+        s1.addQuadCurve(to: CGPoint(x: 59.6, y: 51.5 + yOff), control: CGPoint(x: 58.6, y: 48.2 + yOff))
+        ctx.stroke(s1, with: .color(color), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
         var s2 = Path()
-        s2.move(to: CGPoint(x: 77.8, y: 44.0))
-        s2.addQuadCurve(to: CGPoint(x: 75.0, y: 51.8), control: CGPoint(x: 76.0, y: 48.8))
-        ctx.stroke(s2, with: .color(color), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+        s2.move(to: CGPoint(x: 77.8, y: 43.0 + yOff))
+        s2.addQuadCurve(to: CGPoint(x: 75.0, y: 51.5 + yOff), control: CGPoint(x: 76.0, y: 48.2 + yOff))
+        ctx.stroke(s2, with: .color(color), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+        var c1 = Path()
+        c1.move(to: CGPoint(x: 20, y: 66))
+        c1.addQuadCurve(to: CGPoint(x: 37.5, y: 68.5), control: CGPoint(x: 29, y: 66.5))
+        c1.move(to: CGPoint(x: 21, y: 74.2))
+        c1.addQuadCurve(to: CGPoint(x: 37.5, y: 75.2), control: CGPoint(x: 29.5, y: 74.6))
+        ctx.stroke(c1, with: .color(color), style: StrokeStyle(lineWidth: 3.6, lineCap: .round))
+    }
+
+    private static func drawEarTips(in ctx: inout GraphicsContext, color: Color) {
+        var l = Path()
+        l.move(to: CGPoint(x: 20, y: 24)); l.addLine(to: CGPoint(x: 44, y: 24)); l.addLine(to: CGPoint(x: 40, y: 39))
+        l.addCurve(to: CGPoint(x: 20, y: 41), control1: CGPoint(x: 34, y: 37.5), control2: CGPoint(x: 27, y: 39)); l.closeSubpath()
+        ctx.fill(l, with: .color(color))
+        var r = Path()
+        r.move(to: CGPoint(x: 74, y: 24)); r.addLine(to: CGPoint(x: 98, y: 24)); r.addLine(to: CGPoint(x: 98, y: 41))
+        r.addCurve(to: CGPoint(x: 78, y: 39), control1: CGPoint(x: 91, y: 39), control2: CGPoint(x: 84, y: 37.5)); r.closeSubpath()
+        ctx.fill(r, with: .color(color))
     }
 
     static func drawMarkings(_ id: String, in ctx: inout GraphicsContext) {
         switch id {
         case "british-shorthair":
-            ctx.fill(ellipse(66, 83, 20, 11), with: .color(Color(hex: 0x959DAC).opacity(0.45)))
+            ctx.fill(ellipse(66, 82, 20, 12), with: .color(Color(hex: 0xA3AFC3).opacity(0.45)))
 
         case "calico":
             var left = Path()
-            left.move(to: CGPoint(x: 16, y: 24)); left.addLine(to: CGPoint(x: 58, y: 24))
+            left.move(to: CGPoint(x: 16, y: 24))
+            left.addLine(to: CGPoint(x: 58, y: 24))
             left.addCurve(to: CGPoint(x: 42, y: 56), control1: CGPoint(x: 56, y: 40), control2: CGPoint(x: 51, y: 50))
             left.addCurve(to: CGPoint(x: 16, y: 55), control1: CGPoint(x: 33, y: 61), control2: CGPoint(x: 24, y: 59))
             left.closeSubpath()
-            ctx.fill(left, with: .color(Color(hex: 0xC47D59)))
+            ctx.fill(left, with: .color(Color(hex: 0xEB893D)))
 
             var right = Path()
-            right.move(to: CGPoint(x: 70, y: 24)); right.addLine(to: CGPoint(x: 104, y: 24)); right.addLine(to: CGPoint(x: 104, y: 60))
+            right.move(to: CGPoint(x: 70, y: 24))
+            right.addLine(to: CGPoint(x: 104, y: 24))
+            right.addLine(to: CGPoint(x: 104, y: 60))
             right.addCurve(to: CGPoint(x: 85, y: 48), control1: CGPoint(x: 96, y: 58), control2: CGPoint(x: 90, y: 54))
             right.addCurve(to: CGPoint(x: 70, y: 24), control1: CGPoint(x: 79, y: 42), control2: CGPoint(x: 74, y: 35))
             right.closeSubpath()
-            ctx.fill(right, with: .color(Color(hex: 0x323338)))
+            ctx.fill(right, with: .color(Color(hex: 0x393432)))
+
+            ctx.fill(ellipse(28, 79, 12, 10), with: .color(Color(hex: 0xEB893D)))
+            ctx.fill(ellipse(93, 86, 8.5, 6.5), with: .color(Color(hex: 0x393432)))
 
         case "maine-coon":
-            ctx.fill(ellipse(68, 84, 19, 11), with: .color(Color(hex: 0x7D7066).opacity(0.48)))
+            drawEarTips(in: &ctx, color: Color(hex: 0x543A26))
+            drawTabbyStripes(in: &ctx, color: Color(hex: 0x593D27), yOff: 1.5)
+            ctx.fill(ellipse(68, 84.5, 20.5, 12.5), with: .color(Color(hex: 0xF5EBD9)))
 
         case "orange-tabby":
-            drawForeheadStripes(in: &ctx, color: Color(hex: 0x8C6E4F))
+            drawTabbyStripes(in: &ctx, color: Color(hex: 0xD46B21))
+            ctx.fill(ellipse(68, 85, 20, 12.5), with: .color(Color(hex: 0xFFF0DA)))
 
         case "siamese":
             var e1 = Path()
             e1.move(to: CGPoint(x: 18, y: 24)); e1.addLine(to: CGPoint(x: 49, y: 24)); e1.addLine(to: CGPoint(x: 46, y: 46))
             e1.addCurve(to: CGPoint(x: 20, y: 55), control1: CGPoint(x: 37, y: 49), control2: CGPoint(x: 29, y: 52)); e1.closeSubpath()
-            ctx.fill(e1, with: .color(Color(hex: 0x4D423B)))
+            ctx.fill(e1, with: .color(Color(hex: 0x5A4438)))
             var e2 = Path()
             e2.move(to: CGPoint(x: 69, y: 24)); e2.addLine(to: CGPoint(x: 100, y: 24)); e2.addLine(to: CGPoint(x: 98, y: 55))
             e2.addCurve(to: CGPoint(x: 72, y: 46), control1: CGPoint(x: 89, y: 52), control2: CGPoint(x: 81, y: 49)); e2.closeSubpath()
-            ctx.fill(e2, with: .color(Color(hex: 0x4D423B)))
-            ctx.fill(ellipse(69.0, 76.0, 18, 10.5), with: .color(Color(hex: 0x6E5F56).opacity(0.65)))
+            ctx.fill(e2, with: .color(Color(hex: 0x5A4438)))
+            ctx.fill(ellipse(68.5, 75.5, 24.5, 14.5), with: .color(Color(hex: 0xB79E8D).opacity(0.5)))
+            ctx.fill(ellipse(69.0, 76.2, 19, 11.5), with: .color(Color(hex: 0x8B6F5F)))
 
         case "tuxedo":
             var hood = Path()
-            hood.move(to: CGPoint(x: 16, y: 24)); hood.addLine(to: CGPoint(x: 104, y: 24)); hood.addLine(to: CGPoint(x: 104, y: 60))
-            hood.addCurve(to: CGPoint(x: 85, y: 51), control1: CGPoint(x: 96, y: 59), control2: CGPoint(x: 90, y: 55))
-            hood.addCurve(to: CGPoint(x: 66.5, y: 55.5), control1: CGPoint(x: 78, y: 47), control2: CGPoint(x: 71, y: 50))
-            hood.addCurve(to: CGPoint(x: 40, y: 56.5), control1: CGPoint(x: 58.5, y: 49), control2: CGPoint(x: 47.5, y: 49))
-            hood.addCurve(to: CGPoint(x: 16, y: 70), control1: CGPoint(x: 33.5, y: 63), control2: CGPoint(x: 27, y: 69))
+            hood.move(to: CGPoint(x: 16, y: 24)); hood.addLine(to: CGPoint(x: 104, y: 24)); hood.addLine(to: CGPoint(x: 104, y: 62))
+            hood.addCurve(to: CGPoint(x: 85, y: 52), control1: CGPoint(x: 96, y: 61), control2: CGPoint(x: 90, y: 56))
+            hood.addCurve(to: CGPoint(x: 66.5, y: 56.5), control1: CGPoint(x: 78, y: 48), control2: CGPoint(x: 71, y: 51))
+            hood.addCurve(to: CGPoint(x: 40, y: 57.5), control1: CGPoint(x: 58.5, y: 50), control2: CGPoint(x: 47.5, y: 50))
+            hood.addCurve(to: CGPoint(x: 16, y: 72), control1: CGPoint(x: 33.5, y: 64), control2: CGPoint(x: 27, y: 71))
             hood.closeSubpath()
-            ctx.fill(hood, with: .color(Color(hex: 0x2A2C33)))
+            ctx.fill(hood, with: .color(Color(hex: 0x32353C)))
 
         case "bombay":
-            ctx.fill(ellipse(66, 83, 19, 10), with: .color(Color(hex: 0x3A3D47).opacity(0.5)))
+            ctx.fill(ellipse(66, 82, 20.5, 11.5), with: .color(Color(hex: 0x3B3E48).opacity(0.58)))
 
         case "ragdoll":
-            let drape = Color(hex: 0x9B8E82).opacity(0.72)
             var l1 = Path()
-            l1.move(to: CGPoint(x: 16, y: 24)); l1.addLine(to: CGPoint(x: 54, y: 24))
-            l1.addCurve(to: CGPoint(x: 35, y: 56), control1: CGPoint(x: 50, y: 38), control2: CGPoint(x: 44, y: 48))
-            l1.addCurve(to: CGPoint(x: 16, y: 66), control1: CGPoint(x: 28, y: 62), control2: CGPoint(x: 22, y: 65)); l1.closeSubpath()
-            ctx.fill(l1, with: .color(drape))
+            l1.move(to: CGPoint(x: 16, y: 24)); l1.addLine(to: CGPoint(x: 56, y: 24))
+            l1.addCurve(to: CGPoint(x: 37, y: 58), control1: CGPoint(x: 52, y: 39), control2: CGPoint(x: 46, y: 49))
+            l1.addCurve(to: CGPoint(x: 16, y: 68), control1: CGPoint(x: 29, y: 64), control2: CGPoint(x: 23, y: 67)); l1.closeSubpath()
+            ctx.fill(l1, with: .color(Color(hex: 0xB5A399)))
+            var l2 = Path()
+            l2.move(to: CGPoint(x: 16, y: 24)); l2.addLine(to: CGPoint(x: 47, y: 24)); l2.addLine(to: CGPoint(x: 42, y: 45))
+            l2.addCurve(to: CGPoint(x: 16, y: 51), control1: CGPoint(x: 33, y: 46), control2: CGPoint(x: 25, y: 48)); l2.closeSubpath()
+            ctx.fill(l2, with: .color(Color(hex: 0x89776D)))
             var r1 = Path()
-            r1.move(to: CGPoint(x: 72, y: 24)); r1.addLine(to: CGPoint(x: 104, y: 24)); r1.addLine(to: CGPoint(x: 104, y: 58))
-            r1.addCurve(to: CGPoint(x: 85, y: 46), control1: CGPoint(x: 96, y: 56), control2: CGPoint(x: 90, y: 52))
-            r1.addCurve(to: CGPoint(x: 72, y: 24), control1: CGPoint(x: 78, y: 40), control2: CGPoint(x: 74, y: 34)); r1.closeSubpath()
-            ctx.fill(r1, with: .color(drape))
+            r1.move(to: CGPoint(x: 70, y: 24)); r1.addLine(to: CGPoint(x: 104, y: 24)); r1.addLine(to: CGPoint(x: 104, y: 60))
+            r1.addCurve(to: CGPoint(x: 85, y: 48), control1: CGPoint(x: 96, y: 58), control2: CGPoint(x: 90, y: 54))
+            r1.addCurve(to: CGPoint(x: 70, y: 24), control1: CGPoint(x: 78, y: 42), control2: CGPoint(x: 73, y: 35)); r1.closeSubpath()
+            ctx.fill(r1, with: .color(Color(hex: 0xB5A399)))
+            var r2 = Path()
+            r2.move(to: CGPoint(x: 74, y: 24)); r2.addLine(to: CGPoint(x: 104, y: 24)); r2.addLine(to: CGPoint(x: 104, y: 49))
+            r2.addCurve(to: CGPoint(x: 80, y: 43), control1: CGPoint(x: 95, y: 46), control2: CGPoint(x: 88, y: 44)); r2.closeSubpath()
+            ctx.fill(r2, with: .color(Color(hex: 0x89776D)))
 
-        case "silver-tabby", "captain":
-            drawForeheadStripes(in: &ctx, color: Color(hex: 0x5A606B))
+        case "silver-tabby":
+            drawTabbyStripes(in: &ctx, color: Color(hex: 0x5B6370))
+            ctx.fill(ellipse(68, 85, 20, 12.5), with: .color(Color(hex: 0xF5F7FA)))
 
         case "bengal":
-            let spot = Color(hex: 0x755E44)
-            ctx.fill(ellipse(66, 48.5, 4.2, 3.0), with: .color(spot))
-            ctx.fill(rotatedEllipse(52.5, 52.0, 3.2, 2.2, deg: -14), with: .color(spot))
-            ctx.fill(rotatedEllipse(78.5, 52.0, 3.0, 2.1, deg: 14), with: .color(spot))
-            ctx.fill(ellipse(33.0, 65.5, 4.0, 2.8), with: .color(spot))
+            let dark = Color(hex: 0x73461E)
+            let mid = Color(hex: 0xC27C2E)
+            ctx.fill(ellipse(66, 49.0, 4.8, 3.6), with: .color(dark))
+            ctx.fill(ellipse(66, 49.0, 2.1, 1.5), with: .color(mid))
+            ctx.fill(rotatedEllipse(52.5, 52.5, 3.6, 2.5, deg: -14), with: .color(dark))
+            ctx.fill(rotatedEllipse(78.5, 52.5, 3.4, 2.4, deg: 14), with: .color(dark))
+            ctx.fill(ellipse(32.5, 65.5, 4.8, 3.6), with: .color(dark))
+            ctx.fill(ellipse(33.0, 65.5, 2.1, 1.5), with: .color(mid))
+            ctx.fill(ellipse(31.5, 77.5, 4.0, 3.0), with: .color(dark))
+            ctx.fill(ellipse(43.0, 84.5, 3.4, 2.3), with: .color(dark))
+            ctx.fill(ellipse(68, 85.5, 19.5, 12.2), with: .color(Color(hex: 0xFDF4E4)))
 
         case "abyssinian":
-            let tip = Color(hex: 0x664838)
-            var l = Path()
-            l.move(to: CGPoint(x: 20, y: 24)); l.addLine(to: CGPoint(x: 44, y: 24)); l.addLine(to: CGPoint(x: 40, y: 38))
-            l.addCurve(to: CGPoint(x: 20, y: 40), control1: CGPoint(x: 34, y: 37), control2: CGPoint(x: 27, y: 38)); l.closeSubpath()
-            ctx.fill(l, with: .color(tip))
-            var r = Path()
-            r.move(to: CGPoint(x: 74, y: 24)); r.addLine(to: CGPoint(x: 98, y: 24)); r.addLine(to: CGPoint(x: 98, y: 40))
-            r.addCurve(to: CGPoint(x: 78, y: 38), control1: CGPoint(x: 91, y: 38), control2: CGPoint(x: 84, y: 37)); r.closeSubpath()
-            ctx.fill(r, with: .color(tip))
+            drawEarTips(in: &ctx, color: Color(hex: 0x853B20))
+            ctx.fill(ellipse(68, 82.5, 23.5, 15), with: .color(Color(hex: 0xE9BA91)))
+            ctx.fill(ellipse(68.5, 89.5, 14.5, 8.5), with: .color(Color(hex: 0xF9EBD9)))
+
+        case "captain":
+            drawTabbyStripes(in: &ctx, color: Color(hex: 0x4F545E))
+            ctx.fill(ellipse(68, 85, 20, 12.5), with: .color(Color(hex: 0xE8EBF0)))
 
         default:
             break

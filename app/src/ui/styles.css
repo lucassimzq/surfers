@@ -71,11 +71,6 @@
 @media (prefers-color-scheme: dark) {
   .main, .aw.aw-split, .g-panel { --bg: #101012; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
 }
-/* Adaptive light/dark coat token for natural ink & fur cat avatars (values passed from ui/cat-svg.tsx). */
-.avatar-svg { --c-fill: var(--c-fill-l); }
-@media (prefers-color-scheme: dark) {
-  .avatar-svg { --c-fill: var(--c-fill-d); }
-}
 /* end style tokens */
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
