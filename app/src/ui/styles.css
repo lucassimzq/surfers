@@ -1815,36 +1815,74 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .np-agent { display: flex; flex-direction: column; gap: 10px; }
 .np-agent > .gcap { margin-bottom: -4px; }
 .modeltag .ag-mark { width: 15px; height: 15px; }
-.tm-menu { width: 380px; max-width: calc(100vw - 32px); }
-.tm-models { display: flex; flex-direction: column; gap: 6px; max-height: min(56vh, 440px); overflow-y: auto; overscroll-behavior: contain; margin: -2px -4px 0; }
-.tm-cap { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 2px; font-size: 12px; font-weight: 600; color: var(--ink2); }
-.tm-cap-l { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.tm-cap-u { font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink3); }
-.tm-cap-u.u-close { color: var(--waitink); font-weight: 600; }
-.tm-cap-u.u-limit { color: var(--del); font-weight: 600; }
-.tm-cap .ag-mark { width: 15px; height: 15px; }
-/* Compact active-AI plan usage card inside ModelMenu. */
-.tm-usage-card { display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 10px; background: var(--raised); }
-.tm-usage-row { display: flex; flex-direction: column; gap: 4px; }
-.tm-usage-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink2); }
-.tm-usage-top small { font-size: 11px; color: var(--ink3); }
-.tm-usage-top b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
-.tm-usage-top b.u-close { color: var(--waitink); }
-.tm-usage-top b.u-limit { color: var(--del); }
-.tm-usage-bar { height: 5px; border-radius: 999px; background: var(--bg); overflow: hidden; }
-.tm-usage-bar i { display: block; height: 100%; border-radius: 999px; background: var(--ink2); transition: width var(--d3) var(--e-io), background-color var(--d2) var(--e-io); }
-.tm-usage-bar.u-close i { background: var(--wait); }
-.tm-usage-bar.u-limit i { background: var(--del); }
-.tm-usage-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; font-size: 12px; color: var(--ink3); }
-.tm-item { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; border: 0; border-radius: 10px; padding: 6px 8px 6px 32px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; text-align: left; }
+.tm-menu { width: 340px; max-width: calc(100vw - 32px); padding: 6px; gap: 4px; }
+.tm-menu > :not(.tm) { padding: 8px 10px 2px; }
+/* ModelMenu: one AI (back row, title, models, plan limits, effort) or the list of every AI. */
+.tm { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tm.tm-in { animation: tm-in var(--d2) var(--e-out); }
+.tm.tm-out { animation: tm-out var(--d2) var(--e-out); }
+@keyframes tm-in { from { opacity: 0; transform: translateX(10px); } }
+@keyframes tm-out { from { opacity: 0; transform: translateX(-10px); } }
+.g-model-sheet .tm { margin: 0 -8px; }
+.tm .ag-mark { width: 16px; height: 16px; flex: none; }
+.tm-sep, .tm-models + .tm-usage-card, .tm-ais + .tm-foot, .tm-models + .tm-eff, .tm-usage-card + .tm-eff, .tm-models + .tm-foot, .tm-usage-card + .tm-foot, .tm-eff + .tm-foot, .tm-def + .tm-back, .tm-def + .tm-title, .tm-def + .tm-ais { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.tm-back { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px 0 6px; border: 0; border-radius: 10px; background: transparent; color: var(--ink3); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.tm-back:hover { background: var(--hover); color: var(--ink); }
+.tm-back-i { transform: rotate(90deg); }
+.tm-title { display: flex; align-items: center; gap: 8px; padding: 6px 10px 4px; font-size: 13px; }
+.tm-title b { flex: 1; font-weight: 600; }
+.tm-pct { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink2); }
+.tm-pct.u-close { color: var(--waitink); font-weight: 600; }
+.tm-pct.u-limit { color: var(--del); font-weight: 600; }
+.tm-models { display: flex; flex-direction: column; gap: 0; max-height: min(42vh, 320px); overflow-y: auto; overscroll-behavior: contain; }
+.g-model-sheet .tm-models { max-height: var(--tm-max, min(42vh, 320px)); }
+.tm-item { display: flex; width: 100%; min-height: 34px; align-items: center; justify-content: space-between; gap: 8px; border: 0; border-radius: 10px; padding: 6px 10px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; text-align: left; }
 .tm-item:hover { background: var(--hover); }
 .tm-item.on { font-weight: 600; }
 .tm-connect { color: var(--ink2); }
 .tm-item.tm-none { font-size: 13px; color: var(--ink3); }
 .tm-item.tm-none:hover { background: transparent; }
-.tm-foot { display: flex; align-items: center; gap: 8px; }
-.tm-note { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; }
-.tm-item.tm-def { padding-left: 8px; }
+/* The list of every AI: logo, name, the model in use there, how full its plan is. */
+.tm-ais { display: flex; flex-direction: column; }
+.tm-ai { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 8px 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.tm-ai:hover { background: var(--hover); }
+.tm-ai .ag-mark { width: 18px; height: 18px; }
+.tm-ai-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.tm-ai-t b { font-size: 14px; font-weight: 500; }
+.tm-ai-t span { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-ai.here .tm-ai-t span { color: var(--ink2); }
+.tm-go { color: var(--ink3); transform: rotate(-90deg); }
+.tm-ring { flex: none; display: block; transform: rotate(-90deg); }
+.tm-ring .tr { stroke: var(--edge); }
+.tm-ring .ar { stroke: var(--ink2); stroke-linecap: round; transition: stroke-dashoffset var(--d3) var(--e-io); }
+.tm-ring.u-close .ar { stroke: var(--wait); }
+.tm-ring.u-limit .ar { stroke: var(--del); }
+/* The open AI's plan limits: one thin line each. */
+.tm-usage-card { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px 6px; }
+.tm-usage-row { display: flex; flex-direction: column; gap: 5px; }
+.tm-usage-top { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; color: var(--ink2); min-width: 0; }
+.tm-usage-n { flex: none; }
+.tm-usage-top small { flex: 1; min-width: 0; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm-usage-top b { font-weight: 500; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.tm-usage-top b.u-close { color: var(--waitink); font-weight: 600; }
+.tm-usage-top b.u-limit { color: var(--del); font-weight: 600; }
+.tm-usage-bar { height: 3px; border-radius: 999px; background: var(--raised); overflow: hidden; }
+.tm-usage-bar i { display: block; height: 100%; border-radius: 999px; background: var(--ink2); transition: width var(--d3) var(--e-io), background-color var(--d2) var(--e-io); }
+.tm-usage-bar.u-close i { background: var(--wait); }
+.tm-usage-bar.u-limit i { background: var(--del); }
+/* Effort: a slim switch, one button per level the model offers. */
+.tm-eff { display: flex; align-items: center; gap: 10px; padding: 6px 10px 4px; }
+.tm-eff > span { flex: none; width: 42px; font-size: 12.5px; color: var(--ink3); }
+.tm-seg { flex: 1; display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--raised); }
+.tm-seg button { flex: 1; min-width: 0; height: 24px; padding: 0 2px; border: 0; border-radius: 8px; background: transparent; color: var(--ink3); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.tm-seg button:hover { color: var(--ink); }
+.tm-seg button.on { background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .12), 0 0 0 1px var(--line); }
+.tm-foot { display: flex; align-items: center; gap: 10px; padding: 2px 4px 0 10px; }
+.tm-note { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 1.4; }
+.tm-plans { flex: none; padding: 0; font-size: 12px; color: var(--ink2); }
+.tm-plans:hover { color: var(--ink); }
+.tm-refresh { flex: none; width: 28px; height: 28px; padding: 0; justify-content: center; }
+.tm-item.tm-def { padding-left: 10px; }
 
 /* ───────── Bring your own AI ───────── */
 .ag-line { font-size: 13px; }
@@ -2944,7 +2982,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-model-change:hover { text-decoration: underline; }
 .g-model-sheet { left: -4px; right: auto; top: calc(100% + 4px); width: 360px; max-width: min(calc(100vw - 32px), calc(100cqi - 24px)); font-weight: 400; transform-origin: top left; }
 .g-model-sheet.up { top: auto; bottom: calc(100% + 4px); transform-origin: bottom left; animation-name: rise-up; }
-.g-model-sheet .tm-models { max-height: var(--tm-max, min(42vh, 340px)); }
 .g-model-sheet p { margin: 2px 0 0; font-size: 13px; }
 .g-model-sheet > .btn { align-self: flex-end; }
 .g-handover { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }

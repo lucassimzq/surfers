@@ -79,34 +79,44 @@ export function ModelUsageRing({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
   );
 }
 
-/** Compact plan usage card shown inside the model picker for the active AI, with a link to all plans in Settings. */
-export function PickerUsageCard({ usage, agent, onAllPlans }: { usage: PlanUsage | undefined; agent: AgentId; onAllPlans: () => void }) {
+/** The tone class for a plan's usage: close to its limit, or at it. */
+export const usageTone = (state: 'ok' | 'warning' | 'limited' | undefined) => (state === 'limited' ? ' u-limit' : state === 'warning' ? ' u-close' : '');
+
+/** A small ring for one AI's fullest limit, toned like the chip's, for the model picker's list of AIs. */
+export function PlanRing({ pct, state }: { pct: number; state: 'ok' | 'warning' | 'limited' }) {
+  const r = 6;
+  return (
+    <svg className={'tm-ring' + usageTone(state)} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle className="tr" cx="8" cy="8" r={r} strokeWidth="2" />
+      <circle className="ar" cx="8" cy="8" r={r} strokeWidth="2" pathLength={100} strokeDasharray="100" strokeDashoffset={100 - Math.max(0, Math.min(100, pct))} />
+    </svg>
+  );
+}
+
+/** An AI's plan limits inside the model picker: one thin line each, for whichever AI you're looking at. */
+export function PickerUsageCard({ usage, agent }: { usage: PlanUsage | undefined; agent: AgentId }) {
   const now = useNow();
   const info = chipUsageInfo(usage, now, agent);
   if (!usage || !info) return null;
   const rows = limitRows(usage, now, agent);
   if (!rows.length) return null;
-  const toneCls = info.state === 'limited' ? ' u-limit' : info.state === 'warning' ? ' u-close' : '';
   return (
     <div className="tm-usage-card" data-picker-usage={agent}>
       {rows.map((r) => {
-        const rowTone = info.state === 'limited' && r.pct >= 100 ? ' u-limit' : r.pct >= 85 || (info.state === 'warning' && r.pct === info.pct) ? ' u-close' : '';
+        const tone = info.state === 'limited' && r.pct >= 100 ? ' u-limit' : r.pct >= 85 || (info.state === 'warning' && r.pct === info.pct) ? ' u-close' : '';
         return (
           <div className="tm-usage-row" key={r.name}>
             <div className="tm-usage-top">
-              <span>{r.name} · <small>{r.sub}</small></span>
-              <b className={rowTone || toneCls}>{r.pct}%</b>
+              <span className="tm-usage-n">{r.name}</span>
+              <small>{r.sub}</small>
+              <b className={tone}>{r.pct}%</b>
             </div>
-            <div className={'tm-usage-bar' + (rowTone || toneCls)}>
+            <div className={'tm-usage-bar' + tone}>
               <i style={{ width: `${Math.max(0, Math.min(100, r.pct))}%` }} />
             </div>
           </div>
         );
       })}
-      <div className="tm-usage-foot">
-        <span>{AGENTS[agent].label} plan</span>
-        <button type="button" className="linkbtn inline" onClick={onAllPlans} data-picker-all-usage>All plans →</button>
-      </div>
     </div>
   );
 }
