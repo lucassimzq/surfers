@@ -8,7 +8,6 @@ import { confirmFirst, copyText, openMenu, toast } from './menu';
 import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
 import { InstallBar, InstallWait } from './install-bar';
 import { EffortSlider, Icon, effortLabel } from './ui';
-import { ClaudeCodeUpdate } from './dialogs';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
 import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
 import { Foam } from './surf';
@@ -226,6 +225,7 @@ export function AgentMark({ id, big }: { id: AgentId; big?: boolean }) {
 /** Settings, Agents and models: one row per agent, its status, how to connect it, and the dot for the default. */
 export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   const { view, setView, load, error } = useAgents();
+  const [adding, setAdding] = useState(false);
   if (!view) {
     if (error) {
       const msg = /\bENOEXEC\b/.test(error) ? "A program file couldn't be started (it may be incomplete from an update). Try again or reinstall Claude Code." : error;
@@ -250,16 +250,26 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   }
   const act = (fn: () => Promise<AgentsView>) => ctx.run(async () => setView(await fn()));
   const setDefault = (id: AgentId) => act(() => api('POST', '/api/agents/default', { agent: id }));
+  const connected = view.agents.filter((a) => a.ready || !!a.waiting || a.broken || a.retry);
+  const rest = view.agents.filter((a) => !connected.includes(a));
+  const row = (a: (typeof view.agents)[number]) => (
+    <AgentRow key={a.id} ctx={ctx} a={a} isDefault={view.default === a.id} onDefault={() => void setDefault(a.id)} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />
+  );
   return (
     <section className="im-kind" aria-label="Your AI" data-main-agents>
       <div>
         <div className="gcap"><span>Connected AIs</span><span>Default</span></div>
         <div className="group" role="radiogroup" aria-label="Your AI">
-          {view.agents.map((a) => (
-            <AgentRow key={a.id} ctx={ctx} a={a} isDefault={view.default === a.id} onDefault={() => void setDefault(a.id)} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />
-          ))}
+          {connected.map(row)}
+          {rest.length > 0 && (
+            <button type="button" className="grow" aria-expanded={adding} onClick={() => setAdding((v) => !v)} data-add-ai>
+              <Icon name="plus" size={16} />
+              <span className="frow-name"><b>Add another AI</b></span>
+              <span className="faint">{rest.length}</span>
+            </button>
+          )}
+          {adding && rest.map(row)}
         </div>
-        {view.agents.find((a) => a.id === 'claude' && a.plan) && <ClaudeUpdateRow ctx={ctx} />}
       </div>
       <p className="ag-foot">Keys stay in {vault('your Mac Keychain')}. Plan sign-ins stay inside each AI's own program; Surfers never sees them.</p>
     </section>
@@ -731,11 +741,6 @@ function ConnectLayer({ id, name, stage, onClose, children }: { id: AgentId; nam
       </div>
     </div>
   );
-}
-
-/** Only when a newer Claude Code is out: the versions and Update, under the list, while Claude runs on your plan. */
-function ClaudeUpdateRow({ ctx }: { ctx: Ctx }) {
-  return <ClaudeCodeUpdate ctx={ctx} />;
 }
 
 /**

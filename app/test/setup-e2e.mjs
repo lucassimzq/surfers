@@ -137,9 +137,9 @@ try {
   // 6. Skip: the old empty window, and the screen stays gone after a reload.
   await page.locator('[data-setup-skip]').click();
   await screen.waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'New crew member' }).first().waitFor();
+  await page.getByRole('button', { name: /Add your first crew member|New crew member/ }).first().waitFor();
   await page.reload();
-  await page.getByRole('button', { name: 'New crew member' }).first().waitFor();
+  await page.getByRole('button', { name: /Add your first crew member|New crew member/ }).first().waitFor();
   assert.equal(await screen.count(), 0);
   console.log(`setup-e2e: passed (${engine}); screenshots in ${shots}`);
 } finally {

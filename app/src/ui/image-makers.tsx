@@ -73,7 +73,7 @@ export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; sec
     setTab(next);
     onSection?.(next === 'usage' ? 'usage' : 'models');
   };
-  const subtabs = (
+  const subtabs = ctx.acc.images ? (
     <div className="set-subtabs" role="tablist" aria-label="Connected AIs and plan usage">
       <button type="button" role="tab" aria-selected={tab === 'ai'} className={tab === 'ai' ? 'on' : ''} onClick={() => selectTab('ai')} data-settings-tab="ai">
         Connected AIs
@@ -87,7 +87,7 @@ export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; sec
         </button>
       )}
     </div>
-  );
+  ) : null;
 
   if (tab === 'usage') {
     return (
@@ -99,7 +99,12 @@ export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; sec
               <p className="set-intro">Connected AIs, default models, and live plan usage limits.</p>
             </div>
           </div>
-          {subtabs}
+          {subtabs || (
+            <button type="button" className="set-back" onClick={() => selectTab('ai')}>
+              <Icon name="back" size={14} />
+              Connected AIs
+            </button>
+          )}
           <PlanUsageGroups ctx={ctx} showEmpty />
         </div>
       </div>
