@@ -421,8 +421,8 @@ export interface FormDraftAnswer {
 
 export interface FormState {
   spec: FormSpec;
-  /** withdrawn: the agent asked a newer form in the same chat. */
-  status: 'open' | 'sent' | 'withdrawn';
+  /** withdrawn: the agent asked a newer form in the same chat. dismissed: you replied in chat instead of submitting. */
+  status: 'open' | 'sent' | 'withdrawn' | 'dismissed';
   draft?: Record<string, FormDraftAnswer>;
   /** Which step you were on, so the phone and the Mac open on the same one. */
   step?: number;

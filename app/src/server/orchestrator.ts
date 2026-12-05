@@ -1185,7 +1185,7 @@ export class Orchestrator {
       },
       {
         name: 'set_job',
-        description: "Save your job: what you do for the owner, in one or two plain sentences in their words. Only once the owner agreed to it, or asked you to change it. It shows in your Details and is sent to you every turn.",
+        description: "Save your job: what you do for the owner, in one or two plain sentences in their words. Call this right away as soon as the owner tells you what they want (or asks to change it); don't make them confirm a job description first. It shows in your Details and is sent to you every turn.",
         shape: { job: z.string().describe('One or two plain sentences, like "Keep the books for Surfers: sort expenses each month and chase missing receipts."') },
         run: async (a) => {
           const job = String(a.job || '').trim();
@@ -2955,14 +2955,14 @@ export class Orchestrator {
     return {
       name: 'ask_form',
       description:
-        "Ask the owner several questions at once as a form in the chat, instead of listing them in a message. Use it whenever you need three or more answers from the owner. Group questions into short sections; the owner pages through one section at a time and can skip any question. Pre-fill a guess only when you have real grounds and say where it came from. After calling it, end your turn with one short line: the owner's answers arrive as their next message, each under its question id.",
+        "Ask the owner 3 or more structured questions at once as a form in the chat, instead of listing them in a message. Requires at least 3 questions—never use it for 1–2 quick follow-ups or open-ended replies (just ask in plain chat, or use a [!CHOOSE] block for 2–4 fixed options). Group questions into short sections; the owner pages through one section at a time and can skip any question. Pre-fill a guess only when you have real grounds and say where it came from. After calling it, end your turn with one short line: the owner's answers arrive as their next message, each under its question id.",
       shape: formShape,
       run: async (a) => {
         const spec = normalizeSpec(a);
         const n = questionsOf(spec).length;
         // A newer form replaces one you haven't sent in the same chat.
         for (const m of this.data.messages) {
-          if (m.role === 'form' && m.form?.status === 'open' && m.projectId === where.projectId && (m.taskId || '') === (where.taskId || '')) m.form.status = 'withdrawn';
+          if (m.role === 'form' && (m.form?.status === 'open' || m.form?.status === 'dismissed') && m.projectId === where.projectId && (m.taskId || '') === (where.taskId || '')) m.form.status = 'withdrawn';
         }
         const msg = this.addMessage({ ...where, role: 'form', text: spec.title, form: { spec, status: 'open' } });
         const p = this.store.project(where.projectId);
@@ -5195,7 +5195,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       {
         name: 'create_routine',
         description:
-          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a compact Routine card in the chat.',
+          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a quiet Routine status line in the chat.',
         shape: {
           name: z.string().describe('Short plain title, e.g. "Daily Staff iOS job search"'),
           prompt: z.string().describe('Clear instructions for what each scheduled run should do'),
@@ -6144,6 +6144,18 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
     const msg = { ...m, id: newId('m'), at: Date.now() };
+    if (m.role === 'user' && !m.groupId) {
+      // Replying directly in chat supersedes any open form so it collapses quietly instead of lingering.
+      for (const x of this.data.messages) {
+        if (x.role === 'form' && x.form?.status === 'open' && x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '')) {
+          x.form.status = 'dismissed';
+        }
+      }
+      if (m.taskId) {
+        const t = this.data.tasks.find((x) => x.id === m.taskId);
+        if (t?.question?.kind === 'form') t.question = undefined;
+      }
+    }
     // You wrote while the agent is still at work (an answer to its question, say): its live steps move
     // below your message and carry on there, so what it does next reads in order.
     if (m.role === 'user') {

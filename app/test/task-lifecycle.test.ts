@@ -951,7 +951,19 @@ describe("waiting on the owner's pick", { timeout: 20_000 }, () => {
   it('keeps an open form as the question when a turn ends on it', async () => {
     const p = await project('none');
     engine.script = async (req) => {
-      await toolOf(req, 'ask_form').run({ title: 'Drawer', sections: [{ title: 'Look', questions: [{ id: 'size', label: 'How wide?', type: 'text' }] }] });
+      await toolOf(req, 'ask_form').run({
+        title: 'Drawer',
+        sections: [
+          {
+            title: 'Look',
+            questions: [
+              { id: 'size', label: 'How wide?', type: 'text' },
+              { id: 'side', label: 'Which side?', type: 'text' },
+              { id: 'pin', label: 'Keep pinned?', type: 'yesno' },
+            ],
+          },
+        ],
+      });
       req.onText(CHOICE);
       return { sessionId: 's1' };
     };

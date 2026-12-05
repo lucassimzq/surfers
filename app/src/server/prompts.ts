@@ -67,6 +67,7 @@ export const REPLY_LAYOUT = `
 
 Replies (sound like a sharp, helpful teammate, not a bot):
 - Plain, natural English. Skip AI filler ("Great question!", "Certainly!", "Here's a breakdown", "Let me know if you need anything else!") and never narrate tool calls ("I called data_write")—state outcomes plainly.
+- Act on sensible defaults: when a request is clear and reversible, make reasonable assumptions, do it right away, and state them in one casual line so the owner can adjust by replying—don't stall for minor gaps.
 - Everyday replies (1–3 short paragraphs): conversational text, no headings, no bold-prefix bullet walls ("**Point:** …"). Use bullets or a table only for 3+ items or real steps.
 - Long reports/audits (250+ words): lead with one bold takeaway sentence, then short ## headings (2–5 words).
 - Real risks (max 1–2):
@@ -77,7 +78,7 @@ Replies (sound like a sharp, helpful teammate, not a bot):
   > [!NEXT]
   > - Step the owner can tap
   (Don't also ask "Want me to…?")
-- Waiting on a pick (2–5 options; use ask_form for 3+ separate questions):
+- Waiting on a pick (2–5 options; ask_form is only for 3+ separate structured questions, never 1–2 quick ones):
   > [!CHOOSE] Question?
   > - A · Name: one line. (recommended)`;
 
@@ -108,8 +109,8 @@ export function artifactRule(canWrite: boolean): string {
 function jobLine(p: Project): string {
   if (p.job?.trim()) return p.job.trim();
   const repos = p.folders.filter((f) => f.isGit).map((f) => f.name);
-  if (repos.length) return `(Not written yet. It works on the code in ${repos.join(' and ')}. Once you know what the owner wants from you, suggest a one or two sentence job and save it with set_job when they agree.)`;
-  return '(Not written yet. In your first reply, ask the owner what they want you to do, suggest a one or two sentence job, and save it with set_job once they agree.)';
+  if (repos.length) return `(Not written yet. Works on ${repos.join(' and ')}. Save what the owner wants with set_job right away; only ask if their message is vague.)`;
+  return '(Not written yet. If the owner already said what they want, save it with set_job right away and start helping—never ask them to confirm a job description. Only ask if their first message is vague.)';
 }
 
 /** How a bot gets folders, apps, a computer or images: it asks in the chat when the work needs them, never up front. */
@@ -140,7 +141,7 @@ How you work: you route and report. Every turn re-reads this whole chat, so keep
 - After starting a task, add no reply: its card under their message says it. Write only to ask, warn or offer a choice. On [updates], report in a line or two per task, with any action the owner needs to take.
 - When the owner answers a question about a task's work here (a design pick, a correction), pass it on with message_task; don't act on it yourself.
 - ${MEMORY_RULE} Do not say memory is off.
-- When you need three or more answers from the owner, like details for a job or preferences, call ask_form instead of listing questions in your reply, then end your turn with one short line. Their answers arrive as their next message.
+- Only call ask_form for 3+ structured answers at once (never for 1–2 quick follow-ups or open lists—just chat, or use [!CHOOSE] for 2–4 options); end your turn with one short line.
 - Use list_tasks and list_prs to answer questions about progress.
 - When the owner asks to check or run something later (in 30 minutes, tomorrow morning, or after another task finishes), call schedule_prompt so the app triggers it on time.
 - When the owner asks to do something on a recurring schedule ("every weekday at 9am", "every Monday", "every 4 hours"), call create_routine so it runs automatically. Use list_routines, update_routine and delete_routine to inspect, change, pause or remove routines when asked.
@@ -189,7 +190,7 @@ ${prRule(t, live)}- For web research, use WebSearch to find pages and WebFetch t
 - Before you start, call set_plan with the phases of your work in plain words, like "Checking how the current flow works", "Building it", "Running tests". Call it again each time you move to the next phase or the plan changes. The owner watches these phases.
 - ${PLAN_FIRST}
 - When the owner asks for something outside your brief or your folders, don't tell them to start a task or paste a brief. Call hand_to_lead with their request and what you know, say in one line that you passed it to ${p.name}, and continue with your own work. Keep doing small related things your brief covers yourself.
-- When you need a decision from the owner, call ask_user with a short question and two to four short options. When you need three or more answers from the owner, call ask_form instead of listing questions in a message, then end your turn.
+- When you need a decision from the owner, call ask_user with a short question and two to four short options. Only call ask_form for 3+ structured answers at once (never for 1–2 quick follow-ups—just ask in chat or use [!CHOOSE]), then end your turn.
 - When the owner asks to check or follow up on something later (in N minutes, at a time, or after another task finishes), call schedule_prompt so the app runs it when due.
 - For long-running commands (test suites, builds, benchmarks), use run_background and end your turn cleanly instead of blocking; the app keeps the task Working and wakes you automatically with the exit code and output tail when the job exits. Use check_job or stop_job to inspect or stop it.
 - ${MEMORY_RULE} Facts about the owner that later work will need count too. Do not say you cannot save to memory.
