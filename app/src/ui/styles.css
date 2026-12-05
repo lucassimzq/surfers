@@ -48,9 +48,13 @@
   --focus: var(--work);
   --side-w: 260px; --panel-w: clamp(320px, 28vw, 400px);
   /* The top band: the traffic lights (src-tauri/src/main.rs: red light 16px from the left and 16px from the top, 14px
-     lights, so centred 23px down and spanning x 16-76), the sidebar's buttons, the chat header's pill and the split
-     panes' headers all centre on the same line, 23px down, in a 46px band. */
+     lights, so centred 23px down and spanning x 16-76) and the sidebar's buttons centre on one line, 23px down, in a
+     46px band. Full screen artifact and PR headers run under the lights, so they use it too. */
   --top-h: 46px;
+  /* The right-hand top band (owner's pick, 2026-12-05, "Down 6"): everything right of the sidebar (the chat header's
+     pill, the side panel's close button, task and thread panel titles, split artifact and PR headers) centres on its
+     own line, 29px down in a 58px band, so a 38px pill has 10px of air above it. They all share that line. */
+  --top-r: 58px;
   --divider: #E0E0DB;
   --sb-thumb: color-mix(in srgb, var(--ink3) 28%, transparent); --sb-thumb-on: color-mix(in srgb, var(--ink3) 40%, transparent);
   --ground: #EFEFEC; /* raised */
@@ -220,8 +224,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .main { container: sheet / inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--divider); overflow: hidden; position: relative; }
 .col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* Header: the back button on the left, the pill in the middle, empty on the right so the pill stays centred.
-   The 38px pill is centred in the --top-h band, level with the traffic lights. */
-.head { min-height: var(--top-h); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 14px; user-select: none; }
+   The 38px pill is centred in the --top-r band (29px down, 10px of air above it). */
+.head { min-height: var(--top-r); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 14px; user-select: none; }
 .head-side { min-width: 0; display: flex; align-items: center; }
 .head-end { justify-content: flex-end; }
 /* The header is its own layer above everything under it, so its tooltips and menus drop over the
@@ -297,10 +301,10 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .chatcol::after { content: ""; flex: none; height: 44px; margin-top: -12px; pointer-events: none; }
 /* In the sheet's own chat (a crew member's or a group's), the messages glide up behind the frosted header pill
-   and dissolve smoothly over 88px to the very top edge (--fade-s: 0px). Only the scroll area moves up: the header
+   and dissolve smoothly over 100px to the very top edge (--fade-s: 0px). Only the scroll area moves up: the header
    keeps its place (and the window drag), and .chatbody stays below it. The column starts lower so the first message
    opens clear of the pill; scroll-padding keeps jumps (flashMessage, Find) clear of it. */
-.main > .col > .chatbody > .scroll { --head-h: var(--top-h); --fade-s: 0px; --fade-t: 88px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
+.main > .col > .chatbody > .scroll { --head-h: var(--top-r); --fade-s: 0px; --fade-t: 100px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
 .main > .col > .chatbody > .scroll > .chatcol { padding-top: calc(var(--head-h) + 20px); }
 /* Open task & group thread panels get a matching smooth eased top fade under their header. */
 .g-panel .chatbody > .scroll { --fade-s: 0px; --fade-t: 32px; }
@@ -2129,7 +2133,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
   .panel-in { transition: opacity 100ms var(--e-in), visibility 0s 100ms; }
   .panel.in .panel-in { transition: opacity 100ms var(--e-out); }
 }
-.panel-top { flex: none; height: var(--top-h); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-h) / 2 - 15px) 10px 0; }
+.panel-top { flex: none; height: var(--top-r); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-r) / 2 - 15px) 10px 0; }
 .panel-id { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 20px 14px; text-align: center; }
 .panel-id .faint { font-size: 13px; }
 /* The avatar is the look setting: hovering shows a soft "Change", a click opens the faces under it. */
@@ -2402,6 +2406,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 /* Full screen runs under the traffic lights. They span x 16–76 and are centred 23px down (see --top-h), so the header
    is the --top-h band (centred level with them) and starts 14px after the green light instead of touching it. */
 .aw.aw-full .aw-head { background: var(--ground); padding: 0 14px 0 90px; }
+/* Split, the artifact sits right of the sidebar, so its header shares the right-hand band's line (--top-r). */
+.aw.aw-split .aw-head { height: var(--top-r); }
 /* Windows has its own title bar above the page, with no traffic lights to leave room for. */
 .not-mac .aw.aw-full .aw-head { padding-left: 14px; }
 .aw-head .iconbtn { width: 28px; height: 28px; }
@@ -2897,7 +2903,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-panel.g-promoted { flex: 1; width: auto; min-width: 0; animation: g-promote-in var(--d3) var(--e-out); transition: none; }
 @keyframes g-promote-in { from { opacity: .7; transform: translateX(18px); } }
 @media (prefers-reduced-motion: reduce) { .g-panel.g-promoted { animation: none; } }
-.g-phead { flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 2px; padding: 3px 8px 3px 16px; user-select: none; -webkit-user-select: none; }
+.g-phead { flex: none; min-height: var(--top-r); display: flex; align-items: center; gap: 2px; padding: 3px 8px 3px 16px; user-select: none; -webkit-user-select: none; }
 .g-phead > .iconbtn:first-child { margin-left: -8px; margin-right: 4px; }
 .g-back { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 45%; height: 32px; margin-left: -8px; margin-right: 6px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 600; cursor: pointer; }
 .g-back:hover { background: var(--raised); color: var(--ink); }
@@ -3218,7 +3224,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* Group Details right-hand side panel (#6 Model 1) */
 .g-side-panel .panel-top { justify-content: flex-start; gap: 8px; padding-left: 16px; }
-/* Both are 30px tall like the close button beside them, so they centre on the top band's line (--top-h). */
+/* Both are 30px tall like the close button beside them, so they centre on the right-hand band's line (--top-r). */
 .gp-top-lbl { font-size: 13px; font-weight: 550; line-height: 30px; color: var(--ink2); }
 .gp-back { display: inline-flex; align-items: center; gap: 5px; height: 30px; max-width: 240px; border: 0; border-radius: 10px; padding: 4px 8px 4px 4px; margin-left: -6px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 540; cursor: pointer; }
 .gp-back:hover { background: var(--raised); color: var(--ink); }
@@ -3298,8 +3304,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
    full screen (.aw.aw-full). One tab per pull request on top, then the PR's head, a summary strip, sub tabs, and the body.
    Diffs keep the .df-* line styles. Amber (wait) is checks running; red is failing; purple is merged; green is ready. */
 .prw { background: var(--bg); }
-.prw-top { position: relative; flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-.aw.aw-full .prw-top { background: var(--ground); padding-left: 90px; }
+.prw-top { position: relative; flex: none; min-height: var(--top-r); display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
+.aw.aw-full .prw-top { min-height: var(--top-h); background: var(--ground); padding-left: 90px; }
 .not-mac .aw.aw-full .prw-top { padding-left: 14px; }
 .prw-top .iconbtn { width: 28px; height: 28px; flex: none; }
 .prw-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; font-weight: 560; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
