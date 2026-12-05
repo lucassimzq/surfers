@@ -583,19 +583,24 @@ function ChoiceCard({ question, choices, state, onChoose }: { question: string; 
   const open = state?.kind === 'open' && !!onChoose;
   const picked = state?.kind === 'answered' ? matchChoice(choices, state.answer) : -1;
   return (
-    <nav className={'choose' + (open ? ' open' : '')} aria-label={question}>
+    <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
       <div className="choose-q">{open && <span className="dot" aria-label="Needs you" />}{question}</div>
-      {choices.map((c, i) => (
-        <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
-          <span className="choice-top">
-            <span className="choice-name">{c.key && <><b>{c.key}</b><span className="choice-sep"> · </span></>}<b>{c.name}</b></span>
-            {c.recommended && <span className="choice-rec">Recommended</span>}
-            {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={15} sw={1.8} /></span>}
-          </span>
-          {c.line && <span className="choice-line">{c.line}</span>}
-        </button>
-      ))}
-      {open && <button type="button" className="choice-else" onClick={(e) => window.dispatchEvent(new CustomEvent('surfers-focus-box', { detail: { from: e.currentTarget } }))}>Something else…</button>}
+      {choices.map((c, i) => {
+        const key = c.key || String.fromCharCode(65 + i);
+        return (
+          <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
+            <span className="choice-key" aria-hidden="true">{key}</span>
+            <span className="choice-body">
+              <span className="choice-top">
+                <span className="choice-name">{c.name}</span>
+                {c.recommended && <span className="choice-rec">Recommended</span>}
+                {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={14} sw={1.9} /></span>}
+              </span>
+              {c.line && <span className="choice-line">{c.line}</span>}
+            </span>
+          </button>
+        );
+      })}
     </nav>
   );
 }

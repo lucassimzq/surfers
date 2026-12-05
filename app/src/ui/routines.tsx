@@ -687,50 +687,68 @@ export function RoutinesSettings({ ctx }: { ctx: Ctx }) {
   );
 }
 
-/** Compact card shown in chat when a bot/lead creates or updates a routine. */
+const ROUTINE_ACTION_VERB: Record<string, string> = {
+  created: 'Created routine',
+  updated: 'Updated routine',
+  paused: 'Paused routine',
+  resumed: 'Resumed routine',
+};
+
+function ClockMark() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M8 4.8V8.2L10.3 9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Quiet centered status line shown in chat when a bot/lead creates or updates a routine; click expands controls. */
 export function RoutineChatCard({ ctx, m }: { ctx: Ctx; m: Message }) {
+  const [open, setOpen] = useState(false);
   const id = m.routine?.routineId;
   const r = id ? (ctx.snap.routines || []).find((x) => x.id === id) : undefined;
+  const verb = (m.routine?.action && ROUTINE_ACTION_VERB[m.routine.action]) || 'Routine';
   if (!r) {
     return (
-      <div className="rt-chat-card deleted">
-        <div className="rt-chat-strip">
-          <strong>Routine</strong>
-          <span className="faint">Removed</span>
-        </div>
-        <div className="rt-chat-body">
-          <span className="faint">{m.text}</span>
-        </div>
+      <div className="rt-line-wrap">
+        <span className="rt-line deleted">
+          <span>Removed routine</span>
+          <ClockMark />
+          <strong>{m.text}</strong>
+        </span>
       </div>
     );
   }
   return (
-    <div className="rt-chat-card">
-      <div className="rt-chat-strip">
-        <span>
-          <strong>Routine</strong> · {formatTrigger(r)}
-        </span>
-        <span className={'rt-state' + (r.enabled ? ' on' : '')}>{r.enabled ? 'Active' : 'Paused'}</span>
-      </div>
-      <div className="rt-chat-body">
-        <div className="rt-chat-title">{r.name}</div>
-        <div className="rt-chat-line">{r.prompt}</div>
-        <div className="rt-chat-meta">
-          <span>{r.enabled ? `Next: ${formatNextRun(r.nextRunAt)}` : 'Paused'}</span>
-          <span>Notify: {NOTIFY_LABEL[r.notify]}</span>
+    <div className="rt-line-wrap">
+      <button type="button" className="rt-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span>{verb}</span>
+        <ClockMark />
+        <strong>{r.name}</strong>
+      </button>
+      {open && (
+        <div className="rt-drawer">
+          <div className="rt-drawer-top">
+            <b>{r.name}</b>
+            <span className={'rt-state' + (r.enabled ? ' on' : '')}>{r.enabled ? 'Active' : 'Paused'}</span>
+          </div>
+          <div className="rt-drawer-sub">
+            {formatTrigger(r)} · {r.enabled ? `Next: ${formatNextRun(r.nextRunAt)}` : 'Paused'} · {NOTIFY_LABEL[r.notify]}
+          </div>
+          <div className="rt-actions">
+            <button type="button" className="btn small" onClick={() => runNow(ctx, r)}>
+              Run now
+            </button>
+            <button type="button" className="btn quiet small" onClick={() => toggleRoutine(ctx, r)}>
+              {r.enabled ? 'Pause' : 'Resume'}
+            </button>
+            <button type="button" className="btn quiet small" onClick={() => ctx.openBrowser()}>
+              Edit
+            </button>
+          </div>
         </div>
-        <div className="rt-actions">
-          <button type="button" className="btn small" onClick={() => runNow(ctx, r)}>
-            Run now
-          </button>
-          <button type="button" className="btn quiet small" onClick={() => toggleRoutine(ctx, r)}>
-            {r.enabled ? 'Pause' : 'Resume'}
-          </button>
-          <button type="button" className="btn quiet small" onClick={() => ctx.openBrowser()}>
-            Edit
-          </button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

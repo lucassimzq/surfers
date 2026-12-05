@@ -1644,7 +1644,11 @@ iframe.fv-pdf { display: block; width: 100%; height: 100%; border: 0; background
 .fv-wait::after { content: ''; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--ink3); border-top-color: transparent; animation: spin .8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .fv-dim, .fv-sheet { animation: none; } }
 /* Forms an agent asked (ask_form): one section per step. Fields sit on bg so they read as fields on the raised card. */
-.fm { background: var(--raised); border-radius: 16px; display: flex; flex-direction: column; max-width: 640px; }
+.fm { background: var(--raised); border-radius: 16px; display: flex; flex-direction: column; max-width: 640px; margin-bottom: 16px; }
+.fm-skipped-line { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink3); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 6px 11px; }
+.fm-skipped-line b { color: var(--ink2); font-weight: 500; }
+.fm-skipped-line button { border: 0; background: transparent; color: var(--ink2); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; padding: 0; }
+.fm-skipped-line button:hover { color: var(--ink); }
 .fm-head { padding: 16px 18px 4px; display: flex; flex-direction: column; gap: 2px; }
 .fm-head b { font-weight: 600; }
 .fm-meta { font-size: 13px; color: var(--ink3); }
@@ -1984,6 +1988,20 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .choice.picked { border-color: var(--ink); }
 .choice-else { align-self: flex-start; border: 0; background: none; color: var(--ink2); font: inherit; font-size: 14px; padding: 4px 2px 0; }
 .choice-else:hover { color: var(--ink); }
+/* Lightweight inline choice rows (> [!CHOOSE]): Grok-style lettered rows without heavy boxed buttons. */
+.choose.choose-lite { gap: 2px; padding: 12px 10px 10px; width: min(560px, 100%); }
+.choose.choose-lite .choose-q { font-size: 14px; font-weight: 500; padding: 2px 8px 6px; margin-bottom: 0; }
+.choose.choose-lite .choice { flex-direction: row; align-items: flex-start; gap: 10px; background: transparent; padding: 8px 10px; border-radius: 10px; }
+.choose.choose-lite.open .choice:hover { background: var(--hover); }
+.choose.choose-lite .choice-key { flex: none; width: 22px; height: 22px; border-radius: 6px; background: var(--hover); color: var(--ink2); font-size: 12px; font-weight: 600; display: grid; place-items: center; margin-top: 1px; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.choose.choose-lite.open .choice:hover .choice-key { background: var(--ink); color: var(--on-ink); }
+.choose.choose-lite .choice-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.choose.choose-lite .choice-name { font-weight: 500; }
+.choose.choose-lite .choice-line { font-size: 13px; color: var(--ink2); }
+.choose.choose-lite .choice-rec { font-size: 11.5px; padding: 1px 7px; }
+.choose.choose-lite .choice.picked { background: var(--hover); border-color: var(--edge); }
+.choose.choose-lite .choice.picked .choice-key { background: var(--ink); color: var(--on-ink); }
+.choose.choose-lite:not(.open) .choice:not(.picked) { opacity: .42; }
 /* The task's Next card: the decision card's look, with the agent's recommendation filled while it takes taps. */
 .choice.rec { background: var(--ink); color: var(--on-ink); }
 .choice.rec .choice-line { color: color-mix(in srgb, var(--on-ink) 72%, transparent); }
@@ -2549,30 +2567,50 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .rt-prompt-preview { margin: 0; font-size: 13px; color: var(--ink2); background: var(--raised); border-radius: 12px; padding: 10px 12px; white-space: pre-wrap; }
 .rt-warn { margin: 0; font-size: 12.5px; color: var(--sigink); background: var(--sigsoft); border-radius: 10px; padding: 8px 10px; }
 
-.rt-chat-card {
-  border: 1px solid var(--edge);
-  border-radius: 16px;
-  overflow: hidden;
-  max-width: 520px;
-  background: var(--bg);
-}
-.rt-chat-card.deleted { opacity: 0.7; }
-.rt-chat-strip {
-  background: var(--raised);
-  padding: 8px 14px;
+.rt-line-wrap {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0;
+}
+.rt-line {
+  border: 0;
+  background: transparent;
+  color: var(--ink3);
+  font: inherit;
   font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out);
+}
+.rt-line:hover { background: var(--raised); color: var(--ink2); }
+.rt-line strong { color: var(--ink2); font-weight: 500; }
+.rt-line:hover strong { color: var(--ink); }
+.rt-line svg { flex: none; opacity: 0.85; }
+.rt-line.deleted { cursor: default; opacity: 0.7; }
+.rt-line.deleted:hover { background: transparent; color: var(--ink3); }
+.rt-drawer {
+  width: min(440px, 100%);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
   color: var(--ink2);
 }
-.rt-chat-strip strong { color: var(--ink); font-weight: 600; }
+.rt-drawer-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rt-drawer-top b { color: var(--ink); font-weight: 600; font-size: 13.5px; }
+.rt-drawer-sub { font-size: 12.5px; color: var(--ink3); }
 .rt-state { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--hover); color: var(--ink2); }
 .rt-state.on { color: var(--add); background: transparent; border: 1px solid var(--edge); }
-.rt-chat-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
-.rt-chat-title { font-size: 15px; font-weight: 600; }
-.rt-chat-line { font-size: 13.5px; color: var(--ink2); }
-.rt-chat-meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--ink3); margin-bottom: 4px; }
 
 /* Granular schedule picker */
 .rt-sched-box {
