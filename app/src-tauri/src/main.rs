@@ -23,6 +23,8 @@ fn kept() -> StateFlags {
 mod update;
 
 #[cfg(target_os = "macos")]
+mod daemon;
+#[cfg(target_os = "macos")]
 mod notify;
 /// Windows-only pieces: the sidecar's job (everything it starts ends with the app) and no console windows.
 #[cfg(windows)]
@@ -55,11 +57,14 @@ fn main() {
             let _ = window.set_focus();
         }
     }));
-    let app = builder
+    let builder = builder
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(kept()).build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Sidecar(Mutex::new(None)))
-        .manage(update::Updates::default())
+        .manage(update::Updates::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(daemon::DaemonState(Mutex::new(None)));
+    let app = builder
         .setup(|app| {
             update::clean_old(app.handle());
             let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -121,15 +126,35 @@ fn main() {
             // The loading page's own address, to come back to with an error. Windows is asked by name: its web view
             // still says about:blank this early, and an error sent there showed as an empty white window.
             let loading_url = if cfg!(windows) { Url::parse("http://tauri.localhost/index.html").ok() } else { window.url().ok() };
-            std::thread::spawn(move || match start_sidecar(&handle, loading_url.clone()) {
-                Ok((child, url)) => {
-                    if let Some(port) = url.port_or_known_default() {
-                        sidecar_port.store(port, Ordering::Relaxed);
+            std::thread::spawn(move || {
+                #[cfg(target_os = "macos")]
+                if !cfg!(debug_assertions) && std::env::var("SURFERS_DAEMON").as_deref() != Ok("0") {
+                    match sidecar_paths(&handle).and_then(|(node, dir)| {
+                        let log_path = daemon::log_file_path(&handle);
+                        daemon::attach_or_start(&handle, &node, &dir, &path_env(&node), &log_path)
+                    }) {
+                        Ok((conn, url)) => {
+                            if let Some(port) = url.port_or_known_default() {
+                                sidecar_port.store(port, Ordering::Relaxed);
+                            }
+                            *handle.state::<daemon::DaemonState>().0.lock().unwrap() = Some(conn.clone());
+                            daemon::start_shell_bridge(handle.clone(), window.clone(), conn);
+                            let _ = window.navigate(url);
+                        }
+                        Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
                     }
-                    *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
-                    let _ = window.navigate(url);
+                    return;
                 }
-                Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
+                match start_sidecar(&handle, loading_url.clone()) {
+                    Ok((child, url)) => {
+                        if let Some(port) = url.port_or_known_default() {
+                            sidecar_port.store(port, Ordering::Relaxed);
+                        }
+                        *handle.state::<Sidecar>().0.lock().unwrap() = Some(child);
+                        let _ = window.navigate(url);
+                    }
+                    Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
+                }
             });
             Ok(())
         })
@@ -145,8 +170,14 @@ fn main() {
     });
 }
 
-/// Writes a line (ending in a newline) to the sidecar's stdin.
+/// Sends a shell command line to the sidecar (over HTTP in persistent daemon mode, or stdin in child mode).
 pub fn to_sidecar(app: &AppHandle, line: &str) {
+    #[cfg(target_os = "macos")]
+    if let Some(conn) = app.state::<daemon::DaemonState>().0.lock().unwrap().clone() {
+        let msg = line.to_string();
+        std::thread::spawn(move || daemon::send_command(&conn, &msg));
+        return;
+    }
     if let Some(child) = app.state::<Sidecar>().0.lock().unwrap().as_mut() {
         if let Some(stdin) = child.stdin.as_mut() {
             let _ = stdin.write_all(line.as_bytes());

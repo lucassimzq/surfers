@@ -1172,6 +1172,23 @@ export interface LiveText {
   end?: boolean;
 }
 
+/** Persistent background daemon state (Mac app). Used for drain-then-swap updates without stopping running agents. */
+export interface DaemonState {
+  /** Content hash of the running server+UI build (from build.json). */
+  buildId?: string;
+  /** True when running detached from the Mac window as a persistent background daemon. */
+  persistent?: boolean;
+  /** Set when a newer build is staged and waiting for active turns/jobs to finish before swapping. */
+  pendingUpdate?: {
+    buildId: string;
+    version?: string;
+    stagedAt: number;
+    activeCount: number;
+  };
+  /** True briefly while the daemon is handing off to the newly staged build. */
+  swapping?: boolean;
+}
+
 export interface Snapshot {
   projects: Project[];
   tasks: Task[];
@@ -1201,6 +1218,8 @@ export interface Snapshot {
   claudeCode?: ClaudeCodeState;
   /** Updates of the Mac app itself (app-update.ts): the gear's dot, its card and Settings, About read it. */
   appUpdate?: AppUpdateState;
+  /** Persistent daemon build & pending drain-swap status (Mac app). */
+  daemon?: DaemonState;
   /** Prompts waiting to be sent (queued behind a live turn, paused after Stop/restart, scheduled, or waiting on another task). */
   queued?: QueuedPrompt[];
   /** App-managed background jobs started by tasks (survive across turns and report back on exit). */
