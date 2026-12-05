@@ -26,7 +26,7 @@ import { AgentRouter, FakeEngine, type Engine } from './engine.js';
 import { CodexEngine } from './codex-engine.js';
 import { AcpEngine } from './acp-engine.js';
 import { agySignedIn } from './antigravity.js';
-import { MainAgents, findProgram, grokAuthForget, grokPlanSignedIn } from './agents.js';
+import { MainAgents, findProgram, forgetProgram, grokAuthForget, grokPlanSignedIn } from './agents.js';
 import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
@@ -148,6 +148,7 @@ export async function startApp(opts: AppOptions = {}) {
     fake: fakeMode,
     find: (a) => (a === 'claude' ? findClaude() : findProgram(a)),
     onChange: (a) => {
+      forgetProgram(a === 'antigravity' ? 'agy' : a);
       if (a === 'claude') {
         ccStatus = null;
         claudeForSdk.forget();
@@ -232,9 +233,24 @@ export async function startApp(opts: AppOptions = {}) {
   const claudeForSdk = new ClaudeForSdk(dataDir, fx);
   sdkClaudePath = () => claudeForSdk.path();
   let ccStatus: { at: number; view: ClaudeCodeView } | null = null;
+  let ccPending: Promise<ClaudeCodeView> | null = null;
+  const CC_TTL = 30_000;
+  const CC_QUICK_TTL = 60_000;
+  const askClaudeStatus = (find?: () => Promise<string | undefined>): Promise<ClaudeCodeView> => {
+    if (ccPending) return ccPending;
+    ccPending = claudeCodeStatus(find)
+      .then((view) => {
+        ccStatus = { at: Date.now(), view };
+        return view;
+      })
+      .finally(() => {
+        ccPending = null;
+      });
+    return ccPending;
+  };
   const claudeCodeNow = async () => {
-    if (!ccStatus || Date.now() - ccStatus.at > 15_000) ccStatus = { at: Date.now(), view: await claudeCodeStatus(() => claudeForSdk.installed()) };
-    return ccStatus.view;
+    if (ccStatus && Date.now() - ccStatus.at <= CC_TTL) return ccStatus.view;
+    return askClaudeStatus(() => claudeForSdk.installed());
   };
   /** Claude's row on an API key. With a key and no Claude Code anywhere, the download starts by itself. */
   async function claudeOnKey(key: boolean) {
@@ -296,12 +312,13 @@ export async function startApp(opts: AppOptions = {}) {
       if (via === 'api-key' && fakeMode && !key && process.env.SURFERS_FAKE_CLAUDE !== 'off') return { ready: true, plan: false, key, line: 'Connected · fake engine, no key needed', tone: 'ok' };
       if (via === 'api-key' && fakeMode) return { ready: key, plan: false, key, line: key ? 'Connected · Claude API key, billed per use' : 'Not connected · your Claude plan or an API key', tone: key ? 'ok' : '' };
       if (via === 'api-key') return claudeOnKey(key);
-      // Before a turn, a signed-in answer from the last 15 seconds stands (claude auth status is about 165 ms);
-      // a signed-out or broken one is asked again, so a fresh sign-in is never kept waiting.
+      // Cache signed-in answers (60 s for quick/background checks, 30 s for UI loads) and share one in-flight
+      // `claude auth status` across concurrent callers so polling never stacks duplicate CLI processes.
       let st: ClaudeCodeView;
+      const ttl = quick ? CC_QUICK_TTL : CC_TTL;
       if (fakeMode) st = fakeClaudeCode();
-      else if (quick && ccStatus?.view.signedIn && Date.now() - ccStatus.at <= 15_000) st = ccStatus.view;
-      else ccStatus = { at: Date.now(), view: (st = await claudeCodeStatus()) };
+      else if (ccStatus && (ccStatus.view.signedIn || quick) && Date.now() - ccStatus.at <= ttl) st = ccStatus.view;
+      else st = await askClaudeStatus();
       if (st.broken) {
         return { ready: false, plan: false, key, line: st.error || "Claude Code couldn't start · its program file looks incomplete. Try again or reinstall it.", tone: 'need', broken: true, error: st.error };
       }
@@ -400,9 +417,10 @@ export async function startApp(opts: AppOptions = {}) {
   fakeReport = (r) => appUpdates.report(r);
   appUpdates.start(fakeAppUpdate ? 1500 : 20_000);
   // Every connected AI's model list: asked at start (a few seconds in, from the copy on disk until then), then
-  // again whenever it's five minutes old. Checked each minute, so a Mac waking from sleep catches up at once.
+  // again whenever it's an hour old. Checked every 5 minutes so a Mac waking from sleep catches up promptly without
+  // churning background CLI checks.
   setTimeout(() => void agents.checkAll(), fakeMode ? 500 : 8_000).unref();
-  const modelsTimer = setInterval(() => void agents.checkAll(), 60_000);
+  const modelsTimer = setInterval(() => void agents.checkAll(), 5 * 60_000);
   modelsTimer.unref();
   orch.startPolling(!opts.deferChores);
   chore(() => orch.checkPrsNow());
@@ -440,7 +458,7 @@ export async function startApp(opts: AppOptions = {}) {
   const facts = () => (macInfo ||= macFacts());
   chore(() => void facts());
   relayLink.counts = async () => {
-    const [facts_, view] = await Promise.all([facts(), agents.view().catch(() => null)]);
+    const [facts_, view] = await Promise.all([facts(), agents.view(true).catch(() => null)]);
     const ais = view ? view.agents.filter((a) => a.ready).map((a) => a.id).sort() : undefined;
     return { ...facts_, ...(ais ? { ais } : {}) };
   };

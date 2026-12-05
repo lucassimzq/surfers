@@ -122,7 +122,7 @@ export DISPLAY=:1 HOME=/home/agent
 ulimit -c 0
 mkdir -p /etc/surfers && x11vnc -storepasswd "\${VNC_PASSWORD:?}" /etc/surfers/vncpass >/dev/null 2>&1
 socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222 &
-(while true; do /usr/local/bin/surfers-screen; sleep 5; done) &
+(while true; do /usr/local/bin/surfers-screen; sleep 30; done) &
 BROWSER=$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)
 pause=1
 while true; do
@@ -168,7 +168,7 @@ mkdir -p /etc/surfers && x11vnc -storepasswd "\${VNC_PASSWORD:?}" /etc/surfers/v
 # Chromium's DevTools port: scroll positions and finding text for agents. Chromium only listens on localhost, so socat forwards it.
 socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222 &
 # surfers-screen starts the display, desktop and screen server, and every few seconds starts again any that stopped.
-(while true; do /usr/local/bin/surfers-screen; sleep 5; done) &
+(while true; do /usr/local/bin/surfers-screen; sleep 30; done) &
 pause=1
 while true; do
   # No display, no Chromium: wait for it instead of failing every second.

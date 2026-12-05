@@ -1435,19 +1435,25 @@ function Badge({ n }: { n: number }) {
   );
 }
 
-/** True while the window is in front and visible, so what is on screen counts as seen. */
+/** True while the window is in front and visible, so what is on screen counts as seen. Also pauses CSS animations when unfocused/hidden. */
 function useLooking() {
   const get = () => document.visibilityState === 'visible' && document.hasFocus();
   const [on, setOn] = useState(get);
   useEffect(() => {
-    const update = () => setOn(get());
-    window.addEventListener('focus', update);
-    window.addEventListener('blur', update);
-    document.addEventListener('visibilitychange', update);
+    const sync = () => {
+      const active = get();
+      document.documentElement.classList.toggle('anim-paused', !active);
+      setOn(active);
+    };
+    sync();
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', sync);
+    document.addEventListener('visibilitychange', sync);
     return () => {
-      window.removeEventListener('focus', update);
-      window.removeEventListener('blur', update);
-      document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('blur', sync);
+      document.removeEventListener('visibilitychange', sync);
+      document.documentElement.classList.remove('anim-paused');
     };
   }, []);
   return on;

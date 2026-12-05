@@ -216,11 +216,10 @@ button, input, textarea { font: inherit; color: inherit; }
    (dialogs, menus, toasts, z-index 18 and up) still sit above it. */
 .head { position: relative; z-index: 10; }
 .head h1, .head h2 { min-width: 0; margin: 0; font-size: 15px; font-weight: 560; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The title pill: always a soft tinted capsule, frosted, because the chat's messages scroll up underneath it (see
-   .main > .col > .chatbody > .scroll). One step brighter on hover or while Details is open. */
-.head-pill { position: relative; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px 0 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 72%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); color: var(--ink); transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
+/* The title pill: soft tinted capsule above the scrolling chat (no backdrop-filter blur, which forces continuous GPU recompositing in WebKit). */
+.head-pill { position: relative; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px 0 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 92%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); color: var(--ink); transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
 .head-pill.is-task { padding: 0 14px; }
-.head-pill:hover, .head-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 82%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
+.head-pill:hover, .head-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 96%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
 .head-pill > :first-child { flex: none; }
 .head-pill > .sicon { margin-left: 2px; }
 .head-at { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 450; color: var(--ink3); white-space: pre; }
@@ -590,7 +589,7 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 @keyframes run-spin { to { transform: rotate(360deg); } }
 .run-label { flex: 1; min-width: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-ph.is-todo .run-label { color: var(--ink3); }
-.run-ph.is-live .run-label { font-weight: 500; background: linear-gradient(90deg, var(--ink3) 0%, var(--ink) 45%, var(--ink3) 90%) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: surfers-shimmer 1.8s linear infinite; }
+.run-ph.is-live .run-label { font-weight: 500; color: var(--ink); animation: surfers-shimmer 2s ease-in-out infinite; }
 .run-meta { flex: none; font-size: 13px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .run-body { margin: 2px 0 10px 33px; display: flex; flex-direction: column; gap: 8px; animation: msg-in-soft var(--d2) var(--e-out); }
 .run-think { font-size: 14px; color: var(--ink2); background: var(--raised); border-radius: 12px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }
@@ -949,8 +948,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .shimmer-text {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 15px; font-weight: 450; letter-spacing: -0.005em;
-  background: linear-gradient(90deg, var(--ink3) 0%, var(--ink3) 34%, var(--ink) 50%, var(--ink3) 66%, var(--ink3) 100%) 0 0 / 260% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent;
+  color: var(--ink2);
   animation: surfers-shimmer 2.1s ease-in-out infinite, surfers-in .22s ease-out;
 }
 .shimmer-chev { flex: none; color: var(--ink3); opacity: .4; transform: rotate(-90deg); transition: opacity var(--d1), transform var(--d2) var(--e-out); }
@@ -964,7 +962,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 }
 .activity-label.is-health { color: var(--ink2); }
 @keyframes shimmer-bob { 0%, 100% { transform: rotate(-4deg) translateY(0); } 50% { transform: rotate(3deg) translateY(-1.5px); } }
-@keyframes surfers-shimmer { from { background-position: 115% 0 } to { background-position: -115% 0 } }
+@keyframes surfers-shimmer { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @keyframes surfers-in { from { opacity: 0; transform: translateY(3px) } }
 @media (prefers-reduced-motion: reduce) {
   .shimmer-av { animation: none; }
@@ -1562,11 +1560,10 @@ button.set-li:hover { background: var(--hover); }
 .app-avatar { color: var(--ink); border-radius: 0; }
 .logo-mark { display: block; flex: none; user-select: none; }
 .avatar-svg { display: block; width: 100%; height: 100%; overflow: visible; user-select: none; }
+/* Eyes stay static at rest (infinite SVG animations force 60/120 Hz WebKit layout + GPU commits); one quick blink on hover. */
 .cat-eye { transform-box: fill-box; transform-origin: 50% 54%; }
-.cat-eye.b1 { animation: cat-blink var(--bd, 5.4s) ease-in-out var(--bdelay, 0s) infinite; }
-.cat-eye.b2 { animation: cat-dbl-blink var(--bd, 6.2s) ease-in-out var(--bdelay, 0s) infinite; }
-@keyframes cat-blink { 0%, 91%, 100% { transform: scaleY(1); } 94.5% { transform: scaleY(0.11); } 98% { transform: scaleY(1); } }
-@keyframes cat-dbl-blink { 0%, 84%, 100% { transform: scaleY(1); } 87.2% { transform: scaleY(0.11); } 90.2% { transform: scaleY(1); } 93.4% { transform: scaleY(0.11); } 96.6% { transform: scaleY(1); } }
+.prow:hover .cat-eye, .avatar:hover .cat-eye { animation: cat-blink 360ms ease-in-out 1; }
+@keyframes cat-blink { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.11); } }
 @media (prefers-reduced-motion: reduce) { .cat-eye { animation: none !important; } }
 /* Running (its lead or any of its tasks is working): a green dot on the bottom right, like an online dot. The ring is
    in the row's own colour, so the dot looks cut out of the face. Green, never yellow (yellow is Needs you only). */
@@ -2284,9 +2281,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .pr-spin { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.6px solid var(--edge); border-top-color: var(--work); animation: run-spin .8s linear infinite; }
 .pr-w.checking { color: var(--ink3); }
 /* What the app itself is doing for a task (Task.appStep): the step's words shimmer while it runs. */
-.app-step { background: linear-gradient(90deg, var(--ink3) 0%, var(--ink) 50%, var(--ink3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: app-step 1.6s linear infinite; }
-@keyframes app-step { to { background-position: -200% 0; } }
-@media (prefers-reduced-motion: reduce) { .app-step { animation: none; color: var(--ink3); background: none; } .pr-spin { animation-duration: 2s; } }
+.app-step { color: var(--ink2); animation: surfers-shimmer 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .app-step { animation: none; color: var(--ink3); } .pr-spin { animation-duration: 2s; } }
 .pr-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink3); }
 .pr-dot.ready { background: var(--add); }
 .pr-dot.wait { background: var(--wait); }
@@ -2830,9 +2826,12 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .g-replies:hover .g-replies-chev { opacity: 1; }
 .g-livechip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 9px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .g-livechip:hover { background: var(--hover); }
-.g-livedot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--add); box-shadow: 0 0 0 3px color-mix(in srgb, var(--add) 22%, transparent); animation: g-live 1.6s ease-in-out infinite; }
-@keyframes g-live { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--add) 8%, transparent); } }
+.g-livedot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--add); box-shadow: 0 0 0 3px color-mix(in srgb, var(--add) 20%, transparent); animation: g-live 1.8s ease-in-out infinite; }
+@keyframes g-live { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .g-livedot { animation: none; } }
+
+/* Pause all animations while the Mac window is unfocused or hidden so WebKit + Metal GPU can sleep at 0 FPS. */
+html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { animation-play-state: paused !important; }
 
 /* The thread panel: a twin sheet on the right of the main chat; when an artifact opens in split mode, the thread
    promotes into the left sheet (.g-promoted) and the artifact sits on its right in #artifact-split-slot. */
