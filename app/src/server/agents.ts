@@ -27,9 +27,17 @@ import type { Store } from './store.js';
 /** Codex shares OpenAI's with images; Antigravity uses the same Gemini API key as Gemini. */
 export const KEY_OF: Record<Exclude<AgentId, 'claude'>, SecretName> = { codex: 'openai', grok: 'xai', gemini: 'gemini', antigravity: 'gemini' };
 /** How old a list may get before it's asked again: models and plans change without an app update. */
-export const MODELS_FOR = 5 * 60 * 1000;
-/** A failed ask waits this long before the next try (unless asked for fresh, like the refresh button). */
-const RETRY_AFTER = 60 * 1000;
+export const MODELS_FOR = 60 * 60 * 1000;
+/** First wait after a failed ask; doubles on consecutive failures up to MAX_RETRY_AFTER. */
+export const RETRY_AFTER = 60 * 1000;
+const MAX_RETRY_AFTER = 60 * 60 * 1000;
+/** Cache TTL for slow login-shell PATH lookups (both found and missing). */
+const FIND_SHELL_TTL = 5 * 60 * 1000;
+
+/** Auth/session errors won't clear on their own: stop auto-retrying until the user signs in or clicks Refresh. */
+export function isModelAuthError(msg: string): boolean {
+  return /\b(auth(entication)?\s*required|unauthori[sz]ed|not\s+(signed|logged)\s*in|invalid\s+(api\s*key|token|credentials)|login\s+required|401)\b/i.test(msg);
+}
 
 /**
  * How an agent was connected when its list was read: a plan's list holds only what that plan allows and differs
@@ -121,14 +129,43 @@ function sh(file: string, args: string[], timeout = 10_000, env?: NodeJS.Process
   });
 }
 
-/** Finds a program: the usual install places first, then your login shell's PATH. */
+const shellFindCache = new Map<string, { at: number; path: string | undefined }>();
+const shellFindPending = new Map<string, Promise<string | undefined>>();
+
+/** Clears cached login-shell lookups (after installing/upgrading a CLI, or in tests). */
+export function forgetProgram(name?: string): void {
+  if (!name) {
+    shellFindCache.clear();
+    return;
+  }
+  const prefix = name + '\0';
+  for (const k of shellFindCache.keys()) if (k.startsWith(prefix)) shellFindCache.delete(k);
+}
+
+/** Finds a program: the usual install places first, then your login shell's PATH (cached + single-flight). */
 export async function findProgram(name: string): Promise<string | undefined> {
   for (const c of candidates(name)) if (isExecutable(c)) return c;
   // Windows has no login shell with a PATH of its own.
   if (isWin) return undefined;
+  const key = `${name}\0${process.env.PATH || ''}`;
+  const hit = shellFindCache.get(key);
+  if (hit && Date.now() - hit.at < FIND_SHELL_TTL) {
+    if (!hit.path || isExecutable(hit.path)) return hit.path;
+    shellFindCache.delete(key);
+  }
+  const inflight = shellFindPending.get(key);
+  if (inflight) return inflight;
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-  const p = (await sh(shell, ['-lc', `command -v ${name}`], 8000)).trim().split('\n').pop() || '';
-  return p && path.isAbsolute(p) && isExecutable(p) ? p : undefined;
+  const p = sh(shell, ['-lc', `command -v ${name}`], 8000)
+    .then((out) => {
+      const found = out.trim().split('\n').pop() || '';
+      const valid = found && path.isAbsolute(found) && isExecutable(found) ? found : undefined;
+      shellFindCache.set(key, { at: Date.now(), path: valid });
+      return valid;
+    })
+    .finally(() => shellFindPending.delete(key));
+  shellFindPending.set(key, p);
+  return p;
 }
 
 /** Signed in to Grok: its sign-in file exists. Only checks that it's there; the app never reads it. */
@@ -210,6 +247,10 @@ export class MainAgents {
   private asked = new Map<AgentId, number>();
   /** Why the last ask failed, until one works. */
   private failed = new Map<AgentId, string>();
+  /** Consecutive model-ask failures per agent, for exponential backoff. */
+  private failStreak = new Map<AgentId, number>();
+  /** Agents whose last model ask failed with an auth error: paused until sign-in, connection change, or manual Refresh. */
+  private authStopped = new Set<AgentId>();
   /** Fake mode (SURFERS_ENGINE=fake): Grok can be "signed in" without anything real (installs.fakeInstalled for installed). */
   private fakeState = { grokPlan: false, agyPlan: false };
   /** Antigravity's sign-in in your browser, while it runs (Cancel stops it), and why the last one failed. */
@@ -254,6 +295,8 @@ export class MainAgents {
       }
       this.asked.delete(a);
       this.failed.delete(a);
+      this.failStreak.delete(a);
+      this.authStopped.delete(a);
     }
     if (changed) this.d.onConnection?.(a, via);
     if (via) void this.refreshModels(a, changed);
@@ -289,8 +332,8 @@ export class MainAgents {
     return w.what;
   }
 
-  async view(): Promise<AgentsView> {
-    const agents = await Promise.all(AGENT_IDS.map((a) => this.one(a).catch((e) => this.failedRow(a, e))));
+  async view(quick = false): Promise<AgentsView> {
+    const agents = await Promise.all(AGENT_IDS.map((a) => this.one(a, quick).catch((e) => this.failedRow(a, e))));
     return { default: this.effectiveDefault(agents), agents };
   }
 
@@ -478,6 +521,9 @@ export class MainAgents {
 
   /** Signs in with a plan, in the agent's own program. */
   async signIn(a: AgentId): Promise<void> {
+    // Clearing auth-failure pause lets the next refresh try again once sign-in finishes.
+    this.authStopped.delete(a);
+    this.failStreak.delete(a);
     // Runs in the background: it may download Codex first. The row shows progress and any error.
     if (a === 'codex') return void this.d.openai.startSignIn().catch(() => undefined);
     if (a === 'antigravity') {
@@ -561,8 +607,17 @@ export class MainAgents {
    */
   async refreshModels(a: AgentId, fresh = false, maxAge = MODELS_FOR): Promise<AgentModel[]> {
     const got = this.models.get(a);
+    if (fresh) {
+      this.authStopped.delete(a);
+      this.failStreak.delete(a);
+    }
     if (!fresh && got && Date.now() - got.at < maxAge) return got.list;
-    if (!fresh && this.failed.has(a) && Date.now() - (this.asked.get(a) || 0) < RETRY_AFTER) return this.modelsOf(a).list;
+    if (!fresh && this.authStopped.has(a)) return this.modelsOf(a).list;
+    if (!fresh && this.failed.has(a)) {
+      const streak = this.failStreak.get(a) || 1;
+      const wait = Math.min(MAX_RETRY_AFTER, RETRY_AFTER * 2 ** Math.min(streak - 1, 6));
+      if (Date.now() - (this.asked.get(a) || 0) < wait) return this.modelsOf(a).list;
+    }
     const asking = this.asking.get(a);
     if (asking) {
       if (fresh) this.askAgain.add(a);
@@ -596,11 +651,17 @@ export class MainAgents {
         else if (a === 'antigravity' && this.d.antigravity) got.list = await this.d.antigravity.models(await this.key(a));
         if (!got.list.length) throw new Error('it listed no models');
         this.failed.delete(a);
+        this.failStreak.delete(a);
+        this.authStopped.delete(a);
       } catch (e) {
         const msg = (e as Error).message;
+        const prevErr = this.failed.get(a);
         console.log(`[agents] couldn't read ${a}'s models: ${msg}`);
         this.failed.set(a, msg);
-        askFailed = true;
+        this.failStreak.set(a, (this.failStreak.get(a) || 0) + 1);
+        if (isModelAuthError(msg)) this.authStopped.add(a);
+        // Only broadcast a change event when the failure status actually changed, avoiding feedback-loop cascades.
+        askFailed = prevErr !== msg;
       }
       // Kept only when the connection is still the one it was asked under.
       if (got.list.length && via === this.via.get(a)) {
@@ -630,9 +691,9 @@ export class MainAgents {
     return this.refreshModels('claude', fresh || (!!version && !!was && version !== was));
   }
 
-  /** Every connected agent's list, asked again when due: run every minute, so a Mac waking from sleep catches up too. */
+  /** Every connected agent's list, asked again when due: run periodically so a Mac waking from sleep catches up too. */
   async checkAll(): Promise<void> {
-    await this.view().catch(() => undefined);
+    await this.view(true).catch(() => undefined);
   }
 
   /** Can this agent take a turn now? Checked before each lead or bot turn, so a message waits instead of failing. */

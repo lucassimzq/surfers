@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { MainAgents, type AgentDeps } from '../src/server/agents';
+import { MainAgents, MODELS_FOR, RETRY_AFTER, isModelAuthError, type AgentDeps } from '../src/server/agents';
 import type { AgentModel } from '../src/shared/types';
 
 const FREE: AgentModel[] = [
@@ -104,13 +104,70 @@ describe("ChatGPT's models in MainAgents", () => {
     expect(s.told).toBe(2);
   });
 
-  it('asks again once the list is five minutes old', async () => {
+  it('asks again once the list is older than MODELS_FOR (one hour)', async () => {
     const { s, agents } = setup();
     await agents.refreshModels('codex', true);
     await agents.refreshModels('codex');
     expect(s.asks).toBe(1);
-    (agents as any).models.get('codex').at -= 5 * 60 * 1000 + 1;
+    (agents as any).models.get('codex').at -= MODELS_FOR + 1;
     await agents.refreshModels('codex');
+    expect(s.asks).toBe(2);
+  });
+
+  it('backs off exponentially on repeated non-auth failures and suppresses duplicate onChange', async () => {
+    const { s, agents } = setup();
+    const changes: string[] = [];
+    (agents as any).d.onChange = (a: string) => changes.push(a);
+    s.fail = true;
+
+    await agents.one('codex');
+    await settle();
+    expect(s.asks).toBe(1);
+    expect(changes).toEqual(['codex']);
+
+    // Within 1m backoff: skipped.
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(1);
+
+    // Past 1m: 2nd failure doubles wait to 2m and does not re-broadcast unchanged error.
+    (agents as any).asked.set('codex', Date.now() - RETRY_AFTER - 10);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(2);
+    expect(changes).toEqual(['codex']);
+
+    // At 1m + 10ms after 2nd failure: still inside 2m backoff, skipped.
+    (agents as any).asked.set('codex', Date.now() - RETRY_AFTER - 10);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(2);
+
+    // Past 2m: allowed again.
+    (agents as any).asked.set('codex', Date.now() - RETRY_AFTER * 2 - 10);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(3);
+  });
+
+  it('stops auto-retrying models on Authentication required until fresh refresh or connection change', async () => {
+    expect(isModelAuthError('Authentication required')).toBe(true);
+    expect(isModelAuthError('HTTP 401 Unauthorized')).toBe(true);
+    expect(isModelAuthError('offline')).toBe(false);
+
+    const { s, agents } = setup();
+    (agents as any).d.codex.models = async () => {
+      s.asks++;
+      throw new Error('Authentication required');
+    };
+    await agents.one('codex');
+    await settle();
+    expect(s.asks).toBe(1);
+
+    // Even hours later, background refresh stays paused on auth errors.
+    (agents as any).asked.set('codex', Date.now() - 24 * 60 * 60 * 1000);
+    await agents.refreshModels('codex');
+    expect(s.asks).toBe(1);
+
+    // Explicit fresh refresh clears the pause and tries again.
+    (agents as any).d.codex.models = async () => (s.asks++, FREE);
+    expect(await agents.refreshModels('codex', true)).toEqual(FREE);
     expect(s.asks).toBe(2);
   });
 

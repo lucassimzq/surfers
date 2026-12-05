@@ -1,9 +1,9 @@
-import { useId, type CSSProperties } from 'react';
-import { AVATAR_IDS, defaultAccessoryOf, type AvatarAccessoryId, type AvatarId } from '../shared/avatars';
+import { useId } from 'react';
+import { defaultAccessoryOf, type AvatarAccessoryId, type AvatarId } from '../shared/avatars';
 
 // Standard composable 2D surfer cat SVG (viewBox 16 17 86 86):
 // Fixed 3/4-right round mochi cat silhouette, fixed vertical pill eyes + tiny nose,
-// clean floating flat look (no background or border), organic staggered eye blink, and mix-and-match surfer accessories.
+// clean floating flat look (no background or border), hover eye blink, and mix-and-match surfer accessories.
 
 const HEAD_PATH =
   'M 59.0 39.5 ' +
@@ -56,21 +56,6 @@ const PALETTES: Record<string, BreedPalette> = {
   'snow-white': { coat: '#FFFFFF', ear: '#F5B7C0', earOuterNear: '#FFFFFF', earOuterFar: '#FFFFFF', eye: '#231E1B', nose: '#EC99A6' },
   captain: { coat: '#9A9FA8', ear: '#DFB8C0', earOuterNear: '#9A9FA8', earOuterFar: '#9A9FA8', eye: '#231E1B', nose: '#6F646B' },
 };
-
-const BLINK_TIMINGS = [
-  { cls: 'b1', dur: '5.2s', delay: '-0.8s' },
-  { cls: 'b2', dur: '6.4s', delay: '-2.6s' },
-  { cls: 'b1', dur: '4.9s', delay: '-3.9s' },
-  { cls: 'b1', dur: '5.8s', delay: '-1.5s' },
-  { cls: 'b2', dur: '6.8s', delay: '-4.7s' },
-  { cls: 'b1', dur: '5.1s', delay: '-0.3s' },
-  { cls: 'b2', dur: '5.9s', delay: '-3.1s' },
-  { cls: 'b1', dur: '6.3s', delay: '-2.0s' },
-  { cls: 'b1', dur: '5.5s', delay: '-4.2s' },
-  { cls: 'b2', dur: '6.1s', delay: '-1.1s' },
-  { cls: 'b1', dur: '5.0s', delay: '-3.4s' },
-  { cls: 'b2', dur: '6.6s', delay: '-0.6s' },
-];
 
 function BreedMarkings({ id }: { id: AvatarId }) {
   switch (id) {
@@ -343,10 +328,7 @@ export function CatSvg({ id, accessory, noBlink }: { id: AvatarId; accessory?: A
   const clipId = useId();
   const pal = PALETTES[id] || PALETTES['british-shorthair'];
   const acc = accessory ?? defaultAccessoryOf(id);
-  const idx = AVATAR_IDS.indexOf(id);
-  const bt = BLINK_TIMINGS[idx >= 0 ? idx : 0];
-  const eyeStyle = noBlink ? undefined : ({ '--bd': bt.dur, '--bdelay': bt.delay } as CSSProperties);
-  const eyeClass = noBlink ? undefined : `cat-eye ${bt.cls}`;
+  const eyeClass = noBlink ? undefined : 'cat-eye';
 
   return (
     <svg className="avatar-svg" viewBox="16 17 86 86" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -364,8 +346,8 @@ export function CatSvg({ id, accessory, noBlink }: { id: AvatarId; accessory?: A
         </g>
         <path d={INNER_EAR_NEAR} fill={pal.ear} />
         <path d={INNER_EAR_FAR} fill={pal.ear} />
-        <rect className={eyeClass} style={eyeStyle} x="54.2" y="63.0" width="7.2" height="13.8" rx="3.6" fill={pal.eye} />
-        <rect className={eyeClass} style={eyeStyle} x="76.0" y="63.0" width="6.6" height="13.6" rx="3.3" fill={pal.eye} />
+        <rect className={eyeClass} x="54.2" y="63.0" width="7.2" height="13.8" rx="3.6" fill={pal.eye} />
+        <rect className={eyeClass} x="76.0" y="63.0" width="6.6" height="13.6" rx="3.3" fill={pal.eye} />
         <path d={NOSE_PATH} fill={pal.nose} />
         <AccessoryFront id={acc} />
         {acc === 'bucket-hat' && (

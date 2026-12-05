@@ -142,11 +142,11 @@ export class Store {
   }
 
   /**
-   * How long after a change the file is saved, at most. Every save writes the whole file (about 20 ms of work at
-   * 7.5 MB), so changes in between are saved together: at most one save a second while agents work. Your own
-   * messages don't wait (saveNow).
+   * How long after a change the file is saved, at most. Every save serializes and writes the whole file (tens of ms
+   * and heavy V8 GC at 9+ MB), so streaming updates coalesce into at most one write every 5 seconds while agents work.
+   * Your own messages and shutdown don't wait (saveNow / close).
    */
-  saveEvery = 1000;
+  saveEvery = 5000;
 
   /** What changed since each reader (the phone's delta, the window's) last looked; a new reader starts at "all". */
   private dirtyBy = new Map<string, { all: boolean; ids: Map<string, Set<string>>; count: number }>();

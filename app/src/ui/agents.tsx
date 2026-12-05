@@ -51,9 +51,12 @@ let pollTimer: number | undefined;
 const agentSubs = new Set<() => void>();
 const agentsChanged = () => {
   agentSubs.forEach((f) => f());
-  // While a sign-in is under way or an AI is being asked for its models, look again shortly.
-  const busy = !!agentsView?.agents.some((a) => a.waiting || a.modelsChecking);
-  if (busy && agentUsers && pollTimer === undefined) pollTimer = window.setInterval(() => void loadAgents(), 2000);
+  // While an interactive sign-in or install is under way, look again shortly (model refreshes push over SSE).
+  const busy = !!agentsView?.agents.some((a) => a.waiting);
+  if (busy && agentUsers && pollTimer === undefined)
+    pollTimer = window.setInterval(() => {
+      if (!document.hidden) void loadAgents();
+    }, 2000);
   if ((!busy || !agentUsers) && pollTimer !== undefined) (clearInterval(pollTimer), (pollTimer = undefined));
 };
 function setAgentsView(v: AgentsView) {
