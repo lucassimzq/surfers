@@ -505,7 +505,8 @@ final class ModelTests: XCTestCase {
         }
         """
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
-        XCTAssertEqual(snap.messages.map(\.delivery), ["read", "queued", nil])
+        // The Mac still sends delivery for older phones; this phone ignores it.
+        XCTAssertEqual(snap.messages.map(\.text), ["Hi", "Next", "Legacy"])
         XCTAssertEqual(snap.queued.count, 1)
         XCTAssertEqual(snap.queued[0].text, "Follow up")
         XCTAssertEqual(snap.queued[0].paused, true)

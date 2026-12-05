@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Attachments, attachmentNote } from '../src/server/attachments';
-import { clockTime, isLongPaste, isPastedSnippet, messageTime, snippetLines } from '../src/shared/format';
+import { isLongPaste, isPastedSnippet, messageTime, snippetLines } from '../src/shared/format';
 
 async function* chunks(buf: Buffer) {
   yield buf;
@@ -36,13 +36,6 @@ describe('chat UX: video attachments & message timestamps', () => {
     expect(todayStr).not.toContain(',');
     expect(oldStr).toContain(',');
     expect(oldStr).toMatch(/23|Nov/);
-  });
-
-  it('keeps the clock time in sender heads, even for yesterday', () => {
-    const yesterday = new Date(2026, 10, 23, 20, 15, 0).getTime();
-    const s = clockTime(yesterday);
-    expect(s).toMatch(/\d{1,2}[:.]15/);
-    expect(s).not.toMatch(/Yesterday|Nov|23,/);
   });
 
   it('detects long pastes and pasted-text snippet attachments', () => {

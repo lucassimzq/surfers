@@ -62,8 +62,8 @@ afterEach(async () => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-describe('prompt control: queue, interject, stop, ticks, and bug fixes', { timeout: 20_000 }, () => {
-  it('queues multiple follow-ups while busy, lets you edit/cancel, combines remaining into one turn, and sets delivery ticks', async () => {
+describe('prompt control: queue, interject, stop, delivery state, and bug fixes', { timeout: 20_000 }, () => {
+  it('queues multiple follow-ups while busy, lets you edit/cancel, combines remaining into one turn, and sets delivery state', async () => {
     const p = await api('POST', '/api/projects', { name: 'P' });
     let releaseTurn1!: () => void;
     const turn1Done = new Promise<void>((r) => (releaseTurn1 = r));

@@ -961,7 +961,7 @@ final class AppStore {
     /// Your message as the chat will draw it once the Mac has it. `owner`: a task's bot, or a thread's group.
     nonisolated static func sendingMessage(id: String, _ text: String, files: [Attachment], in key: String, owner: String?) -> Message? {
         var raw: [String: Any] = ["id": id, "role": "user", "text": text, "at": Date().timeIntervalSince1970 * 1000,
-                                  "delivery": "queued", "attachments": files.map(\.json)]
+                                  "attachments": files.map(\.json)]
         let rest = String(key.drop { $0 != ":" }.dropFirst())
         switch String(key.prefix { $0 != ":" }) {
         case "p": raw["projectId"] = rest

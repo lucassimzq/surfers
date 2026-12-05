@@ -33,12 +33,7 @@ export function sameDay(a: number | Date, b: number | Date): boolean {
   return x.getDate() === y.getDate() && x.getMonth() === y.getMonth() && x.getFullYear() === y.getFullYear();
 }
 
-/** The clock time alone ("8:41 AM"), whatever the day: a chat's sender heads, where the day sits in the time line above. */
-export function clockTime(ts: number): string {
-  return TIME.format(ts);
-}
-
-/** Compact timestamp on one message: time only today ("8:41 AM"), date and time when older ("23 Nov, 8:41 PM"). */
+/** A message's time in its hover bar: time only today ("8:41 AM"), date and time when older ("23 Nov, 8:41 PM"). */
 export function messageTime(ts: number, now = Date.now()): string {
   const time = TIME.format(ts);
   if (sameDay(ts, now)) return time;

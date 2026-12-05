@@ -687,8 +687,6 @@ struct Message: Decodable, Identifiable, Hashable {
     var blocked: AgentBlock?
     /// For role "user": kept until an AI can take it. It sends by itself once one can.
     var waiting: Bool?
-    /// For role "user": "queued" (single tick) until the agent starts reading it, then "read" (double tick).
-    @Lenient var delivery: String?
     /// For role "assistant": a progress note, text the agent wrote between tool calls in a turn ("Now the pane UI.").
     /// It folds into the turn's worked row instead of showing as a bubble. Missing on older Macs: a normal message.
     @Lenient var progress: Bool?

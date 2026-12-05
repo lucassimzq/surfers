@@ -259,7 +259,7 @@ struct MessageList: View {
             Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
         }
         if m.id == rows.lastReply, let aboveLatestReply { aboveLatestReply }
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id), stamped: rows.stamps.contains(m.id)))
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id)))
             .equatable()
             .background {
                 // Neutral, since yellow means "needs you".
@@ -526,7 +526,7 @@ struct SameRow: View, Equatable {
     var body: some View { row }
     nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
         MainActor.assumeIsolated {
-            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.stamped == b.row.stamped
+            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread
                 && (a.row.onNext == nil) == (b.row.onNext == nil)
                 && (a.row.onPick == nil) == (b.row.onPick == nil)
                 && (a.row.onContinue == nil) == (b.row.onContinue == nil)
@@ -545,8 +545,6 @@ struct MessageRow: View {
     var quoteKey: String?
     /// Offers Reply in thread or Move to a thread (BotThreads.threadable), worked out by the chat for every row at once.
     var canThread = false
-    /// A time line sits right above this row, so your bubble doesn't say the time a second time.
-    var stamped = false
     /// In a group: the bots' names, for the orange @mention tags.
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, your messages read from the left as plain text, under your face and name.
@@ -575,6 +573,8 @@ struct MessageRow: View {
                         // Same as the Mac's Copy and Quote on your own messages.
                         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         .contextMenu {
+                            // The exact time, which the chat no longer shows under the bubble.
+                            Text(Stamp.label(Date(timeIntervalSince1970: message.at / 1000)))
                             Button("Copy", systemImage: "doc.on.doc") { store.copy(message.text) }
                             if let quoteKey {
                                 Button("Quote in reply", systemImage: "quote.opening") { store.quote(message.text, into: quoteKey) }
@@ -590,17 +590,9 @@ struct MessageRow: View {
                         .foregroundStyle(Theme.ink2)
                         .lineLimit(1)
                 }
-                HStack(spacing: 5) {
-                    if message.waiting == true { WaitingLine() }
-                    // In a feed the time is in the head over it.
-                    if Stamp.showsUnderBubble(feed: feed, stamped: stamped) {
-                        Text(Stamp.message(message.at))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(Theme.ink3)
-                    }
-                    DeliveryTicks(read: message.waiting != true && message.delivery != "queued")
+                if message.waiting == true {
+                    WaitingLine().padding(.trailing, feed ? 0 : 4)
                 }
-                .padding(.trailing, feed ? 0 : 4)
                 if inBotChat { ThreadsUnder(message: message) }
             }
             .frame(maxWidth: .infinity, alignment: feed ? .leading : .trailing)
@@ -1261,26 +1253,6 @@ private struct SnippetCard: View {
     }
 }
 
-/// WhatsApp-style single tick (sent/queued, ink3) vs double tick (read by agent, work blue).
-struct DeliveryTicks: View {
-    let read: Bool
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 10, weight: .semibold))
-            if read {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .offset(x: 4.5)
-            }
-        }
-        .padding(.trailing, read ? 4.5 : 0)
-        .foregroundStyle(read ? Theme.work : Theme.ink3)
-        .accessibilityLabel(read ? "Read by agent" : "Sent, not read yet")
-    }
-}
-
 /// Queued prompts waiting behind a live turn (or paused/scheduled/offline outbox). Hidden when empty.
 @MainActor
 struct QueueTray: View {
@@ -1882,16 +1854,7 @@ enum Stamp {
         return d.formatted(.dateTime.day().month(.abbreviated)) + ", " + time
     }
 
-    /// Whether your bubble says its own time under it. Not in a feed (the head over it has it), and not right under a
-    /// time line, which just said it.
-    static func showsUnderBubble(feed: Bool, stamped: Bool) -> Bool { !feed && !stamped }
-
-    /// The time alone ("8:48 PM"), under a stamp that already gave the day.
-    static func time(_ at: Double) -> String {
-        Date(timeIntervalSince1970: at / 1000).formatted(date: .omitted, time: .shortened)
-    }
-
-    /// Compact timestamp on one message: time only today ("8:41 AM"), date and time when older ("23 Nov, 8:41 PM").
+    /// A reply's time when you tap it: time only today ("8:41 AM"), date and time when older ("23 Nov, 8:41 PM").
     static func message(_ at: Double, now: Date = Date()) -> String {
         let d = Date(timeIntervalSince1970: at / 1000)
         let time = d.formatted(date: .omitted, time: .shortened)
@@ -2010,7 +1973,6 @@ struct SendingRows: View {
                             .padding(.vertical, 7)
                             .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                     }
-                    DeliveryTicks(read: false).padding(.trailing, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 44)

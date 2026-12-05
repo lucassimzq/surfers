@@ -8,7 +8,7 @@ import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
 import { api } from './api';
-import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
+import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyText, onMenu, openMenu, toast, type MenuItem } from './menu';
@@ -62,7 +62,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const chatKey = 'lead:' + project.id;
   const sending = usePendingSends(chatKey, ctx.snap);
   // A turn that only started tasks stays out: their cards under your message already say so (Message.quiet).
-  const all = withPending(leadMessages(ctx.snap.messages, project.id).filter((m) => !m.quiet), sending.pending, project.id, { delivery: 'queued' });
+  const all = withPending(leadMessages(ctx.snap.messages, project.id).filter((m) => !m.quiet), sending.pending, project.id);
   // Progress notes never enter the list: they fold into their turn's run, and the running turn's newest is the live line.
   const prog = progressLayout(all, !!project.leadBusy);
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
@@ -1242,25 +1242,12 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   );
 }
 
-/** Your message: attached files above the bubble, then the text and delivery ticks (✓ queued, ✓✓ read by agent). */
+/** Your message: attached files above the bubble, then the text. The time shows in the hover bar with Copy and Quote. */
 export function UserMessage({ m, className = '', onLink, thread, mentions, children }: { m: Message; className?: string; onLink: (url: string, where: 'here' | 'external') => void; thread?: ThreadAction; mentions?: string[]; children?: ReactNode }) {
   const files = m.attachments?.length ? <SentFiles projectId={m.projectId} files={m.attachments} /> : null;
-  const isRead = !m.waiting && m.delivery !== 'queued';
   // What you typed is markdown (the box formats it as you go), so it shows formatted here too.
-  const bubble = m.text ? <div className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} thread={thread} /></div> : null;
-  const meta = (
-    <span className="msg-meta">
-      {m.waiting && <span className="waiting-line" role="status">Waiting to send</span>}
-      <span className="msg-time" title={stampLabel(m.at)}>{messageTime(m.at)}</span>
-      <span
-        className={'msg-ticks' + (isRead ? ' read' : '')}
-        title={isRead ? 'Read by agent' : m.waiting ? 'Waiting to send' : 'Sent, not read yet'}
-        aria-label={isRead ? 'Read by agent' : 'Sent, not read yet'}
-      >
-        <Icon name={isRead ? 'ticks' : 'tick'} size={13} sw={1.9} />
-      </span>
-    </span>
-  );
+  const bubble = m.text ? <div className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} /></div> : null;
+  const meta = m.waiting ? <span className="waiting-line" role="status">Waiting to send</span> : null;
   return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}{meta}{children}</div>;
 }
 
@@ -1303,7 +1290,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   countDraw('task:' + taskId);
   const t = ctx.snap.tasks.find((x) => x.id === taskId);
   useComputerExpiry(t ? [t] : []);
-  const all = withPending(taskMessages(ctx.snap.messages, taskId), usePendingSends('task:' + taskId, ctx.snap).pending, t?.projectId || '', { taskId, delivery: 'queued' });
+  const all = withPending(taskMessages(ctx.snap.messages, taskId), usePendingSends('task:' + taskId, ctx.snap).pending, t?.projectId || '', { taskId });
   // Progress notes fold away, as in the lead chat. While it waits on you, what it wrote shows as it is.
   const prog = progressLayout(all, !!t?.busy && !t.question);
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
