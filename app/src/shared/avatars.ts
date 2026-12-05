@@ -1,15 +1,31 @@
-// Project and bot avatars: the 12 Surfers cats, drawn as standard composable SVGs (all 3/4 right, vertical pill eyes
-// and tiny nose, white die-cut sticker border, organic blink) paired with mix-and-match surfer accessories.
-// This file lists the breeds, accessories, name hints and fallback hash so the Mac and the phone stay in lockstep.
+// Project and bot avatars: the 12 Surfers single-color brilliant cats (all 3/4 right, vertical pill eyes,
+// organic blink, optional tonal surfer accessories — none by default) plus their matching chat bubble tones.
+// This file lists the cats, accessories, tones, name hints and fallback hash so the Mac and the phone stay in lockstep.
 
 export type AvatarId = string;
 export type AvatarAccessoryId = string;
+
+export type AvatarTone = {
+  fill: string;
+  fillLight?: string;
+  shade: string;
+  shadeLight?: string;
+  eye: string;
+  eyeLight?: string;
+  bubbleDark: string;
+  bubbleLight: string;
+  bubbleTextDark: string;
+  bubbleTextLight: string;
+  mentionDark?: string;
+  mentionLight?: string;
+};
 
 export type AvatarDef = {
   id: AvatarId;
   name: string;
   about: string;
   defaultAccessory: AvatarAccessoryId;
+  tone: AvatarTone;
 };
 
 export type AvatarAccessoryDef = {
@@ -17,21 +33,106 @@ export type AvatarAccessoryDef = {
   name: string;
 };
 
-/** Every cat breed, British Shorthair (the app's own surfer cat) first. */
+/** Every cat color, Cobalt (british-shorthair, the app's own face) first. Keeps legacy IDs for compatibility. */
 export const AVATARS: AvatarDef[] = [
-  { id: 'british-shorthair', name: 'British Shorthair', about: 'Cool-headed problem solver', defaultAccessory: 'backwards-cap' },
-  { id: 'calico', name: 'Calico', about: 'Bright ideas and creative work', defaultAccessory: 'hibiscus' },
-  { id: 'maine-coon', name: 'Maine Coon', about: 'Daily planner and quick reminders', defaultAccessory: 'beanie' },
-  { id: 'orange-tabby', name: 'Orange Tabby', about: 'Morning briefings', defaultAccessory: 'sunglasses' },
-  { id: 'siamese', name: 'Siamese', about: 'Inbox summaries and gathering', defaultAccessory: 'straw-hat' },
-  { id: 'tuxedo', name: 'Tuxedo', about: 'Budgets and side quests', defaultAccessory: 'bucket-hat' },
-  { id: 'bombay', name: 'Bombay', about: 'Sharp focus and sprints', defaultAccessory: 'goggles' },
-  { id: 'ragdoll', name: 'Ragdoll', about: 'Calm routines', defaultAccessory: 'seashell' },
-  { id: 'silver-tabby', name: 'Silver Tabby', about: 'Fast lookups and errands', defaultAccessory: 'bandana' },
-  { id: 'bengal', name: 'Bengal', about: 'Upbeat companion', defaultAccessory: 'surfboard' },
-  { id: 'abyssinian', name: 'Abyssinian', about: 'Brainstorms and language practice', defaultAccessory: 'sailor-cap' },
-  { id: 'snow-white', name: 'Turkish Angora', about: 'Check-ins and everyday habits', defaultAccessory: 'lei' },
+  {
+    id: 'british-shorthair',
+    name: 'Cobalt',
+    about: 'Cool-headed problem solver',
+    defaultAccessory: 'none',
+    tone: { fill: '#5E92FF', shade: '#3A6CD9', eye: '#091020', bubbleDark: '#355FD1', bubbleLight: '#2D55C4', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'calico',
+    name: 'Tangerine',
+    about: 'Bright ideas and creative work',
+    defaultAccessory: 'none',
+    tone: { fill: '#FF7D45', shade: '#D95823', eye: '#1A0C06', bubbleDark: '#C84B1B', bubbleLight: '#BD4416', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'maine-coon',
+    name: 'Violet',
+    about: 'Daily planner and quick reminders',
+    defaultAccessory: 'none',
+    tone: { fill: '#9B7BFF', shade: '#7454D9', eye: '#100C1A', bubbleDark: '#6944D6', bubbleLight: '#633FD1', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'orange-tabby',
+    name: 'Coral',
+    about: 'Morning briefings',
+    defaultAccessory: 'none',
+    tone: { fill: '#FF6B7E', shade: '#D94659', eye: '#1C0A0D', bubbleDark: '#C4384E', bubbleLight: '#B83046', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'siamese',
+    name: 'Mint',
+    about: 'Inbox summaries and gathering',
+    defaultAccessory: 'none',
+    tone: { fill: '#4DE0B8', shade: '#29B892', eye: '#081A15', bubbleDark: '#167A62', bubbleLight: '#137059', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'tuxedo',
+    name: 'Sky',
+    about: 'Budgets and side quests',
+    defaultAccessory: 'none',
+    tone: { fill: '#4CC3FF', shade: '#249BD6', eye: '#08141C', bubbleDark: '#1973B8', bubbleLight: '#1569AB', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'bombay',
+    name: 'Graphite',
+    about: 'Sharp focus and sprints',
+    defaultAccessory: 'none',
+    tone: { fill: '#4A4E5B', fillLight: '#6B7080', shade: '#6A6F80', shadeLight: '#4E5362', eye: '#F3F3F5', eyeLight: '#FFFFFF', bubbleDark: '#2C303A', bubbleLight: '#3B3F4C', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FF8A4F', mentionLight: '#FF8A4F' },
+  },
+  {
+    id: 'ragdoll',
+    name: 'Orchid',
+    about: 'Calm routines',
+    defaultAccessory: 'none',
+    tone: { fill: '#D57BFF', shade: '#AE52D9', eye: '#180B1F', bubbleDark: '#8F3EC0', bubbleLight: '#8435B5', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'silver-tabby',
+    name: 'Emerald',
+    about: 'Fast lookups and errands',
+    defaultAccessory: 'none',
+    tone: { fill: '#4CD97B', shade: '#2AB358', eye: '#081A0E', bubbleDark: '#1A7D41', bubbleLight: '#16733A', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'bengal',
+    name: 'Amber',
+    about: 'Upbeat companion',
+    defaultAccessory: 'none',
+    tone: { fill: '#FFA93A', shade: '#D68218', eye: '#1C1105', bubbleDark: '#A85E08', bubbleLight: '#9C5506', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'abyssinian',
+    name: 'Berry',
+    about: 'Brainstorms and language practice',
+    defaultAccessory: 'none',
+    tone: { fill: '#F25C96', shade: '#CC3771', eye: '#1C0911', bubbleDark: '#B82E66', bubbleLight: '#AD265D', bubbleTextDark: '#FFFFFF', bubbleTextLight: '#FFFFFF', mentionDark: '#FFFFFF', mentionLight: '#FFFFFF' },
+  },
+  {
+    id: 'snow-white',
+    name: 'Snow',
+    about: 'Check-ins and everyday habits',
+    defaultAccessory: 'none',
+    tone: { fill: '#F3F3F5', fillLight: '#22242A', shade: '#C8C9CE', shadeLight: '#4A4E59', eye: '#111216', eyeLight: '#F3F3F5', bubbleDark: '#F3F3F5', bubbleLight: '#141518', bubbleTextDark: '#0B0B0D', bubbleTextLight: '#FFFFFF' },
+  },
 ];
+
+export const CAPTAIN_TONE: AvatarTone = {
+  fill: '#8E94A0',
+  fillLight: '#6F7582',
+  shade: '#636975',
+  shadeLight: '#4A4F5A',
+  eye: '#141518',
+  eyeLight: '#FFFFFF',
+  bubbleDark: '#F3F3F5',
+  bubbleLight: '#141518',
+  bubbleTextDark: '#0B0B0D',
+  bubbleTextLight: '#FFFFFF',
+};
 
 export const AVATAR_ACCESSORIES: AvatarAccessoryDef[] = [
   { id: 'none', name: 'None' },
@@ -57,6 +158,7 @@ export const isAvatarAccessoryId = (a: unknown): a is AvatarAccessoryId => typeo
 
 export const avatarDef = (id: AvatarId): AvatarDef => AVATARS.find((a) => a.id === id) || AVATARS[0];
 export const avatarName = (id: AvatarId) => avatarDef(id).name;
+export const avatarTone = (id: AvatarId): AvatarTone => (id === 'captain' ? CAPTAIN_TONE : avatarDef(id).tone);
 export const defaultAccessoryOf = (id: AvatarId): AvatarAccessoryId => avatarDef(id).defaultAccessory;
 
 export const accessoryDef = (id: AvatarAccessoryId): AvatarAccessoryDef => AVATAR_ACCESSORIES.find((a) => a.id === id) || AVATAR_ACCESSORIES[0];

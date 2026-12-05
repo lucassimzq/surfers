@@ -71,6 +71,13 @@
 @media (prefers-color-scheme: dark) {
   .main, .aw.aw-split, .g-panel { --bg: #101012; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
 }
+/* Per-bot single-color cat tokens & Grok-style color-toned owner bubbles/Send button (values passed from shared/avatars.ts). */
+.avatar-svg { --c-fill: var(--c-fill-l); --c-shade: var(--c-shade-l); --c-eye: var(--c-eye-l); }
+[data-chat-tone] { --chat-bg: var(--chat-bg-l, var(--ink)); --chat-fg: var(--chat-fg-l, var(--on-ink)); --chat-mention: var(--chat-mention-l, var(--motto-on-ink)); }
+@media (prefers-color-scheme: dark) {
+  .avatar-svg { --c-fill: var(--c-fill-d); --c-shade: var(--c-shade-d); --c-eye: var(--c-eye-d); }
+  [data-chat-tone] { --chat-bg: var(--chat-bg-d, var(--ink)); --chat-fg: var(--chat-fg-d, var(--on-ink)); --chat-mention: var(--chat-mention-d, var(--motto-on-ink)); }
+}
 /* end style tokens */
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -290,7 +297,7 @@ button, input, textarea { font: inherit; color: inherit; }
 
 /* chat */
 /* Sized like a calm messenger (owner's pick, 2026-12-04): 15px text on 22px lines, so a one-line bubble is a 36px pill. */
-.bubble { align-self: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); background: var(--ink); color: var(--on-ink); border-radius: 18px; padding: 7px 14px; margin: 4px 0; font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+.bubble { align-self: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); background: var(--chat-bg, var(--ink)); color: var(--chat-fg, var(--on-ink)); border-radius: 18px; padding: 7px 14px; margin: 4px 0; font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
 .reply { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
 /* Running text stops at 640px to 820px (see --text-w), so lines stay readable in a wide column. Tables and code may use the full width. */
 .reply > :is(p, ul, ol, blockquote, h1, h2, h3, h4, hr, .callout, .next) { max-width: var(--text-w); }
@@ -545,14 +552,14 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .bubble > :is(p, ul, ol, pre, blockquote, .md-table):last-of-type { margin-bottom: 0; }
 .bubble ol, .bubble ul { margin: 0 0 6px; padding-left: 22px; }
 .bubble li > ol, .bubble li > ul { margin: 2px 0; }
-.bubble li::marker { color: color-mix(in srgb, var(--on-ink) 62%, transparent); }
-.bubble code { font: 13px var(--mono); background: color-mix(in srgb, var(--on-ink) 14%, transparent); border-radius: 10px; padding: 1px 5px; }
-.bubble pre { margin: 4px 0 6px; background: color-mix(in srgb, var(--on-ink) 10%, transparent); border-radius: 10px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
+.bubble li::marker { color: color-mix(in srgb, var(--chat-fg, var(--on-ink)) 62%, transparent); }
+.bubble code { font: 13px var(--mono); background: color-mix(in srgb, var(--chat-fg, var(--on-ink)) 14%, transparent); border-radius: 10px; padding: 1px 5px; }
+.bubble pre { margin: 4px 0 6px; background: color-mix(in srgb, var(--chat-fg, var(--on-ink)) 10%, transparent); border-radius: 10px; padding: 10px 12px; overflow-x: auto; white-space: pre; }
 .bubble pre code { background: none; padding: 0; font: 13px/1.55 var(--mono); }
-.bubble blockquote { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid color-mix(in srgb, var(--on-ink) 30%, transparent); color: color-mix(in srgb, var(--on-ink) 78%, transparent); }
+.bubble blockquote { margin: 0 0 6px; padding-left: 10px; border-left: 3px solid color-mix(in srgb, var(--chat-fg, var(--on-ink)) 30%, transparent); color: color-mix(in srgb, var(--chat-fg, var(--on-ink)) 78%, transparent); }
 .bubble a { color: inherit; text-decoration: underline; text-decoration-color: currentColor; }
 .bubble h1, .bubble h2, .bubble h3, .bubble h4 { font-size: 15px; font-weight: 650; margin: 8px 0 4px; }
-.send { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); color: var(--on-ink); display: grid; place-items: center; }
+.send { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--chat-bg, var(--ink)); color: var(--chat-fg, var(--on-ink)); display: grid; place-items: center; }
 .send:disabled { opacity: .35; cursor: default; }
 
 /* task pane */
@@ -1046,7 +1053,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"], input[type="fi
 .composer button:disabled, .aw-box button:disabled { cursor: default; }
 button:disabled, select:disabled, input:disabled, [aria-disabled="true"], label:has(input:disabled) { cursor: default; }
 /* Links inside your own (dark) bubble. */
-.bubble .lnk-btn { text-decoration-color: color-mix(in srgb, var(--on-ink) 50%, transparent); }
+.bubble .lnk-btn { text-decoration-color: color-mix(in srgb, var(--chat-fg, var(--on-ink)) 50%, transparent); }
 img, svg, a, button { -webkit-user-drag: none; }
 
 /* Right-click menus. */
@@ -2888,7 +2895,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* @mentions: orange text in group messages and in the message box while you type; the "@" list over the box. */
 /* Orange text only, no tinted box (owner's pick, 2026-11-25), mentions of you included. Inverted inside your ink bubble for contrast. */
 .mention { color: var(--motto); font-weight: 600; }
-.bubble .mention { color: var(--motto-on-ink); }
+.bubble .mention { color: var(--chat-mention, var(--motto-on-ink)); }
 /* The model a mentioned bot will run on, right after its name: a small logo and word, part of the text. Grey: its own; blue: you changed it. */
 .rich .mtag { display: inline-flex; align-items: center; gap: 4px; margin: 0 1px 0 5px; padding: 0 4px; height: 20px; vertical-align: 0; border: 0; border-radius: 10px; background: transparent; color: var(--ink3); font: 500 13px/1 var(--font); cursor: pointer; user-select: none; white-space: nowrap; }
 .rich .mtag svg { width: 12px; height: 12px; flex: none; }
