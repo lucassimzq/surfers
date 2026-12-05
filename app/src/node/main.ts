@@ -3,8 +3,11 @@
  * CLI entrypoint for surfers-node (runs on a Linux VPS, container, or Windows PC).
  *
  * Usage:
- *   surfers-node --pair 849-201 [--name "Windows Test PC"] [--relay https://relay.heysurfers.com] [--data /data]
+ *   surfers-node --pair <code from the Mac> [--name "Windows Test PC"] [--relay https://relay.heysurfers.com] [--data /data]
  *   surfers-node [--data /data] [--cdp-ports 9222,9333] [--downloads <dir>]   # reconnects using saved credentials
+ *
+ * --no-shell (or SURFERS_NODE_SHELL=0) keeps shell commands off for this run, whatever was saved at pairing and
+ * whatever a paired device asks for. The pairing code is one long word (older ones were 6 digits, "849-201").
  */
 import os from 'node:os';
 import path from 'node:path';

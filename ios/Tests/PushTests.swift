@@ -61,6 +61,20 @@ final class PushTests: XCTestCase {
 
     private let tap = UNNotificationDefaultActionIdentifier
 
+    /// Ids from a notification go into the Mac's API paths: anything but a plain id does nothing at all.
+    func testIdsThatArentPlainDoNothing() {
+        XCTAssertTrue(Push.safeId("t_708d719932c0"))
+        XCTAssertTrue(Push.safeId("p-1_A"))
+        for bad in ["", "t_1/../../state", "t_1?x=1", "t 1", "t%2F1", "t_1#", "tâ"] { XCTAssertFalse(Push.safeId(bad), bad) }
+        let bad = Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1/../../projects/p_1", askId: "q_1", id: "n")
+        XCTAssertEqual(Push.route(bad, action: Push.Action.allow), .nothing)
+        XCTAssertEqual(Push.route(bad, action: Push.Action.merge), .nothing)
+        XCTAssertEqual(Push.route(bad, action: tap), .nothing)
+        XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1?x", id: "n"), action: tap), .nothing)
+        XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", askId: "q/1", id: "n"), action: Push.Action.deny), .nothing)
+        XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", askId: "q_1", id: "n"), action: Push.Action.allow), .answer(task: "t_1", ask: "q_1", with: "Allow"))
+    }
+
     func testTapsOpenTheRightScreen() {
         XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", id: "n"), action: tap), .open(.chat(project: "p_1")))
         XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", id: "n"), action: tap), .open(.task(project: "p_1", task: "t_1")))

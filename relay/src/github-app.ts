@@ -10,7 +10,7 @@
 //                                                         "surfers-pr-nudge-v1"), delivers live or coalesces in DO.
 
 import type { DeviceRow } from './accounts';
-import { type Env, b64url, esc, fail, fromB64url, json, now, page, randomId, rateLimit, sameString, sha256b64url } from './util';
+import { type Env, b64url, esc, fail, fromB64url, json, now, page, randomId, rateLimit, readBody, sameString, sha256b64url } from './util';
 
 const FLOW_TTL_MS = 15 * 60 * 1000;
 const MAX_WEBHOOK_BYTES = 512 * 1024;
@@ -208,8 +208,9 @@ export function extractPrNudge(event: string, payload: Record<string, any>, at =
 /** POST /v1/webhooks/github: verifies GitHub HMAC signature, seals compact PR nudges E2E, and forwards to Room DO. */
 export async function receiveGitHubWebhook(env: Env, req: Request): Promise<Response> {
   if (!env.GITHUB_WEBHOOK_SECRET) return fail(503, 'github_app_not_set_up', 'GitHub webhooks are not configured.');
-  const raw = await req.text();
-  if (raw.length > MAX_WEBHOOK_BYTES) return fail(413, 'too_large', 'Webhook payload too large.');
+  // Refused before it is read when GitHub's content-length is over the limit; read only up to the limit without one.
+  const raw = await readBody(req, MAX_WEBHOOK_BYTES);
+  if (raw === null) return fail(413, 'too_large', 'Webhook payload too large.');
   const ok = await verifyGitHubSignature(env.GITHUB_WEBHOOK_SECRET, raw, req.headers.get('x-hub-signature-256'));
   if (!ok) return fail(401, 'invalid_signature', 'Invalid webhook signature.');
 

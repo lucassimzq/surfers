@@ -1,18 +1,23 @@
 // One-time pairing codes that add a device to an account without signing in on it.
-// - A remote computer (BYO VPS or Surfers Cloud): an approved device asks POST /v1/pair for a short-lived 6-digit
-//   code ("849-201"); the remote surfers-node claims it once with POST /v1/pair/claim and its X25519 public key.
+// - A remote computer (BYO VPS or Surfers Cloud): an approved device asks POST /v1/pair for a short-lived long random
+//   code; the remote surfers-node claims it once with POST /v1/pair/claim and its X25519 public key. The code is
+//   pasted inside a command, never typed. It used to be 6 digits ("849-201"), which could be guessed; a 6-digit code
+//   made before this change is still accepted until it runs out, under a limit that counts every address together.
 // - Your iPhone: the Mac's Setup asks POST /v1/pair { for: "iphone" } for a long random code and shows
 //   <relay>/join#c=<code> as a QR code. The phone's Camera opens that page, which hands the code to the app
 //   (surfers://join?c=<code>), and the app claims it. The code comes from a device that's already in, so the phone
 //   is in at once: no sign-in and no number to check. The code sits after # so it never reaches the relay's logs.
 
 import { accountView, addDevice, type AccountRow, type DeviceKind, type DeviceRow, deviceView, loginsOf, pairNumber, parseDevice, placeOf, stateOf, tellRoom } from './accounts';
-import { type Env, esc, fail, json, now, page, randomId, rateLimit, readJson, sha256b64url } from './util';
+import { type Env, esc, fail, ipKey, json, now, page, randomId, rateLimit, readJson, sha256b64url } from './util';
 
 export const PAIR_MS = 10 * 60 * 1000;
 const MAX_ACTIVE_PAIRS = 5;
-/** The iPhone's code: 24 random bytes, base64url (32 characters). Too long to guess, so it only travels by QR. */
+/** A code as it's made now: 24 random bytes, base64url (32 characters). Too long to guess. */
 const JOIN_CODE = /^[A-Za-z0-9_-]{20,64}$/;
+const HOUR = 60 * 60 * 1000;
+/** Claims with a 6-digit code, from every address together, per hour. Nothing makes those codes any more. */
+export const SHORT_CODE_CLAIMS = 100;
 
 interface PairRow {
   code_hash: string;
@@ -24,21 +29,30 @@ interface PairRow {
   kind: DeviceKind;
 }
 
-/** 6-digit numeric code formatted as "849-201" using unbiased random bytes. */
+/**
+ * A long random code. It starts with a letter or digit, so a shell or PowerShell never reads it as an option
+ * (`--pair -x…`), and it isn't all digits, which claim reads as the old short kind.
+ */
 function generateCode(): string {
-  const buf = crypto.getRandomValues(new Uint32Array(1));
-  const n = buf[0]! % 1_000_000;
-  const s = String(n).padStart(6, '0');
-  return `${s.slice(0, 3)}-${s.slice(3)}`;
+  for (;;) {
+    const code = randomId(24);
+    if (/^[A-Za-z0-9]/.test(code) && !/^[\d-]+$/.test(code)) return code;
+  }
 }
 
-/** The code as it's stored (hashed): 6 digits without the dash, or the iPhone's long code as is. Null when neither. */
+/** A 6-digit code from before codes were long, as it was stored: without its dash. Null when it isn't one. */
+const shortCode = (raw: string): string | null => {
+  const digits = raw.replace(/[\s-]/g, '');
+  return /^\d{6}$/.test(digits) ? digits : null;
+};
+
+/** The code as it's stored (hashed): an old 6-digit code without the dash, or a long code as is. Null when neither. */
 function cleanCode(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const digits = raw.replace(/[\s-]/g, '');
-  if (/^\d{6}$/.test(digits)) return digits;
+  const short = shortCode(raw);
+  if (short) return short;
   const long = raw.trim();
-  return JOIN_CODE.test(long) && !/^\d+$/.test(long) ? long : null;
+  return JOIN_CODE.test(long) ? long : null;
 }
 
 /** POST /v1/pair { name?, for? }: mints a single-use 10-minute code for a remote computer, or for your iPhone. */
@@ -62,9 +76,9 @@ export async function createPair(env: Env, me: DeviceRow, req: Request): Promise
       .run();
   }
 
-  const code = kind === 'iphone' ? randomId(24) : generateCode();
-  // Hashed as claim looks it up: the 6 digits without their dash, the long code as is (it can hold dashes).
-  const codeHash = await sha256b64url(kind === 'iphone' ? code : code.replace('-', ''));
+  // Long for both kinds: a computer's code is pasted inside a command, the iPhone's travels by QR. Hashed as it is.
+  const code = generateCode();
+  const codeHash = await sha256b64url(code);
   const expiresAt = t + PAIR_MS;
   await env.DB.prepare('INSERT INTO computer_pairs (code_hash, account_id, name, created_by, created_at, expires_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .bind(codeHash, me.account_id, name, me.id, t, expiresAt, kind)
@@ -74,12 +88,12 @@ export async function createPair(env: Env, me: DeviceRow, req: Request): Promise
 }
 
 /**
- * POST /v1/pair/claim { code, device }: surfers-node on a VPS joins as kind 'computer' with a 6-digit code, or the
- * iPhone joins as kind 'iphone' with the code from the Mac's QR. Each code adds only the kind it was made for.
+ * POST /v1/pair/claim { code, device }: surfers-node on a VPS joins as kind 'computer' with the code from its install
+ * command, or the iPhone joins as kind 'iphone' with the code from the Mac's QR. Each code adds only the kind it was
+ * made for.
  */
 export async function claimPair(env: Env, req: Request): Promise<Response> {
-  const ip = req.headers.get('cf-connecting-ip') || 'unknown';
-  if (!(await rateLimit(env, `pair:ip:${ip}`, 20, 60 * 60 * 1000))) {
+  if (!(await rateLimit(env, `pair:ip:${ipKey(req)}`, 20, HOUR))) {
     return fail(429, 'slow_down', 'Too many pairing attempts. Try again later.');
   }
 
@@ -87,6 +101,12 @@ export async function claimPair(env: Env, req: Request): Promise<Response> {
   if (!body) return fail(400, 'bad_request', 'Send JSON.');
   const clean = cleanCode(body.code);
   if (!clean) return fail(400, 'bad_code', 'Give the pairing code.');
+  // A 6-digit code has only a million values, and a new address for every guess is cheap. So those claims are
+  // counted across all addresses. Long codes are left out: nobody can guess one, and a limit everyone shares would
+  // let a stranger sending junk stop all pairing.
+  if (typeof body.code === 'string' && shortCode(body.code) && !(await rateLimit(env, 'pair:short:all', SHORT_CODE_CLAIMS, HOUR))) {
+    return fail(429, 'slow_down', 'Too many pairing attempts. Make a new code on your computer and try again.');
+  }
 
   const parsed = parseDevice(body.device);
   if (typeof parsed === 'string') return fail(400, 'bad_device', parsed);

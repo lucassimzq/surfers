@@ -1,4 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { appMessages, perList } from './per-list';
 import type { AgentId, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
 import { AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
@@ -38,7 +39,7 @@ import { progressLayout } from '../shared/progress';
 import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
-import { askedBy, botThreads, sentKey } from '../shared/bot-threads';
+import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
@@ -62,7 +63,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const chatKey = 'lead:' + project.id;
   const sending = usePendingSends(chatKey, ctx.snap);
   // A turn that only started tasks stays out: their cards under your message already say so (Message.quiet).
-  const all = withPending(leadMessages(ctx.snap.messages, project.id).filter((m) => !m.quiet), sending.pending, project.id);
+  const lead = leadMessages(ctx.snap.messages, project.id);
+  const loud = perList(lead, 'loud', () => (lead.some((m) => m.quiet) ? lead.filter((m) => !m.quiet) : lead));
+  // A long chat works on its newest part only, and on more as you scroll up (useTail).
+  const tail = useTail(chatKey, loud, newSince);
+  const all = withPending(tail.msgs, sending.pending, project.id);
   // Progress notes never enter the list: they fold into their turn's run, and the running turn's newest is the live line.
   const prog = progressLayout(all, !!project.leadBusy);
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
@@ -92,9 +97,10 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // Continue shows on a cut-off note only while nothing was said after it.
   const resumeId = msgs.length && msgs[msgs.length - 1].resume ? msgs[msgs.length - 1].id : '';
   // Artifacts show at the end of the turn that made them; the stored order stays as it happened.
-  const arts = artifactLayout(msgs);
+  const artMsgs = withEarlier(tail.before, msgs);
+  const arts = layoutAfter(tail.before, artMsgs);
   // A long chat draws its newest part, and earlier items as you scroll up.
-  const from = useShownFrom(project.id, arts.order.map((m) => m.id), box, lineBefore);
+  const from = useShownFrom(project.id, arts.order.map((m) => m.id), box, lineBefore, tail);
   // Like a group: work the bot started hangs under the message of yours that asked for it, as a thread.
   const threads = botThreads(msgs, ctx.snap.tasks.filter((t) => t.projectId === project.id));
   const startThread = (id: string) => void ctx.run(async () => ctx.openTask((await api<Task>('POST', `/api/messages/${id}/thread`)).id));
@@ -207,7 +213,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       </div>
       <div className="dock">
         <JumpDown show={away} onClick={jumpToBottom} />
-        <Pills ctx={ctx} project={project} msgs={msgs} />
+        <Pills ctx={ctx} project={project} msgs={artMsgs} />
         <QueueTray
           items={(ctx.snap.queued || []).filter((q) => q.projectId === project.id && !q.taskId)}
           tasks={ctx.snap.tasks.filter((x) => x.projectId === project.id)}
@@ -234,7 +240,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           onSchedule={(text, attachments, choice) => ctx.run(() => api('POST', `/api/projects/${project.id}/queued`, { text, attachments, ...choice }))}
         />
       </div>
-      <ArtifactWindow chat={'lead:' + project.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
+      <ArtifactWindow chat={'lead:' + project.id} msgs={artMsgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
       {/* The bot chat's PRs pill: direct open pull requests of the bot, with an optional "All open" toggle if group threads have others. */}
       <PrWorkspaceHost
         ctx={ctx}
@@ -763,6 +769,127 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
 const FIRST_ITEMS = 80;
 const MORE_ITEMS = 60;
 
+/** How many of its newest messages a long chat works on when it opens, and how many more each time you reach their top. */
+const TAIL_FIRST = 1000;
+const TAIL_MORE = 1000;
+/**
+ * Find (⌘F) looks through what is drawn, so the chat draws back to the earliest message with the words, among this
+ * many of its newest at most. Each row takes about 2.5 ms to draw: drawing the whole chat for every search, as it
+ * used to, took 11 s at 10,000 messages and never ended at 100,000. ⌘K finds older ones.
+ */
+const TAIL_FIND = 3000;
+/** A message as Find's words could match it: everything it says, without Markdown's marks. */
+const findText = (m: Message) => JSON.stringify(m).toLowerCase().replace(/[*_`~#>|\\]/g, '');
+const NO_MESSAGES: Message[] = [];
+
+/** The part of a chat the window works on: see useTail. */
+export interface Tail {
+  /** The messages from `start` on (the whole chat while it is short). */
+  msgs: Message[];
+  /** The artifacts shown before `start`: their versions still count, and the Artifacts pill still lists them. */
+  before: Message[];
+  start: number;
+  /** One more part, earlier. */
+  more: () => void;
+  /** At least from this message on. */
+  reach: (id: string) => void;
+  /**
+   * The start of the turn of the earliest message with these words, among the newest TAIL_FIND, to draw from; the
+   * part grows to hold it. Undefined when none has them.
+   */
+  findBack: (words: string) => string | undefined;
+}
+
+/**
+ * The newest part of a chat, for everything the chat works out on each redraw (which notes fold, where artifacts
+ * go, which task hangs under which message, each row's place). Those read the whole chat, so a redraw cost time
+ * with the length of the history: nothing at 1,000 messages, a third of a second at 100,000, on every reply, every
+ * part drawn while scrolling and every message sent. Now a chat of any length costs what a 1,000-message chat does.
+ * The part starts at a message of yours (the start of a turn), so a turn is never cut in two, and holds every reply
+ * you haven't seen (`since`). It stays where it started while the chat is open (replies arriving never move it); it
+ * grows when you scroll to its top, when you jump to an earlier message, and for Find.
+ */
+export function useTail(key: string, all: Message[], since?: number): Tail {
+  const [, redraw] = useState(0);
+  const at = useRef({ key: '', first: '', hint: 0, head: '' });
+  // The start of the turn message i is in (your message), looking back a little way at most.
+  const turnStart = (list: Message[], i: number) => {
+    let n = 0;
+    while (i > 0 && list[i]?.role !== 'user' && n++ < 400) i--;
+    return Math.max(0, i);
+  };
+  // Opened, or earlier messages arrived in front of a chat shown whole (the window draws from a small first copy of
+  // the state, then gets everything): the part is worked out afresh.
+  const head = all[0]?.id || '';
+  if (at.current.key !== key || (!at.current.first && all.length > TAIL_FIRST && head !== at.current.head)) {
+    let start = all.length > TAIL_FIRST ? turnStart(all, all.length - TAIL_FIRST) : 0;
+    if (since !== undefined && start > 0) {
+      let i = all.length;
+      while (i > 0 && all[i - 1].at > since) i--;
+      if (i < start) start = turnStart(all, Math.max(0, i - 10));
+    }
+    at.current = { key, first: start > 0 ? all[start].id : '', hint: start, head };
+  }
+  const cur = at.current;
+  let start = 0;
+  if (cur.first) {
+    // Messages are added at the end, so the first one is where it was; when it isn't, it is looked up.
+    start = all[cur.hint]?.id === cur.first ? cur.hint : placeOf(all, cur.first);
+    // It went away (deleted): about the same place.
+    if (start < 0) start = turnStart(all, Math.min(cur.hint, Math.max(0, all.length - 1)));
+    cur.hint = start;
+    cur.first = start > 0 ? all[start].id : '';
+  }
+  const live = useRef({ all, start });
+  live.current = { all, start };
+  const move = (to: number) => {
+    const { all, start } = live.current;
+    const next = turnStart(all, Math.max(0, to));
+    if (next >= start) return;
+    at.current = { key: at.current.key, first: next > 0 ? all[next].id : '', hint: next, head: all[0]?.id || '' };
+    redraw((n) => n + 1);
+  };
+  const msgs = useMemo(() => (start > 0 ? all.slice(start) : all), [all, start]);
+  const before = useMemo(() => {
+    if (start <= 0) return NO_MESSAGES;
+    const places = perList(all, 'artifactPlaces', () => all.flatMap((m, i) => (m.role === 'artifact' ? [i] : [])));
+    return places.filter((i) => i < start).map((i) => all[i]);
+  }, [all, start]);
+  return {
+    msgs,
+    before,
+    start,
+    more: () => move(live.current.start - TAIL_MORE),
+    reach: (id) => {
+      const i = placeOf(live.current.all, id);
+      if (i >= 0) move(i - 20);
+    },
+    findBack: (words) => {
+      const { all } = live.current;
+      const q = words.toLowerCase().replace(/[*_`~#>|\\]/g, '').trim();
+      if (!q) return undefined;
+      for (let i = Math.max(0, all.length - TAIL_FIND); i < all.length; i++) {
+        if (!findText(all[i]).includes(q)) continue;
+        const from = turnStart(all, i);
+        move(from);
+        return all[from].id;
+      }
+      return undefined;
+    },
+  };
+}
+
+/** A chat's part with the earlier artifacts in front, for what counts versions or lists artifacts. */
+const withEarlier = (before: Message[], msgs: Message[]) => (before.length ? [...before, ...msgs] : msgs);
+
+/** The artifact layout of a chat's part: versions count the earlier artifacts too, which are not shown. */
+function layoutAfter(before: Message[], artMsgs: Message[]) {
+  const layout = artifactLayout(artMsgs);
+  if (!before.length) return layout;
+  const early = new Set(before);
+  return { ...layout, order: layout.order.filter((m) => !early.has(m)) };
+}
+
 /**
  * A long chat draws only its newest items (sweep M03): it opens at the end, so the rest waits until you scroll up,
  * when earlier ones are added before you reach the top (useStickToBottom keeps the row you read where it is).
@@ -770,7 +897,9 @@ const MORE_ITEMS = 60;
  * "surfers-reveal" event: { root } for the whole chat, { id } for one message. What was drawn stays drawn.
  * Returns the index of the first item to draw.
  */
-export function useShownFrom(key: string, ids: string[], box: React.RefObject<HTMLDivElement>, need = ''): number {
+export function useShownFrom(key: string, ids: string[], box: React.RefObject<HTMLDivElement>, need = '', tail?: Tail): number {
+  const tailNow = useRef(tail);
+  tailNow.current = tail;
   // The first item drawn, kept by id: replies arriving at the end never push the oldest drawn rows out. Until you
   // scroll up, the newest FIRST_ITEMS (first is ''); if that item goes away, as many from the end as were drawn.
   const [s, setS] = useState({ key, first: '', tail: FIRST_ITEMS });
@@ -793,16 +922,36 @@ export function useShownFrom(key: string, ids: string[], box: React.RefObject<HT
     if (!el) return;
     const onScroll = () => {
       const { from, total } = live.current;
-      if (from > 0 && el.scrollTop < el.clientHeight * 1.5) grow(total - from + MORE_ITEMS);
+      if (el.scrollTop >= el.clientHeight * 1.5) return;
+      if (from > 0) grow(total - from + MORE_ITEMS);
+      // Everything the chat works on is drawn: it takes on an earlier part (useTail).
+      else if (tailNow.current?.start) tailNow.current.more();
     };
     const onReveal = (e: Event) => {
-      const d = (e as CustomEvent<{ root?: Element; id?: string }>).detail || {};
+      const d = (e as CustomEvent<{ root?: Element; id?: string; query?: string; more?: boolean }>).detail || {};
       const { total, ids } = live.current;
-      if (d.root && (d.root === el || el.contains(d.root) || d.root.contains(el))) grow(total);
-      else if (d.id) {
-        const at = ids.indexOf(d.id);
-        if (at >= 0) grow(total - at + 10);
-      }
+      // Draws from this message on; one from before the part the chat works on is taken on first (useTail).
+      const drawFrom = (id: string) => {
+        const at = ids.indexOf(id);
+        if (at >= 0) return grow(total - at + 10);
+        if (!tailNow.current?.start) return;
+        tailNow.current.reach(id);
+        window.setTimeout(() => {
+          const now = live.current;
+          const i = now.ids.indexOf(id);
+          if (i >= 0) grow(now.total - i + 10);
+        });
+      };
+      if (d.root && (d.root === el || el.contains(d.root) || d.root.contains(el))) {
+        // Find looks through what is drawn. A feed without parts draws everything; a chat draws back to the first
+        // message with the words, when Find has some (opening the bar draws nothing).
+        if (!tailNow.current) return grow(total);
+        const first = d.query ? tailNow.current.findBack(d.query) : undefined;
+        if (!first) return;
+        const at = ids.indexOf(first);
+        if (at < 0 || at < live.current.from) d.more = true;
+        drawFrom(first);
+      } else if (d.id) drawFrom(d.id);
     };
     // A press on the scroll area itself is the scroll bar: the whole chat first, so a drag runs through it like any
     // long page instead of drawing another part every few pixels.
@@ -821,7 +970,9 @@ export function useShownFrom(key: string, ids: string[], box: React.RefObject<HT
   // Too short to scroll up yet: draw more until it is.
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && from > 0 && el.scrollHeight < el.clientHeight * 2) grow(total - from + MORE_ITEMS);
+    if (!el || el.scrollHeight >= el.clientHeight * 2) return;
+    if (from > 0) grow(total - from + MORE_ITEMS);
+    else if (tail?.start) tail.more();
   });
   return from;
 }
@@ -1172,7 +1323,7 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
   const hasComputer = !!(project?.computer && onComputer);
   const livePc = hasComputer && usingComputer(task);
   // A group thread's task shows the thread's pills instead; Apps belong to the bot's own chats.
-  const hasApps = !task.threadId && botApps(ctx.snap.messages, task.projectId).length > 0;
+  const hasApps = !task.threadId && botApps(appMessages(ctx.snap.messages), task.projectId).length > 0;
   const changed = hasChanges([task]);
   if (!taskPrs(ctx.snap, task.id).length && !changed && !hasJobs && !hasApps && !hasComputer && !msgs.some((m) => m.role === 'artifact')) return null;
   return (
@@ -1290,7 +1441,9 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   countDraw('task:' + taskId);
   const t = ctx.snap.tasks.find((x) => x.id === taskId);
   useComputerExpiry(t ? [t] : []);
-  const all = withPending(taskMessages(ctx.snap.messages, taskId), usePendingSends('task:' + taskId, ctx.snap).pending, t?.projectId || '', { taskId });
+  // A long task works on its newest part only, and on more as you scroll up (useTail).
+  const tail = useTail('task:' + taskId, taskMessages(ctx.snap.messages, taskId));
+  const all = withPending(tail.msgs, usePendingSends('task:' + taskId, ctx.snap).pending, t?.projectId || '', { taskId });
   // Progress notes fold away, as in the lead chat. While it waits on you, what it wrote shows as it is.
   const prog = progressLayout(all, !!t?.busy && !t.question);
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
@@ -1301,9 +1454,10 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const { box, away, jumpToBottom } = useStickToBottom(taskId, lastSentId(msgs), '', !!t?.busy);
   useScrollbarWidth(box);
   const hasRuns = msgs.some((m) => m.role === 'run');
-  const arts = artifactLayout(msgs);
+  const artMsgs = withEarlier(tail.before, msgs);
+  const arts = layoutAfter(tail.before, artMsgs);
   // A long task draws its newest part, and earlier items as you scroll up.
-  const from = useShownFrom(taskId, arts.order.map((m) => m.id), box);
+  const from = useShownFrom(taskId, arts.order.map((m) => m.id), box, '', tail);
   if (!t) return null;
   const project = ctx.snap.projects.find((x) => x.id === t.projectId);
   const prs = taskPrs(ctx.snap, t.id);
@@ -1388,7 +1542,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
         </div>
         <div className="dock">
           <JumpDown show={away} onClick={jumpToBottom} />
-          <TaskPills ctx={ctx} task={t} msgs={msgs} onComputer={onComputer} />
+          <TaskPills ctx={ctx} task={t} msgs={artMsgs} onComputer={onComputer} />
           <QueueTray
             items={(ctx.snap.queued || []).filter((q) => q.taskId === t.id)}
             tasks={ctx.snap.tasks.filter((x) => x.projectId === t.projectId)}
@@ -1414,7 +1568,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             onSchedule={(text, attachments, choice) => ctx.run(() => api('POST', `/api/tasks/${t.id}/queued`, { text, attachments, ...choice }))}
           />
         </div>
-        <ArtifactWindow chat={'task:' + t.id} msgs={msgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(t.projectId, u, w, true)} />
+        <ArtifactWindow chat={'task:' + t.id} msgs={artMsgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(t.projectId, u, w, true)} />
         <PrWorkspaceHost
           ctx={ctx}
           chat={'task:' + t.id}

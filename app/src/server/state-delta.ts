@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { renameOver } from './platform.js';
 import type { Snapshot } from '../shared/types.js';
-import { type Dirty, newId } from './store.js';
+import { COLD_MIN, type Dirty, HOT_TAIL, newId } from './store.js';
 
 /** Collections on Snapshot that are arrays of objects with an `id: string` field, sent to the phone. */
 export const DELTA_COLLECTIONS = [
@@ -32,6 +32,8 @@ export interface CollectionDelta<T = unknown> {
 export interface StateDeltaResponse {
   full: boolean;
   cursor: string;
+  /** Window only: `state` is a first, small copy (recentState); the window asks again for everything. */
+  partial?: boolean;
   unchanged?: boolean;
   state?: Snapshot;
   collections?: Partial<Record<DeltaCollectionKey, CollectionDelta>>;
@@ -42,6 +44,25 @@ export interface StateDeltaResponse {
   values?: Record<string, unknown>;
   /** Window only: how many items each list has now, so the window can tell when its copy went wrong. */
   sizes?: Record<string, number>;
+}
+
+/**
+ * The state with each chat cut to its newest `keep` messages, for a window's first paint (/api/state/window?recent=).
+ * A chat is a lead's or bot's own, one task's, or one group thread's.
+ */
+export function recentState(data: Snapshot, keep: number): Snapshot {
+  const left = new Map<string, number>();
+  const kept: Snapshot['messages'] = [];
+  for (let i = data.messages.length - 1; i >= 0; i--) {
+    const m = data.messages[i];
+    const chat = m.threadId ? 'th:' + m.threadId : m.taskId ? 't:' + m.taskId : 'p:' + m.projectId;
+    const n = left.get(chat) ?? keep;
+    if (n <= 0) continue;
+    left.set(chat, n - 1);
+    kept.push(m);
+  }
+  kept.reverse();
+  return { ...data, messages: kept };
 }
 
 /** Top-level parts sent field by field, or as their own fields above; the window gets the rest in `values`. */
@@ -58,7 +79,12 @@ export interface TrackerOptions {
 interface CollectionBaseline {
   ids: string[];
   json: Map<string, string>;
+  /** Where each id sits in `ids`, made when first needed and kept while items are only added at the end. */
+  at?: Map<string, number>;
 }
+
+/** How many items that changed lately each list remembers, to look at them again on a change without a hint. */
+const RECENT_MAX = 400;
 
 interface Baseline {
   collections: Record<DeltaCollectionKey, CollectionBaseline>;
@@ -127,6 +153,58 @@ function captureBaseline(data: Snapshot, window = false): Baseline {
   };
 }
 
+/**
+ * The usual change, at a cost that doesn't grow with the list: nothing removed or moved, items only added at the
+ * end, and only `dirty` items may read differently. Looks at those and the new ones, and brings `prev` up to date in
+ * place. Null when the list was reordered or lost items: the full compare (diffCollection) handles that.
+ */
+function diffInPlace(prev: CollectionBaseline, nextArr: IdItem[], dirty: ReadonlySet<string>): { delta: CollectionDelta | null; next: CollectionBaseline } | null {
+  const n = prev.ids.length;
+  if (nextArr.length < n) return null;
+  for (let i = 0; i < n; i++) if (nextArr[i].id !== prev.ids[i]) return null;
+  if (!dirty.size && nextArr.length === n) return { delta: null, next: prev };
+  let at = prev.at;
+  if (!at) {
+    at = new Map();
+    for (let i = 0; i < n; i++) at.set(prev.ids[i], i);
+    // The same id twice: places by id would be wrong.
+    if (at.size !== n) return null;
+    prev.at = at;
+  }
+  // An id that is there twice: places by id would be wrong. Checked before anything is brought up to date.
+  if (nextArr.length > n) {
+    const fresh = new Set<string>();
+    for (let i = n; i < nextArr.length; i++) {
+      const id = nextArr[i].id;
+      if (at.has(id) || fresh.has(id)) return null;
+      fresh.add(id);
+    }
+  }
+  const upsert: IdItem[] = [];
+  // In the list's own order, as the full compare gives them.
+  const places: number[] = [];
+  for (const id of dirty) {
+    const i = at.get(id);
+    if (i !== undefined) places.push(i);
+  }
+  places.sort((a, b) => a - b);
+  for (const i of places) {
+    const item = nextArr[i];
+    const raw = JSON.stringify(item);
+    if (raw === prev.json.get(item.id)) continue;
+    prev.json.set(item.id, raw);
+    upsert.push(item);
+  }
+  for (let i = n; i < nextArr.length; i++) {
+    const item = nextArr[i];
+    prev.ids.push(item.id);
+    at.set(item.id, i);
+    prev.json.set(item.id, JSON.stringify(item));
+    upsert.push(item);
+  }
+  return { delta: upsert.length ? { upsert } : null, next: prev };
+}
+
 function arraysEqual(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -139,6 +217,10 @@ function arraysEqual(a: string[], b: string[]): boolean {
  * then applying `moveToEnd` (or `order`) reproduces `nextArr` identically.
  */
 function diffCollection(prev: CollectionBaseline, nextArr: IdItem[], dirty: ReadonlySet<string> | 'all' = 'all'): { delta: CollectionDelta | null; next: CollectionBaseline } {
+  if (dirty !== 'all') {
+    const quick = diffInPlace(prev, nextArr, dirty);
+    if (quick) return quick;
+  }
   const nextIds: string[] = [];
   const nextJson = new Map<string, string>();
   const upsert: IdItem[] = [];
@@ -382,16 +464,51 @@ export class StateDeltaTracker {
     return { epoch, seq };
   }
 
+  /** Per list: ids that changed lately, newest last. An agent at work keeps changing the same few items. */
+  private recent = new Map<string, Set<string>>();
+
+  /**
+   * What to look at in one list. A change without a hint (`rest`) could be anywhere: a short list is looked at
+   * whole; in a long one, the hinted items, its newest and the ones that changed lately. Whatever else changed, the
+   * store's own pass finds a moment later (Store.sweep) and hints.
+   */
+  private looksAt(key: DeltaCollectionKey, items: IdItem[], dirty: Dirty): ReadonlySet<string> | 'all' {
+    if (dirty === 'all') return 'all';
+    const hinted = dirty.get(key) || EMPTY_SET;
+    if (!dirty.rest) return hinted;
+    if (items.length <= COLD_MIN) return 'all';
+    const look = new Set(hinted);
+    for (let i = Math.max(0, items.length - HOT_TAIL); i < items.length; i++) look.add(items[i].id);
+    for (const id of this.recent.get(key) || EMPTY_SET) look.add(id);
+    return look;
+  }
+
   private advance(data: Snapshot, seq: number, dirty: Dirty): void {
     const prev = this.baseline!;
-    const nextCollections = {} as Record<DeltaCollectionKey, CollectionBaseline>;
+    let nextCollections = {} as Record<DeltaCollectionKey, CollectionBaseline>;
     const collections: Partial<Record<DeltaCollectionKey, CollectionDelta>> = {};
 
     for (const key of DELTA_COLLECTIONS) {
-      const { delta, next } = diffCollection(prev.collections[key], itemsOf(data, key), dirty === 'all' ? 'all' : dirty.get(key) || EMPTY_SET);
+      const items = itemsOf(data, key);
+      const { delta, next } = diffCollection(prev.collections[key], items, this.looksAt(key, items, dirty));
       nextCollections[key] = next;
       if (delta) collections[key] = delta;
     }
+    const remember = () => {
+    for (const [key, d] of Object.entries(collections)) {
+      if (!d.upsert?.length) continue;
+      let set = this.recent.get(key);
+      if (!set) this.recent.set(key, (set = new Set()));
+      for (const item of d.upsert as IdItem[]) {
+        set.delete(item.id);
+        set.add(item.id);
+      }
+      for (const id of set) {
+        if (set.size <= RECENT_MAX) break;
+        set.delete(id);
+      }
+    }
+    };
 
     const step: StepDelta = { fromSeq: this.lastSeq, toSeq: seq, collections };
 
@@ -413,6 +530,18 @@ export class StateDeltaTracker {
       for (const k of before.keys()) if (!nextValues.has(k)) changed[k] = null;
       if (Object.keys(changed).length) step.values = changed;
     }
+
+    // Something changed without a hint and nothing likely did: it is one of the other items (you ticked a box in an
+    // old chat, say). Looked for now, so the window shows it at once; nothing was brought up to date above.
+    if (dirty !== 'all' && dirty.rest && !Object.keys(collections).length && !step.settings && !step.usage && !step.sideOrder && !step.values) {
+      nextCollections = {} as Record<DeltaCollectionKey, CollectionBaseline>;
+      for (const key of DELTA_COLLECTIONS) {
+        const { delta, next } = diffCollection(prev.collections[key], itemsOf(data, key), 'all');
+        nextCollections[key] = next;
+        if (delta) collections[key] = delta;
+      }
+    }
+    remember();
 
     this.baseline = {
       collections: nextCollections,

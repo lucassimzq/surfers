@@ -20,7 +20,7 @@ The contract for the apps is [docs/relay-api.md](../docs/relay-api.md). The plan
 | `make relay-push-key P8=… TEAM_ID=…` | Gives the live relay the app's APNs key for iPhone notifications, once |
 | `make relay-github-app SECRET=…` | Gives the live relay the Surfers GitHub App webhook secret for instant E2E-sealed PR updates |
 
-Growth numbers: open `/admin` on the relay. Counts only: accounts, new and active accounts, days used, accounts with a Mac and an iPhone, sign-ups per day and by way in, app and system versions, and the AIs connected. Behind Cloudflare Access when `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set (see below); otherwise any user name and the password `ADMIN_PASSWORD`.
+Growth numbers: open `/admin` on the relay. Counts only: accounts, new and active accounts, days used, accounts with a Mac and an iPhone, sign-ups per day and by way in, app and system versions, and the AIs connected. Behind Cloudflare Access when `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set (see below); otherwise any user name and the password `ADMIN_PASSWORD` (10 wrong passwords in 10 minutes from one IP, then `429` for the rest of the 10 minutes).
 
 ## Put it live the first time
 
@@ -57,7 +57,7 @@ It stores `APNS_KEY`, `APNS_KEY_ID` and `APNS_TEAM_ID` as secrets. The topic is 
 
 ## Email codes
 
-The relay emails 6-digit sign-in codes (`src/email.ts`) through Cloudflare Email Service; the `send_email` binding `EMAIL` is on in `wrangler.jsonc`. Codes last 10 minutes and allow 5 tries; one address gets at most 5 codes an hour, one IP 20, and everyone together 500 a day (`vars.EMAIL_DAILY_LIMIT` changes it). Past that, or when Cloudflare says its own daily quota is used up, the apps show "busy" (`503 email_busy`).
+The relay emails 6-digit sign-in codes (`src/email.ts`) through Cloudflare Email Service; the `send_email` binding `EMAIL` is on in `wrangler.jsonc`. Codes last 10 minutes and allow 5 tries; one address gets at most 5 codes an hour, one IP 5 (an IPv6 /64 counts as one IP), and everyone together 500 a day (`vars.EMAIL_DAILY_LIMIT` changes it). Past that, or when Cloudflare says its own daily quota is used up, the apps show "busy" (`503 email_busy`).
 
 Once, before the first deploy with the binding:
 

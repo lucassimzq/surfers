@@ -509,8 +509,10 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
 
 /**
  * The same command line with its three long values (the system prompt, the MCP servers and the settings) written
- * to files in `dir` and named by path instead. Windows allows a command line of 32,767 characters and a task's
- * system prompt alone can be longer; a Mac allows far more, so only Windows needs this.
+ * to files in `dir` and named by path instead, each readable by you alone (0600). Two reasons: the MCP servers and
+ * the settings hold secrets (MCP sign-in headers, this turn's key), and on a Mac every account can read every
+ * program's command line (`ps`); and Windows allows a command line of 32,767 characters, less than a task's system
+ * prompt can be.
  */
 export function argsViaFiles(args: string[], dir: string): string[] {
   const out = [...args];
@@ -550,15 +552,14 @@ export class CliEngine implements Engine {
     const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER });
     const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers } } };
     let args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
-    // Windows: the long values go in files of this turn's own, removed when it ends (they hold the turn's token).
+    // The long values go in files of this turn's own, in a folder only you can open (mkdtemp makes it 0700), removed
+    // when the turn ends: they hold the turn's key and MCP secrets, which must not sit on a command line.
     let argDir: string | undefined;
-    if (isWin) {
-      try {
-        argDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-turn-'));
-        args = argsViaFiles(args, argDir);
-      } catch {
-        // No temp folder: try with the plain command line.
-      }
+    try {
+      argDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-turn-'));
+      args = argsViaFiles(args, argDir);
+    } catch {
+      // No temp folder: try with the plain command line.
     }
 
     let sessionId = req.sessionId;
@@ -656,7 +657,7 @@ export class CliEngine implements Engine {
       req.signal.removeEventListener('abort', stop);
       if (child && child.exitCode === null) killTree(child);
       turn.close();
-      // These files carry the turn's token: cleared even when Windows holds them a moment longer (clearTemp).
+      // These files carry the turn's key: cleared on every system, even when Windows holds them a moment longer (clearTemp).
       if (argDir) clearTemp(argDir);
     }
   }

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { appMessages } from './per-list';
 import type { Attachment, DataStoreSnapshot, Message } from '../shared/types';
 import { framedPage } from '../shared/page-frame';
 import { api, fileUrl } from './api';
@@ -350,7 +351,7 @@ export function AppsPill({ messages, projectId, chat, open, onToggle, onClose }:
   onClose: () => void;
 }) {
   const [shown, closing] = usePresence(open, 100);
-  const list = useMemo(() => botApps(messages, projectId), [messages, projectId]);
+  const list = useMemo(() => botApps(appMessages(messages), projectId), [messages, projectId]);
   if (!list.length) return null;
   return (
     <>

@@ -26,6 +26,6 @@ describe('Makefile e2e targets', () => {
   });
   it('has a target for every browser test the sweep added', () => {
     const names = targets.map((t) => t.name);
-    for (const n of ['chat-pin-e2e', 'chat-send-e2e', 'chat-scroll-e2e', 'group-squeeze-e2e', 'panel-perf-e2e', 'find-e2e', 'progress-e2e', 'long-chat-scroll-e2e', 'chat-jump-e2e', 'window-e2e', 'speed-e2e', 'lifecycle-e2e', 'local-models-e2e', 'live-reply-e2e', 'review-e2e']) expect(names).toContain(n);
+    for (const n of ['chat-pin-e2e', 'chat-send-e2e', 'chat-scroll-e2e', 'group-squeeze-e2e', 'panel-perf-e2e', 'find-e2e', 'progress-e2e', 'long-chat-scroll-e2e', 'chat-jump-e2e', 'window-e2e', 'speed-e2e', 'scale-e2e', 'lifecycle-e2e', 'local-models-e2e', 'live-reply-e2e', 'review-e2e']) expect(names).toContain(n);
   });
 });

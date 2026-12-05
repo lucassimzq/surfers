@@ -109,8 +109,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .scrolling::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); }
 ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--sb-thumb-on); }
 /* While a dialog is open (Settings, New bot…), scroll bars behind it stay hidden. The Mac app (WebKit) draws a
-   scrolling area's bar on its own layer, over the dialog, whenever the chat behind scrolls (a reply streaming in). */
-.app:has(.backdrop) :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { background-color: transparent; }
+   scrolling area's bar on its own layer, over the dialog, whenever the chat behind scrolls (a reply streaming in).
+   A class set by the backdrop (backdrop.ts), not :has(.backdrop): with :has() the Windows app restyled the whole
+   window on every element added anywhere. */
+html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { background-color: transparent; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .mono { font-family: var(--mono); font-size: 13px; }
 .muted { color: var(--ink2); }

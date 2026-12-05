@@ -203,6 +203,12 @@ enum Push {
         case nothing
     }
 
+    /// An id as the Mac makes them: letters, digits, "_" and "-" only. Anything else ("../", "?", "%2F") could turn a
+    /// path like /api/tasks/<id>/answer into another one.
+    static func safeId(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { c in (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c) || c == 95 || c == 45 }
+    }
+
     /// Plain taps on a notification open its screen.
     static func target(_ p: Payload) -> Target {
         guard let task = p.taskId else { return .chat(project: p.projectId) }
@@ -211,6 +217,8 @@ enum Push {
 
     /// `action` is the button id, or UNNotificationDefaultActionIdentifier / UNNotificationDismissActionIdentifier.
     static func route(_ p: Payload, action: String) -> Outcome {
+        // Its ids go into the Mac's API paths and the screens' routes: one that isn't a plain id does nothing.
+        guard safeId(p.projectId), p.taskId.map(safeId) ?? true, p.askId.map(safeId) ?? true else { return .nothing }
         switch action {
         case Action.allow, Action.deny:
             guard let task = p.taskId, let ask = p.askId else { return .open(target(p)) }

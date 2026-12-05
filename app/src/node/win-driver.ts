@@ -206,6 +206,24 @@ export function safeWinFileName(raw: unknown): string {
   return s;
 }
 
+/**
+ * How Windows opens a file or a web address with its default app. PowerShell reads the value from an environment
+ * variable and hands it to the shell's "open": `Invoke-Item -LiteralPath` for a file, `Start-Process` for an
+ * address. The value is never part of a command line, so nothing in it (`&`, `|`, `^`, quotes) is read as a
+ * command. It used to go through `cmd /c start "" <value>`, where a file named `x&calc.exe` ran calc.exe.
+ */
+export function winOpenLine(target: string, kind: 'file' | 'url'): { file: string; args: string[]; env: Record<string, string> } {
+  const script = kind === 'file' ? 'Invoke-Item -LiteralPath $env:SURFERS_OPEN_TARGET' : 'Start-Process -FilePath $env:SURFERS_OPEN_TARGET';
+  return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', script], env: { SURFERS_OPEN_TARGET: target } };
+}
+
+function runWinOpen(target: string, kind: 'file' | 'url'): Promise<void> {
+  const line = winOpenLine(target, kind);
+  return new Promise<void>((resolve, reject) => {
+    execFile(line.file, line.args, { env: { ...process.env, ...line.env }, windowsHide: true, timeout: 15_000 }, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
 /** Chooses the shell for computer_exec on Windows: Git Bash if installed, else PowerShell (overridable via SURFERS_NODE_SHELL). */
 export function winShellLine(command: string, opts: { pref?: string; bash?: string } = {}): { file: string; args: string[]; verbatim?: boolean } {
   const pref = (opts.pref || process.env.SURFERS_NODE_SHELL || '').trim().toLowerCase();
@@ -682,6 +700,8 @@ export class PowerShellWinBridge implements WinBridge {
 export interface WindowsDriverOpts {
   name: string;
   shell: boolean;
+  /** Started with --no-shell: shell stays off, and configure can't turn it on. */
+  shellLocked?: boolean;
   viewport: SandboxViewport;
   dataDir?: string;
   downloadsDir?: string;
@@ -697,6 +717,7 @@ export interface WindowsDriverOpts {
 export class WindowsDesktopDriver implements NodeDriver {
   private name: string;
   private shell: boolean;
+  private shellLocked: boolean;
   private viewport: SandboxViewport;
   private dataDir: string;
   private downloadsDir: string;
@@ -712,7 +733,8 @@ export class WindowsDesktopDriver implements NodeDriver {
 
   constructor(opts: WindowsDriverOpts) {
     this.name = opts.name;
-    this.shell = opts.shell;
+    this.shellLocked = !!opts.shellLocked;
+    this.shell = opts.shell && !this.shellLocked;
     this.viewport = opts.viewport;
     this.dataDir = opts.dataDir || path.join(os.homedir(), '.surfers-node');
     this.downloadsDir = opts.downloadsDir || path.join(os.homedir(), 'Downloads');
@@ -752,7 +774,7 @@ export class WindowsDesktopDriver implements NodeDriver {
   }
 
   async configure(patch: { shell?: boolean; viewport?: SandboxViewport }): Promise<NodeInfo> {
-    if (patch.shell !== undefined) this.shell = !!patch.shell;
+    if (patch.shell !== undefined && !this.shellLocked) this.shell = !!patch.shell;
     if (patch.viewport && VIEWPORTS.includes(patch.viewport)) {
       this.viewport = patch.viewport;
       this.lastDims = null;
@@ -868,21 +890,13 @@ export class WindowsDesktopDriver implements NodeDriver {
       child.unref();
       return;
     }
-    await new Promise<void>((resolve, reject) => {
-      execFile(process.env.comspec || 'cmd.exe', ['/d', '/s', '/c', 'start', '', url], { windowsHide: true, timeout: 10_000 }, (err) => {
-        if (err) return reject(err);
-        resolve();
-      });
-    });
+    // No Chrome or Edge found: the default browser. Only a web address, since "open" would run anything else.
+    if (!/^https?:\/\//i.test(url)) throw httpError(400, 'Only http and https addresses');
+    await runWinOpen(url, 'url');
   }
 
   private async defaultOpenFile(fullPath: string): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      execFile(process.env.comspec || 'cmd.exe', ['/d', '/s', '/c', 'start', '', fullPath], { windowsHide: true, timeout: 10_000 }, (err) => {
-        if (err) return reject(err);
-        resolve();
-      });
-    });
+    await runWinOpen(fullPath, 'file');
   }
 
   private desktop(): Desktop {

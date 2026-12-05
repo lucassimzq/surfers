@@ -4899,7 +4899,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const q: QueuedPrompt = { ...item, id: newId('qp'), createdAt: Date.now() };
     (this.data.queued ||= []).push(q);
     this.store.changed();
-    this.store.saveNow();
+    this.store.keepNow('queued', q);
     return q;
   }
 
@@ -5211,9 +5211,13 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     }
   }
 
-  /** Fires a webhook-triggered routine by token (local endpoint) or routineId (from Relay). */
+  /**
+   * Fires a webhook-triggered routine by its secret token (the local endpoint and the Relay both send it).
+   * A routine id alone starts nothing; when the Relay names one, it must be the routine the token belongs to.
+   */
   async fireWebhook(opts: { token?: string; routineId?: string; event?: string; body?: string }): Promise<{ routineId: string; taskId?: string; skipped?: boolean }> {
-    const r = opts.token ? this.routines.findByWebhookToken(opts.token) : opts.routineId ? this.routines.list().find((x) => x.id === opts.routineId && x.enabled) : undefined;
+    const byToken = opts.token ? this.routines.findByWebhookToken(opts.token) : undefined;
+    const r = byToken && (!opts.routineId || byToken.id === opts.routineId) ? byToken : undefined;
     if (!r) throw new HttpError(404, 'No matching enabled webhook routine');
     if (r.lastTaskId && this.isTaskOpen(r.lastTaskId)) return { routineId: r.id, skipped: true };
     const snippet = opts.body ? `\nPayload:\n${opts.body.slice(0, 8000)}` : '';
@@ -6244,14 +6248,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         const [live] = this.data.messages.splice(i, 1);
         this.data.messages.push(msg, live);
         this.store.changed();
-        this.store.saveNow();
+        this.store.keepNow('messages', msg);
         return msg;
       }
     }
     this.data.messages.push(msg);
     this.store.changed();
     // What you typed is on disk before the answer goes back, so a crash right after never loses it.
-    if (m.role === 'user') this.store.saveNow();
+    if (m.role === 'user') this.store.keepNow('messages', msg);
     return msg;
   }
 

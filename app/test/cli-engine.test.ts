@@ -111,6 +111,29 @@ describe('CliEngine with a stand-in claude', () => {
     expect(tt.size).toBe(0);
   });
 
+  it("keeps the turn's key and MCP secrets off the command line: in files only you can read, removed after the turn", async () => {
+    const mcpServers = { grafana: { type: 'http', url: 'https://grafana.example/mcp', headers: { Authorization: 'Bearer SECRET-MCP-TOKEN' } } };
+    const req = request({ prompt: 'remember this', mcpServers: mcpServers as any, permissionMode: 'auto', preCheck: async () => undefined });
+    const res = await engine.run(req);
+    expect(res).toEqual({ sessionId: 'fake-session-1' });
+    const seen = JSON.parse(req.texts[0]);
+    // What any account on this Mac could read with ps: no MCP secret, no tools address or key, no settings with the hook's key.
+    const line: string = seen.given.join(' ');
+    expect(line).not.toContain('SECRET-MCP-TOKEN');
+    expect(line).not.toMatch(/x-surfers-tools|surfers-tools\/|mcpServers|PreToolUse/);
+    // Claude Code still got them, from the files.
+    expect(seen.args.join(' ')).toContain('SECRET-MCP-TOKEN');
+    expect(seen.args.join(' ')).toMatch(/x-surfers-tools/);
+    const files = Object.values(seen.files) as { path: string; mode: number; dirMode: number }[];
+    expect(Object.keys(seen.files).sort()).toEqual(['--append-system-prompt-file', '--mcp-config', '--settings']);
+    for (const f of files) {
+      if (!WIN) expect([f.mode, f.dirMode]).toEqual([0o600, 0o700]);
+      // Gone with the turn.
+      expect(fs.existsSync(f.path)).toBe(false);
+      expect(fs.existsSync(path.dirname(f.path))).toBe(false);
+    }
+  });
+
   it('logs where the first seconds of a turn went (M15)', async () => {
     const lines: string[] = [];
     const log = console.log;

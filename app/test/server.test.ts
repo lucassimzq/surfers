@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { ghVia } from './fake-gh';
-import { startApp } from '../src/server/main';
+import { isWebLink, moveOutOfAppBundle, startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { parseRemote } from '../src/server/git';
@@ -67,6 +67,96 @@ describe('security', () => {
       http.get({ host: '127.0.0.1', port: app.port, path: '/api/state', headers: { 'x-surfers-token': 'tok', Host: 'evil.example' } }, (res) => resolve(res.statusCode!));
     });
     expect(status).toBe(403);
+  });
+
+  it('answers 400 to an address it cannot read, with no token, and keeps running', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const raw = (p: string, method = 'GET', headers: Record<string, string> = {}) =>
+      new Promise<number>((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: app.port, path: p, method, headers }, (res) => {
+          res.resume();
+          resolve(res.statusCode!);
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    // A broken %-code, and // (which reads as a link with no host): each used to end the whole server.
+    expect(await raw('/%E0%A4%A')).toBe(400);
+    expect(await raw('//')).toBe(400);
+    expect(await raw('//', 'POST')).toBe(400);
+    expect(await raw('/api/%E0%A4%A')).toBe(401);
+    // The same address on a websocket.
+    expect(await raw('//', 'GET', { Connection: 'Upgrade', Upgrade: 'websocket' })).toBe(400);
+    expect((await api('GET', '/api/state')).projects).toEqual([]);
+    expect((await fetch(`http://127.0.0.1:${app.port}/`)).status).toBeLessThan(500);
+    errors.mockRestore();
+  });
+
+  it('stops reading a body over 1 MB: answers 413 and closes the connection', async () => {
+    const out = await new Promise<{ status: number; closed: boolean }>((resolve) => {
+      // A client that sends too much and never finishes.
+      let status = 0;
+      const req = http.request({ host: '127.0.0.1', port: app.port, path: '/api/projects', method: 'POST', headers: { 'x-surfers-token': 'tok', 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' } }, (res) => {
+        res.resume();
+        status = res.statusCode!;
+      });
+      const timer = setTimeout(() => resolve({ status, closed: false }), 3000);
+      // The server hangs up once its answer is out (seen here as the socket closing, or as a reset).
+      req.on('error', () => undefined);
+      req.on('close', () => {
+        clearTimeout(timer);
+        resolve({ status, closed: true });
+      });
+      req.write('x'.repeat(1.1e6));
+    });
+    expect(out).toEqual({ status: 413, closed: true });
+    expect((await api('GET', '/api/state')).projects).toEqual([]);
+  });
+
+  it('opens only web links in the browser', () => {
+    for (const ok of ['https://example.com/a?b=1', 'http://127.0.0.1:4317/?t=x', 'http://localhost:5173/', 'HTTPS://Example.com']) expect(isWebLink(ok), ok).toBe(true);
+    for (const no of ['file:///etc/passwd', 'smb://host/share', 'vscode://file/x', 'javascript:alert(1)', 'data:text/html,x', 'ms-msdt:/id', '/Applications/Calculator.app', 'example.com', '']) expect(isWebLink(no), no).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps the data folder to yourself, also one an older version left open', () => {
+    const chdir = vi.spyOn(process, 'chdir').mockImplementation(() => undefined);
+    const mode = (d: string) => fs.statSync(d).mode & 0o777;
+    const fresh = path.join(tmp, 'new-data');
+    moveOutOfAppBundle(fresh);
+    expect(mode(fresh)).toBe(0o700);
+    const old = path.join(tmp, 'old-data');
+    fs.mkdirSync(old, { mode: 0o755 });
+    fs.chmodSync(old, 0o755);
+    moveOutOfAppBundle(old);
+    expect(mode(old)).toBe(0o700);
+    chdir.mockRestore();
+  });
+
+  it('starts a webhook routine only for its own token, never for its id alone', async () => {
+    const p = await api('POST', '/api/projects', { name: 'Hooks', kind: 'bot' });
+    // A token that is too short to be a secret is replaced with one of the app's own.
+    const r = await api('POST', '/api/routines', { projectId: p.id, name: 'On signup', prompt: 'Log it', trigger: { kind: 'webhook', token: 'a' } });
+    expect(r.trigger.token).toMatch(/^hk_[0-9a-f]{36}$/);
+    const post = (token: string) => fetch(`http://127.0.0.1:${app.port}/api/hooks/${token}`, { method: 'POST', body: '{}' });
+    expect((await post('a')).status).toBe(404);
+    const started = async () => (await api('GET', '/api/state')).tasks.filter((t: any) => t.routineId === r.id).length;
+
+    // From the relay: the id alone, or the id with another token, starts nothing.
+    await expect(app.orch.fireWebhook({ routineId: r.id })).rejects.toMatchObject({ status: 404 });
+    await expect(app.orch.fireWebhook({ routineId: r.id, token: 'hk_' + '0'.repeat(36) })).rejects.toMatchObject({ status: 404 });
+    await expect(app.orch.fireWebhook({ routineId: 'rt_someone_else', token: r.trigger.token })).rejects.toMatchObject({ status: 404 });
+    app.relayLink.onHook({ routineId: r.id, body: '{}' });
+    app.relayLink.onHook({ routineId: r.id, token: 'hk_' + '0'.repeat(36), body: '{}' });
+    await new Promise((res) => setTimeout(res, 150));
+    expect(await started()).toBe(0);
+
+    // With the routine's own token it runs.
+    app.relayLink.onHook({ routineId: r.id, token: r.trigger.token, event: 'signup', body: '{"n":1}' });
+    for (let i = 0; i < 50 && !(await started()); i++) await new Promise((res) => setTimeout(res, 50));
+    expect(await started()).toBe(1);
+    // The local address takes the same token (one open run at a time, so this one is skipped).
+    const again = await post(r.trigger.token);
+    expect(again.status).toBe(202);
   });
 });
 

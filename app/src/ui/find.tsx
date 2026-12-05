@@ -81,7 +81,17 @@ export function FindBar() {
       return;
     }
     if (!finder.current) finder.current = makeFinder(t.root, [FIND_HIGHLIGHT, FIND_HIGHLIGHT_NOW]);
+    // A long chat draws its newest part: it draws back to where these words are first found (useShownFrom in
+    // views.tsx), and says so (`more`); the words are looked for again once that is on screen.
+    const ask = { root: t.root, query: words, more: false };
+    if (words) window.dispatchEvent(new CustomEvent('surfers-reveal', { detail: ask }));
     setFound(words ? finder.current.search(words, true) : (finder.current.clear(), NONE));
+    if (ask.more) {
+      const again = () => live.current.q === words && live.current.target === t && finder.current && setFound(finder.current.search(words, true));
+      requestAnimationFrame(() => requestAnimationFrame(again));
+      // The chat may need a second go to draw a part it only just took on.
+      window.setTimeout(again, 400);
+    }
   };
 
   const step = (dir: number) => {

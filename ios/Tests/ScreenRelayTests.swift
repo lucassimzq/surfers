@@ -14,6 +14,22 @@ final class ScreenRelayTests: XCTestCase {
         XCTAssertEqual(ScreenRelay.mime("js"), "text/javascript")
     }
 
+    /// A page may only ask for files under its own /sbx/<ticket>/, as the address is written: an encoded slash or
+    /// ".." must not reach the Mac's other routes ("/sbx/x%2F..%2F..%2Fapi%2Fstate" decoded to /api/state).
+    func testOnlyPlainPathsUnderTheTicketAreAsked() {
+        for ok in ["/sbx/abcdefghij12/vnc.html", "/sbx/abcdefghij12/", "/sbx/Ab_c-defghij12", "/sbx/abcdefghij12/core/util/browser.js", "/sbx/abcdefghij12/app/styles/base~1.css"] {
+            XCTAssertTrue(ScreenRelay.allowed(ok), ok)
+        }
+        for bad in ["/sbx/x%2F..%2F..%2Fapi%2Fstate", "/sbx/abcdefghij12/%2e%2e/api/state", "/sbx/abcdefghij12/../api/state", "/sbx/abcdefghij12/a%2Fb", "/sbx/abcdefghij12/a%2fb",
+                    "/sbx/abcdefghij12/a%5Cb", "/sbx/abcdefghij12/a%5cb", "/sbx/short/vnc.html", "/api/state", "/sbx/abcdefghij12//x", "/sbx/abcdefghij12/a b", "/sbx/abcdefghij12/..", "/sbx/abcdefghij12/a%00"] {
+            XCTAssertFalse(ScreenRelay.allowed(bad), bad)
+        }
+        // What the web view hands over for the attack is still encoded once read as written.
+        let url = URL(string: "surfers-sbx://mac/sbx/x%2F..%2F..%2Fapi%2Fstate")!
+        XCTAssertEqual(url.path, "/sbx/x/../../api/state", "decoded, it looked like a path under /sbx/")
+        XCTAssertFalse(ScreenRelay.allowed(URLComponents(url: url, resolvingAgainstBaseURL: false)!.percentEncodedPath))
+    }
+
     private final class Catcher: NSObject, WKScriptMessageHandler {
         var got: [[String: Any]] = []
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {

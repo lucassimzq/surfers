@@ -115,7 +115,12 @@ enum ChoiceCards {
 
     /// The one reply in a chat whose card takes taps, if any: the newest card, when you haven't written since.
     static func open(in msgs: [Message]) -> String? {
-        guard let m = msgs.last(where: { $0.role == "assistant" && $0.progress != true && asks($0.text) }) else { return nil }
-        return isOpen(m, in: msgs) ? m.id : nil
+        // The newest card, unless you wrote after it. Read from the end up to your last message: in a chat with no
+        // card at all this used to look through the text of every reply, on every update.
+        for m in msgs.reversed() {
+            if m.role == "user" { return nil }
+            if m.role == "assistant", m.progress != true, asks(m.text) { return m.id }
+        }
+        return nil
     }
 }

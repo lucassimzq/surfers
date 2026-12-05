@@ -365,10 +365,12 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     let link = loop {
         match lines.next() {
             Some(Ok(line)) => {
-                log_line(&log, &line);
                 if let Some(link) = line.strip_prefix("Open: ") {
+                    // The link carries this launch's token: the log gets it with the token left out.
+                    log_line(&log, &format!("Open: {}", link.split("?t=").next().unwrap_or("").trim()));
                     break link.trim().to_string();
                 }
+                log_line(&log, &line);
             }
             _ => {
                 let _ = child.wait();

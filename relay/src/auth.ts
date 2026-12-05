@@ -34,7 +34,7 @@ import {
 import { findLink, linkCallback } from './google';
 import { verifyJwt } from './jwt';
 import { askToAllow } from './push';
-import { type Env, esc, fail, ipOf, json, now, page, randomId, rateLimit, readJson, sameString, sha256, sha256b64url } from './util';
+import { type Env, esc, fail, ipKey, json, now, page, randomId, rateLimit, readJson, sameString, sha256, sha256b64url } from './util';
 
 const FLOW_TTL_MS = 10 * 60 * 1000;
 const APP_RETURN = 'surfers://signed-in';
@@ -214,7 +214,7 @@ export async function appleCallback(env: Env, req: Request, fetcher: typeof fetc
  */
 export async function appleNative(env: Env, req: Request, fetcher: typeof fetch = fetch): Promise<Response> {
   if (!env.APPLE_BUNDLE_ID) return fail(400, 'unknown_provider', 'Sign in with Apple is not set up on this relay.');
-  if (!(await rateLimit(env, `apple:ip:${ipOf(req)}`, 30, 10 * 60 * 1000))) return fail(429, 'slow_down', 'Too many tries. Wait a few minutes.');
+  if (!(await rateLimit(env, `apple:ip:${ipKey(req)}`, 30, 10 * 60 * 1000))) return fail(429, 'slow_down', 'Too many tries. Wait a few minutes.');
   const body = await readJson(req);
   if (!body || typeof body.identityToken !== 'string' || typeof body.nonce !== 'string' || body.nonce.length < 16 || body.nonce.length > 128) {
     return fail(400, 'bad_request', 'Send { identityToken, nonce, name?, device }.');

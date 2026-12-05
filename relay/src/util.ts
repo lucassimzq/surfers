@@ -138,13 +138,84 @@ export async function rateLimit(env: Env, key: string, max: number, windowMs: nu
   return (row?.n ?? 1) <= max;
 }
 
+/**
+ * Gives one use of `key` back, for a try that turned out to be fine (a right password, a right code), so only the
+ * wrong ones add up.
+ */
+export async function rateRefund(env: Env, key: string): Promise<void> {
+  await env.DB.prepare('UPDATE rate_limits SET n = n - 1 WHERE key = ? AND n > 0').bind(key).run();
+}
+
+/** True when `key` has already used up `max` in its window. Reads only; counts nothing. */
+export async function rateSpent(env: Env, key: string, max: number, windowMs: number): Promise<boolean> {
+  const row = await env.DB.prepare('SELECT n FROM rate_limits WHERE key = ? AND window_start >= ?')
+    .bind(key, now() - windowMs)
+    .first<{ n: number }>();
+  return (row?.n ?? 0) >= max;
+}
+
 /** The caller's IP, as Cloudflare saw it. */
 export const ipOf = (req: Request) => req.headers.get('cf-connecting-ip') ?? 'local';
 
+/**
+ * The address a rate limit counts: an IPv4 address as it is, an IPv6 address as its /64. One server or home line
+ * holds a whole /64 (or more), so counting each IPv6 address apart would let it start over with every request.
+ */
+export function subnetOf(ip: string): string {
+  const s = ip.trim().toLowerCase().replace(/%.*$/, '');
+  if (!s.includes(':')) return s;
+  // An IPv4 address written the IPv6 way (::ffff:192.0.2.7) is that IPv4 address.
+  const dotted = /^::(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (dotted) return dotted[1]!;
+  const [head, tail] = s.split('::') as [string, string | undefined];
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const groups = (tail === undefined ? h : [...h, ...Array<string>(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t]).map(g => g.replace(/^0+(?=.)/, ''));
+  if (groups.length === 8 && groups.slice(0, 5).every(g => g === '0') && groups[5] === 'ffff') return s;
+  return `${groups.slice(0, 4).join(':')}::/64`;
+}
+
+/** The caller as rate limits count it: subnetOf(its IP). */
+export const ipKey = (req: Request) => subnetOf(ipOf(req));
+
+/**
+ * The request's body as text, or null when it is longer than `max` bytes. A content-length over the limit is refused
+ * before anything is read; a body sent without one is read only up to the limit, then dropped.
+ */
+export async function readBody(req: Request, max: number): Promise<string | null> {
+  const declared = req.headers.get('content-length');
+  if (declared !== null && !(Number(declared) <= max)) return null;
+  if (!req.body) return '';
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
+/** Bodies the apps send as JSON are small; anything over this is refused unread. */
+export const MAX_JSON_BYTES = 16_384;
+
 export async function readJson(req: Request): Promise<Record<string, unknown> | null> {
-  if (Number(req.headers.get('content-length') ?? 0) > 16_384) return null;
+  const text = await readBody(req, MAX_JSON_BYTES);
+  if (!text) return null;
   try {
-    const v = await req.json();
+    const v = JSON.parse(text);
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
     return null;

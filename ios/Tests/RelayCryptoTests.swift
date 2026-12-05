@@ -4,6 +4,18 @@ import XCTest
 
 /// The same keys and sealed message as app/test/relay-link.test.ts in the Mac repo, so both sides are known to agree.
 final class RelayCryptoTests: XCTestCase {
+    /// Every sealed message to the Mac carries when it was made, as a number of milliseconds, so a replay is refused.
+    func testMessagesToTheMacCarryTheirTime() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000.5)
+        let req = RelayLink.stamped(["t": "req", "method": "GET", "path": "/api/state"], now: now)
+        XCTAssertEqual(req["ts"] as? Int, 1_800_000_000_500)
+        XCTAssertEqual(req["t"] as? String, "req")
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: RelayLink.stamped(["t": "sbx_close", "sid": "s1"], now: now)), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"ts\":1800000000500"), json)
+        let fresh = RelayLink.stamped(["t": "req"])["ts"] as? Int ?? 0
+        XCTAssertLessThan(abs(Double(fresh) - Date().timeIntervalSince1970 * 1000), 5000)
+    }
+
     private let a = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 1, count: 32))
     private let b = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 2, count: 32))
 

@@ -47,6 +47,12 @@ export interface UpdateRoutineInput {
   enabled?: boolean;
 }
 
+/**
+ * A webhook token long enough that it can't be guessed: 24 or more letters, digits, _ or -. The app's own are
+ * hk_ and 36 more. The token is all that protects the webhook address, so a shorter one is never saved or accepted.
+ */
+export const strongWebhookToken = (token: unknown): token is string => typeof token === 'string' && /^[\w-]{24,}$/.test(token);
+
 function normalizeTrigger(raw: RoutineTrigger | undefined, existing?: RoutineTrigger): RoutineTrigger | undefined {
   if (!raw || raw.kind === 'schedule') return undefined;
   if (raw.kind === 'github') {
@@ -57,7 +63,9 @@ function normalizeTrigger(raw: RoutineTrigger | undefined, existing?: RoutineTri
   }
   if (raw.kind === 'webhook') {
     const prevToken = existing?.kind === 'webhook' ? existing.token : undefined;
-    const token = (typeof raw.token === 'string' && raw.token.trim()) || prevToken || 'hk_' + crypto.randomBytes(18).toString('hex');
+    // A token that is too short or has other characters (given now, or saved by an older version) is replaced by a new one.
+    const given = typeof raw.token === 'string' ? raw.token.trim() : '';
+    const token = [given, prevToken].find(strongWebhookToken) || 'hk_' + crypto.randomBytes(18).toString('hex');
     return { kind: 'webhook', token };
   }
   return undefined;
@@ -209,7 +217,7 @@ export class RoutineManager {
 
   /** Enabled routine matching a webhook token (constant-time comparison). */
   findByWebhookToken(token: string): Routine | undefined {
-    if (!token) return undefined;
+    if (!strongWebhookToken(token)) return undefined;
     const given = Buffer.from(token);
     return (this.store.data.routines || []).find((r) => {
       if (!r.enabled || r.trigger?.kind !== 'webhook' || !r.trigger.token) return false;
