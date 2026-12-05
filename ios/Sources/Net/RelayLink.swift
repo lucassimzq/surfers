@@ -399,7 +399,8 @@ final class RelayLink {
     }
 
     /// The new device's number: the first two bytes of SHA-256 of its raw public key, big-endian, mod 100. Worked out
-    /// here from the key itself, so a relay that swapped the key would show a different number.
+    /// here from the key itself. It helps tell requests apart and spot one you didn't make. It does not prove the
+    /// key: whoever picks the key can try about 100 of them until one shows the same number.
     nonisolated static func pairNumber(_ publicKey: String) -> String {
         guard let raw = B64URL.decode(publicKey) else { return "--" }
         let h = Array(SHA256.hash(data: raw))
@@ -705,12 +706,20 @@ final class RelayLink {
         return k
     }
 
+    /// A message for the Mac with the time it was made ("ts", ms since 1970) inside what gets sealed, so the Mac can
+    /// refuse one that is replayed later (it answers 400). Each message also has an id of its own.
+    nonisolated static func stamped(_ inside: [String: Any], now: Date = Date()) -> [String: Any] {
+        var out = inside
+        out["ts"] = Int(now.timeIntervalSince1970 * 1000)
+        return out
+    }
+
     /// One message to the Mac, sealed, with no answer to wait for (a sandbox screen's stream). Sent in order.
     /// False when it couldn't go: not connected, or the Mac is offline.
     @discardableResult
     func post(to mac: String, _ inside: [String: Any]) -> Bool {
         guard let ws = socket, connected, online.contains(mac), let me = deviceId, let key = sharedKey(mac),
-              let plain = try? JSONSerialization.data(withJSONObject: inside) else { return false }
+              let plain = try? JSONSerialization.data(withJSONObject: Self.stamped(inside)) else { return false }
         let id: String = "x" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
         guard let sealed = try? RelayCrypto.seal(key, plain, from: me, to: mac, id: id) else { return false }
         for part in RelayCrypto.split(sealed) {
@@ -728,7 +737,7 @@ final class RelayLink {
         guard let key = sharedKey(mac) else { throw RelayError(message: "This iPhone doesn't know your \(Desktop.word)'s key yet. Try again in a moment.") }
         let id: String = "r" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
         let make = { @Sendable () throws -> [String] in
-            var req: [String: Any] = ["t": "req", "method": method, "path": path, "headers": headers]
+            var req = Self.stamped(["t": "req", "method": method, "path": path, "headers": headers])
             req["body"] = body.map { $0.base64EncodedString() } ?? NSNull()
             return try RelayCrypto.sendMessages(key, req, from: me, to: mac, id: id)
         }

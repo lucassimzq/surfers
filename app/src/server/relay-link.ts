@@ -7,8 +7,10 @@
  * reaches this Mac from anywhere: both keep a WebSocket open to the account's room on the relay, and every
  * request and answer between them is sealed end to end (relay-crypto.ts), so the relay passes them along unread.
  *
- * Trust: a request is answered only when it opens with the key of a device on your account (the relay lists
- * them), and only for the routes in PHONE_ROUTES. Signing in is optional; nothing listens until you do.
+ * Trust: a request is answered only when it opens with the key of a Mac or iPhone on your account (the relay lists
+ * them and their keys, so this holds against everyone but the relay itself), only once (relay-crypto.ts, Replays),
+ * and only for the routes in PHONE_ROUTES. A remote computer (surfers-node) is never answered: it only answers this
+ * Mac. Signing in is optional; nothing listens until you do.
  */
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -20,7 +22,7 @@ import zlib from 'node:zlib';
 import WebSocket from 'ws';
 import { HttpError } from './store.js';
 import type { Secrets } from './secrets.js';
-import { type KeyPair, type PrNudge, Parts, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
+import { type KeyPair, type PrNudge, Parts, Replays, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
@@ -196,6 +198,12 @@ interface SignedIn {
 const isMethod = (m: string): m is RelayMethod => m === 'apple' || m === 'google' || m === 'email';
 /** A device that may hear from this Mac: allowed on the account (an older relay has no states, so all are). */
 const allowed = (d: RelayDevice) => !d.state || d.state === 'approved';
+/**
+ * Kinds of device that may use this Mac's API through the room: your iPhone, and another Mac of yours. A remote
+ * computer (kind "computer", surfers-node) runs pages a bot opened and keeps its key in a file on a server, so it
+ * is a tool this Mac drives, never the other way round.
+ */
+const DRIVES_THIS_MAC = new Set(['iphone', 'mac']);
 interface SigningIn {
   method: 'apple' | 'google';
   flow: string;
@@ -224,6 +232,8 @@ export class RelayLink {
   private problem = '';
   private stopped = false;
   private parts = new Parts();
+  /** Requests already answered, so one the relay recorded can't be run again. */
+  private replays = new Replays();
   private keyCache = new Map<string, Buffer>();
   /** Outbound E2E RPC calls waiting for a remote computer's sealed node_res reply. */
   private pending = new Map<string, { deviceId: string; resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
@@ -791,7 +801,8 @@ export class RelayLink {
     const key = await this.keyFor(deviceId);
     if (!key) throw new HttpError(404, 'Remote server is not paired or not approved yet.');
     const id = 'nr_' + crypto.randomBytes(10).toString('base64url');
-    const sealed = seal(key, { t: 'node_req', ...payload }, this.saved.deviceId, deviceId, id);
+    // ts: the node refuses a request that is too old, so a recorded one can't be run again later (Replays).
+    const sealed = seal(key, { t: 'node_req', ...payload, ts: Date.now() }, this.saved.deviceId, deviceId, id);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -981,7 +992,9 @@ export class RelayLink {
       }
       return;
     }
-    if (m.t === 'hook' && typeof (m as { routineId?: unknown }).routineId === 'string') {
+    // A webhook the relay passes on is not sealed, so it must carry the hook's own token: the server starts the
+    // routine that has that token and never goes by the routine id alone.
+    if (m.t === 'hook' && typeof (m as { routineId?: unknown }).routineId === 'string' && typeof (m as { token?: unknown }).token === 'string') {
       return void this.onHook(m as unknown as { routineId: string; token?: string; event?: string; body?: string; at?: number });
     }
     if (m.t === 'offline' && m.id) {
@@ -1029,20 +1042,37 @@ export class RelayLink {
       data?: unknown;
       error?: string;
       status?: number;
+      ts?: unknown;
     } | null;
     if (!msg) return;
-    if (typeof msg.t === 'string' && msg.t.startsWith('sbx_')) return this.streams.handle(from, msg);
+    const kind = this.devices.find((x) => x.id === from)?.kind || '';
     if (msg.t === 'node_res') {
+      // An answer to a call this Mac made to a remote computer. Used once: the call is forgotten below.
       const p = this.pending.get(id);
-      if (!p || p.deviceId !== from) return;
+      if (!p || p.deviceId !== from || kind !== 'computer') return;
       clearTimeout(p.timer);
       this.pending.delete(id);
       if (msg.ok) p.resolve(msg.data);
       else p.reject(new HttpError(msg.status || 502, msg.error || 'Remote server failed'));
       return;
     }
-    if (msg.t !== 'req' || typeof msg.method !== 'string' || typeof msg.path !== 'string') return;
-    const plain = await this.answer(msg.method, msg.path, msg.headers || {}, msg.body ? Buffer.from(msg.body, 'base64') : null, from);
+    const isScreen = typeof msg.t === 'string' && msg.t.startsWith('sbx_');
+    const isRequest = msg.t === 'req' && typeof msg.method === 'string' && typeof msg.path === 'string';
+    if (!isScreen && !isRequest) return;
+    // Only your iPhone or another Mac of yours may ask this Mac for anything.
+    if (!DRIVES_THIS_MAC.has(kind)) return;
+    // Each request once, and not one sealed long ago. A phone from before `ts` existed sends none: still once.
+    const fresh = this.replays.check(from, id, msg.ts);
+    if (fresh === 'seen') return;
+    if (fresh === 'stale') {
+      if (!isRequest) return;
+      const body = Buffer.from(JSON.stringify({ error: `This request is too old. Check that the clocks on your phone and your ${MAC} are set automatically.` }));
+      const late = seal(key, { t: 'res', status: 400, headers: { 'content-type': 'application/json' }, body: body.toString('base64') }, me, from, id);
+      for (const part of split(late)) this.send({ t: 'send', to: from, id, data: part });
+      return;
+    }
+    if (isScreen) return this.streams.handle(from, msg);
+    const plain = await this.answer(msg.method!, msg.path!, msg.headers || {}, msg.body ? Buffer.from(msg.body, 'base64') : null, from);
     const answer = await encodeAnswer(plain, (msg.headers || {})['accept-encoding']);
     const body = answer.body.length > MAX_ANSWER ? Buffer.from(JSON.stringify({ error: 'That file is too big to send to your phone.' })) : answer.body;
     const status = answer.body.length > MAX_ANSWER ? 413 : answer.status;
@@ -1060,6 +1090,9 @@ export class RelayLink {
     } catch {
       return json(400, { error: 'Bad request' });
     }
+    // The apps never send a path that climbs. One that does (/sbx/<ticket>/../../api/state) would be read here as
+    // the path it climbs to, so a page inside a sandbox's screen could reach the rest of the phone's routes.
+    if (rawPath.split(/[?#]/)[0].split(/[\\/]/).some((part) => /^(\.|%2e){2}$/i.test(part))) return json(400, { error: 'Bad request' });
     const p = url.pathname;
     if (method === 'GET' && p === '/api/accounts') return json(200, await this.accounts());
     // A sandbox's screen: a ticket for this device, then the noVNC page's files; its stream comes as sbx_ messages.
@@ -1144,7 +1177,9 @@ export class RelayLink {
 
 /**
  * The 2-digit number a device asking to join shows: the first two bytes of SHA-256(its raw public key), big-endian,
- * mod 100. Worked out here from the key rather than taken from the relay, so a swapped key shows a different number.
+ * mod 100. Worked out here from the key, not taken from the relay. It helps you tell two requests apart and notice
+ * one you didn't make. It does not prove the key is the right one: whoever picks the key (the relay included) can
+ * try about 100 keys until one shows the number they want.
  */
 export function pairNumber(publicKey: string): string {
   const h = crypto.createHash('sha256').update(Buffer.from(publicKey, 'base64url')).digest();

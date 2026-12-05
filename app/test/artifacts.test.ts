@@ -49,18 +49,39 @@ describe('artifacts', () => {
 
 describe('framing a page', () => {
   const POLICY = 'http-equiv="Content-Security-Policy"';
-  it('puts the policy first in the head, after the doctype, so the page stays in standards mode', () => {
+  it('puts the policy first, right after the doctype, so the page stays in standards mode', () => {
     const out = framedPage('<!doctype html><html lang="en"><head><title>x</title></head><body>hi</body></html>');
-    expect(out.startsWith('<!doctype html><html lang="en"><head><meta ' + POLICY)).toBe(true);
+    expect(out.startsWith('<!doctype html><meta ' + POLICY)).toBe(true);
+    expect(out.endsWith('</script><html lang="en"><head><title>x</title></head><body>hi</body></html>')).toBe(true);
     expect(out).toContain("connect-src https:");
     expect(out).toContain("frame-src 'none'");
   });
   it('handles pages with no head, no html, or nothing but a fragment', () => {
-    expect(framedPage('<html><body>x</body></html>').startsWith('<html><meta ' + POLICY)).toBe(true);
+    expect(framedPage('<html><body>x</body></html>').startsWith('<meta ' + POLICY)).toBe(true);
+    expect(framedPage('<head><title>x</title></head>').startsWith('<meta ' + POLICY)).toBe(true);
     expect(framedPage('<!DOCTYPE html>\n<p>x</p>').startsWith('<!DOCTYPE html><meta ' + POLICY)).toBe(true);
     expect(framedPage('<div>x</div>').startsWith('<!doctype html><meta charset="utf-8"><meta ' + POLICY)).toBe(true);
     // A <header> tag is not the head.
     expect(framedPage('<!doctype html><header>x</header>').indexOf(POLICY)).toBeLessThan(framedPage('<!doctype html><header>x</header>').indexOf('<header>'));
+  });
+  it("never lets the page's own script run before the policy, wherever the page says its head is", () => {
+    const pages = [
+      // A script before the head: the policy used to land after it.
+      '<html><script>fetch("http://127.0.0.1:8080/")</script><head></head><body>x</body></html>',
+      // A head inside a comment: the policy used to land inside the comment.
+      '<!-- <head> --><script>fetch("http://127.0.0.1:8080/")</script>',
+      '<!doctype html><!-- <html> --><script>fetch("http://127.0.0.1:8080/")</script>',
+      '<script>fetch("http://127.0.0.1:8080/")</script><html><head></head></html>',
+      '<!doctype html "><script>fetch("http://127.0.0.1:8080/")</script><head>',
+      '<title><head></title><script>fetch("http://127.0.0.1:8080/")</script>',
+    ];
+    for (const page of pages) {
+      const out = framedPage(page);
+      // Nothing in front of the policy but a doctype (and the charset we add to a fragment).
+      expect(out, page).toMatch(/^(<!doctype html( ")?>)?(<meta charset="utf-8">)?<meta http-equiv="Content-Security-Policy" content="[^"]+"><script>/);
+      expect(out.indexOf(POLICY), page).toBeLessThan(out.indexOf('<script>fetch'));
+      expect(out.split(POLICY)).toHaveLength(2);
+    }
   });
 });
 

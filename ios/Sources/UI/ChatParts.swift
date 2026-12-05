@@ -222,7 +222,8 @@ struct MessageList: View {
 
     private static func first(_ id: String?, in messages: [Message]) -> Int {
         guard !messages.isEmpty else { return 0 }
-        return id.flatMap { id in messages.firstIndex { $0.id == id } } ?? ChatWindow.split(messages)
+        // From the end: the first row drawn is near it, and this is asked every time the chat draws.
+        return id.flatMap { id in messages.lastIndex { $0.id == id } } ?? ChatWindow.split(messages)
     }
 
     /// Adds the next older page above the drawn part, and another while the top is still close.

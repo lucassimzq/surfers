@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { backdropRef } from './backdrop';
 import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, NotifyPrefs, Project } from '../shared/types';
 import { formatBytes } from '../shared/format';
 import type { Ctx } from './App';
@@ -50,7 +51,7 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
   useEscape(!closing, onClose);
   const activeTab = navOf(section);
   return (
-    <div className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdropRef} className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog setwin" role="dialog" aria-modal="true" aria-label="Settings">
         <Glide items="button" current="[aria-current]" className="set-nav" role="navigation" aria-label="Settings sections">
           <h1>Settings</h1>

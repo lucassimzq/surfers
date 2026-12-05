@@ -7,9 +7,18 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import readline from 'node:readline';
 
 const args = process.argv.slice(2);
-// Like Claude Code, take the long values from files too (the app passes them that way on Windows, cli-engine.ts).
+// The command line as it was given, and the mode of each file it names, for the test that checks no secret is on it.
+const given = [...args];
+const files = {};
+// Like Claude Code, take the long values from files too (the app passes them that way, cli-engine.ts).
 {
   const fs = await import('node:fs');
+  const path = await import('node:path');
+  for (const name of ['--append-system-prompt-file', '--mcp-config', '--settings']) {
+    const at = args.indexOf(name);
+    if (at < 0 || args[at + 1].trimStart().startsWith('{')) continue;
+    files[name] = { path: args[at + 1], mode: fs.statSync(args[at + 1]).mode & 0o777, dirMode: fs.statSync(path.dirname(args[at + 1])).mode & 0o777 };
+  }
   const i = args.indexOf('--append-system-prompt-file');
   if (i >= 0) args.splice(i, 2, '--append-system-prompt', fs.readFileSync(args[i + 1], 'utf8'));
   for (const name of ['--mcp-config', '--settings']) {
@@ -93,7 +102,7 @@ await client.close();
 out({
   type: 'assistant',
   parent_tool_use_id: null,
-  message: { content: [{ type: 'text', text: JSON.stringify({ tools, saved: saved.content[0].text, verdict, apiKey: !!process.env.ANTHROPIC_API_KEY, tmp: [process.env.TMPDIR, process.env.TMP, process.env.TEMP], args }) }] },
+  message: { content: [{ type: 'text', text: JSON.stringify({ tools, saved: saved.content[0].text, verdict, apiKey: !!process.env.ANTHROPIC_API_KEY, tmp: [process.env.TMPDIR, process.env.TMP, process.env.TEMP], args, given, files }) }] },
 });
 out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: sessionId });
 rl.close();

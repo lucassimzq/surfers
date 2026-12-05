@@ -45,14 +45,14 @@ final class SnapshotCache: @unchecked Sendable {
     func load(mac: String) -> Saved? {
         guard let meta = defaults.dictionary(forKey: key), meta["mac"] as? String == mac, let at = meta["at"] as? Double else { return nil }
         // A big log (one left full by an older version too) is folded in first: far quicker than replaying it.
-        ioQueue.sync { if logSize > Self.foldAt { fold() } }
+        ioQueue.sync { if logSize > foldSize { fold() } }
         guard let data = try? Data(contentsOf: file), var snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
         if let deltaLog = try? Data(contentsOf: deltasFile), !deltaLog.isEmpty {
             let decoder = JSONDecoder()
             let folded = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?[Self.foldedKey] as? String
             for line in Self.unfolded(deltaLog, after: folded) {
                 if let delta = try? decoder.decode(StateDeltaResponse.self, from: Data(line)) {
-                    snap = snap.applying(delta)
+                    snap.apply(delta)
                 }
             }
         }
@@ -62,6 +62,17 @@ final class SnapshotCache: @unchecked Sendable {
     private var logSize: Int {
         ((try? FileManager.default.attributesOfItem(atPath: deltasFile.path))?[.size] as? Int) ?? 0
     }
+
+    /// How big the log gets before it is folded in: foldAt, or half the kept state when that is more. Folding reads and
+    /// writes the whole state, so at a fixed size a long history was folded every few seconds of a reply streaming in
+    /// (4 s of work each time at 100,000 messages). Growing with the state, the work stays in step with what changed;
+    /// reading a long log back is cheap now that a change costs only its own size (Snapshot.apply).
+    private var foldSize: Int {
+        let state = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int) ?? 0
+        return max(Self.foldAt, state / 2)
+    }
+
+    private var capSize: Int { max(Self.logCap, foldSize * 4) }
 
     /// The log's lines still to apply: all of them, or the ones after the change with cursor `folded` when it is there.
     static func unfolded(_ log: Data, after folded: String?) -> [Data.SubSequence] {
@@ -143,10 +154,10 @@ final class SnapshotCache: @unchecked Sendable {
     func appendDeltaAsync(_ data: Data, mac: String, cursor: String? = nil, now: Double = Date().timeIntervalSince1970 * 1000) {
         ioQueue.async { [self] in
             guard FileManager.default.fileExists(atPath: file.path) else { return }
-            if logSize > Self.foldAt { fold() }
+            if logSize > foldSize { fold() }
             // Still too big: folding failed. Never grows without end, and the kept state now misses a change, so it
             // keeps no cursor until a whole state is saved again.
-            if logSize > Self.logCap { return markGap(mac: mac) }
+            if logSize > capSize { return markGap(mac: mac) }
             var line = data
             line.append(0x0A)
             var written = false
@@ -164,7 +175,7 @@ final class SnapshotCache: @unchecked Sendable {
             var m = Self.meta(mac, now, gap ? nil : cursor)
             if gap { m["gap"] = true }
             defaults.set(m, forKey: key)
-            if logSize > Self.foldAt { fold() }
+            if logSize > foldSize { fold() }
         }
     }
 
@@ -217,6 +228,76 @@ enum StateJSON {
         case "groups": return (try? d.decode(ChatGroup.self, from: data)) != nil
         case "threads": return (try? d.decode(GroupThread.self, from: data)) != nil
         default: return true
+        }
+    }
+
+    /// The bytes of one top-level value of a JSON object ("state" in the Mac's whole answer), found by walking the
+    /// text: nothing is read into objects. Nil when the text isn't an object or has no such key.
+    static func slice(_ key: String, of data: Data) -> Data? {
+        let want = Array(key.utf8)
+        return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Data? in
+            let b = raw.bindMemory(to: UInt8.self)
+            let n = b.count
+            var i = 0
+            func space() { while i < n, b[i] == 0x20 || b[i] == 0x0A || b[i] == 0x0D || b[i] == 0x09 { i += 1 } }
+            /// Past a string that starts here; its contents' range.
+            func string() -> Range<Int>? {
+                guard i < n, b[i] == 0x22 else { return nil }
+                i += 1
+                let start = i
+                while i < n {
+                    if b[i] == 0x5C { i += 2; continue }
+                    if b[i] == 0x22 { i += 1; return start..<(i - 1) }
+                    i += 1
+                }
+                return nil
+            }
+            /// Past any value that starts here.
+            func value() -> Bool {
+                guard i < n else { return false }
+                switch b[i] {
+                case 0x22:
+                    return string() != nil
+                case 0x7B, 0x5B:
+                    var depth = 0
+                    while i < n {
+                        let c = b[i]
+                        if c == 0x22 {
+                            if string() == nil { return false }
+                            continue
+                        }
+                        if c == 0x7B || c == 0x5B {
+                            depth += 1
+                        } else if c == 0x7D || c == 0x5D {
+                            depth -= 1
+                            if depth == 0 { i += 1; return true }
+                        }
+                        i += 1
+                    }
+                    return false
+                default:
+                    let start = i
+                    while i < n, b[i] != 0x2C, b[i] != 0x7D, b[i] != 0x5D, b[i] != 0x20, b[i] != 0x0A, b[i] != 0x0D, b[i] != 0x09 { i += 1 }
+                    return i > start
+                }
+            }
+            space()
+            guard i < n, b[i] == 0x7B else { return nil }
+            i += 1
+            while true {
+                space()
+                guard let name = string() else { return nil }
+                space()
+                guard i < n, b[i] == 0x3A else { return nil }
+                i += 1
+                space()
+                let start = i
+                guard value() else { return nil }
+                if name.count == want.count, b[name].elementsEqual(want) { return Data(b[start..<i]) }
+                space()
+                guard i < n, b[i] == 0x2C else { return nil }
+                i += 1
+            }
         }
     }
 

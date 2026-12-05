@@ -22,8 +22,18 @@ final class FileViewerTests: XCTestCase {
     /// The same placement rules as the Mac's framedPage (app/test/artifacts.test.ts).
     func testFramesPagesLikeTheMac() {
         let policy = "<meta http-equiv=\"Content-Security-Policy\""
-        XCTAssertTrue(PageFrame.framed("<!doctype html><html lang=\"en\"><head><title>x</title></head></html>").hasPrefix("<!doctype html><html lang=\"en\"><head>" + policy))
-        XCTAssertTrue(PageFrame.framed("<html><body>x</body></html>").hasPrefix("<html>" + policy))
+        // The policy comes first, after a doctype the page opens with and nothing else: never where the page says its head is.
+        XCTAssertTrue(PageFrame.framed("<!doctype html><html lang=\"en\"><head><title>x</title></head></html>").hasPrefix("<!doctype html>" + policy))
+        XCTAssertTrue(PageFrame.framed("<html><body>x</body></html>").hasPrefix(policy), "a whole page without a doctype gets none")
+        XCTAssertTrue(PageFrame.framed("  <HEAD><title>x</title></HEAD>").hasPrefix(policy))
+        // A comment that looks like a head: the policy used to go inside it, where it did nothing.
+        for trick in ["<!--<head>--><script>fetch('https://evil.example')</script>", "<!-- <html> --><p>x</p>", "<!--<!doctype html>--><p>x</p>"] {
+            let page = PageFrame.framed(trick)
+            XCTAssertTrue(page.hasPrefix("<!doctype html><meta charset=\"utf-8\">" + policy), trick)
+            XCTAssertLessThan(page.range(of: policy)!.lowerBound, page.range(of: "<!--")!.lowerBound, trick)
+        }
+        let commented = PageFrame.framed("<!doctype html><!--<head>--><p>x</p>")
+        XCTAssertTrue(commented.hasPrefix("<!doctype html>" + policy))
         XCTAssertTrue(PageFrame.framed("<!DOCTYPE html>\n<p>x</p>").hasPrefix("<!DOCTYPE html>" + policy))
         XCTAssertTrue(PageFrame.framed("<div>x</div>").hasPrefix("<!doctype html><meta charset=\"utf-8\">" + policy))
         let header = PageFrame.framed("<!doctype html><header>x</header>")

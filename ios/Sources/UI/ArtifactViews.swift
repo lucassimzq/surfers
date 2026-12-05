@@ -367,7 +367,11 @@ struct ArtifactScreen: View {
     private var kind: FileKind { FileKind(name: file?.name ?? "") }
     private var version: Int {
         if Apps.isApp(message) { return Apps.version(of: message, in: store.index.appMessages) }
-        return ChatTurns.version(of: message, in: store.index.chat(message.taskId.map { "t:" + $0 } ?? "p:" + message.projectId).messages)
+        // From the index's count per card (the same rule as ChatTurns.version), read again when an artifact comes or
+        // goes. Counting through the chat's messages here made the open artifact draw again, and read the whole chat,
+        // on every step of that chat.
+        _ = store.index.artifactCount
+        return store.index.artifactVersion(of: message)
     }
     /// Whose live store the page reads: its group's for a group App, else its bot's.
     private var storeId: String { Apps.owner(message) }
@@ -1122,17 +1126,20 @@ enum PageFrame {
         ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// The page with the policy and script first in its head, after the doctype, so it stays in standards mode.
+    /// The page with the policy and script at its very start, so nothing in the page can come before them. Only a
+    /// doctype the page opens with stays in front (that keeps it in standards mode). The place is never looked for in
+    /// the page: a page that began with "<!--<head>-->" had the policy put inside that comment, where it did nothing.
+    /// Without a doctype, a whole page (it opens with <html> or <head>) is left without one; a fragment gets one.
+    /// The same rule as the Mac's framedPage (app/src/shared/page-frame.ts): keep both in step.
     /// A viewport line is added when the page has none, so a page written for a desktop still fits the phone.
     static func framed(_ html: String) -> String {
         let viewport = html.range(of: "<meta[^>]+name=[\"']?viewport", options: [.regularExpression, .caseInsensitive]) == nil
             ? "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" : ""
         let head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">\(viewport)<script>\(script)</script>"
-        for pattern in ["<head(\\s[^>]*)?>", "<html(\\s[^>]*)?>", "^\\s*<!doctype[^>]*>"] {
-            if let r = html.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
-                return String(html[..<r.upperBound]) + head + String(html[r.upperBound...])
-            }
+        if let r = html.range(of: "^\\s*<!doctype[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+            return String(html[..<r.upperBound]) + head + String(html[r.upperBound...])
         }
+        if html.range(of: "^\\s*<(html|head)[\\s>]", options: [.regularExpression, .caseInsensitive]) != nil { return head + html }
         return "<!doctype html><meta charset=\"utf-8\">" + head + html
     }
 }

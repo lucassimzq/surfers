@@ -1,6 +1,6 @@
 # Relay API
 
-How the Mac and iPhone apps use the relay (`relay/`). The relay knows accounts, devices and who is online. It never sees what devices say to each other: the apps seal every message end to end before sending it.
+How the Mac and iPhone apps use the relay (`relay/`). The relay knows accounts, devices and who is online. The apps seal every message between devices end to end before sending it, so a relay that only passes messages along, its logs and its database never show what devices say to each other. The relay does hand out each device's public key, so the sealing is only as trustworthy as the relay is honest about those keys: see "What this protects, honestly" below.
 
 All JSON. Errors are `{ "error": "<code>", "message"?: "…" }` with a matching status.
 
@@ -32,8 +32,8 @@ Make a random `nonce` (16 to 128 characters), ask `ASAuthorizationAppleIDProvide
 
 ### Email code
 
-1. `POST /v1/auth/email/start` `{ email }` → `200 { sent: true, expiresAt }`. `400 bad_email`, `429 slow_down` (5 codes an hour per address, 20 per IP), `502 email_failed`, `503 email_not_set_up`, `503 email_busy` (500 codes a day for everyone, or the sending quota is used up; try later). Show the `message`. The test relay adds `testCode` and sends nothing.
-2. `POST /v1/auth/email/verify` `{ email, code, device }` → `200` signed in. `400 wrong_code` with `triesLeft`; `410 expired` (10 minutes, 5 wrong tries, or used). Send the code as soon as the 6th digit is typed. On the iPhone, mark the field `.oneTimeCode` so "From Mail" fills it.
+1. `POST /v1/auth/email/start` `{ email }` → `200 { sent: true, expiresAt }`. `400 bad_email`, `429 slow_down` (5 codes an hour per address, 5 per IP with an IPv6 /64 counted as one IP, or 15 wrong codes for the address today), `502 email_failed`, `503 email_not_set_up`, `503 email_busy` (500 codes a day for everyone, or the sending quota is used up; try later). Show the `message`. The test relay adds `testCode` and sends nothing. While a code is live, only the IP that asked for it gets a new one ("Send again"); the same request from anywhere else gets the same `200` but nothing is sent and the code stays, so a stranger can't cancel the code someone is typing.
+2. `POST /v1/auth/email/verify` `{ email, code, device }` → `200` signed in. `400 wrong_code` with `triesLeft`; `410 expired` (10 minutes, 5 wrong tries, or used); `429 slow_down` after 15 wrong codes for the address in a day, across all its codes, until the day is over. Send the code as soon as the 6th digit is typed. On the iPhone, mark the field `.oneTimeCode` so "From Mail" fills it.
 
 ### Signed in
 
@@ -80,8 +80,8 @@ Every call below sends `Authorization: Bearer <token>`. A removed device gets `4
 | `DELETE /v1/account` | Delete the account from any device: every device is signed out (connections close with 4001) and the account, its ways in and its counts are erased. Projects and chats stay on the Mac. `204` |
 | `DELETE /v1/devices/:id` | Remove a device of your account, from any of your devices (the phone can remove the Mac too). Its connection drops at once (close code 4001). `204` |
 | `POST /v1/signout` | Remove this device. `204` |
-| `POST /v1/pair` `{ name?, for? }` | Mint a single-use 10-minute code. Without `for`: a 6-digit code (`{ code: "849-201", expiresAt }`) for pairing a remote computer (`surfers-node` on a BYO VPS or Surfers Cloud). With `for: "iphone"`: a 32-character base64url code for your iPhone, which the Mac shows as a QR code of `<relay>/join#c=<code>` |
-| `POST /v1/pair/claim` `{ code, device }` | Unauthenticated. Consumes the code once and adds `device` to the account; each code adds only the kind it was made for (`computer` or `iphone`, else `400 bad_device`, and the code stays). Returns the same `{ status, token, account, device, number? }` shape as sign-in. A computer gets `waiting_for_approval` when `DEVICE_APPROVAL=1`; an iPhone is in at once, because a device that is in made its code |
+| `POST /v1/pair` `{ name?, for? }` | Mint a single-use 10-minute code. Both kinds are 32 base64url characters (24 random bytes) that start with a letter or digit: `{ code, expiresAt }`. Without `for`: a code for pairing a remote computer (`surfers-node` on a BYO VPS or Surfers Cloud), pasted inside its install command, never typed. It was 6 digits (`"849-201"`) before, which could be guessed. With `for: "iphone"`: a code for your iPhone, which the Mac shows as a QR code of `<relay>/join#c=<code>` |
+| `POST /v1/pair/claim` `{ code, device }` | Unauthenticated. Consumes the code once and adds `device` to the account; each code adds only the kind it was made for (`computer` or `iphone`, else `400 bad_device`, and the code stays). Returns the same `{ status, token, account, device, number? }` shape as sign-in. A computer gets `waiting_for_approval` when `DEVICE_APPROVAL=1`; an iPhone is in at once, because a device that is in made its code. `429 slow_down` past 20 claims an hour per IP (an IPv6 /64 is one IP). A 6-digit code made before codes were long is still accepted until it expires, but only 100 such claims an hour are taken from all addresses together |
 | `GET /join` | Public page the iPhone Camera opens from the Mac's QR code. Its own script reads `#c=<code>` (never sent to the relay) and its Open Surfers button hands it to the app as `surfers://join?c=<code>`; it links `IPHONE_APP_URL` (TestFlight, later the App Store) when set |
 
 Connected devices are told when the list changes (`{"t":"devices"}` on the room) so their lists update.
@@ -128,7 +128,9 @@ The phone makes the same calls it made over Tailscale (`docs/phone-api.md`), sea
 
 **Deflated answers.** A request whose `headers` carry `"accept-encoding": "deflate"` may get its answer deflated: `body` is then raw DEFLATE (RFC 1951; Apple's `COMPRESSION_ZLIB`, Node's `deflateRaw`) of the real body, and the answer's `headers` carry `"content-encoding": "deflate"`. The Mac does it for JSON and text answers of 1 KB or more (`encodeAnswer` in `app/src/server/relay-link.ts`); `GET /api/state` shrinks about 4x (1.9 MB to 0.5 MB on a real Mac, 3.5 MB to 0.9 MB on the wire). Always check `content-encoding`: a Mac from before 2026-11-22 ignores the header and answers plain, and phones that don't ask always get plain answers.
 
-The Mac answers only requests that open with the key of a device the relay lists for the account, and only for the phone's routes (`PHONE_ROUTES`); everything else is 404. Answers over 25 MB are refused with 413.
+The Mac answers only requests that open with the key of an `iphone` or `mac` device the relay lists for the account, and only for the phone's routes (`PHONE_ROUTES`); everything else is 404. A `computer` device (surfers-node) is never answered; it only answers the Mac's `node_req` messages, and only when the sender is a `mac`.
+
+**Once only (`ts`).** A sealed message still opens if the relay sends it a second time, so the sender puts its clock inside the seal: `"ts": <milliseconds since 1970>` next to `"t"` in every `req` and `sbx_*` message (phone → Mac) and every `node_req` (Mac → surfers-node). The receiver refuses one whose `ts` is more than 2 minutes from its own clock (a `req` gets `400` with why; a `node_req` gets `ok: false, status: 400`) and drops one whose `id` it already saw from that sender. Apps from before `ts` send none; those are still taken, once per `id` for 10 minutes. To do: refuse a missing `ts` once every app in use sends it. Code: `Replays` in `app/src/server/relay-crypto.ts`. Answers over 25 MB are refused with 413.
 
 **Sandbox screens** (since 2026-11-27, `app/src/server/screen-relay.ts`). `POST /api/computers/:id/screen` answers `{ url: "/sbx/<ticket>/vnc.html?…", relay: true }`; the ticket works only for the device that asked, and never on the Mac's own local server. The phone gets the noVNC page and its files with ordinary sealed `GET /sbx/<ticket>/…` requests, and noVNC's websocket rides sealed room messages, each with a fresh `id`:
 
@@ -167,7 +169,19 @@ The iPhone's notification service extension opens `sealed` and replaces the titl
 
 What the relay and Apple still see: that something was sent, when, to which device, the badge number and the collapse id (a hash of `ao.id`, nothing readable).
 
-**What this protects, honestly.** The relay can't read or change what your devices say. It does hand out the public keys. With device approval on, a new device only gets in once you allow it on a device you already have, and the 2-digit number (worked out from the key on both screens) lets you catch a swapped key, roughly 99 times in 100. With approval off, someone who controlled the relay or your sign-in could add their own device.
+**What this protects, honestly.** Against a relay that only passes messages along, and against a leak of its logs or database, the sealing holds: nobody there can read or change what your devices say. It does not hold against the relay itself. Each device takes the other devices' public keys, and whether they are allowed, from the relay (`GET /v1/me`) and keeps no record of its own. Someone who controlled the relay could list a device of their own, or swap a key and sit in the middle, and nothing on your screens would change. Device approval doesn't stop that either: the allowed state is the relay's word, and the 2-digit number is worked out from the new device's key alone, so whoever picks the key can try about 100 keys until one shows the number they want. What the number is good for: telling two requests apart, and noticing a request you didn't make when someone signed in with your email or Google account. With approval off, a new sign-in is in at once. Not built yet: each device remembering the keys it has accepted, and the Mac's key carried in the QR code and the pairing command.
+
+**Device kinds.** A `computer` token (surfers-node) may only call `GET /v1/me`, `GET /v1/connect` and `POST /v1/signout`. Everything else that needs a token answers `403 not_for_computers` (never 401, which the apps read as signed out).
+
+## Routine webhooks (`relay/src/webhooks.ts`)
+
+| Call | Behaviour |
+|---|---|
+| `PUT /v1/webhooks` `{ routineId, token }` | Registers the hook's token (`hk_…`, 16 to 80 characters; only its hash is kept) for a routine. `200 { ok, url }`; 50 hooks per account |
+| `DELETE /v1/webhooks/:routineId` | `204` |
+| `POST /v1/hook/:token` | Public. `202 { ok, delivered, queued }`; `404` unknown token; `413` over 64 KB; `429 slow_down` past 60 posts a minute per hook |
+
+A delivery reaches the room as `{ "t": "hook", routineId, token, event?, contentType?, body, at }`, sent only to the account's connected Macs. With no Mac connected it waits in the room (the 25 newest) until a Mac connects; a phone or a remote computer never takes it. **Not sealed:** unlike the GitHub nudges below, the relay reads a webhook's body, token and routine id, live and while they wait, and the token is part of the URL, so it can show in request logs. The Mac starts a routine only for a delivery that carries the routine's own token.
 
 ## Google connectors
 

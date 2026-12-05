@@ -3,7 +3,7 @@
   Pair and run surfers-node on a Windows PC so Surfers on your Mac can use it as a remote test sandbox.
 
 .EXAMPLE
-  # First time: get a 6-digit code in Surfers (Mac) -> Settings -> Computers -> Pair a server
+  # First time: get a code in Surfers (Mac) -> Settings -> Computers -> Pair a server
   powershell -ExecutionPolicy Bypass -File .\scripts\windows-node.ps1 -Pair 849-201 -Name "Windows Test PC"
 
 .EXAMPLE

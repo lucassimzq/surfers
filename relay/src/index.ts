@@ -63,6 +63,14 @@ async function route(req: Request, env: Env): Promise<Response> {
     return fail(403, stateOf(me) === 'denied' ? 'denied' : 'waiting_for_approval', 'Allow this device on one already signed in.');
   }
 
+  // A remote computer (surfers-node) is a tool of the account, not a way to run it: it may see the device list
+  // (GET /v1/me, above), sit in the room and sign itself out. Never 401 here: the apps read 401 as "signed out".
+  if (me.kind === 'computer') {
+    const mayConnect = pathname === '/v1/connect' && method === 'GET';
+    const maySignOut = pathname === '/v1/signout' && method === 'POST';
+    if (!mayConnect && !maySignOut) return fail(403, 'not_for_computers', 'A remote computer can’t do this. Use your Mac or iPhone.');
+  }
+
   if (pathname === '/v1/me' && method === 'PUT') return tellAboutMe(env, me, req);
   if (pathname === '/v1/account' && method === 'DELETE') return deleteAccount(env, me);
 
@@ -76,7 +84,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname === '/v1/connect' && method === 'GET') {
     if (req.headers.get('upgrade') !== 'websocket') return fail(426, 'expected_websocket');
     const room = env.ROOMS.get(env.ROOMS.idFromName(me.account_id));
-    const headers = new Headers({ upgrade: 'websocket', 'x-device-id': me.id });
+    const headers = new Headers({ upgrade: 'websocket', 'x-device-id': me.id, 'x-device-kind': me.kind });
     return room.fetch('https://room/connect', { headers });
   }
 

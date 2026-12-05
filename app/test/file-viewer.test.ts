@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileKind, parseDelimited, rawMime } from '../src/shared/file-kinds';
+import { fileKind, parseDelimited, rawMime, runsWhenOpened } from '../src/shared/file-kinds';
 import { readText } from '../src/server/task-files';
 
 describe('file kinds', () => {
@@ -21,6 +21,35 @@ describe('file kinds', () => {
     expect(fileKind('LICENSE')).toBe('text');
     expect(rawMime('a.svg')).toBe('image/svg+xml');
     expect(rawMime('a.md')).toBeNull();
+  });
+});
+
+describe('files that would run if opened', () => {
+  it('names scripts, programs, installers and shortcuts', () => {
+    const runs = 'setup.command build.sh x.zsh x.bash fix.tool Thing.app Thing.pkg Thing.dmg a.scpt a.workflow a.action a.terminal a.jar ' +
+      'Setup.EXE run.bat run.cmd x.com x.msi x.ps1 x.vbs x.js x.lnk x.scr x.reg x.desktop x.webloc x.url x.py';
+    for (const name of runs.split(' ')) expect(runsWhenOpened('scripts/' + name), name).toBe(true);
+    expect(runsWhenOpened('C:\\repo\\setup.exe. ')).toBe(true);
+  });
+
+  it('lets documents, pictures, text and code open', () => {
+    for (const name of 'README.md notes.txt report.pdf shot.png budget.xlsx letter.docx data.csv page.html a.json main.ts main.c style.css LICENSE Makefile clip.mp4 x.zip'.split(' '))
+      expect(runsWhenOpened('docs/' + name), name).toBe(false);
+  });
+
+  it('treats a file marked executable as a program unless its name is a known kind of document', () => {
+    expect(runsWhenOpened('bin/setup', { executable: true })).toBe(true);
+    expect(runsWhenOpened('bin/setup.xyz', { executable: true })).toBe(true);
+    expect(runsWhenOpened('docs/report.pdf', { executable: true })).toBe(false);
+    expect(runsWhenOpened('src/main.ts', { executable: true })).toBe(false);
+  });
+
+  it('opens folders, except the ones macOS runs or installs', () => {
+    expect(runsWhenOpened('/code/chart.js', { folder: true })).toBe(false);
+    expect(runsWhenOpened('/code/scripts.sh/', { folder: true })).toBe(false);
+    expect(runsWhenOpened('/code/repo', { folder: true })).toBe(false);
+    expect(runsWhenOpened('/Applications/Thing.app', { folder: true })).toBe(true);
+    expect(runsWhenOpened('/x/Do.workflow/', { folder: true })).toBe(true);
   });
 });
 

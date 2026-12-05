@@ -29,6 +29,35 @@ struct Snapshot: Decodable {
     var threads: [GroupThread] = []
     /// Your order of bots and groups in one mixed list of ids, from your last drag. Missing on older Mac apps.
     var sideOrder: [String]?
+    /// Where each message is, kept from one change to the next (MessageIndex), and this state's stamp on it.
+    var messageIndex: MessageIndex?
+    var messageStamp = 0
+    /// A number of its own for each state read or changed (never the same twice), and what the last change did to the
+    /// messages: the index is then made from the one before by putting that change in (StateIndex.Facts.patched).
+    var rev = Snapshot.nextRev()
+    var change: MessageChange?
+
+    /// What one change from the Mac did to the messages.
+    struct MessageChange: Sendable {
+        /// `rev` of the state it was applied to, and how many messages there are after it.
+        var base: Int
+        var count = 0
+        /// False when something was removed or the whole order was sent: nothing short of reading every message is right then.
+        var plain = true
+        var replaced: [(was: Message, now: Message)] = []
+        var added: [Message] = []
+        /// Moved to the end, in the order they have there.
+        var moved: [Message] = []
+    }
+
+    private static let revs = RevCounter()
+    static func nextRev() -> Int { revs.next() }
+
+    private final class RevCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func next() -> Int { lock.withLock { n += 1; return n } }
+    }
 
     init() {}
 
@@ -656,7 +685,8 @@ struct ReportFile: Decodable, Hashable {
     var folder: String { path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : "" }
 }
 
-struct Message: Decodable, Identifiable, Hashable {
+/// A message's fields, as the Mac sends them. Read through Message, which keeps them in one place.
+struct MessageFields: Decodable, Hashable {
     let id: String
     let projectId: String
     /// Empty for the lead's chat.
@@ -709,6 +739,98 @@ struct Message: Decodable, Identifiable, Hashable {
     /// For role "system": a bot moved to another model or AI (shown as from → to with the logos).
     @Lenient var switched: ModelSwitch? = nil
     let at: Double
+}
+
+/// One message. Its fields (over 1 KB of them, most empty) are kept once on the heap and shared by every list that
+/// holds the message: the Mac's state, its chat, the rows a screen draws. A list of messages is then a list of
+/// pointers, so copying a long chat, or comparing it with the one before (every update does both), costs almost
+/// nothing: with the fields inline a 100,000-message chat was 114 MB per copy, and each update made several.
+struct Message: Decodable, Identifiable, Hashable, Sendable {
+    private final class Box: Sendable {
+        let f: MessageFields
+        /// Message.isProgressNote, worked out once: every update asked it of every note.
+        let note: Bool
+        /// What Search reads of it, folded into one number (StateIndex.searchRev).
+        let searchKey: Int
+        /// Letters in it, for a task's size (TaskMade.chars). Only counted for a task's messages.
+        let chars: Int
+
+        init(_ f: MessageFields) {
+            self.f = f
+            note = f.role == "assistant" && f.progress == true && !ProgressNotes.neverFolds(f.text)
+            if f.role == "user" || f.role == "assistant" {
+                var h = Hasher()
+                h.combine(f.id); h.combine(f.text.utf8.count); h.combine(f.progress); h.combine(f.taskId); h.combine(f.projectId)
+                searchKey = h.finalize()
+                chars = f.taskId == nil ? 0 : f.text.count
+            } else {
+                searchKey = 0
+                chars = 0
+            }
+        }
+    }
+
+    private var box: Box
+
+    init(_ fields: MessageFields) { box = Box(fields) }
+    init(from decoder: Decoder) throws { box = Box(try MessageFields(from: decoder)) }
+
+    init(id: String, projectId: String, taskId: String? = nil, role: String, text: String, cardTaskId: String? = nil, run: Run? = nil, attachments: [Attachment]? = nil, at: Double) {
+        box = Box(MessageFields(id: id, projectId: projectId, taskId: taskId, role: role, text: text, cardTaskId: cardTaskId, run: run, attachments: attachments, at: at))
+    }
+
+    /// The same message held twice is equal without reading it; two copies are compared field by field.
+    static func == (a: Message, b: Message) -> Bool { a.box === b.box || a.box.f == b.box.f }
+    func hash(into hasher: inout Hasher) { hasher.combine(box.f.id); hasher.combine(box.f.at) }
+
+    var fields: MessageFields { box.f }
+    var cachedNote: Bool { box.note }
+    var searchKey: Int { box.searchKey }
+    /// Letters in a task's message (0 for messages outside tasks, which nothing counts).
+    var chars: Int { box.chars }
+
+    var id: String { box.f.id }
+    var projectId: String { box.f.projectId }
+    var taskId: String? { box.f.taskId }
+    var role: String { box.f.role }
+    var text: String { box.f.text }
+    var cardTaskId: String? { box.f.cardTaskId }
+    var cardSent: String? { box.f.cardSent }
+    var cardFrom: String? { box.f.cardFrom }
+    var run: Run? { box.f.run }
+    var attachments: [Attachment]? { box.f.attachments }
+    var memory: MemoryChange? { box.f.memory }
+    var dataChange: DataChange? { box.f.dataChange }
+    var artifact: ArtifactInfo? { box.f.artifact }
+    var form: FormState? { box.f.form }
+    var resume: Bool? { box.f.resume }
+    var blocked: AgentBlock? { box.f.blocked }
+    var waiting: Bool? { box.f.waiting }
+    var delivery: String? { box.f.delivery }
+    var progress: Bool? {
+        get { box.f.progress }
+        set {
+            var f = box.f
+            f.progress = newValue
+            box = Box(f)
+        }
+    }
+    var quiet: Bool? {
+        get { box.f.quiet }
+        set {
+            var f = box.f
+            f.quiet = newValue
+            box = Box(f)
+        }
+    }
+    var access: AccessAsk? { box.f.access }
+    var talk: CrewTalk? { box.f.talk }
+    var groupId: String? { box.f.groupId }
+    var threadId: String? { box.f.threadId }
+    var botId: String? { box.f.botId }
+    var by: ModelStamp? { box.f.by }
+    var switched: ModelSwitch? { box.f.switched }
+    var at: Double { box.f.at }
 }
 
 /// Which AI and model wrote a reply. Model "" is the AI's default.

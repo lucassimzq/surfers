@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { backdropRef } from './backdrop';
 import type { AgentId, Group as GroupChat, Message, Project } from '../shared/types';
 import { AGENT_IDS, agentLabel } from '../shared/types';
 import type { Ctx } from './App';
@@ -125,7 +126,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
   };
   let last = '';
   return (
-    <div className="backdrop pal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdropRef} className="backdrop pal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="pal" role="dialog" aria-modal="true" aria-label="Search">
         <div className="pal-in">
           <Icon name="search" size={16} />

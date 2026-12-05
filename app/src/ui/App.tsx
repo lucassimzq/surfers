@@ -31,10 +31,11 @@ import { PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
-import { leadUnread, projectUnread, taskUnread } from '../shared/unread';
+import { leadUnread, taskUnread } from '../shared/unread';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
 import { leadMessages } from './msg-index';
+import { appMessages, perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
@@ -172,17 +173,21 @@ export function App() {
       let nextCollapsed = wasCollapsed;
       let nextW = sideW;
       setSideDragging(true);
+      // The width goes on the sidebar itself and the side panels (the only things that read it) while you drag, not
+      // on the whole window: every element in the window would be restyled on each move (5 ms a step, against 0.8).
+      const sized = [...appEl.querySelectorAll<HTMLElement>('.side, .panel')];
+      const setW = (px: number) => sized.forEach((el) => el.style.setProperty('--side-w', px + 'px'));
       const onMove = (ev: PointerEvent) => {
         const raw = startW + (ev.clientX - startX);
         const snap = wasCollapsed ? raw < SIDE_SNAP_EXPAND : raw < SIDE_SNAP_COLLAPSE;
         nextCollapsed = snap;
         setSideSnapZone(snap);
         if (snap) {
-          appEl.style.setProperty('--side-w', SIDE_RAIL_W + 'px');
+          setW(SIDE_RAIL_W);
           appEl.querySelector<HTMLElement>('.side')?.classList.add('collapsed');
         } else {
           nextW = clampSideW(raw);
-          appEl.style.setProperty('--side-w', nextW + 'px');
+          setW(nextW);
           appEl.querySelector<HTMLElement>('.side')?.classList.remove('collapsed');
         }
       };
@@ -190,6 +195,8 @@ export function App() {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
+        // The window's own width takes over again, set from the state below before the next paint.
+        sized.forEach((el) => el.style.removeProperty('--side-w'));
         setSideDragging(false);
         setSideSnapZone(false);
         setSideCollapsed(nextCollapsed);
@@ -587,7 +594,9 @@ export function App() {
     if (taskPromoted) setTaskComputerFor(null);
   }, [taskPromoted]);
   const chatShown = view === 'chat' && !browser && !taskPromoted;
-  const leadNew = project && snap ? leadUnread(project, leadMessages(snap.messages, project.id)) : 0;
+  // The same list seen at the same time gives the same count: worked out once per list, not on every redraw.
+  const unreadOf = (p: Project) => perList(leadMessages(snap!.messages, p.id), `unread:${p.seenAt}:${!!p.leadBusy}`, () => leadUnread(p, leadMessages(snap!.messages, p.id)));
+  const leadNew = project && snap ? unreadOf(project) : 0;
   // The "N new" line marks where unread replies start. It is set when you arrive at a chat, not for replies that come in while you watch.
   const [newSince, setNewSince] = useState<{ pid: string; at: number } | null>(null);
   const arrived = useRef('');
@@ -788,10 +797,10 @@ export function App() {
   // A task waiting on you, or a form the lead or bot asked that you haven't sent.
   const needs = (p: Project) =>
     snap.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) ||
-    leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked));
+    perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
   // A message waiting for an AI says so in the sidebar, in place of the last line.
   const blockedLine = (p: Project) => {
-    const b = leadMessages(snap.messages, p.id).find((m) => m.blocked)?.blocked;
+    const b = perList(leadMessages(snap.messages, p.id), 'blocked', () => leadMessages(snap.messages, p.id).find((m) => m.blocked))?.blocked;
     return b ? (b.why === 'off' ? 'Connect an AI' : `${agentLabel(b.agent)} hit its usage limit`) : '';
   };
   // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
@@ -922,13 +931,13 @@ export function App() {
   const row = (p: Project) => {
     const open = !group && project?.id === p.id;
     return (
-      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(snap.messages, p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
+      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(appMessages(snap.messages), p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
         {head(p, open)}
       </ProjectRow>
     );
   };
   // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
-  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : projectUnread(p, { messages: leadMessages(snap.messages, p.id), tasks: snap.tasks }));
+  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + snap.tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t)).length);
   // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
   const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {
@@ -1005,7 +1014,7 @@ export function App() {
       for (const x of sideItems) {
         if (x.p) {
           const p = x.p;
-          if (leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked)) spots.push({ key: p.id, go: () => pick(p) });
+          if (perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked))) spots.push({ key: p.id, go: () => pick(p) });
           for (const t of snap.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
         } else if (x.g) {
           const g = x.g;

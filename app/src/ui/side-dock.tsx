@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AGENTS, agentLabel, fullestWindow, livePct, resetLabel, usageState, type AgentId, type Group, type PlanUsage, type Project } from '../shared/types';
 import { liveActivityItems, type LiveActivityItem } from '../shared/active-chats';
+import { openLeadForms } from './per-list';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { api } from './api';
@@ -47,7 +48,7 @@ export function SideDock({
 
   // Refresh elapsed labels while any run is active.
   const [tick, setTick] = useState(() => Date.now());
-  const rawItems = liveActivityItems(ctx.snap, tick);
+  const rawItems = liveActivityItems(ctx.snap, tick, (id) => openLeadForms(ctx.snap.messages).get(id));
   const activeCount = rawItems.length;
   useEffect(() => {
     if (!activeCount) return;

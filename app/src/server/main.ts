@@ -15,7 +15,7 @@ import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
 import { recentRepos } from './setup.js';
 import { SETUP_ITEMS, type SetupItemId, type SetupState } from '../shared/setup.js';
-import { StateDeltaTracker } from './state-delta.js';
+import { StateDeltaTracker, recentState } from './state-delta.js';
 import { dataFolders, moveDataFolder, moveScratchRoot, pickDataDir } from './data-move.js';
 import type { FileInput } from './memory.js';
 import { OpenAIImages } from './openai.js';
@@ -44,7 +44,7 @@ import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
-import { asking, logOpen } from './open-log.js';
+import { asking, logOpen, oneLine, wouldRun } from './open-log.js';
 import { rawMime } from '../shared/file-kinds.js';
 import { isOwnServerUrl } from '../shared/links.js';
 import { McpLibrary } from './mcp.js';
@@ -436,7 +436,11 @@ export async function startApp(opts: AppOptions = {}) {
     void orch.refreshPrs().catch(() => undefined);
   };
   relayLink.onHook = (ev) => {
-    void orch.fireWebhook({ routineId: ev.routineId, event: ev.event, body: ev.body }).catch((e) => console.error('[webhook]', e));
+    // The routine's own token must come with it: its id alone starts nothing (fireWebhook checks they belong together).
+    if (!ev.token) return;
+    void orch.fireWebhook({ routineId: ev.routineId, token: ev.token, event: ev.event, body: ev.body }).catch((e) => {
+      if (!(e instanceof HttpError && e.status === 404)) console.error('[webhook]', e);
+    });
   };
   relayLink.onPrNudge = (nudge) => {
     void orch.handlePrNudge(nudge).catch((e) => console.error('[pr-nudge]', e));
@@ -609,6 +613,10 @@ export async function startApp(opts: AppOptions = {}) {
       'GET',
       /^\/api\/state\/window$/,
       async (_m, _b, url) => {
+        // A window that just opened asks for a small copy first (each chat's newest messages) and draws that, then
+        // asks for everything: with a long history the whole state takes a second to send and read.
+        const recent = Number(url.searchParams.get('recent'));
+        if (recent > 0 && !url.searchParams.get('since') && store.data.messages.length > recent * 4) return { full: true, cursor: '', partial: true, state: recentState(store.data, recent) };
         const out = windowDelta.response(store.data, store.seq, url.searchParams.get('since'), () => store.takeDirty('window'));
         if (out.full) runChores(3000);
         return out;
@@ -1461,7 +1469,7 @@ export async function startApp(opts: AppOptions = {}) {
     const route = routes.find(([m, re]) => m === req.method && re.test(url.pathname));
     if (!route) return send(res, 404, { error: 'Not found' });
     try {
-      const body = req.method === 'GET' ? {} : await readJson(req);
+      const body = req.method === 'GET' ? {} : await readJson(req, res);
       const out = await asking.run(`${req.method} ${url.pathname}`, () => route[2](url.pathname.match(route[1])!, body, url));
       // A key, sign-in or default changed: every window (and the phone) looks at the AIs again.
       if (req.method !== 'GET' && /^\/api\/(accounts|agents)\b/.test(url.pathname)) tell('agents');
@@ -1473,7 +1481,16 @@ export async function startApp(opts: AppOptions = {}) {
     }
   }
 
-  const server = http.createServer(async (req, res) => {
+  // One request must never stop the server. An address that can't be read (`//`, a broken %-code) or anything else
+  // that throws while answering gets a 400, with or without a token.
+  const server = http.createServer((req, res) => {
+    answer(req, res).catch((e) => {
+      console.error('[request] ' + oneLine(String((e as Error)?.message || e)));
+      if (res.headersSent) res.destroy();
+      else send(res, 400, { error: 'Bad request' });
+    });
+  });
+  const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const hostOk = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '');
     if (!hostOk) return send(res, 403, { error: 'Local requests only' });
@@ -1537,10 +1554,16 @@ export async function startApp(opts: AppOptions = {}) {
       return api(req, res, url);
     }
     return serveStatic(uiDir, url.pathname, res);
-  });
+  };
 
   server.on('upgrade', async (req, socket, head) => {
-    const url = new URL(req.url || '/', 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      // The same for a websocket: an address that can't be read is refused, not thrown.
+      return refuse(socket, 400);
+    }
     const sbx = url.pathname.match(SBX_PATH);
     const t = sbx && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '') ? sandboxes.checkTicket(sbx[1]) : null;
     if (!sbx || !t || t.who !== 'local') return refuse(socket);
@@ -1656,14 +1679,25 @@ function send(res: http.ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-function readJson(req: http.IncomingMessage): Promise<any> {
+function readJson(req: http.IncomingMessage, res: http.ServerResponse): Promise<any> {
   return new Promise((resolve, reject) => {
     let raw = '';
+    let over = false;
     req.on('data', (c) => {
+      // Past the limit nothing more is kept: what still arrives is dropped, and once the 413 is out the connection closes.
+      if (over) return;
       raw += c;
-      if (raw.length > 1e6) reject(new HttpError(413, 'Too large'));
+      if (raw.length <= 1e6) return;
+      over = true;
+      raw = '';
+      res.once('finish', () => req.destroy());
+      reject(new HttpError(413, 'Too large'));
     });
+    // An upload that stops halfway settles too.
+    req.on('error', () => reject(new HttpError(400, 'The request was cut off')));
+    req.on('close', () => !req.complete && reject(new HttpError(400, 'The request was cut off')));
     req.on('end', () => {
+      if (over) return;
       try {
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
@@ -1676,7 +1710,15 @@ function readJson(req: http.IncomingMessage): Promise<any> {
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
 function serveStatic(dir: string, pathname: string, res: http.ServerResponse) {
-  const rel = path.normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    // A broken %-code in the address (/%E0%A4%A).
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    return res.end('Bad request');
+  }
+  const rel = path.normalize(decoded).replace(/^(\.\.[/\\])+/, '');
   let file = path.join(dir, rel);
   if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dir, 'index.html');
   if (!fs.existsSync(file)) {
@@ -1794,7 +1836,9 @@ const isFolder = (p: string) => {
 /** Makes the data folder the current folder, so nothing the app starts runs inside its own app bundle. */
 export function moveOutOfAppBundle(dir: string): void {
   try {
-    fs.mkdirSync(dir, { recursive: true });
+    // Yours alone (0700), also when an older version made it readable by others. Windows keeps its own permissions.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!isWin) fs.chmodSync(dir, 0o700);
     process.chdir(dir);
   } catch (e) {
     console.error('Could not move into the data folder: ' + (e as Error).message);
@@ -1952,8 +1996,18 @@ export function header(req: Pick<http.IncomingMessage, 'headers'>, name: 'name' 
   return typeof v === 'string' ? v : undefined;
 }
 
-/** Opens the link in the default browser. Best effort: if it fails, the printed link still works. */
+/** Is this a web link (http or https)? Anything else (file:, smb:, another app's own scheme) is never handed to the system to open. */
+export function isWebLink(url: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/** Opens the link in the default browser. Best effort: if it fails, the printed link still works. Only http and https links. */
 function openBrowser(url: string) {
+  if (!isWebLink(url)) return void console.log('Not opened, only web links are: ' + oneLine(url.split(':')[0]).slice(0, 20));
   logOpen('in the browser', url.replace(/([?&#](t|token|code)=)[^&#]*/g, '$1…'));
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
   // explorer.exe answers 1 even when it opened the link, so only the others can say it failed.
@@ -1981,6 +2035,15 @@ if (isMain) {
     console.log('Open: ' + app.url);
     app.tellDock();
     if (process.env.SURFERS_OPEN === '1') openBrowser(app.url);
+    // Started and answering: from here on nothing a request or a background job throws may end the server (and cut
+    // every running agent). It is logged and the server carries on. A failed start above still exits.
+    const carryOn = (what: string) => (e: unknown) => {
+      // Our own output is gone (whatever started us quit): there is nowhere to log to, so stop as before.
+      if ((e as NodeJS.ErrnoException)?.code === 'EPIPE') process.exit(1);
+      console.error(`[${what}]`, e);
+    };
+    process.on('unhandledRejection', carryOn('unhandled rejection'));
+    process.on('uncaughtException', carryOn('uncaught error'));
     const stop = () => app.close().then(() => process.exit(0));
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
@@ -2010,15 +2073,20 @@ if (isMain) {
   });
 }
 
-/** Opens a web link in the owner's own default browser. Only http and https links. */
-/** Opens a folder the app already knows about in Finder (or the system file manager), or a file in its default app. */
+/**
+ * Opens a folder the app already knows about in Finder (or the system file manager), or a file in its default app.
+ * A file that would run when opened (a script, a program, an installer, an .app) is shown in Finder instead, so a
+ * link in a file or a reply can only ever show it.
+ */
 function showFolder(dir: string) {
+  if (wouldRun(dir)) return revealFile(dir);
   logOpen(isFolder(dir) ? 'in Finder' : 'in its app', dir);
   const [cmd, args] = process.platform === 'darwin' ? ['open', [dir]] : process.platform === 'win32' ? ['explorer.exe', [dir]] : ['xdg-open', [dir]];
   execFile(cmd, args, () => undefined);
   return { ok: true };
 }
 
+/** Opens a web link in the owner's own default browser. Only http and https links. */
 function openExternal(url: string) {
   let u: URL;
   try {

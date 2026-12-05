@@ -3,9 +3,7 @@ import Foundation
 extension Message {
     /// A progress note that folds away: an agent's line between tool calls ("Now the pane UI."), flagged by the Mac.
     /// A question, a choice card or next steps always show, whatever the flag says.
-    var isProgressNote: Bool {
-        role == "assistant" && progress == true && !ProgressNotes.neverFolds(text)
-    }
+    var isProgressNote: Bool { cachedNote }
 }
 
 /// Progress notes in a chat: hidden as bubbles, the newest one is the live line while a turn runs, and once the turn

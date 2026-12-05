@@ -2,12 +2,17 @@
 // PUT /v1/webhooks { routineId, token } -> registers token hash for this account's routine
 // DELETE /v1/webhooks/:routineId        -> unregisters it
 // POST /v1/hook/:token                  -> public webhook receiver; delivers live to connected Mac or queues in Room DO
+//
+// Not sealed: the relay reads the body, the token and the routine id, live and while they wait in the queue, and the
+// token is part of the URL. Each hook takes 60 posts a minute.
 
 import type { DeviceRow } from './accounts';
-import { type Env, fail, json, now, readJson, sha256b64url } from './util';
+import { type Env, fail, json, now, rateLimit, readBody, readJson, sha256b64url } from './util';
 
 const MAX_HOOK_BYTES = 64 * 1024;
 const MAX_HOOKS_PER_ACCOUNT = 50;
+/** Posts one hook URL takes per minute. Each one is a room message and can start a routine run on the Mac. */
+export const HOOK_POSTS_PER_MINUTE = 60;
 
 export async function registerWebhook(env: Env, me: DeviceRow, req: Request): Promise<Response> {
   const body = await readJson(req);
@@ -48,8 +53,10 @@ export async function receiveWebhook(env: Env, req: Request, token: string): Pro
     .first<{ account_id: string; routine_id: string }>();
   if (!row) return fail(404, 'not_found');
 
-  const raw = await req.text();
-  if (raw.length > MAX_HOOK_BYTES) return fail(413, 'too_large', 'Webhook payload exceeds 64 KB.');
+  if (!(await rateLimit(env, `hook:${hash}`, HOOK_POSTS_PER_MINUTE, 60_000))) return fail(429, 'slow_down', 'Too many posts to this webhook. Wait a minute.');
+
+  const raw = await readBody(req, MAX_HOOK_BYTES);
+  if (raw === null) return fail(413, 'too_large', 'Webhook payload exceeds 64 KB.');
 
   const eventHeader = req.headers.get('x-github-event') || req.headers.get('x-event-type') || undefined;
   const contentType = req.headers.get('content-type') || undefined;
@@ -58,7 +65,7 @@ export async function receiveWebhook(env: Env, req: Request, token: string): Pro
     token,
     event: eventHeader,
     contentType,
-    body: raw.slice(0, MAX_HOOK_BYTES),
+    body: raw,
     at: now(),
   };
 

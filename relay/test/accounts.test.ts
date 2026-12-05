@@ -69,8 +69,8 @@ describe('email codes', () => {
   it('limits codes per IP', async () => {
     const from = { 'cf-connecting-ip': '192.0.2.7' };
     const send = (i: number) => call('/v1/auth/email/start', { method: 'POST', body: JSON.stringify({ email: `ip${i}@example.com` }), headers: from });
-    for (let i = 0; i < 20; i++) expect((await send(i)).status).toBe(200);
-    expect((await send(20)).status).toBe(429);
+    for (let i = 0; i < 5; i++) expect((await send(i)).status).toBe(200);
+    expect((await send(5)).status).toBe(429);
   });
 
   it('limits how many codes one address gets', async () => {

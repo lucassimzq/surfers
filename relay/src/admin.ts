@@ -4,9 +4,11 @@
 // name). With neither, the page doesn't exist.
 
 import { verifyJwt } from './jwt';
-import { type Env, esc, fail, now, page, sameString, today } from './util';
+import { type Env, esc, fail, ipKey, now, page, rateLimit, rateRefund, sameString, today } from './util';
 
 const DAY = 24 * 60 * 60 * 1000;
+/** Wrong passwords one address (an IPv6 /64) gets in 10 minutes. Right ones don't count. */
+export const ADMIN_TRIES = 10;
 
 async function accessOk(env: Env, req: Request, fetcher: typeof fetch): Promise<boolean> {
   const token = req.headers.get('cf-access-jwt-assertion');
@@ -29,10 +31,14 @@ export async function admin(env: Env, req: Request, fetcher: typeof fetch = fetc
   } catch {
     password = '';
   }
+  const ask = () => new Response('Sign in to see the numbers.', { status: 401, headers: { 'www-authenticate': 'Basic realm="relay admin"' } });
+  if (!password.trim()) return ask();
+  // Counted before the compare, so tries racing each other can't pass the limit; a right password gets its try back.
+  const tries = `admin:ip:${ipKey(req)}`;
+  if (!(await rateLimit(env, tries, ADMIN_TRIES, 10 * 60_000))) return fail(429, 'slow_down', 'Too many wrong passwords. Wait 10 minutes.');
   // Trim both: a secret pasted with a trailing newline or space would otherwise never match.
-  if (!password.trim() || !sameString(password.trim(), env.ADMIN_PASSWORD.trim())) {
-    return new Response('Sign in to see the numbers.', { status: 401, headers: { 'www-authenticate': 'Basic realm="relay admin"' } });
-  }
+  if (!sameString(password.trim(), env.ADMIN_PASSWORD.trim())) return ask();
+  await rateRefund(env, tries);
   return numbersPage(env);
 }
 

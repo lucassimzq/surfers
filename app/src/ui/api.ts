@@ -80,6 +80,9 @@ export function subscribe(onChange: () => void, onDown: (down: boolean) => void)
  * together are shown together: at most one new snapshot per frame. poke() after every "changed" (and on reconnect);
  * a poke while a request is out asks once more when it's back.
  */
+/** How many of each chat's newest messages the window's first copy of the state has. */
+const FIRST_RECENT = 200;
+
 export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) => void): { poke: () => void; now: () => Promise<void>; start: () => void; stop: () => void } {
   let snap: Snapshot | null = null;
   let cursor: string | null = null;
@@ -109,7 +112,9 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
     try {
       do {
         again = false;
-        const since = snap && cursor ? '?since=' + encodeURIComponent(cursor) : '';
+        // Nothing yet: a small copy first (each chat's newest messages), so the window draws without waiting for a
+        // long history; everything follows right after.
+        const since = snap && cursor ? '?since=' + encodeURIComponent(cursor) : snap ? '' : '?recent=' + FIRST_RECENT;
         // No answer from the small-change route (a server from before it, or a test that serves its own state at
         // /api/state): the whole state, as the window used to, still keeping every object that didn't change.
         const d = await api<StateDelta>('GET', '/api/state/window' + since).catch(async (): Promise<StateDelta> => {
@@ -129,6 +134,13 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
           continue;
         }
         hook()?.(snap, { ms: performance.now() - t, full: d.full });
+        if (d.partial) {
+          // Shown now; the whole state is asked for at once.
+          show();
+          cursor = null;
+          again = true;
+          continue;
+        }
         soon();
       } while (again && !stopped);
     } catch (e) {

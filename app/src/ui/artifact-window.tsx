@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
+import { appMessages } from './per-list';
 import { createPortal } from 'react-dom';
 import type { DataStoreSnapshot, Message, Snapshot } from '../shared/types';
 import { framedPage } from '../shared/page-frame';
@@ -105,7 +106,7 @@ const KIND_ICON: Record<string, string> = { html: 'page', image: 'image' };
 
 /** An App's icon emoji, kept from an earlier version when this one gave none. */
 const appIconOf = (snap: Snapshot | undefined, m: Message) =>
-  m.artifact?.icon || (snap ? (m.artifact?.groupId ? groupApps(snap.messages, m.artifact.groupId) : botApps(snap.messages, m.projectId)).find((a) => a.m.text === m.text)?.icon : '') || '';
+  m.artifact?.icon || (snap ? (m.artifact?.groupId ? groupApps(appMessages(snap.messages), m.artifact.groupId) : botApps(appMessages(snap.messages), m.projectId)).find((a) => a.m.text === m.text)?.icon : '') || '';
 
 /** The live data revision of the store an artifact's page reads: its group's for a group App, else its bot's. */
 const dataRevOf = (snap: Snapshot | undefined, m: Message) => {

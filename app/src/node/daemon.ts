@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
-import { newKeyPair, open, Parts, seal, sharedKey, split, type KeyPair } from '../server/relay-crypto.js';
+import { newKeyPair, open, Parts, Replays, seal, sharedKey, split, type KeyPair } from '../server/relay-crypto.js';
 import { SandboxPage, describeFields } from '../server/sandbox-page.js';
 import { Desktop } from '../server/desktop.js';
 import { KEEP_SCREEN_UP, MAX_FILE, VIEWPORTS, type ActionResult, type ComputerAction, type FileInfo } from '../server/sandboxes.js';
@@ -40,6 +40,10 @@ export interface SurfersNodeOpts {
   relayUrl: string;
   dataDir: string;
   name?: string;
+  /**
+   * false (--no-shell or SURFERS_NODE_SHELL=0): shell commands stay off for as long as this process runs, whatever
+   * was saved at pairing and whatever a paired device asks for later. true or left out: the saved setting decides.
+   */
   shell?: boolean;
   viewport?: SandboxViewport;
   downloadsDir?: string;
@@ -63,6 +67,8 @@ export class SurfersNode {
   private peers = new Map<string, RelayPeer>();
   private keyCache = new Map<string, Buffer>();
   private parts = new Parts();
+  /** Requests already run, so one the relay recorded can't be run again. */
+  private replays = new Replays();
   private ws: WebSocket | null = null;
   private pinger: ReturnType<typeof setInterval> | null = null;
   private retry: ReturnType<typeof setTimeout> | null = null;
@@ -76,14 +82,18 @@ export class SurfersNode {
     this.dataDir = opts.dataDir;
     this.log = opts.log || ((m) => console.log(`[surfers-node] ${m}`));
     this.saved = this.loadSaved();
+    // --no-shell is the owner's word on this computer: it beats the saved setting and nobody can turn it back on
+    // from afar. The saved setting is left as it was, so starting without the flag brings back what was chosen.
+    const shellLocked = opts.shell === false;
     const driverOpts = {
       name: this.saved?.name || opts.name || os.hostname(),
-      shell: this.saved?.shell ?? opts.shell ?? true,
+      shell: shellLocked ? false : (this.saved?.shell ?? true),
+      shellLocked,
       viewport: this.saved?.viewport || opts.viewport || '1440x900',
       downloadsDir: opts.downloadsDir,
       onConfigChange: (patch: { shell?: boolean; viewport?: SandboxViewport }) => {
         if (!this.saved) return;
-        if (patch.shell !== undefined) this.saved.shell = patch.shell;
+        if (patch.shell !== undefined && !shellLocked) this.saved.shell = patch.shell;
         if (patch.viewport !== undefined) this.saved.viewport = patch.viewport;
         this.saveState(this.saved);
       },
@@ -118,7 +128,7 @@ export class SurfersNode {
     return this.saved;
   }
 
-  /** Claims a 6-digit pairing code from the Relay, waits for approval if required, and saves credentials. */
+  /** Claims a pairing code from the Relay (long and random; older ones were 6 digits), waits for approval if required, and saves credentials. */
   async pair(code: string, opts: { name?: string; shell?: boolean; viewport?: SandboxViewport; pollMs?: number } = {}): Promise<NodeSaved> {
     const keys = newKeyPair();
     const name = (opts.name || os.hostname() || (process.platform === 'win32' ? 'Windows PC' : 'Linux VPS')).trim().slice(0, 80);
@@ -303,11 +313,17 @@ export class SurfersNode {
     if (whole === null) return;
     const key = await this.keyFor(from);
     if (!key) return;
-    const req = open(key, whole, from, this.saved.deviceId, id) as NodeRequest | null;
+    const req = open(key, whole, from, this.saved.deviceId, id) as (NodeRequest & { ts?: unknown }) | null;
     if (!req || req.t !== 'node_req') return;
+    // Only a Mac drives this computer. Another remote computer on the account, or a phone, never does.
+    if (this.peers.get(from)?.kind !== 'mac') return;
+    // Each request once, and not one sealed long ago. A Mac from before `ts` existed sends none: still once.
+    const fresh = this.replays.check(from, id, req.ts);
+    if (fresh === 'seen') return;
 
     let reply: NodeResponse;
     try {
+      if (fresh === 'stale') throw Object.assign(new Error('This request is too old. Check that the clock on this server is right (NTP), and on your Mac.'), { status: 400 });
       const out = await this.dispatch(req);
       reply = { t: 'node_res', ok: true, data: out };
     } catch (e) {
@@ -362,14 +378,17 @@ function runLocalBuf(bin: string, args: string[], env: NodeJS.ProcessEnv): Promi
 export class LocalDesktopDriver implements NodeDriver {
   private name: string;
   private shell: boolean;
+  /** Started with --no-shell: shell stays off, and configure can't turn it on. */
+  private shellLocked: boolean;
   private viewport: SandboxViewport;
   private downloadsDir: string;
   private desk?: Desktop;
   private onConfigChange?: (patch: { shell?: boolean; viewport?: SandboxViewport }) => void;
 
-  constructor(opts: { name: string; shell: boolean; viewport: SandboxViewport; downloadsDir?: string; onConfigChange?: (patch: { shell?: boolean; viewport?: SandboxViewport }) => void }) {
+  constructor(opts: { name: string; shell: boolean; shellLocked?: boolean; viewport: SandboxViewport; downloadsDir?: string; onConfigChange?: (patch: { shell?: boolean; viewport?: SandboxViewport }) => void }) {
     this.name = opts.name;
-    this.shell = opts.shell;
+    this.shellLocked = !!opts.shellLocked;
+    this.shell = opts.shell && !this.shellLocked;
     this.viewport = opts.viewport;
     this.downloadsDir = opts.downloadsDir || path.join(os.homedir(), 'Downloads');
     this.onConfigChange = opts.onConfigChange;
@@ -392,7 +411,7 @@ export class LocalDesktopDriver implements NodeDriver {
   }
 
   async configure(patch: { shell?: boolean; viewport?: SandboxViewport }): Promise<NodeInfo> {
-    if (patch.shell !== undefined) this.shell = !!patch.shell;
+    if (patch.shell !== undefined && !this.shellLocked) this.shell = !!patch.shell;
     if (patch.viewport && VIEWPORTS.includes(patch.viewport)) {
       const changed = this.viewport !== patch.viewport;
       this.viewport = patch.viewport;

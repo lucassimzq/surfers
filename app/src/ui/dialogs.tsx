@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { backdropRef } from './backdrop';
 import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubAppStatus, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
 import { DEFAULT_EFFORT, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
 import { accessoryName, accessoryOf, avatarName, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarAccessoryId, type AvatarId } from '../shared/avatars';
@@ -81,7 +82,7 @@ export function FolderRows({ ctx, folders, onChange, onRemoved }: { ctx: Ctx; fo
 export function Dialog({ label, onClose, children, width, closing }: { label: string; onClose: () => void; children: ReactNode; width?: number; closing?: boolean }) {
   useEscape(!closing, onClose);
   return (
-    <div className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdropRef} className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-label={label} style={width ? { width } : undefined}>
         {children}
       </div>

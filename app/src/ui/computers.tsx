@@ -570,7 +570,8 @@ function PairRemoteCard({ existingIds, onDone }: { existingIds: string[]; onDone
           <div className="cm-adv-row">
             <span className="frow-name" style={{ flexDirection: 'column', gap: 0 }}>
               <b>Run this once on your server</b>
-              <span>Code <span className="mono">{pair.code}</span> · {remainingSec > 0 ? `expires in ${mins}:${secs}` : 'expired'}</span>
+              {/* The code is long now (it can't be guessed) and is already inside the command below, so only its time shows. */}
+              <span>{remainingSec > 0 ? `The command works for ${mins}:${secs}` : 'The command expired'}</span>
             </span>
             <div className="cm-seg" role="group" aria-label="Install method">
               <button type="button" aria-pressed={mode === 'docker'} onClick={() => setMode('docker')}>Docker</button>

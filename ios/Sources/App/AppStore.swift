@@ -288,7 +288,8 @@ final class AppStore {
                         return (delta.cursor, true, false, baseSnap, nil, nil)
                     }
                     let next = baseSnap.applying(delta)
-                    let computed = StateIndex.compute(next, looks: looks)
+                    // A change is worked out from the index before it: what it leaves alone is kept, not made again.
+                    let computed = StateIndex.compute(next, looks: looks, reusing: delta.full ? nil : before)
                     // What differs from the index in place, found here so the main thread only looks at those parts.
                     let touched = before.map { StateIndex.touched(from: $0, to: computed, base: generation) }
                     return (delta.cursor, false, delta.full, next, computed, touched)
@@ -342,6 +343,9 @@ final class AppStore {
     /// Extracts the nested `"state"` JSON object from a `{ "full": true, "cursor": ..., "state": { ... } }` payload
     /// so `SnapshotCache` keeps the exact same `Snapshot` JSON format on disk.
     private nonisolated static func extractStateJSON(from raw: Data) -> Data? {
+        // Cut out of the answer as bytes. Reading the whole answer into objects and writing the state out again took
+        // seconds and several times the state's size in memory for a long history, on every launch.
+        if let cut = StateJSON.slice("state", of: raw) { return cut }
         guard let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
               let stateObj = obj["state"] else { return nil }
         return try? JSONSerialization.data(withJSONObject: stateObj)
@@ -349,7 +353,7 @@ final class AppStore {
 
     /// For tests and screenshots: show this state as if the Mac had sent it.
     func preview(_ state: Snapshot) {
-        show(state, StateIndex.compute(state, looks: index.watching))
+        show(state, StateIndex.compute(state, looks: index.watching, reusing: index.last))
     }
 
     /// Shows a new state, with its index worked out beforehand (off the main thread, when it came from the Mac).
@@ -360,8 +364,11 @@ final class AppStore {
             let open = PendingAnswers.openQuestions(state)
             if answering.keys.contains(where: { !open.contains($0) }) { answering = answering.filter { open.contains($0.key) } }
         }
+        // The state before is let go off the main thread, like the index before (StateIndex.apply).
+        let before = snap
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { _ = before }
         snap = state
-        if !sending.isEmpty { dropArrived(state) }
+        if !sending.isEmpty { dropArrived(state, computed) }
         live.take(state)
         index.apply(computed, touched: touched)
         if !loaded { loaded = true }
@@ -597,10 +604,13 @@ final class AppStore {
         case .open(let target):
             openTarget = target
         case let .answer(task, ask, answer):
+            // Checked again here (Push.route already drops them): the id goes into the path.
+            guard Push.safeId(task), Push.safeId(ask) else { break }
             if let why = await remote({ try await $0.send("POST", "/api/tasks/\(task)/answer", body: ["questionId": ask, "answer": answer]) }) {
                 AppDelegate.tell("Couldn't answer", why, about: payload)
             }
         case .merge(let task):
+            guard Push.safeId(task) else { break }
             if let why = await remote({ try await $0.send("POST", "/api/tasks/\(task)/merge-task", patient: true) }) {
                 AppDelegate.tell("Couldn't merge", why, about: payload)
             }
@@ -921,7 +931,7 @@ final class AppStore {
         let owner = key.hasPrefix("t:") ? task(rest)?.projectId : key.hasPrefix("th:") ? thread(rest)?.groupId : nil
         guard let m = Self.sendingMessage(id: id, text, files: files, in: key, owner: owner) else { return nil }
         var row = Sending(id: id, key: key, message: m)
-        row.after = Self.mine(snap.messages, in: key, words: row.words) + sending.filter { $0.key == key && $0.words == row.words }.count
+        row.after = Self.mine(index.last.map { Self.messages(of: key, in: snap, $0) } ?? snap.messages, in: key, words: row.words) + sending.filter { $0.key == key && $0.words == row.words }.count
         sending.append(row)
         return id
     }
@@ -939,19 +949,41 @@ final class AppStore {
             case "th": here = m.threadId == rest
             default: here = (m.groupId ?? m.projectId) == rest
             }
-            if here, m.text.trimmingCharacters(in: .whitespacesAndNewlines) == words { n += 1 }
+            if here, said(m.text, words) { n += 1 }
         }
         return n
     }
 
+    /// Whether a message's text, trimmed, is these words. Told from the lengths and the ends first: trimming every
+    /// message of yours in a long chat, on each update while one was on its way, held the main thread.
+    nonisolated static func said(_ text: String, _ words: String) -> Bool {
+        let a = text.utf8.count, b = words.utf8.count
+        if a == b { return text == words }
+        guard a > b, let first = text.unicodeScalars.first, let last = text.unicodeScalars.last else { return false }
+        let space = CharacterSet.whitespacesAndNewlines
+        guard space.contains(first) || space.contains(last) else { return false }
+        return text.trimmingCharacters(in: space) == words
+    }
+
+    /// The messages one chat's key can hold ("p:", "t:", "th:"), from the index: far fewer than every message there
+    /// is. A group's key ("g:") has no list of its own, so everything is looked through, as before.
+    nonisolated static func messages(of key: String, in state: Snapshot, _ computed: StateIndex.Computed) -> [Message] {
+        let rest = String(key.drop { $0 != ":" }.dropFirst())
+        switch String(key.prefix { $0 != ":" }) {
+        case "p", "t": return computed.chatMessages[key] ?? []
+        case "th": return computed.threads[rest]?.messages ?? []
+        default: return state.messages
+        }
+    }
+
     /// A state from the Mac holds your message: its "sending" row goes in the same update, so the message never
     /// shows twice. Before, the row waited for the send's own fetch, and every update meanwhile showed both (P08).
-    private func dropArrived(_ state: Snapshot) {
+    private func dropArrived(_ state: Snapshot, _ computed: StateIndex.Computed) {
         var counts: [String: Int] = [:]
         var arrived: Set<String> = []
         for s in sending {
             let k = s.key + "\u{1}" + s.words
-            let n = counts[k] ?? Self.mine(state.messages, in: s.key, words: s.words)
+            let n = counts[k] ?? Self.mine(Self.messages(of: s.key, in: state, computed), in: s.key, words: s.words)
             counts[k] = n
             if n > s.after { arrived.insert(s.id) }
         }

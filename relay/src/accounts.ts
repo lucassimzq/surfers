@@ -76,7 +76,9 @@ export function parseDevice(v: unknown): DeviceInput | string {
 
 /**
  * The 2-digit number both screens show while a device waits: the first two bytes of SHA-256 of its raw public key,
- * big-endian, mod 100. The approving device works it out from the key itself, so the relay can't pick it.
+ * big-endian, mod 100. The approving device works it out from the key itself. It helps tell two requests apart and
+ * spot one you didn't make. It does not prove the key is the right one: whoever picks the key (this relay included)
+ * can try about 100 keys until one shows the number they want.
  */
 export async function pairNumber(publicKey: string): Promise<string> {
   const raw = fromB64url(publicKey) ?? new Uint8Array();

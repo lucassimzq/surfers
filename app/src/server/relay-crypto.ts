@@ -133,3 +133,45 @@ export class Parts {
     return p.chunks.join('');
   }
 }
+
+/** A sealed request's `ts` may be this far from the receiver's clock, either way. Its id is remembered that long. */
+export const FRESH_MS = 2 * 60 * 1000;
+/** A request without `ts` (an app from before it was added) can't be dated, so its id is remembered this long. */
+const UNDATED_MS = 10 * 60 * 1000;
+const MAX_REMEMBERED = 100_000;
+
+/**
+ * Stops a sealed request from running twice. The relay can record a message and send it again later: the seal still
+ * opens, because sender, receiver and id are the same. So each sender puts `ts` (its clock, in milliseconds) inside
+ * what it seals, and the receiver refuses a request whose `ts` is more than FRESH_MS off and remembers the ids it
+ * has run for as long as their `ts` stays acceptable.
+ *
+ * Call check() only with a message that opened, so nobody without the key can fill the memory.
+ * A request without `ts` is still run, once: its id is remembered for 10 minutes, and a copy sent after that would
+ * run again. Follow-up: refuse those once every app in use sends `ts`.
+ */
+export class Replays {
+  private seen = new Map<string, number>();
+  private swept = 0;
+
+  /** 'ok': run it. 'seen': this sender already sent this id. 'stale': its `ts` is too far from this clock. */
+  check(from: string, id: string, ts: unknown, now = Date.now()): 'ok' | 'seen' | 'stale' {
+    const dated = typeof ts === 'number' && Number.isFinite(ts);
+    if (dated && Math.abs(now - (ts as number)) > FRESH_MS) return 'stale';
+    if (now - this.swept > 30_000 || this.seen.size > MAX_REMEMBERED) {
+      this.swept = now;
+      for (const [k, until] of this.seen) if (until <= now) this.seen.delete(k);
+      // Far more than any device sends in the window: drop the oldest rather than grow without end.
+      for (const k of this.seen.keys()) {
+        if (this.seen.size <= MAX_REMEMBERED) break;
+        this.seen.delete(k);
+      }
+    }
+    const key = `${from}\n${id}`;
+    const until = this.seen.get(key);
+    if (until !== undefined && until > now) return 'seen';
+    // One past the last moment its `ts` passes, so a copy is always either remembered or stale.
+    this.seen.set(key, dated ? (ts as number) + FRESH_MS + 1 : now + UNDATED_MS);
+    return 'ok';
+  }
+}
