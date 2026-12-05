@@ -118,6 +118,15 @@ export function findBrowser(prefer?: string, env = process.env, home = os.homedi
   return list.find((b) => b.id === prefer) || list[0] || null;
 }
 
+/**
+ * Opens your everyday Ego Lite, as you would from the Dock: "Use Ego's own tools" mode, where crew drive it with
+ * its ego-browser CLI. No separate profile and no DevTools port, so the CLI only ever reaches this one.
+ */
+export function openEgoLite(found: FoundBrowser | null): void {
+  if (!found?.app || process.platform !== 'darwin') throw new HttpError(409, 'Ego Lite is not on this Mac.');
+  spawn('open', ['-a', found.app], { stdio: 'ignore', detached: true }).unref();
+}
+
 /** The page My browser opens on when you open it to sign in. */
 function welcome(browser: string): string {
   return (

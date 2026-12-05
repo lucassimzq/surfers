@@ -62,14 +62,15 @@ export function ComputerPane(props: { ctx: Ctx; project: Project; large?: boolea
   return (
     <div className="pn-computer">
       {screen}
-      <div className="pn-acts">
+      {/* Ego mode: you watch and take over in Ego Lite itself, so there's no screen to drive here. */}
+      {!computer.sandbox?.egoTools && <div className="pn-acts">
         {running && !handoff && (
           <button className="btn small quiet" aria-pressed={driving} onClick={() => setDriving((d) => !d)}>
             {driving ? 'Hand back' : 'Take control'}
           </button>
         )}
         <button className="btn small quiet" onClick={props.onLarge}>Open large</button>
-      </div>
+      </div>}
       <div className="pn-routines">
         <ProjectRoutinesPage ctx={ctx} project={project} />
       </div>

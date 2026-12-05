@@ -1498,6 +1498,11 @@ export interface AppSettings {
   myBrowser?: boolean;
   /** Which browser My browser uses, by bundle id ("com.brave.Browser"). Missing means the first one found. */
   myBrowserApp?: string;
+  /**
+   * My browser on Ego Lite: crew drive your everyday Ego Lite (its own sign-ins) with Ego's ego-browser CLI instead of
+   * Surfers' computer_ tools. Only counts while Ego Lite is the picked browser.
+   */
+  myBrowserEgoTools?: boolean;
   /** First-run setup: the one screen and the sidebar's ring (shared/setup.ts). */
   setup?: SetupState;
   /** Which things notify, on this computer and the phone. A missing one is on. */
@@ -2177,6 +2182,8 @@ export interface SandboxView {
   browsers?: { id: string; name: string; version?: string; tested?: boolean }[];
   /** My browser: its profile exists, so sign-ins may be saved in it. */
   signedIn?: boolean;
+  /** My browser on Ego Lite with "Use Ego's own tools" on: crew drive your everyday Ego Lite with its ego-browser CLI, not Surfers' screen. */
+  egoTools?: boolean;
   /** Rough region reported by the Relay for a remote server, like "Frankfurt, DE". */
   place?: string;
   /** For remote servers waiting for approval: the 2-digit E2E key verification number. */
