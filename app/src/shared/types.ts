@@ -1567,8 +1567,10 @@ export interface AgentView {
   retry?: boolean;
   /** The program is on disk but couldn't start (e.g. ENOEXEC after a broken update): offer Try again and Reinstall. */
   broken?: boolean;
-  /** The app is installing the agent's program from the Connect sheet (Claude Code, Grok Build, Gemini CLI), or it failed. */
-  setup?: { state: 'installing' | 'failed'; progress?: number; error?: string; since?: number; note?: string };
+  /** The app is installing or upgrading the agent's program (Claude Code, Grok Build, Gemini CLI), or it failed. */
+  setup?: { state: 'installing' | 'failed'; kind?: 'install' | 'upgrade'; progress?: number; error?: string; since?: number; note?: string };
+  /** A 1-click CLI upgrade is available (e.g. legacy v1 Grok CLI -> Unified Grok Build 2.0). */
+  upgrade?: { label: string; note?: string };
   /**
    * While waiting is 'install', whichever way the program arrives (the app's own download, or the maker's installer):
    * percent when the size is known (0 to 99), when it started (ms), and the installer's latest line when it says one.

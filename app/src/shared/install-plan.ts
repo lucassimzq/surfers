@@ -20,9 +20,9 @@ export interface InstallPlan {
 export const CLAUDE_SCRIPT = 'curl -fsSL https://claude.ai/install.sh | bash';
 /** Claude's own installer for Windows, run in PowerShell. */
 export const CLAUDE_SCRIPT_WIN = 'irm https://claude.ai/install.ps1 | iex';
-export const GROK_SCRIPT = 'curl -fsSL https://x.ai/cli/install.sh | bash';
-/** xAI's own installer for Windows, run in PowerShell. It puts grok.exe in .grok\bin in your user folder. */
-export const GROK_SCRIPT_WIN = 'irm https://x.ai/cli/install.ps1 | iex';
+export const GROK_SCRIPT = 'curl -fsSL https://x.ai/cli/unified/install.sh | bash';
+/** xAI's unified Grok Build installer for Windows, run in PowerShell. It puts grok.exe in .grok\bin in your user folder. */
+export const GROK_SCRIPT_WIN = 'irm https://x.ai/cli/unified/install.ps1 | iex';
 /** Google's own installer for Windows, run in PowerShell. It puts agy.exe in %LOCALAPPDATA%\agy\bin. */
 export const AGY_SCRIPT_WIN = 'irm https://antigravity.google/cli/install.ps1 | iex';
 
@@ -55,9 +55,9 @@ export function installPlans(win: boolean): Partial<Record<AgentId, InstallPlan>
       from: 'from storage.googleapis.com',
     },
     grok: {
-      steps: ['Runs xAI’s own installer in the background, the way xAI’s guide says:'],
+      steps: ['Runs xAI’s Unified Grok Build installer in the background, the way xAI’s guide says:'],
       run: grok,
-      after: `It adds grok to your user’s programs. You can read the script first at x.ai/cli/install.${win ? 'ps1' : 'sh'}.`,
+      after: `It adds grok to your user’s programs. You can read the script first at x.ai/cli/unified/install.${win ? 'ps1' : 'sh'}.`,
       yourself: grok,
       docs: 'https://docs.x.ai/build/overview',
       from: 'xAI’s installer, from x.ai',
