@@ -32,7 +32,7 @@ const KEY_HELP: Record<AgentId, { href: string; label: string; placeholder: stri
 const PLAN: Partial<Record<AgentId, { button: string; text: string }>> = {
   claude: { button: 'Sign in with Claude Code', text: `Uses your Pro or Max plan through Claude Code on this ${MAC}. You sign in to Claude Code in ${TERMINAL}; the app never sees it.` },
   codex: { button: 'Sign in with ChatGPT', text: 'Uses your ChatGPT plan. Codex opens your browser and keeps the sign-in itself; the app never sees it.' },
-  grok: { button: 'Sign in with Grok', text: `Uses your SuperGrok or X Premium+ plan. Grok Build signs you in, in ${TERMINAL}, and keeps the sign-in itself.` },
+  grok: { button: 'Sign in with Grok', text: `Uses your Grok Build, SuperGrok or X Premium+ plan. Grok Build signs you in, in ${TERMINAL}, and keeps the sign-in itself.` },
   antigravity: { button: 'Sign in with Google', text: 'Uses your Google AI Pro or Ultra plan. Antigravity CLI opens your browser and keeps the sign-in itself; the app never sees it.' },
 };
 
@@ -270,11 +270,13 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
   const name = agentLabel(a.id);
   const install = () => act(() => api('POST', `/api/agents/${a.id}/install`));
   const reinstall = () => act(() => api('POST', `/api/agents/${a.id}/install`, { program: true }));
+  const upgrade = () => act(() => api('POST', `/api/agents/${a.id}/install`, { upgrade: true }));
   const cancel = () => act(() => api('DELETE', `/api/agents/${a.id}/sign-in`));
   const claudeVia = ctx.acc.claude.via;
   const menu = (x: number, y: number, el: HTMLElement | null) => {
     const items: Parameters<typeof openMenu>[2] = [];
     items.push({ label: 'Check for new models', run: () => void act(() => api('POST', `/api/agents/${a.id}/models`)).then((ok) => ok && toast(`${name}’s models are up to date`)) });
+    if (a.upgrade && a.waiting !== 'install') items.push({ label: a.upgrade.label, run: () => void upgrade() });
     if (a.canPlan && a.canKey) items.push({ label: a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'Use an API key instead…' : 'Use my plan instead…', run: () => onConnect(a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'key' : 'plan') });
     if (a.id === 'claude' && claudeVia === 'api-key' && a.key) items.push({ label: 'Change API key…', run: () => onConnect('key') });
     if ((a.plan && a.id !== 'claude') || a.key) items.push('-');
@@ -309,7 +311,14 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
   let buttons: JSX.Element;
   if (a.waiting === 'sign-in') buttons = <button className="btn small quiet" onClick={() => void cancel()}>Cancel</button>;
   else if (a.waiting === 'install') buttons = <></>;
-  else if (a.ready) buttons = <></>;
+  else if (a.ready)
+    buttons = a.upgrade ? (
+      <button className="btn small quiet" title={a.upgrade.note} onClick={() => void upgrade()} data-agent-upgrade={a.id}>
+        {a.upgrade.label}
+      </button>
+    ) : (
+      <></>
+    );
   else if (a.broken)
     buttons = (
       <>
@@ -317,12 +326,17 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
         <button className="btn small" onClick={() => void reinstall()}>Reinstall</button>
       </>
     );
-  else if (a.retry) buttons = <button className="btn small" onClick={() => void install()}>Try again</button>;
+  else if (a.retry) buttons = <button className="btn small" onClick={() => void (a.setup?.kind === 'upgrade' ? upgrade() : install())}>Try again</button>;
   else
     // Same two ways in for every AI: your plan, or an API key. Connect installs the program first when it's missing.
     // The same quiet buttons on every row: no AI is put ahead of the others (the owner's pick, 2026-12-03).
     buttons = (
       <>
+        {a.upgrade && (
+          <button className="btn small quiet" title={a.upgrade.note} onClick={() => void upgrade()} data-agent-upgrade={a.id}>
+            {a.upgrade.label}
+          </button>
+        )}
         {a.canKey && <button className="btn small quiet" onClick={() => onConnect('key')}>Add API key</button>}
         {a.canPlan && <button className="btn small quiet" onClick={() => onConnect('plan')}>Use my plan</button>}
       </>
@@ -334,7 +348,7 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
       <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
         <b>{name}</b>
         <StatusLine a={a} />
-        {a.waiting === 'install' && <InstallBar p={a.progress} label={`Installing ${AGENTS[a.id].program}`} />}
+        {a.waiting === 'install' && <InstallBar p={a.progress} label={`${a.setup?.kind === 'upgrade' ? 'Upgrading' : 'Installing'} ${AGENTS[a.id].program}`} />}
       </span>
       {buttons}
       {hasMenu && (

@@ -27,6 +27,8 @@ const AGY_FROM = 'https://storage.googleapis.com/antigravity-public/antigravity-
 
 export interface InstallState {
   state: 'installing' | 'failed';
+  /** Whether this run is installing a missing program or upgrading an existing one. */
+  kind?: 'install' | 'upgrade';
   /** 0 to 99 while a download knows its size; missing for installers that don't say. */
   progress?: number;
   error?: string;
@@ -164,14 +166,15 @@ export class ProgramInstalls {
     return launcher;
   }
 
-  /** Starts installing in the background; a second call while one runs joins it. Progress and errors are in state(). */
-  install(a: Installable): Promise<void> {
+  /** Starts installing or upgrading in the background; a second call while one runs joins it. Progress and errors are in state(). */
+  install(a: Installable, o: { upgrade?: boolean; bin?: string } = {}): Promise<void> {
     let p = this.running.get(a);
     if (!p) {
-      this.states.set(a, { state: 'installing', since: Date.now(), ...(a === 'gemini' || a === 'antigravity' ? { progress: 0 } : {}) });
-      p = this.work(a)
+      const kind = o.upgrade ? ({ kind: 'upgrade' } as const) : {};
+      this.states.set(a, { state: 'installing', ...kind, since: Date.now(), ...(a === 'gemini' || a === 'antigravity' ? { progress: 0 } : {}) });
+      p = this.work(a, o)
         .then(() => void this.states.delete(a))
-        .catch((e) => void this.states.set(a, { state: 'failed', error: (e as Error).message || 'Something went wrong.' }))
+        .catch((e) => void this.states.set(a, { state: 'failed', ...kind, error: (e as Error).message || 'Something went wrong.' }))
         .finally(() => {
           this.running.delete(a);
           this.o.onChange?.(a);
@@ -181,8 +184,17 @@ export class ProgramInstalls {
     return p;
   }
 
-  private async work(a: Installable) {
-    if (this.o.fake) return this.fakeWork(a);
+  private async work(a: Installable, o: { upgrade?: boolean; bin?: string } = {}) {
+    if (this.o.fake) return this.fakeWork(a, o);
+    if (a === 'grok' && o.upgrade) {
+      const bin = o.bin || (this.o.find ? await this.o.find('grok') : undefined);
+      if (!bin) throw new Error('Install Grok Build first.');
+      const cmd = isWin ? `& "${bin.replace(/"/g, '`"')}" update --channel unified` : `${q(bin)} update --channel unified`;
+      const st = this.states.get(a)!;
+      const r = await (this.o.run || runScript)(cmd, 10 * 60 * 1000, (line) => (st.note = line));
+      if (r.code !== 0) throw new Error(scriptError(r.out, r.code, 'x.ai'));
+      return;
+    }
     if (a === 'gemini') return this.downloadGemini();
     if (a === 'antigravity') return this.downloadAgy();
     const s = SCRIPTS[a];
@@ -192,8 +204,14 @@ export class ProgramInstalls {
     if (this.o.find && !(await this.o.find(a))) throw new Error(`The installer finished, but the app can’t find ${a === 'grok' ? 'grok' : 'claude'}. Open a new ${isWin ? 'PowerShell window' : 'Terminal'} and run it once, then check again.`);
   }
 
+  /** Fake mode: whether Grok was upgraded to Unified here. */
+  private fakeUpgraded = new Set<Installable>();
+  fakeIsUpgraded(a: Installable): boolean {
+    return this.fakeUpgraded.has(a);
+  }
+
   /** SURFERS_FAKE_INSTALL=fail makes it fail; SURFERS_FAKE_INSTALL_MS sets how long it takes. */
-  private async fakeWork(a: Installable) {
+  private async fakeWork(a: Installable, o: { upgrade?: boolean } = {}) {
     const ms = Number(process.env.SURFERS_FAKE_INSTALL_MS) || 2000;
     const st = this.states.get(a)!;
     for (let i = 1; i <= 10; i++) {
@@ -202,6 +220,7 @@ export class ProgramInstalls {
     }
     if (process.env.SURFERS_FAKE_INSTALL === 'fail') throw new Error('The download stopped: no internet connection.');
     this.fakeHave.add(a);
+    if (o.upgrade) this.fakeUpgraded.add(a);
   }
 
   /** Streams a download to `file`, with progress in the state, and returns its sha512 as hex and base64. */
