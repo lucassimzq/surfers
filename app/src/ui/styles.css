@@ -3139,3 +3139,9 @@ button.prw-s:hover { background: var(--hover); }
 .seg-bar button { flex: 1; border: 0; border-radius: 8px; padding: 6px 8px; background: transparent; color: var(--ink2); font-size: 12.5px; font-weight: 530; cursor: pointer; }
 .seg-bar button.on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
 .gh-repo-list { max-height: 210px; overflow-y: auto; }
+
+/* My browser (experimental): allowed sites per crew member in Settings → Computers. */
+.mb-sites { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mb-site { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; }
+.mb-site-x { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 0; border-radius: 50%; background: transparent; color: var(--ink3); cursor: pointer; padding: 0; }
+.mb-site-x:hover { background: var(--edge); color: var(--ink); }

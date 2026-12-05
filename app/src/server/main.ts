@@ -39,6 +39,8 @@ import { Bitbucket, GitHub } from './hosts.js';
 import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js';
 import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
+import { MacBrowser } from './mac-browser.js';
+import { MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
 import { asking, logOpen } from './open-log.js';
@@ -377,6 +379,12 @@ export async function startApp(opts: AppOptions = {}) {
   // Your account and devices: your iPhone reaches this Mac through the relay once you sign in (Settings, Accounts; the list is in Settings, Devices).
   const relayLink = new RelayLink(dataDir, secrets, opts.relayUrl);
   const remoteSandboxes = new RemoteSandboxes(relayLink, dataDir);
+  // Experimental: My browser, a Chrome on this Mac with its own profile that you sign in to (mac-browser.ts).
+  const macBrowser = new MacBrowser(dataDir, () => tell('computers'));
+  const myBrowserOn = () => !!store.data.settings?.myBrowser;
+  const needMyBrowser = () => {
+    if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Computers.');
+  };
   remoteSandboxes.onChange = () => {
     tell('computers');
   };
@@ -431,6 +439,10 @@ export async function startApp(opts: AppOptions = {}) {
           }
         : null;
     }
+    if (kind === 'mac') {
+      if (!myBrowserOn()) return null;
+      return { label: 'My browser', key: p.computer, myBrowser: true, act: (x) => macBrowser.act(x), currentUrl: () => macBrowser.currentUrl() };
+    }
     if (kind === 'remote') {
       const s = remoteSandboxes.list().find((x) => x.id === a);
       if (!s) return null;
@@ -450,7 +462,8 @@ export async function startApp(opts: AppOptions = {}) {
   };
   async function computers(): Promise<ComputersView> {
     const [docker, local] = await Promise.all([sandboxes.docker(), sandboxes.list()]);
-    return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady() };
+    const mac = myBrowserOn() ? await macBrowser.view() : undefined;
+    return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady(), ...(mac ? { mac } : {}) };
   }
   const token = opts.token || process.env.SURFERS_TOKEN || crypto.randomBytes(24).toString('hex');
   const uiDir = path.join(here, '..', 'ui');
@@ -888,11 +901,20 @@ export async function startApp(opts: AppOptions = {}) {
     ['PATCH', /^\/api\/settings$/, async (_m, b) => {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
+      if (typeof b.myBrowser === 'boolean') next.myBrowser = b.myBrowser;
       const modeChanged = (b.appUpdates === 'auto' || b.appUpdates === 'ask' || b.appUpdates === 'download') && b.appUpdates !== next.appUpdates;
       if (modeChanged) next.appUpdates = b.appUpdates;
       store.data.settings = next;
       store.changed();
       if (modeChanged) appUpdates.modeChanged();
+      if (typeof b.myBrowser === 'boolean') {
+        // Turning it off closes it and takes it away from crew; sign-ins stay in its profile until Forget.
+        if (!b.myBrowser) {
+          await macBrowser.stop().catch(() => undefined);
+          for (const p of store.data.projects) if (p.computer === MY_BROWSER_KEY) await orch.updateProject(p.id, { computer: null });
+        }
+        tell('computers');
+      }
       return next;
     }],
     // 1-step GitHub repo picker & clone from URL.
@@ -1157,6 +1179,13 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/computers\/([\w-]+)\/reset$/, async (m) => sandboxes.resetBrowser(m[1])],
     // Remote computers (BYO VPS / Surfers Cloud paired via E2E Relay).
     ['POST', /^\/api\/computers\/pair$/, async (_m, b) => remoteSandboxes.createPair(typeof b.name === 'string' ? b.name : undefined)],
+    // My browser (experimental). Before the general /api/computers/:id routes, which would take "mac" as an id.
+    ['POST', /^\/api\/computers\/mac\/open$/, async () => (needMyBrowser(), await macBrowser.start(true), tell('computers'), { ok: true })],
+    ['POST', /^\/api\/computers\/mac\/front$/, async () => (needMyBrowser(), await macBrowser.front(), { ok: true })],
+    ['POST', /^\/api\/computers\/mac\/stop$/, async () => (await macBrowser.stop(), { ok: true })],
+    ['DELETE', /^\/api\/computers\/mac\/profile$/, async () => (await macBrowser.forget(), { ok: true })],
+    ['GET', /^\/api\/computers\/mac\/frame$/, async (_m, _b, u) => (needMyBrowser(), macBrowser.frame(Number(u.searchParams.get('q')) || 55))],
+    ['POST', /^\/api\/computers\/mac\/act$/, async (_m, b) => (needMyBrowser(), macBrowser.act(b as never))],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/allow$/, async (m) => (await remoteSandboxes.allow(m[1]), { ok: true })],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/deny$/, async (m) => (await remoteSandboxes.deny(m[1]), { ok: true })],
     ['PATCH', /^\/api\/computers\/remote\/([\w-]+)$/, async (m, b) => remoteSandboxes.configure(m[1], {

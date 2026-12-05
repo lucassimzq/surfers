@@ -4,6 +4,7 @@ e2e-shots/
 overflow-shots/
 tooltip-shots/
 sandbox-shots/
+my-browser-shots/
 *.log
 .sidecar/
 sandbox-offline-shots/

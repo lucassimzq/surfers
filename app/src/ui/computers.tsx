@@ -16,6 +16,7 @@ import { Glide, usePresence } from './motion';
 import { confirmFirst, copyText, onMenu, toast } from './menu';
 import { LIVE, screenStep } from './screen-watch';
 import { Foam } from './surf';
+import { MY_BROWSER_KEY } from '../shared/my-browser';
 
 export const IMAGES: { id: SandboxImage; name: string; sub: string }[] = [
   { id: 'chromium', name: 'Chromium desktop', sub: 'Debian, a light desktop and Chromium' },
@@ -167,7 +168,9 @@ function pickFor(ctx: Ctx, projectId: string, key: string | null) {
 
 const localKey = (id: string) => 'local:' + id;
 const remoteKey = (id: string) => 'remote:' + id;
-const sandboxKey = (s: SandboxView) => (s.location === 'remote' ? remoteKey(s.id) : localKey(s.id));
+/** The project computer key for a sandbox, a remote server or My browser. */
+export const computerKey = (s: SandboxView) => (s.location === 'mac' ? MY_BROWSER_KEY : s.location === 'remote' ? remoteKey(s.id) : localKey(s.id));
+const sandboxKey = computerKey;
 
 export interface Picked {
   key: string;
@@ -183,8 +186,10 @@ export function resolveComputer(v: ComputersView | null, key: string): Picked {
       ? v?.local.find((x) => x.id === a) || null
       : kind === 'remote'
         ? (v?.remote || []).find((x) => x.id === a) || null
-        : null;
-  return { key, sandbox: s, name: s?.name || (kind === 'remote' ? 'Remote server' : 'Sandbox') };
+        : kind === 'mac'
+          ? v?.mac || null
+          : null;
+  return { key, sandbox: s, name: s?.name || (kind === 'remote' ? 'Remote server' : kind === 'mac' ? 'My browser' : 'Sandbox') };
 }
 
 /** The sandbox a project's agents use, or null when none is picked yet. */
@@ -194,6 +199,7 @@ export function useProjectComputer(project: Project): Picked | null {
 }
 
 export function stateLabel(s: SandboxView): string {
+  if (s.location === 'mac') return s.state === 'running' ? 'Open' : s.state === 'offline' ? 'No Chrome on this Mac' : 'Closed · opens when used';
   if (s.waking) return 'Waking up';
   if (s.state === 'waiting') return 'Waiting for approval';
   if (s.state === 'installing') return s.progress !== undefined ? `${s.step || 'Installing'} ${s.progress}%` : s.step || 'Installing';
@@ -372,6 +378,86 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
             </button>
           )}
         </div>
+        <MyBrowserSettings ctx={ctx} v={v} />
+      </div>
+    </>
+  );
+}
+
+/** Experimental: My browser, Chrome on this Mac with your sign-ins (mac-browser.ts on the server). */
+function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
+  const on = !!ctx.snap.settings?.myBrowser;
+  const m = v.mac;
+  const using = ctx.snap.projects.filter((p) => p.computer === MY_BROWSER_KEY);
+  const allowed = ctx.snap.projects.filter((p) => p.browserSites?.length);
+  const turn = (next: boolean) => void ctx.run(() => api('PATCH', '/api/settings', { myBrowser: next }).then(refreshComputers));
+  const act = (p: Promise<unknown>) => void ctx.run(() => p.then(refreshComputers));
+  const forget = () =>
+    confirmFirst({
+      title: 'Forget all sign-ins in My browser?',
+      body: <>My browser closes and its Surfers profile is deleted: every sign-in, cookie and download in it. Your everyday Chrome isn't touched.</>,
+      action: 'Forget sign-ins',
+      run: () => api('DELETE', '/api/computers/mac/profile').then(refreshComputers),
+    });
+  const removeSite = (p: Project, site: string) => void ctx.run(() => api('PATCH', `/api/projects/${p.id}`, { browserSites: (p.browserSites || []).filter((x) => x !== site) }));
+  return (
+    <>
+      <div className="gcap" style={{ marginTop: 22 }}>
+        <span>My browser</span>
+        <span>Experimental</span>
+      </div>
+      <div className="group" data-my-browser>
+        <label className="grow" style={{ cursor: 'pointer' }}>
+          <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
+            <b>Let crew use Chrome on this Mac</b>
+            <span>Chrome opens with its own Surfers profile, separate from your everyday Chrome. Sign in there to the sites crew may use. They ask you before each new site.</span>
+          </span>
+          <input type="checkbox" className="cm-switch" aria-label="My browser" checked={on} onChange={(e) => turn(e.target.checked)} />
+        </label>
+        {on && m && (
+          <div className="grow cm-row" data-computer="My browser" data-state={m.state}>
+            <Dot s={m} />
+            <span className="frow-name cm-row-main">
+              <b>My browser</b>
+              <span className="cm-step">
+                {m.state === 'offline' ? m.step : [m.browser, stateLabel(m), using.length ? `Used by ${using.slice(0, 2).map((p) => p.name).join(', ')}${using.length > 2 ? ` +${using.length - 2}` : ''}` : ''].filter(Boolean).join(' · ')}
+              </span>
+            </span>
+            {m.state === 'offline' ? (
+              <a className="btn small" href="https://www.google.com/chrome/" target="_blank" rel="noreferrer">Get Chrome</a>
+            ) : (
+              <>
+                <button className="btn small" data-my-browser-open onClick={() => act(api('POST', '/api/computers/mac/open'))}>Open to sign in</button>
+                {m.state === 'running' && <button className="btn small quiet" onClick={() => act(api('POST', '/api/computers/mac/stop'))}>Close</button>}
+              </>
+            )}
+          </div>
+        )}
+        {on &&
+          allowed.map((p) => (
+            <div key={p.id} className="grow" data-browser-sites={p.name}>
+              <Avatar id={avatarOf(p)} accessory={accessoryOf(p)} size={20} />
+              <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
+                <b>{p.name} may use</b>
+                <span className="mb-sites">
+                  {(p.browserSites || []).map((site) => (
+                    <span key={site} className="cm-tag mb-site">
+                      {site}
+                      <button className="mb-site-x" aria-label={`Stop ${p.name} using ${site}`} title="Remove" onClick={() => removeSite(p, site)}>
+                        <Icon name="close" size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </span>
+              </span>
+            </div>
+          ))}
+        {on && m?.signedIn && (
+          <div className="grow">
+            <span className="frow-name"><b>Sign-ins</b><span>Saved in My browser's own profile on this Mac</span></span>
+            <button className="btn small quiet danger-text" onClick={forget}>Forget all sign-ins</button>
+          </div>
+        )}
       </div>
     </>
   );
@@ -1254,6 +1340,7 @@ export function ComputerPicker({ ctx, project, align = 'right' }: { ctx: Ctx; pr
               const status = [stateLabel(s), 'VPS', s.place].filter(Boolean).join(' · ');
               return row(key, s, shared ? `${status} · ${shared}` : status, peers);
             })}
+          {v?.mac && v.mac.state !== 'offline' && row(MY_BROWSER_KEY, v.mac, 'Your sign-ins · asks before each new site', [])}
           <div className="cm-sep" />
           <button className="poprow" onClick={() => (setOpen(false), ctx.openSettings('computers'))}>
             <Icon name="plus" size={16} />
@@ -1270,7 +1357,7 @@ export function ComputerPicker({ ctx, project, align = 'right' }: { ctx: Ctx; pr
 /** No sandbox picked yet: say what this pane is for and how to get one. */
 export function NoSandbox({ ctx, project, corner, onClose }: { ctx: Ctx; project: Project; corner: React.ReactNode; onClose: () => void }) {
   const v = useComputers(true);
-  const any = (v?.local.length || 0) + (v?.remote || []).filter((s) => s.state !== 'waiting').length > 0;
+  const any = (v?.local.length || 0) + (v?.remote || []).filter((s) => s.state !== 'waiting').length + (v?.mac ? 1 : 0) > 0;
   return (
     <div className="b-wrap" data-sandbox="">
       <div className="b-tabs cm-head">
@@ -1314,7 +1401,10 @@ export function SandboxScreen({
   const v = useComputers(true);
   const s = picked.sandbox;
   const isRemote = picked.key.startsWith('remote:');
-  const waking = !!s && !isRemote && (isOpening(s) || !!s.waking);
+  const isMac = picked.key === MY_BROWSER_KEY;
+  // My browser's page is whatever size its Chrome window is: the pane takes its shape from the frames.
+  const [macShape, setMacShape] = useState('');
+  const waking = !!s && !isRemote && !isMac && (isOpening(s) || !!s.waking);
   const running = s?.state === 'running';
   const live = s ? sandboxCrew(ctx.snap, s) : { assigned: [], driving: null, queued: [] };
   const [handingBack, setHandingBack] = useState(false);
@@ -1340,7 +1430,7 @@ export function SandboxScreen({
     setUrl('');
     setError('');
     see({ type: 'healed' });
-    if (!running || isRemote) return;
+    if (!running || isRemote || isMac) return;
     let gone = false;
     api<{ url: string }>('POST', `/api/computers/${id}/screen`).then(
       (r) => !gone && setUrl(r.url),
@@ -1395,7 +1485,12 @@ export function SandboxScreen({
   };
   const vp = s?.viewport || '1440x900';
   const [vpW, vpH] = vp.split('x').map(Number);
-  const screenReady = isRemote ? running : phase === 'live' && !!url;
+  const screenReady = isRemote || isMac ? running : phase === 'live' && !!url;
+  // Take over on My browser: the real Chrome window comes to the front on the Mac, where passkeys and Touch ID work.
+  const showChrome = () => void ctx.run(() => api('POST', '/api/computers/mac/front'));
+  useEffect(() => {
+    if (isMac && handoff && running) showChrome();
+  }, [isMac, handoff?.questionId, running]);
 
   return (
     <div className="b-wrap" data-sandbox={picked.name}>
@@ -1407,7 +1502,7 @@ export function SandboxScreen({
             <button type="button" role="tab" aria-selected={paneMode === 'shell'} aria-pressed={paneMode === 'shell'} onClick={() => setPaneMode('shell')}>Shell</button>
           </div>
         )}
-        {s && running && paneMode === 'screen' && !s.attached && (
+        {s && running && paneMode === 'screen' && !s.attached && !isMac && (
           <div className="cm-seg cm-vp-seg" role="group" aria-label="Viewport size">
             {VIEWPORT_OPTIONS.map((v) => (
               <button key={v.id} type="button" disabled={resizing} aria-pressed={vp === v.id} title={v.label} onClick={() => switchViewport(v.id)}>
@@ -1420,8 +1515,11 @@ export function SandboxScreen({
           <span className="cm-status">
             <Dot s={waking ? { ...s, state: 'installing' } : s} />
             {waking ? 'Starting' : stateLabel(s)}
-            {isRemote ? (s.place ? ' · ' + s.place : ' · VPS') : s.localhostBridge ? ' · localhost' : ''}
+            {isRemote ? (s.place ? ' · ' + s.place : ' · VPS') : isMac ? '' : s.localhostBridge ? ' · localhost' : ''}
           </span>
+        )}
+        {s && isMac && running && (
+          <button className="btn small quiet" data-show-chrome onClick={showChrome}>Show Chrome</button>
         )}
         {corner}
       </div>
@@ -1433,7 +1531,19 @@ export function SandboxScreen({
       ) : !running ? (
         <div className="b-empty" style={{ borderRadius: 12 }}>
           <div className={'b-progress b-progress-top' + (s.state === 'installing' || waking ? ' on' : '')} aria-hidden="true" />
-          {isRemote ? (
+          {isMac ? (
+            s.state === 'offline' ? (
+              <>
+                <p className="muted" data-offline>My browser needs Google Chrome (or Edge, Brave or Chromium) on this Mac.</p>
+                <a className="btn quiet" href="https://www.google.com/chrome/" target="_blank" rel="noreferrer">Get Chrome</a>
+              </>
+            ) : (
+              <>
+                <p className="muted" data-closed>My browser is closed. It opens in the background when crew use it.</p>
+                <button className="btn" onClick={() => void ctx.run(() => api('POST', '/api/computers/mac/open').then(refreshComputers))}>Open My browser</button>
+              </>
+            )
+          ) : isRemote ? (
             <>
               <p className="muted" data-offline>
                 {s.state === 'waiting'
@@ -1472,10 +1582,10 @@ export function SandboxScreen({
         <div className="b-frame cm-body" style={{ borderRadius: 12 }}>
           <div
             className={'cm-screen' + (watch ? ' watch' : '') + (driving ? ' driving' : '') + (vp === '390x844' ? ' is-mobile' : '')}
-            style={{ aspectRatio: `${vpW || 1440} / ${vpH || 900}` }}
+            style={{ aspectRatio: isMac && macShape ? macShape : `${vpW || 1440} / ${vpH || 900}` }}
           >
-            {isRemote ? (
-              <RemoteScreenCanvas id={id} s={s} watch={watch} driving={driving} frameKey={frameKey} />
+            {isRemote || isMac ? (
+              <RemoteScreenCanvas id={id} s={s} watch={watch} driving={driving} frameKey={frameKey} base={isMac ? '/api/computers/mac' : undefined} onShape={isMac ? setMacShape : undefined} />
             ) : phase !== 'live' ? (
               <div className="cm-stopped" data-screen-state={phase}>
                 <div className={'b-progress b-progress-top' + (phase === 'healing' || phase === 'restarting' ? ' on' : '')} aria-hidden="true" />
@@ -1520,8 +1630,9 @@ export function SandboxScreen({
               <div className="cm-handoff-bar" data-handoff-bar>
                 <span className="cm-handoff-who">
                   <Avatar id={avatarOf(project)} accessory={accessoryOf(project)} size={20} />
-                  <span>{handoff.site ? `Signing in to ${handoff.site}` : `Taking over for ${project.name}`}</span>
+                  <span>{handoff.site ? `Signing in to ${handoff.site}` : `Taking over for ${project.name}`}{isMac ? ' in Chrome' : ''}</span>
                 </span>
+                {isMac && <button className="btn small quiet" onClick={showChrome}>Show Chrome</button>}
                 <button
                   className="btn small"
                   disabled={handingBack}
@@ -1550,7 +1661,7 @@ export function SandboxScreen({
 }
 
 /** Adaptive JPEG screen stream + direct mouse/keyboard forwarding for E2E remote servers. */
-function RemoteScreenCanvas({ id, s, watch, driving, frameKey }: { id: string; s: SandboxView; watch?: boolean; driving?: boolean; frameKey: number }) {
+function RemoteScreenCanvas({ id, s, watch, driving, frameKey, base = `/api/computers/remote/${id}`, onShape }: { id: string; s: SandboxView; watch?: boolean; driving?: boolean; frameKey: number; base?: string; onShape?: (ratio: string) => void }) {
   const [frame, setFrame] = useState<{ image: string; width: number; height: number } | null>(null);
   const [err, setErr] = useState('');
   const imgRef = useRef<HTMLImageElement>(null);
@@ -1562,8 +1673,9 @@ function RemoteScreenCanvas({ id, s, watch, driving, frameKey }: { id: string; s
     busyRef.current = true;
     try {
       const q = driving ? 65 : 50;
-      const f = await api<{ image: string; width: number; height: number }>('GET', `/api/computers/remote/${id}/frame?q=${q}`);
+      const f = await api<{ image: string; width: number; height: number }>('GET', `${base}/frame?q=${q}`);
       setFrame(f);
+      if (onShape && f.width && f.height) onShape(`${f.width} / ${f.height}`);
       setErr('');
     } catch (e) {
       setErr((e as Error).message || 'Screen unavailable');
@@ -1579,11 +1691,11 @@ function RemoteScreenCanvas({ id, s, watch, driving, frameKey }: { id: string; s
     const ms = driving ? 900 : 1600;
     const t = window.setInterval(() => void pull(), ms);
     return () => clearInterval(t);
-  }, [id, driving, frameKey]);
+  }, [id, driving, frameKey, base]);
 
   const sendAct = async (body: Record<string, unknown>) => {
     try {
-      const r = await api<{ image?: string }>('POST', `/api/computers/remote/${id}/act`, body);
+      const r = await api<{ image?: string }>('POST', `${base}/act`, body);
       if (r.image && frame) setFrame({ ...frame, image: r.image });
       else void pull();
     } catch {
@@ -1664,7 +1776,7 @@ function RemoteScreenCanvas({ id, s, watch, driving, frameKey }: { id: string; s
       {frame ? (
         <img ref={imgRef} className="cm-remote-img" src={`data:image/jpeg;base64,${frame.image}`} alt={`${s.name} screen`} draggable={false} />
       ) : (
-        <span className="faint">{err || 'Connecting over Relay…'}</span>
+        <span className="faint">{err || (s.location === 'mac' ? 'Connecting…' : 'Connecting over Relay…')}</span>
       )}
     </div>
   );

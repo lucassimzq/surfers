@@ -21,6 +21,8 @@ import { Scratch } from './scratch.js';
 import { BackgroundJobs } from './bg-jobs.js';
 import { CheckIns, checkInPrompt, isCheckIn, nativeBackground } from './bg-checkins.js';
 import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget } from './computer-tools.js';
+import { siteAllowed, siteOf, MY_BROWSER_KEY } from '../shared/my-browser.js';
+import type { ComputerAction } from './sandboxes.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import { addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
@@ -512,7 +514,7 @@ export class Orchestrator {
     return next;
   }
 
-  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; browserSites?: string[]; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean }): Promise<Project> {
     const p = this.store.project(id);
     if (patch.name !== undefined) {
       if (!patch.name.trim()) throw new HttpError(400, 'Give the bot a name');
@@ -565,9 +567,15 @@ export class Orchestrator {
     }
     if (patch.computer !== undefined) {
       const c = String(patch.computer || '');
-      if (c && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
+      if (c && c !== MY_BROWSER_KEY && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
+      if (c === MY_BROWSER_KEY && !this.data.settings?.myBrowser) throw new HttpError(400, 'Turn on My browser in Settings → Computers first');
       if (c) p.computer = c;
       else delete p.computer;
+    }
+    if (patch.browserSites !== undefined) {
+      const sites = [...new Set((Array.isArray(patch.browserSites) ? patch.browserSites : []).map((x) => String(x).trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{1,253}$/.test(x)))];
+      if (sites.length) p.browserSites = sites;
+      else delete p.browserSites;
     }
     if (patch.mcp !== undefined) p.mcp = this.validMcp(patch.mcp);
     if (patch.images !== undefined) {
@@ -849,7 +857,7 @@ export class Orchestrator {
     this.store.changed();
     const updates = p.pending.splice(0);
     const prompt = updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text;
-    const computer = await this.computerFor(p).catch(() => null);
+    const computer = await this.computerFor(p).then((c) => c && this.browserGate(p, null, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('lead:' + p.id, abort);
     // Its words show live in its own chat (M06). Side turns (a crew member answering another) have no live key.
@@ -1531,7 +1539,7 @@ export class Orchestrator {
     this.nativeBg.delete(t.id);
     this.store.changed();
     const readOnly = p.folders.filter((f) => t.folders.includes(f.path) && !f.isGit && !f.canChange).map((f) => f.path);
-    const computer = await this.computerFor(p, t).catch(() => null);
+    const computer = await this.computerFor(p, t).then((c) => c && this.browserGate(p, t, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('task:' + t.id, abort);
     this.liveKeyOf.set(abort.signal, 'task:' + t.id);
@@ -2538,6 +2546,50 @@ export class Orchestrator {
     if (out.length < 3 && !out.some((s) => /\b(done|resolved?|close)\b/i.test(s.label))) out.push(MARK_DONE(made));
     out.forEach((s, i) => (i === 0 ? (s.recommended = true) : delete s.recommended));
     return out;
+  }
+
+  /** My browser sites the owner allowed for one task only ("Just this task"), by task id. */
+  private taskSites = new Map<string, Set<string>>();
+
+  /**
+   * My browser carries the owner's sign-ins, so a crew member asks the first time it uses each site:
+   * before an action, the site it would act on (where an open_url goes, or the page it is on) must be
+   * on the crew member's allowed list. The lead can't stop for a card, so it only gets allowed sites.
+   */
+  private browserGate(p: Project, t: Task | null, c: ComputerTarget): ComputerTarget {
+    if (!c.myBrowser) return c;
+    const check = async (site: string) => {
+      if (!site) return;
+      const now = this.store.project(p.id) || p;
+      if (siteAllowed(site, now.browserSites) || (t && this.taskSites.get(t.id)?.has(site))) return;
+      if (!t) throw new Error(`${site} isn't allowed for ${now.name} in My browser yet. Start a task for it: the owner is asked there.`);
+      const allow = `Allow ${site}`;
+      const answer = await this.ask(t, {
+        kind: 'question',
+        text: `Use ${site} in My browser? ${now.name} would use your sign-in there, for: ${t.title}`,
+        options: [allow, 'Just this task', 'No'],
+      });
+      if (answer === allow) {
+        const fresh = this.store.project(p.id);
+        if (fresh) await this.updateProject(fresh.id, { browserSites: [...(fresh.browserSites || []), site] });
+      } else if (answer === 'Just this task') {
+        this.taskSites.set(t.id, new Set([...(this.taskSites.get(t.id) || []), site]));
+      } else {
+        throw new Error(`The owner said no to ${site} in My browser. Don't use that site; tell the owner what you needed it for.`);
+      }
+    };
+    const sitesOf = (a: ComputerAction): string[] =>
+      a.action === 'open_url' ? [siteOf(String(a.url || ''))] : a.action === 'batch' && Array.isArray(a.steps) ? a.steps.flatMap(sitesOf) : [];
+    return {
+      ...c,
+      act: async (a) => {
+        // Where it is now (unless it's about to go somewhere else first), then everywhere it would open.
+        const opens = sitesOf(a);
+        if (!(a.action === 'open_url' || (a.action === 'batch' && a.steps?.[0]?.action === 'open_url'))) await check(siteOf((await c.currentUrl?.().catch(() => '')) || ''));
+        for (const site of opens) await check(site);
+        return c.act(a);
+      },
+    };
   }
 
   private ask(t: Task, q: Omit<Question, 'id'>): Promise<string> {
