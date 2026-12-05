@@ -168,6 +168,8 @@ export interface Project {
   computer?: string;
   /** My browser (experimental): sites the owner let this crew member use with their sign-ins, like "linkedin.com". */
   browserSites?: string[];
+  /** Ego mode: the ids of the Ego Lite Task Spaces this crew member opened, so its Computer tab shows the right one (ego-watch.ts). */
+  egoSpaces?: number[];
   /** Ids of the MCP servers from Settings that this project's agents get. Missing means none. */
   mcp?: string[];
   /** How tasks run shell commands. Missing means DEFAULT_COMMANDS ('all'). */

@@ -32,11 +32,72 @@ export interface EgoFrame {
 /** The prefix crew put on the Task Spaces they open, so Surfers can tell whose is whose. */
 export const spacePrefix = (crewName: string) => `${crewName}: `;
 
-/** The crew member's open space: one named with their prefix, else the only crew space open. Your own spaces never count. */
-export function spaceFor(crewName: string, spaces: EgoSpace[]): EgoSpace | undefined {
-  const crew = spaces.filter((s) => s.ownership !== 'user');
+/** A crew space: one an agent opened, not one of yours. */
+const crewSpace = (s: EgoSpace) => s.ownership !== 'user';
+
+/**
+ * The crew member's open space: one it is known to have opened (mine), else one named with its prefix, else the
+ * only crew space nobody else has. Your own spaces never count, nor spaces known to be another crew member's.
+ */
+export function spaceFor(crewName: string, spaces: EgoSpace[], mine: number[] = [], others: number[] = []): EgoSpace | undefined {
+  const crew = spaces.filter(crewSpace);
+  const own = crew.find((s) => mine.includes(s.id));
+  if (own) return own;
   const want = spacePrefix(crewName).toLowerCase();
-  return crew.find((s) => s.name.toLowerCase().startsWith(want)) || (crew.length === 1 && !crew[0].name.includes(': ') ? crew[0] : undefined);
+  const named = crew.find((s) => s.name.toLowerCase().startsWith(want));
+  if (named) return named;
+  const free = crew.filter((s) => !others.includes(s.id) && !s.name.includes(': '));
+  return free.length === 1 ? free[0] : undefined;
+}
+
+export interface EgoCrew {
+  id: string;
+  name: string;
+  /** Spaces it is known to have opened. */
+  spaces: number[];
+  /** It has a task working now. */
+  working: boolean;
+  /** When it last ran ego-browser, if Surfers saw it (some AIs never show their commands). */
+  egoAt?: number;
+}
+
+/**
+ * Who opened which space, worked out each time Surfers looks: a space keeps its crew member while it stays open;
+ * a new crew space goes to the crew member its name starts with, else to the one crew member driving Ego Lite right
+ * then (it ran ego-browser in the last minute, or failing that it's the only one working). When it can't tell, the
+ * space stays unassigned rather than shown to the wrong crew member. Returns each crew member's spaces.
+ */
+export function assignSpaces(spaces: EgoSpace[], crews: EgoCrew[], now = Date.now()): Map<string, number[]> {
+  const open = new Set(spaces.filter(crewSpace).map((s) => s.id));
+  const out = new Map(crews.map((c) => [c.id, c.spaces.filter((id) => open.has(id))]));
+  const taken = new Set([...out.values()].flat());
+  const recent = crews.filter((c) => c.egoAt && now - c.egoAt < 60_000);
+  const working = crews.filter((c) => c.working);
+  const driver = recent.length === 1 ? recent[0] : recent.length === 0 && working.length === 1 ? working[0] : undefined;
+  for (const s of spaces.filter(crewSpace)) {
+    if (taken.has(s.id)) continue;
+    const named = crews.find((c) => s.name.toLowerCase().startsWith(spacePrefix(c.name).toLowerCase()));
+    const who = named || driver;
+    if (!who) continue;
+    out.get(who.id)!.push(s.id);
+    taken.add(s.id);
+  }
+  return out;
+}
+
+/**
+ * Names of new Task Spaces a script opens with taskSpace("…") that don't start with the crew member's prefix, each
+ * with the name it should have. Numeric ids (reusing a space) are fine.
+ */
+export function misnamedSpaces(script: string, crewName: string): { name: string; want: string }[] {
+  const want = spacePrefix(crewName);
+  const out: { name: string; want: string }[] = [];
+  for (const m of script.matchAll(/\btaskSpace\(\s*(["'`])((?:(?!\1)[^\\]|\\.)*)\1/g)) {
+    const name = m[2];
+    if (!name.trim() || name.toLowerCase().startsWith(want.toLowerCase())) continue;
+    out.push({ name, want: want + name.replace(/^[^:]{1,40}:\s*/, '') });
+  }
+  return out;
 }
 
 /** A PNG's size, from its header. */

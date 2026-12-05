@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
-import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
+import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
@@ -43,7 +43,7 @@ import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js'
 import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
 import { MacBrowser, findBrowser, listBrowsers, openEgoLite } from './mac-browser.js';
-import { EgoWatch, spaceFor } from './ego-watch.js';
+import { EgoWatch, assignSpaces, spaceFor, type EgoSpace } from './ego-watch.js';
 import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
@@ -473,24 +473,41 @@ export async function startApp(opts: AppOptions = {}) {
   };
   // While a crew member on Ego works and has a Space open, it counts as using its computer, whatever AI drives it
   // (some never show Surfers their commands). Every 5 s, and only while such a task is working.
+  // Each look also works out who opened which space (assignSpaces), so several crew on Ego each show their own.
+  const egoCrews = () => store.data.projects.filter((p) => orch.egoMode(p));
+  const egoLook = (spaces: EgoSpace[]) => {
+    const crews = egoCrews();
+    const working = store.data.tasks.filter((t) => t.status === 'working' && crews.some((c) => c.id === t.projectId));
+    const owned = assignSpaces(
+      spaces,
+      crews.map((c) => ({ id: c.id, name: c.name, spaces: c.egoSpaces || [], working: working.some((t) => t.projectId === c.id), egoAt: orch.egoAt(c.id) })),
+    );
+    let changed = false;
+    for (const c of crews) {
+      const ids = owned.get(c.id) || [];
+      if (ids.join() !== (c.egoSpaces || []).join()) {
+        if (ids.length) c.egoSpaces = ids;
+        else delete c.egoSpaces;
+        changed = true;
+      }
+    }
+    for (const t of working) {
+      if (!spaceOf(store.project(t.projectId), spaces)) continue;
+      t.computerAt = Date.now();
+      changed = true;
+    }
+    if (changed) store.changed();
+  };
+  /** A crew member's open space: its own first, never one known to be another's. */
+  const spaceOf = (p: Project, spaces: EgoSpace[]) =>
+    spaceFor(p.name, spaces, p.egoSpaces || [], egoCrews().filter((c) => c.id !== p.id).flatMap((c) => c.egoSpaces || []));
   const egoTimer = setInterval(() => {
     if (!egoToolsOn() || !egoWatch.available()) return;
-    const working = store.data.tasks.filter((t) => t.status === 'working' && orch.egoMode(store.project(t.projectId)));
-    if (!working.length) return;
-    void egoWatch
-      .spaces()
-      .then((spaces) => {
-        let changed = false;
-        for (const t of working) {
-          if (spaceFor(store.project(t.projectId).name, spaces)) {
-            t.computerAt = Date.now();
-            changed = true;
-          }
-        }
-        if (changed) store.changed();
-      })
-      .catch(() => undefined);
-  }, 5000);
+    const crews = egoCrews();
+    // Only while a crew member on Ego works, or has spaces to let go of once they close.
+    if (!crews.some((c) => c.egoSpaces?.length) && !store.data.tasks.some((t) => t.status === 'working' && crews.some((c) => c.id === t.projectId))) return;
+    void egoWatch.spaces().then(egoLook).catch(() => undefined);
+  }, 4000);
   egoTimer.unref();
   remoteSandboxes.onChange = () => {
     tell('computers');
@@ -1492,12 +1509,14 @@ export async function startApp(opts: AppOptions = {}) {
     ['GET', /^\/api\/projects\/([\w-]+)\/ego$/, async (m) => {
       const p = egoProject(m[1]);
       if (!egoWatch.available()) return { available: false };
-      const space = spaceFor(p.name, await egoWatch.spaces().catch(() => []));
+      const spaces = await egoWatch.spaces().catch(() => [] as EgoSpace[]);
+      egoLook(spaces);
+      const space = spaceOf(p, spaces);
       return { available: true, ...(space ? { space: { id: space.id, name: space.name, ownership: space.ownership } } : {}) };
     }],
     ['GET', /^\/api\/projects\/([\w-]+)\/ego\/frame$/, async (m) => {
       const p = egoProject(m[1]);
-      const space = spaceFor(p.name, await egoWatch.spaces());
+      const space = spaceOf(p, await egoWatch.spaces());
       if (!space) throw new HttpError(404, `${p.name} has no Space open in Ego Lite right now.`);
       try {
         return await egoWatch.frame(space);

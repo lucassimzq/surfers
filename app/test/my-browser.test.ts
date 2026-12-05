@@ -438,3 +438,74 @@ let s = ''; process.stdin.on('data', (d) => (s += d)); process.stdin.on('end', (
     expect(computerRules('Ego Lite', 'task', { myBrowser: true, egoTools: true, crew: 'Job Searcher' })).toMatch(/"Job Searcher: "/);
   });
 });
+
+describe('telling crew Spaces apart in Ego mode', () => {
+  const mine = { id: 0, name: 'Personal', ownership: 'user' };
+
+  it('keeps a Space with whoever opened it, and gives a new one to the crew member driving Ego', async () => {
+    const { assignSpaces } = await import('../src/server/ego-watch');
+    const now = 1_000_000;
+    const js = { id: 'js', name: 'Job Searcher', spaces: [] as number[], working: true };
+    const ja = { id: 'ja', name: 'Job Applier', spaces: [] as number[], working: true };
+    // Two working, only Job Applier ran ego-browser just now: the unnamed new Space is its.
+    let out = assignSpaces([mine, { id: 2, name: 'LinkedIn more jobs', ownership: 'agent' }], [js, { ...ja, egoAt: now - 2000 }], now);
+    expect(out.get('ja')).toEqual([2]);
+    expect(out.get('js')).toEqual([]);
+    // A named Space goes by its name, whoever was driving.
+    out = assignSpaces([{ id: 3, name: 'Job Searcher: NZ roles', ownership: 'agent' }], [js, { ...ja, egoAt: now }], now);
+    expect(out.get('js')).toEqual([3]);
+    // Only one working and nobody seen (an AI that hides its commands): it's that one's.
+    out = assignSpaces([{ id: 4, name: 'jobs', ownership: 'agent' }], [js, { ...ja, working: false }], now);
+    expect(out.get('js')).toEqual([4]);
+    // Can't tell: left unassigned rather than shown to the wrong one.
+    out = assignSpaces([{ id: 5, name: 'jobs', ownership: 'agent' }], [js, ja], now);
+    expect([...out.values()].flat()).toEqual([]);
+    // A known Space stays put while open, and is let go once it closes.
+    out = assignSpaces([{ id: 6, name: 'x', ownership: 'agent' }], [{ ...js, spaces: [6, 9] }, { ...ja, egoAt: now }], now);
+    expect(out.get('js')).toEqual([6]);
+    expect(out.get('ja')).toEqual([]);
+  });
+
+  it('shows each crew member its own Space, never another’s', async () => {
+    const { spaceFor } = await import('../src/server/ego-watch');
+    const a = { id: 2, name: 'LinkedIn more jobs', ownership: 'agent' };
+    const b = { id: 3, name: 'Seek search', ownership: 'agent' };
+    expect(spaceFor('Job Searcher', [mine, a, b], [2], [3])).toEqual(a);
+    expect(spaceFor('Job Applier', [mine, a, b], [3], [2])).toEqual(b);
+    // The only unclaimed crew Space still shows for a crew member with none known.
+    expect(spaceFor('Job Applier', [mine, a, b], [], [2])).toEqual(b);
+    expect(spaceFor('Carddy', [mine, a, b], [], [2, 3])).toBeUndefined();
+  });
+
+  it('spots Spaces opened without the crew member’s name', async () => {
+    const { misnamedSpaces } = await import('../src/server/ego-watch');
+    expect(misnamedSpaces('const t = await taskSpace("LinkedIn more jobs");', 'Job Searcher')).toEqual([{ name: 'LinkedIn more jobs', want: 'Job Searcher: LinkedIn more jobs' }]);
+    expect(misnamedSpaces("await taskSpace('job searcher: NZ')", 'Job Searcher')).toEqual([]);
+    expect(misnamedSpaces('await taskSpace(7)', 'Job Searcher')).toEqual([]);
+    expect(misnamedSpaces('await taskSpace(SPACE_ID)', 'Job Searcher')).toEqual([]);
+    expect(misnamedSpaces('await taskSpace("Searcher: NZ")', 'Job Searcher')).toEqual([{ name: 'Searcher: NZ', want: 'Job Searcher: NZ' }]);
+  });
+
+  it('turns back a badly named Space and reminds crew every turn', async () => {
+    const p = await app.orch.createProject({ name: 'Job Searcher', kind: 'bot', job: 'Find jobs' } as never);
+    await api('PATCH', '/api/settings', { myBrowser: true });
+    await api('PATCH', `/api/projects/${p.id}`, { computer: MY_BROWSER_KEY });
+    app.orch.computerFor = async () => ({ label: 'Ego Lite', key: MY_BROWSER_KEY, myBrowser: true, egoTools: true, crew: 'Job Searcher', act: async () => ({ text: 'no' }) });
+    app.orch.egoMode = (x) => x.computer === MY_BROWSER_KEY;
+    const seen: { prompt: string; bad: unknown; good: unknown }[] = [];
+    engine.task = async (req) => {
+      seen.push({
+        prompt: req.prompt,
+        bad: req.preCheck?.('Bash', { command: `ego-browser nodejs -e 'const t = await taskSpace("LinkedIn more jobs");'` }),
+        good: req.preCheck?.('Bash', { command: `ego-browser nodejs -e 'const t = await taskSpace("Job Searcher: LinkedIn more jobs");'` }),
+      });
+      return { sessionId: 's1' };
+    };
+    await app.orch.startTask(app.store.project(p.id)!, { title: 'Find jobs', brief: 'Find NZ jobs' });
+    await app.orch.idle();
+    expect(seen[0].prompt).toMatch(/\[Ego Lite\] Start the name of every new Task Space you open with "Job Searcher: "/);
+    expect(seen[0].bad).toMatchObject({ decision: 'deny', message: expect.stringMatching(/"Job Searcher: LinkedIn more jobs"/) });
+    expect(seen[0].good).toEqual({ decision: 'allow' });
+    expect(app.orch.egoAt(p.id)).toBeGreaterThan(0);
+  });
+});

@@ -61,6 +61,7 @@ import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel,
 import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
+import { misnamedSpaces, spacePrefix } from './ego-watch.js';
 
 const FACES = ['k', 'r', 's', 'p'] as const;
 const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
@@ -144,6 +145,11 @@ export class Orchestrator {
   computerFor: (p: Project, task?: Task) => Promise<ComputerTarget | null> = async () => null;
   /** Whether a project's crew drive the owner's everyday Ego Lite with Ego's own ego-browser CLI (ego-tools.ts). Set by main. */
   egoMode: (p: Project) => boolean = () => false;
+  /** When each crew member last ran ego-browser (as far as Surfers sees), to tell whose new Task Space is whose. */
+  private egoSeen = new Map<string, number>();
+  egoAt(projectId: string): number | undefined {
+    return this.egoSeen.get(projectId);
+  }
   /** The MCP server library from Settings. Set by main; tests may leave it out. */
   mcp?: McpLibrary;
   recorder?: Recorder;
@@ -1664,6 +1670,9 @@ export class Orchestrator {
     const notices = t.notices?.splice(0) || [];
     if (!t.notices?.length) delete t.notices;
     if (notices.length) prompt = '[from the app]\n' + notices.map((n) => '- ' + n).join('\n') + '\n\n' + prompt;
+    // Ego mode, every turn: some AIs only read the rules when their session starts, and Space names are how the owner
+    // tells crew apart in Ego Lite.
+    if (computer?.egoTools) prompt = `[Ego Lite] Start the name of every new Task Space you open with "${spacePrefix(p.name)}", like "${spacePrefix(p.name)}Apply to Xero".\n\n` + prompt;
     const notes = new TurnNotes();
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
     const agent: AgentId = t.agent || 'claude';
@@ -2756,8 +2765,14 @@ export class Orchestrator {
     if (egoSkill(name, input)) return this.egoMode(p) ? { decision: 'allow' } : { decision: 'deny', message: EGO_OFF };
     const ego = name === 'Bash' ? egoCalls(String(input.command || '')) : undefined;
     if (ego?.uses && !this.egoMode(p)) return { decision: 'deny', message: EGO_OFF };
-    // Driving Ego Lite counts as using its computer: the screen shows Working and "Using Ego Lite".
-    if (ego?.uses) t.computerAt = Date.now();
+    if (ego?.uses) {
+      // A new Task Space carries the crew member's name, so the owner sees whose it is (in Ego Lite and in Surfers).
+      const bad = misnamedSpaces(String(input.command || ''), p.name)[0];
+      if (bad) return { decision: 'deny', message: `Name the Task Space "${bad.want}" instead of "${bad.name}": every Task Space you open starts with "${spacePrefix(p.name)}", so the owner can tell it's yours. To continue a Space you already have, use its numeric id.` };
+      // Driving Ego Lite counts as using its computer: the screen shows Working and "Using Ego Lite".
+      t.computerAt = Date.now();
+      this.egoSeen.set(p.id, Date.now());
+    }
     if (this.privacyHit(t, name, input)) return { decision: 'ask' };
     if (READ_TOOLS.includes(name)) return { decision: 'allow' };
     if (name === 'Bash') {
