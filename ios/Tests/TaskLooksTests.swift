@@ -80,7 +80,7 @@ final class TaskLooksTests: XCTestCase {
         XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [try pr("open"), try pr("open", number: 9, checks: "pending")], now: now).text, "2 PRs · checks running")
         XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [try pr("untracked", number: nil)], now: now).text, "PR not created yet")
         XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [try pr("untracked", number: nil), try pr("untracked", number: nil)], now: now).text, "2 PRs · 2 not created yet")
-        XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [], now: now), BoardLook.Meta(text: "1 min ago", symbol: "eye", spoken: "Ready for review"))
+        XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [], now: now), BoardLook.Meta(text: "Ready"))
     }
 
     func testSettledReadySaysMergedClosedOrFinished() throws {

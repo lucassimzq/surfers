@@ -41,9 +41,9 @@ describe('board card meta', () => {
     expect(askOf(task({ status: 'needs', question: { id: 'q', kind: 'question', text: 'Which colour should the button be? I think blue.', options: [] } }))).toBe('Which colour should the button be?');
   });
 
-  it('shows a Ready task’s pull request in its status words, or Ready for review', () => {
+  it('shows a Ready task’s pull request in its status words, or Ready', () => {
     expect(meta(task({ status: 'ready' }), [pr({})])).toEqual({ text: '', pr: { text: '#111 ready to merge', tone: 'ready' } });
-    expect(meta(task({ status: 'ready' }), [pr({ state: 'merged' })])).toEqual({ icon: 'eye', text: 'Review', tip: 'Ready for review' });
+    expect(meta(task({ status: 'ready' }), [pr({ state: 'merged' })])).toEqual({ text: 'Ready' });
   });
 
   it('says how and when a Resolved task ended', () => {

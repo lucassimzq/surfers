@@ -225,7 +225,8 @@ export function taskMeta(t: Task, ctx: { prs: PullRequest[]; msgs: Message[]; no
     const pr = mine[0];
     if (pr) return { text: '', pr: { text: (pr.number ? '#' + pr.number + ' ' : '') + prStatus(pr).toLowerCase(), tone: prTone(pr) } };
     if (t.settled) return settledLook(t, ctx.prs);
-    return { icon: 'eye', text: 'Review', tip: 'Ready for review' };
+    // One of the four status words. How it ended (Merged, Closed, Finished) stays on settled tasks.
+    return { text: 'Ready' };
   }
   const end = endLook(t.line);
   return { icon: end.icon, text: endedLabel(t.updatedAt, now), tip: end.word };

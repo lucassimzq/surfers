@@ -24,7 +24,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
 import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, clockTime, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
-import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth, type Counts } from './threads';
+import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
 import { onMenu, openMenu, type MenuItem } from './menu';
@@ -37,7 +37,6 @@ import { ChecklistCard, NextCard } from './task-cards';
 import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { prOfLink } from '../shared/links';
-import { resolveComputer, useComputers } from './computers';
 import { D, Glide, reduced, usePresence } from './motion';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
@@ -128,14 +127,6 @@ export function GroupRow({ ctx, group, open, collapsed, onOpen, onMenu }: { ctx:
       </button>
     </div>
   );
-}
-
-/** The bots that have spoken or worked in a thread, in order of first showing up. */
-function botsIn(th: Thread, ctx: Ctx): Project[] {
-  const ids: string[] = [];
-  for (const m of threadMsgs(ctx.snap.messages, th.id)) if (m.botId && !ids.includes(m.botId)) ids.push(m.botId);
-  for (const t of threadTasks(th, ctx.snap.tasks)) if (!ids.includes(t.projectId)) ids.push(t.projectId);
-  return ids.map((id) => ctx.snap.projects.find((p) => p.id === id)).filter((p): p is Project => !!p);
 }
 
 function Faces({ bots, size = 20 }: { bots: Project[]; size?: number }) {
@@ -611,7 +602,6 @@ export function GroupMain({
             threads={threads}
             open={th?.id || null}
             onThread={(id) => (setView(null), onClosePanel(), onThread(id === th?.id ? null : id))}
-            onOpenComputer={openComputer}
           />
         </section>
       </main>
@@ -1104,7 +1094,7 @@ function GroupSidePanel({
 }
 
 /** Your posts, oldest first like a chat, newest at the bottom; each shows how its thread is doing. */
-function Feed({ ctx, group, members, threads, open, onThread, onOpenComputer }: { ctx: Ctx; group: Group; members: Project[]; threads: Thread[]; open: string | null; onThread: (id: string) => void; onOpenComputer: (tid: string, botId: string) => void }) {
+function Feed({ ctx, group, members, threads, open, onThread }: { ctx: Ctx; group: Group; members: Project[]; threads: Thread[]; open: string | null; onThread: (id: string) => void }) {
   const list = [...threads].sort((a, b) => a.createdAt - b.createdAt);
   const draftKey = 'group:' + group.id;
   const names = tagNames(members);
@@ -1133,7 +1123,7 @@ function Feed({ ctx, group, members, threads, open, onThread, onOpenComputer }: 
           {list.slice(from).flatMap((th, j) => {
             const i = from + j;
             const stamp = stampBefore(list.map((x) => ({ at: x.createdAt })), i);
-            return [stamp ? <div key={'at-' + th.id} className="stamp">{stamp}</div> : null, <Post key={th.id} ctx={ctx} th={th} names={names} open={open === th.id} onOpen={() => onThread(th.id)} onOpenComputer={(botId) => onOpenComputer(th.id, botId)} />];
+            return [stamp ? <div key={'at-' + th.id} className="stamp">{stamp}</div> : null, <Post key={th.id} ctx={ctx} th={th} names={names} open={open === th.id} onOpen={() => onThread(th.id)} />];
           })}
           {posting.map((p) => (
             <div key={p.id} className="g-post pending" data-msg={p.id}>
@@ -1162,7 +1152,7 @@ function Feed({ ctx, group, members, threads, open, onThread, onOpenComputer }: 
 }
 
 /** One post: what you wrote, the thread's status, and a "5 replies" line that opens it. */
-function Post({ ctx, th, names, open, onOpen, onOpenComputer }: { ctx: Ctx; th: Thread; names: string[]; open: boolean; onOpen: () => void; onOpenComputer: (botId: string) => void }) {
+function Post({ ctx, th, names, open, onOpen }: { ctx: Ctx; th: Thread; names: string[]; open: boolean; onOpen: () => void }) {
   const status = threadStatus(th, ctx.snap.tasks);
   const msgs = threadMsgs(ctx.snap.messages, th.id);
   const first = msgs.find((m) => m.role === 'user');
@@ -1172,16 +1162,11 @@ function Post({ ctx, th, names, open, onOpen, onOpenComputer }: { ctx: Ctx; th: 
   const said = msgs.filter((m) => m.role === 'assistant');
   const lastReply = said[said.length - 1];
   const lastAt = lastReply?.at || 0;
-  const computers = useComputers();
   const asking = tasks.find((t) => t.status === 'needs');
-  const onComputer = liveComputer(ctx, tasks);
   // No preview card (owner's pick, 2026-11-26): a filled status pill and the count pills, then the replies line.
   // The one line kept is a bot's question while it waits on you, since that's the only time a preview helps.
   const question = status === 'needs' ? replyText(asking?.question?.text || th.question?.text || '') : '';
-  const counts: Counts = {
-    ...countsOf(tasks, tasks.flatMap((t) => taskMessages(ctx.snap.messages, t.id)), threadPrs(ctx, tasks)),
-    computer: onComputer?.computer ? resolveComputer(computers, onComputer.computer).name : undefined,
-  };
+  const counts = countsOf(tasks, tasks.flatMap((t) => taskMessages(ctx.snap.messages, t.id)), threadPrs(ctx, tasks));
   return (
     <div className={'g-post' + (open ? ' open' : '')} data-thread={th.title}>
       <div className="g-post-body">
@@ -1191,9 +1176,9 @@ function Post({ ctx, th, names, open, onOpen, onOpenComputer }: { ctx: Ctx; th: 
           <div className="g-post-stat" onClick={onOpen}>
             <span className="g-stat"><Chip status={status} compact /></span>
             {question && <span className="g-post-ask" title={question}>{question}</span>}
-            <CountPills c={counts} onOpen={onOpen} onComputer={onComputer ? () => onOpenComputer(onComputer.id) : undefined} />
+            <CountPills c={counts} working={status === 'working'} onOpen={onOpen} />
           </div>
-          <RepliesLine faces={<Faces bots={botsIn(th, ctx)} size={20} />} replies={replies} lastAt={lastAt} fresh={fresh} open={open} onOpen={onOpen} />
+          <RepliesLine replies={replies} lastAt={lastAt} fresh={fresh} open={open} onOpen={onOpen} />
         </div>
       </div>
     </div>

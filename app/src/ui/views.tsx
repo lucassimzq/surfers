@@ -27,7 +27,7 @@ import { PrsListPill, PrsPill, hasChanges, projectDirectPrs, projectOpenPrs, tas
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
-import { checklistCount, nextCardPlace } from '../shared/next-steps';
+import { nextCardPlace } from '../shared/next-steps';
 import { shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
@@ -36,7 +36,7 @@ import { replyText, chooseQuestion } from '../shared/reply-text';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
 import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
-import { resolveComputer, startComputerHandoff, useComputers } from './computers';
+import { startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, sentKey } from '../shared/bot-threads';
 import { usingComputer } from '../shared/groups';
@@ -967,19 +967,10 @@ export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fre
   const open = ctx.taskId === task.id;
   // The card eases to its new height when a question opens or closes.
   const ref = useAutoHeight<HTMLDivElement>();
-  const computers = useComputers();
-  useComputerExpiry([task]);
-  const bot = ctx.snap.projects.find((p) => p.id === task.projectId);
   const mine = taskMessages(ctx.snap.messages, task.id);
   const said = mine.filter((m) => m.role === 'assistant' && !m.progress);
-  const onPc = usingComputer(task) && !!bot?.computer;
-  // Its question shows right on the card, so no Asks you pill here.
-  const counts = {
-    ...countsOf([task], mine, taskPrs(ctx.snap, task.id)),
-    computer: onPc && bot?.computer ? resolveComputer(computers, bot.computer).name : undefined,
-  };
+  const counts = countsOf([task], mine, taskPrs(ctx.snap, task.id));
   const openIt = () => ctx.openTask(task.id);
-  const openComputer = onPc ? () => ctx.openTask(task.id, { computer: true }) : undefined;
   return (
     <div className={'tthread' + (fresh ? ' fresh' : '')}>
       <div ref={ref} className={'card tap task-card tcard' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} onClick={() => !window.getSelection()?.toString() && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
@@ -999,7 +990,7 @@ export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fre
           <span className={'card-line' + (task.status === 'working' ? ' card-live' : '')} title={task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}>{task.status === 'working' ? shimmerTitle(replyText(task.line)) : replyText(task.line)}</span>
         ) : null}
         <OverlapLine ctx={ctx} task={task} />
-        <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
+        <CountPills c={counts} working={task.status === 'working'} onOpen={openIt} />
       </div>
       <RepliesLine replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
     </div>
@@ -1014,18 +1005,10 @@ export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fre
 /** sent: the lead sent it a message rather than started it, so it always shows its title, tagged. */
 export function TaskThread({ ctx, task, titled, sent }: { ctx: Ctx; task: Task; titled?: boolean; sent?: CardSent }) {
   const open = ctx.taskId === task.id;
-  const computers = useComputers();
-  useComputerExpiry([task]);
-  const bot = ctx.snap.projects.find((p) => p.id === task.projectId);
   const mine = taskMessages(ctx.snap.messages, task.id);
   const said = mine.filter((m) => m.role === 'assistant' && !m.progress);
-  const onPc = usingComputer(task) && !!bot?.computer;
-  const counts = {
-    ...countsOf([task], mine, taskPrs(ctx.snap, task.id)),
-    computer: onPc && bot?.computer ? resolveComputer(computers, bot.computer).name : undefined,
-  };
+  const counts = countsOf([task], mine, taskPrs(ctx.snap, task.id));
   const openIt = () => ctx.openTask(task.id);
-  const openComputer = onPc ? () => ctx.openTask(task.id, { computer: true }) : undefined;
   const live = task.appStep ? task.appStep : task.status === 'working' ? stepLine(task) || shimmerTitle(replyText(task.line)) : '';
   return (
     <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
@@ -1035,11 +1018,11 @@ export function TaskThread({ ctx, task, titled, sent }: { ctx: Ctx; task: Task; 
       <div className="g-post-stat" onClick={openIt}>
         <span className="g-stat"><Chip status={task.status} compact ended={task.line} /></span>
         {live && (task.status === 'working' || task.appStep) && <span className={'g-post-ask bthread-live' + (task.appStep ? ' app-step' : '')} title={live}>{live}</span>}
-        <CountPills c={counts} onOpen={openIt} onComputer={openComputer} />
+        <CountPills c={counts} working={task.status === 'working'} onOpen={openIt} />
       </div>
       {task.status === 'needs' && task.question && !open && <div className="bthread-ask"><QuestionBody ctx={ctx} task={task} /></div>}
       <OverlapLine ctx={ctx} task={task} />
-      <RepliesLine faces={bot ? <ProjectAvatar project={bot} size={20} /> : undefined} replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
+      <RepliesLine replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
     </div>
   );
 }
@@ -1502,7 +1485,6 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
             <StatusIcon status={t.status} />
             {STATUS_LABEL[t.status]}
             <span> · {agentLabel(agent)}</span>
-            {checklistCount(t) && <span title="Fixed and left"> · {checklistCount(t)}</span>}
           </span>
         </span>
         {t.status !== 'done' && (
