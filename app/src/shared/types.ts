@@ -1424,6 +1424,8 @@ export interface AppSettings {
   appUpdates?: AppUpdateMode;
   /** Experimental: My browser, a Chrome on this Mac with your sign-ins that crew can use (mac-browser.ts). */
   myBrowser?: boolean;
+  /** Which browser My browser uses, by bundle id ("com.brave.Browser"). Missing means the first one found. */
+  myBrowserApp?: string;
 }
 
 /**
@@ -2069,8 +2071,11 @@ export interface SandboxView {
   imageName?: string;
   /** 'local' (Docker on this Mac), 'remote' (BYO VPS or Surfers Cloud paired via Relay), or 'mac' (My browser: Chrome on this Mac). */
   location?: 'local' | 'remote' | 'mac';
-  /** My browser: which browser it runs, like "Google Chrome 146". */
+  /** My browser: which browser it runs, like "Google Chrome", and its bundle id. */
   browser?: string;
+  browserId?: string;
+  /** My browser: the Chromium browsers on this Mac it can use; tested ones are known to work. */
+  browsers?: { id: string; name: string; version?: string; tested?: boolean }[];
   /** My browser: its profile exists, so sign-ins may be saved in it. */
   signedIn?: boolean;
   /** Rough region reported by the Relay for a remote server, like "Frankfurt, DE". */

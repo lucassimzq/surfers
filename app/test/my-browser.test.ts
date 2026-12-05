@@ -100,13 +100,13 @@ describe('rules', () => {
 });
 
 describe('MacBrowser without a browser', () => {
-  it('says there is no Chrome instead of failing', async () => {
+  it('says there is no browser instead of failing', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-mb-'));
     const b = new MacBrowser(dir, () => {}, () => null);
     const v = await b.view();
     expect(v).toMatchObject({ id: 'browser', location: 'mac', state: 'offline' });
-    expect(v.step).toMatch(/No Chrome/);
-    await expect(b.start()).rejects.toThrow(/needs Google Chrome/);
+    expect(v.step).toMatch(/No Chromium browser/);
+    await expect(b.start()).rejects.toThrow(/needs a Chromium browser/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -266,5 +266,32 @@ describe('My browser in tasks', () => {
     expect(app.store.project(p.id)!.browserSites).toEqual(['linkedin.com', 'github.com']);
     await api('PATCH', `/api/projects/${p.id}`, { browserSites: [] });
     expect(app.store.project(p.id)!.browserSites).toBeUndefined();
+  });
+});
+
+describe('listBrowsers', () => {
+  function bundle(root: string, app: string, id: string, framework?: string, helper = 'Helper (Renderer)') {
+    const b = path.join(root, app + '.app', 'Contents');
+    fs.mkdirSync(path.join(b, 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(b, 'MacOS', app), '');
+    fs.writeFileSync(path.join(b, 'Info.plist'), `<plist><dict><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleExecutable</key><string>${app}</string><key>CFBundleName</key><string>${app}</string><key>CFBundleShortVersionString</key><string>1.2</string></dict></plist>`);
+    if (framework) fs.mkdirSync(path.join(b, 'Frameworks', framework + '.framework', 'Versions', 'A', 'Helpers', `${app} ${helper}.app`), { recursive: true });
+  }
+  it('finds every Chromium browser, not Electron apps or others, Chrome first, tested ones marked', async () => {
+    const { listBrowsers, findBrowser } = await import('../src/server/mac-browser');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-apps-'));
+    bundle(root, 'Dia', 'company.thebrowser.dia', 'ArcCore', 'Browser Helper (Renderer)');
+    bundle(root, 'ego lite', 'com.citrolabs.ego.lite', 'ego Framework');
+    bundle(root, 'Google Chrome', 'com.google.Chrome', 'Google Chrome Framework');
+    bundle(root, 'Obsidian', 'md.obsidian', 'Electron Framework');
+    bundle(root, 'Notes', 'com.apple.Notes');
+    bundle(root, 'pgAdmin 4', 'org.pgadmin.pgadmin4', 'nwjs Framework');
+    const env = {} as NodeJS.ProcessEnv;
+    const list = listBrowsers(env, root, [root]);
+    expect(list.map((b) => b.name)).toEqual(['Google Chrome', 'ego lite', 'Dia']);
+    expect(list.map((b) => !!b.tested)).toEqual([true, true, false]);
+    expect(list[0]).toMatchObject({ id: 'com.google.Chrome', version: '1.2', app: path.join(root, 'Google Chrome.app') });
+    fs.rmSync(root, { recursive: true, force: true });
+    expect(findBrowser).toBeTypeOf('function');
   });
 });

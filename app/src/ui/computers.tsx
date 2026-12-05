@@ -409,11 +409,27 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
       <div className="group" data-my-browser>
         <label className="grow" style={{ cursor: 'pointer' }}>
           <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
-            <b>Let crew use Chrome on this Mac</b>
-            <span>Chrome opens with its own Surfers profile, separate from your everyday Chrome. Sign in there to the sites crew may use. They ask you before each new site.</span>
+            <b>Let crew use a browser on this Mac</b>
+            <span>Chrome, Brave, Ego Lite or another Chromium browser opens with its own Surfers profile, separate from the one you use every day. Sign in there to the sites crew may use. They ask you before each new site.</span>
           </span>
           <input type="checkbox" className="cm-switch" aria-label="My browser" checked={on} onChange={(e) => turn(e.target.checked)} />
         </label>
+        {on && m && (m.browsers?.length || 0) > 0 && (
+          <div className="grow" data-my-browser-pick>
+            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
+              <b>Browser</b>
+              <span>{!m.browsers!.find((b) => b.id === m.browserId)?.tested ? 'Not tried with Surfers yet: it may not open for crew. Each browser keeps its own sign-ins.' : 'Any Chromium browser on this Mac. Each keeps its own sign-ins.'}</span>
+            </span>
+            <span className="selectwrap">
+              <select className="select small" aria-label="Browser for My browser" value={m.browserId || ''} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { myBrowserApp: e.target.value }).then(refreshComputers))}>
+                {m.browsers!.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}{b.tested ? '' : ' (not tested)'}</option>
+                ))}
+              </select>
+              <Icon name="chev" size={12} sw={1.6} />
+            </span>
+          </div>
+        )}
         {on && m && (
           <div className="grow cm-row" data-computer="My browser" data-state={m.state}>
             <Dot s={m} />
@@ -1519,7 +1535,7 @@ export function SandboxScreen({
           </span>
         )}
         {s && isMac && running && (
-          <button className="btn small quiet" data-show-chrome onClick={showChrome}>Show Chrome</button>
+          <button className="btn small quiet" data-show-chrome onClick={showChrome}>Show {s.browser || 'browser'}</button>
         )}
         {corner}
       </div>
@@ -1534,7 +1550,7 @@ export function SandboxScreen({
           {isMac ? (
             s.state === 'offline' ? (
               <>
-                <p className="muted" data-offline>My browser needs Google Chrome (or Edge, Brave or Chromium) on this Mac.</p>
+                <p className="muted" data-offline>My browser needs a Chromium browser on this Mac, like Chrome, Brave, Edge or Ego Lite.</p>
                 <a className="btn quiet" href="https://www.google.com/chrome/" target="_blank" rel="noreferrer">Get Chrome</a>
               </>
             ) : (
@@ -1630,9 +1646,9 @@ export function SandboxScreen({
               <div className="cm-handoff-bar" data-handoff-bar>
                 <span className="cm-handoff-who">
                   <Avatar id={avatarOf(project)} accessory={accessoryOf(project)} size={20} />
-                  <span>{handoff.site ? `Signing in to ${handoff.site}` : `Taking over for ${project.name}`}{isMac ? ' in Chrome' : ''}</span>
+                  <span>{handoff.site ? `Signing in to ${handoff.site}` : `Taking over for ${project.name}`}{isMac ? ` in ${s.browser || 'My browser'}` : ''}</span>
                 </span>
-                {isMac && <button className="btn small quiet" onClick={showChrome}>Show Chrome</button>}
+                {isMac && <button className="btn small quiet" onClick={showChrome}>Show {s.browser || 'browser'}</button>}
                 <button
                   className="btn small"
                   disabled={handingBack}

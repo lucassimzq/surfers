@@ -39,7 +39,7 @@ import { Bitbucket, GitHub } from './hosts.js';
 import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js';
 import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
-import { MacBrowser } from './mac-browser.js';
+import { MacBrowser, listBrowsers } from './mac-browser.js';
 import { MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
@@ -381,6 +381,7 @@ export async function startApp(opts: AppOptions = {}) {
   const remoteSandboxes = new RemoteSandboxes(relayLink, dataDir);
   // Experimental: My browser, a Chrome on this Mac with its own profile that you sign in to (mac-browser.ts).
   const macBrowser = new MacBrowser(dataDir, () => tell('computers'));
+  macBrowser.prefer = () => store.data.settings?.myBrowserApp;
   const myBrowserOn = () => !!store.data.settings?.myBrowser;
   const needMyBrowser = () => {
     if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Computers.');
@@ -902,11 +903,19 @@ export async function startApp(opts: AppOptions = {}) {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
       if (typeof b.myBrowser === 'boolean') next.myBrowser = b.myBrowser;
+      const switchBrowser = typeof b.myBrowserApp === 'string' && b.myBrowserApp !== next.myBrowserApp;
+      if (switchBrowser) {
+        if (!listBrowsers().some((x) => x.id === b.myBrowserApp)) throw new HttpError(400, 'That browser is not on this Mac');
+        // The old one closes; the new one starts with its own profile next time crew use it.
+        await macBrowser.stop().catch(() => undefined);
+        next.myBrowserApp = b.myBrowserApp as string;
+      }
       const modeChanged = (b.appUpdates === 'auto' || b.appUpdates === 'ask' || b.appUpdates === 'download') && b.appUpdates !== next.appUpdates;
       if (modeChanged) next.appUpdates = b.appUpdates;
       store.data.settings = next;
       store.changed();
       if (modeChanged) appUpdates.modeChanged();
+      if (switchBrowser) tell('computers');
       if (typeof b.myBrowser === 'boolean') {
         // Turning it off closes it and takes it away from crew; sign-ins stay in its profile until Forget.
         if (!b.myBrowser) {

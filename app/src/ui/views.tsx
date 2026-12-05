@@ -2050,7 +2050,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
                 const peers = ctx.snap.projects.filter((p) => p.id !== project.id && p.computer === key);
                 const where = s.location === 'remote' ? (s.place ? `VPS · ${s.place}` : 'VPS') : '';
                 const sub = s.location === 'mac'
-                  ? 'Chrome on this Mac with your sign-ins · asks before each new site'
+                  ? `${s.browser || 'Browser'} on this Mac with your sign-ins · asks before each new site`
                   : peers.length
                   ? `${where ? where + ' · ' : ''}Shared with ${peers.slice(0, 2).map((p) => p.name).join(', ')}${peers.length > 2 ? ` +${peers.length - 2}` : ''} · shares logins`
                   : `${where ? where + ' · ' : ''}Unused · isolated browser profile${s.state === 'stopped' ? ' · wakes on use' : s.state === 'offline' ? ' · offline' : ''}`;
