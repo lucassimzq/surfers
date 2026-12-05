@@ -1722,7 +1722,7 @@ struct Composer: View {
                             Task { @MainActor in await onStop?() }
                         } label: {
                             RoundIcon(systemName: "stop.fill", fill: Theme.hover, tint: Theme.ink)
-                                .frame(width: 40)
+                                .frame(width: 32)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Stop")
@@ -1768,15 +1768,15 @@ struct Composer: View {
                     .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy ? "Queue next" : "Send")
                 }
             }
-            // 5pt round the 44pt row: each 36pt circle has 9pt clear to the box's edge, and the box's radius is half
-            // its single-line height (54pt), so every round button is concentric with the rounded end.
-            .padding(5)
+            // No padding round the 44pt row: each 28pt circle sits in its 44pt tap square with 8pt clear to the box's
+            // edge on every side, and the box's radius is half its single-line height (22pt), so every round button is
+            // concentric with the rounded end (owner's pick, option A1, 2026-12-05).
         }
         .composerGlass()
     }
 }
 
-/// A round button's face in the message box: a 36pt circle, centred in a 44pt square that all takes the tap,
+/// A round button's face in the message box: a 28pt circle, centred in a 44pt square that all takes the tap,
 /// so a thumb that lands near the circle still hits it. "+", Send and Stop share it, so they are the same size.
 /// Their icons are drawn as shapes symmetric about the circle's centre, not SF Symbols: a symbol's glyph sits on its
 /// own metrics (the up arrow came out half a pixel left), and the owner wants them exactly centred.
@@ -1785,7 +1785,7 @@ struct RoundIcon: View {
     let systemName: String
     var fill: Color = Theme.hover
     var tint: Color = Theme.ink
-    static let face: CGFloat = 36
+    static let face: CGFloat = 28
     static let target: CGFloat = 44
 
     var body: some View {
@@ -1798,16 +1798,16 @@ struct RoundIcon: View {
     }
 
     @ViewBuilder private var glyph: some View {
-        let line = StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round)
+        let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
         switch systemName {
         case "stop.fill":
-            RoundedRectangle(cornerRadius: 3, style: .continuous).frame(width: 12, height: 12)
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous).frame(width: 10, height: 10)
         case "arrow.up":
-            UpArrow().stroke(style: line).frame(width: 12, height: 14)
+            UpArrow().stroke(style: line).frame(width: 10, height: 12)
         case "plus":
-            PlusMark().stroke(style: line).frame(width: 14, height: 14)
+            PlusMark().stroke(style: line).frame(width: 12, height: 12)
         default:
-            Image(systemName: systemName).font(.system(size: 16, weight: .bold))
+            Image(systemName: systemName).font(.system(size: 13, weight: .bold))
         }
     }
 }
@@ -1837,8 +1837,8 @@ private extension View {
     /// Not interactive glass: that kind lights up and bulges under every touch, so the whole box blinked when you
     /// pressed "+" and it took the touch before the menu could. Earlier iPhones get a thin blur.
     @ViewBuilder func composerGlass() -> some View {
-        // Half the 54pt single-line height: a true capsule, like Grok's box, and it stays this round as it grows.
-        let shape = RoundedRectangle(cornerRadius: 27, style: .continuous)
+        // Half the 44pt single-line height: a true oval, and it stays this round as it grows (8pt clear + 14pt circle).
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         if #available(iOS 26, *) {
             glassEffect(.regular, in: shape)
         } else {

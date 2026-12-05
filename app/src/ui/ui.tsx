@@ -770,8 +770,8 @@ function measureComposerExpand(
   }
   const rowW = rowEl.clientWidth;
   if (rowW <= 0) return currentlyExpanded;
-  const rightW = rightSlotEl ? Math.max(36, rightSlotEl.offsetWidth) : 36;
-  const inlineCap = Math.max(80, rowW - (hasPlus ? 44 : 0) - rightW - 16);
+  const rightW = rightSlotEl ? Math.max(26, rightSlotEl.offsetWidth) : 26;
+  const inlineCap = Math.max(80, rowW - (hasPlus ? 34 : 0) - rightW - 16);
   const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 20;
   if (first.getBoundingClientRect().height > lineH * 1.45) return true;
   // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
@@ -1172,7 +1172,7 @@ export function Composer({
     projectId && (
       <>
         <button type="button" className="attach" aria-label="Attach files" data-tip="Attach files" disabled={!canAttach} onClick={pickFiles}>
-          <Icon name="plus" size={18} sw={1.7} />
+          <Icon name="plus" size={16} sw={1.7} />
         </button>
         {fileInput}
       </>
@@ -1190,7 +1190,7 @@ export function Composer({
         disabled={disabled}
         onClick={() => (setModelOpen(false), setPlusAt((at) => (at ? null : 'main')))}
       >
-        <Icon name="plus" size={18} sw={1.7} />
+        <Icon name="plus" size={16} sw={1.7} />
       </button>
       {fileInput}
       {plusAt === 'main' && (
@@ -1240,12 +1240,12 @@ export function Composer({
   const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
   const sendButton = showStop ? (
     <button type="button" className="send is-stop" aria-label="Stop" data-tip="Stop" onClick={onStop}>
-      {/* 12px square in the 36px button: rect 4–12 of 16 at size 24 lands on whole pixels, 12px clear on every side. */}
-      <Icon name="stop" size={24} />
+      {/* 10px square in the 26px button: rect 4–12 of 16 at size 20 lands on whole pixels, 8px clear on every side. */}
+      <Icon name="stop" size={20} />
     </button>
   ) : (
     <button className="send" aria-label={busy ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && canSend ? 'Queue for next turn' : undefined} onClick={() => void send()}>
-      <Icon name="up" size={18} sw={1.9} />
+      <Icon name="up" size={16} sw={1.9} />
     </button>
   );
   // Clicking anywhere on the composer card (padding, empty toolbar gap, around the field) focuses the editor.
