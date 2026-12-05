@@ -3515,3 +3515,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .sent-tag.reopened { color: var(--work); background: color-mix(in srgb, var(--work) 14%, transparent); }
 .bthread-head { display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; margin-top: 2px; }
 .bthread-head .bthread-title { margin-top: 0; min-width: 0; }
+
+/* My browser (experimental): allowed sites per crew member in Settings → Computers. */
+.mb-sites { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mb-site { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; }
+.mb-site-x { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 0; border-radius: 50%; background: transparent; color: var(--ink3); cursor: pointer; padding: 0; }
+.mb-site-x:hover { background: var(--edge); color: var(--ink); }

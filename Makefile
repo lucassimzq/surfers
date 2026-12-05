@@ -158,6 +158,9 @@ local-models-e2e: build ## Image models on this Mac on the fake engine: browse, 
 devices-e2e: build ## Sandboxes end to end: real Docker, screen, agents using it (needs Docker, Playwright)
 	cd $(APP) && node test/computers-e2e.mjs
 
+my-browser-e2e: build ## My browser (experimental): turn it on, give it to crew, open it, live pane (needs Chrome, Playwright; Chrome runs headless)
+	cd $(APP) && node test/my-browser-e2e.mjs
+
 offline-e2e: build ## Sandboxes stay listed as Offline when Docker or OrbStack is closed, with a stand-in docker (needs Playwright, no Docker)
 	cd $(APP) && node test/sandbox-offline-e2e.mjs
 

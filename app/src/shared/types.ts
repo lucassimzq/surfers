@@ -166,6 +166,8 @@ export interface Project {
   seenAt?: number;
   /** The sandbox computer its agents use: "local:<id>". Empty means the built-in browser only. */
   computer?: string;
+  /** My browser (experimental): sites the owner let this crew member use with their sign-ins, like "linkedin.com". */
+  browserSites?: string[];
   /** Ids of the MCP servers from Settings that this project's agents get. Missing means none. */
   mcp?: string[];
   /** How tasks run shell commands. Missing means DEFAULT_COMMANDS ('all'). */
@@ -1492,6 +1494,10 @@ export interface AppSettings {
   autoStartDocker?: boolean;
   /** How the Mac app updates itself (app-update.ts). Missing means 'download'. */
   appUpdates?: AppUpdateMode;
+  /** Experimental: My browser, a Chrome on this Mac with your sign-ins that crew can use (mac-browser.ts). */
+  myBrowser?: boolean;
+  /** Which browser My browser uses, by bundle id ("com.brave.Browser"). Missing means the first one found. */
+  myBrowserApp?: string;
   /** First-run setup: the one screen and the sidebar's ring (shared/setup.ts). */
   setup?: SetupState;
   /** Which things notify, on this computer and the phone. A missing one is on. */
@@ -2162,8 +2168,15 @@ export interface SandboxView {
   name: string;
   image: SandboxImage;
   imageName?: string;
-  /** 'local' (Docker on this Mac) or 'remote' (BYO VPS or Surfers Cloud paired via Relay). */
-  location?: 'local' | 'remote';
+  /** 'local' (Docker on this Mac), 'remote' (BYO VPS or Surfers Cloud paired via Relay), or 'mac' (My browser: Chrome on this Mac). */
+  location?: 'local' | 'remote' | 'mac';
+  /** My browser: which browser it runs, like "Google Chrome", and its bundle id. */
+  browser?: string;
+  browserId?: string;
+  /** My browser: the Chromium browsers on this Mac it can use; tested ones are known to work. */
+  browsers?: { id: string; name: string; version?: string; tested?: boolean }[];
+  /** My browser: its profile exists, so sign-ins may be saved in it. */
+  signedIn?: boolean;
   /** Rough region reported by the Relay for a remote server, like "Frankfurt, DE". */
   place?: string;
   /** For remote servers waiting for approval: the 2-digit E2E key verification number. */
@@ -2208,6 +2221,8 @@ export interface ComputersView {
   remote?: SandboxView[];
   /** True when this Mac is signed in to Surfers and can mint pairing codes for remote servers. */
   relaySignedIn?: boolean;
+  /** My browser (experimental), when it is turned on in Settings. */
+  mac?: SandboxView;
 }
 /** A device on your account, as Settings, Devices lists it. */
 export interface RelayDeviceView {

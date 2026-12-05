@@ -36,7 +36,7 @@ import { replyText, chooseQuestion } from '../shared/reply-text';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
 import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
-import { startComputerHandoff, useComputers } from './computers';
+import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, sentKey } from '../shared/bot-threads';
 import { usingComputer } from '../shared/groups';
@@ -2123,6 +2123,7 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
       ? [
           ...(computers?.local || []).filter((s) => s.state !== 'installing' && s.state !== 'failed'),
           ...(computers?.remote || []).filter((s) => s.state !== 'waiting'),
+          ...(computers?.mac && computers.mac.state !== 'offline' ? [computers.mac] : []),
         ]
       : [];
   if (a.status !== 'open')
@@ -2151,10 +2152,12 @@ function AccessCard({ ctx, project, m, className }: { ctx: Ctx; project: Project
           <>
             <div className="access-sbx-list" data-access-sandboxes>
               {sandboxes.map((s) => {
-                const key = (s.location === 'remote' ? 'remote:' : 'local:') + s.id;
+                const key = computerKey(s);
                 const peers = ctx.snap.projects.filter((p) => p.id !== project.id && p.computer === key);
                 const where = s.location === 'remote' ? (s.place ? `VPS · ${s.place}` : 'VPS') : '';
-                const sub = peers.length
+                const sub = s.location === 'mac'
+                  ? `${s.browser || 'Browser'} on this Mac with your sign-ins · asks before each new site`
+                  : peers.length
                   ? `${where ? where + ' · ' : ''}Shared with ${peers.slice(0, 2).map((p) => p.name).join(', ')}${peers.length > 2 ? ` +${peers.length - 2}` : ''} · shares logins`
                   : `${where ? where + ' · ' : ''}Unused · isolated browser profile${s.state === 'stopped' ? ' · wakes on use' : s.state === 'offline' ? ' · offline' : ''}`;
                 return (

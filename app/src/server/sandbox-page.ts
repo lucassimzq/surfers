@@ -375,6 +375,105 @@ const TYPING_INTO_PAGE = `(() => {
 /** Network requests that never finish on purpose, so they don't count as the page still working. */
 const ENDLESS = new Set(['WebSocket', 'EventSource', 'Ping', 'Media']);
 
+/** Sends one command to the browser itself (not a tab), like Browser.close. */
+export async function browserCommand(port: number, method: string, params: Record<string, unknown> = {}, ms = 3000): Promise<unknown> {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const v = (await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: ctl.signal })).json()) as { webSocketDebuggerUrl?: string };
+    if (!v.webSocketDebuggerUrl) throw new Error('The browser did not answer');
+    const c = await Cdp.open(v.webSocketDebuggerUrl, ms);
+    try {
+      return (await c.send(method, params, ms)).result;
+    } finally {
+      c.close();
+    }
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** The first ordinary tab DevTools lists: the one focused most recently. */
+async function firstTab(port: number, ms: number): Promise<Cdp | null> {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: ctl.signal })).json()) as Target[];
+    const p = list.find((x) => x.type === 'page' && x.webSocketDebuggerUrl && !/^(devtools|chrome-extension):/.test(x.url));
+    return p ? await Cdp.open(p.webSocketDebuggerUrl!, ms).catch(() => null) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+interface CdpKey {
+  key: string;
+  code: string;
+  vk: number;
+  modifiers: number;
+  text?: string;
+  commands?: string[];
+}
+const NAMED: Record<string, [key: string, code: string, vk: number, text?: string]> = {
+  return: ['Enter', 'Enter', 13, '\r'],
+  enter: ['Enter', 'Enter', 13, '\r'],
+  kp_enter: ['Enter', 'NumpadEnter', 13, '\r'],
+  backspace: ['Backspace', 'Backspace', 8],
+  tab: ['Tab', 'Tab', 9],
+  escape: ['Escape', 'Escape', 27],
+  esc: ['Escape', 'Escape', 27],
+  space: [' ', 'Space', 32, ' '],
+  delete: ['Delete', 'Delete', 46],
+  up: ['ArrowUp', 'ArrowUp', 38],
+  down: ['ArrowDown', 'ArrowDown', 40],
+  left: ['ArrowLeft', 'ArrowLeft', 37],
+  right: ['ArrowRight', 'ArrowRight', 39],
+  home: ['Home', 'Home', 36],
+  end: ['End', 'End', 35],
+  page_up: ['PageUp', 'PageUp', 33],
+  prior: ['PageUp', 'PageUp', 33],
+  page_down: ['PageDown', 'PageDown', 34],
+  next: ['PageDown', 'PageDown', 34],
+};
+/** Editing shortcuts DevTools only carries out when told the editor command. */
+const COMMANDS: Record<string, string> = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo', y: 'redo' };
+
+/** One xdotool-style key combo ("ctrl+a", "shift+Tab", "Return", "F5", "x") as DevTools key event fields. */
+export function cdpKey(combo: string): CdpKey | null {
+  const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  let modifiers = 0;
+  for (const m of parts.slice(0, -1)) {
+    const l = m.toLowerCase();
+    if (l === 'alt' || l === 'option') modifiers |= 1;
+    else if (l === 'ctrl' || l === 'control') modifiers |= 2;
+    else if (l === 'super' || l === 'meta' || l === 'cmd' || l === 'command') modifiers |= 4;
+    else if (l === 'shift') modifiers |= 8;
+    else return null;
+  }
+  const last = parts[parts.length - 1];
+  const named = NAMED[last.toLowerCase()];
+  if (named) {
+    const [key, code, vk, text] = named;
+    return { key, code, vk, modifiers, ...(text && !(modifiers & 7) ? { text } : {}) };
+  }
+  const f = /^f([1-9]|1[0-2])$/i.exec(last);
+  if (f) return { key: 'F' + f[1], code: 'F' + f[1], vk: 111 + Number(f[1]), modifiers };
+  if (last.length === 1) {
+    const upper = last.toUpperCase();
+    const letter = /[a-z]/i.test(last);
+    const digit = /[0-9]/.test(last);
+    const code = letter ? 'Key' + upper : digit ? 'Digit' + last : '';
+    const vk = letter || digit ? upper.charCodeAt(0) : 0;
+    const command = modifiers & 6 && !(modifiers & 1) ? COMMANDS[last.toLowerCase()] : undefined;
+    const typed = modifiers & 8 ? upper : last;
+    return { key: modifiers & 7 ? last.toLowerCase() : typed, code, vk, modifiers, ...(modifiers & 7 ? {} : { text: typed }), ...(command ? { commands: [command] } : {}) };
+  }
+  return null;
+}
+
 /** The tab in front: Chromium marks it "visible", the rest of the tabs "hidden". */
 async function frontTab(port: number, ms: number): Promise<Cdp | null> {
   const ctl = new AbortController();
@@ -403,6 +502,66 @@ export class SandboxPage {
   static async open(port: number, ms = 1500): Promise<SandboxPage | null> {
     const c = await frontTab(port, ms);
     return c && new SandboxPage(c);
+  }
+
+  /**
+   * Like open, but when no tab says it is visible (a Chrome window behind other windows on a Mac says
+   * "hidden"), the tab used last: DevTools lists tabs newest-focused first.
+   */
+  static async latest(port: number, ms = 1500): Promise<SandboxPage | null> {
+    const c = (await frontTab(port, ms)) || (await firstTab(port, ms));
+    return c && new SandboxPage(c);
+  }
+
+  // ---------- raw input, for a browser with no X display of its own (My browser on the Mac) ----------
+
+  /** The page's address. */
+  url(): Promise<string> {
+    return this.cdp.eval<string>('location.href').then((v) => String(v || ''), () => '');
+  }
+  /** A real mouse click at x, y in CSS pixels of the visible page. */
+  async click(x: number, y: number, button: 'left' | 'middle' | 'right' = 'left', double = false): Promise<void> {
+    if (button === 'left') return this.mouseClick(x, y, double);
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: 1 });
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: 1 });
+  }
+  /** Wheel clicks at x, y: about 100 CSS pixels each, like a mouse wheel. */
+  async wheel(x: number, y: number, direction: 'up' | 'down', clicks: number): Promise<void> {
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    for (let i = 0; i < clicks; i++) {
+      await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: direction === 'up' ? -100 : 100 });
+    }
+  }
+  /** Presses keys named as xdotool names them ("Return", "ctrl+a", "shift+Tab"), one combo after another. */
+  async press(combos: string[]): Promise<void> {
+    for (const combo of combos) {
+      const k = cdpKey(combo);
+      if (!k) throw new Error(`Unknown key "${combo}". Keys look like Return, Tab, Escape, ctrl+a or a single letter.`);
+      const base = { modifiers: k.modifiers, key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk };
+      await this.cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...base, ...(k.text ? { text: k.text, unmodifiedText: k.text } : {}), ...(k.commands ? { commands: k.commands } : {}) });
+      await this.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    }
+  }
+  /** Types text key by key (new lines as Return), for places insertText doesn't reach. */
+  async typeKeys(text: string): Promise<void> {
+    for (const ch of text) {
+      if (ch === '\n') await this.press(['Return']);
+      else await this.cdp.send('Input.dispatchKeyEvent', { type: 'char', text: ch });
+    }
+  }
+  /** The visible page as a JPEG (base64), in CSS pixels so its x, y match click(). */
+  async shot(quality = 70): Promise<{ image: string; width: number; height: number }> {
+    const v = await this.cdp.eval<{ x: number; y: number; w: number; h: number; dpr: number }>(
+      '({ x: visualViewport.pageLeft, y: visualViewport.pageTop, w: Math.round(visualViewport.width), h: Math.round(visualViewport.height), dpr: devicePixelRatio || 1 })',
+    );
+    const clip = v && v.w > 0 ? { x: v.x, y: v.y, width: v.w, height: v.h, scale: 1 / (v.dpr || 1) } : undefined;
+    const r = await this.cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, ...(clip ? { clip } : {}) }, 8000);
+    return { image: String(r.result?.data || ''), width: v?.w || 0, height: v?.h || 0 };
+  }
+  /** Brings this tab to the front of its window, and the window to the front of the Mac. */
+  async bringToFront(): Promise<void> {
+    await this.cdp.send('Page.bringToFront', {}, 2000);
   }
 
   /** Visible height of the page, in CSS pixels. */
