@@ -295,7 +295,7 @@ export function PanelComputer({ ctx, bot, tasks, others, onBot, onLarge }: {
             handoff={handoff}
             onHandoffDone={() => setDriving(false)}
           />
-          {((running && !handoff) || onLarge) && (
+          {!computer.sandbox?.egoTools && ((running && !handoff) || onLarge) && (
             <div className="pn-acts">
               {running && !handoff && (
                 <button className="btn small quiet" aria-pressed={driving} onClick={() => setDriving((d) => !d)}>

@@ -1557,7 +1557,7 @@ export function SandboxScreen({
             ))}
           </div>
         )}
-        {s && (
+        {s && !s.egoTools && (
           <span className="cm-status">
             <Dot s={waking ? { ...s, state: 'installing' } : s} />
             {waking ? 'Starting' : stateLabel(s)}
