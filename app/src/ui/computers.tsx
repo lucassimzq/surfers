@@ -382,7 +382,8 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
             </button>
           )}
         </div>
-        <MyBrowserSettings ctx={ctx} v={v} />
+        {/* My browser drives a browser on this Mac (mac-browser.ts finds none elsewhere). */}
+        {isMac && <MyBrowserSettings ctx={ctx} v={v} />}
       </div>
     </>
   );

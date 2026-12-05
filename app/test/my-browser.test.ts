@@ -405,7 +405,8 @@ describe('watching crew in Ego mode', () => {
     expect(spaceFor('Job Searcher', [mine])).toBeUndefined();
   });
 
-  it('lists Spaces and screenshots one through the CLI, and never looks into yours', async () => {
+  // The stand-in CLI is a node script with a shebang, which Windows can't run as a program.
+  it.skipIf(process.platform === 'win32')('lists Spaces and screenshots one through the CLI, and never looks into yours', async () => {
     const { EgoWatch } = await import('../src/server/ego-watch');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-ego-'));
     const bin = path.join(dir, 'ego-browser');
