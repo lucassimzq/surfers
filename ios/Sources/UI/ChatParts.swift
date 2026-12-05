@@ -551,8 +551,6 @@ struct MessageRow: View {
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, your messages read from the left as plain text, under your face and name.
     @Environment(\.feed) private var feed
-    @Environment(\.chatTone) private var chatTone
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openRoute) var openRoute
 
     var body: some View {
@@ -567,15 +565,13 @@ struct MessageRow: View {
                     SnippetCard(projectId: message.projectId, file: file)
                 }
                 if !message.text.isEmpty {
-                    let bubbleBg = chatTone?.bubbleFill(colorScheme) ?? Theme.ink
-                    let bubbleFg = chatTone?.bubbleText(colorScheme) ?? Theme.onInk
                     Text(mentionNames.isEmpty ? AttributedString(message.text) : MentionTags.tag(AttributedString(message.text), names: mentionNames, onInk: !feed))
                         .font(.callout)
                         .textSelection(.enabled)
                         .padding(.horizontal, feed ? 0 : 13)
                         .padding(.vertical, feed ? 0 : 7)
-                        .foregroundStyle(feed ? Theme.ink : bubbleFg)
-                        .background(feed ? Color.clear : bubbleBg, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+                        .foregroundStyle(feed ? Theme.ink : Theme.onInk)
+                        .background(feed ? Color.clear : Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         // Same as the Mac's Copy and Quote on your own messages.
                         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         .contextMenu {
@@ -1605,8 +1601,6 @@ struct CrewComposer: View {
 
 struct Composer: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.chatTone) private var chatTone
-    @Environment(\.colorScheme) private var colorScheme
     let placeholder: String
     /// Which chat this is, so its draft is its own.
     let draftKey: String
@@ -1766,9 +1760,7 @@ struct Composer: View {
                         fire(out, attached, files, interrupt: false)
                         sent += 1
                     } label: {
-                        let sendBg = chatTone?.bubbleFill(colorScheme) ?? Theme.ink
-                        let sendFg = chatTone?.bubbleText(colorScheme) ?? Theme.onInk
-                        RoundIcon(systemName: "arrow.up", fill: ready ? sendBg : Theme.ink3.opacity(0.5), tint: ready ? sendFg : Theme.onInk)
+                        RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
                     }
                     .buttonStyle(.plain)
                     .disabled(!ready)

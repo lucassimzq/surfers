@@ -8,7 +8,7 @@ import { api, followState, subscribe, token } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, StatusIcon, when } from './ui';
-import { ProjectAvatar, chatToneStyle } from './avatar';
+import { ProjectAvatar } from './avatar';
 import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
@@ -1149,7 +1149,7 @@ export function App() {
         </main>
       ) : (
         <>
-          <main className={'main' + (taskPromoted ? ' g-main-away' : '')} data-chat-tone="" style={chatToneStyle(project)} aria-hidden={taskPromoted || undefined}>
+          <main className={'main' + (taskPromoted ? ' g-main-away' : '')} aria-hidden={taskPromoted || undefined}>
             <Head
               ctx={ctx}
               project={project}

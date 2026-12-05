@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubAppStatus, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
 import { DEFAULT_EFFORT, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
-import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarAccessoryId, type AvatarId } from '../shared/avatars';
+import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarId } from '../shared/avatars';
 import { hasDirectChat, unassignedOnGroupDelete } from '../shared/active-chats';
-import { AccessoryGrid, Avatar, AvatarGrid } from './avatar';
+import { Avatar, AvatarGrid } from './avatar';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -213,7 +213,7 @@ export function RepoAttachPicker({
  * setup stays effortless; dev crew can expand to pick or clone a repo in one step.
  */
 /** What you typed in New crew member or New group, kept when the dialog closes without adding, for the next time it opens. */
-const botDraft: { name: string; job: string; picked: AvatarId | null; pickedAcc: AvatarAccessoryId | null } = { name: '', job: '', picked: null, pickedAcc: null };
+const botDraft: { name: string; job: string; picked: AvatarId | null } = { name: '', job: '', picked: null };
 const groupDraft: { name: string; about: string; members: string[] } = { name: '', about: '', members: [] };
 
 export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing?: boolean; onClose: () => void; onCreated: (p: Project) => void }) {
@@ -231,8 +231,7 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
   const { agent, model, effort } = pick || { agent: def, model: first?.id || '', effort: pickEffort(first, DEFAULT_EFFORT) };
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<AvatarId | null>(botDraft.picked);
-  const [pickedAcc, setPickedAcc] = useState<AvatarAccessoryId | null>(botDraft.pickedAcc);
-  useEffect(() => void Object.assign(botDraft, { name, job, picked, pickedAcc }), [name, job, picked, pickedAcc]);
+  useEffect(() => void Object.assign(botDraft, { name, job, picked }), [name, job, picked]);
   // Esc with the face or model picker open closes that picker only, one layer per Esc (escape.ts).
   useEscape(faces || runsOpen, () => {
     if (runsOpen) setRunsOpen(false);
@@ -240,7 +239,6 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
     return true;
   });
   const avatar = picked || suggestAvatar(name + ' ' + job);
-  const accessory = pickedAcc || defaultAccessoryOf(avatar);
   const create = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
@@ -254,9 +252,8 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         model,
         effort,
         avatar,
-        ...(pickedAcc ? { avatarAccessory: pickedAcc } : {}),
       });
-      Object.assign(botDraft, { name: '', job: '', picked: null, pickedAcc: null });
+      Object.assign(botDraft, { name: '', job: '', picked: null });
       onCreated(made);
     });
     setBusy(false);
@@ -266,16 +263,12 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
       <h1>New crew member</h1>
       <div className="nb-face">
         <button type="button" className="nb-face-btn" aria-label="Change face" aria-expanded={faces} onClick={() => setFaces(!faces)}>
-          <Avatar id={avatar} accessory={accessory} size={56} bump={`${avatar}:${accessory}`} />
+          <Avatar id={avatar} size={56} bump={avatar} />
         </button>
       </div>
       {faces && (
         <div className="nb-faces">
-          <AvatarGrid value={avatar} accessory={pickedAcc || undefined} size={40} labels={false} cols={6} onPick={(a) => setPicked(a)} />
-          <div className="pn-pick-acc">
-            <span className="pn-pick-lbl">Accessory</span>
-            <AccessoryGrid avatar={avatar} value={accessory} onPick={(a) => setPickedAcc(a)} />
-          </div>
+          <AvatarGrid value={avatar} size={40} labels={false} cols={6} onPick={(a) => setPicked(a)} />
         </div>
       )}
       <div className="group">

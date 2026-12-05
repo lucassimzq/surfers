@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Folder, Project, Snapshot } from '../shared/types';
 import { COMMAND_MODES, DEFAULT_COMMANDS, agentLabel } from '../shared/types';
 import { accessoryOf, avatarOf } from '../shared/avatars';
-import { AccessoryGrid, AvatarGrid, ProjectAvatar } from './avatar';
+import { AvatarGrid, ProjectAvatar } from './avatar';
 import type { Ctx } from './App';
 import { api, type ApiError } from './api';
 import { useEscape } from './escape';
@@ -68,11 +68,7 @@ export function PanelId({ ctx, project, line }: { ctx: Ctx; project: Project; li
           }}
         >
           <div className="pn-pick-grid">
-            <AvatarGrid value={id} accessory={project.avatarAccessory} size={36} labels={false} cols={6} onPick={(avatar) => void patchProject(ctx, project.id, { avatar })} />
-          </div>
-          <div className="pn-pick-acc">
-            <span className="pn-pick-lbl">Accessory</span>
-            <AccessoryGrid avatar={id} value={acc} onPick={(avatarAccessory) => void patchProject(ctx, project.id, { avatarAccessory })} />
+            <AvatarGrid value={id} size={36} labels={false} cols={6} onPick={(avatar) => void patchProject(ctx, project.id, { avatar })} />
           </div>
         </div>
       )}
