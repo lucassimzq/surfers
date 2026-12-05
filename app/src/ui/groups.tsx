@@ -438,7 +438,7 @@ function ModelSheet({ ctx, bot, task, chat, onDone }: { ctx: Ctx; bot: Project; 
   // moved left to fit, and with a shorter model list when neither side has room for all of it.
   const sheet = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ up: boolean; left: number; top: number; list?: number } | null>(null);
-  useLayoutEffect(() => {
+  const fit = () => {
     const el = sheet.current;
     const anchor = el?.parentElement?.getBoundingClientRect();
     const r = el?.getBoundingClientRect();
@@ -456,7 +456,8 @@ function ModelSheet({ ctx, bot, task, chat, onDone }: { ctx: Ctx; bot: Project; 
     const top = Math.max(edge.top + 8, Math.min(up ? anchor.top - 4 - h : anchor.bottom + 4, edge.bottom - 8 - h)) - anchor.top;
     const left = Math.max(edge.left + 12, Math.min(anchor.left - 4, edge.right - 12 - r.width)) - anchor.left;
     setPlace({ up, left, top, list });
-  }, []);
+  };
+  useLayoutEffect(fit, []);
   const style: React.CSSProperties = place ? { left: place.left, top: place.top, bottom: 'auto', ...(place.list ? ({ '--tm-max': place.list + 'px' } as React.CSSProperties) : {}) } : { visibility: 'hidden' };
   return (
     <div ref={sheet} className={'menu g-model-sheet' + (place?.up ? ' up' : '')} style={style} role="dialog" aria-label={`${bot.name}'s model in this thread`}>
@@ -473,6 +474,7 @@ function ModelSheet({ ctx, bot, task, chat, onDone }: { ctx: Ctx; bot: Project; 
         onPick={(a, id) => void ctx.run(() => api('PATCH', `/api/tasks/${task.id}`, a === agent ? { model: id } : { agent: a, model: id }))}
         onEffort={(e) => void ctx.run(() => api('PATCH', `/api/tasks/${task.id}`, { effort: e }))}
         onClose={onDone}
+        onResize={fit}
       />
       {otherAi && (
         <div className="g-handover">

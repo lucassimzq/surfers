@@ -129,11 +129,20 @@ async function run(mode) {
     const models = composer.locator('.model-pop');
     await models.waitFor();
     assert.ok(await models.locator('.tm-models').count(), 'the model menu opens directly from the model chip');
-    assert.match(await models.locator('[data-model-group-usage="claude"]').innerText(), /61%/, 'picker group header shows Claude 61%');
+    assert.match(await models.locator('[data-model-group-usage="claude"]').innerText(), /61%/, 'picker title shows Claude 61%');
     const pickerUsage = models.locator('[data-picker-usage="claude"]');
     await pickerUsage.waitFor();
     assert.match((await pickerUsage.innerText()).replace(/\s+/g, ' '), /This session.*34%.*This week.*61%/, 'picker usage card shows session and weekly bars');
     await shoot('model');
+    // All AIs: one row per connected AI with its plan, without switching; a row opens that AI again.
+    await models.locator('[data-models-all]').click();
+    const claudeRow = models.locator('[data-model-ai="claude"]');
+    await claudeRow.waitFor();
+    assert.equal(await models.locator('.tm-models').count(), 0, 'All AIs shows the AIs, not one AI\'s models');
+    assert.match((await claudeRow.innerText()).replace(/\s+/g, ' '), /Claude.*61%/, 'Claude row shows its model and 61%');
+    await shoot('model-all');
+    await claudeRow.click();
+    await models.locator('[data-picker-usage="claude"]').waitFor();
     await page.keyboard.press('Escape');
     await models.waitFor({ state: 'detached' });
 
