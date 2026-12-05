@@ -804,7 +804,6 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var resume: Bool? { box.f.resume }
     var blocked: AgentBlock? { box.f.blocked }
     var waiting: Bool? { box.f.waiting }
-    var delivery: String? { box.f.delivery }
     var progress: Bool? {
         get { box.f.progress }
         set {
