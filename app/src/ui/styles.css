@@ -430,29 +430,31 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .poprow .t span { font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty-pop { padding: 10px 12px; color: var(--ink2); font-size: 14px; }
 
-/* Soft capsule composer: compact 42px single-line pill, smoothly expands upward into stacked multi-line when text wraps. */
-.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 20px; padding: 6px 6px 6px 14px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
+/* Soft capsule composer: a 52px single-line pill (36px round buttons, 8px clear all round, radius = half the height so
+   every round button is concentric with the rounded end), smoothly expands upward into stacked multi-line when text wraps.
+   The expanded box keeps the same 26px radius, so the corner buttons stay concentric with its corners too. */
+.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 26px; padding: 8px 8px 8px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
 .composer:focus-within { background: color-mix(in srgb, var(--raised) 92%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 50%, transparent), 0 4px 16px rgba(0, 0, 0, .06); }
-.composer.is-expanded { border-radius: 18px; }
+.composer.is-expanded { border-radius: 26px; }
 @media (prefers-color-scheme: dark) {
   .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); }
   .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 55%, transparent), 0 6px 20px rgba(0, 0, 0, .24); }
 }
-.composer-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 6px; row-gap: 0; min-height: 30px; }
+.composer-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: 36px; }
 .composer-row.no-plus { grid-template-columns: minmax(0, 1fr) auto; }
-.composer-plus { grid-column: 1; grid-row: 1; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
+.composer-plus { grid-column: 1; grid-row: 1; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; }
 .composer-input { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; }
 .composer-row.no-plus .composer-input { grid-column: 1; }
-.composer-send { grid-column: 3; grid-row: 1; height: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.composer-send { grid-column: 3; grid-row: 1; height: 36px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
 .composer-row.no-plus .composer-send { grid-column: 2; }
 /* Expanded: row 1 fills available height (align-items: flex-start) so text stays visible and glides continuously upward with the card top while + / model / Send stay anchored on row 2. */
-.composer.is-expanded .composer-row { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) 30px; align-items: end; row-gap: 0; }
+.composer.is-expanded .composer-row { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) 36px; align-items: end; row-gap: 0; }
 .composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; height: 100%; min-height: 0; align-items: flex-start; }
 .composer.is-expanded .composer-plus { grid-row: 2; }
 .composer.is-expanded .composer-send { grid-row: 2; justify-self: end; }
 .composer.is-expanded .rich-host { padding: 4px 8px 8px; }
 .composer.is-expanded .composer-row.no-plus .rich-host { padding: 4px 8px 8px 0; }
-.composer:has(.attach) { padding-left: 6px; }
+.composer:has(.attach) { padding-left: 8px; }
 /* The + menu: Attach files and Run later, opening upward above the box from its left edge. */
 .plus-wrap { flex: none; display: flex; }
 .plus-btn { position: relative; }
@@ -460,7 +462,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .composer .plus-pop { position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 8px); width: min(300px, 100%); max-height: min(560px, 70vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); z-index: 10; text-align: left; color: var(--ink); animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 /* Inline model chip beside Send: always visible at a glance, 1-click opens ModelMenu above the right edge. */
 .composer-model { display: flex; align-items: center; min-width: 0; }
-.model-chip { position: relative; height: 30px; max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
+.model-chip { position: relative; height: 36px; max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
 .model-chip:hover:not(:disabled), .model-chip.open { background: var(--hover); color: var(--ink); }
 .model-chip.tone-close { background: color-mix(in srgb, var(--wait) 14%, transparent); color: var(--waitink); }
 .model-chip.tone-close:hover:not(:disabled), .model-chip.tone-close.open { background: color-mix(in srgb, var(--wait) 22%, transparent); }
@@ -493,6 +495,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .plus-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px 5px 4px; border: 0; border-radius: 10px; background: transparent; color: var(--ink2); font: inherit; font-size: 13px; font-weight: 600; }
 .plus-back:hover { background: var(--hover); color: var(--ink); }
 .composer .plus-pop.later-page .plus-back { margin: 0 0 4px; }
+.composer .send, .composer .attach { width: 36px; height: 36px; }
 .composer.dropping { box-shadow: inset 0 0 0 1.5px var(--ink3); }
 .drop-hint { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; border-radius: inherit; background: var(--raised); color: var(--ink2); font-size: 15px; pointer-events: none; animation: fade var(--d1) var(--e-out); }
 /* While files are dragged over the window, frames (previews, screens) let the drag through to the page, which attaches them. */
