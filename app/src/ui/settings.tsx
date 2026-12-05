@@ -95,7 +95,7 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
           {activeTab === 'advanced' && (
             <Page
               title="Advanced"
-              intro="Sandboxes your crew can browse in, and the copies and data kept on this Mac."
+              intro="Sandboxes your crew can browse in, and the copies and data kept on this computer."
               subtabs={
                 <div className="set-subtabs" role="tablist" aria-label="Advanced">
                   <button type="button" role="tab" aria-selected={section !== 'storage' && section !== 'developer'} className={section !== 'storage' && section !== 'developer' ? 'on' : ''} onClick={() => onSection('computers')}>
