@@ -123,7 +123,7 @@ struct ReplyText: View {
             ForEach(Array(choices.enumerated()), id: \.offset) { _, c in
                 Button { onPick?(c.text) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2) }
+                        if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize() }
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(inl(c.name)).font(.subheadline.weight(.semibold))

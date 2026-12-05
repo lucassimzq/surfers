@@ -255,7 +255,10 @@ button, input, textarea { font: inherit; color: inherit; }
    wider than its old 760px, so a small window looks as it always did. cqw is the column's own width (it is the
    container), resolved where each variable is used. */
 .chatbody { --chat-w: 1180px; }
-.chatcol { --text-w: clamp(640px, 100cqw - 72px, 820px); --card-w: clamp(560px, 100cqw - 152px, 640px); container-type: inline-size; max-width: var(--chat-w); min-height: 100%; margin: 0 auto; padding: 28px 24px 0; display: flex; flex-direction: column; gap: 12px; }
+/* The scrollbar (--sbw, 8px in the Mac app, whose styled scroll bars always take room) sits inside the pane's right
+   edge, so the column is centred on the whole pane, not on the room left of the scrollbar, and its right padding gives
+   up the scrollbar's width: messages and the message box keep the same 24px from both edges of the pane. */
+.chatcol { --text-w: clamp(640px, 100cqw - 72px, 820px); --card-w: clamp(560px, 100cqw - 152px, 640px); container-type: inline-size; max-width: calc(var(--chat-w) - var(--sbw, 0px)); min-height: 100%; margin: 0 auto 0 max(0px, calc((100% + var(--sbw, 0px) - var(--chat-w)) / 2)); padding: 28px calc(24px - var(--sbw, 0px)) 0 24px; display: flex; flex-direction: column; gap: 12px; }
 /* The messages fade out at the bottom of the scroll area, and smoothly under the header at the top, instead of being cut.
    A multi-stop eased CSS mask on the chat's scroll area itself (never a painted sticky overlay, which WebKit drew
    composited layers through). The right 8px (the scrollbar, see ::-webkit-scrollbar) stays unmasked. */
@@ -391,10 +394,9 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn:not(:disabled):hover { filter: brightness(1.06); }
 
-/* The message box lines up with the messages. When the scrollbar takes room (macOS "Always show scroll bars",
-   or a mouse plugged in) the messages are centred in the space left of it, so the box is too: --sbw is the
-   scrollbar's width, set by useScrollbarWidth, 0 with overlay scrollbars. */
-.dock { flex: none; position: relative; width: min(var(--chat-w, 760px), calc(100% - var(--sbw, 0px))); margin-left: max(0px, calc((100% - var(--sbw, 0px) - var(--chat-w, 760px)) / 2)); background: var(--bg); padding: 14px 24px 22px; display: flex; flex-direction: column; gap: 10px; z-index: 3; }
+/* The message box lines up with the messages: both are centred on the whole pane with 24px on each side, even when
+   the scrollbar takes room (.chatcol gives its width up from its right padding; --sbw is set by useScrollbarWidth). */
+.dock { flex: none; position: relative; width: min(var(--chat-w, 760px), 100%); margin-left: max(0px, calc((100% - var(--chat-w, 760px)) / 2)); background: var(--bg); padding: 14px 24px 22px; display: flex; flex-direction: column; gap: 10px; z-index: 3; }
 .pills { position: relative; display: flex; flex-wrap: wrap; gap: 8px; }
 .pill { display: flex; align-items: center; gap: 7px; border: 0; border-radius: 999px; padding: 6px 13px; background: var(--raised); color: var(--ink2); font-size: 13px; font-weight: 500; }
 .pill b { color: var(--ink); font-weight: 600; }
@@ -2044,11 +2046,15 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .choice-else { align-self: flex-start; border: 0; background: none; color: var(--ink2); font: inherit; font-size: 14px; padding: 4px 2px 0; }
 .choice-else:hover { color: var(--ink); }
 /* Lightweight inline choice rows (> [!CHOOSE]): Grok-style lettered rows without heavy boxed buttons. */
-.choose.choose-lite { gap: 2px; padding: 12px 10px 10px; width: min(560px, 100%); }
+/* A grid with the keys in one shared column (each row is a subgrid), so a longer key ("A + A") widens every badge
+   alike and the option names all start at the same x. */
+.choose.choose-lite { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; padding: 12px 10px 10px; width: min(560px, 100%); }
+.choose.choose-lite > * { grid-column: 1 / -1; }
 .choose.choose-lite .choose-q { font-size: 14px; font-weight: 500; padding: 2px 8px 6px; margin-bottom: 0; }
-.choose.choose-lite .choice { flex-direction: row; align-items: flex-start; gap: 10px; background: transparent; padding: 8px 10px; border-radius: 10px; }
+.choose.choose-lite .choice { display: grid; grid-template-columns: subgrid; column-gap: 10px; align-items: start; background: transparent; padding: 8px 10px; border-radius: 10px; }
 .choose.choose-lite.open .choice:hover { background: var(--hover); }
-.choose.choose-lite .choice-key { flex: none; width: 22px; height: 22px; border-radius: 10px; background: var(--hover); color: var(--ink2); font-size: 12px; font-weight: 600; display: grid; place-items: center; margin-top: 1px; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+/* A key can be longer than one letter ("A + A"): the badge grows into a pill on one line instead of wrapping out of a circle. */
+.choose.choose-lite .choice-key { flex: none; min-width: 22px; height: 22px; padding: 0 6px; white-space: nowrap; border-radius: 11px; background: var(--hover); color: var(--ink2); font-size: 12px; font-weight: 600; display: grid; place-items: center; margin-top: 1px; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out); }
 .choose.choose-lite.open .choice:hover .choice-key { background: var(--ink); color: var(--on-ink); }
 .choose.choose-lite .choice-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .choose.choose-lite .choice-name { font-weight: 500; }
@@ -2901,10 +2907,11 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-ptitle { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .g-ptitle b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-pmeta { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; }
-.g-panel .chatcol { --text-w: 100cqw; --card-w: 100cqw; padding: 16px 18px 0; }
+.g-panel .chatcol { --text-w: 100cqw; --card-w: 100cqw; padding: 16px calc(24px - var(--sbw, 0px)) 0 24px; }
 .g-panel.g-promoted .chatcol { --text-w: min(100cqw, 720px); }
 /* Same bottom inset as the chat's own dock, so the two message boxes side by side share one bottom edge. */
-.g-panel .dock { width: 100%; margin-left: 0; padding: 10px 14px 22px; }
+/* Same 24px sides as the main chat, so two panes side by side read evenly. */
+.g-panel .dock { width: 100%; margin-left: 0; padding: 10px 24px 22px; }
 .g-text { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
 /* Your message in a thread: Copy and Quote on hover, like in a bot's chat. */
 .g-text { position: relative; }
