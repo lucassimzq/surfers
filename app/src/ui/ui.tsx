@@ -41,7 +41,8 @@ const PATHS: Record<string, ReactNode> = {
   term: <path d="M3 4.5l3.5 3.5L3 11.5M8.5 12H13" />,
   code: <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" />,
   git: <><circle cx="5" cy="3.8" r="1.6" /><circle cx="5" cy="12.2" r="1.6" /><circle cx="11" cy="6" r="1.6" /><path d="M5 5.4v5.2M11 7.6c0 2.4-6 1.4-6 3" /></>,
-  chev: <path d="M4.5 6.5L8 10l3.5-3.5" />,
+  // Symmetric about the 8,8 centre (y 6.25–9.75), so the chevron sits exactly mid-height wherever it goes.
+  chev: <path d="M4.5 6.25L8 9.75l3.5-3.5" />,
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   expand: <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" />,
   collapse: <path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5" />,
@@ -769,8 +770,8 @@ function measureComposerExpand(
   }
   const rowW = rowEl.clientWidth;
   if (rowW <= 0) return currentlyExpanded;
-  const rightW = rightSlotEl ? Math.max(30, rightSlotEl.offsetWidth) : 30;
-  const inlineCap = Math.max(80, rowW - (hasPlus ? 36 : 0) - rightW - 12);
+  const rightW = rightSlotEl ? Math.max(26, rightSlotEl.offsetWidth) : 26;
+  const inlineCap = Math.max(80, rowW - (hasPlus ? 34 : 0) - rightW - 16);
   const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 20;
   if (first.getBoundingClientRect().height > lineH * 1.45) return true;
   // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
@@ -1239,6 +1240,7 @@ export function Composer({
   const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
   const sendButton = showStop ? (
     <button type="button" className="send is-stop" aria-label="Stop" data-tip="Stop" onClick={onStop}>
+      {/* 10px square in the 26px button: rect 4–12 of 16 at size 20 lands on whole pixels, 8px clear on every side. */}
       <Icon name="stop" size={20} />
     </button>
   ) : (
