@@ -382,7 +382,8 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
             </button>
           )}
         </div>
-        <MyBrowserSettings ctx={ctx} v={v} />
+        {/* My browser drives a browser on this Mac (mac-browser.ts finds none elsewhere). */}
+        {isMac && <MyBrowserSettings ctx={ctx} v={v} />}
       </div>
     </>
   );
@@ -1575,10 +1576,7 @@ export function SandboxScreen({
           <button className="btn quiet" onClick={() => ctx.openSettings('computers')}>Open Settings</button>
         </div>
       ) : onMyBrowser && s.egoTools ? (
-        <div className="b-empty" style={{ borderRadius: 12 }} data-ego-tools>
-          <p className="muted">Crew use Ego Lite's own tool in your everyday Ego Lite. Watch them there.</p>
-          <button className="btn" onClick={() => void ctx.run(() => api('POST', '/api/computers/mac/open'))}>Open Ego Lite</button>
-        </div>
+        <EgoLive ctx={ctx} project={project} s={s} />
       ) : !running ? (
         <div className="b-empty" style={{ borderRadius: 12 }}>
           <div className={'b-progress b-progress-top' + (s.state === 'installing' || waking ? ' on' : '')} aria-hidden="true" />
@@ -1714,8 +1712,59 @@ export function SandboxScreen({
 }
 
 /** Adaptive JPEG screen stream + direct mouse/keyboard forwarding for E2E remote servers. */
+/**
+ * Ego mode: the crew member's open Task Space, live, from screenshots Surfers takes through Ego's own CLI (ego-watch.ts).
+ * Watch only: taking over happens in Ego Lite, which hands control back and forth itself.
+ */
+function EgoLive({ ctx, project, s }: { ctx: Ctx; project: Project; s: SandboxView }) {
+  const [state, setState] = useState<{ available?: boolean; space?: { id: number; name: string; ownership: string } } | null>(null);
+  const [shape, setShape] = useState('16 / 10');
+  useEffect(() => {
+    let live = true;
+    const look = () => {
+      if (document.hidden) return;
+      void api<{ available?: boolean; space?: { id: number; name: string; ownership: string } }>('GET', `/api/projects/${project.id}/ego`)
+        .then((r) => live && setState(r))
+        .catch(() => live && setState({ available: true }));
+    };
+    look();
+    const t = window.setInterval(look, 3000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [project.id]);
+  const open = () => void ctx.run(() => api('POST', '/api/computers/mac/open'));
+  const space = state?.space;
+  if (space && space.ownership !== 'user' && space.ownership !== 'agentDelegatedToUser') {
+    return (
+      <div className="b-frame cm-body" style={{ borderRadius: 12 }} data-ego-live={space.name}>
+        <div className="cm-screen watch" style={{ aspectRatio: shape }}>
+          <RemoteScreenCanvas id={`ego-${project.id}-${space.id}`} s={s} watch frameKey={space.id} base={`/api/projects/${project.id}/ego`} onShape={setShape} />
+        </div>
+        <div className="cm-ego-cap">
+          <span className="faint">Space · {space.name}</span>
+          <button className="btn small quiet" onClick={open}>Open Ego Lite</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="b-empty" style={{ borderRadius: 12 }} data-ego-tools>
+      <p className="muted">
+        {state?.available === false
+          ? "Ego Lite's ego-browser tool isn't installed yet. Open Ego Lite once and it installs itself."
+          : space?.ownership === 'agentDelegatedToUser'
+            ? `${project.name} handed you its Space "${space.name}". Finish the step in Ego Lite.`
+            : `${project.name} has no Space open in Ego Lite right now. When it uses the browser, you'll see it here.`}
+      </p>
+      <button className="btn" onClick={open}>Open Ego Lite</button>
+    </div>
+  );
+}
+
 function RemoteScreenCanvas({ id, s, watch, driving, frameKey, base = `/api/computers/remote/${id}`, onShape }: { id: string; s: SandboxView; watch?: boolean; driving?: boolean; frameKey: number; base?: string; onShape?: (ratio: string) => void }) {
-  const [frame, setFrame] = useState<{ image: string; width: number; height: number } | null>(null);
+  const [frame, setFrame] = useState<{ image: string; width: number; height: number; mime?: string } | null>(null);
   const [err, setErr] = useState('');
   const imgRef = useRef<HTMLImageElement>(null);
   const busyRef = useRef(false);
@@ -1726,7 +1775,7 @@ function RemoteScreenCanvas({ id, s, watch, driving, frameKey, base = `/api/comp
     busyRef.current = true;
     try {
       const q = driving ? 65 : 50;
-      const f = await api<{ image: string; width: number; height: number }>('GET', `${base}/frame?q=${q}`);
+      const f = await api<{ image: string; width: number; height: number; mime?: string }>('GET', `${base}/frame?q=${q}`);
       setFrame(f);
       if (onShape && f.width && f.height) onShape(`${f.width} / ${f.height}`);
       setErr('');
@@ -1828,7 +1877,7 @@ function RemoteScreenCanvas({ id, s, watch, driving, frameKey, base = `/api/comp
       onKeyDown={onKeyDown}
     >
       {frame ? (
-        <img ref={imgRef} className="cm-remote-img" src={`data:image/jpeg;base64,${frame.image}`} alt={`${s.name} screen`} draggable={false} />
+        <img ref={imgRef} className="cm-remote-img" src={`data:${frame.mime || 'image/jpeg'};base64,${frame.image}`} alt={`${s.name} screen`} draggable={false} />
       ) : (
         <span className="faint">{err || (s.location === 'mac' ? 'Connecting…' : 'Connecting over Relay…')}</span>
       )}
