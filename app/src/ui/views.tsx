@@ -169,7 +169,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // the single shimmer line (including any live progress note) itself, so Activity only appears before the
   // first step or when a slow/retrying/stalled health banner needs to show.
   const special = !!project.leadHealth && project.leadHealth.phase !== 'active';
-  const runAtEnd = runShowsAtEnd(msgs);
+  // A task card hanging under your message isn't drawn here, so the live run above it still ends the chat.
+  // Nor is a card whose task is gone or lives in a group thread (msgItem draws nothing for those).
+  const unshown = new Set(threads.hidden);
+  for (const m of msgs) if (m.role === 'card') { const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId); if (!t || t.threadId) unshown.add(m.id); }
+  const runAtEnd = runShowsAtEnd(msgs, unshown);
   const working = project.leadBusy && (!runAtEnd || special) && (!live.on || special);
   return (
     <div className="chatbody">

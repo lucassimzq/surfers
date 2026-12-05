@@ -3,6 +3,7 @@ import type { Message, Project, Run, RunPhase } from '../shared/types';
 import { updatesLabel } from '../shared/progress';
 import { shimmerTitle } from '../shared/task-meta';
 import { timeOf } from '../shared/format';
+export { runShowsAtEnd } from '../shared/run-at-end';
 import { ProjectAvatar } from './avatar';
 import { Icon, Text } from './ui';
 
@@ -207,16 +208,6 @@ function withNotes(notes: Message[], phases: RunPhase[], phase: (p: RunPhase, i:
       phase(phases[x.phase], x.phase)
     ),
   );
-}
-
-/**
- * Whether the chat's last item is a live run with something in it, so its spinning phase already
- * shows what the agent is doing. When it isn't (no step yet, or the agent wrote a line since its
- * last step) the chat shows a working line at the bottom instead.
- */
-export function runShowsAtEnd(msgs: { role: string; run?: Run }[]): boolean {
-  const last = msgs[msgs.length - 1];
-  return !!(last && last.role === 'run' && last.run?.live && last.run.phases.some((p) => p.state === 'live'));
 }
 
 /** The run of the current turn, if one is still going. */
