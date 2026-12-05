@@ -43,6 +43,7 @@ import { Attachments, attachmentNote, type AttachedFile } from './attachments.js
 import { MemoryLibrary } from './memory.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
+import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
 import { orderByIds, sideIds } from '../shared/order.js';
@@ -435,6 +436,56 @@ export class Orchestrator {
 
   /** Returns true when this GitHub repo is covered by live GitHub App webhooks via Relay (drops poll to 10-min safety net). */
   isWebhookCovered: (owner: string, repo: string) => boolean = () => false;
+  /** Returns true when a daemon build update is draining active work before swapping; pauses new scheduled triggers. */
+  isDraining?: () => boolean;
+
+  /** Active agent work that should finish before a drain-swap restarts the daemon. */
+  activeWork(): { count: number; tasks: string[]; leads: string[]; jobs: number } {
+    const tasks = this.data.tasks.filter((t) => t.busy && t.status === 'working').map((t) => t.id);
+    const leads = this.data.projects.filter((p) => p.leadBusy).map((p) => p.id);
+    const jobs = this.jobs.list().filter((j) => j.status === 'running').length;
+    return { count: tasks.length + leads.length + jobs, tasks, leads, jobs };
+  }
+
+  /**
+   * After a planned restart (forced daemon swap or in-app update), automatically resumes tasks and leads
+   * that were actively working when the restart happened, instead of leaving them on the Continue card.
+   * Tasks waiting on a permission prompt or user question stay Needs you.
+   */
+  autoResumePlanned(): number {
+    const intent = consumeRestartIntent(this.store.dir);
+    if (!intent) return 0;
+    const taskIds = new Set(intent.tasks);
+    const leadIds = new Set(intent.leads);
+    let resumed = 0;
+    for (const t of this.data.tasks) {
+      if (!taskIds.has(t.id)) continue;
+      if (t.question?.kind !== 'error' || !t.question.text.startsWith('The app was closed while this task was working')) continue;
+      t.question = undefined;
+      t.status = 'working';
+      t.line = 'Continuing after update…';
+      t.updatedAt = Date.now();
+      for (const q of this.data.queued || []) {
+        if (q.kind === 'next' && q.paused && q.projectId === t.projectId && q.taskId === t.id) q.paused = false;
+      }
+      this.queueTurn(t, () => this.taskTurn(t, 'Surfers restarted to apply an update while you were working. Continue where you left off.'));
+      resumed += 1;
+    }
+    for (const p of this.data.projects) {
+      if (!leadIds.has(p.id)) continue;
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId);
+      if (last?.role === 'system' && last.resume) {
+        const idx = this.data.messages.indexOf(last);
+        if (idx >= 0) this.data.messages.splice(idx, 1);
+      }
+      if (p.pending.length) {
+        void this.release(p);
+        resumed += 1;
+      }
+    }
+    if (resumed > 0) this.store.changed();
+    return resumed;
+  }
 
   /** Re-evaluates the PR poll timer after webhook coverage changes (Relay connect/disconnect or GitHub App install/remove). */
   reschedulePrs() {
@@ -4968,6 +5019,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   /** Fires any due scheduled or after_task queued prompts, plus due recurring routines. Safe to call repeatedly. */
   checkScheduled(now = Date.now()): void {
+    if (this.isDraining?.()) return;
     this.checkRoutines(now);
     const list = this.data.queued || [];
     if (!list.length) return;

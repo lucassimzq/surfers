@@ -125,6 +125,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .side.collapsed .act-strip { width: 42px; min-height: 34px; padding: 0; justify-content: center; gap: 0; }
 .side.collapsed .act-strip :is(.act-faces, .act-lbl, .act-chev, .su-left) { display: none; }
 .side.collapsed .act-strip.has-needs .wdots { display: none; }
+.side.collapsed .daemon-swap { display: none; }
 .side.collapsed .side-foot-wrap { flex-direction: column; align-items: center; gap: 4px; width: 100%; }
 .side.collapsed .usage-dock-pill { flex: none; width: 34px; height: 34px; padding: 0; justify-content: center; gap: 0; }
 .side.collapsed .usage-dock-pill :is(.usage-dock-t, .usage-dock-more, .ag-mark) { display: none; }
@@ -3049,6 +3050,12 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .talk-txt p { margin-bottom: 0; }
 
 /* ───────────── Redesign: Control Dock, Live Activity, Group Details, Smart Delete, Calm Settings ───────────── */
+
+/* Pending persistent-daemon build swap (draining active work before restarting). */
+.daemon-swap { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 4px 8px 4px 10px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); font-size: 12px; color: var(--ink2); }
+.daemon-swap-t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.daemon-swap-btn { flex: none; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 11.5px; font-weight: 500; cursor: pointer; }
+.daemon-swap-btn:hover { background: var(--hover); }
 
 /* Group row live working state in the sidebar (#7) */
 .prow-live { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1; color: var(--work); }

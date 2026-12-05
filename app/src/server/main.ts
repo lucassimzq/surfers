@@ -56,6 +56,7 @@ import type { ComputersView, SandboxImage } from '../shared/types.js';
 import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
 import { RelayPush } from './phone-push.js';
 import { awayFromMac } from './away.js';
+import { DaemonController, cleanOldDaemonBuilds, readBuildId, writeRestartIntent, type StagedBuild } from './daemon.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -89,6 +90,12 @@ export interface AppOptions {
    * answers sooner. On for the app itself; tests leave it off and get them at once.
    */
   deferChores?: boolean;
+  /** Override build identity (tests). Default: buildId from dist/build.json or SURFERS_BUILD_ID. */
+  buildId?: string;
+  /** Override persistent daemon mode (tests). Default: SURFERS_DAEMON === '1'. */
+  persistent?: boolean;
+  /** Tests: intercept daemon handoff instead of closing and spawning a new process. */
+  onSwap?: (target: StagedBuild, opts: { force: boolean }) => Promise<void>;
 }
 
 /**
@@ -336,9 +343,20 @@ export async function startApp(opts: AppOptions = {}) {
       return r ? fromAntigravity(r) : null;
     },
   });
+  // Re-attachable shell channel: writes to stdout when started with SURFERS_PARENT_PIPE=1, and broadcasts over
+  // /api/shell/events SSE when running as a persistent background daemon (SURFERS_DAEMON=1).
+  const shellClients = new Set<http.ServerResponse>();
+  const pipeShell = process.env.SURFERS_PARENT_PIPE === '1';
+  const persistentDaemon = opts.persistent ?? process.env.SURFERS_DAEMON === '1';
+  const hasShell = () => pipeShell || persistentDaemon || shellClients.size > 0;
+  const emitShell = (line: string) => {
+    if (pipeShell) process.stdout.write(line + '\n');
+    for (const c of shellClients) if (!c.writableEnded) c.write(`data: ${line}\n\n`);
+  };
+
   usage.notify = (title, body) => {
-    // The Mac app reads "Notify: <json>" from our stdout and shows a notification.
-    if (process.env.SURFERS_PARENT_PIPE === '1') process.stdout.write('Notify: ' + JSON.stringify({ title, body }) + '\n');
+    // The Mac app reads "Notify: <json>" and shows a notification.
+    if (hasShell()) emitShell('Notify: ' + JSON.stringify({ title, body }));
   };
   usage.onReset = () => void orch.checkWaiting().catch(() => undefined);
   orch.usage = usage;
@@ -373,8 +391,8 @@ export async function startApp(opts: AppOptions = {}) {
     store,
     fakeAppUpdate
       ? fakeShell((r) => fakeReport(r), { fail: fakeAppUpdate === 'fail' })
-      : process.env.SURFERS_PARENT_PIPE === '1'
-        ? (op) => process.stdout.write('Update: ' + JSON.stringify(op) + '\n')
+      : pipeShell || persistentDaemon
+        ? (op) => emitShell('Update: ' + JSON.stringify(op))
         : null,
     fakeAppUpdate ? process.env.SURFERS_APP_VERSION || '0.1.0' : process.env.SURFERS_APP_VERSION,
   );
@@ -513,11 +531,11 @@ export async function startApp(opts: AppOptions = {}) {
   // A comment line now and then, so an open event stream isn't dropped as idle.
   const heartbeat = setInterval(() => {
     for (const c of clients) if (!c.writableEnded) c.write(': ping\n\n');
+    for (const c of shellClients) if (!c.writableEnded) c.write(': ping\n\n');
   }, 20_000);
   let pending: NodeJS.Timeout | null = null;
-  // The Mac app reads "Badge: <n>" from our stdout and puts it on the Dock icon: the number of things that need you.
+  // The Mac app reads "Badge: <n>" and puts it on the Dock icon: the number of things that need you.
   // It waits a moment, so a question answered right away never blinks on the Dock.
-  const shell = process.env.SURFERS_PARENT_PIPE === '1';
   let badge = -1;
   let dockTimer: NodeJS.Timeout | null = null;
   const tellDock = () => {
@@ -525,18 +543,18 @@ export async function startApp(opts: AppOptions = {}) {
     dockTimer = setTimeout(() => {
       dockTimer = null;
       const n = notifier.badge;
-      if (n !== badge && shell) process.stdout.write(`Badge: ${n}\n`);
+      if (n !== badge && hasShell()) emitShell(`Badge: ${n}`);
       badge = n;
     }, 1500);
   };
 
-  // Notifications (notify.ts): on the Mac through the app's shell ("Notify: {json}" and "Unnotify: [ids]" on stdout),
+  // Notifications (notify.ts): on the Mac through the app's shell ("Notify: {json}" and "Unnotify: [ids]"),
   // and pushed to your iPhone, sealed, through the relay (phone-push.ts) while you're away from the Mac.
   const push = new RelayPush(relayLink);
   const notifier = new Notifier(
     {
-      show: (n) => shell && process.stdout.write('Notify: ' + JSON.stringify(n) + '\n'),
-      hide: (ids) => shell && process.stdout.write('Unnotify: ' + JSON.stringify(ids) + '\n'),
+      show: (n) => hasShell() && emitShell('Notify: ' + JSON.stringify(n)),
+      hide: (ids) => hasShell() && emitShell('Unnotify: ' + JSON.stringify(ids)),
       badge: () => tellDock(),
       ...opts.notify,
       push,
@@ -561,7 +579,64 @@ export async function startApp(opts: AppOptions = {}) {
       },
     });
 
+  const buildId = opts.buildId ?? readBuildId(path.join(here, '..'));
+  let closeApp: () => Promise<void> = async () => undefined;
+  let listenPort = opts.port ?? Number(process.env.SURFERS_PORT || 4317);
+  const daemon = new DaemonController(buildId, persistentDaemon, {
+    activeCount: () => orch.activeWork().count,
+    onState: (state) => {
+      store.data.daemon = state;
+      store.changed();
+    },
+    onSwap: async (target, { force }) => {
+      if (opts.onSwap) {
+        await opts.onSwap(target, { force });
+        return;
+      }
+      if (force) {
+        const w = orch.activeWork();
+        if (w.tasks.length || w.leads.length) {
+          writeRestartIntent(dataDir, { at: Date.now(), reason: 'swap', tasks: w.tasks, leads: w.leads });
+        }
+      }
+      emitShell('Swap: ' + JSON.stringify({ port: listenPort, buildId: target.buildId }));
+      for (const c of clients) if (!c.writableEnded) c.write('data: swapping\n\n');
+      await new Promise((r) => setTimeout(r, 150));
+      await closeApp();
+      const logDir = process.platform === 'darwin'
+        ? path.join(os.homedir(), 'Library', 'Logs', 'com.heysurfers.mac')
+        : dataDir;
+      let logFd: number | 'ignore' = 'ignore';
+      try {
+        fs.mkdirSync(logDir, { recursive: true });
+        logFd = fs.openSync(path.join(logDir, 'sidecar.log'), 'a');
+      } catch {}
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      delete env.SURFERS_PARENT_PIPE;
+      delete env.AO_PARENT_PIPE;
+      env.SURFERS_DAEMON = '1';
+      env.SURFERS_PORT = String(listenPort);
+      env.SURFERS_TOKEN = token;
+      env.SURFERS_BUILD_ID = target.buildId;
+      if (target.version) env.SURFERS_APP_VERSION = target.version;
+      const child = spawn(target.nodePath, [target.serverPath], {
+        cwd: dataDir,
+        env,
+        detached: true,
+        stdio: ['ignore', logFd, logFd],
+      });
+      child.unref();
+      if (typeof logFd === 'number') {
+        try { fs.closeSync(logFd); } catch {}
+      }
+      process.exit(0);
+    },
+  });
+  orch.isDraining = () => daemon.isDraining();
+  if (buildId || persistentDaemon) store.data.daemon = daemon.getState();
+
   store.onChange(() => {
+    daemon.checkDrain();
     if (pending) return;
     pending = setTimeout(() => {
       pending = null;
@@ -589,7 +664,7 @@ export async function startApp(opts: AppOptions = {}) {
       // A Mac asks with its own dialog; on Windows the app's window shows Windows' picker (not the browser version).
       canPickFolder: process.platform === 'darwin' || (isWin && process.env.SURFERS_PARENT_PIPE === '1'),
       engine: engine.kind,
-      inApp: process.env.SURFERS_PARENT_PIPE === '1',
+      inApp: hasShell(),
       setup: engine.kind !== 'fake' || process.env.SURFERS_SETUP === '1',
       devTools: recorder.built,
       images: imagesOn(),
@@ -1362,10 +1437,57 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/link\/dismiss$/, async () => (relayLink.dismissLinkProblem(), relayLink.view())],
     ['DELETE', /^\/api\/relay\/logins\/(apple|google|email)$/, async (m) => (await relayLink.unlink(m[1] as 'apple' | 'google' | 'email'), relayLink.view())],
     ['DELETE', /^\/api\/relay\/devices\/([\w-]+)$/, async (m) => (await relayLink.removeDevice(m[1]), relayLink.view())],
+    // Persistent daemon lifecycle & re-attachable shell IPC (Mac app).
+    ['GET', /^\/api\/daemon\/status$/, async () => ({
+      pid: process.pid,
+      port: listenPort,
+      version: process.env.SURFERS_APP_VERSION,
+      ...daemon.getState(),
+      activeCount: orch.activeWork().count,
+    })],
+    ['POST', /^\/api\/daemon\/stage$/, async (_m, b) => {
+      const nextBuildId = typeof b?.buildId === 'string' ? b.buildId.trim() : '';
+      const nodePath = typeof b?.nodePath === 'string' ? b.nodePath.trim() : '';
+      const serverPath = typeof b?.serverPath === 'string' ? b.serverPath.trim() : '';
+      const version = typeof b?.version === 'string' ? b.version.trim() : undefined;
+      if (!nextBuildId || !nodePath || !serverPath) throw new HttpError(400, 'buildId, nodePath, and serverPath are required');
+      if (!fs.existsSync(nodePath) || !fs.existsSync(serverPath)) throw new HttpError(400, 'Staged daemon files do not exist');
+      return daemon.stage({ buildId: nextBuildId, nodePath, serverPath, version, force: b?.force === true });
+    }],
+    ['POST', /^\/api\/daemon\/restart-now$/, async () => daemon.restartNow()],
+    ['POST', /^\/api\/daemon\/shutdown$/, async () => {
+      setTimeout(() => void closeApp().then(() => process.exit(0)), 50).unref();
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/shell\/command$/, async (_m, b) => {
+      const kind = typeof b?.kind === 'string' ? b.kind : '';
+      if (kind === 'action') {
+        void notifyAction(b.data);
+        return { ok: true };
+      }
+      if (kind === 'update') {
+        appUpdates.report(b.data);
+        return { ok: true };
+      }
+      if (kind === 'picked') {
+        answerShell(typeof b.data === 'string' ? b.data : JSON.stringify(b.data));
+        return { ok: true };
+      }
+      throw new HttpError(400, 'Unknown shell command');
+    }],
   ];
 
   /** One /api call, after the caller has checked who is asking. */
   async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    if (url.pathname === '/api/shell/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(`data: Badge: ${notifier.badge}\n\n`);
+      shellClients.add(res);
+      req.on('close', () => {
+        shellClients.delete(res);
+      });
+      return;
+    }
     if (url.pathname === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('data: changed\n\n');
@@ -1532,7 +1654,7 @@ export async function startApp(opts: AppOptions = {}) {
     }
     if (url.pathname.startsWith('/api/')) {
       // EventSource and <img> cannot send headers, so the event stream and attached files take the token in the query.
-      const inQuery = url.pathname === '/api/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname) || CHAT_FILE_RAW_PATH.test(url.pathname)));
+      const inQuery = url.pathname === '/api/events' || url.pathname === '/api/shell/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname) || CHAT_FILE_RAW_PATH.test(url.pathname)));
       const given = (inQuery && url.searchParams.get('t')) || header(req, 'token');
       if (!given || !safeEqual(String(given), token)) return send(res, 401, { error: 'Missing or wrong token. Open the link the app printed.' });
       return api(req, res, url);
@@ -1560,15 +1682,29 @@ export async function startApp(opts: AppOptions = {}) {
     server.listen(opts.port ?? Number(process.env.SURFERS_PORT || 4317), '127.0.0.1', resolve);
   });
   const port = (server.address() as { port: number }).port;
+  listenPort = port;
   ownOrigin = `http://127.0.0.1:${port}`;
   // No window asked for the state (a server on its own): the chores run a little later anyway.
   if (opts.deferChores) setTimeout(() => runChores(0), 10_000).unref();
   const runtimeFile = path.join(dataDir, 'runtime.json');
   try {
-    fs.writeFileSync(runtimeFile, JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+    fs.writeFileSync(
+      runtimeFile,
+      JSON.stringify({
+        port,
+        token,
+        pid: process.pid,
+        ...(buildId ? { buildId } : {}),
+        ...(persistentDaemon ? { persistent: true } : {}),
+      }),
+      { mode: 0o600 },
+    );
   } catch {}
+  if (persistentDaemon && buildId) cleanOldDaemonBuilds(dataDir, [buildId]);
   mcp.relay = { base: `http://127.0.0.1:${port}/mcp-relay`, secret: relaySecret };
   turnTools.base = `http://127.0.0.1:${port}`;
+  // Auto-resume any tasks interrupted by a planned restart (forced daemon swap or app update).
+  orch.autoResumePlanned();
   // A request from your phone, already opened and checked by relayLink, runs as if this Mac's window sent it.
   // Sandbox screens reach your phone through the relay too (screen-relay.ts), with tickets only that phone can use.
   relayLink.screens = sandboxes;
@@ -1582,6 +1718,34 @@ export async function startApp(opts: AppOptions = {}) {
     return { status: r.status, headers: out, body: Buffer.from(await r.arrayBuffer()) };
   };
   void relayLink.start();
+  closeApp = async () => {
+    if (dockTimer) clearTimeout(dockTimer);
+    daemon.stop();
+    notifier.stop();
+    clearInterval(heartbeat);
+    clearInterval(waitTimer);
+    clearInterval(modelsTimer);
+    orch.stop();
+    usage.stop();
+    claudeUpdates.stop();
+    appUpdates.stop();
+    // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
+    procs.stopAll();
+    relayLink.stop();
+    githubSignIn.cancel();
+    mcp.oauth.stop();
+    for (const c of clients) c.end();
+    for (const c of shellClients) c.end();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    store.close();
+    stateDelta.save(cursorFile, store.data, store.seq, stateFile);
+    recorder.close();
+    try {
+      const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+      if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
+    } catch {}
+  };
   return {
     port,
     token,
@@ -1595,32 +1759,8 @@ export async function startApp(opts: AppOptions = {}) {
     notifier,
     notifyAction,
     appUpdates,
-    async close() {
-      if (dockTimer) clearTimeout(dockTimer);
-      notifier.stop();
-      clearInterval(heartbeat);
-      clearInterval(waitTimer);
-      clearInterval(modelsTimer);
-      orch.stop();
-      usage.stop();
-      claudeUpdates.stop();
-      appUpdates.stop();
-      // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
-      procs.stopAll();
-      relayLink.stop();
-      githubSignIn.cancel();
-      mcp.oauth.stop();
-      for (const c of clients) c.end();
-      server.closeAllConnections();
-      await new Promise((r) => server.close(r));
-      store.close();
-      stateDelta.save(cursorFile, store.data, store.seq, stateFile);
-      recorder.close();
-      try {
-        const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
-        if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
-      } catch {}
-    },
+    daemon,
+    close: closeApp,
   };
 }
 
