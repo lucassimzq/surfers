@@ -1,12 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { AgentId, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
+import type { AgentId, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
 import { AGENT_IDS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
-import { LimitStrip, ModelUsageBar, PickerUsageCard, chipUsageInfo, useNow } from './usage';
+import { LimitStrip, ModelUsageRing, PickerUsageCard, chipUsageInfo, useNow } from './usage';
 import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, EffortSlider, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, messageTime, stampBefore, stampLabel, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
@@ -38,7 +38,7 @@ import { progressLayout } from '../shared/progress';
 import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { resolveComputer, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
-import { askedBy, botThreads } from '../shared/bot-threads';
+import { askedBy, botThreads, sentKey } from '../shared/bot-threads';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
@@ -110,7 +110,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       const under = threads.under.get(m.id);
       return (
         <UserMessage key={m.id} m={m} className={fresh(m.id) + (under ? ' has-thread' : '') + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames}>
-          {under?.map((t) => <TaskThread key={t.id} ctx={ctx} task={t} titled={under.length > 1} />)}
+          {under?.map((t) => <TaskThread key={t.id} ctx={ctx} task={t} titled={under.length > 1} sent={threads.sent.get(sentKey(m.id, t.id))} />)}
         </UserMessage>
       );
     }
@@ -132,7 +132,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       if (!t || t.threadId) return null;
       const tip = tipFor(ctx, t);
       // Always a pair, so the card isn't rebuilt when its tip comes or goes.
-      return [<TaskCard key={m.id} ctx={ctx} task={t} fresh={!!fresh(m.id)} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
+      return [<TaskCard key={m.id} ctx={ctx} task={t} fresh={!!fresh(m.id)} sent={m.cardSent} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
     }
     const sendStep = (step: string) => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: step }));
     const onNext = m.id === lastReply ? sendStep : undefined;
@@ -146,7 +146,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const crewFaces = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   const depsOf = (m: Message): unknown[] => {
     const base = [m, fresh(m.id), ctx.taskId, ctx.acc];
-    if (m.role === 'user') return [...base, !!threadAction(m), crewNames.join('\n'), ownFace, ...tasksOf(threads.under.get(m.id))];
+    if (m.role === 'user') return [...base, !!threadAction(m), crewNames.join('\n'), ownFace, ...tasksOf(threads.under.get(m.id)), ...(threads.under.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
     if (m.role === 'card') {
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
       return [...base, threads.hidden.has(m.id), t ? tipFor(ctx, t) : '', ownFace, ...tasksOf(t ? [t] : [])];
@@ -958,7 +958,12 @@ export function lastSentId(msgs: Message[]): string {
  * A task in a chat, like a thread in a team chat: its title and status, what it's doing or asks, small count pills
  * for what it made, and a replies line. A click opens it in the panel on the right.
  */
-export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: boolean }) {
+/** The tag on a task the lead sent a message to rather than started (Message.cardSent). */
+function SentTag({ sent }: { sent: CardSent }) {
+  return sent === 'reopened' ? <span className="sent-tag reopened"><Icon name="reload" size={11} sw={1.8} />Reopened</span> : <span className="sent-tag">Sent</span>;
+}
+
+export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fresh?: boolean; sent?: CardSent }) {
   const open = ctx.taskId === task.id;
   // The card eases to its new height when a question opens or closes.
   const ref = useAutoHeight<HTMLDivElement>();
@@ -979,6 +984,7 @@ export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: b
     <div className={'tthread' + (fresh ? ' fresh' : '')}>
       <div ref={ref} className={'card tap task-card tcard' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} onClick={() => !window.getSelection()?.toString() && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
         <span className="tcard-top">
+          {sent && <SentTag sent={sent} />}
           <button className="card-title" onClick={(e) => (e.stopPropagation(), openIt())}>{task.title}</button>
           <Chip status={task.status} />
         </span>
@@ -1005,7 +1011,8 @@ export function TaskCard({ ctx, task, fresh }: { ctx: Ctx; task: Task; fresh?: b
  * it waits on, count pills, and a replies line that opens it in the panel on the right. titled: more than one task
  * hangs under the same message, so each says which it is.
  */
-export function TaskThread({ ctx, task, titled }: { ctx: Ctx; task: Task; titled?: boolean }) {
+/** sent: the lead sent it a message rather than started it, so it always shows its title, tagged. */
+export function TaskThread({ ctx, task, titled, sent }: { ctx: Ctx; task: Task; titled?: boolean; sent?: CardSent }) {
   const open = ctx.taskId === task.id;
   const computers = useComputers();
   useComputerExpiry([task]);
@@ -1022,7 +1029,9 @@ export function TaskThread({ ctx, task, titled }: { ctx: Ctx; task: Task; titled
   const live = task.appStep ? task.appStep : task.status === 'working' ? stepLine(task) || shimmerTitle(replyText(task.line)) : '';
   return (
     <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
-      {titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
+      {sent ? (
+        <span className="bthread-head"><SentTag sent={sent} /><button className="bthread-title" onClick={openIt}>{task.title}</button></span>
+      ) : titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
       <div className="g-post-stat" onClick={openIt}>
         <span className="g-stat"><Chip status={task.status} compact ended={task.line} /></span>
         {live && (task.status === 'working' || task.appStep) && <span className={'g-post-ask bthread-live' + (task.appStep ? ' app-step' : '')} title={live}>{live}</span>}
@@ -1637,14 +1646,14 @@ export function ModelPicker({ ctx, agent, model, effort, path, note }: {
   );
 }
 
-/** The inline model chip inside the message box: the AI's mark, model name, effort, and slim 2px plan usage underline. */
+/** The inline model chip inside the message box: the AI's mark, model name, effort, and crisp 14px plan usage ring. */
 function ModelChip({ ctx, agent, model, effort, path }: { ctx: Ctx; agent: AgentId; model: string; effort: Effort; path: string }) {
   const { name, off } = useModelChoice(ctx, agent, model, effort, path);
   return (
     <>
       <AgentMark id={agent} />
       <span className={'model-chip-t' + (off ? ' off' : '')} data-model-picker={agent}>{name}</span>
-      <ModelUsageBar ctx={ctx} agent={agent} />
+      <ModelUsageRing ctx={ctx} agent={agent} />
     </>
   );
 }

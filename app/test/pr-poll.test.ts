@@ -201,7 +201,7 @@ describe('polling through the app', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('checks right after opening, skips what is not due, gets 304s, and marks the task done once merged', async () => {
+  it('checks right after opening, skips what is not due, gets 304s, and marks the task merged once merged', async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-poll-'));
     const bare = path.join(tmp, 'remote.git');
     execFileSync('git', ['init', '-q', '--bare', bare]);
@@ -258,7 +258,7 @@ describe('polling through the app', () => {
     expect(asks.at(-1)).toEqual({ inm: '"open"', status: 304 });
     expect((await api('GET', '/api/state')).tasks[0].status).not.toBe('done');
 
-    // Merged on GitHub: the next round sees it and the task is done.
+    // Merged on GitHub: the next round sees it and the task settles as merged (still Ready).
     merged = true;
     vi.setSystemTime(Date.now() + 46_000);
     await app.orch.refreshPrs(false);
@@ -266,6 +266,6 @@ describe('polling through the app', () => {
     const s = await api('GET', '/api/state');
     expect(s.prs[0].state).toBe('merged');
     expect(s.prs[0].mergeable).toBeUndefined();
-    expect(s.tasks[0].status).toBe('done');
+    expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
   });
 });

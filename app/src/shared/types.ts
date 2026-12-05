@@ -487,6 +487,14 @@ export interface Task {
    * merging its new work) it stays open: finishing with nothing new to merge leaves it Ready, not Resolved.
    */
   reopenedAt?: number;
+  /**
+   * Its work is all settled but it stays Ready, so you can still find it and send follow-ups: every pull request
+   * merged (or closed), or it finished with nothing to merge. Its copies are gone. It resolves when you say so, or
+   * by itself after a few quiet days (never when you reopened it). Writing to it again clears this.
+   */
+  settled?: { kind: 'merged' | 'closed' | 'finished'; at: number };
+  /** It was resolved by itself after its quiet days, so no Resolved notification. */
+  autoResolved?: boolean;
   /** When you last opened it. Ready after this means an unread badge. */
   seenAt?: number;
   /** What the task left behind when it finished, shown at the end of its thread. */
@@ -632,6 +640,13 @@ export interface Message {
   text: string;
   /** For role 'card': the task shown. */
   cardTaskId?: string;
+  /**
+   * For role 'card' in a lead or bot chat: the lead sent this task a message (message_task) rather than starting it.
+   * 'reopened' when the task was Resolved and reopened, 'sent' otherwise. The chat tags the task's row with it.
+   */
+  cardSent?: CardSent;
+  /** For a cardSent card: your message the lead was answering, so the task hangs under it like a started one. */
+  cardFrom?: string;
   /** For role 'run': what the agent did during one turn, in phases. */
   run?: Run;
   /** For role 'user': files you attached. For role 'image': the image an agent made (text is its prompt). For role 'artifact': the page itself. */
@@ -816,6 +831,9 @@ export interface Thread {
 }
 
 export type MessageDelivery = 'queued' | 'read';
+
+/** How the lead reached a task it didn't start (Message.cardSent): it reopened a Resolved one, or sent an open one a message. */
+export type CardSent = 'reopened' | 'sent';
 
 /** When a queued prompt should run: 'next' after the current turn, 'scheduled' at runAt, 'after_task' when another task finishes, or 'paused' until resumed. */
 export type QueuedPromptKind = 'next' | 'scheduled' | 'after_task' | 'paused';
@@ -1154,6 +1172,23 @@ export interface LiveText {
   end?: boolean;
 }
 
+/** Persistent background daemon state (Mac app). Used for drain-then-swap updates without stopping running agents. */
+export interface DaemonState {
+  /** Content hash of the running server+UI build (from build.json). */
+  buildId?: string;
+  /** True when running detached from the Mac window as a persistent background daemon. */
+  persistent?: boolean;
+  /** Set when a newer build is staged and waiting for active turns/jobs to finish before swapping. */
+  pendingUpdate?: {
+    buildId: string;
+    version?: string;
+    stagedAt: number;
+    activeCount: number;
+  };
+  /** True briefly while the daemon is handing off to the newly staged build. */
+  swapping?: boolean;
+}
+
 export interface Snapshot {
   projects: Project[];
   tasks: Task[];
@@ -1183,6 +1218,8 @@ export interface Snapshot {
   claudeCode?: ClaudeCodeState;
   /** Updates of the Mac app itself (app-update.ts): the gear's dot, its card and Settings, About read it. */
   appUpdate?: AppUpdateState;
+  /** Persistent daemon build & pending drain-swap status (Mac app). */
+  daemon?: DaemonState;
   /** Prompts waiting to be sent (queued behind a live turn, paused after Stop/restart, scheduled, or waiting on another task). */
   queued?: QueuedPrompt[];
   /** App-managed background jobs started by tasks (survive across turns and report back on exit). */
@@ -1567,8 +1604,10 @@ export interface AgentView {
   retry?: boolean;
   /** The program is on disk but couldn't start (e.g. ENOEXEC after a broken update): offer Try again and Reinstall. */
   broken?: boolean;
-  /** The app is installing the agent's program from the Connect sheet (Claude Code, Grok Build, Gemini CLI), or it failed. */
-  setup?: { state: 'installing' | 'failed'; progress?: number; error?: string; since?: number; note?: string };
+  /** The app is installing or upgrading the agent's program (Claude Code, Grok Build, Gemini CLI), or it failed. */
+  setup?: { state: 'installing' | 'failed'; kind?: 'install' | 'upgrade'; progress?: number; error?: string; since?: number; note?: string };
+  /** A 1-click CLI upgrade is available (e.g. legacy v1 Grok CLI -> Unified Grok Build 2.0). */
+  upgrade?: { label: string; note?: string };
   /**
    * While waiting is 'install', whichever way the program arrives (the app's own download, or the maker's installer):
    * percent when the size is known (0 to 99), when it started (ms), and the installer's latest line when it says one.

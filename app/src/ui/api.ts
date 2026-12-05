@@ -52,6 +52,7 @@ export function subscribe(onChange: () => void, onDown: (down: boolean) => void)
       else if (e.data === 'relay') window.dispatchEvent(new CustomEvent('surfers-relay'));
       else if (e.data === 'agents') window.dispatchEvent(new CustomEvent('surfers-agents'));
       else if (e.data === 'accounts') window.dispatchEvent(new CustomEvent('surfers-accounts'));
+      else if (e.data === 'swapping') onDown(true);
       else if (e.data.startsWith('data:')) window.dispatchEvent(new CustomEvent('surfers-data', { detail: { projectId: e.data.slice(5) } }));
       else if (e.data.startsWith('open ')) window.dispatchEvent(new CustomEvent('surfers-open', { detail: JSON.parse(e.data.slice(5)) }));
       // A reply being written (M06): drawn by its chat alone, never a state fetch.
@@ -87,6 +88,7 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
   let again = false;
   let stopped = false;
   let shown: Snapshot | null = null;
+  let bootBuildId: string | undefined;
   let frame = 0;
   let timer = 0;
   const show = () => {
@@ -94,6 +96,15 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
     clearTimeout(timer);
     frame = timer = 0;
     if (stopped || !snap || snap === shown) return;
+    const bid = snap.daemon?.buildId;
+    if (bid) {
+      if (!bootBuildId) bootBuildId = bid;
+      else if (bootBuildId !== bid) {
+        // The persistent daemon swapped to a newer build: reload so the window gets the matching UI bundle.
+        window.location.reload();
+        return;
+      }
+    }
     shown = snap;
     onSnap(snap);
   };

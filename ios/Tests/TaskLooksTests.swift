@@ -83,6 +83,19 @@ final class TaskLooksTests: XCTestCase {
         XCTAssertEqual(BoardLook.meta(try task("ready"), prs: [], now: now), BoardLook.Meta(text: "1 min ago", symbol: "eye", spoken: "Ready for review"))
     }
 
+    func testSettledReadySaysMergedClosedOrFinished() throws {
+        let merged = try task("ready", extra: #","settled":{"kind":"merged","at":1}"#)
+        let prs = [try pr("merged", number: 51), try pr("merged", number: 47), try pr("merged", number: 48)]
+        XCTAssertEqual(BoardLook.meta(merged, prs: prs, now: now), BoardLook.Meta(text: "Merged #47 #48 #51", symbol: "arrow.triangle.merge", spoken: "Merged"))
+        XCTAssertEqual(BoardLook.meta(merged, prs: prs + [try pr("merged", number: 60)], now: now).text, "Merged #48 #51 #60 +1")
+        // A follow-up PR still open wins over the merged ones.
+        XCTAssertEqual(BoardLook.meta(merged, prs: prs + [try pr("open", number: 52)], now: now).text, "#52 ready to merge")
+        XCTAssertEqual(BoardLook.meta(try task("ready", extra: #","settled":{"kind":"closed","at":1}"#), prs: [], now: now), BoardLook.Meta(text: "Closed", symbol: "xmark.circle", spoken: "Closed without merging"))
+        XCTAssertEqual(BoardLook.meta(try task("ready", extra: #","settled":{"kind":"finished","at":1}"#), prs: [], now: now), BoardLook.Meta(text: "Finished", symbol: "checkmark.circle", spoken: "Finished, nothing to merge"))
+        // A settled field in a shape this phone doesn't know is dropped, not a broken snapshot.
+        XCTAssertNil(try task("ready", extra: #","settled":"merged""#).settled)
+    }
+
     func testResolvedSaysHowItEnded() throws {
         let yesterday = nowMs - 86_400_000
         XCTAssertEqual(BoardLook.meta(try task("done", updated: yesterday), prs: [try pr("merged")], now: now), BoardLook.Meta(text: "yesterday", symbol: "arrow.triangle.merge", spoken: "Merged"))

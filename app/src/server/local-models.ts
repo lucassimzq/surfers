@@ -470,7 +470,7 @@ async function downloadOne(fx: typeof fetch, url: string, dest: string, f: Model
         n += chunk.length;
         if (f.bytes >= 0 && n > f.bytes) throw new Error('the file is bigger than expected');
         hash.update(chunk);
-        if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+        if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
         onBytes(n);
       }
     } finally {
@@ -490,7 +490,7 @@ async function downloadFresh(res: Response, part: string, dest: string, f: Model
       n += chunk.length;
       if (f.bytes >= 0 && n > f.bytes) throw new Error('the file is bigger than expected');
       hash.update(chunk);
-      if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
+      if (!out.write(chunk)) await new Promise<void>((r) => out.once('drain', r));
       onBytes(n);
     }
   } finally {

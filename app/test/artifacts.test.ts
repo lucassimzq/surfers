@@ -114,8 +114,8 @@ describe('show_artifact in the app', () => {
     await app.orch.idle();
     const s = await api('GET', '/api/state');
     const t = s.tasks.find((x: any) => x.projectId === p.id);
-    // Nothing to merge, so it is Done as soon as it finishes.
-    expect(t.status).toBe('done');
+    // Nothing to merge, so it settles as finished (still Ready) as soon as it finishes.
+    expect(t).toMatchObject({ status: 'ready', settled: { kind: 'finished' } });
     expect(t.hasChanges).toBe(false);
     expect(s.messages.some((m: any) => m.taskId === t.id && m.role === 'artifact')).toBe(true);
     fs.rmSync(repo, { recursive: true, force: true });

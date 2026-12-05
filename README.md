@@ -19,7 +19,8 @@ It runs on your own AI plan or key: Claude (Claude Code sign-in or API key), Cha
 On a Mac with Node 22+, git, Rust and the Xcode command line tools:
 
 ```sh
-make app-dev     # build Surfers.app and open it
+make app-dev     # build Surfers.app and open it (keeps active agents running; FORCE=1 swaps immediately)
+make app-stop    # quit Surfers and stop the background daemon
 make start       # or run it in your browser
 make demo        # the same on a fake engine: no AI plan, no agent calls
 make check       # typecheck and tests (app and relay)

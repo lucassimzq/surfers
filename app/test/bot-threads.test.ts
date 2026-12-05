@@ -5,7 +5,7 @@ import path from 'node:path';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { askedBy, botThreads, markOldQuiet, quietTurn, threadBrief } from '../src/shared/bot-threads';
+import { askedBy, botThreads, markOldQuiet, quietTurn, sentKey, threadBrief } from '../src/shared/bot-threads';
 import { leadUnread } from '../src/shared/unread';
 import type { Message, Task } from '../src/shared/types';
 
@@ -27,6 +27,24 @@ describe('bot chat threads', () => {
     const out = botThreads(msgs, [task('r', { routineId: 'x' }), task('h', { handedFrom: 'y' }), task('g', { fromMessageId: 'not-here' })]);
     expect(out.under.size).toBe(0);
     expect(out.hidden.size).toBe(0);
+  });
+
+  it('hangs a task the lead sent a message to under your message too, tagged', () => {
+    const msgs = [
+      msg('u1', 'user', 'start it'), msg('c1', 'card', '', { cardTaskId: 't1' }),
+      msg('u2', 'user', 'more on that'), msg('c2', 'card', '', { cardTaskId: 't1', cardSent: 'reopened', cardFrom: 'u2' }),
+      // Already under u1 (started there): no second row.
+      msg('c3', 'card', '', { cardTaskId: 't1', cardSent: 'sent', cardFrom: 'u1' }),
+      // No message of yours to hang under (a hand-off): keeps its card.
+      msg('c4', 'card', '', { cardTaskId: 't1', cardSent: 'sent' }),
+    ];
+    const out = botThreads(msgs, [task('t1', { fromMessageId: 'u1' })]);
+    expect(out.under.get('u1')?.map((t) => t.id)).toEqual(['t1']);
+    expect(out.under.get('u2')?.map((t) => t.id)).toEqual(['t1']);
+    expect(out.host.get('t1')).toBe('u1');
+    expect(out.sent.get(sentKey('u2', 't1'))).toBe('reopened');
+    expect(out.sent.has(sentKey('u1', 't1'))).toBe(false);
+    expect([...out.hidden]).toEqual(['c1', 'c2', 'c3']);
   });
 
   it('finds the message a reply answered and briefs the thread with it', () => {

@@ -111,9 +111,33 @@ export function SideDock({
         : `${workingItems.length} working`
       : `${needsItems.length} needs you`;
 
+  const daemon = ctx.snap.daemon;
+  const pendingSwap = daemon?.pendingUpdate;
+  const swapping = !!daemon?.swapping;
+
   return (
     <div className="side-dock" ref={dockRef}>
       {top}
+      {(pendingSwap || swapping) && (
+        <div
+          className="daemon-swap"
+          data-daemon-swap={swapping ? 'swapping' : 'pending'}
+          data-tip={swapping ? 'Switching to the new build…' : 'New build ready. Restarts automatically once active work finishes.'}
+        >
+          <span className="daemon-swap-t">
+            {swapping ? 'Updating Surfers…' : 'Update ready'}
+          </span>
+          {!swapping && (
+            <button
+              type="button"
+              className="daemon-swap-btn"
+              onClick={() => void ctx.run(() => api('POST', '/api/daemon/restart-now'))}
+            >
+              Restart now
+            </button>
+          )}
+        </div>
+      )}
       {items.length > 0 && (
         <button
           type="button"

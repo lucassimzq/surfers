@@ -137,6 +137,34 @@ export function grokSignedIn(env = process.env): boolean {
   return fs.existsSync(path.join(home, 'auth.json'));
 }
 
+/**
+ * Installed Grok CLI version from ~/.grok/version.json (instant, no subprocess), falling back to the
+ * symlink target name (e.g. grok-1.0.104-macos-aarch64).
+ */
+export function grokVersion(bin?: string, env = process.env): string | undefined {
+  const home = env.GROK_HOME || path.join(os.homedir(), '.grok');
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(home, 'version.json'), 'utf8'));
+    if (typeof j?.version === 'string' && j.version.trim()) return j.version.trim();
+  } catch {
+    /* no version.json */
+  }
+  if (bin) {
+    try {
+      const m = fs.realpathSync(bin).match(/grok-v?(\d+\.\d+\.\d+)/i);
+      if (m) return m[1];
+    } catch {
+      /* ignore */
+    }
+  }
+  return undefined;
+}
+
+/** Legacy v1 Grok CLI (1.x) predates Unified Grok Build 2.0 (which adds multi-provider models). */
+export function isLegacyGrokVersion(version?: string): boolean {
+  return !!version && /^v?1\./i.test(version.trim());
+}
+
 export interface AgentDeps {
   store: Store;
   secrets: Secrets;
@@ -336,13 +364,18 @@ export class MainAgents {
       if (plan) this.clearWait(a, 'sign-in');
       const waiting = this.waitingFor(a);
       const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
+      const version = bin ? (this.d.fake ? (process.env.SURFERS_FAKE_GROK_LEGACY === '1' && !this.d.installs?.fakeIsUpgraded('grok') ? '1.0.104' : '2.0.0') : grokVersion(bin)) : undefined;
+      const legacy = isLegacyGrokVersion(version);
+      const upgrade = legacy ? { label: 'Upgrade to Unified', note: `Grok CLI ${version} is on the legacy channel. Upgrade to Unified Grok Build (2.0) for multi-provider models.` } : undefined;
+      if ((!bin || setup?.kind === 'upgrade') && setup) {
+        return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: !!bin, version, plan, ready: !!bin && (plan || key) && setup.state !== 'installing', canPlan: true, canKey: true, ...(upgrade ? { upgrade } : {}) };
+      }
       let line: string, tone: AgentView['tone'];
-      if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: false, plan, ready: false, canPlan: true, canKey: true };
       if (!bin) (line = 'Not connected · installs Grok Build when you connect'), (tone = '');
-      else if (plan) (line = 'Connected · your SuperGrok or X Premium+ plan through Grok Build'), (tone = 'ok');
+      else if (plan) (line = 'Connected · your Grok Build, SuperGrok or X Premium+ plan'), (tone = 'ok');
       else if (key) (line = 'Connected · xAI API key, billed per use'), (tone = 'ok');
       else (line = waiting === 'sign-in' ? `Finish signing in, in ${TERMINAL}` : `Not connected · Grok Build is on this ${MAC}`), (tone = waiting === 'sign-in' ? 'work' : '');
-      return { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting };
+      return { ...base, installed: !!bin, version, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting, ...(upgrade ? { upgrade } : {}) };
     }
     if (a === 'antigravity') return this.antigravityRow(key, shown, setup);
     const bin = this.d.fake ? (process.env.SURFERS_FAKE_GEMINI !== 'missing' || this.d.installs?.fakeInstalled('gemini') ? '/fake/gemini' : undefined) : (await this.find('gemini')) || this.d.installs?.ownGemini();
@@ -408,11 +441,12 @@ export class MainAgents {
     );
   }
 
-  /** The row while the app installs the program, or why it couldn't. */
+  /** The row while the app installs or upgrades the program, or why it couldn't. */
   private setupLine(a: AgentId, s: NonNullable<AgentView['setup']>): Pick<AgentView, 'line' | 'tone' | 'waiting' | 'retry'> {
     const program = AGENTS[a].program;
-    if (s.state === 'installing') return { line: `Installing ${program}…${s.progress !== undefined ? ` ${s.progress}%` : ''}`, tone: 'work', waiting: 'install' };
-    return { line: `Couldn’t install ${program} · ${s.error || 'try again'}`, tone: 'need', retry: true };
+    const up = s.kind === 'upgrade';
+    if (s.state === 'installing') return { line: `${up ? 'Upgrading' : 'Installing'} ${program}…${s.progress !== undefined ? ` ${s.progress}%` : ''}`, tone: 'work', waiting: 'install' };
+    return { line: `Couldn’t ${up ? 'upgrade' : 'install'} ${program} · ${s.error || 'try again'}`, tone: 'need', retry: true };
   }
 
   /** Stops showing "Finish signing in" once the sign-in happened. */
@@ -425,7 +459,7 @@ export class MainAgents {
    * Codex is downloaded by the app. Gemini CLI too, into the app's folder. Grok Build and Claude Code (for the
    * plan, or `program`) run their makers' install scripts. Claude on an API key retries the app's own download.
    */
-  async install(a: AgentId, o: { program?: boolean } = {}): Promise<void> {
+  async install(a: AgentId, o: { program?: boolean; upgrade?: boolean } = {}): Promise<void> {
     const inst = this.d.installs;
     if (a === 'codex') {
       void this.d.openai.installCodex().catch(() => undefined);
@@ -437,7 +471,8 @@ export class MainAgents {
       return;
     }
     if (!inst) throw new Error(`Install ${AGENTS[a].program} yourself, then check again.`);
-    void inst.install(a as 'grok');
+    const bin = a === 'grok' && o.upgrade ? (this.d.fake ? '/fake/grok' : await this.find('grok')) : undefined;
+    void inst.install(a as 'grok', { upgrade: o.upgrade, bin });
     if (a === 'antigravity') this.agyError = undefined;
   }
 

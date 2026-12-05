@@ -609,7 +609,7 @@ struct MessageRow: View {
             ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
         case "card":
             if let id = message.cardTaskId, let task = store.task(id) {
-                TaskCard(task: task)
+                TaskCard(task: task, sent: message.cardSent)
                 if let tip = tipFor(task, in: store) { TaskTip(id: tip, task: task) }
             }
         case "run":
@@ -669,11 +669,14 @@ struct ThreadsUnder: View {
     let message: Message
 
     var body: some View {
-        let ids = store.index.chat("p:" + message.projectId).threadsUnder[message.id] ?? []
+        let slice = store.index.chat("p:" + message.projectId)
+        let ids = slice.threadsUnder[message.id] ?? []
         let tasks = ids.compactMap { store.task($0) }
         if !tasks.isEmpty {
             VStack(alignment: .trailing, spacing: 10) {
-                ForEach(tasks) { t in BotThreadRow(task: t, titled: tasks.count > 1) }
+                ForEach(tasks) { t in
+                    BotThreadRow(task: t, titled: tasks.count > 1, sent: slice.threadsSent[BotThreads.sentKey(message.id, t.id)])
+                }
             }
             .padding(.top, 2)
         }
@@ -685,6 +688,8 @@ struct BotThreadRow: View {
     @Environment(AppStore.self) private var store
     let task: AgentTask
     var titled = false
+    /// The lead sent it a message rather than started it ("reopened" or "sent"): always titled, with a tag.
+    var sent: String? = nil
 
     var body: some View {
         let slice = store.index.task(task.id)
@@ -695,7 +700,12 @@ struct BotThreadRow: View {
         VStack(alignment: .trailing, spacing: 6) {
             NavigationLink(value: Route.task(task.id)) {
                 VStack(alignment: .trailing, spacing: 6) {
-                    if titled {
+                    if let sent {
+                        HStack(alignment: .center, spacing: 6) {
+                            SentTag(sent: sent)
+                            Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).multilineTextAlignment(.trailing)
+                        }
+                    } else if titled {
                         Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).multilineTextAlignment(.trailing)
                     }
                     if !live.isEmpty {
@@ -728,7 +738,7 @@ struct BotThreadRow: View {
         }
         .padding(.trailing, 4)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Thread: \(task.title). \(Words.status(task.status)). \(made.replies) \(made.replies == 1 ? "reply" : "replies")")
+        .accessibilityLabel("Thread: \(sent == "reopened" ? "Reopened, " : sent != nil ? "Sent, " : "")\(task.title). \(Words.status(task.status)). \(made.replies) \(made.replies == 1 ? "reply" : "replies")")
     }
 }
 
@@ -738,6 +748,8 @@ struct BotThreadRow: View {
 struct TaskCard: View {
     @Environment(AppStore.self) private var store
     let task: AgentTask
+    /// The lead sent it a message rather than started it ("reopened" or "sent"): a tag before the title.
+    var sent: String? = nil
 
     private var done: Bool { task.status == "done" }
 
@@ -752,6 +764,7 @@ struct TaskCard: View {
                 NavigationLink(value: Route.task(task.id)) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if let sent { SentTag(sent: sent) }
                             Text(task.title).font(.callout.weight(.semibold)).multilineTextAlignment(.leading)
                                 .foregroundStyle(done ? Theme.ink2 : Theme.ink)
                             Spacer(minLength: 4)
@@ -2004,5 +2017,23 @@ struct SendingRows: View {
                 .opacity(0.65)
             }
         }
+    }
+}
+
+/// The tag on a task the lead sent a message to rather than started (Message.cardSent), like the Mac's .sent-tag.
+struct SentTag: View {
+    let sent: String
+
+    var body: some View {
+        let reopened = sent == "reopened"
+        HStack(spacing: 4) {
+            if reopened { Image(systemName: "arrow.counterclockwise").font(.system(size: 10, weight: .semibold)) }
+            Text(reopened ? "Reopened" : "Sent").font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(reopened ? Theme.work : Theme.ink2)
+        .padding(.horizontal, 7)
+        .frame(height: 20)
+        .background(reopened ? Theme.work.opacity(0.14) : Theme.ink.opacity(0.08), in: Capsule())
+        .fixedSize()
     }
 }
