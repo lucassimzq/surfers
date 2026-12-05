@@ -4,7 +4,7 @@ Seven agreed screens, plus four proposed ones (8 to 11) that are not agreed yet.
 
 Every app screen shares the same frame (decided 2026-11-21, "Cleaner Mac layout" in decisions.md; details in DESIGN.md, Layout). The PNGs in `design/screens/` were made before it and still show the old header and hairlines.
 
-- **Sidebar** (300px, darker ground): window controls, search and + (new project or bot), bots and projects, and at the bottom "This Mac" with how many things are working and a gear for Settings (⌘,).
+- **Sidebar** (300px, darker ground): window controls, search and + (new project or bot), bots and projects, and at the bottom one status line (how many things are working, or plan usage) and a gear for Settings (⌘,). A task row says the same status word as everywhere else (Ready, not Review) and a number badge for unread.
 - **Project row**: avatar, name, time of last activity, last line. A yellow dot means that project needs you. The open project's row is one step lighter. Rows stay in your own order: drag one (a ⋮⋮ grip shows on hover) or press ⌥↑/⌥↓ on a focused row; new projects and bots go on top.
 - **Sheet**: the chat sits on a lighter sheet with rounded corners, inset from the window. No lines between the sidebar, the header and the chat.
 - **Header**: one pill in the middle: the avatar and the name (in a task, the task name and its status icon). Click it, or ⌘I, to open the side panel. When you are somewhere other than the chat, a back button (arrow + project avatar) sits on the left. In a task that isn't Resolved, a quiet ⋯ on the right opens a menu with Mark as resolved (a Working task asks "Stop and resolve?" first).
@@ -113,6 +113,8 @@ A small window opened with ⌥Space from anywhere on the Mac.
 From [plan-projects.md](plan-projects.md). Shown to the owner for a decision.
 
 ### 8 Settings
+
+Six sections: General (About is here, including updates), AI & Usage (connected AIs and Add another AI), Apps (six popular, then Browse all), Routines, Account, Advanced (sandboxes and storage). The picture below is the earlier proposal.
 
 ![Settings](../design/screens/settings-dark.png)
 

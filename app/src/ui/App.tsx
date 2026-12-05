@@ -103,7 +103,7 @@ const OPENED_KEY = 'surfers-opened';
 const SIDE_W_KEY = 'surfers-side-w';
 const SIDE_FOLD_KEY = 'surfers-side-collapsed';
 const SIDE_DEFAULT_W = 260;
-const SIDE_RAIL_W = 74;
+const SIDE_RAIL_W = 92; // 16 + the traffic lights (60) + 16, see .side.collapsed in styles.css
 const SIDE_MIN_W = 200;
 const SIDE_MAX_W = 380;
 const SIDE_SNAP_COLLAPSE = 150;
@@ -142,7 +142,7 @@ export function App() {
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: (recall('surfers-panel-tab') as PanelTab | null) || 'details' }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
-  // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to 74px rail).
+  // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to the 92px rail).
   const appRef = useRef<HTMLDivElement>(null);
   const [sideW, setSideW] = useState<number>(() => {
     const saved = Number(recall(SIDE_W_KEY));
@@ -894,7 +894,7 @@ export function App() {
       <span className="srow-main">
         <span className="srow-top">
           <span className="srow-name">{t.title}</span>
-          {taskUnread(t) && taskId !== t.id ? <span className="srow-new" aria-label="New reply" /> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
+          {taskUnread(t) && taskId !== t.id ? <span className="nb" aria-label="1 new">1</span> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
         </span>
         <CardMeta ctx={ctx} t={t} now={now} prIcon />
       </span>
@@ -1151,8 +1151,8 @@ export function App() {
             <Motto />
             <p className="muted">You're the captain. Start a group or add a crew member and tell them what you need: write code, keep the books, find a job, post on social media.</p>
             <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
-              <button className="btn" onClick={() => setModal('newgroup')}>New group</button>
-              <button className="btn quiet" onClick={() => setModal('newbot')}>New crew member</button>
+              {projects.length >= 2 && <button className="btn quiet" onClick={() => setModal('newgroup')}>New group</button>}
+              <button className="btn" onClick={() => setModal('newbot')}>{projects.length ? 'New crew member' : 'Add your first crew member'}</button>
             </div>
           </div>
         </main>
@@ -1444,19 +1444,25 @@ function Badge({ n }: { n: number }) {
   );
 }
 
-/** True while the window is in front and visible, so what is on screen counts as seen. */
+/** True while the window is in front and visible, so what is on screen counts as seen. Also pauses CSS animations when unfocused/hidden. */
 function useLooking() {
   const get = () => document.visibilityState === 'visible' && document.hasFocus();
   const [on, setOn] = useState(get);
   useEffect(() => {
-    const update = () => setOn(get());
-    window.addEventListener('focus', update);
-    window.addEventListener('blur', update);
-    document.addEventListener('visibilitychange', update);
+    const sync = () => {
+      const active = get();
+      document.documentElement.classList.toggle('anim-paused', !active);
+      setOn(active);
+    };
+    sync();
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', sync);
+    document.addEventListener('visibilitychange', sync);
     return () => {
-      window.removeEventListener('focus', update);
-      window.removeEventListener('blur', update);
-      document.removeEventListener('visibilitychange', update);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('blur', sync);
+      document.removeEventListener('visibilitychange', sync);
+      document.documentElement.classList.remove('anim-paused');
     };
   }, []);
   return on;

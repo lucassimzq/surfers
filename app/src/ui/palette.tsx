@@ -93,10 +93,10 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     set('default-ai', 'AI & Usage', 'agent model claude chatgpt grok gemini usage limits', 'models');
     out.push({ id: 'connect', group: 'Settings', label: 'Connect an AI', words: 'agent plan api key sign in claude chatgpt grok gemini', hint: 'Settings', icon: <Icon name="plug" size={16} />, run: () => ctx.openSettings('models') });
     set('your-account', 'Account & Devices', 'google sign in sign out account iphone phone github', 'accounts');
-    set('mcp', 'Apps & Tools (MCP)', 'mcp servers tools import connectors', 'mcp');
-    set('computers', 'Computers & Routines', 'sandbox browser docker schedule routines', 'computers');
-    set('storage', 'Storage & Data', 'export delete copies disk developer', 'storage');
-    set('general', 'Appearance & Notifications', 'general theme dark light mode notify notifications mute', 'general');
+    set('mcp', 'Apps', 'mcp servers tools import connectors apps', 'mcp');
+    set('routines', 'Routines', 'schedule routines recurring', 'routines');
+    set('advanced', 'Advanced', 'sandbox browser docker computers storage copies disk developer', 'computers');
+    set('general', 'General', 'general theme dark light mode notify notifications mute about updates', 'general');
     out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job project repo', hint: keys('⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
     out.push({ id: 'new-group', group: 'New', label: 'New group', words: 'create team channel bots together', hint: keys('⇧⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newgroup') });
     // The shortcuts worth knowing, each one runnable from here too. The rest show next to their item above.

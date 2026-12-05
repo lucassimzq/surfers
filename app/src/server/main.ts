@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
-import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
+import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
@@ -26,7 +26,7 @@ import { AgentRouter, FakeEngine, type Engine } from './engine.js';
 import { CodexEngine } from './codex-engine.js';
 import { AcpEngine } from './acp-engine.js';
 import { agySignedIn } from './antigravity.js';
-import { MainAgents, findProgram } from './agents.js';
+import { MainAgents, findProgram, forgetProgram, grokAuthForget, grokPlanSignedIn } from './agents.js';
 import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
@@ -42,6 +42,9 @@ import { Bitbucket, GitHub } from './hosts.js';
 import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js';
 import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
+import { MacBrowser, findBrowser, listBrowsers, openEgoLite } from './mac-browser.js';
+import { EgoWatch, assignSpaces, spaceFor, type EgoSpace } from './ego-watch.js';
+import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
 import { asking, logOpen, oneLine, wouldRun } from './open-log.js';
@@ -56,6 +59,7 @@ import type { ComputersView, SandboxImage } from '../shared/types.js';
 import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
 import { RelayPush } from './phone-push.js';
 import { awayFromMac } from './away.js';
+import { DaemonController, cleanOldDaemonBuilds, readBuildId, writeRestartIntent, type StagedBuild } from './daemon.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -89,6 +93,12 @@ export interface AppOptions {
    * answers sooner. On for the app itself; tests leave it off and get them at once.
    */
   deferChores?: boolean;
+  /** Override build identity (tests). Default: buildId from dist/build.json or SURFERS_BUILD_ID. */
+  buildId?: string;
+  /** Override persistent daemon mode (tests). Default: SURFERS_DAEMON === '1'. */
+  persistent?: boolean;
+  /** Tests: intercept daemon handoff instead of closing and spawning a new process. */
+  onSwap?: (target: StagedBuild, opts: { force: boolean }) => Promise<void>;
 }
 
 /**
@@ -141,15 +151,18 @@ export async function startApp(opts: AppOptions = {}) {
     fake: fakeMode,
     find: (a) => (a === 'claude' ? findClaude() : findProgram(a)),
     onChange: (a) => {
+      forgetProgram(a === 'antigravity' ? 'agy' : a);
       if (a === 'claude') {
         ccStatus = null;
         claudeForSdk.forget();
       }
+      if (a === 'grok') grokAuthForget();
       void agents.one(a).catch(() => undefined);
+      if (a === 'grok' && !installs.state('grok')) void agents.refreshModels('grok', true).catch(() => undefined);
       tell('agents');
     },
   });
-  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir }, turnTools, procs);
+  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir, signedIn: async () => grokPlanSignedIn(await findProgram('grok'), true) }, turnTools, procs);
   // Your own Gemini CLI first; else the copy the app installed.
   const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
   // Antigravity: your own agy first; else the copy the app installed. It runs on your Google AI plan when signed in.
@@ -223,9 +236,24 @@ export async function startApp(opts: AppOptions = {}) {
   const claudeForSdk = new ClaudeForSdk(dataDir, fx);
   sdkClaudePath = () => claudeForSdk.path();
   let ccStatus: { at: number; view: ClaudeCodeView } | null = null;
+  let ccPending: Promise<ClaudeCodeView> | null = null;
+  const CC_TTL = 30_000;
+  const CC_QUICK_TTL = 60_000;
+  const askClaudeStatus = (find?: () => Promise<string | undefined>): Promise<ClaudeCodeView> => {
+    if (ccPending) return ccPending;
+    ccPending = claudeCodeStatus(find)
+      .then((view) => {
+        ccStatus = { at: Date.now(), view };
+        return view;
+      })
+      .finally(() => {
+        ccPending = null;
+      });
+    return ccPending;
+  };
   const claudeCodeNow = async () => {
-    if (!ccStatus || Date.now() - ccStatus.at > 15_000) ccStatus = { at: Date.now(), view: await claudeCodeStatus(() => claudeForSdk.installed()) };
-    return ccStatus.view;
+    if (ccStatus && Date.now() - ccStatus.at <= CC_TTL) return ccStatus.view;
+    return askClaudeStatus(() => claudeForSdk.installed());
   };
   /** Claude's row on an API key. With a key and no Claude Code anywhere, the download starts by itself. */
   async function claudeOnKey(key: boolean) {
@@ -287,12 +315,13 @@ export async function startApp(opts: AppOptions = {}) {
       if (via === 'api-key' && fakeMode && !key && process.env.SURFERS_FAKE_CLAUDE !== 'off') return { ready: true, plan: false, key, line: 'Connected · fake engine, no key needed', tone: 'ok' };
       if (via === 'api-key' && fakeMode) return { ready: key, plan: false, key, line: key ? 'Connected · Claude API key, billed per use' : 'Not connected · your Claude plan or an API key', tone: key ? 'ok' : '' };
       if (via === 'api-key') return claudeOnKey(key);
-      // Before a turn, a signed-in answer from the last 15 seconds stands (claude auth status is about 165 ms);
-      // a signed-out or broken one is asked again, so a fresh sign-in is never kept waiting.
+      // Cache signed-in answers (60 s for quick/background checks, 30 s for UI loads) and share one in-flight
+      // `claude auth status` across concurrent callers so polling never stacks duplicate CLI processes.
       let st: ClaudeCodeView;
+      const ttl = quick ? CC_QUICK_TTL : CC_TTL;
       if (fakeMode) st = fakeClaudeCode();
-      else if (quick && ccStatus?.view.signedIn && Date.now() - ccStatus.at <= 15_000) st = ccStatus.view;
-      else ccStatus = { at: Date.now(), view: (st = await claudeCodeStatus()) };
+      else if (ccStatus && (ccStatus.view.signedIn || quick) && Date.now() - ccStatus.at <= ttl) st = ccStatus.view;
+      else st = await askClaudeStatus();
       if (st.broken) {
         return { ready: false, plan: false, key, line: st.error || "Claude Code couldn't start · its program file looks incomplete. Try again or reinstall it.", tone: 'need', broken: true, error: st.error };
       }
@@ -335,9 +364,20 @@ export async function startApp(opts: AppOptions = {}) {
       return r ? fromAntigravity(r) : null;
     },
   });
+  // Re-attachable shell channel: writes to stdout when started with SURFERS_PARENT_PIPE=1, and broadcasts over
+  // /api/shell/events SSE when running as a persistent background daemon (SURFERS_DAEMON=1).
+  const shellClients = new Set<http.ServerResponse>();
+  const pipeShell = process.env.SURFERS_PARENT_PIPE === '1';
+  const persistentDaemon = opts.persistent ?? process.env.SURFERS_DAEMON === '1';
+  const hasShell = () => pipeShell || persistentDaemon || shellClients.size > 0;
+  const emitShell = (line: string) => {
+    if (pipeShell) process.stdout.write(line + '\n');
+    for (const c of shellClients) if (!c.writableEnded) c.write(`data: ${line}\n\n`);
+  };
+
   usage.notify = (title, body) => {
-    // The Mac app reads "Notify: <json>" from our stdout and shows a notification.
-    if (process.env.SURFERS_PARENT_PIPE === '1') process.stdout.write('Notify: ' + JSON.stringify({ title, body }) + '\n');
+    // The Mac app reads "Notify: <json>" and shows a notification.
+    if (hasShell()) emitShell('Notify: ' + JSON.stringify({ title, body }));
   };
   usage.onReset = () => void orch.checkWaiting().catch(() => undefined);
   orch.usage = usage;
@@ -372,17 +412,18 @@ export async function startApp(opts: AppOptions = {}) {
     store,
     fakeAppUpdate
       ? fakeShell((r) => fakeReport(r), { fail: fakeAppUpdate === 'fail' })
-      : process.env.SURFERS_PARENT_PIPE === '1'
-        ? (op) => process.stdout.write('Update: ' + JSON.stringify(op) + '\n')
+      : pipeShell || persistentDaemon
+        ? (op) => emitShell('Update: ' + JSON.stringify(op))
         : null,
     fakeAppUpdate ? process.env.SURFERS_APP_VERSION || '0.1.0' : process.env.SURFERS_APP_VERSION,
   );
   fakeReport = (r) => appUpdates.report(r);
   appUpdates.start(fakeAppUpdate ? 1500 : 20_000);
   // Every connected AI's model list: asked at start (a few seconds in, from the copy on disk until then), then
-  // again whenever it's five minutes old. Checked each minute, so a Mac waking from sleep catches up at once.
+  // again whenever it's an hour old. Checked every 5 minutes so a Mac waking from sleep catches up promptly without
+  // churning background CLI checks.
   setTimeout(() => void agents.checkAll(), fakeMode ? 500 : 8_000).unref();
-  const modelsTimer = setInterval(() => void agents.checkAll(), 60_000);
+  const modelsTimer = setInterval(() => void agents.checkAll(), 5 * 60_000);
   modelsTimer.unref();
   orch.startPolling(!opts.deferChores);
   chore(() => orch.checkPrsNow());
@@ -408,6 +449,66 @@ export async function startApp(opts: AppOptions = {}) {
   // Your account and devices: your iPhone reaches this Mac through the relay once you sign in (Settings, Accounts; the list is in Settings, Devices).
   const relayLink = new RelayLink(dataDir, secrets, opts.relayUrl);
   const remoteSandboxes = new RemoteSandboxes(relayLink, dataDir);
+  // Experimental: My browser, a Chrome on this Mac with its own profile that you sign in to (mac-browser.ts).
+  const macBrowser = new MacBrowser(dataDir, () => tell('computers'));
+  macBrowser.prefer = () => store.data.settings?.myBrowserApp;
+  const myBrowserOn = () => !!store.data.settings?.myBrowser;
+  const needMyBrowser = () => {
+    if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Advanced.');
+  };
+  // "Use Ego's own tools": crew drive your everyday Ego Lite with its ego-browser CLI (ego-tools.ts). Only while Ego Lite is the pick.
+  const egoToolsOn = () => myBrowserOn() && !!store.data.settings?.myBrowserEgoTools && findBrowser(store.data.settings?.myBrowserApp)?.id === EGO_LITE_ID;
+  /** Surfers' own screen on My browser: not in Ego mode, where your everyday Ego Lite is the browser and Surfers starts none. */
+  const needOwnScreen = () => {
+    needMyBrowser();
+    if (egoToolsOn()) throw new HttpError(409, "Crew use Ego Lite's own tools, so watch them in Ego Lite. Turn off \"Use Ego's own tools\" in Settings → Advanced to use Surfers' screen.");
+  };
+  orch.egoMode = (p) => p.computer === MY_BROWSER_KEY && egoToolsOn();
+  // Ego mode: Surfers looks at crew's Task Spaces through Ego's own CLI, for the live view and the Working line (ego-watch.ts).
+  const egoWatch = new EgoWatch(dataDir);
+  const egoProject = (id: string) => {
+    const p = store.project(id);
+    if (!orch.egoMode(p)) throw new HttpError(409, "This crew member doesn't use Ego Lite's own tools.");
+    return p;
+  };
+  // While a crew member on Ego works and has a Space open, it counts as using its computer, whatever AI drives it
+  // (some never show Surfers their commands). Every 5 s, and only while such a task is working.
+  // Each look also works out who opened which space (assignSpaces), so several crew on Ego each show their own.
+  const egoCrews = () => store.data.projects.filter((p) => orch.egoMode(p));
+  const egoLook = (spaces: EgoSpace[]) => {
+    const crews = egoCrews();
+    const working = store.data.tasks.filter((t) => t.status === 'working' && crews.some((c) => c.id === t.projectId));
+    const owned = assignSpaces(
+      spaces,
+      crews.map((c) => ({ id: c.id, name: c.name, spaces: c.egoSpaces || [], working: working.some((t) => t.projectId === c.id), egoAt: orch.egoAt(c.id) })),
+    );
+    let changed = false;
+    for (const c of crews) {
+      const ids = owned.get(c.id) || [];
+      if (ids.join() !== (c.egoSpaces || []).join()) {
+        if (ids.length) c.egoSpaces = ids;
+        else delete c.egoSpaces;
+        changed = true;
+      }
+    }
+    for (const t of working) {
+      if (!spaceOf(store.project(t.projectId), spaces)) continue;
+      t.computerAt = Date.now();
+      changed = true;
+    }
+    if (changed) store.changed();
+  };
+  /** A crew member's open space: its own first, never one known to be another's. */
+  const spaceOf = (p: Project, spaces: EgoSpace[]) =>
+    spaceFor(p.name, spaces, p.egoSpaces || [], egoCrews().filter((c) => c.id !== p.id).flatMap((c) => c.egoSpaces || []));
+  const egoTimer = setInterval(() => {
+    if (!egoToolsOn() || !egoWatch.available()) return;
+    const crews = egoCrews();
+    // Only while a crew member on Ego works, or has spaces to let go of once they close.
+    if (!crews.some((c) => c.egoSpaces?.length) && !store.data.tasks.some((t) => t.status === 'working' && crews.some((c) => c.id === t.projectId))) return;
+    void egoWatch.spaces().then(egoLook).catch(() => undefined);
+  }, 4000);
+  egoTimer.unref();
   remoteSandboxes.onChange = () => {
     tell('computers');
   };
@@ -420,7 +521,7 @@ export async function startApp(opts: AppOptions = {}) {
   const facts = () => (macInfo ||= macFacts());
   chore(() => void facts());
   relayLink.counts = async () => {
-    const [facts_, view] = await Promise.all([facts(), agents.view().catch(() => null)]);
+    const [facts_, view] = await Promise.all([facts(), agents.view(true).catch(() => null)]);
     const ais = view ? view.agents.filter((a) => a.ready).map((a) => a.id).sort() : undefined;
     return { ...facts_, ...(ais ? { ais } : {}) };
   };
@@ -473,6 +574,12 @@ export async function startApp(opts: AppOptions = {}) {
           }
         : null;
     }
+    if (kind === 'mac') {
+      if (!myBrowserOn()) return null;
+      // Ego mode: no Surfers screen and no separate Ego instance, so the CLI can only reach your everyday Ego Lite.
+      if (egoToolsOn()) return { label: 'Ego Lite', key: p.computer, myBrowser: true, egoTools: true, crew: p.name, act: async () => { throw new Error("Use Ego Lite's own ego-browser command line in this mode."); } };
+      return { label: 'My browser', key: p.computer, myBrowser: true, act: (x) => macBrowser.act(x), currentUrl: () => macBrowser.currentUrl() };
+    }
     if (kind === 'remote') {
       const s = remoteSandboxes.list().find((x) => x.id === a);
       if (!s) return null;
@@ -493,7 +600,10 @@ export async function startApp(opts: AppOptions = {}) {
   };
   async function computers(): Promise<ComputersView> {
     const [docker, local] = await Promise.all([sandboxes.docker(), sandboxes.list()]);
-    return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady() };
+    const mac = myBrowserOn() ? await macBrowser.view() : undefined;
+    // Ego mode: the browser is your everyday Ego Lite, ready whenever it's installed; Surfers' own profile isn't used.
+    if (mac && egoToolsOn()) Object.assign(mac, { egoTools: true, state: 'running', signedIn: false });
+    return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady(), ...(mac ? { mac } : {}) };
   }
   const token = opts.token || process.env.SURFERS_TOKEN || crypto.randomBytes(24).toString('hex');
   const uiDir = path.join(here, '..', 'ui');
@@ -516,11 +626,11 @@ export async function startApp(opts: AppOptions = {}) {
   // A comment line now and then, so an open event stream isn't dropped as idle.
   const heartbeat = setInterval(() => {
     for (const c of clients) if (!c.writableEnded) c.write(': ping\n\n');
+    for (const c of shellClients) if (!c.writableEnded) c.write(': ping\n\n');
   }, 20_000);
   let pending: NodeJS.Timeout | null = null;
-  // The Mac app reads "Badge: <n>" from our stdout and puts it on the Dock icon: the number of things that need you.
+  // The Mac app reads "Badge: <n>" and puts it on the Dock icon: the number of things that need you.
   // It waits a moment, so a question answered right away never blinks on the Dock.
-  const shell = process.env.SURFERS_PARENT_PIPE === '1';
   let badge = -1;
   let dockTimer: NodeJS.Timeout | null = null;
   const tellDock = () => {
@@ -528,18 +638,18 @@ export async function startApp(opts: AppOptions = {}) {
     dockTimer = setTimeout(() => {
       dockTimer = null;
       const n = notifier.badge;
-      if (n !== badge && shell) process.stdout.write(`Badge: ${n}\n`);
+      if (n !== badge && hasShell()) emitShell(`Badge: ${n}`);
       badge = n;
     }, 1500);
   };
 
-  // Notifications (notify.ts): on the Mac through the app's shell ("Notify: {json}" and "Unnotify: [ids]" on stdout),
+  // Notifications (notify.ts): on the Mac through the app's shell ("Notify: {json}" and "Unnotify: [ids]"),
   // and pushed to your iPhone, sealed, through the relay (phone-push.ts) while you're away from the Mac.
   const push = new RelayPush(relayLink);
   const notifier = new Notifier(
     {
-      show: (n) => shell && process.stdout.write('Notify: ' + JSON.stringify(n) + '\n'),
-      hide: (ids) => shell && process.stdout.write('Unnotify: ' + JSON.stringify(ids) + '\n'),
+      show: (n) => hasShell() && emitShell('Notify: ' + JSON.stringify(n)),
+      hide: (ids) => hasShell() && emitShell('Unnotify: ' + JSON.stringify(ids)),
       badge: () => tellDock(),
       ...opts.notify,
       push,
@@ -564,7 +674,64 @@ export async function startApp(opts: AppOptions = {}) {
       },
     });
 
+  const buildId = opts.buildId ?? readBuildId(path.join(here, '..'));
+  let closeApp: () => Promise<void> = async () => undefined;
+  let listenPort = opts.port ?? Number(process.env.SURFERS_PORT || 4317);
+  const daemon = new DaemonController(buildId, persistentDaemon, {
+    activeCount: () => orch.activeWork().count,
+    onState: (state) => {
+      store.data.daemon = state;
+      store.changed();
+    },
+    onSwap: async (target, { force }) => {
+      if (opts.onSwap) {
+        await opts.onSwap(target, { force });
+        return;
+      }
+      if (force) {
+        const w = orch.activeWork();
+        if (w.tasks.length || w.leads.length) {
+          writeRestartIntent(dataDir, { at: Date.now(), reason: 'swap', tasks: w.tasks, leads: w.leads });
+        }
+      }
+      emitShell('Swap: ' + JSON.stringify({ port: listenPort, buildId: target.buildId }));
+      for (const c of clients) if (!c.writableEnded) c.write('data: swapping\n\n');
+      await new Promise((r) => setTimeout(r, 150));
+      await closeApp();
+      const logDir = process.platform === 'darwin'
+        ? path.join(os.homedir(), 'Library', 'Logs', 'com.heysurfers.mac')
+        : dataDir;
+      let logFd: number | 'ignore' = 'ignore';
+      try {
+        fs.mkdirSync(logDir, { recursive: true });
+        logFd = fs.openSync(path.join(logDir, 'sidecar.log'), 'a');
+      } catch {}
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      delete env.SURFERS_PARENT_PIPE;
+      delete env.AO_PARENT_PIPE;
+      env.SURFERS_DAEMON = '1';
+      env.SURFERS_PORT = String(listenPort);
+      env.SURFERS_TOKEN = token;
+      env.SURFERS_BUILD_ID = target.buildId;
+      if (target.version) env.SURFERS_APP_VERSION = target.version;
+      const child = spawn(target.nodePath, [target.serverPath], {
+        cwd: dataDir,
+        env,
+        detached: true,
+        stdio: ['ignore', logFd, logFd],
+      });
+      child.unref();
+      if (typeof logFd === 'number') {
+        try { fs.closeSync(logFd); } catch {}
+      }
+      process.exit(0);
+    },
+  });
+  orch.isDraining = () => daemon.isDraining();
+  if (buildId || persistentDaemon) store.data.daemon = daemon.getState();
+
   store.onChange(() => {
+    daemon.checkDrain();
     if (pending) return;
     pending = setTimeout(() => {
       pending = null;
@@ -592,7 +759,7 @@ export async function startApp(opts: AppOptions = {}) {
       // A Mac asks with its own dialog; on Windows the app's window shows Windows' picker (not the browser version).
       canPickFolder: process.platform === 'darwin' || (isWin && process.env.SURFERS_PARENT_PIPE === '1'),
       engine: engine.kind,
-      inApp: process.env.SURFERS_PARENT_PIPE === '1',
+      inApp: hasShell(),
       setup: engine.kind !== 'fake' || process.env.SURFERS_SETUP === '1',
       devTools: recorder.built,
       images: imagesOn(),
@@ -861,7 +1028,7 @@ export async function startApp(opts: AppOptions = {}) {
           ccStatus = null;
           claudeForSdk.forget();
         }
-        await agents.install(m[1] as 'grok', { program: b?.program === true }).catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
+        await agents.install(m[1] as 'grok', { program: b?.program === true, upgrade: b?.upgrade === true }).catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
         return agents.view();
       },
     ],
@@ -985,6 +1152,16 @@ export async function startApp(opts: AppOptions = {}) {
     ['PATCH', /^\/api\/settings$/, async (_m, b) => {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
+      if (typeof b.myBrowser === 'boolean') next.myBrowser = b.myBrowser;
+      const egoChanged = typeof b.myBrowserEgoTools === 'boolean' && b.myBrowserEgoTools !== !!next.myBrowserEgoTools;
+      if (egoChanged) next.myBrowserEgoTools = b.myBrowserEgoTools as boolean;
+      const switchBrowser = typeof b.myBrowserApp === 'string' && b.myBrowserApp !== next.myBrowserApp;
+      if (switchBrowser) {
+        if (!listBrowsers().some((x) => x.id === b.myBrowserApp)) throw new HttpError(400, 'That browser is not on this Mac');
+        // The old one closes; the new one starts with its own profile next time crew use it.
+        await macBrowser.stop().catch(() => undefined);
+        next.myBrowserApp = b.myBrowserApp as string;
+      }
       if (b.notify && typeof b.notify === 'object') {
         const n = { ...next.notify };
         for (const k of ['needs', 'ready', 'done'] as const) if (typeof b.notify[k] === 'boolean') n[k] = b.notify[k];
@@ -995,6 +1172,17 @@ export async function startApp(opts: AppOptions = {}) {
       store.data.settings = next;
       store.changed();
       if (modeChanged) appUpdates.modeChanged();
+      // Turning Ego mode on closes Surfers' own Ego Lite, so ego-browser can only reach your everyday one.
+      if (egoChanged && b.myBrowserEgoTools) await macBrowser.stop().catch(() => undefined);
+      if (switchBrowser || egoChanged) tell('computers');
+      if (typeof b.myBrowser === 'boolean') {
+        // Turning it off closes it and takes it away from crew; sign-ins stay in its profile until Forget.
+        if (!b.myBrowser) {
+          await macBrowser.stop().catch(() => undefined);
+          for (const p of store.data.projects) if (p.computer === MY_BROWSER_KEY) await orch.updateProject(p.id, { computer: null });
+        }
+        tell('computers');
+      }
       return next;
     }],
     // 1-step GitHub repo picker & clone from URL.
@@ -1307,6 +1495,44 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/computers\/([\w-]+)\/reset$/, async (m) => sandboxes.resetBrowser(m[1])],
     // Remote computers (BYO VPS / Surfers Cloud paired via E2E Relay).
     ['POST', /^\/api\/computers\/pair$/, async (_m, b) => remoteSandboxes.createPair(typeof b.name === 'string' ? b.name : undefined)],
+    // My browser (experimental). Before the general /api/computers/:id routes, which would take "mac" as an id.
+    ['POST', /^\/api\/computers\/mac\/open$/, async () => {
+      needMyBrowser();
+      // Ego mode: your everyday Ego Lite, as you'd open it yourself (no separate profile, no DevTools).
+      if (egoToolsOn()) return (openEgoLite(findBrowser(EGO_LITE_ID)), { ok: true });
+      await macBrowser.start(true);
+      tell('computers');
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/computers\/mac\/front$/, async () => {
+      needMyBrowser();
+      if (egoToolsOn()) return (openEgoLite(findBrowser(EGO_LITE_ID)), { ok: true });
+      await macBrowser.front();
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/computers\/mac\/stop$/, async () => (await macBrowser.stop(), { ok: true })],
+    ['DELETE', /^\/api\/computers\/mac\/profile$/, async () => (await macBrowser.forget(), { ok: true })],
+    ['GET', /^\/api\/computers\/mac\/frame$/, async (_m, _b, u) => (needOwnScreen(), macBrowser.frame(Number(u.searchParams.get('q')) || 55))],
+    // Ego mode: the crew member's open Task Space, and a screenshot of its tab in front, for the Computer tab.
+    ['GET', /^\/api\/projects\/([\w-]+)\/ego$/, async (m) => {
+      const p = egoProject(m[1]);
+      if (!egoWatch.available()) return { available: false };
+      const spaces = await egoWatch.spaces().catch(() => [] as EgoSpace[]);
+      egoLook(spaces);
+      const space = spaceOf(p, spaces);
+      return { available: true, ...(space ? { space: { id: space.id, name: space.name, ownership: space.ownership } } : {}) };
+    }],
+    ['GET', /^\/api\/projects\/([\w-]+)\/ego\/frame$/, async (m) => {
+      const p = egoProject(m[1]);
+      const space = spaceOf(p, await egoWatch.spaces());
+      if (!space) throw new HttpError(404, `${p.name} has no Space open in Ego Lite right now.`);
+      try {
+        return await egoWatch.frame(space);
+      } catch (e) {
+        throw new HttpError(502, (e as Error).message);
+      }
+    }],
+    ['POST', /^\/api\/computers\/mac\/act$/, async (_m, b) => (needOwnScreen(), macBrowser.act(b as never))],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/allow$/, async (m) => (await remoteSandboxes.allow(m[1]), { ok: true })],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/deny$/, async (m) => (await remoteSandboxes.deny(m[1]), { ok: true })],
     ['PATCH', /^\/api\/computers\/remote\/([\w-]+)$/, async (m, b) => remoteSandboxes.configure(m[1], {
@@ -1369,10 +1595,57 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/link\/dismiss$/, async () => (relayLink.dismissLinkProblem(), relayLink.view())],
     ['DELETE', /^\/api\/relay\/logins\/(apple|google|email)$/, async (m) => (await relayLink.unlink(m[1] as 'apple' | 'google' | 'email'), relayLink.view())],
     ['DELETE', /^\/api\/relay\/devices\/([\w-]+)$/, async (m) => (await relayLink.removeDevice(m[1]), relayLink.view())],
+    // Persistent daemon lifecycle & re-attachable shell IPC (Mac app).
+    ['GET', /^\/api\/daemon\/status$/, async () => ({
+      pid: process.pid,
+      port: listenPort,
+      version: process.env.SURFERS_APP_VERSION,
+      ...daemon.getState(),
+      activeCount: orch.activeWork().count,
+    })],
+    ['POST', /^\/api\/daemon\/stage$/, async (_m, b) => {
+      const nextBuildId = typeof b?.buildId === 'string' ? b.buildId.trim() : '';
+      const nodePath = typeof b?.nodePath === 'string' ? b.nodePath.trim() : '';
+      const serverPath = typeof b?.serverPath === 'string' ? b.serverPath.trim() : '';
+      const version = typeof b?.version === 'string' ? b.version.trim() : undefined;
+      if (!nextBuildId || !nodePath || !serverPath) throw new HttpError(400, 'buildId, nodePath, and serverPath are required');
+      if (!fs.existsSync(nodePath) || !fs.existsSync(serverPath)) throw new HttpError(400, 'Staged daemon files do not exist');
+      return daemon.stage({ buildId: nextBuildId, nodePath, serverPath, version, force: b?.force === true });
+    }],
+    ['POST', /^\/api\/daemon\/restart-now$/, async () => daemon.restartNow()],
+    ['POST', /^\/api\/daemon\/shutdown$/, async () => {
+      setTimeout(() => void closeApp().then(() => process.exit(0)), 50).unref();
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/shell\/command$/, async (_m, b) => {
+      const kind = typeof b?.kind === 'string' ? b.kind : '';
+      if (kind === 'action') {
+        void notifyAction(b.data);
+        return { ok: true };
+      }
+      if (kind === 'update') {
+        appUpdates.report(b.data);
+        return { ok: true };
+      }
+      if (kind === 'picked') {
+        answerShell(typeof b.data === 'string' ? b.data : JSON.stringify(b.data));
+        return { ok: true };
+      }
+      throw new HttpError(400, 'Unknown shell command');
+    }],
   ];
 
   /** One /api call, after the caller has checked who is asking. */
   async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    if (url.pathname === '/api/shell/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(`data: Badge: ${notifier.badge}\n\n`);
+      shellClients.add(res);
+      req.on('close', () => {
+        shellClients.delete(res);
+      });
+      return;
+    }
     if (url.pathname === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('data: changed\n\n');
@@ -1548,7 +1821,7 @@ export async function startApp(opts: AppOptions = {}) {
     }
     if (url.pathname.startsWith('/api/')) {
       // EventSource and <img> cannot send headers, so the event stream and attached files take the token in the query.
-      const inQuery = url.pathname === '/api/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname) || CHAT_FILE_RAW_PATH.test(url.pathname)));
+      const inQuery = url.pathname === '/api/events' || url.pathname === '/api/shell/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname) || CHAT_FILE_RAW_PATH.test(url.pathname)));
       const given = (inQuery && url.searchParams.get('t')) || header(req, 'token');
       if (!given || !safeEqual(String(given), token)) return send(res, 401, { error: 'Missing or wrong token. Open the link the app printed.' });
       return api(req, res, url);
@@ -1582,15 +1855,29 @@ export async function startApp(opts: AppOptions = {}) {
     server.listen(opts.port ?? Number(process.env.SURFERS_PORT || 4317), '127.0.0.1', resolve);
   });
   const port = (server.address() as { port: number }).port;
+  listenPort = port;
   ownOrigin = `http://127.0.0.1:${port}`;
   // No window asked for the state (a server on its own): the chores run a little later anyway.
   if (opts.deferChores) setTimeout(() => runChores(0), 10_000).unref();
   const runtimeFile = path.join(dataDir, 'runtime.json');
   try {
-    fs.writeFileSync(runtimeFile, JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+    fs.writeFileSync(
+      runtimeFile,
+      JSON.stringify({
+        port,
+        token,
+        pid: process.pid,
+        ...(buildId ? { buildId } : {}),
+        ...(persistentDaemon ? { persistent: true } : {}),
+      }),
+      { mode: 0o600 },
+    );
   } catch {}
+  if (persistentDaemon && buildId) cleanOldDaemonBuilds(dataDir, [buildId]);
   mcp.relay = { base: `http://127.0.0.1:${port}/mcp-relay`, secret: relaySecret };
   turnTools.base = `http://127.0.0.1:${port}`;
+  // Auto-resume any tasks interrupted by a planned restart (forced daemon swap or app update).
+  orch.autoResumePlanned();
   // A request from your phone, already opened and checked by relayLink, runs as if this Mac's window sent it.
   // Sandbox screens reach your phone through the relay too (screen-relay.ts), with tickets only that phone can use.
   relayLink.screens = sandboxes;
@@ -1604,6 +1891,35 @@ export async function startApp(opts: AppOptions = {}) {
     return { status: r.status, headers: out, body: Buffer.from(await r.arrayBuffer()) };
   };
   void relayLink.start();
+  closeApp = async () => {
+    if (dockTimer) clearTimeout(dockTimer);
+    daemon.stop();
+    notifier.stop();
+    clearInterval(heartbeat);
+    clearInterval(waitTimer);
+    clearInterval(egoTimer);
+    clearInterval(modelsTimer);
+    orch.stop();
+    usage.stop();
+    claudeUpdates.stop();
+    appUpdates.stop();
+    // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
+    procs.stopAll();
+    relayLink.stop();
+    githubSignIn.cancel();
+    mcp.oauth.stop();
+    for (const c of clients) c.end();
+    for (const c of shellClients) c.end();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    store.close();
+    stateDelta.save(cursorFile, store.data, store.seq, stateFile);
+    recorder.close();
+    try {
+      const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+      if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
+    } catch {}
+  };
   return {
     port,
     token,
@@ -1617,32 +1933,8 @@ export async function startApp(opts: AppOptions = {}) {
     notifier,
     notifyAction,
     appUpdates,
-    async close() {
-      if (dockTimer) clearTimeout(dockTimer);
-      notifier.stop();
-      clearInterval(heartbeat);
-      clearInterval(waitTimer);
-      clearInterval(modelsTimer);
-      orch.stop();
-      usage.stop();
-      claudeUpdates.stop();
-      appUpdates.stop();
-      // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
-      procs.stopAll();
-      relayLink.stop();
-      githubSignIn.cancel();
-      mcp.oauth.stop();
-      for (const c of clients) c.end();
-      server.closeAllConnections();
-      await new Promise((r) => server.close(r));
-      store.close();
-      stateDelta.save(cursorFile, store.data, store.seq, stateFile);
-      recorder.close();
-      try {
-        const cur = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
-        if (cur?.pid === process.pid) fs.unlinkSync(runtimeFile);
-      } catch {}
-    },
+    daemon,
+    close: closeApp,
   };
 }
 

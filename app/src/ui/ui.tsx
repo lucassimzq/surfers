@@ -66,7 +66,6 @@ const PATHS: Record<string, ReactNode> = {
   folder: <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />,
   stop: <rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />,
   tick: <path d="M3.5 8.5l3 3 6-6.5" />,
-  ticks: <><path d="M1.2 8.5l2.7 3L9.4 5" /><path d="M5.6 8.5l2.7 3L14.5 5" /></>,
   clip: <path d="M13 7.6 8.1 12.5a3.1 3.1 0 0 1-4.4-4.4l5.1-5.1a2 2 0 0 1 2.9 2.9l-5 5a.9.9 0 0 1-1.3-1.3l4.5-4.5" />,
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2.2 1.3" /></>,
   pip: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><rect x="7.5" y="7" width="4.5" height="4" rx="1" fill="currentColor" stroke="none" /></>,
@@ -330,9 +329,9 @@ export function stampBefore<T extends { at: number }>(msgs: T[], i: number): str
 }
 
 import { boxOpened } from './box-focus';
-import { clockTime, dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
+import { dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
 import { isMac } from './platform';
-export { clockTime, messageTime };
+export { messageTime };
 
 /**
  * Markdown, GitHub style, so tables, headings, lists and links work.
@@ -583,19 +582,24 @@ function ChoiceCard({ question, choices, state, onChoose }: { question: string; 
   const open = state?.kind === 'open' && !!onChoose;
   const picked = state?.kind === 'answered' ? matchChoice(choices, state.answer) : -1;
   return (
-    <nav className={'choose' + (open ? ' open' : '')} aria-label={question}>
+    <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
       <div className="choose-q">{open && <span className="dot" aria-label="Needs you" />}{question}</div>
-      {choices.map((c, i) => (
-        <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
-          <span className="choice-top">
-            <span className="choice-name">{c.key && <><b>{c.key}</b><span className="choice-sep"> · </span></>}<b>{c.name}</b></span>
-            {c.recommended && <span className="choice-rec">Recommended</span>}
-            {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={15} sw={1.8} /></span>}
-          </span>
-          {c.line && <span className="choice-line">{c.line}</span>}
-        </button>
-      ))}
-      {open && <button type="button" className="choice-else" onClick={(e) => window.dispatchEvent(new CustomEvent('surfers-focus-box', { detail: { from: e.currentTarget } }))}>Something else…</button>}
+      {choices.map((c, i) => {
+        const key = c.key || String.fromCharCode(65 + i);
+        return (
+          <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
+            <span className="choice-key" aria-hidden="true">{key}</span>
+            <span className="choice-body">
+              <span className="choice-top">
+                <span className="choice-name">{c.name}</span>
+                {c.recommended && <span className="choice-rec">Recommended</span>}
+                {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={14} sw={1.9} /></span>}
+              </span>
+              {c.line && <span className="choice-line">{c.line}</span>}
+            </span>
+          </button>
+        );
+      })}
     </nav>
   );
 }

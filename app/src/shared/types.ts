@@ -166,6 +166,10 @@ export interface Project {
   seenAt?: number;
   /** The sandbox computer its agents use: "local:<id>". Empty means the built-in browser only. */
   computer?: string;
+  /** My browser (experimental): sites the owner let this crew member use with their sign-ins, like "linkedin.com". */
+  browserSites?: string[];
+  /** Ego mode: the ids of the Ego Lite Task Spaces this crew member opened, so its Computer tab shows the right one (ego-watch.ts). */
+  egoSpaces?: number[];
   /** Ids of the MCP servers from Settings that this project's agents get. Missing means none. */
   mcp?: string[];
   /** How tasks run shell commands. Missing means DEFAULT_COMMANDS ('all'). */
@@ -421,8 +425,8 @@ export interface FormDraftAnswer {
 
 export interface FormState {
   spec: FormSpec;
-  /** withdrawn: the agent asked a newer form in the same chat. */
-  status: 'open' | 'sent' | 'withdrawn';
+  /** withdrawn: the agent asked a newer form in the same chat. dismissed: you replied in chat instead of submitting. */
+  status: 'open' | 'sent' | 'withdrawn' | 'dismissed';
   draft?: Record<string, FormDraftAnswer>;
   /** Which step you were on, so the phone and the Mac open on the same one. */
   step?: number;
@@ -1172,6 +1176,23 @@ export interface LiveText {
   end?: boolean;
 }
 
+/** Persistent background daemon state (Mac app). Used for drain-then-swap updates without stopping running agents. */
+export interface DaemonState {
+  /** Content hash of the running server+UI build (from build.json). */
+  buildId?: string;
+  /** True when running detached from the Mac window as a persistent background daemon. */
+  persistent?: boolean;
+  /** Set when a newer build is staged and waiting for active turns/jobs to finish before swapping. */
+  pendingUpdate?: {
+    buildId: string;
+    version?: string;
+    stagedAt: number;
+    activeCount: number;
+  };
+  /** True briefly while the daemon is handing off to the newly staged build. */
+  swapping?: boolean;
+}
+
 export interface Snapshot {
   projects: Project[];
   tasks: Task[];
@@ -1201,6 +1222,8 @@ export interface Snapshot {
   claudeCode?: ClaudeCodeState;
   /** Updates of the Mac app itself (app-update.ts): the gear's dot, its card and Settings, About read it. */
   appUpdate?: AppUpdateState;
+  /** Persistent daemon build & pending drain-swap status (Mac app). */
+  daemon?: DaemonState;
   /** Prompts waiting to be sent (queued behind a live turn, paused after Stop/restart, scheduled, or waiting on another task). */
   queued?: QueuedPrompt[];
   /** App-managed background jobs started by tasks (survive across turns and report back on exit). */
@@ -1473,6 +1496,15 @@ export interface AppSettings {
   autoStartDocker?: boolean;
   /** How the Mac app updates itself (app-update.ts). Missing means 'download'. */
   appUpdates?: AppUpdateMode;
+  /** Experimental: My browser, a Chrome on this Mac with your sign-ins that crew can use (mac-browser.ts). */
+  myBrowser?: boolean;
+  /** Which browser My browser uses, by bundle id ("com.brave.Browser"). Missing means the first one found. */
+  myBrowserApp?: string;
+  /**
+   * My browser on Ego Lite: crew drive your everyday Ego Lite (its own sign-ins) with Ego's ego-browser CLI instead of
+   * Surfers' computer_ tools. Only counts while Ego Lite is the picked browser.
+   */
+  myBrowserEgoTools?: boolean;
   /** First-run setup: the one screen and the sidebar's ring (shared/setup.ts). */
   setup?: SetupState;
   /** Which things notify, on this computer and the phone. A missing one is on. */
@@ -1585,8 +1617,10 @@ export interface AgentView {
   retry?: boolean;
   /** The program is on disk but couldn't start (e.g. ENOEXEC after a broken update): offer Try again and Reinstall. */
   broken?: boolean;
-  /** The app is installing the agent's program from the Connect sheet (Claude Code, Grok Build, Gemini CLI), or it failed. */
-  setup?: { state: 'installing' | 'failed'; progress?: number; error?: string; since?: number; note?: string };
+  /** The app is installing or upgrading the agent's program (Claude Code, Grok Build, Gemini CLI), or it failed. */
+  setup?: { state: 'installing' | 'failed'; kind?: 'install' | 'upgrade'; progress?: number; error?: string; since?: number; note?: string };
+  /** A 1-click CLI upgrade is available (e.g. legacy v1 Grok CLI -> Unified Grok Build 2.0). */
+  upgrade?: { label: string; note?: string };
   /**
    * While waiting is 'install', whichever way the program arrives (the app's own download, or the maker's installer):
    * percent when the size is known (0 to 99), when it started (ms), and the installer's latest line when it says one.
@@ -2141,8 +2175,17 @@ export interface SandboxView {
   name: string;
   image: SandboxImage;
   imageName?: string;
-  /** 'local' (Docker on this Mac) or 'remote' (BYO VPS or Surfers Cloud paired via Relay). */
-  location?: 'local' | 'remote';
+  /** 'local' (Docker on this Mac), 'remote' (BYO VPS or Surfers Cloud paired via Relay), or 'mac' (My browser: Chrome on this Mac). */
+  location?: 'local' | 'remote' | 'mac';
+  /** My browser: which browser it runs, like "Google Chrome", and its bundle id. */
+  browser?: string;
+  browserId?: string;
+  /** My browser: the Chromium browsers on this Mac it can use; tested ones are known to work. */
+  browsers?: { id: string; name: string; version?: string; tested?: boolean }[];
+  /** My browser: its profile exists, so sign-ins may be saved in it. */
+  signedIn?: boolean;
+  /** My browser on Ego Lite with "Use Ego's own tools" on: crew drive your everyday Ego Lite with its ego-browser CLI, not Surfers' screen. */
+  egoTools?: boolean;
   /** Rough region reported by the Relay for a remote server, like "Frankfurt, DE". */
   place?: string;
   /** For remote servers waiting for approval: the 2-digit E2E key verification number. */
@@ -2187,6 +2230,8 @@ export interface ComputersView {
   remote?: SandboxView[];
   /** True when this Mac is signed in to Surfers and can mint pairing codes for remote servers. */
   relaySignedIn?: boolean;
+  /** My browser (experimental), when it is turned on in Settings. */
+  mac?: SandboxView;
 }
 /** A device on your account, as Settings, Devices lists it. */
 export interface RelayDeviceView {

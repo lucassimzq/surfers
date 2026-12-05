@@ -1,6 +1,7 @@
-// Project and bot avatars: the 12 Surfers cats, drawn as standard composable SVGs (all 3/4 right, vertical pill eyes
-// and tiny nose, white die-cut sticker border, organic blink) paired with mix-and-match surfer accessories.
-// This file lists the breeds, accessories, name hints and fallback hash so the Mac and the phone stay in lockstep.
+// Project and bot avatars: the 12 Surfers natural ink & fur cats (all 3/4 right, vertical pill eyes,
+// organic blink, calm neutral coats, no accessories).
+// This file lists the breeds, accessories (kept for API compatibility), name hints and fallback hash
+// so the Mac and the phone stay in lockstep.
 
 export type AvatarId = string;
 export type AvatarAccessoryId = string;
@@ -17,20 +18,20 @@ export type AvatarAccessoryDef = {
   name: string;
 };
 
-/** Every cat breed, British Shorthair (the app's own surfer cat) first. */
+/** Every cat breed, British Shorthair first. */
 export const AVATARS: AvatarDef[] = [
-  { id: 'british-shorthair', name: 'British Shorthair', about: 'Cool-headed problem solver', defaultAccessory: 'backwards-cap' },
-  { id: 'calico', name: 'Calico', about: 'Bright ideas and creative work', defaultAccessory: 'hibiscus' },
-  { id: 'maine-coon', name: 'Maine Coon', about: 'Daily planner and quick reminders', defaultAccessory: 'beanie' },
-  { id: 'orange-tabby', name: 'Orange Tabby', about: 'Morning briefings', defaultAccessory: 'sunglasses' },
-  { id: 'siamese', name: 'Siamese', about: 'Inbox summaries and gathering', defaultAccessory: 'straw-hat' },
-  { id: 'tuxedo', name: 'Tuxedo', about: 'Budgets and side quests', defaultAccessory: 'bucket-hat' },
-  { id: 'bombay', name: 'Bombay', about: 'Sharp focus and sprints', defaultAccessory: 'goggles' },
-  { id: 'ragdoll', name: 'Ragdoll', about: 'Calm routines', defaultAccessory: 'seashell' },
-  { id: 'silver-tabby', name: 'Silver Tabby', about: 'Fast lookups and errands', defaultAccessory: 'bandana' },
-  { id: 'bengal', name: 'Bengal', about: 'Upbeat companion', defaultAccessory: 'surfboard' },
-  { id: 'abyssinian', name: 'Abyssinian', about: 'Brainstorms and language practice', defaultAccessory: 'sailor-cap' },
-  { id: 'snow-white', name: 'Turkish Angora', about: 'Check-ins and everyday habits', defaultAccessory: 'lei' },
+  { id: 'british-shorthair', name: 'British Shorthair', about: 'Cool-headed problem solver', defaultAccessory: 'none' },
+  { id: 'calico', name: 'Calico', about: 'Bright ideas and creative work', defaultAccessory: 'none' },
+  { id: 'maine-coon', name: 'Maine Coon', about: 'Daily planner and quick reminders', defaultAccessory: 'none' },
+  { id: 'orange-tabby', name: 'Orange Tabby', about: 'Morning briefings', defaultAccessory: 'none' },
+  { id: 'siamese', name: 'Siamese', about: 'Inbox summaries and gathering', defaultAccessory: 'none' },
+  { id: 'tuxedo', name: 'Tuxedo', about: 'Budgets and side quests', defaultAccessory: 'none' },
+  { id: 'bombay', name: 'Bombay', about: 'Sharp focus and sprints', defaultAccessory: 'none' },
+  { id: 'ragdoll', name: 'Ragdoll', about: 'Calm routines', defaultAccessory: 'none' },
+  { id: 'silver-tabby', name: 'Silver Tabby', about: 'Fast lookups and errands', defaultAccessory: 'none' },
+  { id: 'bengal', name: 'Bengal', about: 'Upbeat companion', defaultAccessory: 'none' },
+  { id: 'abyssinian', name: 'Abyssinian', about: 'Brainstorms and language practice', defaultAccessory: 'none' },
+  { id: 'snow-white', name: 'Turkish Angora', about: 'Check-ins and everyday habits', defaultAccessory: 'none' },
 ];
 
 export const AVATAR_ACCESSORIES: AvatarAccessoryDef[] = [

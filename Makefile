@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-debug start demo dev check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons clean turn-timing ios-test phone \
+.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -79,14 +79,21 @@ version: ## Set the version in the Mac, iPhone and server files: make version VE
 	@test -n "$(VERSION)" || { echo "Current: $$(node scripts/set-version.mjs). Set it with: make version VERSION=0.2.0"; exit 1; }
 	@node scripts/set-version.mjs "$(VERSION)" && echo "Set to $(VERSION). Commit it as \"Release v$(VERSION)\" in a pull request; once it's merged, GitHub builds the release and asks you to approve it."
 
-app-open: mac-tools ## Quit the running app and open the one you built
+app-open: mac-tools ## Reopen the built app (keeps active agents running; pass FORCE=1 to swap immediately with auto-resume)
 	@test -d "$(APP_BUNDLE)" || { echo "No app built yet. Run: make app-dev"; exit 1; }
+	@if [ "$(FORCE)" = "1" ]; then \
+		d="$${SURFERS_DATA_DIR:-$$HOME/Library/Application Support/Surfers}"; \
+		mkdir -p "$$d" && touch "$$d/force-restart.flag"; \
+	fi
 	@sh scripts/app-quit.sh
 	open "$(APP_BUNDLE)"
 	@echo "Opened Surfers. Server log: ~/Library/Logs/com.heysurfers.mac/sidecar.log"
 
+app-stop: mac-tools ## Quit Surfers and stop the background daemon
+	@STOP_DAEMON=1 sh scripts/app-quit.sh
+
 app-debug: mac-tools build ## Debug build in this terminal, with the server's output shown here
-	OUT="$$($(APP)/src-tauri/scripts/build.sh debug)" && EXE="$$(echo "$$OUT" | tail -1)" && test -n "$$EXE" && sh scripts/app-quit.sh && "$$EXE"
+	OUT="$$($(APP)/src-tauri/scripts/build.sh debug)" && EXE="$$(echo "$$OUT" | tail -1)" && test -n "$$EXE" && STOP_DAEMON=1 sh scripts/app-quit.sh && "$$EXE"
 
 ##@ Browser version (no Mac app)
 
@@ -140,13 +147,19 @@ relay/.dev.vars:
 
 ##@ Checks
 
-check: typecheck test relay-check ## Typecheck and tests (app and relay), run before pushing
+check: typecheck test relay-check style-check ## Typecheck and tests (app and relay), run before pushing
+
+style-check: ## Fail if styles.css uses a font size, radius or hex colour outside the design scale
+	node scripts/style-scale-check.mjs
 
 local-models-e2e: build ## Image models on this Mac on the fake engine: browse, install, pick for a project, image in chat (needs Playwright)
 	cd $(APP) && node test/local-models-e2e.mjs
 
 devices-e2e: build ## Sandboxes end to end: real Docker, screen, agents using it (needs Docker, Playwright)
 	cd $(APP) && node test/computers-e2e.mjs
+
+my-browser-e2e: build ## My browser (experimental): turn it on, give it to crew, open it, live pane (needs Chrome, Playwright; Chrome runs headless)
+	cd $(APP) && node test/my-browser-e2e.mjs
 
 offline-e2e: build ## Sandboxes stay listed as Offline when Docker or OrbStack is closed, with a stand-in docker (needs Playwright, no Docker)
 	cd $(APP) && node test/sandbox-offline-e2e.mjs
@@ -280,10 +293,10 @@ $(APP)/node_modules/.installed: $(APP)/package-lock.json
 
 install: $(APP)/node_modules/.installed
 
-# Builds from source get developer mode (Settings, Developer). A public release build would leave build.json out.
+# Builds from source get developer mode (Settings, Developer) and a content-hashed buildId for daemon drain-swap.
 build: install
 	$(NPM) run build
-	echo '{"devTools":true}' > $(APP)/dist/build.json
+	node scripts/build-id.mjs $(APP)/dist --dev-tools >/dev/null
 
 typecheck: install
 	$(NPM) run typecheck

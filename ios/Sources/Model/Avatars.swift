@@ -1,35 +1,35 @@
 import Foundation
 
-/// One of the 12 Surfers cat breeds, drawn natively as a standard vector sticker (CatAvatar.swift).
+/// One of the 12 Surfers natural ink & fur cat breeds, drawn natively as a clean vector (CatAvatar.swift).
 struct AvatarFace: Hashable, Identifiable {
     let id: String
     let name: String
     let defaultAccessory: String
 }
 
-/// One mix-and-match surfer accessory (or "none" for a bare cat).
+/// Kept for snapshot/API compatibility; cats render without accessories.
 struct AvatarAccessory: Hashable, Identifiable {
     let id: String
     let name: String
 }
 
-/// The same rules as the Mac (app/src/shared/avatars.ts there): the same 12 cat breeds, 13 accessory options,
+/// The same rules as the Mac (app/src/shared/avatars.ts there): the same 12 cat breeds, 13 accessory IDs,
 /// the same guess from the name and the same pick for a project without one.
 enum Avatars {
-    /// Every cat breed, British Shorthair (the app's own surfer cat) first.
+    /// Every cat breed, British Shorthair first.
     static let all: [AvatarFace] = [
-        AvatarFace(id: "british-shorthair", name: "British Shorthair", defaultAccessory: "backwards-cap"),
-        AvatarFace(id: "calico", name: "Calico", defaultAccessory: "hibiscus"),
-        AvatarFace(id: "maine-coon", name: "Maine Coon", defaultAccessory: "beanie"),
-        AvatarFace(id: "orange-tabby", name: "Orange Tabby", defaultAccessory: "sunglasses"),
-        AvatarFace(id: "siamese", name: "Siamese", defaultAccessory: "straw-hat"),
-        AvatarFace(id: "tuxedo", name: "Tuxedo", defaultAccessory: "bucket-hat"),
-        AvatarFace(id: "bombay", name: "Bombay", defaultAccessory: "goggles"),
-        AvatarFace(id: "ragdoll", name: "Ragdoll", defaultAccessory: "seashell"),
-        AvatarFace(id: "silver-tabby", name: "Silver Tabby", defaultAccessory: "bandana"),
-        AvatarFace(id: "bengal", name: "Bengal", defaultAccessory: "surfboard"),
-        AvatarFace(id: "abyssinian", name: "Abyssinian", defaultAccessory: "sailor-cap"),
-        AvatarFace(id: "snow-white", name: "Turkish Angora", defaultAccessory: "lei"),
+        AvatarFace(id: "british-shorthair", name: "British Shorthair", defaultAccessory: "none"),
+        AvatarFace(id: "calico", name: "Calico", defaultAccessory: "none"),
+        AvatarFace(id: "maine-coon", name: "Maine Coon", defaultAccessory: "none"),
+        AvatarFace(id: "orange-tabby", name: "Orange Tabby", defaultAccessory: "none"),
+        AvatarFace(id: "siamese", name: "Siamese", defaultAccessory: "none"),
+        AvatarFace(id: "tuxedo", name: "Tuxedo", defaultAccessory: "none"),
+        AvatarFace(id: "bombay", name: "Bombay", defaultAccessory: "none"),
+        AvatarFace(id: "ragdoll", name: "Ragdoll", defaultAccessory: "none"),
+        AvatarFace(id: "silver-tabby", name: "Silver Tabby", defaultAccessory: "none"),
+        AvatarFace(id: "bengal", name: "Bengal", defaultAccessory: "none"),
+        AvatarFace(id: "abyssinian", name: "Abyssinian", defaultAccessory: "none"),
+        AvatarFace(id: "snow-white", name: "Turkish Angora", defaultAccessory: "none"),
     ]
 
     static let accessories: [AvatarAccessory] = [
@@ -97,7 +97,7 @@ enum Avatars {
 extension Project {
     /// Its face: the one it picked, or one from its id.
     var avatarId: String { Avatars.isFace(avatar) ? avatar! : Avatars.fromId(id) }
-    /// Its surfer accessory: its explicit pick (including "none"), else the breed's default.
+    /// Kept for compatibility; cats render without accessories.
     var avatarAccessoryId: String {
         if let acc = avatarAccessory, Avatars.isAccessory(acc) { return acc }
         return Avatars.defaultAccessory(for: avatarId)

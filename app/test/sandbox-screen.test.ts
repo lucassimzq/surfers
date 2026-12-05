@@ -121,7 +121,7 @@ describe('new sandboxes', () => {
   const file = dockerfile('chromium');
   it('run the same keep-up script from surfers-start, so the display is restarted if it exits', () => {
     expect(file).toContain("cat > /usr/local/bin/surfers-screen <<'EOF'\n#!/bin/sh\n" + KEEP_SCREEN_UP + 'EOF');
-    expect(file).toMatch(/while true; do \/usr\/local\/bin\/surfers-screen; sleep 5; done/);
+    expect(file).toMatch(/while true; do \/usr\/local\/bin\/surfers-screen; sleep 30; done/);
   });
   it("can't pile up Chromium's leftover metrics files, crash dumps or core files", () => {
     expect(file).toContain('RUN touch /home/agent/.chromium/BrowserMetrics /home/agent/.chromium/DeferredBrowserMetrics');

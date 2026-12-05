@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Message, Project, PullRequest, Task } from '../shared/types';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import { COMPUTER_LIVE_MS, usingComputer } from '../shared/groups';
-import { prPillTone, prStatus } from '../shared/pr-status';
 import { chatArtifacts } from '../shared/chat-artifacts';
 import { replyText } from '../shared/reply-text';
 import type { Ctx } from './App';
 import { SandboxScreen, clearComputerHandoff, resolveComputer, useComputerHandoff, useComputers, useProjectComputer } from './computers';
-import { Icon, clockTime, stampLabel, when } from './ui';
+import { Icon, when } from './ui';
 import { recall, remember } from './storage';
 import { Avatar, CaptainAvatar } from './avatar';
 
@@ -15,18 +14,6 @@ import { Avatar, CaptainAvatar } from './avatar';
  * What bot chats and group chats share: a Slack-like feed where everyone posts from the left with a face and a name,
  * work (a task, or a group's thread) as a card with small count pills, and a panel on the right that opens it.
  */
-
-/** A sender's face, name and time over the first of their messages in a row. */
-export function FeedHead({ face, name, at, note }: { face: ReactNode; name: string; at?: number; note?: ReactNode }) {
-  return (
-    <div className="feed-head">
-      <span className="feed-face">{face}</span>
-      <b>{name}</b>
-      {at ? <span className="faint" title={stampLabel(at)}>{clockTime(at)}</span> : null}
-      {note}
-    </div>
-  );
-}
 
 /** You, the captain, in a feed. */
 export function YouFace({ size = 28 }: { size?: number }) {
@@ -73,45 +60,26 @@ export function countsOf(tasks: Task[], messages: Message[], prs: PullRequest[])
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
-/** "2 pull requests · 1 ready, 1 merged" */
-function prTip(prs: PullRequest[]): string {
-  const by = new Map<string, number>();
-  for (const r of prs) by.set(prStatus(r), (by.get(prStatus(r)) || 0) + 1);
-  return `${plural(prs.length, 'pull request')} · ${[...by].map(([w, n]) => `${n} ${w.toLowerCase()}`).join(', ')}`;
-}
-
 /**
- * Small pills under a task or thread, like reactions in a team chat: a question waiting on you, pull requests,
- * artifacts, images, progress and a live computer. Each says more on hover; a click opens the work (or the computer
- * screen directly for the live computer pill).
+ * The one count on a closed thread strip: how far the Fixed and left list is, and only while the work is running.
+ * Pull requests, pages and the computer open with the thread, so they are not repeated here.
  */
-export function CountPills({ c, onOpen, onComputer }: { c: Counts; onOpen: () => void; onComputer?: () => void }) {
-  const items: { key: string; tip: string; cls?: string; body: ReactNode; onClick?: () => void }[] = [];
-  if (c.asks) items.push({ key: 'ask', cls: 'ask', tip: c.asks, body: <><Icon name="circle-help" size={13} />Asks you</> });
-  if (c.prs.length) {
-    const tone = prPillTone(c.prs);
-    items.push({ key: 'pr', tip: prTip(c.prs), body: <><Icon name={tone === 'merged' ? 'merged' : 'pr'} size={13} className={tone ? 'pr-ic-' + tone : undefined} />{c.prs.length}</> });
-  }
-  if (c.artifacts) items.push({ key: 'art', cls: 'art', tip: plural(c.artifacts, 'artifact'), body: <><Icon name="page" size={13} />{c.artifacts}</> });
-  if (c.images) items.push({ key: 'img', cls: 'img', tip: plural(c.images, 'image'), body: <><Icon name="image" size={13} />{c.images}</> });
-  if (c.total) items.push({ key: 'done', cls: c.done === c.total ? 'done' : '', tip: c.done === c.total ? 'All done' : `Progress ${c.done} of ${c.total}`, body: <><ProgressRing done={c.done} total={c.total} />{c.done}/{c.total}</> });
-  if (c.computer) items.push({ key: 'pc', tip: `On ${c.computer} now · watch`, body: <><span className="g-livedot" aria-hidden="true" /><Icon name="monitor" size={13} /></>, onClick: onComputer });
-  if (!items.length) return null;
+export function CountPills({ c, working, onOpen }: { c: Counts; working?: boolean; onOpen: () => void }) {
+  if (!working || !c.total) return null;
+  const tip = c.done === c.total ? 'All done' : `Progress ${c.done} of ${c.total}`;
   return (
     <span className="cpills">
-      {items.map((x) => (
-        <button
-          key={x.key}
-          type="button"
-          className={'cpill' + (x.cls ? ' ' + x.cls : '')}
-          data-tip={x.tip}
-          data-cpill={x.key}
-          aria-label={x.tip}
-          onClick={(e) => (e.stopPropagation(), (x.onClick || onOpen)())}
-        >
-          {x.body}
-        </button>
-      ))}
+      <button
+        type="button"
+        className={'cpill' + (c.done === c.total ? ' done' : '')}
+        data-tip={tip}
+        data-cpill="done"
+        aria-label={tip}
+        onClick={(e) => (e.stopPropagation(), onOpen())}
+      >
+        <ProgressRing done={c.done} total={c.total} />
+        {c.done}/{c.total}
+      </button>
     </span>
   );
 }
@@ -128,22 +96,19 @@ export function ProgressRing({ done, total, size = 13 }: { done: number; total: 
   );
 }
 
-/** A speech bubble with the reply count and when the last one came, under a card, opening it. Words in the tip. */
-export function RepliesLine({ faces, replies, lastAt, fresh, open, onOpen }: { faces?: ReactNode; replies: number; lastAt: number; fresh?: number; open?: boolean; onOpen: () => void }) {
+/** One line under a thread: "2 replies", and a number badge when some are unread. The time stays in the tip. */
+export function RepliesLine({ replies, lastAt, fresh, open, onOpen }: { replies: number; lastAt: number; fresh?: number; open?: boolean; onOpen: () => void }) {
+  const label = replies ? plural(replies, 'reply', 'replies') : 'Open';
   return (
     <button
       className="g-replies"
       onClick={onOpen}
       aria-expanded={open}
-      aria-label={`${plural(replies, 'reply', 'replies')}${fresh ? `, ${fresh} new` : ''}${lastAt > 0 ? `, last ${when(lastAt)}` : ''}, open`}
-      data-tip={replies ? `${plural(replies, 'reply', 'replies')}${lastAt > 0 ? ` · last ${when(lastAt)}` : ''}` : undefined}
+      aria-label={`${label}${fresh ? `, ${fresh} new` : ''}${lastAt > 0 ? `, last ${when(lastAt)}` : ''}, open`}
+      data-tip={replies && lastAt > 0 ? `Last ${when(lastAt)}` : undefined}
     >
-      {faces}
-      {replies ? <><Icon name="message-square" size={14} className="g-replies-ic" /><b>{replies}</b></> : <b>Open</b>}
-      {/* "3 new", not a bare 3: it sat next to the reply count and read as the same number twice. */}
-      {fresh ? <span className="nb">{fresh} new</span> : null}
-      {lastAt > 0 && <span className="faint">{when(lastAt)}</span>}
-      <Icon name="fwd" size={14} className="g-replies-chev" />
+      <b>{label}</b>
+      {fresh ? <span className="nb" aria-label={fresh === 1 ? '1 new' : `${fresh} new`}>{fresh > 99 ? '99+' : fresh}</span> : null}
     </button>
   );
 }
@@ -330,7 +295,7 @@ export function PanelComputer({ ctx, bot, tasks, others, onBot, onLarge }: {
             handoff={handoff}
             onHandoffDone={() => setDriving(false)}
           />
-          {((running && !handoff) || onLarge) && (
+          {!computer.sandbox?.egoTools && ((running && !handoff) || onLarge) && (
             <div className="pn-acts">
               {running && !handoff && (
                 <button className="btn small quiet" aria-pressed={driving} onClick={() => setDriving((d) => !d)}>

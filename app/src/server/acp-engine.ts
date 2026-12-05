@@ -87,10 +87,12 @@ export function acpModels(resp: any): AgentModel[] {
   return models.filter((m) => m.id).map((m) => ({ ...m, label: prettyModel(m.label), efforts, ...(current ? { defaultEffort: current } : {}) }));
 }
 
-/** "grok-4.6" → "Grok 4.6", "gemini-3.1-pro-preview" → "Gemini 3.1 Pro Preview". Names that already read well stay. */
+/** "grok-4.6" → "Grok 4.6", "anthropic/claude-sonnet-5" → "Claude Sonnet 5", "gemini-3.1-pro-preview" → "Gemini 3.1 Pro Preview". Names that already read well stay. */
 export function prettyModel(s: string): string {
-  if (/\s/.test(s) || !/^[a-z]/.test(s)) return s;
-  return s
+  if (/\s/.test(s)) return s;
+  const base = s.includes('/') ? s.split('/').pop() || s : s;
+  if (!/^[a-z]/.test(base)) return base;
+  return base
     .split('-')
     .map((w) => (/^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1)))
     .join(' ');
@@ -210,8 +212,8 @@ export class AcpEngine implements Engine {
     const bin = await this.setup.find();
     if (!bin) throw new Error(`${this.label} isn’t installed on this ${MAC}. In Settings, Agents and models, choose Install.`);
     if (this.setup.agent === 'gemini' && !req.agentKey) throw new Error('Gemini needs an API key. Add one in Settings, Agents and models.');
-    // Antigravity on your Google AI plan leaves the key out, so the plan is what it uses.
-    const plan = this.setup.agent === 'antigravity' && !!(await this.setup.signedIn?.());
+    // Antigravity and Grok on your plan leave the API key out, so the plan (and its full model list) is what they use.
+    const plan = (this.setup.agent === 'antigravity' || this.setup.agent === 'grok') && !!(await this.setup.signedIn?.());
     const key = plan ? undefined : req.agentKey;
     if (this.setup.agent === 'antigravity' && !plan && !key) throw new Error('Antigravity isn’t signed in. In Settings, Agents and models, sign in with Google or add a Gemini API key.');
     const rpc = new RpcProcess(bin, acpArgs(this.setup.agent, req), { cwd, env: this.env(key, req.env), jsonrpcField: true, procs: this.procs, ...o });
@@ -347,8 +349,11 @@ export class AcpEngine implements Engine {
         sessionId = String(s?.sessionId || '');
         if (!sessionId) return { error: `${this.label} didn’t start a conversation.` };
       }
-      if (this.setup.agent === 'grok' && EFFORT_IDS.has(req.effort)) {
-        await rpc.request('session/set_config_option', { sessionId, configId: 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
+      if (this.setup.agent === 'grok') {
+        const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
+        const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
+        if (req.model) await rpc.request('session/set_config_option', { sessionId, configId: optId('model', 'model') || 'model', value: req.model }, 15_000).catch(() => undefined);
+        if (EFFORT_IDS.has(req.effort)) await rpc.request('session/set_config_option', { sessionId, configId: optId('thought_level', 'reasoning_effort') || 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
       }
       if (this.setup.agent === 'antigravity') {
         // agy takes its model, effort and auto mode per session.

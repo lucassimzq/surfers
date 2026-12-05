@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
 import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubAppStatus, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
 import { DEFAULT_EFFORT, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
-import { accessoryName, accessoryOf, avatarName, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarAccessoryId, type AvatarId } from '../shared/avatars';
+import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarId } from '../shared/avatars';
 import { hasDirectChat, unassignedOnGroupDelete } from '../shared/active-chats';
-import { AccessoryGrid, Avatar, AvatarGrid } from './avatar';
+import { Avatar, AvatarGrid } from './avatar';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -214,13 +214,14 @@ export function RepoAttachPicker({
  * setup stays effortless; dev crew can expand to pick or clone a repo in one step.
  */
 /** What you typed in New crew member or New group, kept when the dialog closes without adding, for the next time it opens. */
-const botDraft: { name: string; job: string; picked: AvatarId | null; pickedAcc: AvatarAccessoryId | null } = { name: '', job: '', picked: null, pickedAcc: null };
+const botDraft: { name: string; job: string; picked: AvatarId | null } = { name: '', job: '', picked: null };
 const groupDraft: { name: string; about: string; members: string[] } = { name: '', about: '', members: [] };
 
 export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing?: boolean; onClose: () => void; onCreated: (p: Project) => void }) {
   const [name, setName] = useState(botDraft.name);
   const [job, setJob] = useState(botDraft.job);
   const [faces, setFaces] = useState(false);
+  const [more, setMore] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
   const [reposOpen, setReposOpen] = useState(false);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -231,8 +232,7 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
   const { agent, model, effort } = pick || { agent: def, model: first?.id || '', effort: pickEffort(first, DEFAULT_EFFORT) };
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<AvatarId | null>(botDraft.picked);
-  const [pickedAcc, setPickedAcc] = useState<AvatarAccessoryId | null>(botDraft.pickedAcc);
-  useEffect(() => void Object.assign(botDraft, { name, job, picked, pickedAcc }), [name, job, picked, pickedAcc]);
+  useEffect(() => void Object.assign(botDraft, { name, job, picked }), [name, job, picked]);
   // Esc with the face or model picker open closes that picker only, one layer per Esc (escape.ts).
   useEscape(faces || runsOpen, () => {
     if (runsOpen) setRunsOpen(false);
@@ -240,7 +240,6 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
     return true;
   });
   const avatar = picked || suggestAvatar(name + ' ' + job);
-  const accessory = pickedAcc || defaultAccessoryOf(avatar);
   const create = async () => {
     if (!name.trim() || busy) return;
     setBusy(true);
@@ -254,9 +253,8 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         model,
         effort,
         avatar,
-        ...(pickedAcc ? { avatarAccessory: pickedAcc } : {}),
       });
-      Object.assign(botDraft, { name: '', job: '', picked: null, pickedAcc: null });
+      Object.assign(botDraft, { name: '', job: '', picked: null });
       onCreated(made);
     });
     setBusy(false);
@@ -266,20 +264,12 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
       <h1>New crew member</h1>
       <div className="nb-face">
         <button type="button" className="nb-face-btn" aria-label="Change face" aria-expanded={faces} onClick={() => setFaces(!faces)}>
-          <Avatar id={avatar} accessory={accessory} size={72} bump={`${avatar}:${accessory}`} />
+          <Avatar id={avatar} size={56} bump={avatar} />
         </button>
-        <span className="nb-face-t">
-          <b>{avatarName(avatar)}{accessory !== 'none' ? ` · ${accessoryName(accessory)}` : ''}</b>
-          <span className="muted">{picked || pickedAcc ? 'Your pick' : name.trim() ? 'Picked from the name' : 'Changes with the name'} · <button type="button" className="linkbtn inline" onClick={() => setFaces(!faces)}>{faces ? 'Done' : 'Change'}</button></span>
-        </span>
       </div>
       {faces && (
         <div className="nb-faces">
-          <AvatarGrid value={avatar} accessory={pickedAcc || undefined} size={40} labels={false} cols={6} onPick={(a) => setPicked(a)} />
-          <div className="pn-pick-acc">
-            <span className="pn-pick-lbl">Accessory</span>
-            <AccessoryGrid avatar={avatar} value={accessory} onPick={(a) => setPickedAcc(a)} />
-          </div>
+          <AvatarGrid value={avatar} size={40} labels={false} cols={6} onPick={(a) => setPicked(a)} />
         </div>
       )}
       <div className="group">
@@ -293,18 +283,6 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         </div>
       </div>
       <div className="group">
-        <div className="grow" data-runs-on>
-          <AgentMark id={agent} />
-          <span className="frow-name"><b>Runs on {agentLabel(agent)}</b><span>{modelName(agent, model, modelsOf(agents.view, agent)) + (agent === def ? ' · your default' : '')}</span></span>
-          <button type="button" className="btn small quiet" aria-expanded={runsOpen} onClick={() => setRunsOpen(!runsOpen)}>{runsOpen ? 'Done' : 'Change'}</button>
-        </div>
-      </div>
-      {runsOpen && (
-        <div className="np-agent">
-          <AgentModelFields view={agents.view} agent={agent} model={model} effort={effort} onChange={setPick} idPrefix="np" folded={false} />
-        </div>
-      )}
-      <div className="group">
         <div className="grow">
           <Icon name="folder" size={16} sw={1.4} />
           <span className="frow-name">
@@ -317,6 +295,23 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         </div>
       </div>
       {reposOpen && <RepoAttachPicker ctx={ctx} folders={folders} onChange={setFolders} />}
+      <button type="button" className="linkbtn nb-more" aria-expanded={more} onClick={() => setMore((v) => !v)}>{more ? 'Fewer options' : 'More options'}</button>
+      {more && (
+        <>
+          <div className="group">
+            <div className="grow" data-runs-on>
+              <AgentMark id={agent} />
+              <span className="frow-name"><b>Runs on {agentLabel(agent)}</b><span>{modelName(agent, model, modelsOf(agents.view, agent)) + (agent === def ? ' · your default' : '')}</span></span>
+              <button type="button" className="btn small quiet" aria-expanded={runsOpen} onClick={() => setRunsOpen(!runsOpen)}>{runsOpen ? 'Done' : 'Change'}</button>
+            </div>
+          </div>
+          {runsOpen && (
+            <div className="np-agent">
+              <AgentModelFields view={agents.view} agent={agent} model={model} effort={effort} onChange={setPick} idPrefix="np" folded={false} />
+            </div>
+          )}
+        </>
+      )}
       <div className="actions">
         <button className="btn quiet" onClick={onClose}>Cancel</button>
         <button className="btn" disabled={!name.trim() || busy} onClick={() => void create()}>Add to crew</button>
@@ -644,7 +639,7 @@ export function ClaudeCodeUpdate({ ctx }: { ctx: Ctx }) {
     <div className="group" style={{ marginTop: 8 }}>
       <div className={'grow' + (busy ? '' : ' mcp-warn')}>
         <span className="frow-name" style={{ whiteSpace: 'normal' }}>
-          <b className={'acct-status ' + (busy ? 'work' : 'need')}>{busy ? 'Updating Claude Code' : 'Claude Code update available'}</b>
+          <b className={busy ? 'acct-status work' : undefined}>{busy ? 'Updating Claude Code' : 'Claude Code update available'}</b>
           <span>{busy ? `Updating${u?.latest ? ' to ' + u.latest : ''}${u && INSTALL_WORD[u.install] ? ' with ' + INSTALL_WORD[u.install] : ''}…` : `${u!.current} → ${u!.latest}` + (u!.canUpdate ? '' : '. Update it the way you installed it.')}</span>
         </span>
         {busy ? <span className="faint" style={{ fontSize: 13 }}>Updating…</span> : u!.canUpdate && <button className="btn small" onClick={update}>Update</button>}

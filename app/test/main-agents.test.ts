@@ -9,7 +9,7 @@ import { AcpEngine, acpArgs, acpModels, acpStep, permissionFor, prettyModel } fr
 import { AgentRouter, type Engine, type TurnRequest } from '../src/server/engine';
 import { TurnToolServer } from '../src/server/turn-tools';
 import { pickEffort, pickModel, type AgentModel } from '../src/shared/types';
-import { FAKE_MODELS } from '../src/server/agents';
+import { FAKE_MODELS, grokAuthForget, grokPlanSignedIn, grokVersion, isLegacyGrokVersion } from '../src/server/agents';
 import { MAC } from '../src/server/platform';
 
 // Skipped on Windows for now: expects Mac paths.
@@ -188,6 +188,8 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     ] })).toEqual([{ id: 'grok-4.6', label: 'Grok 4.6', efforts: ['low', 'medium'], defaultEffort: 'medium' }]);
     expect(acpModels({ models: { availableModels: [{ modelId: 'gemini-3.1-pro-preview', name: 'gemini-3.1-pro-preview' }] } })).toEqual([{ id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro Preview', efforts: [] }]);
     expect(prettyModel('Gemini 3 Flash')).toBe('Gemini 3 Flash');
+    expect(prettyModel('anthropic/claude-sonnet-5')).toBe('Claude Sonnet 5');
+    expect(prettyModel('openai/gpt-6.2-sol')).toBe('Gpt 6.2 Sol');
   });
 
   it.skipIf(WIN)("names permission questions the way the app's rules do", () => {
@@ -228,8 +230,57 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     const sNew = log.calls.find((c: any) => c.method === 'session/new').params;
     expect(sNew._meta).toEqual({ rules: 'Be brief.' });
     expect(sNew.mcpServers[0]).toMatchObject({ type: 'http', name: 'surfers' });
-    expect(log.calls.find((c: any) => c.method === 'session/set_config_option').params).toEqual({ sessionId: 'ses_new', configId: 'reasoning_effort', value: 'high' });
+    expect(log.calls.filter((c: any) => c.method === 'session/set_config_option').map((c: any) => c.params)).toEqual([
+      { sessionId: 'ses_new', configId: 'model', value: 'grok-4.6' },
+      { sessionId: 'ses_new', configId: 'reasoning_effort', value: 'high' },
+    ]);
     expect(tt.size).toBe(0);
+  });
+
+  it('prefers Grok plan sign-in over a saved xAI API key, and falls back to the key when signed out', async () => {
+    let signed = true;
+    const g = new AcpEngine({ agent: 'grok', find: async () => ACP, dataDir: tmp, signedIn: async () => signed }, tt);
+    const log1 = path.join(tmp, 'grok-plan.json');
+    process.env.FAKE_ACP_LOG = log1;
+    expect((await g.run(request({ model: 'anthropic/claude-sonnet-5', agentKey: 'xai-saved' }).req)).sessionId).toBe('ses_new');
+    expect(readLog(log1).env.XAI_API_KEY).toBeNull();
+    signed = false;
+    const log2 = path.join(tmp, 'grok-key.json');
+    process.env.FAKE_ACP_LOG = log2;
+    expect((await g.run(request({ model: 'grok-4.7', agentKey: 'xai-saved' }).req)).sessionId).toBe('ses_new');
+    expect(readLog(log2).env.XAI_API_KEY).toBe('xai-saved');
+  });
+
+  it('detects legacy v1 Grok CLI versions vs Unified 2.0 (even with stale version.json)', () => {
+    const grokHome = path.join(tmp, 'grok-home');
+    fs.mkdirSync(grokHome, { recursive: true });
+    fs.writeFileSync(path.join(grokHome, 'version.json'), JSON.stringify({ version: '1.0.104' }));
+    expect(grokVersion(undefined, { GROK_HOME: grokHome })).toBe('1.0.104');
+    expect(isLegacyGrokVersion('1.0.104')).toBe(true);
+    // After upgrading to Unified 2.0, agent-host-version.json and the symlink override stale version.json.
+    fs.writeFileSync(path.join(grokHome, 'agent-host-version.json'), JSON.stringify({ version: '2.0.13' }));
+    expect(grokVersion(undefined, { GROK_HOME: grokHome })).toBe('2.0.13');
+    expect(isLegacyGrokVersion('2.0.13')).toBe(false);
+    expect(isLegacyGrokVersion(undefined)).toBe(false);
+  });
+
+  it.skipIf(WIN)('checks Unified 2.0 sign-in via `grok whoami` instead of stale legacy auth.json', async () => {
+    const grokHome = path.join(tmp, 'grok-home-auth');
+    const dl = path.join(grokHome, 'downloads');
+    const binDir = path.join(grokHome, 'bin');
+    fs.mkdirSync(dl, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(grokHome, 'auth.json'), '{}'); // stale legacy v1 auth
+    const target = path.join(dl, 'agent-host-2.0.13-macos-aarch64');
+    const link = path.join(binDir, 'grok');
+    fs.writeFileSync(target, '#!/bin/sh\necho "Not logged in"\n', { mode: 0o755 });
+    fs.symlinkSync(target, link);
+    grokAuthForget();
+    expect(grokVersion(link, { GROK_HOME: grokHome })).toBe('2.0.13');
+    expect(await grokPlanSignedIn(link, false, { GROK_HOME: grokHome })).toBe(false);
+    fs.writeFileSync(target, '#!/bin/sh\necho "alice@example.com"\n', { mode: 0o755 });
+    grokAuthForget();
+    expect(await grokPlanSignedIn(link, false, { GROK_HOME: grokHome })).toBe(true);
   });
 
   it('loads the session it was given without replaying old messages, and starts a new one when that is gone', async () => {

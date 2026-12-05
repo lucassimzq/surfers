@@ -16,6 +16,16 @@ struct FormChatCard: View {
             switch form.status {
             case "withdrawn":
                 Text("\(form.spec.title): replaced by a newer form.").font(.footnote).foregroundStyle(Theme.ink3)
+            case "dismissed":
+                HStack(spacing: 8) {
+                    Text("\(form.spec.title) · answered in chat").font(.footnote).foregroundStyle(Theme.ink3)
+                    if !closed {
+                        Button("Open") { open = true }
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Theme.ink2)
+                    }
+                }
+                .sheet(isPresented: $open) { FormSheet(messageId: message.id) }
             case "sent":
                 sent(form)
             default:

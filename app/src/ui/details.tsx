@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Folder, Project, Snapshot } from '../shared/types';
 import { COMMAND_MODES, DEFAULT_COMMANDS, agentLabel } from '../shared/types';
 import { accessoryOf, avatarOf } from '../shared/avatars';
-import { AccessoryGrid, AvatarGrid, ProjectAvatar } from './avatar';
+import { AvatarGrid, ProjectAvatar } from './avatar';
 import type { Ctx } from './App';
 import { api, type ApiError } from './api';
 import { useEscape } from './escape';
@@ -68,11 +68,7 @@ export function PanelId({ ctx, project, line }: { ctx: Ctx; project: Project; li
           }}
         >
           <div className="pn-pick-grid">
-            <AvatarGrid value={id} accessory={project.avatarAccessory} size={36} labels={false} cols={6} onPick={(avatar) => void patchProject(ctx, project.id, { avatar })} />
-          </div>
-          <div className="pn-pick-acc">
-            <span className="pn-pick-lbl">Accessory</span>
-            <AccessoryGrid avatar={id} value={acc} onPick={(avatarAccessory) => void patchProject(ctx, project.id, { avatarAccessory })} />
+            <AvatarGrid value={id} size={36} labels={false} cols={6} onPick={(avatar) => void patchProject(ctx, project.id, { avatar })} />
           </div>
         </div>
       )}
@@ -177,6 +173,7 @@ export function ProjectSettings({
   onSkill?: (id: string) => void;
 }) {
   const [page, setPage] = useState<Page | null>(null);
+  const [advanced, setAdvanced] = useState(false);
   const [commitAs] = useCommitAs(project);
   // The task open in the chat, when it is one of this project's: Usage is about it. Else about the lead or the bot.
   const use = usageOf(project, ctx.snap.tasks.find((t) => t.id === ctx.taskId && t.projectId === project.id));
@@ -240,9 +237,19 @@ export function ProjectSettings({
       <Icon name="fwd" size={14} />
     </button>
   );
+  const repoValue = (() => {
+    const openPrs = ctx.snap.prs.filter((r) => r.projectId === project.id && (r.state === 'open' || r.state === 'untracked')).length;
+    const repoCount = project.folders.filter((f) => f.isGit).length;
+    return openPrs ? `${openPrs} open PR${openPrs === 1 ? '' : 's'}` : `${repoCount} repo${repoCount === 1 ? '' : 's'}`;
+  })();
   return (
     <div className="ps-stack ps-host">
       <div className="group ps-list">
+        <button className="grow ps-row" onClick={() => setPage('job')} data-ps-more="job">
+          <span className="lbl">What it does</span>
+          <span className="ps-val"><span>{project.job?.trim() || 'Not written yet'}</span></span>
+          <Icon name="fwd" size={14} />
+        </button>
         <ModelPicker
           ctx={ctx}
           agent={agent}
@@ -251,23 +258,12 @@ export function ProjectSettings({
           path={`/api/projects/${project.id}`}
           note={moved ? `The next message starts on ${agentLabel(agent)}, with the conversation so far.` : 'For the chat and new tasks. Running tasks keep theirs.'}
         />
-        <CommandsPicker ctx={ctx} project={project} />
-        <div className="grow ps-row ps-sandbox">
-          <span className="lbl">Sandbox</span>
-          <ComputerPicker ctx={ctx} project={project} />
-        </div>
-        <button className="grow ps-row" onClick={() => setPage('job')} data-ps-more="job">
-          <span className="lbl">What it does</span>
-          <span className="ps-val"><span>{project.job?.trim() || 'Not written yet'}</span></span>
-          <Icon name="fwd" size={14} />
-        </button>
-        {use && (
-          <button className="grow ps-row" onClick={() => setPage('usage')} data-ps-more="usage">
-            <span className="lbl">Usage</span>
-            <span className="ps-val"><span>{usageLabel(use.tokens)}</span></span>
-            <Icon name="fwd" size={14} />
-          </button>
-        )}
+      </div>
+      <div>
+        <div className="gcap"><span>Folders</span>{!repos && <button type="button" className="linkbtn inline" onClick={() => setPage('repos')}>Clone a repo</button>}</div>
+        <FolderChips ctx={ctx} project={project} />
+      </div>
+      <div className="group ps-list">
         <button className="grow ps-row" onClick={() => setPage('memory')} data-ps-more="memory">
           <span className="lbl">Memory</span>
           <span className="ps-val">
@@ -276,33 +272,43 @@ export function ProjectSettings({
           </span>
           <Icon name="fwd" size={14} />
         </button>
-        <button className="grow ps-row" onClick={() => setPage('skills')} data-ps-more="skills">
-          <span className="lbl">Skills</span>
-          <span className="ps-val">
-            {skillsUnseen(ctx.snap, project.id) && <span className="mem-new">New</span>}
-            <span>{skillsLabel(ctx, project)}</span>
-          </span>
-          <Icon name="fwd" size={14} />
+        {use ? (
+          <button className="grow ps-row" onClick={() => setPage('usage')} data-ps-more="usage">
+            <span className="lbl">Usage</span>
+            <span className="ps-val"><span>{usageLabel(use.tokens)}</span></span>
+            <Icon name="fwd" size={14} />
+          </button>
+        ) : (
+          <div className="grow ps-row">
+            <span className="lbl">Usage</span>
+            <span className="ps-val"><span>Nothing yet</span></span>
+          </div>
+        )}
+      </div>
+      <div>
+        <button type="button" className="grow ps-row ps-adv" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
+          <span className="lbl">Advanced</span>
+          <Icon name="chev" size={14} className={advanced ? 'ps-adv-chev open' : 'ps-adv-chev'} />
         </button>
-      </div>
-      <div>
-        <div className="gcap"><span>Folders it works with</span>{/* With a repo, More has the Repos & PRs row for the same page: one door, not two. */}{!repos && <button type="button" className="linkbtn inline" onClick={() => setPage('repos')}>Clone a repo</button>}</div>
-        <FolderChips ctx={ctx} project={project} />
-      </div>
-      <div>
-        <div className="gcap"><span>More</span></div>
-        <div className="group ps-list">
-          {repos && more('repos', 'Repos & PRs', (() => {
-            const openPrs = ctx.snap.prs.filter((r) => r.projectId === project.id && (r.state === 'open' || r.state === 'untracked')).length;
-            const repoCount = project.folders.filter((f) => f.isGit).length;
-            return openPrs ? `${openPrs} open PR${openPrs === 1 ? '' : 's'}` : `${repoCount} repo${repoCount === 1 ? '' : 's'}`;
-          })())}
-          {more('mcp', 'Apps (MCP servers)', mcpOn ? `${mcpOn} on` : 'None on')}
-          {mode !== 'all' && more('allow', 'Always allowed', rules ? `${rules} command${rules === 1 ? '' : 's'}` : 'None yet')}
-          {repos && more('copies', 'Where tasks work', project.workIn === 'folder' ? 'Same folder' : 'A separate copy per task')}
-          {repos && more('commit', 'Commits as', commitAsLabel(commitAs))}
-          {ctx.acc.images && more('images', 'Images', project.images ? 'On' : 'Off')}
-        </div>
+        {advanced && (
+          <div className="group ps-list">
+            <CommandsPicker ctx={ctx} project={project} />
+            <div className="grow ps-row ps-sandbox">
+              <span className="lbl">Sandbox</span>
+              <ComputerPicker ctx={ctx} project={project} />
+            </div>
+            {more('skills', 'Skills', <>
+              {skillsUnseen(ctx.snap, project.id) && <span className="mem-new">New</span>}
+              <span>{skillsLabel(ctx, project)}</span>
+            </>)}
+            {repos && more('repos', 'Repos & PRs', repoValue)}
+            {more('mcp', 'Apps', mcpOn ? `${mcpOn} on` : 'None on')}
+            {mode !== 'all' && more('allow', 'Always allowed', rules ? `${rules} command${rules === 1 ? '' : 's'}` : 'None yet')}
+            {repos && more('copies', 'Where tasks work', project.workIn === 'folder' ? 'Same folder' : 'A separate copy per task')}
+            {repos && more('commit', 'Commits as', commitAsLabel(commitAs))}
+            {ctx.acc.images && more('images', 'Images', project.images ? 'On' : 'Off')}
+          </div>
+        )}
       </div>
       <button className="ps-delete" onClick={onDelete}>Delete crew member…</button>
     </div>

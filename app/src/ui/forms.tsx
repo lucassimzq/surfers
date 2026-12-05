@@ -19,8 +19,16 @@ export function FormCard({ ctx, m, closed }: { ctx: Ctx; m: Message; closed?: bo
   const [editing, setEditing] = useState(false);
   const ref = useAutoHeight<HTMLDivElement>();
   if (form.status === 'withdrawn') return <p className="sys">{form.spec.title}: replaced by a newer form.</p>;
+  if (form.status === 'dismissed' && !editing) {
+    return (
+      <div ref={ref} className="fm-skipped-line">
+        <span><b>{form.spec.title}</b> · answered in chat</span>
+        {!closed && <button type="button" onClick={() => setEditing(true)}>Open form</button>}
+      </div>
+    );
+  }
   if (form.status === 'sent' && !editing) return <div ref={ref}><SentForm m={m} onChange={closed ? undefined : () => setEditing(true)} /></div>;
-  return <div ref={ref}><OpenForm ctx={ctx} m={m} onSent={() => setEditing(false)} onCancel={form.status === 'sent' ? () => setEditing(false) : undefined} /></div>;
+  return <div ref={ref}><OpenForm ctx={ctx} m={m} onSent={() => setEditing(false)} onCancel={form.status === 'sent' || form.status === 'dismissed' ? () => setEditing(false) : undefined} /></div>;
 }
 
 function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: () => void; onCancel?: () => void }) {
@@ -66,6 +74,7 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
   const left = qs.length - done;
   const last = step === spec.sections.length - 1;
   const steps = spec.sections.length > 1;
+  const showBar = steps || qs.length >= 5;
 
   const send = async () => {
     if (sending) return;
@@ -116,8 +125,14 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
       </div>
       <div className="fm-foot">
         <div className="fm-prog">
-          <span><b>{done} of {qs.length}</b> done{note ? ' · ' + note : ''}</span>
-          <span className="fm-bar"><i style={{ width: (done / qs.length) * 100 + '%' }} /></span>
+          {showBar ? (
+            <>
+              <span><b>{done} of {qs.length}</b> done{note ? ' · ' + note : ''}</span>
+              <span className="fm-bar"><i style={{ width: (done / qs.length) * 100 + '%' }} /></span>
+            </>
+          ) : (
+            <span className="fm-meta">{done} of {qs.length} filled{guesses ? ` · ${guesses} ${guesses === 1 ? 'guess' : 'guesses'}` : ''}</span>
+          )}
         </div>
         {onCancel && <button className="btn quiet" onClick={onCancel}>Cancel</button>}
         {steps && step > 0 && <button className="btn quiet" onClick={() => go(step - 1)}>Back</button>}

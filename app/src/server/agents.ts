@@ -27,9 +27,17 @@ import type { Store } from './store.js';
 /** Codex shares OpenAI's with images; Antigravity uses the same Gemini API key as Gemini. */
 export const KEY_OF: Record<Exclude<AgentId, 'claude'>, SecretName> = { codex: 'openai', grok: 'xai', gemini: 'gemini', antigravity: 'gemini' };
 /** How old a list may get before it's asked again: models and plans change without an app update. */
-export const MODELS_FOR = 5 * 60 * 1000;
-/** A failed ask waits this long before the next try (unless asked for fresh, like the refresh button). */
-const RETRY_AFTER = 60 * 1000;
+export const MODELS_FOR = 60 * 60 * 1000;
+/** First wait after a failed ask; doubles on consecutive failures up to MAX_RETRY_AFTER. */
+export const RETRY_AFTER = 60 * 1000;
+const MAX_RETRY_AFTER = 60 * 60 * 1000;
+/** Cache TTL for slow login-shell PATH lookups (both found and missing). */
+const FIND_SHELL_TTL = 5 * 60 * 1000;
+
+/** Auth/session errors won't clear on their own: stop auto-retrying until the user signs in or clicks Refresh. */
+export function isModelAuthError(msg: string): boolean {
+  return /\b(auth(entication)?\s*required|unauthori[sz]ed|not\s+(signed|logged)\s*in|invalid\s+(api\s*key|token|credentials)|login\s+required|401)\b/i.test(msg);
+}
 
 /**
  * How an agent was connected when its list was read: a plan's list holds only what that plan allows and differs
@@ -121,20 +129,118 @@ function sh(file: string, args: string[], timeout = 10_000, env?: NodeJS.Process
   });
 }
 
-/** Finds a program: the usual install places first, then your login shell's PATH. */
+const shellFindCache = new Map<string, { at: number; path: string | undefined }>();
+const shellFindPending = new Map<string, Promise<string | undefined>>();
+
+/** Clears cached login-shell lookups (after installing/upgrading a CLI, or in tests). */
+export function forgetProgram(name?: string): void {
+  if (!name) {
+    shellFindCache.clear();
+    return;
+  }
+  const prefix = name + '\0';
+  for (const k of shellFindCache.keys()) if (k.startsWith(prefix)) shellFindCache.delete(k);
+}
+
+/** Finds a program: the usual install places first, then your login shell's PATH (cached + single-flight). */
 export async function findProgram(name: string): Promise<string | undefined> {
   for (const c of candidates(name)) if (isExecutable(c)) return c;
   // Windows has no login shell with a PATH of its own.
   if (isWin) return undefined;
+  const key = `${name}\0${process.env.PATH || ''}`;
+  const hit = shellFindCache.get(key);
+  if (hit && Date.now() - hit.at < FIND_SHELL_TTL) {
+    if (!hit.path || isExecutable(hit.path)) return hit.path;
+    shellFindCache.delete(key);
+  }
+  const inflight = shellFindPending.get(key);
+  if (inflight) return inflight;
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash');
-  const p = (await sh(shell, ['-lc', `command -v ${name}`], 8000)).trim().split('\n').pop() || '';
-  return p && path.isAbsolute(p) && isExecutable(p) ? p : undefined;
+  const p = sh(shell, ['-lc', `command -v ${name}`], 8000)
+    .then((out) => {
+      const found = out.trim().split('\n').pop() || '';
+      const valid = found && path.isAbsolute(found) && isExecutable(found) ? found : undefined;
+      shellFindCache.set(key, { at: Date.now(), path: valid });
+      return valid;
+    })
+    .finally(() => shellFindPending.delete(key));
+  shellFindPending.set(key, p);
+  return p;
 }
 
-/** Signed in to Grok: its sign-in file exists. Only checks that it's there; the app never reads it. */
+/** Signed in to legacy Grok v1: its sign-in file exists. Only checks that it's there; the app never reads it. */
 export function grokSignedIn(env = process.env): boolean {
   const home = env.GROK_HOME || path.join(os.homedir(), '.grok');
   return fs.existsSync(path.join(home, 'auth.json'));
+}
+
+let grokAuthCache: { bin: string; at: number; ok: boolean } | undefined;
+let grokAuthPending: { bin: string; p: Promise<boolean> } | undefined;
+
+/** Drops the cached `grok whoami` answer so the next check asks fresh (after sign-in, sign-out or upgrade). */
+export function grokAuthForget(): void {
+  grokAuthCache = undefined;
+  grokAuthPending = undefined;
+}
+
+/**
+ * Signed in to Grok with a plan: Unified 2.0 (`agent-host`) keeps its own sign-in separate from legacy
+ * `~/.grok/auth.json`, so ask `grok whoami` (cached + single-flight). Legacy v1 falls back to `~/.grok/auth.json`.
+ */
+export async function grokPlanSignedIn(bin?: string, quick = false, env = process.env): Promise<boolean> {
+  if (!bin) return grokSignedIn(env);
+  const v = grokVersion(bin, env);
+  if (isLegacyGrokVersion(v)) return grokSignedIn(env);
+  const ttl = quick ? 60_000 : 30_000;
+  if (grokAuthCache && grokAuthCache.bin === bin && Date.now() - grokAuthCache.at < ttl) return grokAuthCache.ok;
+  if (grokAuthPending && grokAuthPending.bin === bin) return grokAuthPending.p;
+  const cleanEnv: NodeJS.ProcessEnv = { ...env };
+  delete cleanEnv.XAI_API_KEY;
+  const p = sh(bin, ['whoami'], 5_000, cleanEnv)
+    .then((raw) => {
+      const out = raw.trim();
+      const ok = /unknown (?:sub)?command|unrecognized/i.test(out)
+        ? grokSignedIn(env)
+        : !!out && !/not logged in|not authenticated|not signed in|unauthenticated/i.test(out);
+      grokAuthCache = { bin, at: Date.now(), ok };
+      return ok;
+    })
+    .finally(() => {
+      if (grokAuthPending?.p === p) grokAuthPending = undefined;
+    });
+  grokAuthPending = { bin, p };
+  return p;
+}
+
+/**
+ * Installed Grok CLI version: checks the active binary's resolved symlink target first
+ * (`agent-host-2.0.13-…` vs `grok-1.0.104-…`), then `~/.grok/agent-host-version.json` (Unified 2.0),
+ * then `~/.grok/version.json` (legacy v1, which stays on disk after an upgrade).
+ */
+export function grokVersion(bin?: string, env = process.env): string | undefined {
+  if (bin) {
+    try {
+      const m = path.basename(fs.realpathSync(bin)).match(/(?:agent-host|grok)-v?(\d+\.\d+\.\d+)/i);
+      if (m) return m[1];
+    } catch {
+      /* ignore */
+    }
+  }
+  const home = env.GROK_HOME || path.join(os.homedir(), '.grok');
+  for (const file of ['agent-host-version.json', 'version.json']) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(home, file), 'utf8'));
+      if (typeof j?.version === 'string' && j.version.trim()) return j.version.trim();
+    } catch {
+      /* file missing */
+    }
+  }
+  return undefined;
+}
+
+/** Legacy v1 Grok CLI (1.x) predates Unified Grok Build 2.0 (which adds multi-provider models). */
+export function isLegacyGrokVersion(version?: string): boolean {
+  return !!version && /^v?1\./i.test(version.trim());
 }
 
 export interface AgentDeps {
@@ -182,6 +288,10 @@ export class MainAgents {
   private asked = new Map<AgentId, number>();
   /** Why the last ask failed, until one works. */
   private failed = new Map<AgentId, string>();
+  /** Consecutive model-ask failures per agent, for exponential backoff. */
+  private failStreak = new Map<AgentId, number>();
+  /** Agents whose last model ask failed with an auth error: paused until sign-in, connection change, or manual Refresh. */
+  private authStopped = new Set<AgentId>();
   /** Fake mode (SURFERS_ENGINE=fake): Grok can be "signed in" without anything real (installs.fakeInstalled for installed). */
   private fakeState = { grokPlan: false, agyPlan: false };
   /** Antigravity's sign-in in your browser, while it runs (Cancel stops it), and why the last one failed. */
@@ -226,6 +336,8 @@ export class MainAgents {
       }
       this.asked.delete(a);
       this.failed.delete(a);
+      this.failStreak.delete(a);
+      this.authStopped.delete(a);
     }
     if (changed) this.d.onConnection?.(a, via);
     if (via) void this.refreshModels(a, changed);
@@ -261,8 +373,8 @@ export class MainAgents {
     return w.what;
   }
 
-  async view(): Promise<AgentsView> {
-    const agents = await Promise.all(AGENT_IDS.map((a) => this.one(a).catch((e) => this.failedRow(a, e))));
+  async view(quick = false): Promise<AgentsView> {
+    const agents = await Promise.all(AGENT_IDS.map((a) => this.one(a, quick).catch((e) => this.failedRow(a, e))));
     return { default: this.effectiveDefault(agents), agents };
   }
 
@@ -332,17 +444,22 @@ export class MainAgents {
     }
     if (a === 'grok') {
       const bin = this.d.fake ? (this.d.installs?.fakeInstalled('grok') ? '/fake/grok' : undefined) : await this.find('grok');
-      const plan = this.d.fake ? this.fakeState.grokPlan : grokSignedIn();
+      const plan = this.d.fake ? this.fakeState.grokPlan : await grokPlanSignedIn(bin, quick);
       if (plan) this.clearWait(a, 'sign-in');
       const waiting = this.waitingFor(a);
       const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
+      const version = bin ? (this.d.fake ? (process.env.SURFERS_FAKE_GROK_LEGACY === '1' && !this.d.installs?.fakeIsUpgraded('grok') ? '1.0.104' : '2.0.0') : grokVersion(bin)) : undefined;
+      const legacy = isLegacyGrokVersion(version);
+      const upgrade = legacy ? { label: 'Upgrade to Unified', note: `Grok CLI ${version} is on the legacy channel. Upgrade to Unified Grok Build (2.0) for multi-provider models.` } : undefined;
+      if ((!bin || setup?.kind === 'upgrade') && setup) {
+        return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: !!bin, version, plan, ready: !!bin && (plan || key) && setup.state !== 'installing', canPlan: true, canKey: true, ...(upgrade ? { upgrade } : {}) };
+      }
       let line: string, tone: AgentView['tone'];
-      if (!bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup), installed: false, plan, ready: false, canPlan: true, canKey: true };
       if (!bin) (line = 'Not connected · installs Grok Build when you connect'), (tone = '');
-      else if (plan) (line = 'Connected · your SuperGrok or X Premium+ plan through Grok Build'), (tone = 'ok');
+      else if (plan) (line = 'Connected · your Grok Build, SuperGrok or X Premium+ plan'), (tone = 'ok');
       else if (key) (line = 'Connected · xAI API key, billed per use'), (tone = 'ok');
       else (line = waiting === 'sign-in' ? `Finish signing in, in ${TERMINAL}` : `Not connected · Grok Build is on this ${MAC}`), (tone = waiting === 'sign-in' ? 'work' : '');
-      return { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting };
+      return { ...base, installed: !!bin, version, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting, ...(upgrade ? { upgrade } : {}) };
     }
     if (a === 'antigravity') return this.antigravityRow(key, shown, setup);
     const bin = this.d.fake ? (process.env.SURFERS_FAKE_GEMINI !== 'missing' || this.d.installs?.fakeInstalled('gemini') ? '/fake/gemini' : undefined) : (await this.find('gemini')) || this.d.installs?.ownGemini();
@@ -408,11 +525,12 @@ export class MainAgents {
     );
   }
 
-  /** The row while the app installs the program, or why it couldn't. */
+  /** The row while the app installs or upgrades the program, or why it couldn't. */
   private setupLine(a: AgentId, s: NonNullable<AgentView['setup']>): Pick<AgentView, 'line' | 'tone' | 'waiting' | 'retry'> {
     const program = AGENTS[a].program;
-    if (s.state === 'installing') return { line: `Installing ${program}…${s.progress !== undefined ? ` ${s.progress}%` : ''}`, tone: 'work', waiting: 'install' };
-    return { line: `Couldn’t install ${program} · ${s.error || 'try again'}`, tone: 'need', retry: true };
+    const up = s.kind === 'upgrade';
+    if (s.state === 'installing') return { line: `${up ? 'Upgrading' : 'Installing'} ${program}…${s.progress !== undefined ? ` ${s.progress}%` : ''}`, tone: 'work', waiting: 'install' };
+    return { line: `Couldn’t ${up ? 'upgrade' : 'install'} ${program} · ${s.error || 'try again'}`, tone: 'need', retry: true };
   }
 
   /** Stops showing "Finish signing in" once the sign-in happened. */
@@ -425,7 +543,7 @@ export class MainAgents {
    * Codex is downloaded by the app. Gemini CLI too, into the app's folder. Grok Build and Claude Code (for the
    * plan, or `program`) run their makers' install scripts. Claude on an API key retries the app's own download.
    */
-  async install(a: AgentId, o: { program?: boolean } = {}): Promise<void> {
+  async install(a: AgentId, o: { program?: boolean; upgrade?: boolean } = {}): Promise<void> {
     const inst = this.d.installs;
     if (a === 'codex') {
       void this.d.openai.installCodex().catch(() => undefined);
@@ -437,12 +555,16 @@ export class MainAgents {
       return;
     }
     if (!inst) throw new Error(`Install ${AGENTS[a].program} yourself, then check again.`);
-    void inst.install(a as 'grok');
+    const bin = a === 'grok' && o.upgrade ? (this.d.fake ? '/fake/grok' : await this.find('grok')) : undefined;
+    void inst.install(a as 'grok', { upgrade: o.upgrade, bin });
     if (a === 'antigravity') this.agyError = undefined;
   }
 
   /** Signs in with a plan, in the agent's own program. */
   async signIn(a: AgentId): Promise<void> {
+    // Clearing auth-failure pause lets the next refresh try again once sign-in finishes.
+    this.authStopped.delete(a);
+    this.failStreak.delete(a);
     // Runs in the background: it may download Codex first. The row shows progress and any error.
     if (a === 'codex') return void this.d.openai.startSignIn().catch(() => undefined);
     if (a === 'antigravity') {
@@ -450,6 +572,7 @@ export class MainAgents {
       return this.startAgySignIn();
     }
     if (a === 'grok') {
+      grokAuthForget();
       if (this.d.fake) {
         this.wait(a, 'sign-in');
         setTimeout(() => {
@@ -483,6 +606,7 @@ export class MainAgents {
   async signOut(a: AgentId): Promise<void> {
     if (a === 'codex') return this.d.openai.signOut();
     if (a === 'grok') {
+      grokAuthForget();
       if (this.d.fake) return void (this.fakeState.grokPlan = false);
       const bin = await this.find('grok');
       if (bin) await sh(bin, ['logout'], 15_000);
@@ -526,8 +650,17 @@ export class MainAgents {
    */
   async refreshModels(a: AgentId, fresh = false, maxAge = MODELS_FOR): Promise<AgentModel[]> {
     const got = this.models.get(a);
+    if (fresh) {
+      this.authStopped.delete(a);
+      this.failStreak.delete(a);
+    }
     if (!fresh && got && Date.now() - got.at < maxAge) return got.list;
-    if (!fresh && this.failed.has(a) && Date.now() - (this.asked.get(a) || 0) < RETRY_AFTER) return this.modelsOf(a).list;
+    if (!fresh && this.authStopped.has(a)) return this.modelsOf(a).list;
+    if (!fresh && this.failed.has(a)) {
+      const streak = this.failStreak.get(a) || 1;
+      const wait = Math.min(MAX_RETRY_AFTER, RETRY_AFTER * 2 ** Math.min(streak - 1, 6));
+      if (Date.now() - (this.asked.get(a) || 0) < wait) return this.modelsOf(a).list;
+    }
     const asking = this.asking.get(a);
     if (asking) {
       if (fresh) this.askAgain.add(a);
@@ -561,11 +694,17 @@ export class MainAgents {
         else if (a === 'antigravity' && this.d.antigravity) got.list = await this.d.antigravity.models(await this.key(a));
         if (!got.list.length) throw new Error('it listed no models');
         this.failed.delete(a);
+        this.failStreak.delete(a);
+        this.authStopped.delete(a);
       } catch (e) {
         const msg = (e as Error).message;
+        const prevErr = this.failed.get(a);
         console.log(`[agents] couldn't read ${a}'s models: ${msg}`);
         this.failed.set(a, msg);
-        askFailed = true;
+        this.failStreak.set(a, (this.failStreak.get(a) || 0) + 1);
+        if (isModelAuthError(msg)) this.authStopped.add(a);
+        // Only broadcast a change event when the failure status actually changed, avoiding feedback-loop cascades.
+        askFailed = prevErr !== msg;
       }
       // Kept only when the connection is still the one it was asked under.
       if (got.list.length && via === this.via.get(a)) {
@@ -595,9 +734,9 @@ export class MainAgents {
     return this.refreshModels('claude', fresh || (!!version && !!was && version !== was));
   }
 
-  /** Every connected agent's list, asked again when due: run every minute, so a Mac waking from sleep catches up too. */
+  /** Every connected agent's list, asked again when due: run periodically so a Mac waking from sleep catches up too. */
   async checkAll(): Promise<void> {
-    await this.view().catch(() => undefined);
+    await this.view(true).catch(() => undefined);
   }
 
   /** Can this agent take a turn now? Checked before each lead or bot turn, so a message waits instead of failing. */

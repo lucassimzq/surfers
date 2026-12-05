@@ -149,7 +149,7 @@ struct GroupView: View {
                                 .foregroundStyle(Theme.ink3)
                                 .frame(maxWidth: .infinity)
                         }
-                        NavigationLink(value: Route.thread(th.id)) { GroupPost(threadId: th.id, group: group, stamped: stamped) }
+                        NavigationLink(value: Route.thread(th.id)) { GroupPost(threadId: th.id, group: group) }
                             .buttonStyle(CardPress(radius: 14))
                             .background {
                                 // Neutral, since yellow means "needs you".
@@ -248,8 +248,6 @@ struct GroupPost: View {
     @Environment(\.mentionNames) private var mentionNames
     let threadId: String
     let group: ChatGroup
-    /// The day and time stand just above it: the head then shows no time of its own, so a post shows one time.
-    var stamped = false
 
     var body: some View {
         // Its own thread's part of the state: a post redraws only when its thread changed.
@@ -436,7 +434,6 @@ struct Speaker<Content: View>: View {
     let bot: Project?
     let group: ChatGroup
     var note: String? = nil
-    var at: Double? = nil
     /// The AI that wrote this reply: its logo goes by the name, and a tap shows the model.
     var model: ModelStamp? = nil
     var onModel: (() -> Void)? = nil
@@ -470,7 +467,6 @@ struct Speaker<Content: View>: View {
                             .accessibilityLabel("Written with \(Words.agent(model.agent)). Model details")
                         }
                         if let note { Text(note).font(.footnote).foregroundStyle(Theme.ink3) }
-                        if let at { Text(Stamp.message(at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3) }
                     }
                     .lineLimit(1)
                 }

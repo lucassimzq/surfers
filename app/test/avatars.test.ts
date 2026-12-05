@@ -12,13 +12,13 @@ import {
 } from '../src/shared/avatars';
 
 describe('Surfers cat avatars', () => {
-  it('has 12 cat breeds, British Shorthair first as the app face, and 13 accessory options', () => {
+  it('has 12 single-color cats, Cobalt (british-shorthair) first, and 13 accessory options defaulting to none', () => {
     expect(AVATAR_IDS).toHaveLength(12);
     expect(AVATAR_IDS[0]).toBe(APP_AVATAR);
     expect(APP_AVATAR).toBe('british-shorthair');
     expect(AVATAR_ACCESSORY_IDS).toHaveLength(13);
     expect(AVATAR_ACCESSORY_IDS[0]).toBe('none');
-    expect(defaultAccessoryOf('british-shorthair')).toBe('backwards-cap');
+    expect(defaultAccessoryOf('british-shorthair')).toBe('none');
   });
 
   it('guesses a cat breed from the name, Maine Coon when nothing matches', () => {
@@ -37,14 +37,14 @@ describe('Surfers cat avatars', () => {
     expect(avatarOf({ id: 'ab' })).toBe(AVATAR_IDS[9]);
   });
 
-  it('resolves mix-and-match accessories, falling back to the breed default', () => {
+  it('resolves mix-and-match accessories, defaulting to none unless explicitly picked', () => {
     expect(isAvatarAccessoryId('hibiscus')).toBe(true);
     expect(isAvatarAccessoryId('none')).toBe(true);
     expect(isAvatarAccessoryId('cape')).toBe(false);
-    expect(accessoryOf({ id: 'p_1', avatar: 'calico' })).toBe('hibiscus');
+    expect(accessoryOf({ id: 'p_1', avatar: 'calico' })).toBe('none');
     expect(accessoryOf({ id: 'p_1', avatar: 'calico', avatarAccessory: 'surfboard' })).toBe('surfboard');
     expect(accessoryOf({ id: 'p_1', avatar: 'calico', avatarAccessory: 'none' })).toBe('none');
-    expect(accessoryOf({ id: 'p_1', avatar: 'calico', avatarAccessory: 'unknown' })).toBe('hibiscus');
+    expect(accessoryOf({ id: 'p_1', avatar: 'calico', avatarAccessory: 'unknown' })).toBe('none');
   });
 
   it('gives old projects the least used cats, so a dozen never repeat', () => {

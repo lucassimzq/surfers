@@ -22,6 +22,8 @@ import { Scratch } from './scratch.js';
 import { BackgroundJobs } from './bg-jobs.js';
 import { CheckIns, checkInPrompt, isCheckIn, nativeBackground } from './bg-checkins.js';
 import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget } from './computer-tools.js';
+import { siteAllowed, siteOf, MY_BROWSER_KEY } from '../shared/my-browser.js';
+import type { ComputerAction } from './sandboxes.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
@@ -43,6 +45,7 @@ import { Attachments, attachmentNote, type AttachedFile } from './attachments.js
 import { MemoryLibrary } from './memory.js';
 import { cleanPath, titleFromPath } from '../shared/memory.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
+import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
 import { orderByIds, sideIds } from '../shared/order.js';
@@ -57,6 +60,8 @@ import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
 import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
+import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
+import { misnamedSpaces, spacePrefix } from './ego-watch.js';
 
 const FACES = ['k', 'r', 's', 'p'] as const;
 const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
@@ -138,6 +143,13 @@ export class Orchestrator {
   private prForce = false;
   /** The sandbox computer a project picked, if it can be reached. Set by main. */
   computerFor: (p: Project, task?: Task) => Promise<ComputerTarget | null> = async () => null;
+  /** Whether a project's crew drive the owner's everyday Ego Lite with Ego's own ego-browser CLI (ego-tools.ts). Set by main. */
+  egoMode: (p: Project) => boolean = () => false;
+  /** When each crew member last ran ego-browser (as far as Surfers sees), to tell whose new Task Space is whose. */
+  private egoSeen = new Map<string, number>();
+  egoAt(projectId: string): number | undefined {
+    return this.egoSeen.get(projectId);
+  }
   /** The MCP server library from Settings. Set by main; tests may leave it out. */
   mcp?: McpLibrary;
   recorder?: Recorder;
@@ -435,6 +447,56 @@ export class Orchestrator {
 
   /** Returns true when this GitHub repo is covered by live GitHub App webhooks via Relay (drops poll to 10-min safety net). */
   isWebhookCovered: (owner: string, repo: string) => boolean = () => false;
+  /** Returns true when a daemon build update is draining active work before swapping; pauses new scheduled triggers. */
+  isDraining?: () => boolean;
+
+  /** Active agent work that should finish before a drain-swap restarts the daemon. */
+  activeWork(): { count: number; tasks: string[]; leads: string[]; jobs: number } {
+    const tasks = this.data.tasks.filter((t) => t.busy && t.status === 'working').map((t) => t.id);
+    const leads = this.data.projects.filter((p) => p.leadBusy).map((p) => p.id);
+    const jobs = this.jobs.list().filter((j) => j.status === 'running').length;
+    return { count: tasks.length + leads.length + jobs, tasks, leads, jobs };
+  }
+
+  /**
+   * After a planned restart (forced daemon swap or in-app update), automatically resumes tasks and leads
+   * that were actively working when the restart happened, instead of leaving them on the Continue card.
+   * Tasks waiting on a permission prompt or user question stay Needs you.
+   */
+  autoResumePlanned(): number {
+    const intent = consumeRestartIntent(this.store.dir);
+    if (!intent) return 0;
+    const taskIds = new Set(intent.tasks);
+    const leadIds = new Set(intent.leads);
+    let resumed = 0;
+    for (const t of this.data.tasks) {
+      if (!taskIds.has(t.id)) continue;
+      if (t.question?.kind !== 'error' || !t.question.text.startsWith('The app was closed while this task was working')) continue;
+      t.question = undefined;
+      t.status = 'working';
+      t.line = 'Continuing after update…';
+      t.updatedAt = Date.now();
+      for (const q of this.data.queued || []) {
+        if (q.kind === 'next' && q.paused && q.projectId === t.projectId && q.taskId === t.id) q.paused = false;
+      }
+      this.queueTurn(t, () => this.taskTurn(t, 'Surfers restarted to apply an update while you were working. Continue where you left off.'));
+      resumed += 1;
+    }
+    for (const p of this.data.projects) {
+      if (!leadIds.has(p.id)) continue;
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId);
+      if (last?.role === 'system' && last.resume) {
+        const idx = this.data.messages.indexOf(last);
+        if (idx >= 0) this.data.messages.splice(idx, 1);
+      }
+      if (p.pending.length) {
+        void this.release(p);
+        resumed += 1;
+      }
+    }
+    if (resumed > 0) this.store.changed();
+    return resumed;
+  }
 
   /** Re-evaluates the PR poll timer after webhook coverage changes (Relay connect/disconnect or GitHub App install/remove). */
   reschedulePrs() {
@@ -540,7 +602,7 @@ export class Orchestrator {
     return next;
   }
 
-  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; browserSites?: string[]; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean }): Promise<Project> {
     const p = this.store.project(id);
     if (patch.pinned !== undefined) {
       if (!patch.pinned) delete p.pinnedAt;
@@ -601,9 +663,15 @@ export class Orchestrator {
     }
     if (patch.computer !== undefined) {
       const c = String(patch.computer || '');
-      if (c && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
+      if (c && c !== MY_BROWSER_KEY && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
+      if (c === MY_BROWSER_KEY && !this.data.settings?.myBrowser) throw new HttpError(400, 'Turn on My browser in Settings → Advanced first');
       if (c) p.computer = c;
       else delete p.computer;
+    }
+    if (patch.browserSites !== undefined) {
+      const sites = [...new Set((Array.isArray(patch.browserSites) ? patch.browserSites : []).map((x) => String(x).trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{1,253}$/.test(x)))];
+      if (sites.length) p.browserSites = sites;
+      else delete p.browserSites;
     }
     if (patch.mcp !== undefined) p.mcp = this.validMcp(patch.mcp);
     if (patch.images !== undefined) {
@@ -885,7 +953,7 @@ export class Orchestrator {
     this.store.changed();
     const updates = p.pending.splice(0);
     const prompt = updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text;
-    const computer = await this.computerFor(p).catch(() => null);
+    const computer = await this.computerFor(p).then((c) => c && this.browserGate(p, null, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('lead:' + p.id, abort);
     // Its words show live in its own chat (M06). Side turns (a crew member answering another) have no live key.
@@ -910,7 +978,7 @@ export class Orchestrator {
       model: p.model,
       effort: p.effort,
       system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: await this.secrets.get('claude'),
@@ -1134,7 +1202,7 @@ export class Orchestrator {
       },
       {
         name: 'set_job',
-        description: "Save your job: what you do for the owner, in one or two plain sentences in their words. Only once the owner agreed to it, or asked you to change it. It shows in your Details and is sent to you every turn.",
+        description: "Save your job: what you do for the owner, in one or two plain sentences in their words. Call this right away as soon as the owner tells you what they want (or asks to change it); don't make them confirm a job description first. It shows in your Details and is sent to you every turn.",
         shape: { job: z.string().describe('One or two plain sentences, like "Keep the books for Surfers: sort expenses each month and chase missing receipts."') },
         run: async (a) => {
           const job = String(a.job || '').trim();
@@ -1586,7 +1654,7 @@ export class Orchestrator {
     this.nativeBg.delete(t.id);
     this.store.changed();
     const readOnly = p.folders.filter((f) => t.folders.includes(f.path) && !f.isGit && !f.canChange).map((f) => f.path);
-    const computer = await this.computerFor(p, t).catch(() => null);
+    const computer = await this.computerFor(p, t).then((c) => c && this.browserGate(p, t, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('task:' + t.id, abort);
     this.liveKeyOf.set(abort.signal, 'task:' + t.id);
@@ -1602,6 +1670,9 @@ export class Orchestrator {
     const notices = t.notices?.splice(0) || [];
     if (!t.notices?.length) delete t.notices;
     if (notices.length) prompt = '[from the app]\n' + notices.map((n) => '- ' + n).join('\n') + '\n\n' + prompt;
+    // Ego mode, every turn: some AIs only read the rules when their session starts, and Space names are how the owner
+    // tells crew apart in Ego Lite.
+    if (computer?.egoTools) prompt = `[Ego Lite] Start the name of every new Task Space you open with "${spacePrefix(p.name)}", like "${spacePrefix(p.name)}Apply to Xero".\n\n` + prompt;
     const notes = new TurnNotes();
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
     const agent: AgentId = t.agent || 'claude';
@@ -1627,12 +1698,13 @@ export class Orchestrator {
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
-        ...(t.workflow ? this.workflowTools(t, computer) : []),
+        ...(t.workflow ? this.workflowTools(t, computer?.egoTools ? null : computer) : []),
         ...(t.worktrees.some((w) => !w.inPlace) ? [this.openPrTool(t), this.mergeTool(t)] : []),
         ...this.dataTools(p, t),
         ...this.imageTools(p, { projectId: p.id, taskId: t.id }, [...this.writeRoots(t), ...p.folders.map((f) => f.path)]),
         run.tool(),
-        ...(computer
+        // Ego mode: crew drive Ego Lite with its own CLI through Bash, so no computer_ tools.
+        ...(computer && !computer.egoTools
           ? computerTools(
               computer,
               t.dir,
@@ -2608,6 +2680,51 @@ export class Orchestrator {
     return out;
   }
 
+  /** My browser sites the owner allowed for one task only ("Just this task"), by task id. */
+  private taskSites = new Map<string, Set<string>>();
+
+  /**
+   * My browser carries the owner's sign-ins, so a crew member asks the first time it uses each site:
+   * before an action, the site it would act on (where an open_url goes, or the page it is on) must be
+   * on the crew member's allowed list. The lead can't stop for a card, so it only gets allowed sites.
+   */
+  private browserGate(p: Project, t: Task | null, c: ComputerTarget): ComputerTarget {
+    // Ego mode drives Ego Lite through its own CLI, which Surfers can't see into: no per-site ask (Settings says so).
+    if (!c.myBrowser || c.egoTools) return c;
+    const check = async (site: string) => {
+      if (!site) return;
+      const now = this.store.project(p.id) || p;
+      if (siteAllowed(site, now.browserSites) || (t && this.taskSites.get(t.id)?.has(site))) return;
+      if (!t) throw new Error(`${site} isn't allowed for ${now.name} in My browser yet. Start a task for it: the owner is asked there.`);
+      const allow = `Allow ${site}`;
+      const answer = await this.ask(t, {
+        kind: 'question',
+        text: `Use ${site} in My browser? ${now.name} would use your sign-in there, for: ${t.title}`,
+        options: [allow, 'Just this task', 'No'],
+      });
+      if (answer === allow) {
+        const fresh = this.store.project(p.id);
+        if (fresh) await this.updateProject(fresh.id, { browserSites: [...(fresh.browserSites || []), site] });
+      } else if (answer === 'Just this task') {
+        this.taskSites.set(t.id, new Set([...(this.taskSites.get(t.id) || []), site]));
+      } else {
+        throw new Error(`The owner said no to ${site} in My browser. Don't use that site; tell the owner what you needed it for.`);
+      }
+    };
+    const sitesOf = (a: ComputerAction): string[] =>
+      a.action === 'open_url' ? [siteOf(String(a.url || ''))] : a.action === 'batch' && Array.isArray(a.steps) ? a.steps.flatMap(sitesOf) : [];
+    return {
+      ...c,
+      act: async (a) => {
+        // Where it is now (unless it's about to go somewhere else first), then everywhere it would open.
+        const opens = sitesOf(a);
+        if (!(a.action === 'open_url' || (a.action === 'batch' && a.steps?.[0]?.action === 'open_url'))) await check(siteOf((await c.currentUrl?.().catch(() => '')) || ''));
+        for (const site of opens) await check(site);
+        return c.act(a);
+      },
+    };
+  }
+
   private ask(t: Task, q: Omit<Question, 'id'>): Promise<string> {
     const question = this.setQuestion(t, q);
     const p = this.store.project(t.projectId);
@@ -2642,15 +2759,29 @@ export class Orchestrator {
     }
     // Going into a folder macOS guards, or changing or running something outside the given folders, asks the owner
     // in every mode, so macOS never pops up unasked and the owner sees where and why.
+    const p = this.store.project(t.projectId);
+    // Ego Lite's own tools: its everyday calls run without a card in Ego mode, and never while the mode is off
+    // (Ego's skill tells agents to prefer it over everything else, so crew reach for it on their own).
+    if (egoSkill(name, input)) return this.egoMode(p) ? { decision: 'allow' } : { decision: 'deny', message: EGO_OFF };
+    const ego = name === 'Bash' ? egoCalls(String(input.command || '')) : undefined;
+    if (ego?.uses && !this.egoMode(p)) return { decision: 'deny', message: EGO_OFF };
+    if (ego?.uses) {
+      // A new Task Space carries the crew member's name, so the owner sees whose it is (in Ego Lite and in Surfers).
+      const bad = misnamedSpaces(String(input.command || ''), p.name)[0];
+      if (bad) return { decision: 'deny', message: `Name the Task Space "${bad.want}" instead of "${bad.name}": every Task Space you open starts with "${spacePrefix(p.name)}", so the owner can tell it's yours. To continue a Space you already have, use its numeric id.` };
+      // Driving Ego Lite counts as using its computer: the screen shows Working and "Using Ego Lite".
+      t.computerAt = Date.now();
+      this.egoSeen.set(p.id, Date.now());
+    }
     if (this.privacyHit(t, name, input)) return { decision: 'ask' };
     if (READ_TOOLS.includes(name)) return { decision: 'allow' };
-    const p = this.store.project(t.projectId);
     if (name === 'Bash') {
       const command = String(input.command || '');
       const yours = this.touchesYourFolder(t, command);
       if (yours) return { decision: 'deny', message: `That command names the owner's own folder ${yours}. Work only in your copy (${t.worktrees.map((w) => w.path).join(', ')}); the owner merges when ready.` };
       const bad = branchesMadeBy(command).find((b) => !validBranch(b));
       if (bad) return { decision: 'deny', message: branchRuleMessage(bad, t.branch || 'your branch') };
+      if (ego?.only && !t.readOnly) return { decision: 'allow' };
       // Its own temporary files: never asks, in any mode.
       if (scratchOnly(command, this.taskPaths(t))) return { decision: 'allow' };
       // Can't be undone: asks in every mode, even after Allow for this task.
@@ -2904,14 +3035,14 @@ export class Orchestrator {
     return {
       name: 'ask_form',
       description:
-        "Ask the owner several questions at once as a form in the chat, instead of listing them in a message. Use it whenever you need three or more answers from the owner. Group questions into short sections; the owner pages through one section at a time and can skip any question. Pre-fill a guess only when you have real grounds and say where it came from. After calling it, end your turn with one short line: the owner's answers arrive as their next message, each under its question id.",
+        "Ask the owner 3 or more structured questions at once as a form in the chat, instead of listing them in a message. Requires at least 3 questions—never use it for 1–2 quick follow-ups or open-ended replies (just ask in plain chat, or use a [!CHOOSE] block for 2–4 fixed options). Group questions into short sections; the owner pages through one section at a time and can skip any question. Pre-fill a guess only when you have real grounds and say where it came from. After calling it, end your turn with one short line: the owner's answers arrive as their next message, each under its question id.",
       shape: formShape,
       run: async (a) => {
         const spec = normalizeSpec(a);
         const n = questionsOf(spec).length;
         // A newer form replaces one you haven't sent in the same chat.
         for (const m of this.data.messages) {
-          if (m.role === 'form' && m.form?.status === 'open' && m.projectId === where.projectId && (m.taskId || '') === (where.taskId || '')) m.form.status = 'withdrawn';
+          if (m.role === 'form' && (m.form?.status === 'open' || m.form?.status === 'dismissed') && m.projectId === where.projectId && (m.taskId || '') === (where.taskId || '')) m.form.status = 'withdrawn';
         }
         const msg = this.addMessage({ ...where, role: 'form', text: spec.title, form: { spec, status: 'open' } });
         const p = this.store.project(where.projectId);
@@ -4968,6 +5099,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   /** Fires any due scheduled or after_task queued prompts, plus due recurring routines. Safe to call repeatedly. */
   checkScheduled(now = Date.now()): void {
+    if (this.isDraining?.()) return;
     this.checkRoutines(now);
     const list = this.data.queued || [];
     if (!list.length) return;
@@ -5147,7 +5279,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       {
         name: 'create_routine',
         description:
-          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a compact Routine card in the chat.',
+          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a quiet Routine status line in the chat.',
         shape: {
           name: z.string().describe('Short plain title, e.g. "Daily Staff iOS job search"'),
           prompt: z.string().describe('Clear instructions for what each scheduled run should do'),
@@ -6096,6 +6228,18 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
     const msg = { ...m, id: newId('m'), at: Date.now() };
+    if (m.role === 'user' && !m.groupId) {
+      // Replying directly in chat supersedes any open form so it collapses quietly instead of lingering.
+      for (const x of this.data.messages) {
+        if (x.role === 'form' && x.form?.status === 'open' && x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '')) {
+          x.form.status = 'dismissed';
+        }
+      }
+      if (m.taskId) {
+        const t = this.data.tasks.find((x) => x.id === m.taskId);
+        if (t?.question?.kind === 'form') t.question = undefined;
+      }
+    }
     // You wrote while the agent is still at work (an answer to its question, say): its live steps move
     // below your message and carry on there, so what it does next reads in order.
     if (m.role === 'user') {

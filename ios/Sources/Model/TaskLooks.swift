@@ -84,7 +84,7 @@ enum BoardLook {
                 return Meta(text: "#\(n) \(word)", ready: pr.isReady, fail: fails > 0)
             }
             if let settled = task.settled { return self.settled(settled.kind, prs: prs) }
-            return Meta(text: Words.ago(task.readyAt ?? task.updatedAt, now: now), symbol: "eye", spoken: "Ready for review")
+            return Meta(text: "Ready")
         case .resolved:
             let merged = prs.contains { $0.state == "merged" } || (task.worktrees ?? []).contains { $0.merged == true }
             let closed = !prs.isEmpty && prs.allSatisfy { $0.state == "closed" }
