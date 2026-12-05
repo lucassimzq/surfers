@@ -26,7 +26,7 @@ import { AgentRouter, FakeEngine, type Engine } from './engine.js';
 import { CodexEngine } from './codex-engine.js';
 import { AcpEngine } from './acp-engine.js';
 import { agySignedIn } from './antigravity.js';
-import { MainAgents, findProgram, grokSignedIn } from './agents.js';
+import { MainAgents, findProgram, grokAuthForget, grokPlanSignedIn } from './agents.js';
 import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
@@ -152,12 +152,13 @@ export async function startApp(opts: AppOptions = {}) {
         ccStatus = null;
         claudeForSdk.forget();
       }
+      if (a === 'grok') grokAuthForget();
       void agents.one(a).catch(() => undefined);
       if (a === 'grok' && !installs.state('grok')) void agents.refreshModels('grok', true).catch(() => undefined);
       tell('agents');
     },
   });
-  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir, signedIn: async () => grokSignedIn() }, turnTools, procs);
+  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir, signedIn: async () => grokPlanSignedIn(await findProgram('grok'), true) }, turnTools, procs);
   // Your own Gemini CLI first; else the copy the app installed.
   const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
   // Antigravity: your own agy first; else the copy the app installed. It runs on your Google AI plan when signed in.

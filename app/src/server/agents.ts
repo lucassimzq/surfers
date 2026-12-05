@@ -131,30 +131,60 @@ export async function findProgram(name: string): Promise<string | undefined> {
   return p && path.isAbsolute(p) && isExecutable(p) ? p : undefined;
 }
 
-/** Signed in to Grok: its sign-in file exists. Only checks that it's there; the app never reads it. */
+/** Signed in to legacy Grok v1: its sign-in file exists. Only checks that it's there; the app never reads it. */
 export function grokSignedIn(env = process.env): boolean {
   const home = env.GROK_HOME || path.join(os.homedir(), '.grok');
   return fs.existsSync(path.join(home, 'auth.json'));
 }
 
+let grokAuthCache: { bin: string; at: number; ok: boolean } | undefined;
+
+/** Drops the cached `grok whoami` answer so the next check asks fresh (after sign-in, sign-out or upgrade). */
+export function grokAuthForget(): void {
+  grokAuthCache = undefined;
+}
+
 /**
- * Installed Grok CLI version from ~/.grok/version.json (instant, no subprocess), falling back to the
- * symlink target name (e.g. grok-1.0.104-macos-aarch64).
+ * Signed in to Grok with a plan: Unified 2.0 (`agent-host`) keeps its own sign-in separate from legacy
+ * `~/.grok/auth.json`, so ask `grok whoami` (cached briefly). Legacy v1 falls back to `~/.grok/auth.json`.
+ */
+export async function grokPlanSignedIn(bin?: string, quick = false, env = process.env): Promise<boolean> {
+  if (!bin) return grokSignedIn(env);
+  const v = grokVersion(bin, env);
+  if (isLegacyGrokVersion(v)) return grokSignedIn(env);
+  const ttl = quick ? 15_000 : 5_000;
+  if (grokAuthCache && grokAuthCache.bin === bin && Date.now() - grokAuthCache.at < ttl) return grokAuthCache.ok;
+  const cleanEnv: NodeJS.ProcessEnv = { ...env };
+  delete cleanEnv.XAI_API_KEY;
+  const out = (await sh(bin, ['whoami'], 5_000, cleanEnv)).trim();
+  const ok = /unknown (?:sub)?command|unrecognized/i.test(out)
+    ? grokSignedIn(env)
+    : !!out && !/not logged in|not authenticated|not signed in|unauthenticated/i.test(out);
+  grokAuthCache = { bin, at: Date.now(), ok };
+  return ok;
+}
+
+/**
+ * Installed Grok CLI version: checks the active binary's resolved symlink target first
+ * (`agent-host-2.0.13-…` vs `grok-1.0.104-…`), then `~/.grok/agent-host-version.json` (Unified 2.0),
+ * then `~/.grok/version.json` (legacy v1, which stays on disk after an upgrade).
  */
 export function grokVersion(bin?: string, env = process.env): string | undefined {
-  const home = env.GROK_HOME || path.join(os.homedir(), '.grok');
-  try {
-    const j = JSON.parse(fs.readFileSync(path.join(home, 'version.json'), 'utf8'));
-    if (typeof j?.version === 'string' && j.version.trim()) return j.version.trim();
-  } catch {
-    /* no version.json */
-  }
   if (bin) {
     try {
-      const m = fs.realpathSync(bin).match(/grok-v?(\d+\.\d+\.\d+)/i);
+      const m = path.basename(fs.realpathSync(bin)).match(/(?:agent-host|grok)-v?(\d+\.\d+\.\d+)/i);
       if (m) return m[1];
     } catch {
       /* ignore */
+    }
+  }
+  const home = env.GROK_HOME || path.join(os.homedir(), '.grok');
+  for (const file of ['agent-host-version.json', 'version.json']) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(home, file), 'utf8'));
+      if (typeof j?.version === 'string' && j.version.trim()) return j.version.trim();
+    } catch {
+      /* file missing */
     }
   }
   return undefined;
@@ -360,7 +390,7 @@ export class MainAgents {
     }
     if (a === 'grok') {
       const bin = this.d.fake ? (this.d.installs?.fakeInstalled('grok') ? '/fake/grok' : undefined) : await this.find('grok');
-      const plan = this.d.fake ? this.fakeState.grokPlan : grokSignedIn();
+      const plan = this.d.fake ? this.fakeState.grokPlan : await grokPlanSignedIn(bin, quick);
       if (plan) this.clearWait(a, 'sign-in');
       const waiting = this.waitingFor(a);
       const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
@@ -485,6 +515,7 @@ export class MainAgents {
       return this.startAgySignIn();
     }
     if (a === 'grok') {
+      grokAuthForget();
       if (this.d.fake) {
         this.wait(a, 'sign-in');
         setTimeout(() => {
@@ -518,6 +549,7 @@ export class MainAgents {
   async signOut(a: AgentId): Promise<void> {
     if (a === 'codex') return this.d.openai.signOut();
     if (a === 'grok') {
+      grokAuthForget();
       if (this.d.fake) return void (this.fakeState.grokPlan = false);
       const bin = await this.find('grok');
       if (bin) await sh(bin, ['logout'], 15_000);
