@@ -885,7 +885,7 @@ export function App() {
       <span className="srow-main">
         <span className="srow-top">
           <span className="srow-name">{t.title}</span>
-          {taskUnread(t) && taskId !== t.id ? <span className="srow-new" aria-label="New reply" /> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
+          {taskUnread(t) && taskId !== t.id ? <span className="nb" aria-label="1 new">1</span> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
         </span>
         <CardMeta ctx={ctx} t={t} now={now} prIcon />
       </span>
@@ -1142,8 +1142,8 @@ export function App() {
             <Motto />
             <p className="muted">You're the captain. Start a group or add a crew member and tell them what you need: write code, keep the books, find a job, post on social media.</p>
             <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
-              <button className="btn" onClick={() => setModal('newgroup')}>New group</button>
-              <button className="btn quiet" onClick={() => setModal('newbot')}>New crew member</button>
+              {projects.length >= 2 && <button className="btn quiet" onClick={() => setModal('newgroup')}>New group</button>}
+              <button className="btn" onClick={() => setModal('newbot')}>{projects.length ? 'New crew member' : 'Add your first crew member'}</button>
             </div>
           </div>
         </main>

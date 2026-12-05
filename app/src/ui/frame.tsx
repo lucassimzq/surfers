@@ -67,17 +67,15 @@ export function Head({ ctx, project, task, where, leadNew, panelOpen, onPill, on
   menu: () => MenuItem[];
   live?: { bot: Project; onOpen: () => void };
 }) {
-  const fresh = !panelOpen && (unseenIn(ctx, project, 'details'));
   const at = task ? STATUS_LABEL[task.status] : where;
   return (
     <header className="head" data-tauri-drag-region={drag('deep')} onWheel={wheelToChat}>
       <div className="head-side">{onBack && <BackButton ctx={ctx} project={project} leadNew={leadNew} onBack={onBack} toChat={!task} />}</div>
       <button
-        className={'head-pill' + (task ? ' is-task' : '') + (fresh ? ' has-new' : '')}
+        className={'head-pill' + (task ? ' is-task' : '')}
         aria-label={`${task ? task.title : project.name}${at ? ', ' + at : ''}, crew member settings`}
         aria-expanded={panelOpen}
         aria-controls="side-panel"
-        data-tip={fresh ? 'New memory file' : undefined}
         onClick={onPill}
         onContextMenu={onMenu(menu)}
       >

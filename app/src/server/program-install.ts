@@ -191,9 +191,16 @@ export class ProgramInstalls {
       if (!bin) throw new Error('Install Grok Build first.');
       const cmd = isWin ? `& "${bin.replace(/"/g, '`"')}" update --channel unified` : `${q(bin)} update --channel unified`;
       const st = this.states.get(a)!;
-      const r = await (this.o.run || runScript)(cmd, 10 * 60 * 1000, (line) => (st.note = line));
-      if (r.code !== 0) throw new Error(scriptError(r.out, r.code, 'x.ai'));
-      return;
+      const run = this.o.run || runScript;
+      const r = await run(cmd, 10 * 60 * 1000, (line) => (st.note = line));
+      if (r.code === 0) return;
+      // Older v1 binaries (or already-unified agent-host binaries) reject `--channel unified`: run the official unified installer instead.
+      if (/unknown channel/i.test(r.out)) {
+        const fallback = await run(SCRIPTS.grok.command, 10 * 60 * 1000, (line) => (st.note = line));
+        if (fallback.code === 0) return;
+        throw new Error(scriptError(fallback.out, fallback.code, SCRIPTS.grok.host));
+      }
+      throw new Error(scriptError(r.out, r.code, 'x.ai'));
     }
     if (a === 'gemini') return this.downloadGemini();
     if (a === 'antigravity') return this.downloadAgy();

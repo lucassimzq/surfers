@@ -5,11 +5,11 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
-import { AccountsSection } from './dialogs';
+import { AccountsSection, ClaudeCodeUpdate } from './dialogs';
 import { ImageMakersSettings } from './image-makers';
 import { ComputersSettings } from './computers';
 import { RoutinesSettings } from './routines';
-import { AboutSettings } from './app-update';
+import { AboutSettings, DaemonUpdateNotice } from './app-update';
 import { CopiesStorage } from './copy-ui';
 import { Glide } from './motion';
 import { confirmFirst, copyText, onMenu, toast } from './menu';
@@ -21,31 +21,31 @@ import { setTheme, themeMode, type ThemeMode } from './theme';
 
 export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
-type NavTab = 'general' | 'models' | 'mcp' | 'computers' | 'accounts' | 'storage' | 'about';
+type NavTab = 'general' | 'models' | 'mcp' | 'routines' | 'accounts' | 'advanced';
 
 const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
-  { id: 'models', label: 'AI & Usage', icon: <Icon name="layers" size={16} /> },
-  { id: 'mcp', label: 'Apps & Tools', icon: <Icon name="plug" size={16} /> },
-  { id: 'computers', label: 'Computers', icon: <Icon name="screen" size={16} /> },
-  { id: 'accounts', label: 'Account', icon: <Icon name="person" size={16} /> },
-  { id: 'storage', label: 'Storage & Data', icon: <Icon name="folder" size={16} /> },
   { id: 'general', label: 'General', icon: <Icon name="sliders" size={16} /> },
-  { id: 'about', label: 'About', icon: <Icon name="info" size={16} /> },
+  { id: 'models', label: 'AI & Usage', icon: <Icon name="layers" size={16} /> },
+  { id: 'mcp', label: 'Apps', icon: <Icon name="plug" size={16} /> },
+  { id: 'routines', label: 'Routines', icon: <Icon name="clock" size={16} /> },
+  { id: 'accounts', label: 'Account', icon: <Icon name="person" size={16} /> },
+  { id: 'advanced', label: 'Advanced', icon: <Icon name="settings" size={16} /> },
 ];
 
-/** Maps any legacy or deep-linked SettingsSection onto one of the top-level tabs. */
+/** Maps any legacy or deep-linked SettingsSection onto one of the six sections. About lives under General. */
 function navOf(s: SettingsSection): NavTab {
-  if (s === 'usage') return 'models';
-  if (s === 'routines') return 'computers';
-  if (s === 'devices') return 'accounts';
-  if (s === 'developer') return 'storage';
-  return s;
+  if (s === 'usage' || s === 'models') return 'models';
+  if (s === 'about' || s === 'general') return 'general';
+  if (s === 'routines') return 'routines';
+  if (s === 'devices' || s === 'accounts') return 'accounts';
+  if (s === 'computers' || s === 'storage' || s === 'developer') return 'advanced';
+  return 'mcp';
 }
 
 export const USE_BY_LABEL: Record<McpUseBy, string> = { all: 'All', tasks: 'Tasks only', lead: 'Chat only' };
 const RULE_LABEL: Record<McpToolRule, string> = { allow: 'Allow', ask: 'Ask', block: 'Block' };
 
-/** Settings: 5 calm sections on the left and a spacious single-column detail view on the right. */
+/** Settings: six sections on the left and a spacious single-column detail view on the right. */
 export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: Ctx; section: SettingsSection; onSection: (s: SettingsSection) => void; onClose: () => void; closing?: boolean }) {
   useEscape(!closing, onClose);
   const activeTab = navOf(section);
@@ -55,75 +55,78 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
         <Glide items="button" current="[aria-current]" className="set-nav" role="navigation" aria-label="Settings sections">
           <h1>Settings</h1>
           {NAV_TABS.map((s) => (
-            <button key={s.id} aria-current={s.id === activeTab ? 'page' : undefined} onClick={() => onSection(s.id)}>
+            <button
+              key={s.id}
+              aria-current={s.id === activeTab ? 'page' : undefined}
+              onClick={() => {
+                if (s.id === 'advanced') {
+                  if (navOf(section) !== 'advanced') onSection('computers');
+                  return;
+                }
+                onSection(s.id === 'general' && section === 'about' ? 'about' : s.id);
+              }}
+            >
               {s.icon}
               <span>{s.label}</span>
             </button>
           ))}
           <span style={{ flex: 1 }} />
-          {ctx.acc.engine === 'fake' && <p className="faint" style={{ margin: '0 10px', fontSize: 12.5 }}>Running on the fake engine. No agent calls are made.</p>}
+          {ctx.acc.engine === 'fake' && <p className="faint" style={{ margin: '0 10px', fontSize: 13 }}>Running on the fake engine. No agent calls are made.</p>}
         </Glide>
         <div className="set-body">
           {activeTab === 'general' && (
-            <Page title="General" intro="How Surfers looks, and what it tells you about.">
+            <Page title="General" intro="How Surfers looks, what it tells you about, and this copy of the app.">
               <GeneralSettings ctx={ctx} />
+              <div>
+                <div className="gcap"><span>About</span></div>
+                <AboutSettings ctx={ctx} />
+                <DaemonUpdateNotice ctx={ctx} />
+                <ClaudeCodeUpdate ctx={ctx} />
+              </div>
             </Page>
           )}
           {activeTab === 'models' && <ImageMakersSettings ctx={ctx} section={section} onSection={onSection} />}
           {activeTab === 'mcp' && <McpSettings ctx={ctx} />}
-          {activeTab === 'computers' && (
+          {activeTab === 'routines' && (
+            <Page title="Routines" intro="Work that runs on a schedule, without you starting it.">
+              <RoutinesSettings ctx={ctx} />
+            </Page>
+          )}
+          {activeTab === 'advanced' && (
             <Page
-              title="Computers"
-              intro="Sandboxes your crew can browse in, and recurring routines that run on a schedule."
+              title="Advanced"
+              intro="Sandboxes your crew can browse in, and the copies and data kept on this computer."
               subtabs={
-                <div className="set-subtabs" role="tablist" aria-label="Computers and routines">
-                  <button type="button" role="tab" aria-selected={section !== 'routines'} className={section !== 'routines' ? 'on' : ''} onClick={() => onSection('computers')}>
+                <div className="set-subtabs" role="tablist" aria-label="Advanced">
+                  <button type="button" role="tab" aria-selected={section !== 'storage' && section !== 'developer'} className={section !== 'storage' && section !== 'developer' ? 'on' : ''} onClick={() => onSection('computers')}>
                     Sandboxes
                   </button>
-                  <button type="button" role="tab" aria-selected={section === 'routines'} className={section === 'routines' ? 'on' : ''} onClick={() => onSection('routines')}>
-                    Routines
+                  <button type="button" role="tab" aria-selected={section === 'storage'} className={section === 'storage' ? 'on' : ''} onClick={() => onSection('storage')}>
+                    Storage
                   </button>
+                  {ctx.acc.devTools && (
+                    <button type="button" role="tab" aria-selected={section === 'developer'} className={section === 'developer' ? 'on' : ''} onClick={() => onSection('developer')}>
+                      Developer
+                    </button>
+                  )}
                 </div>
               }
             >
-              {section === 'routines' ? <RoutinesSettings ctx={ctx} /> : <ComputersSettings ctx={ctx} />}
+              {section === 'developer' && ctx.acc.devTools ? (
+                <DeveloperSettings ctx={ctx} />
+              ) : section === 'storage' ? (
+                <>
+                  <YourData ctx={ctx} />
+                  <CopiesStorage ctx={ctx} />
+                </>
+              ) : (
+                <ComputersSettings ctx={ctx} />
+              )}
             </Page>
           )}
           {activeTab === 'accounts' && (
             <Page title="Account" intro="Your Surfers account, paired devices, and connected Git accounts.">
               <AccountsSection ctx={ctx} />
-            </Page>
-          )}
-          {activeTab === 'storage' && (
-            <Page
-              title="Storage & Data"
-              intro="Export your data, manage git working copies, and free disk space."
-              subtabs={
-                ctx.acc.devTools ? (
-                  <div className="set-subtabs" role="tablist" aria-label="Storage and developer">
-                    <button type="button" role="tab" aria-selected={section !== 'developer'} className={section !== 'developer' ? 'on' : ''} onClick={() => onSection('storage')}>
-                      Storage
-                    </button>
-                    <button type="button" role="tab" aria-selected={section === 'developer'} className={section === 'developer' ? 'on' : ''} onClick={() => onSection('developer')}>
-                      Developer
-                    </button>
-                  </div>
-                ) : undefined
-              }
-            >
-              {section === 'developer' && ctx.acc.devTools ? (
-                <DeveloperSettings ctx={ctx} />
-              ) : (
-                <>
-                  <YourData ctx={ctx} />
-                  <CopiesStorage ctx={ctx} />
-                </>
-              )}
-            </Page>
-          )}
-          {activeTab === 'about' && (
-            <Page title="About" intro="Your version of Surfers and how it updates.">
-              <AboutSettings ctx={ctx} />
             </Page>
           )}
           <button className="iconbtn set-close" aria-label="Close settings" onClick={onClose}>
@@ -380,7 +383,7 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
           <div className="set-narrow">
             <div className="im-title" style={{ paddingRight: 36 }}>
               <div>
-                <h2 className="set-h">Apps &amp; Tools</h2>
+                <h2 className="set-h">Apps</h2>
                 <p className="set-intro">Apps and MCP servers your crew can use, whichever AI they run on. Turn them on per crew member.</p>
               </div>
               <button className="btn small row" style={{ gap: 6 }} onClick={() => setSel('new')} data-add-mcp>

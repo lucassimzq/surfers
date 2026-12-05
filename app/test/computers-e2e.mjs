@@ -115,14 +115,14 @@ try {
     const hp = await ctx.newPage();
     await hp.goto('http://127.0.0.1:4610/?t=home-pc');
     if (scheme === 'light') {
-      await hp.getByRole('button', { name: 'New crew member' }).first().click();
+      await hp.getByRole('button', { name: /Add your first crew member|New crew member/ }).first().click();
       await hp.getByLabel('Name').fill('Home');
       await hp.getByRole('button', { name: 'Add to crew' }).click();
     }
     await hp.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
     await hp.evaluate(() => localStorage.removeItem('ao-computer-for'));
     await hp.keyboard.press('Meta+,'); // Settings ("This Mac" in the sidebar is a label now, and the gear may offer a Claude Code update first)
-    await hp.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Computers' }).click();
+    await hp.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Advanced' }).click();
     await hp.locator('[data-computers]').waitFor();
     await hp.screenshot({ path: path.join(shots, 'real-settings-home' + sfx + '.png') });
     await hp.keyboard.press('Escape');
@@ -167,7 +167,7 @@ try {
 
       // Install shows progress straight away: the row and a moving bar appear as you press Install.
       await hp.keyboard.press('Meta+,'); // Settings ("This Mac" in the sidebar is a label now, and the gear may offer a Claude Code update first)
-      await hp.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Computers' }).click();
+      await hp.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Advanced' }).click();
       await hp.locator('[data-add-computer]').click();
       await hp.getByRole('button', { name: 'Install' }).click();
       const row2 = hp.locator('[data-computer="Linux 2"]');

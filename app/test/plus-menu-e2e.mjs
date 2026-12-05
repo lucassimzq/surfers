@@ -142,7 +142,6 @@ async function run(mode) {
     const dockPop = page.locator('.usage-dock-pop');
     await dockPop.waitFor();
     await dockPop.getByRole('button', { name: /Usage/ }).click();
-    await page.locator('[data-settings-tab="usage"][aria-selected="true"]').waitFor();
     await page.locator('[data-plan-usage="claude"]').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.setwin').waitFor({ state: 'detached' });

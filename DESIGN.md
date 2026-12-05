@@ -79,21 +79,21 @@ This is done by shifting the surface tokens inside a region (`.side, .panel` in 
 
 **Header.** In the middle, a frosted `.head-pill` (always a soft tinted capsule with a backdrop blur, one step brighter on hover or when details are open; in a crew or group chat the messages scroll up under the header and fade out at the very top of the sheet), height 38, radius 999: the avatar at 26px, the name in 15px 560, and a subtle chevron that turns when the right-hand Details panel is open (crew `SidePanel` or group `GroupSidePanel`). In a task it reads the task's name and status icon. A click (or ⌘I) toggles Details. Right-click gives the context menu (without redundant "Open"). On the right: only active chips (like live Computer use) or task-level `⋯` when actionable.
 
-**Control Dock (bottom-left).** Replaces static "This Mac" text at the bottom of the sidebar (`app/src/ui/side-dock.tsx`). When any crew or group thread is working or needs you, a compact Live Activity strip appears above the footer with overlapping crew faces, animated `WorkDots`, and a yellow count badge for Needs-you items; clicking opens a floating "Running right now" jump-and-stop popover. The bottom row pairs a clickable Plan Usage pill (showing the fullest window ring across connected AIs, opening an all-plans usage popover from anywhere including Group chats — or "Connect an AI" when none is ready) with the Settings gear (keeping the Claude Code update dot & card).
+**Control Dock (bottom-left).** Replaces static "This Mac" text at the bottom of the sidebar (`app/src/ui/side-dock.tsx`). One status line: while something is working or needs you, overlapping crew faces, animated `WorkDots`, the count, and an 8px yellow dot when something needs you (click opens "Running right now"). Otherwise the line is plan usage, or "Connect an AI" when none is ready. The gear beside it opens Settings. Updates are in Settings, About, not a dot on the gear.
 
 **Active Chats sidebar (Model 1).** Crew members are reusable independent teammates, while the sidebar shows only active conversations: all groups plus direct DMs with messages/tasks or standalone crew (never 0-message group-only crew). Hidden crew remain reachable in Group Details, `+` menu (`Message crew`), and `⌘K`. Group rows display live working dots, active crew preview, and a parallel count badge when multiple threads run at once.
 
-**Settings (5 calm tabs).** `AI & Usage` (plan usage summary cards on top, connected AIs, and a Chat/Image sub-tab when images are enabled), `Apps & Tools` (2-step connected list → detail / gallery, no 3-column squeeze), `Computers` (Sandboxes / Routines sub-tabs), `Account` (Surfers account, paired devices, and GitHub), and `Storage & Data` (with Developer sub-tab in dev builds).
+**Settings (6 sections).** General (appearance, notifications, and About, where app updates and a Claude Code update show up), AI & Usage (connected AIs only, plus Add another AI; plan usage opens from there), Apps (six popular apps, then Browse all; search still finds the rest), Routines, Account, and Advanced (sandboxes, storage, and Developer in dev builds).
 
 **Side panel.** Full height on the right, flush to the window's edge, square on its left, on the sidebar's ground. Closed, it has no width; open, `--panel-w` (320 to 400px, 28% of the window), and the sheet narrows to make room. Opening animates the width over `--d3` with `--e-out`, closing over `--d2` with `--e-in`; with reduced motion only the content fades. From the top: a close button (top right, Esc), the avatar at 72px, the name in 18px 600, a quiet `ink3` line ("Project · 2 folders" or "Bot"), then the tabs as words (14px 500 `ink2`, the open one on `raised` in 600, an `ink` dot for something new): Details, Results (bots, and projects that keep a list), Board, Memory, Computer. Open or closed and the last tab are kept for the window, not per chat. ⌘1 is the chat; ⌘2 onward open the tabs in that order and Details comes last (the same tab again closes the panel).
 
-- **Details.** The project's or bot's settings, short enough to fit without scrolling (`app/src/ui/details.tsx`). The avatar and name on top are the look and name settings: hovering the avatar shows a soft "Change", a click opens the faces under it (the New dialog's grid, in a `raised` box), and a pick saves at once with the wobble; the name looks like text, gets a `raised` ground on hover and turns into a field on click (Enter or leaving saves, Esc undoes, an empty name goes back). Below the tabs: one box of rows, each a label, its value in `ink2` and a chevron: Agent ("Opus 5.5 · Medium", the message box's model and effort menu opening down), Commands (the four modes with what each means), Sandbox, and a bot's Job. Then Folders as `raised` chips with "+ Add" (an × on hover, right-click for Show in Finder and Remove, with Undo). Then More: MCP servers ("3 on"), Always allowed ("6 commands", when commands don't all run), Worktrees and Images, each opening a page inside the panel with a back arrow. Delete is a quiet `del` text link at the bottom and still asks first. Rows inside a box are split by the ground showing through (a 1px inset in the panel's `bg`), never a hairline. Stop all work lives in the project's right-click menu. There is no workflow screen (removed 2026-11-21; existing workflows keep running).
+- **Details.** The project's or bot's settings (`app/src/ui/details.tsx`). The avatar and name on top are the look and name settings: hovering the avatar shows a soft "Change", a click opens the faces under it (the New dialog's grid, in a `raised` box), and a pick saves at once with the wobble; the name looks like text, gets a `raised` ground on hover and turns into a field on click (Enter or leaving saves, Esc undoes, an empty name goes back). Five rows: What it does, Agent ("Opus 5.5 · Medium"), Folders as `raised` chips with "+ Add", Memory, and Usage. Everything else (Commands, Sandbox, Skills, Repos & PRs, Apps, where tasks work, commits as) is under Advanced, closed until you open it. Delete is a quiet `del` text link at the bottom and still asks first. Rows inside a box are split by the ground showing through (a 1px inset in the panel's `bg`), never a hairline. Stop all work lives in the project's right-click menu. There is no workflow screen (removed 2026-11-21; existing workflows keep running).
 - **Board.** A short list grouped Working, Needs you, Ready, Resolved (newest first), each group headed like a full board column: title in 600 (up to 2 lines) and the card's meta line, Resolved titles in `ink2`. A click opens the task. "Open full board" shows today's Board in the chat's place.
 - **Memory.** This project and Shared by all projects (and Not sorted yet), each file as a 14px row with its folder in `ink3` and New in `work`. A click opens today's Memory view in the chat's place with that file. If the sheet gets narrower than 480px the Memory tree steps aside, because the panel already lists the files.
 - **Results.** The lists, with how many items or how many are new. A click opens the list in the chat's place.
 - **Computer.** The sandbox's live screen at the panel's width. It only watches until Take control, which lets your clicks through (outlined in `work`) until Hand back. Open large shows it in the chat's place, and the panel closes so it never shows twice. With no sandbox, today's empty state.
 
-App Settings is the gear at the bottom of the sidebar, next to "This Mac" (⌘, still opens it). When a newer Claude Code is out, the gear has an 8px `signal` dot with a 2px ring in the sidebar's ground. Clicking it then opens a small floating card above the gear (Update, Later), not Settings (decisions.md, "How the owner learns about Claude Code updates").
+App Settings is the gear at the bottom of the sidebar (⌘, still opens it). A newer app build or Claude Code shows in Settings, About, not as a yellow dot on the gear. Yellow stays "needs you".
 
 ## Type
 
@@ -101,12 +101,17 @@ One family: **Instrument Sans**, falling back to the system font. System mono on
 
 | Use | Size | Weight |
 |---|---|---|
+| Welcome motto | 34px | 400 |
+| Answer line | 19px | 600 |
 | Dialog title, capture field | 18px | 600 / 400 |
 | Lead replies, message box, header title | 16px | 400 / 600 |
 | Body, card titles, project names | 15px | 400 / 600 |
 | Secondary lines, buttons, nav words | 14px | 400 to 600 |
 | Pills, code | 13px | 500 to 600 |
 | Times | 12px | 400 |
+| Badges | 11px | 600 |
+
+`styles.css` uses only these nine sizes. `make style-check` fails the build on any other.
 
 Line height 1.45. Sentence case everywhere. No all caps.
 
@@ -122,6 +127,8 @@ Line height 1.45. Sentence case everywhere. No all caps.
 | 22px | Your chat bubble |
 | 20px | Message box, dialogs |
 | 999px | Pills, round buttons |
+
+`styles.css` uses only these radii (plus 0 and 50% for a square and a circle). `make style-check` fails the build on any other.
 
 Spacing steps: 2, 8, 10, 12, 14, 16, 24. Cards pad 16 by 18. Content pads 24.
 

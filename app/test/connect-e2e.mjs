@@ -184,9 +184,10 @@ try {
   await settings.waitFor({ state: 'detached' });
 
   // New bot: Connect… on a tile opens the sheet above the dialog.
-  await page.getByRole('button', { name: 'New crew member' }).first().click();
+  await page.getByRole('button', { name: /Add your first crew member|New crew member/ }).first().click();
   const dialog = page.getByRole('dialog', { name: 'New crew member' });
   await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'More options' }).click();
   await dialog.locator('[data-runs-on] button').click();
   await dialog.locator('[data-agent="grok"]').click();
   await page.locator('[data-connect-sheet="grok"]').waitFor();

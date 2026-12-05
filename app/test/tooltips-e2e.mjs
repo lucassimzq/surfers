@@ -87,7 +87,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 640 }, deviceScaleFactor: 2, colorScheme: 'dark' });
   page = await ctx.newPage();
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
-  await page.getByRole('button', { name: 'New crew member' }).first().click();
+  await page.getByRole('button', { name: /Add your first crew member|New crew member/ }).first().click();
   await page.getByLabel('Name').fill('Tips');
   await page.getByRole('button', { name: 'Add to crew' }).click();
   await page.getByRole('heading', { name: 'Tips', level: 1 }).waitFor();
