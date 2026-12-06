@@ -17,7 +17,6 @@ targets:
     platform: iOS
     sources:
       - path: Sources
-      - path: NotifyExtension/Sender.swift
     dependencies:
       - target: NotifyExtension
       - target: ShareExtension

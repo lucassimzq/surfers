@@ -12,7 +12,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories(Self.categories)
-        SenderDemo.runIfAsked()
         return true
     }
 
