@@ -115,7 +115,7 @@ describe('notifying', () => {
     h.n.check(asking);
     expect(h.shown).toEqual([]);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(h.shown).toEqual([{ id: 'needs:t1:q1', kind: 'needs', category: 'NEEDS_PERMISSION', projectId: 'p1', taskId: 't1', askId: 'q1', title: 'Task t1', body: 'Needs you: npm publish --tag next' }]);
+    expect(h.shown).toEqual([{ id: 'needs:t1:q1', kind: 'needs', category: 'NEEDS_PERMISSION', projectId: 'p1', taskId: 't1', askId: 'q1', title: 'Task t1', body: 'Needs you: npm publish --tag next', sender: { name: 'Route planner', avatar: 'tuxedo' } }]);
     expect(h.badges).toEqual([1, 2]);
     // Answered (anywhere): it goes from the Mac. The phone never got it, so nothing to clear there.
     h.n.check(snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('old') }), task('t1')] }));

@@ -17,6 +17,9 @@ describe('what the phone opens', () => {
     const lead = alertInside({ id: 'done:reply:m1', kind: 'done', category: 'DONE', projectId: 'p2', title: 'x'.repeat(150), body: 'Done: Found 3 jobs' });
     expect(lead.surfers).toEqual({ kind: 'done', projectId: 'p2', id: 'done:reply:m1' });
     expect(lead.title).toHaveLength(100);
+    expect(lead).not.toHaveProperty('sender');
+    // The crew member it's from, so the phone shows their face.
+    expect(alertInside({ ...note, sender: { name: 'Surfers Dev', avatar: 'calico' } }).sender).toEqual({ name: 'Surfers Dev', avatar: 'calico' });
     expect(clearInside(['a'])).toEqual({ t: 'clear', ids: ['a'] });
   });
 
