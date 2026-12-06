@@ -1152,6 +1152,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['PATCH', /^\/api\/settings$/, async (_m, b) => {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
+      if (typeof b.prAutofix === 'boolean') next.prAutofix = b.prAutofix;
       if (typeof b.myBrowser === 'boolean') next.myBrowser = b.myBrowser;
       const egoChanged = typeof b.myBrowserEgoTools === 'boolean' && b.myBrowserEgoTools !== !!next.myBrowserEgoTools;
       if (egoChanged) next.myBrowserEgoTools = b.myBrowserEgoTools as boolean;
@@ -1361,6 +1362,9 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/prs\/([\w-]+)\/checks\/(\d+)\/rerun$/, async (m) => orch.prRerun(m[1], Number(m[2]))],
     ['POST', /^\/api\/prs\/([\w-]+)\/auto-merge$/, async (m, b) => orch.enableAutoMerge(m[1], b?.method === 'merge' || b?.method === 'rebase' ? b.method : 'squash')],
     ['DELETE', /^\/api\/prs\/([\w-]+)\/auto-merge$/, async (m) => orch.disableAutoMerge(m[1])],
+    // Autofix (docs/phone-api.md): { off: true|false } turns it off or on for one pull request; /fix is Fix checks, a try now with the logs.
+    ['POST', /^\/api\/prs\/([\w-]+)\/autofix$/, async (m, b) => orch.setPrAutofix(m[1], b?.off === true)],
+    ['POST', /^\/api\/prs\/([\w-]+)\/fix$/, async (m) => orch.fixPrNow(m[1])],
     ['POST', /^\/api\/prs\/([\w-]+)\/untrack$/, async (m) => orch.untrackPr(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/merge$/, async (m) => orch.merge(m[1])],
     // Merge on a Ready notification: the same as merge_task (pull requests merged on their host, local repos here).

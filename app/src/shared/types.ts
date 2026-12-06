@@ -1,4 +1,5 @@
 import type { SetupState } from './setup.js';
+import type { PrText } from './pr-text.js';
 // Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -478,6 +479,8 @@ export interface Task {
   modelWindow?: number;
   question?: Question;
   summary?: string;
+  /** The pull request description its agent wrote (open_pr, merge or finish), used for every pull request it opens. */
+  prText?: PrText;
   /** Old tasks only: every command was allowed for the rest of the task. New tasks use the project's allowCommands. */
   allowShell: boolean;
   /** Tools other than commands you allowed for the rest of this task ("Allow for this task"). */
@@ -1016,6 +1019,26 @@ export interface PrAutoMerge {
   paused?: string;
 }
 
+/** Most autofix tries a pull request gets in a row; the count starts over when its checks pass or you press Fix checks. */
+export const AUTOFIX_TRIES = 3;
+
+/**
+ * Autofix: a check failed on a pull request a task opened, and the task's agent was sent its logs to fix it and push.
+ * fixing: a turn is on it (or queued). pushed: it pushed a fix and checks run again. stopped: it gave up (why says
+ * why): too many tries, or the agent found nothing to fix in the code (a flaky test, a missing secret).
+ */
+export interface PrAutofix {
+  state: 'fixing' | 'pushed' | 'stopped';
+  /** Tries so far in this run, up to AUTOFIX_TRIES. */
+  tries: number;
+  /** The failing commit the last try was for: one try per commit, never two. */
+  sha?: string;
+  /** The checks that failed, by name. */
+  failed?: string[];
+  why?: string;
+  at: number;
+}
+
 /** Linked Surfers GitHub App installation on the Relay for instant E2E-sealed PR webhooks. */
 export interface GitHubAppInstallation {
   installationId: string;
@@ -1057,6 +1080,10 @@ export interface PullRequest {
   mergeable?: 'clean' | 'conflicts' | 'blocked' | 'unknown';
   /** Armed to merge automatically once all checks pass and the pull request is clean. */
   autoMerge?: PrAutoMerge;
+  /** Where autofix stands on it, while a run is on or just stopped. */
+  autofix?: PrAutofix;
+  /** You turned autofix off for this pull request (its ⋯ menu), whatever Settings says. */
+  autofixOff?: boolean;
   updatedAt: number;
   /** The app is asking the host about it right now: its card shows a spinner and "Checking…". */
   checking?: boolean;
@@ -1509,6 +1536,8 @@ export interface AppSettings {
   setup?: SetupState;
   /** Which things notify, on this computer and the phone. A missing one is on. */
   notify?: NotifyPrefs;
+  /** Fix failing CI automatically on pull requests crew opened (autofix). Missing means on. */
+  prAutofix?: boolean;
 }
 
 /** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */

@@ -19,6 +19,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { ClaudeCodeUpdateView, ClaudeCodeView, ClaudeInstall } from '../shared/types.js';
 import { compareVersions } from '../shared/types.js';
+import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
@@ -501,7 +502,8 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
   if (req.disallowedTools?.length) args.push('--disallowedTools', req.disallowedTools.join(','));
   // Summarized thinking, shown inside the phases of a run, as with the Agent SDK. In auto mode the app's own rules
   // run first, through an HTTP hook to the turn's endpoint (turn-tools.ts).
-  const settings: Record<string, unknown> = { showThinkingSummaries: true };
+  // No "Co-Authored-By: Claude" or "Generated with Claude Code" in commits and pull requests (NO_ATTRIBUTION).
+  const settings: Record<string, unknown> = { showThinkingSummaries: true, ...NO_ATTRIBUTION };
   if (preCheckHook) settings.hooks = { PreToolUse: [{ matcher: '*', hooks: [{ type: 'http', url: preCheckHook.url, headers: preCheckHook.headers }] }] };
   args.push('--settings', JSON.stringify(settings));
   return args;

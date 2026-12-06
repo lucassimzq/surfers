@@ -1,5 +1,6 @@
-import type { ChangeFile, PrAutoMerge, PrCheck, PrComment, PrReview, PullRequest } from './types.js';
+import type { ChangeFile, PrAutofix, PrAutoMerge, PrCheck, PrComment, PrReview, PullRequest } from './types.js';
 import { prStage } from './pr-status.js';
+import { AUTOFIX_TRIES } from './types.js';
 
 /*
  * The PR workspace's words and shapes, kept free of React so the Mac (pr-workspace.tsx) and tests share them.
@@ -51,6 +52,14 @@ export function groupPrsForNav(prs: PullRequest[], query = ''): PrNavGroup[] {
 export function autoMergeLabel(am: PrAutoMerge): string {
   if (am.paused) return `Auto-merge paused: ${am.paused}`;
   return am.mode === 'host' ? `Auto-merge on (${am.method} · GitHub)` : `Auto-merge on (${am.method} · while this computer is awake)`;
+}
+
+/** The autofix chip on a pull request: its words, its colour, and the longer reason for its tooltip. */
+export function autofixLabel(af: PrAutofix): { text: string; tone: 'wait' | 'quiet' | 'fail'; tip?: string } {
+  const of = `try ${af.tries} of ${AUTOFIX_TRIES}`;
+  if (af.state === 'fixing') return { text: `Autofix · ${of}`, tone: 'wait', tip: af.failed?.length ? 'Fixing ' + af.failed.join(', ') : undefined };
+  if (af.state === 'pushed') return { text: `Autofix pushed a fix · ${of}`, tone: 'quiet' };
+  return { text: af.tries >= AUTOFIX_TRIES && /after \d+ tries/.test(af.why || '') ? `Autofix stopped after ${af.tries} tries` : 'Autofix stopped', tone: 'fail', tip: af.why };
 }
 
 export interface ParsedLine {

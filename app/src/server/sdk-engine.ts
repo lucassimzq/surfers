@@ -2,6 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 // The Agent SDK is loaded on the first turn that needs it, not at start (about 70 ms of the server's start-up).
 import type { SDKMessage, SDKUserMessage, HookCallback, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import { friendlySpawnError, isEnoexec, spawnBin } from './cli-engine.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
@@ -133,6 +134,8 @@ export class SdkEngine implements Engine {
           // Only the repos' own CLAUDE.md and settings, not the user's global ones,
           // so global allow rules cannot skip the permission checks below.
           settingSources: ['project'],
+          // No "Co-Authored-By: Claude" or "Generated with Claude Code" in commits and pull requests.
+          settings: NO_ATTRIBUTION,
           systemPrompt: { type: 'preset', preset: 'claude_code', append: req.system },
           tools: req.role === 'lead' ? LEAD_TOOLS : { type: 'preset', preset: 'claude_code' },
           // Only the app's own server and the ones you switched on in Settings: never a repo's .mcp.json or ~/.claude.
