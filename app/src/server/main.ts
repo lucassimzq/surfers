@@ -1148,6 +1148,13 @@ export async function startApp(opts: AppOptions = {}) {
     }],
     ['POST', /^\/api\/routines\/([\w-]+)\/run$/, async (m) => orch.runRoutineNow(m[1])],
     ['PATCH', /^\/api\/routine-settings$/, async (_m, b) => orch.routines.updateSettings(b as any)],
+    // The phone's one Settings switch: autofix on or off. Its own route, so the phone can't reach the other toggles.
+    ['PATCH', /^\/api\/settings\/pr-autofix$/, async (_m, b) => {
+      if (typeof b.on !== 'boolean') throw new HttpError(400, 'on must be true or false');
+      store.data.settings = { ...store.data.settings, prAutofix: b.on };
+      store.changed();
+      return { prAutofix: b.on };
+    }],
     // App-wide settings toggles (e.g. auto-start Docker/OrbStack when a crew needs its computer).
     ['PATCH', /^\/api\/settings$/, async (_m, b) => {
       const next = { ...store.data.settings };

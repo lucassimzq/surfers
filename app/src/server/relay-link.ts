@@ -106,6 +106,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/prs\/[\w-]+\/(changes|file|details)$/],
   ['GET', /^\/api\/prs\/[\w-]+\/checks\/[\w-]+\/log$/],
   ['POST', /^\/api\/prs\/[\w-]+\/(untrack|autofix|fix|checks\/[\w-]+\/rerun)$/],
+  // Settings, Pull requests: autofix on or off for every pull request (not the rest of PATCH /api/settings).
+  ['PATCH', /^\/api\/settings\/pr-autofix$/],
   // The files a task wrote, for the phone's viewer: text, or an image or PDF.
   ['GET', /^\/api\/tasks\/[\w-]+\/files\/(text|raw)$/],
   ['POST', /^\/api\/prs\/refresh$/],

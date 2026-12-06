@@ -15,6 +15,8 @@ final class LiveState {
     private(set) var tipsSeen: [String] = []
     private(set) var workflows: [Workflow] = []
     private(set) var defaultWorkflow: String?
+    /// Settings, Pull requests: autofix for every pull request. Missing means on.
+    private(set) var prAutofix: Bool?
     private(set) var usage: [String: PlanUsage] = [:]
     private(set) var queued: [QueuedPrompt] = []
     private(set) var jobs: [BackgroundJob] = []
@@ -33,6 +35,7 @@ final class LiveState {
         if tipsSeen != s.tipsSeen { tipsSeen = s.tipsSeen }
         if workflows != s.workflows { workflows = s.workflows }
         if defaultWorkflow != s.defaultWorkflow { defaultWorkflow = s.defaultWorkflow }
+        if prAutofix != s.prAutofix { prAutofix = s.prAutofix }
         if usage != s.usage { usage = s.usage }
         if queued != s.queued { queued = s.queued }
         if jobs != s.jobs { jobs = s.jobs }

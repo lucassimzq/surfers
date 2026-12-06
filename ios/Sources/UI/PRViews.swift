@@ -44,11 +44,18 @@ struct PRDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
-    let pr: PullRequest
+    /// The pull request as it was when opened; `pr` follows the Mac's state, so autofix's chip and buttons stay live.
+    private let start: PullRequest
     @State private var details = Loader<PrDetails>()
     @State private var changes = Loader<RepoChanges>()
     @State private var tab: Tab?
     @State private var untracking = false
+    /// Fix checks was tapped and the Mac hasn't answered yet.
+    @State private var fixing = false
+
+    init(pr: PullRequest) { start = pr }
+
+    private var pr: PullRequest { store.live.prs.first { $0.id == start.id } ?? start }
 
     enum Tab: String, CaseIterable { case checks = "Checks", files = "Files", reviews = "Reviews" }
 
@@ -116,6 +123,7 @@ struct PRDetailView: View {
                 if let b = pr.branch { Text("· \(b) → \(base)").font(.caption.monospaced()).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.middle) }
             }
             .font(.footnote)
+            if pr.state == "open", let af = pr.autofix { AutofixChip(autofix: af) }
             let behind = d?.behindBy ?? changes.data?.behind
             let verdict = PRView.verdict(d?.reviews ?? [])
             VStack(alignment: .leading, spacing: 3) {
@@ -234,9 +242,27 @@ struct PRDetailView: View {
                 .tint(Theme.add)
                 .disabled(stage == "fail" || stage == "conflicts" || stage == "draft")
             }
-            if stage == "fail" {
-                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.fix(pr, nil, failing: fails)) } } label: { Text("Ask crew: fix").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered).tint(Theme.work)
+            if stage == "fail" && pr.state == "open" && pr.autofixing {
+                // Autofix is on it: the crew has the failing logs.
+                Button {} label: {
+                    HStack(spacing: 6) {
+                        AutofixSpin()
+                        Text("Fixing checks…")
+                    }
+                    // The "…" ends in empty space of its own, which put the ink 0.8pt left of the button's middle
+                    // (measured at 3x in AutofixTests' shots); this puts it back on centre.
+                    .offset(x: 5.0 / 6)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered).tint(Theme.work)
+                .disabled(true)
+                .accessibilityLabel("Fixing checks")
+            } else if stage == "fail" {
+                Button { Task { await fixChecks(fails) } } label: {
+                    Label(fixing ? "Starting…" : "Fix checks", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered).tint(Theme.work)
+                .disabled(fixing)
             } else if stage == "conflicts" {
                 Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.conflicts(pr, base: base)) } } label: { Text("Ask crew: fix conflicts").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).tint(Theme.work)
@@ -250,10 +276,40 @@ struct PRDetailView: View {
         }
         .controlSize(.large)
         .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Theme.bg)
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
+    }
+
+    /// Fix checks, as on the Mac: the task gets the failing logs now and autofix's count starts over. With no copy
+    /// of its branch left on the Mac ({ started: false }), or an older Mac without the route, ask the crew in words.
+    private func fixChecks(_ fails: [PrCheck]) async {
+        fixing = true
+        defer { fixing = false }
+        struct Started: Decodable { let started: Bool }
+        guard let api = store.api else { store.notice = "Can't reach \(store.macName)"; return }
+        let started: Bool
+        do {
+            let r: Started = try await api.call("POST", "/api/prs/\(pr.id)/fix")
+            started = r.started
+        } catch {
+            started = false
+        }
+        if started { store.notice = "Fixing checks on \(pr.label)" } else { await store.askCrew(taskId: pr.taskId, PRView.Ask.fix(pr, nil, failing: fails)) }
+    }
+
+    /// The ⋯ menu's autofix item: off or back on for this pull request only.
+    private func setAutofix(off: Bool) async {
+        struct Note: Decodable { let note: String }
+        guard let api = store.api else { store.notice = "Can't reach \(store.macName)"; return }
+        do {
+            let r: Note = try await api.call("POST", "/api/prs/\(pr.id)/autofix", body: ["off": off])
+            store.notice = r.note
+        } catch {
+            store.notice = MacAPI.why(error)
+        }
     }
 
     private var menu: some View {
@@ -274,6 +330,10 @@ struct PRDetailView: View {
                     }
                     untracking = false
                 }
+            }
+            if pr.state == "open" && pr.number != nil {
+                let off = pr.autofixOff == true
+                Button(PRView.autofixMenuTitle(pr), systemImage: off ? "wand.and.stars" : "wand.and.stars.inverse") { Task { await setAutofix(off: !off) } }
             }
             if pr.state == "open" {
                 Button("Ask crew to close it", systemImage: "xmark.circle") { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.close(pr)) } }
@@ -498,5 +558,60 @@ struct LocalChangesView: View {
         .screenBackground()
         .navigationTitle(repo.folderName)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+
+/// Autofix's chip on a pull request, as the Mac's: amber with a spinner while fixing, a quiet outline once it pushed a
+/// fix, red when it stopped, with why (or the failing checks) on a line under it.
+struct AutofixChip: View {
+    let autofix: PrAutofix
+    /// How much of the spinner's ring is drawn; tests draw it whole to measure its centre.
+    var arc: CGFloat = 0.72
+
+    var body: some View {
+        let look = PRView.autofixLabel(autofix)
+        let colour = look.tone == "wait" ? Theme.waitInk : look.tone == "fail" ? Theme.del : Theme.ink2
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                if autofix.state == "fixing" { AutofixSpin(arc: arc).foregroundStyle(Theme.wait) }
+                Text(look.text)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(colour)
+            .padding(.horizontal, 9)
+            .frame(height: 22)
+            .background {
+                if look.tone == "quiet" {
+                    Capsule().strokeBorder(Theme.line, lineWidth: 1)
+                } else {
+                    Capsule().fill((look.tone == "wait" ? Theme.wait : Theme.del).opacity(0.14))
+                }
+            }
+            if let tip = look.tip {
+                Text(tip).font(.caption).foregroundStyle(Theme.ink3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A small ring that turns, drawn as a symmetric shape so it sits exactly centred (ProgressView's mini size isn't).
+struct AutofixSpin: View {
+    var size: CGFloat = 10
+    var arc: CGFloat = 0.72
+    @State private var turning = false
+    /// Screenshot tests draw every spinner as a still, whole ring, so its centre can be measured in the shot.
+    @MainActor static var still = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: Self.still ? 1 : arc)
+            .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(turning ? 360 : 0))
+            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: turning)
+            .onAppear { turning = !Self.still }
+            .accessibilityHidden(true)
     }
 }
