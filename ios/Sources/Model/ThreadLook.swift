@@ -117,7 +117,7 @@ struct ThreadLook: Equatable, Sendable {
             prs: prs,
             made: Groups.made(layout),
             members: members,
-            computers: bots.filter { $0.computer?.isEmpty == false },
+            computers: bots.filter(\.hasSandbox),
             computerAts: working.compactMap(\.computerAt),
             done: progress?.done ?? 0,
             total: progress?.total ?? 0,

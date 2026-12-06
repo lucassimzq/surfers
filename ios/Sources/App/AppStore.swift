@@ -1585,20 +1585,51 @@ final class AppStore {
     /// A new order shown at once, while it saves.
     private var pendingOrder: [String]?
 
-    /// Home's one list of bot and group ids, mixed, in your order: the Mac's, the one kept here for an older Mac, or a
-    /// drag still saving.
-    var sideIds: [String] {
-        let mine = order.apply(ids: SideOrder.ids(projects: live.projects, groups: live.groups, order: live.sideOrder))
-        return pendingOrder.map { SideOrder.byIds(mine, $0) } ?? mine
+    /// Home's rows: bots and groups in one list, pinned first then latest worked on top (matching Mac's latestFirst).
+    var sideRows: [SideRow] { SideOrder.latestFirst(projects: live.projects, groups: live.groups) }
+
+    /// Home's mixed list of bot and group ids, in display order.
+    var sideIds: [String] { sideRows.map(\.id) }
+
+    /// Bots in display order, for pickers and filters (including hidden bots at the end so pickers stay complete).
+    var projects: [Project] {
+        let shown = sideRows.compactMap { row -> Project? in
+            if case .bot(let p) = row { return p }
+            return nil
+        }
+        let seen = Set(shown.map(\.id))
+        return shown + live.projects.filter { !seen.contains($0.id) }
     }
 
-    /// Home's rows: bots and groups in one list.
-    var sideRows: [SideRow] { SideRow.rows(sideIds, projects: live.projects, groups: live.groups) }
+    /// Pins or unpins a bot or group on the Mac, matching the Mac sidebar's Pin to top / Unpin.
+    func setPinned(_ row: SideRow, _ pinned: Bool) {
+        guard let api else { return }
+        let path: String
+        switch row {
+        case .bot(let p): path = "/api/projects/\(p.id)"
+        case .group(let g): path = "/api/groups/\(g.id)"
+        }
+        Task {
+            do {
+                try await api.send("PATCH", path, body: ["pinned": pinned])
+                await load()
+            } catch {
+                notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            }
+        }
+    }
 
-    /// Bots in your order, for pickers and filters.
-    var projects: [Project] {
-        let byId = Dictionary(live.projects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return sideIds.compactMap { byId[$0] }
+    /// Mutes or unmutes notifications for a bot on the Mac.
+    func setMuted(_ project: Project, _ muted: Bool) {
+        guard let api else { return }
+        Task {
+            do {
+                try await api.send("PATCH", "/api/projects/\(project.id)", body: ["muted": muted])
+                await load()
+            } catch {
+                notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            }
+        }
     }
 
     /// The list got a new order by a drag: the whole mixed list of bot and group ids. Shown at once (in the caller's

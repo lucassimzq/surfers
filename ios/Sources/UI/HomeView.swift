@@ -33,7 +33,6 @@ struct HomeView: View {
     @State private var showMac = false
     @State private var making: Making?
     @State private var searching = false
-    @State private var reordering = false
     /// The project whose task sheet is open, from the counts on its row.
     @State private var tasksOf: TasksOf?
     /// The path was just set by a notification: it opens exactly that screen, not the task last open there.
@@ -189,11 +188,10 @@ struct HomeView: View {
                     MacAsleep()
                 }
                 if store.loaded {
-                    // One list, one row per chat: bots and groups mixed, in your own order, the same as the Mac's
-                    // sidebar. Long-press a row and drag to change it.
+                    // One list, one row per chat: pinned first, then latest worked on top, matching the Mac's sidebar.
                     let rows = store.sideRows
                     if !rows.isEmpty {
-                        ReorderRows(rows: rows, spacing: 4, dragging: $reordering)
+                        LatestRows(rows: rows, spacing: 4)
                     }
                     if store.live.projects.isEmpty {
                         HomeEmpty(new: { making = $0 })
@@ -204,9 +202,8 @@ struct HomeView: View {
             // scroll view shrinks to its content and the window's black shows down both sides.
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 12)
+            .noScrollToTop()
         }
-        .scrollDisabled(reordering)
-        .solidTopEdge()
         .surfRefresh { await store.refresh() }
         .animation(.easeOut(duration: 0.25), value: store.loaded)
     }
@@ -294,76 +291,42 @@ struct HomeView: View {
     }
 }
 
-/// The bots and groups on Home. Long-press one and drag it: the rows it passes slide out of the way (down when you drag
-/// up, up when you drag down), it settles into its slot with a spring, and the order saves once, on drop. A light tap
-/// of haptics on pick-up and drop. With Reduce Motion the rows still move, without the lift and the spring.
+/// The bots and groups on Home, pinned first then latest worked on top (matching the Mac's LatestList).
+/// Rows glide smoothly when their order changes; long-press a row for Pin / Unpin, Mark as read, Board, or Mute.
 @MainActor
-struct ReorderRows: View {
+struct LatestRows: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openTasks) private var openTasks
     @Environment(\.accessibilityReduceMotion) private var calm
     let rows: [SideRow]
     let spacing: CGFloat
-    /// True while a row is held, so Home stops scrolling under the finger.
-    @Binding var dragging: Bool
-    @State private var heights: [String: CGFloat] = [:]
-    @State private var held: Held?
-    @State private var picked = 0
-    @State private var dropped = 0
-    /// The row whose actions are showing: it was held and let go without being dragged.
-    @State private var acting: SideRow?
-
-    struct Held: Equatable {
-        let id: String
-        let from: Int
-        var dy: CGFloat = 0
-        var to: Int
-        var settling = false
-        /// The furthest the finger went from where the hold began.
-        var reach: CGFloat = 0
-    }
 
     var body: some View {
-        let ids = rows.map(\.id)
-        let hs = ids.map { heights[$0] ?? 75 }
-        let tops = hs.indices.map { i in hs[..<i].reduce(0) { $0 + $1 + spacing } }
-        VStack(spacing: spacing) { ForEach(Array(rows.enumerated()), id: \.element.id) { i, p in
-            let isHeld = held?.id == p.id
-            let shift = held.map { h in SidebarOrder.shift(i, from: h.from, to: h.to, step: hs[h.from] + spacing) } ?? 0
-            link(p)
-                // A held row doesn't also open when the finger lifts.
-                .disabled(isHeld)
-                .buttonStyle(RowPress())
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[p.id] = $0 }
-                .background(isHeld ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-                .scaleEffect(isHeld && !calm && held?.settling != true ? 1.02 : 1)
-                .shadow(color: .black.opacity(isHeld && !calm && held?.settling != true ? 0.18 : 0), radius: 20, y: 8)
-                .offset(y: isHeld ? held!.dy : shift)
-                .animation(isHeld ? nil : calm ? .easeInOut(duration: 0.1) : .timingCurve(0.65, 0, 0.35, 1, duration: 0.26), value: shift)
-                .zIndex(isHeld ? 1 : 0)
-                .modifier(HoldToDragRow(
-                    began: { begin(p.id, i) },
-                    moved: { dy in move(p.id, i, dy: dy, tops: tops, heights: hs) },
-                    ended: { drop(p.id, tops: tops, heights: hs) },
-                    cancelled: { slideBack() }
-                ))
-                .accessibilityActions {
-                    if i > 0 { Button("Move up") { move(ids, i, i - 1) } }
-                    if i < ids.count - 1 { Button("Move down") { move(ids, i, i + 1) } }
-                    ForEach(RowActions.of(p, unread: unread(p), hasTasks: hasTasks(p)), id: \.self) { a in
-                        Button(a.rawValue) { run(a, on: p) }
+        VStack(spacing: spacing) {
+            ForEach(rows) { row in
+                link(row)
+                    .buttonStyle(RowPress())
+                    .contextMenu {
+                        let pinned = row.pinnedAt != nil
+                        Button(pinned ? "Unpin" : "Pin to top", systemImage: pinned ? "pin.slash" : "pin") {
+                            store.setPinned(row, !pinned)
+                        }
+                        if unread(row) > 0 {
+                            Button("Mark as read", systemImage: "envelope.open") { markRead(row) }
+                        }
+                        if case .bot(let p) = row {
+                            if hasTasks(row) {
+                                Button("Board", systemImage: "rectangle.stack") { openTasks(p.id) }
+                            }
+                            let muted = p.muted == true
+                            Button(muted ? "Turn notifications on" : "Mute notifications", systemImage: muted ? "bell" : "bell.slash") {
+                                store.setMuted(p, !muted)
+                            }
+                        }
                     }
-                }
-        } }
-        .sensoryFeedback(.impact(weight: .light), trigger: picked)
-        .sensoryFeedback(.impact(weight: .light), trigger: dropped)
-        .onChange(of: held != nil) { _, on in dragging = on }
-        // Held and let go without dragging: what you can do with the row, as a long press does in other chat apps.
-        .confirmationDialog(acting?.name ?? "", isPresented: Binding(get: { acting != nil }, set: { if !$0 { acting = nil } }), titleVisibility: .visible, presenting: acting) { row in
-            ForEach(RowActions.of(row, unread: unread(row), hasTasks: hasTasks(row)), id: \.self) { a in
-                Button(a.rawValue) { run(a, on: row) }
             }
         }
+        .animation(calm ? .easeInOut(duration: 0.1) : .snappy(duration: 0.28), value: rows.map(\.id))
     }
 
     private func unread(_ row: SideRow) -> Int {
@@ -378,65 +341,10 @@ struct ReorderRows: View {
         return false
     }
 
-    private func run(_ action: RowActions.Action, on row: SideRow) {
-        switch (action, row) {
-        case (.read, .bot(let p)): store.markRead(project: p)
-        case (.read, .group(let g)): store.markRead(group: g)
-        case (.board, .bot(let p)): openTasks(p.id)
-        default: break
-        }
-    }
-
-    private func begin(_ id: String, _ i: Int) {
-        guard held == nil else { return }
-        withAnimation(.snappy(duration: 0.18)) { held = Held(id: id, from: i, to: i) }
-        picked += 1
-    }
-
-    private func move(_ id: String, _ i: Int, dy: CGFloat, tops: [CGFloat], heights: [CGFloat]) {
-        if held == nil { begin(id, i) }
-        guard var h = held, h.id == id, !h.settling else { return }
-        let lo = tops[0] - tops[i]
-        let hi = tops[tops.count - 1] + heights[heights.count - 1] - (tops[i] + heights[i])
-        h.dy = min(hi, max(lo, dy))
-        h.reach = max(h.reach, abs(dy))
-        h.to = SidebarOrder.dropIndex(tops: tops, heights: heights, from: i, dy: h.dy)
-        held = h
-    }
-
-    private func drop(_ id: String, tops: [CGFloat], heights: [CGFloat]) {
-        guard var h = held, h.id == id, !h.settling else { return }
-        dropped += 1
-        let ids = rows.map(\.id)
-        h.settling = true
-        let end = SidebarOrder.settle(tops: tops, heights: heights, from: h.from, to: h.to)
-        withAnimation(calm ? .easeOut(duration: 0.1) : .spring(duration: 0.3, bounce: 0.25)) {
-            h.dy = end
-            held = h
-        } completion: {
-            // The rows take their new places and the offsets go in one step, so nothing jumps.
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) {
-                if h.to != h.from { store.reorder(SidebarOrder.move(ids, from: h.from, to: h.to)) }
-                held = nil
-            }
-            if RowActions.wasHoldOnly(from: h.from, to: h.to, reach: h.reach), let row = rows.first(where: { $0.id == id }),
-               !RowActions.of(row, unread: unread(row), hasTasks: hasTasks(row)).isEmpty {
-                acting = row
-            }
-        }
-    }
-
-    private func slideBack() {
-        guard let h = held, !h.settling else { return }
-        withAnimation(.timingCurve(0.65, 0, 0.35, 1, duration: 0.26)) { held = nil }
-    }
-
-    /// VoiceOver's Move up and Move down.
-    private func move(_ ids: [String], _ from: Int, _ to: Int) {
-        withAnimation(calm ? .easeInOut(duration: 0.1) : .timingCurve(0.65, 0, 0.35, 1, duration: 0.26)) {
-            store.reorder(SidebarOrder.move(ids, from: from, to: to))
+    private func markRead(_ row: SideRow) {
+        switch row {
+        case .bot(let p): store.markRead(project: p)
+        case .group(let g): store.markRead(group: g)
         }
     }
 
@@ -583,8 +491,8 @@ struct GlobalBoardView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 12)
+            .noScrollToTop()
         }
-        .solidTopEdge()
         .surfRefresh { await store.refresh() }
         .sensoryFeedback(.success, trigger: resolvedPulse)
         .onChange(of: workspaces.map(\.id)) { _, ids in
@@ -662,8 +570,20 @@ struct ProjectRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 // The counts sit on the name's line, so what it last said keeps the whole width of its own line and
                 // every row is the same height.
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Text(project.name).font(.body.weight(.semibold)).lineLimit(1)
+                    if project.pinnedAt != nil {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.ink3)
+                            .accessibilityLabel("Pinned")
+                    }
+                    if project.muted == true {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.ink3)
+                            .accessibilityLabel("Notifications muted")
+                    }
                     Spacer(minLength: 0)
                     StatusCounts(counts: counts) { openTasks(project.id) }
                     // At the largest text sizes the counts and the time left no room for the name: the time gives way.

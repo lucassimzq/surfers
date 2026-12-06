@@ -66,6 +66,7 @@ final class ChatScrollTests: XCTestCase {
         window.makeKeyAndVisible()
         try await settle()
         let s = try XCTUnwrap(scrollView(in: window), "the chat has a scroll view")
+        XCTAssertFalse(s.scrollsToTop, "tapping near top bar buttons must not yank chat to the top")
         assertAtEnd(s, "opens at the end")
         return (feed, s, window)
     }

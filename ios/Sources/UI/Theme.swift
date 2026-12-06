@@ -392,14 +392,10 @@ extension View {
         background { Theme.bg.ignoresSafeArea() }
     }
 
-    /// Content scrolling under the top bar is hidden behind it, not read through it (iOS 26's soft edge left text
-    /// legible behind the clock and the titles). Earlier iOS draws its own bar background.
-    @ViewBuilder func solidTopEdge() -> some View {
-        if #available(iOS 26, *) {
-            scrollEdgeEffectStyle(.hard, for: .top)
-        } else {
-            self
-        }
+    /// Disables UIKit's status-bar tap-to-scroll-to-top on the enclosing ScrollView, so tapping buttons at the top
+    /// of the screen (back, title pill, ⋯, Mac pill) never accidentally yanks the chat or list to the very top.
+    func noScrollToTop() -> some View {
+        background(ScrollsToTopOff().allowsHitTesting(false))
     }
 
     /// Behind a chat's dock (pills, queue tray, message box): the page colour down to the bottom edge, fading in a
@@ -439,5 +435,32 @@ private struct ToolbarChip<S: Shape>: ViewModifier {
 extension View {
     func toolbarChip<S: Shape>(_ shape: S, horizontal: CGFloat, vertical: CGFloat) -> some View {
         modifier(ToolbarChip(shape: shape, horizontal: horizontal, vertical: vertical))
+    }
+}
+
+/// Finds the enclosing UIScrollView and turns off scrollsToTop so taps near the top toolbar never yank to the top.
+private struct ScrollsToTopOff: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.disable() }
+
+    final class Probe: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+        required init?(coder: NSCoder) { nil }
+        override func didMoveToWindow() { super.didMoveToWindow(); disable() }
+        override func layoutSubviews() { super.layoutSubviews(); disable() }
+        func disable() {
+            var cur = superview
+            while let v = cur {
+                if let sv = v as? UIScrollView {
+                    if sv.scrollsToTop { sv.scrollsToTop = false }
+                    return
+                }
+                cur = v.superview
+            }
+        }
     }
 }
