@@ -70,6 +70,7 @@ struct HomeView: View {
                 .tag(HomeTab.tasks)
             }
             .tint(Theme.ink)
+            .topFade()
             // Same order as the Mac: your Mac on the left, then search before new on the right.
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

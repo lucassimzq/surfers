@@ -198,6 +198,7 @@ struct GroupView: View {
         }
         .environment(\.mentionNames, names.keep(Groups.tagNames(members.map(\.name))))
         .screenBackground()
+        .topFade()
         .navigationTitle(group.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

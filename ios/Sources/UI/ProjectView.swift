@@ -28,6 +28,7 @@ struct ProjectView: View {
         let unseenNotes = store.index.project(id).unseenNotes
         return chat(project)
             .screenBackground()
+            .topFade()
             .navigationTitle(project.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

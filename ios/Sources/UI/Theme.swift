@@ -398,6 +398,13 @@ extension View {
         background(ScrollsToTopOff().allowsHitTesting(false))
     }
 
+    /// No band behind the top buttons: the content blurs and fades out toward the top, under the status bar and the
+    /// floating pills, with no edge. For screens with a top bar over scrolling content: chats, tasks, groups, threads
+    /// and Home.
+    func topFade() -> some View {
+        modifier(TopFade())
+    }
+
     /// Behind a chat's dock (pills, queue tray, message box): the page colour down to the bottom edge, fading in a
     /// little above the top, so the chat doesn't show through the gaps between and under its parts.
     func dockBackdrop() -> some View {
@@ -435,6 +442,18 @@ private struct ToolbarChip<S: Shape>: ViewModifier {
 extension View {
     func toolbarChip<S: Shape>(_ shape: S, horizontal: CGFloat, vertical: CGFloat) -> some View {
         modifier(ToolbarChip(shape: shape, horizontal: horizontal, vertical: vertical))
+    }
+}
+
+/// See topFade(). Apple's own soft scroll edge effect: a progressive blur that fades out downward. Asked for by
+/// name, because left on automatic, iOS 27 picks the hard style: a blurred band with a line along its bottom.
+private struct TopFade: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
     }
 }
 

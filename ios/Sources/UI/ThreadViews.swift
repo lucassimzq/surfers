@@ -254,6 +254,7 @@ struct ThreadScreen: View, Equatable {
         }
         .environment(\.mentionNames, look.mentionNames)
         .screenBackground()
+        .topFade()
         .navigationTitle(th.title)
         .navigationBarTitleDisplayMode(.inline)
         // As in a task: back is an arrow and the group's faces; the pill in the middle is the thread and its status.
