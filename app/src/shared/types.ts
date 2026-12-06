@@ -698,6 +698,13 @@ export interface Message {
   handoff?: Handoff;
   /** For role 'assistant' in a lead or bot chat: this reply answers a request a task passed on. */
   fromTask?: { id: string; title: string };
+  /**
+   * For role 'assistant' in a crew's own chat: the crew telling you about work it started there (fromTask says which),
+   * written by the app, not the AI. 'done' when the work finished (text is its summary), 'ask' when it waits on you
+   * (ask: the question's id, or 'pick' when it waits on your pick of the options it showed). The chat draws an 'ask'
+   * with the question while it still waits (shared/crew-chat.ts). Never counts as unread: the task's own state does.
+   */
+  news?: CrewNews;
   /** For role 'routine': a compact card in chat confirming a created or updated routine. */
   routine?: RoutineCardInfo;
   /** For role 'data': a write to this bot/project's live data store, with one-tap Undo. */
@@ -841,6 +848,12 @@ export type MessageDelivery = 'queued' | 'read';
 
 /** How the lead reached a task it didn't start (Message.cardSent): it reopened a Resolved one, or sent an open one a message. */
 export type CardSent = 'reopened' | 'sent';
+
+/** Message.news: the crew telling you its work is done, or waits on you. */
+export interface CrewNews {
+  kind: 'done' | 'ask';
+  ask?: string;
+}
 
 /** When a queued prompt should run: 'next' after the current turn, 'scheduled' at runAt, 'after_task' when another task finishes, or 'paused' until resumed. */
 export type QueuedPromptKind = 'next' | 'scheduled' | 'after_task' | 'paused';

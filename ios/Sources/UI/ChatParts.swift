@@ -261,8 +261,15 @@ struct MessageList: View {
             Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
         }
         if m.id == rows.lastReply, let aboveLatestReply { aboveLatestReply }
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id)))
+        // In a bot's own chat, everything the bot says sits in a gutter that holds its face on each burst (CrewChat).
+        let crew = rows.crew.map { CrewRow(m, layout: $0) }
+        // A quiet routine run folded into its day's digest draws nothing of its own.
+        if let layout = rows.crew, layout.folded.contains(m.id), crew?.digest == nil {
+            EmptyView()
+        } else {
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id), crew: crew))
             .equatable()
+            .modifier(CrewGutter(face: crew != nil && m.role != "user" ? crewFace : nil, on: crew != nil && m.role != "user", head: crew?.head == true))
             .background {
                 // Neutral, since yellow means "needs you".
                 if found == m.id {
@@ -270,8 +277,26 @@ struct MessageList: View {
                 }
             }
             .id(m.id)
+        }
         // The Next card goes under the reply and the artifacts it made.
         if m.id == rows.underReply, let belowLatestReply { belowLatestReply }
+    }
+
+    /// The bot whose own chat this is, for its face in the gutter.
+    private var crewFace: BotFace? {
+        guard let chat, chat.hasPrefix("p:") else { return nil }
+        return store.index.project(String(chat.dropFirst(2))).face
+    }
+}
+
+/// The bot's side of its own chat: rows in the gutter, the face on a burst's first row.
+private struct CrewGutter: ViewModifier {
+    let face: BotFace?
+    let on: Bool
+    let head: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.crewSide(face, head: head) } else { content }
     }
 }
 
@@ -528,7 +553,7 @@ struct SameRow: View, Equatable {
     var body: some View { row }
     nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
         MainActor.assumeIsolated {
-            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread
+            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew
                 && (a.row.onNext == nil) == (b.row.onNext == nil)
                 && (a.row.onPick == nil) == (b.row.onPick == nil)
                 && (a.row.onContinue == nil) == (b.row.onContinue == nil)
@@ -547,6 +572,8 @@ struct MessageRow: View {
     var quoteKey: String?
     /// Offers Reply in thread or Move to a thread (BotThreads.threadable), worked out by the chat for every row at once.
     var canThread = false
+    /// In a bot's own chat: its work, news and routine runs around this message (CrewChat). Nil elsewhere.
+    var crew: CrewRow? = nil
     /// In a group: the bots' names, for the orange @mention tags.
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, your messages read from the left as plain text, under your face and name.
@@ -560,6 +587,8 @@ struct MessageRow: View {
             let files = message.attachments ?? []
             let snippets = files.filter(Paste.isSnippet)
             let others = files.filter { !Paste.isSnippet($0) }
+            // One row, so what the chat puts on a row (its id, the found mark) goes on it once.
+            VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: feed ? .leading : .trailing, spacing: 6) {
                 ForEach(snippets, id: \.id) { file in
                     SnippetCard(projectId: message.projectId, file: file)
@@ -595,14 +624,36 @@ struct MessageRow: View {
                 if message.waiting == true {
                     WaitingLine().padding(.trailing, feed ? 0 : 4)
                 }
-                if inBotChat { ThreadsUnder(message: message) }
+                if inBotChat && crew == nil { ThreadsUnder(message: message) }
             }
             .frame(maxWidth: .infinity, alignment: feed ? .leading : .trailing)
             .padding(.leading, feed ? 0 : 44)
+            // Work the bot started without a reply to sit in: a bubble of its own, on its side.
+            if let crew, !crew.loose.isEmpty {
+                WorkRows(ids: crew.loose, asking: crew.asking, host: message.id)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .crewSide(store.index.project(message.projectId).face, head: crew.looseHead)
+            }
+            }
         case "assistant":
-            ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+            if let crew, message.news != nil, message.fromTask != nil {
+                NewsReply(message: message, live: crew.askLive, latest: crew.latestDone)
+            } else if let crew, !crew.work.isEmpty {
+                // The reply and the work it started, one row: the face in the gutter goes on it once.
+                VStack(alignment: .leading, spacing: 3) {
+                    ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+                    WorkRows(ids: crew.work, asking: crew.asking, host: crew.host)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+            }
         case "card":
-            if let id = message.cardTaskId, let task = store.task(id) {
+            if let crew, let ids = crew.digest {
+                RunDigest(ids: ids)
+            } else if let crew, crew.run, let id = message.cardTaskId, let task = store.task(id) {
+                RunMessage(task: task)
+            } else if let id = message.cardTaskId, let task = store.task(id) {
                 TaskCard(task: task, sent: message.cardSent)
                 if let tip = tipFor(task, in: store) { TaskTip(id: tip, task: task) }
             }

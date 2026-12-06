@@ -8,8 +8,9 @@ enum Unread {
     static func lead(_ p: Project, _ messages: [Message]) -> Int { lead(p, messages[...], after: "") }
 
     /// The messages the count looks at: the bot's own chat, without runs, memory lines, progress notes and quiet turns.
+    /// The bot's own "done" or "needs you" line (Message.news) is the task's news: its Ready or yellow dot counts it.
     private static func counts(_ p: Project, _ m: Message) -> Bool {
-        m.projectId == p.id && m.taskId == nil && m.role != "run" && m.role != "memory" && !m.isProgressNote && m.quiet != true
+        m.projectId == p.id && m.taskId == nil && m.role != "run" && m.role != "memory" && !m.isProgressNote && m.quiet != true && m.news == nil
     }
 
     /// The same count over the end of a chat. `after`: who spoke last before it (`speaker`). A long chat that changed

@@ -48,7 +48,7 @@ const res = {};
     },
   });
   try {
-    await page.locator('.bthread .g-replies, .task-card .card-title').last().evaluate((el) => el.click());
+    await page.locator('.wrow, .task-card .card-title').last().evaluate((el) => el.click());
     await page.locator('[aria-label="Task"] [role="textbox"]').waitFor();
     await page.waitForTimeout(500);
     res.taskBoxFirst = await page.evaluate(() => !!document.activeElement?.closest('[aria-label="Task"] .composer'));

@@ -43,26 +43,27 @@ try {
   await send('Which port does the relay use?');
   await feed.locator('.reply', { hasText: 'placeholder answer' }).first().waitFor({ timeout: 20000 });
   await page.waitForFunction(() => !document.querySelector('.activity'), null, { timeout: 20000 }).catch(() => {});
-  assert.equal(await feed.locator('.bthread').count(), 0, 'a quick answer starts no thread');
+  assert.equal(await feed.locator('.wrow').count(), 0, 'a quick answer starts no work');
 
-  // Work: hangs under the message as a thread, with no task card in the chat.
+  // Work: a row inside the crew's reply to your message (crew-chat.tsx), with no task card and nothing under your bubble.
   await send('Fix the chat scroll jump on iPhone');
-  const under = feed.locator('.user-msg', { hasText: 'Fix the chat scroll jump' }).locator('.bthread');
+  const under = feed.locator('.reply .wrow').first();
   await under.waitFor({ timeout: 20000 });
-  assert.equal(await feed.locator('.task-card').count(), 0, 'no task card in a bot chat once the task hangs under your message');
-  await under.locator('.g-replies').waitFor();
+  assert.equal(await feed.locator('.task-card').count(), 0, 'no task card in a bot chat once the work sits in the reply');
+  assert.equal(await feed.locator('.user-msg .wrow, .user-msg .bthread').count(), 0, 'nothing hangs under your bubble');
+  await under.locator('.wrow-n').waitFor();
 
   // Quick chat that grows: Move to a thread on the reply starts one under the message it answered, and opens it.
   await send('What does the Ready status mean?');
   await feed.locator('.reply').nth(2).waitFor({ timeout: 20000 });
   await page.waitForTimeout(600);
   const asked = feed.locator('.user-msg', { hasText: 'What does the Ready status mean?' });
-  assert.equal(await asked.locator('.bthread').count(), 0);
+  assert.equal(await feed.locator('.wrow').count(), 1);
   await shoot('bot-chat');
   const reply = feed.locator('.reply').last();
   await reply.hover();
   await reply.locator('[data-thread-action]').click();
-  await asked.locator('.bthread').waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => document.querySelectorAll('.feed .wrow').length === 2, null, { timeout: 20000 });
   await page.waitForTimeout(800);
   await shoot('bot-chat-thread-open');
   // Its message has a thread now, so it no longer offers one.

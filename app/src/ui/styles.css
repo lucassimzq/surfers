@@ -3056,9 +3056,9 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* Classic Split Bubbles + Right Rail (owner's pick, 2026-12-03): your messages sit on the right in the ink bubble,
    crew replies sit on the left in split raised bubbles, and thread replies dock right-aligned directly under your
    bubble with a quiet 2px right rail. Multi-crew threads keep a 28px cat face in the left gutter on each bot's burst. */
-.chatcol .user-msg:not(.has-thread):has(+ .user-msg) > .bubble { border-bottom-right-radius: 10px; }
-.chatcol .user-msg:not(.has-thread) + .user-msg { margin-top: -6px; }
-.chatcol .user-msg:not(.has-thread) + .user-msg > .bubble { border-top-right-radius: 10px; }
+.chatcol .user-msg:has(+ .user-msg) > .bubble { border-bottom-right-radius: 10px; }
+.chatcol .user-msg + .user-msg { margin-top: -6px; }
+.chatcol .user-msg + .user-msg > .bubble { border-top-right-radius: 10px; }
 /* Your message on its way (pending-send.ts): there at once, a little faint until it is saved. */
 :is(.user-msg.pending > .bubble, .g-post.pending .g-post-text, .g-msg.pending .g-text) { opacity: .6; }
 
@@ -3098,18 +3098,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-post-ask { flex: 1 1 220px; min-width: 0; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-post-stat .cpill { height: 25px; }
 /* A bot chat's thread (views.tsx TaskThread): docked directly under your right-aligned bubble with a quiet 2px right rail. */
-.feed .user-msg > .bthread { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 100%; margin: 5px 4px 2px 0; padding-right: 10px; border-right: 2px solid color-mix(in srgb, var(--edge) 85%, transparent); transition: border-color var(--d1) var(--e-io); }
-.feed .user-msg > .bthread + .bthread { margin-top: 8px; }
-.feed .user-msg > .bthread .g-post-stat { justify-content: flex-end; margin-top: 2px; }
-.feed .user-msg > .bthread .g-replies { align-self: flex-end; margin: 2px 0 0; }
-.feed .user-msg.has-thread { margin-bottom: 6px; }
-.bthread-title { border: 0; padding: 0; background: none; font: inherit; font-size: 13px; font-weight: 580; color: var(--ink); cursor: pointer; margin-top: 2px; text-align: right; }
-.bthread-title:hover { text-decoration: underline; }
-.bthread-live { color: var(--ink2); font-size: 13px; text-align: right; }
-.bthread-ask { display: flex; flex-direction: column; gap: 8px; max-width: 560px; margin-top: 6px; padding: 10px 12px; border-radius: 12px; background: var(--raised); font-size: 14px; text-align: left; }
-.bthread.open { border-right-color: var(--ink3); }
-.bthread.open .g-replies { background: var(--raised); }
-.bthread.done .g-stat .chip { opacity: .8; }
 
 /* The thread/task panel width is kept on this Mac (--pw) and resized by the sibling .split-gutter. */
 .g-panel { width: var(--pw, clamp(360px, 34vw, 480px)); }
@@ -3543,11 +3531,74 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* A task the lead sent a message to rather than started (Message.cardSent): Reopened or Sent, before its title. */
 .sent-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11px; line-height: 20px; font-weight: 600; color: var(--ink2); background: color-mix(in srgb, var(--ink) 8%, transparent); white-space: nowrap; }
 .sent-tag.reopened { color: var(--work); background: color-mix(in srgb, var(--work) 14%, transparent); }
-.bthread-head { display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; margin-top: 2px; }
-.bthread-head .bthread-title { margin-top: 0; min-width: 0; }
 
 /* My browser (experimental): allowed sites per crew member in Settings → Computers. */
 .mb-sites { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .mb-site { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; }
 .mb-site-x { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 0; border-radius: 50%; background: transparent; color: var(--ink3); cursor: pointer; padding: 0; }
 .mb-site-x:hover { background: var(--edge); color: var(--ink); }
+
+/* A crew's own chat reads like a friend talking (crew-chat.tsx, shared/crew-chat.ts). Everything the crew says sits in
+   a 36px left gutter, with its 28px face on the first message of each burst, centred on that bubble's first line
+   (9px padding + 11px half line = 20px down, so the face's top is 6px down). Your messages, time stamps and the
+   "N new" line take the full width back, so centred lines stay centred on the whole column. */
+.chatcol.crew-chat { --crew-g: 36px; padding-left: calc(24px + var(--crew-g)); }
+.chatcol.crew-chat > :is(.user-msg, .stamp, .newline, .starters) { margin-left: calc(-1 * var(--crew-g)); }
+.crew-chat .crew-head { position: relative; }
+.crew-face { position: absolute; left: calc(-1 * var(--crew-g)); top: 6px; width: 28px; height: 28px; display: grid; place-items: center; pointer-events: none; }
+.crew-face .avatar { width: 28px; height: 28px; }
+/* The crew at work on its own turn: its live face moves into the gutter, the same 28px box as every other face. */
+.chatcol.crew-chat > .run .shimmer-row, .chatcol.crew-chat > .activity { margin-left: calc(-1 * var(--crew-g)); gap: 8px; padding-left: 0; }
+.chatcol.crew-chat > :is(.run, .activity) .shimmer-av { width: 28px; height: 28px; }
+
+/* The work the crew started, as rows inside its reply that change in place. */
+.reply > .ab.work { width: min(var(--card-w, 560px), 100%); max-width: 100%; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.wrow { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; align-items: start; padding: 8px 10px; border-radius: 12px; cursor: pointer; text-align: left; transition: background-color var(--d1) var(--e-out); }
+.wrow:hover, .wrow.open { background: var(--hover); }
+.wrow:focus-visible { outline: 2px solid var(--ink3); outline-offset: -2px; }
+.wrow.needs { background: var(--sigsoft); }
+.wrow-ic { grid-column: 1; grid-row: 1; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; }
+.wrow-t { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow-n { grid-column: 3; grid-row: 1; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 20px; color: var(--ink3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wrow-n.fresh { color: var(--work); font-weight: 600; }
+.wrow-n i { width: 6px; height: 6px; border-radius: 50%; background: var(--work); }
+.wrow-ln, .wrow-q, .wrow-bar, .wrow-ov { grid-column: 2 / -1; min-width: 0; }
+.wrow-ln { display: flex; align-items: center; font-size: 13px; line-height: 18px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow-ln .bmeta { font-size: 13px; line-height: 18px; color: var(--ink2); }
+.wrow-ln .bmeta.bpr { line-height: 18px; padding: 0 8px; font-size: 12px; }
+.wrow-ln.live { display: block; animation: surfers-shimmer 2s ease-in-out infinite; }
+.wrow-ln.ask { display: block; color: var(--sigink); }
+.wrow-q { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; font-size: 14px; color: var(--sigink); cursor: default; }
+.wrow-bar { height: 3px; margin-top: 6px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.wrow-bar i { display: block; height: 100%; border-radius: inherit; background: var(--work); transition: width var(--d2) var(--e-out); }
+.wrow-ov:empty { display: none; }
+.reply.crew-loose > .ab.work:first-of-type { border-radius: 16px; }
+
+/* The crew's own lines: done and needs you (Message.news), routine runs, and the day's quiet digest. */
+.reply > .ab.news-ab { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.news-eye { all: unset; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; line-height: 16px; color: var(--ink3); cursor: pointer; }
+.news-eye > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.news-eye:hover { color: var(--ink2); }
+.news-eye > svg, .news-eye > .news-dot { flex: none; }
+.reply.news.done .news-eye > svg { color: var(--add); }
+.news-dot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; background: var(--signal); }
+.run-eye { cursor: default; }
+.news-q { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.news-acts { margin-top: 6px; }
+.reply > .news-next { margin-top: 2px; }
+.reply.news.ask:not(.live) .news-ab { color: var(--ink2); }
+.run-msg .news-ab { cursor: pointer; }
+.run-msg.needs .news-ab { cursor: default; }
+.run-n { all: unset; margin-top: 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink3); cursor: pointer; }
+.run-n:hover { color: var(--ink2); }
+.reply > .ab.run-typing { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 10px; max-width: min(var(--text-w), 100%); background: var(--raised); border-radius: 16px; padding: 9px 13px; font-size: 14px; line-height: 22px; color: var(--ink2); cursor: pointer; }
+.run-typing-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: surfers-shimmer 2s ease-in-out infinite; }
+.run-typing-t b { font-weight: 600; color: var(--ink); }
+.typing-in { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; }
+.typing-in i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); animation: surfers-dot 1.2s ease-in-out infinite; }
+.typing-in i:nth-child(2) { animation-delay: .15s; }
+.typing-in i:nth-child(3) { animation-delay: .3s; }
+.digest-line { font-size: 15px; line-height: 22px; }
+.reply > .ab.digest-rows .wrow { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .typing-in i, .run-typing-t, .wrow-ln.live { animation: none; } }
+.wrow-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -195,12 +195,14 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Unread.lead(project, messages + [message("user", 15.5), quiet]), 2)
     }
 
-    func testQuietTurnLeavesTheBotChat() throws {
+    /// A turn that only started tasks keeps its reply (the bot answering you, with the work in it, CrewChat), but its
+    /// worked row stays out.
+    func testQuietTurnKeepsItsReplyInTheBotChat() throws {
         let json = #"{"projects":[{"id":"p","name":"P","face":"k","leadBusy":false,"lastActivity":0,"lastLine":""}],"tasks":[],"messages":[{"id":"u","projectId":"p","role":"user","text":"mock it","at":1},{"id":"r","projectId":"p","role":"run","text":"","at":2,"quiet":true},{"id":"a","projectId":"p","role":"assistant","text":"I started a task.","at":3,"quiet":true},{"id":"b","projectId":"p","role":"assistant","text":"Hi","at":4}],"prs":[],"notes":[]}"#
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
         XCTAssertEqual(snap.messages.filter { $0.quiet == true }.map(\.id), ["r", "a"])
         let c = StateIndex.compute(snap, looks: [])
-        XCTAssertEqual(c.chatMessages["p:p"]?.map(\.id), ["u", "b"])
+        XCTAssertEqual(c.chatMessages["p:p"]?.map(\.id), ["u", "a", "b"])
     }
 
     func testDurationWords() {

@@ -42,7 +42,7 @@ try {
 
   // The task finishes Ready: its card in the lead chat says how far its list got, quietly.
   // The task shows as a thread under the message that asked for it (a card when nothing of yours asked).
-  const card = page.locator('.task-card, .bthread').first();
+  const card = page.locator('.task-card, .wrow').first();
   await card.locator('.chip', { hasText: 'Ready' }).waitFor({ timeout: 20000 });
   // How far its list got: the thread's progress pill (3/3), or the card's count (3 of 3).
   assert.match(await card.locator('[data-cpill="done"], .card-count').first().innerText(), /^3( of |\/)3$/);

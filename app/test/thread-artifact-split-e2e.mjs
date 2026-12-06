@@ -161,7 +161,7 @@ try {
   await builderBox.fill('build an artifact in a task');
   await builderBox.press('Enter');
 
-  const taskReplies = page.locator('.bthread .g-replies').first();
+  const taskReplies = page.locator('.wrow').first();
   await taskReplies.waitFor({ timeout: 20000 });
   await taskReplies.click();
   const taskPanel = page.locator('.g-panel.task-panel');

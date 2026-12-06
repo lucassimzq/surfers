@@ -501,6 +501,8 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     @Lenient var fromMessageId: String? = nil
     @Lenient var routineId: String? = nil
     @Lenient var handedFrom: String? = nil
+    /// A routine run that finished with nothing new: it never speaks up on its own (CrewChat digest). Missing on older Macs.
+    @Lenient var quiet: Bool? = nil
 
     /// No repo, nothing changed, or it only made something to look at: nothing to merge, you check it in its own thread. Same rule as the Mac.
     var reviewsInThread: Bool { (worktrees ?? []).isEmpty || hasChanges == false }
@@ -785,7 +787,25 @@ struct MessageFields: Decodable, Hashable {
     @Lenient var by: ModelStamp? = nil
     /// For role "system": a bot moved to another model or AI (shown as from → to with the logos).
     @Lenient var switched: ModelSwitch? = nil
+    /// For role "assistant" in a bot's chat: this reply is about a task (a request it passed on, or its news).
+    @Lenient var fromTask: FromTask? = nil
+    /// For role "assistant" in a bot's own chat: the bot telling you its work is done or waits on you, written by the
+    /// Mac (CrewChat). Never unread: the task's own state counts it. Missing on older Macs.
+    @Lenient var news: CrewNews? = nil
     let at: Double
+}
+
+/// Which task a bot's reply is about (Message.fromTask).
+struct FromTask: Decodable, Hashable {
+    let id: String
+    let title: String
+}
+
+/// Message.news: "done" when the work finished (text is its summary), "ask" when it waits on you (ask: the question's
+/// id, or "pick" when it waits on your pick of options it showed).
+struct CrewNews: Decodable, Hashable {
+    let kind: String
+    var ask: String?
 }
 
 /// One message. Its fields (over 1 KB of them, most empty) are kept once on the heap and shared by every list that
@@ -876,6 +896,8 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var botId: String? { box.f.botId }
     var by: ModelStamp? { box.f.by }
     var switched: ModelSwitch? { box.f.switched }
+    var fromTask: FromTask? { box.f.fromTask }
+    var news: CrewNews? { box.f.news }
     var at: Double { box.f.at }
 }
 

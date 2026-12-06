@@ -101,7 +101,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   // A task shows as a card, or as a thread under the message of yours that asked for it.
-  await page.locator('.task-card, .bthread').first().waitFor();
+  await page.locator('.task-card, .wrow').first().waitFor();
   await page.waitForTimeout(1200);
   // The server sends a change or two in the first seconds (the project's folder looked at): a new state renders the
   // chat, which is not the panel's doing. Measure once the state has been quiet for 2 s.

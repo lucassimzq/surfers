@@ -217,7 +217,15 @@ Since 2026-11-22 (docs/decisions.md, "Progress notes"). One new field: **`Messag
 
 Since 2026-12-03. One new field: **`Message.quiet?: true`**, on `role: "run"` and `role: "assistant"` messages in a lead or bot chat. The Mac sets it when a lead turn ends having only started tasks that hang under your message (`quietTurn` in `app/src/shared/bot-threads.ts`): the task card under your message already says what happened, so the turn's "Worked for …" row and its "I started a task …" line stay out of the chat. A turn keeps everything when it also asks something, warns, offers a choice or next steps, or shows an artifact or form. Chats saved before the flag are marked once when the Mac loads them (`markOldQuiet`).
 
-- **Leave them out** of the chat list, and never count them as unread. The Mac doesn't notify them either.
+- **Leave out** their `run` rows and progress notes, and never count them as unread. The Mac doesn't notify them either. Since 2026-12-07 the turn's reply itself **shows** (see Crew chats below); only `hushed` messages stay out.
+
+## Crew chats talk like a friend
+
+Since 2026-12-07 (docs/decisions.md, "Crew chats talk like a friend"). Rules in `app/src/shared/crew-chat.ts`, mirrored in `ios/Sources/Model/CrewChat.swift`.
+
+- **The crew's reply always shows**, with its face in a left gutter on the first message of each burst. Work it started from your message (`botThreads.under`) is drawn as rows inside that reply, not under your bubble; with no reply to sit in, the rows get a crew bubble of their own after your message.
+- **`Message.news?: { kind: "done" | "ask", ask? }`**, on `role: "assistant"` messages in a bot chat, always with `fromTask`. The Mac writes them (not the AI) when work that hangs under your message finishes (`done`, text is its summary) or waits on you (`ask`, for a question, form or sign-in; `ask` is the question id, or `"pick"` when it waits on your pick). An ask still waits while `stillAsks` is true: draw it with the question's answers, and the task's row says "Waiting on your answer below". News never counts as unread and never notifies on its own: the task's state does. Done news carries the task's next steps while it is Ready and it's the task's newest done news; a tap sends the step to the task.
+- **Routine runs speak as the crew.** A run card (`role: "card"` of a task with `routineId`) is a crew message: while it works, one typing line; when it waits, the question; when done, its routine name and time over its summary. A quiet run (`quiet: true`, done) is not drawn alone: each day's quiet runs fold into one digest where that day's last one is ("Quiet routines", `digestLine`, one row per run).
 
 ## Requests a task passes to the lead
 

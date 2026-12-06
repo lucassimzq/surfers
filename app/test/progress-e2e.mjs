@@ -74,7 +74,7 @@ try {
   // Task: the same in its thread.
   await box.fill('build the screen fix and write progress notes');
   await box.press('Enter');
-  await page.locator('.task-card').filter({ hasText: /screen fix/i }).or(page.locator('.bthread[data-thread*="screen fix" i] .g-replies')).first().click({ timeout: 15000 });
+  await page.locator('.task-card').filter({ hasText: /screen fix/i }).or(page.locator('.wrow[data-thread*="screen fix" i]')).first().click({ timeout: 15000 });
   await live.filter({ hasText: 'Now the pane UI' }).waitFor({ timeout: 40000 });
   await shoot('task-working');
   const tsum = page.locator('.task-focus .run-sum').last();

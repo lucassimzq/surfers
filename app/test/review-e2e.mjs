@@ -117,7 +117,7 @@ part('rows', async () => {
     },
   });
   const lead = '[aria-label="Chat"]';
-  const CARD = `${lead} :is(.bthread, .task-card)`;
+  const CARD = `${lead} :is(.wrow, .task-card)`;
   const changed = async () => { await page.evaluate(() => window.__changed()); await page.waitForTimeout(700); };
   const txt = (sel) => page.locator(sel).first().innerText({ timeout: 3000 }).catch(() => null);
   const cls = (sel) => page.locator(sel).first().getAttribute('class', { timeout: 3000 }).catch(() => null);
@@ -141,7 +141,7 @@ part('rows', async () => {
     r.pill = { before: await cls(`${CARD} .cpills svg`) };
     sc.conflicts = true; await changed();
     r.pill.after = await cls(`${CARD} .cpills svg`);
-    await page.locator(`${lead} :is(.bthread .g-replies, .task-card .card-title)`).last().evaluate((el) => el.click());
+    await page.locator(`${lead} :is(.wrow, .task-card .card-title)`).last().evaluate((el) => el.click());
     await page.locator('[aria-label="Task"] .reply .pr-dot').first().waitFor({ timeout: 5000 });
     r.dot = { conflicts: await cls('[aria-label="Task"] .reply .pr-dot') };
     sc.conflicts = false; sc.checks = 'pass'; await changed();
@@ -306,7 +306,7 @@ part('focus', async () => {
     await page.waitForTimeout(300);
     r.draft = (await chatBox.innerText()).trim();
     // A task opens beside the chat and takes the keyboard; then a click in the sidebar's empty part.
-    await page.locator('.bthread .g-replies, .task-card .card-title').last().evaluate((el) => el.click());
+    await page.locator('.wrow, .task-card .card-title').last().evaluate((el) => el.click());
     await taskBox.waitFor();
     await page.waitForTimeout(500);
     await sideEmpty();

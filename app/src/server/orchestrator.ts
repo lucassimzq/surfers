@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, CrewNews, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
@@ -56,6 +56,7 @@ import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
+import { stripBlocks } from '../shared/crew-chat.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
@@ -97,6 +98,8 @@ const CREW_ASK_WINDOW = 30 * 60_000;
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS'];
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 const ALLOW_FOR_TASK = 'Allow for this task';
+/** Added to a task's [updates] line when the crew's chat already told the owner (Orchestrator.crewNews). */
+const TOLD = ' The chat already told the owner this in your name, so don\'t repeat it unless they ask.';
 /** Marker resolved into a permission waiter when the owner types a reply instead of clicking Allow/Deny. */
 const OWNER_REPLY_PREFIX = '__ao_owner_reply__:';
 
@@ -2012,7 +2015,8 @@ export class Orchestrator {
     t.line = replyText(what);
     t.updatedAt = Date.now();
     const p = this.store.project(t.projectId);
-    p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${replyText(what)}`);
+    const told = this.crewNews(t, 'ask', what, 'pick');
+    p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${replyText(what)}${told ? TOLD : ''}`);
     this.touch(p, t.title + ': ' + replyText(what), t);
     this.store.changed();
   }
@@ -2557,6 +2561,7 @@ export class Orchestrator {
     t.nextSteps = open ? this.openSteps(t, steps, made.length > 0) : this.checkSteps(t, steps, left, done || nothingToMerge);
     if (!t.nextSteps.length) delete t.nextSteps;
     const p = this.store.project(t.projectId);
+    const told = this.crewNews(t, 'done', t.summary || incomplete || '');
     for (const n of kept) {
       // Kept by themselves, marked New in Memory, in the file the task named (made if new). The same words twice aren't saved again.
       if (this.memory.same(t.projectId, n.text)) continue;
@@ -2582,7 +2587,7 @@ export class Orchestrator {
     const said = replyText(t.summary);
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
     if (t.routineId) this.routines.recordFinished(t.routineId, t.id, 'ready', said);
-    p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${replyText(t.summary)}`);
+    p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${replyText(t.summary)}${told ? TOLD : ''}`);
     this.touch(p, t.title + ' is ready', t);
     this.store.changed();
     this.checkScheduled();
@@ -2788,6 +2793,8 @@ export class Orchestrator {
     if (q.kind === 'error' && t.routineId && !this.halted.has(t.id) && !q.text.startsWith('You stopped')) {
       this.routines.recordFinished(t.routineId, t.id, 'failed', undefined, replyText(q.text));
     }
+    // A question for you in words, a form or a sign-in: the crew says so in its chat. Command checks and errors stay on the task's row.
+    if (q.kind === 'question' || q.kind === 'form' || q.kind === 'computer') this.crewNews(t, 'ask', q.text, question.id);
     this.store.changed();
     return question;
   }
@@ -6439,6 +6446,22 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   private uploadsDir(projectId: string): string[] {
     const d = this.files.dirOf(projectId);
     return fs.existsSync(d) ? [d] : [];
+  }
+
+  /**
+   * Work started from the crew's own chat tells you there, as the crew, when it is done or waits on you (Message.news,
+   * shared/crew-chat.ts). Only work that hangs under a message of yours: routine runs speak through their own card,
+   * and group work through its thread. Returns whether it said something.
+   */
+  private crewNews(t: Task, kind: CrewNews['kind'], text: string, ask?: string): boolean {
+    if (t.threadId || !t.fromMessageId) return false;
+    const from = this.data.messages.find((m) => m.id === t.fromMessageId);
+    if (!from || from.role !== 'user' || from.taskId || from.threadId || from.projectId !== t.projectId) return false;
+    // A question reads as one plain line; a summary keeps its own words, minus any choice or next-step block.
+    const said = kind === 'ask' ? replyText(text).trim() : stripBlocks(text).trim();
+    if (!said) return false;
+    this.addMessage({ projectId: t.projectId, role: 'assistant', text: said, fromTask: { id: t.id, title: t.title }, news: { kind, ...(ask ? { ask } : {}) } });
+    return true;
   }
 
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
