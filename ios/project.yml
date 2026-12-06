@@ -17,6 +17,7 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      - path: NotifyExtension/Sender.swift
     dependencies:
       - target: NotifyExtension
       - target: ShareExtension
@@ -50,6 +51,10 @@ targets:
         # The Mac's silent pushes that take away notifications already answered or seen.
         UIBackgroundModes:
           - remote-notification
+        # Communication notifications: a push shows as a message from the crew member, with their face
+        # (NotifyExtension/Sender.swift). Goes with the communication entitlement in Entitlements/.
+        NSUserActivityTypes:
+          - INSendMessageIntent
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -72,6 +77,10 @@ targets:
       - path: Sources/Model/Push.swift
       - path: Sources/Net/RelayCrypto.swift
       - path: Sources/Net/Keychain.swift
+      # The crew member's cat, drawn as the notification's face (NotifyExtension/Sender.swift).
+      - path: Sources/Model/Avatars.swift
+      - path: Sources/UI/CatAvatar.swift
+      - path: Sources/UI/HexColor.swift
     settings:
       base:
         PRODUCT_NAME: SurfersNotify
@@ -87,6 +96,10 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+          # Shows a push as a message from the crew member, their face on the left (communication notifications).
+          NSExtensionAttributes:
+            IntentsSupported:
+              - INSendMessageIntent
   # Share to Surfers from other apps. It keeps what you shared in the App Group folder; the app sends it when it opens
   # (Sources/Model/ShareInbox.swift). The App Group is in Entitlements/Shared.entitlements and the app's own.
   ShareExtension:
