@@ -1,7 +1,7 @@
 // Node inside Surfers.app must never put a Dock icon up. Node checks in with Launch Services when a program sets
 // its process title (npm, next dev and vite all do), using the Info.plist of the app it sits in, so a Node in
 // Surfers.app/Contents/MacOS made every dev server an agent started a Foreground app: a blank "exec" icon in the
-// Dock. scripts/node-helper.sh puts Node in a hidden helper app (LSUIElement) instead.
+// Dock. scripts/node-helper.sh puts Node in a hidden, background-only helper app (LSBackgroundOnly) instead, which also keeps it out of the Force Quit window.
 import { describe, it, expect } from 'vitest';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -40,14 +40,15 @@ describe('the bundled Node helper', () => {
     const printed = execFileSync('bash', [script, app, process.execPath, 'test.surfers.node-helper'], { encoding: 'utf8' }).trim();
     expect(printed).toBe(path.join(app, HELPER_NODE));
     expect(fs.existsSync(path.join(app, 'Contents', 'MacOS', 'node'))).toBe(false);
-    expect(fs.readFileSync(path.join(app, 'Contents/Frameworks/Surfers Helper.app/Contents/Info.plist'), 'utf8')).toMatch(/<key>LSUIElement<\/key><true\/>/);
+    expect(fs.readFileSync(path.join(app, 'Contents/Frameworks/Surfers Helper.app/Contents/Info.plist'), 'utf8')).toMatch(/<key>LSBackgroundOnly<\/key><true\/>/);
     execFileSync('codesign', ['--force', '--sign', '-', printed], { stdio: 'ignore' });
 
     const child = spawn(printed, ['-e', 'process.title = "npm exec next dev"; setTimeout(() => {}, 5000)'], { stdio: 'ignore' });
     try {
       const type = await lsType(child.pid!);
-      expect(type).toBeDefined();
-      expect(type).not.toBe('Foreground');
+      // Not Foreground (a Dock icon) and not UIElement either: a UIElement "Surfers Helper" is listed in macOS's
+      // Force Quit window, and force quitting it killed the background server (sending failed with "Load failed").
+      expect(type).toBe('BackgroundOnly');
     } finally {
       child.kill();
       fs.rmSync(dir, { recursive: true, force: true });

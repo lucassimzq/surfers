@@ -23,16 +23,64 @@ function readToken(): string {
 
 export const token = readToken();
 
-export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(path, {
-    method,
-    headers: { 'x-surfers-token': token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || 'Something went wrong (' + r.status + ')'), { status: r.status, body: j }) as ApiError;
-  return j as T;
+/**
+ * What a request says when the server didn't answer at all. The browser's own words for that are "Load failed"
+ * (Safari, the Mac app's web view) or "Failed to fetch" (Chrome), which tell you nothing. The Mac app starts the
+ * background server again by itself within seconds when it stops (daemon.rs), so trying again soon works.
+ */
+export const UNREACHABLE = "Can't reach Surfers' background server, so that didn't go through. It starts again by itself; try again in a few seconds.";
+export const TIMED_OUT = "Surfers' background server took too long to answer. Try again in a few seconds.";
+
+/**
+ * Waits between tries of a read (GET) the server didn't answer: about 4 seconds in all, long enough for the Mac app
+ * to bring a stopped server back. Writes (sending a message) are never sent twice: they say so at once instead.
+ */
+export const READ_RETRY_MS = [400, 1200, 2500];
+
+export interface ApiOptions {
+  /** Give up after this long with TIMED_OUT, instead of waiting for as long as the server takes. */
+  timeoutMs?: number;
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function api<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
+  const read = method === 'GET' || method === 'HEAD';
+  for (let attempt = 0; ; attempt++) {
+    const ctl = opts.timeoutMs ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeoutMs) : undefined;
+    try {
+      let r: Response;
+      try {
+        r = await fetch(path, {
+          method,
+          headers: { 'x-surfers-token': token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          ...(ctl ? { signal: ctl.signal } : {}),
+        });
+      } catch {
+        if (ctl?.signal.aborted) throw apiError(TIMED_OUT, 0, { timeout: true });
+        if (read && attempt < READ_RETRY_MS.length) {
+          await sleep(READ_RETRY_MS[attempt]);
+          continue;
+        }
+        throw apiError(UNREACHABLE, 0, { unreachable: true });
+      }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw apiError(j.error || 'Something went wrong (' + r.status + ')', r.status, j);
+      return j as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function apiError(message: string, status: number, body: Record<string, any>): ApiError {
+  return Object.assign(new Error(message), { status, body }) as ApiError;
+}
+
+/** True when the request never got an answer: the server is down or restarting, not refusing it. */
+export const isUnreachable = (e: unknown) => !!(e as ApiError | undefined)?.body?.unreachable || !!(e as ApiError | undefined)?.body?.timeout;
 
 /** A refused request: its status, and the server's whole reply (some say more than the words, like what a 409 is about). */
 export type ApiError = Error & { status: number; body: Record<string, any> };
@@ -191,6 +239,8 @@ export async function uploadFile(projectId: string, file: File, name = file.name
     method: 'POST',
     headers: { 'x-surfers-token': token, 'x-surfers-name': encodeURIComponent(name), 'Content-Type': file.type || 'application/octet-stream' },
     body: file,
+  }).catch(() => {
+    throw apiError(UNREACHABLE, 0, { unreachable: true });
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'Could not attach ' + name);
