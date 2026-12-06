@@ -507,7 +507,7 @@ final class KeyCatcher: UIView, UIKeyInput {
         row.distribution = .fillEqually
         row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
-        func key(_ title: String?, _ icon: String?, _ label: String, _ act: @escaping () -> Void) -> UIButton {
+        @MainActor func key(_ title: String?, _ icon: String?, _ label: String, _ act: @escaping @MainActor () -> Void) -> UIButton {
             var c = UIButton.Configuration.gray()
             c.title = title
             c.image = icon.flatMap { UIImage(systemName: $0) }
