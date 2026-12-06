@@ -1604,14 +1604,12 @@ final class AppStore {
     /// Pins or unpins a bot or group on the Mac, matching the Mac sidebar's Pin to top / Unpin.
     func setPinned(_ row: SideRow, _ pinned: Bool) {
         guard let api else { return }
-        let path: String
-        switch row {
-        case .bot(let p): path = "/api/projects/\(p.id)"
-        case .group(let g): path = "/api/groups/\(g.id)"
-        }
         Task {
             do {
-                try await api.send("PATCH", path, body: ["pinned": pinned])
+                switch row {
+                case .bot(let p): try await api.send("PATCH", "/api/projects/\(p.id)", body: ["pinned": pinned])
+                case .group(let g): try await api.send("PATCH", "/api/groups/\(g.id)", body: ["pinned": pinned])
+                }
                 await load()
             } catch {
                 notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
