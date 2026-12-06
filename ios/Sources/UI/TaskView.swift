@@ -168,6 +168,7 @@ struct TaskView: View {
             }
             .modifier(KeyboardUp(up: $keyboard))
             .screenBackground()
+            .topFade()
             .navigationTitle(task.title)
             .navigationBarTitleDisplayMode(.inline)
             // Same as the Mac: back is an arrow + the project's avatar (no name; you know which project you're in),
