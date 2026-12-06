@@ -220,12 +220,15 @@ export function scratchRule(dir: string): string {
   return `- Put temporary files (test output, screenshots, downloads, scratch scripts) in $TMPDIR, your own scratch folder at ${dir}. Don't use ${process.platform === 'win32' ? 'the system temp folder' : '/tmp'}. Don't delete temporary files; the app clears your scratch folder when the task is done.\n`;
 }
 
+/** Every agent, whatever AI it runs on: commits and pull requests read as the owner's own work. */
+export const NO_AI_RULE = '- Commit messages and pull request text never mention AI, Claude, Codex, Gemini, Grok or any assistant: no "Generated with" line and no Co-Authored-By trailer for an AI.\n';
+
 /** When a task opens or merges a pull request: whenever the owner, its brief or a workflow step asks, without sending them to a button. */
 export function prRule(t: Task, live: Task['worktrees']): string {
   const who = t.workflow ? "the owner, your brief or a step of the owner's workflow" : 'the owner or your brief';
   if (live.some((w) => !w.inPlace))
-    return `- Whenever ${who} asks for it, open a pull request with open_pr, or merge with merge (it opens the pull request first if needed). Do it yourself; don't ask the owner to press a button. Use these rather than git push or gh, because they work with the app's commits, branch and tracking. Without such an ask, leave your change for the owner to look at. The app commits for you.\n`;
-  if (live.length) return `- Whenever ${who} asks you to push, open a pull request or merge, do it yourself with git and gh. You work in the owner's own folder. Don't ask them to do it. Without such an ask, leave it.\n`;
+    return `- Whenever ${who} asks for it, open a pull request with open_pr, or merge with merge (it opens the pull request first if needed). Do it yourself; don't ask the owner to press a button. Use these rather than git push or gh, because they work with the app's commits, branch and tracking. Without such an ask, leave your change for the owner to look at. The app commits for you.\n${NO_AI_RULE}`;
+  if (live.length) return `- Whenever ${who} asks you to push, open a pull request or merge, do it yourself with git and gh. You work in the owner's own folder. Don't ask them to do it. Without such an ask, leave it. Unless the owner wants another format, a pull request description has Problem, Solution and Examples sections in plain words.\n${NO_AI_RULE}`;
   return '';
 }
 

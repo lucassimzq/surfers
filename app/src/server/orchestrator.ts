@@ -2,14 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
 import { DataStores, type MutateOutcome } from './data-store.js';
 import { isAvatarAccessoryId, isAvatarId, suggestAvatar } from '../shared/avatars.js';
 import { answersFrom, cleanDraft, formShape, messageFor, normalizeSpec, questionsOf } from './forms.js';
-import { COMMAND_MODES, DEFAULT_COMMANDS, EFFORTS, STATUS_LABEL, type CommandMode, AGENTS, defaultModel, isAgent, isClaudeId, modelName, pickEffort, pickModel, resetLabel, stillOffered, AGENT_IDS, ALL_EFFORTS, findModel } from '../shared/types.js';
+import { AUTOFIX_TRIES, COMMAND_MODES, DEFAULT_COMMANDS, EFFORTS, STATUS_LABEL, type CommandMode, AGENTS, defaultModel, isAgent, isClaudeId, modelName, pickEffort, pickModel, resetLabel, stillOffered, AGENT_IDS, ALL_EFFORTS, findModel } from '../shared/types.js';
 import { clip } from '../shared/format.js';
 import type { MainAgents } from './agents.js';
 import { type DirtyHint, HttpError, Store, capChanged, newId } from './store.js';
@@ -28,7 +28,7 @@ import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
 import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
-import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
+import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
@@ -48,6 +48,7 @@ import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from 
 import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
+import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
 import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
 import type { PrNudge } from './relay-crypto.js';
@@ -62,6 +63,17 @@ import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 import { misnamedSpaces, spacePrefix } from './ego-watch.js';
+
+/** The pull request description an agent writes (open_pr, merge, finish's pr, the lead's open_task_pr and merge_task). */
+const PR_SHAPE = {
+  problem: z.string().optional().describe('What was wrong or missing, in plain words for someone who has not seen the task. 1 to 3 sentences.'),
+  solution: z.string().optional().describe('What the change does about it, in plain words, not a list of files. 1 to 3 sentences.'),
+  examples: z.array(z.string()).max(6).optional().describe('2 or 3 concrete cases a person can picture, like "Two tasks ask a question while the app is hidden → the Dock icon shows 2".'),
+  testing: z.array(z.string()).max(6).optional().describe('Optional: how it was checked, like "Added tests for the badge count; all tests pass".'),
+  body: z.string().optional().describe("Only when the owner asked for a different format or wording: the whole description in Markdown, in their format. Leave problem, solution and examples out then."),
+};
+const PR_TEXT_RULE =
+  'Pass the description as problem, solution and examples (testing is optional), written in plain words a person who never saw the task understands; the app turns them into the Problem, Solution and Examples sections. Never mention AI, Claude, Codex, Gemini, Grok or any assistant, and add no "Generated with" line or Co-Authored-By trailer.';
 
 const FACES = ['k', 'r', 's', 'p'] as const;
 const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
@@ -1166,14 +1178,17 @@ export class Orchestrator {
       ...this.dataTools(p),
       {
         name: 'open_task_pr',
-        description: "Open a pull request for one of this project's tasks: saves its work, pushes its branch and opens a pull request per repo it changed, the same as the Open pull request button on the Review screen. Only when the owner asks. Returns the links.",
-        shape: { task_id: z.string() },
+        description: "Open a pull request for one of this project's tasks: saves its work, pushes its branch and opens a pull request per repo it changed, the same as the Open pull request button on the Review screen. Only when the owner asks. Returns the links. When the task's agent wrote no description, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
+        shape: { task_id: z.string(), ...PR_SHAPE },
         run: async (a) => {
           const t = this.store.task(a.task_id);
           if (t.projectId !== p.id) throw new Error('That task belongs to another project');
           if (!t.worktrees.length) return 'That task has no repo, so there is nothing to open a pull request for.';
+          const text = prTextOf(a);
+          const gap = this.prTextMissing(t, text);
+          if (gap) return gap + ' Write it from the task\'s brief and summary.';
           try {
-            return prWords(await this.prLinks(t.id));
+            return prWords(await this.prLinks(t.id, text));
           } catch (e) {
             return 'Could not open a pull request: ' + (e as Error).message;
           }
@@ -1181,15 +1196,20 @@ export class Orchestrator {
       },
       {
         name: 'merge_task',
-        description: "Merge one of this project's tasks when the owner asks: merges its pull requests on GitHub or Bitbucket (opening them first if it has none yet), and merges repos without a remote into the owner's folder, like the Merge here button. Pass when='checks_pass' to arm auto-merge when CI passes instead of merging immediately. Returns what happened.",
+        description: "Merge one of this project's tasks when the owner asks: merges its pull requests on GitHub or Bitbucket (opening them first if it has none yet), and merges repos without a remote into the owner's folder, like the Merge here button. Pass when='checks_pass' to arm auto-merge when CI passes instead of merging immediately. Returns what happened. When it has to open a pull request and the task's agent wrote no description, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
         shape: {
           task_id: z.string(),
           method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.'),
           when: z.enum(['now', 'checks_pass']).optional().describe('Use checks_pass when the owner asks to merge once CI checks pass (auto-merge).'),
+          ...PR_SHAPE,
         },
         run: async (a) => {
           const t = this.store.task(a.task_id);
           if (t.projectId !== p.id) throw new Error('That task belongs to another project');
+          const text = prTextOf(a);
+          const gap = this.prTextMissing(t, text);
+          if (gap) return gap + ' Write it from the task\'s brief and summary.';
+          if (text) t.prText = text;
           if (a.when === 'checks_pass') return this.armTaskAutoMerge(t, a.method || 'squash');
           return this.mergeTask(t, a.method || 'squash', this.running(t));
         },
@@ -2021,11 +2041,14 @@ export class Orchestrator {
   private openPrTool(t: Task): ToolSpec {
     return {
       name: 'open_pr',
-      description: 'Save your work, push your branch and open a pull request for each repo you changed, the same as the Open pull request button on the Review screen. Use it when the owner or your brief asks for a pull request, or a step of the owner\'s workflow does. Calling it again pushes your latest work to the pull requests already open.',
-      shape: {},
-      run: async () => {
+      description: "Save your work, push your branch and open a pull request for each repo you changed, the same as the Open pull request button on the Review screen. Use it when the owner or your brief asks for a pull request, or a step of the owner's workflow does. Calling it again pushes your latest work to the pull requests already open; pass the description again only when it should change. " + PR_TEXT_RULE,
+      shape: PR_SHAPE,
+      run: async (a) => {
+        const text = prTextOf(a);
+        const gap = this.prTextMissing(t, text);
+        if (gap) return gap;
         try {
-          return prWords(await this.prLinks(t.id));
+          return prWords(await this.prLinks(t.id, text));
         } catch (e) {
           return 'Could not open a pull request: ' + (e as Error).message;
         }
@@ -2037,12 +2060,19 @@ export class Orchestrator {
   private mergeTool(t: Task): ToolSpec {
     return {
       name: 'merge',
-      description: "Merge your work when the owner or your brief asks: merges your pull requests on GitHub or Bitbucket (opening them first if there are none yet), and merges repos without a remote into the owner's folder once this turn ends, like the Merge here button. Pass when='checks_pass' when the owner asks to merge automatically once all CI checks pass. Saves your work first.",
+      description: "Merge your work when the owner or your brief asks: merges your pull requests on GitHub or Bitbucket (opening them first if there are none yet), and merges repos without a remote into the owner's folder once this turn ends, like the Merge here button. Pass when='checks_pass' when the owner asks to merge automatically once all CI checks pass. Saves your work first. When it has to open the pull request, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
       shape: {
         method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.'),
         when: z.enum(['now', 'checks_pass']).optional().describe('Use checks_pass to arm auto-merge when all CI checks pass instead of merging immediately.'),
+        ...PR_SHAPE,
       },
-      run: async (a) => (a.when === 'checks_pass' ? this.armTaskAutoMerge(t, a.method || 'squash') : this.mergeTask(t, a.method || 'squash', true)),
+      run: async (a) => {
+        const text = prTextOf(a);
+        const gap = this.prTextMissing(t, text);
+        if (gap) return gap;
+        if (text) t.prText = text;
+        return a.when === 'checks_pass' ? this.armTaskAutoMerge(t, a.method || 'squash') : this.mergeTask(t, a.method || 'squash', true);
+      },
     };
   }
 
@@ -2156,9 +2186,21 @@ export class Orchestrator {
     return this.mergeTask(t, 'squash', this.running(t));
   }
 
+  /**
+   * An agent's open_pr, merge, open_task_pr or merge_task would open a new pull request with no description yet:
+   * what to write first. Empty when it has one (now or from finish), or every repo already has an open pull request.
+   */
+  private prTextMissing(t: Task, text: PrText | undefined): string {
+    if (text && !prTextGap(text)) return '';
+    if (!text && t.prText && !prTextGap(t.prText)) return '';
+    const live = t.worktrees.filter((w) => !w.merged && !w.removed && !w.inPlace);
+    if (!live.length || live.every((w) => this.prsOf(t).some((r) => r.state === 'open' && r.folderName === w.folderName))) return text && prTextGap(text) && !text.body ? `The description is missing ${prTextGap(text)}. ${PR_TEXT_RULE}` : '';
+    return `Write the pull request description first: pass ${prTextGap(text)}. ${PR_TEXT_RULE}`;
+  }
+
   /** Opens pull requests for a task and says which links are new and which were already open. */
-  private async prLinks(taskId: string): Promise<PrOutcome> {
-    const r = await this.openPrs(taskId);
+  private async prLinks(taskId: string, text?: PrText): Promise<PrOutcome> {
+    const r = await this.openPrs(taskId, false, text);
     const urls = (list: PullRequest[]) => list.map((x) => x.url);
     return { made: urls(r.made), already: urls(r.already), pushed: urls(r.pushed), errors: r.errors };
   }
@@ -2203,7 +2245,10 @@ export class Orchestrator {
             .describe('Up to three lasting facts worth remembering for future tasks'),
           incomplete: z.string().optional().describe('Only if part of the work failed or is missing: one plain sentence on what'),
           ...(t.worktrees.length
-            ? { nothing_to_merge: z.boolean().optional().describe('True when the owner asked for something to look at (a mock, an artifact, a page, a report), not a change to their repo, and the only files you added to a repo are that. Leave it out when the owner wants your files in their repo.') }
+            ? {
+                nothing_to_merge: z.boolean().optional().describe('True when the owner asked for something to look at (a mock, an artifact, a page, a report), not a change to their repo, and the only files you added to a repo are that. Leave it out when the owner wants your files in their repo.'),
+                pr: z.object(PR_SHAPE).optional().describe('When you changed a repo: the pull request description, used whenever one is opened for this task (even by the owner\'s button). Same fields as open_pr.'),
+              }
             : {}),
           waiting_on_owner: z
             .boolean()
@@ -2252,6 +2297,8 @@ export class Orchestrator {
           if (left.length && !a.incomplete?.trim()) {
             return `Not yet. ${left.length === 1 ? 'One item' : left.length + ' items'} on your list ${left.length === 1 ? 'is' : 'are'} still open: ${left.map((x) => '"' + x.text + '"').join(', ')}. Finish ${left.length === 1 ? 'it' : 'them'} and tick ${left.length === 1 ? 'it' : 'them'} off with update_checklist. If you are blocked, ask the owner with ask_user. If ${left.length === 1 ? 'it' : 'they'} can't be done, call finish with incomplete saying why.`;
           }
+          const prText = a.pr ? prTextOf(a.pr) : undefined;
+          if (prText && !prTextGap(prText)) t.prText = prText;
           this.finished.add(t.id);
           if (!a.resolve && !this.saidDone(t) && (await this.onlyAnswered(t))) {
             this.backToReady(t, this.askedAfterReady.get(t.id));
@@ -3515,6 +3562,150 @@ export class Orchestrator {
     return { ok: true };
   }
 
+  /*
+   * Autofix: when a check fails on a pull request a task opened, that task's agent gets a turn with the failing
+   * checks and their logs, fixes the cause in its copy and pushes (open_pr). On unless Settings or the PR's ⋯ menu
+   * turns it off. One try per failing commit, at most AUTOFIX_TRIES in a row; the count starts over when checks pass
+   * or you press Fix checks. It waits for every check to finish, and for a task that is working or waiting on you.
+   */
+  private autofixLooking = new Set<string>();
+
+  /** Autofix is on for this pull request: Settings (on unless turned off) and its own ⋯ menu. */
+  private autofixOn(pr: PullRequest): boolean {
+    return this.data.settings?.prAutofix !== false && !pr.autofixOff;
+  }
+
+  /** The task (and its copy) that can fix a pull request: the one that opened it, else one that pushed to it. */
+  private autofixTask(pr: PullRequest): Task | undefined {
+    for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
+      const t = this.data.tasks.find((x) => x.id === id);
+      if (t && t.status !== 'done' && t.worktrees.some((w) => w.folderName === pr.folderName && !w.merged && !w.removed && !w.inPlace)) return t;
+    }
+    return undefined;
+  }
+
+  /** After each look at a pull request: starts, follows or ends autofix on it. force: Fix checks, from you. */
+  private async considerAutofix(pr: PullRequest, force = false): Promise<boolean> {
+    if (pr.state !== 'open') return false;
+    const af = pr.autofix;
+    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+    if (pr.checks === 'pass') {
+      if (!af) return false;
+      const t = this.autofixTask(pr);
+      if (t && af.state !== 'stopped') {
+        const line = `${label}: checks pass after ${af.tries === 1 ? 'one autofix try' : af.tries + ' autofix tries'}.`;
+        this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: line });
+        // CI is green again: that is when you hear about it (the fix itself didn't ping).
+        if (t.status === 'ready' && !this.running(t)) {
+          t.line = line;
+          t.readyAt = Date.now();
+        }
+      }
+      delete pr.autofix;
+      this.store.changed();
+      return false;
+    }
+    if (pr.checks !== 'fail' || !pr.number || !pr.headSha || (pr.draft && !force)) return false;
+    if (!force) {
+      if (!this.autofixOn(pr)) return false;
+      if (af?.state === 'stopped' || af?.state === 'fixing' || af?.sha === pr.headSha) return false;
+    }
+    if (this.autofixLooking.has(pr.id)) return false;
+    const t = this.autofixTask(pr);
+    if (!t) return false;
+    // Busy, or waiting on your answer: it is tried again on the next look.
+    if (!force && (this.running(t) || t.status === 'needs' || t.question)) return false;
+    const tries = force ? 0 : af?.tries || 0;
+    if (tries >= AUTOFIX_TRIES) {
+      this.stopAutofix(pr, t, `Checks still fail after ${AUTOFIX_TRIES} tries.`);
+      return false;
+    }
+    this.autofixLooking.add(pr.id);
+    try {
+      const { folder, api } = await this.prHost(pr);
+      if (!api) return false;
+      const checks = api.checksOnly ? (await api.checksOnly(folder, pr.number, pr.headSha)).checks : api.details ? (await api.details(folder, pr.number)).checks : [];
+      // Every check has its say first, so one turn sees every failure.
+      if (!force && checks.some((c) => c.state === 'running' || c.state === 'queued')) return false;
+      const failing = checks.filter((c) => c.state === 'fail');
+      if (!failing.length && !force) return false;
+      const logs = await Promise.all(failing.slice(0, 3).map((c) => (c.job && api.jobLog ? api.jobLog(folder, c.job).catch(() => '') : Promise.resolve(''))));
+      const sha = pr.headSha;
+      const names = failing.map((c) => c.name);
+      pr.autofix = { state: 'fixing', tries: tries + 1, sha, failed: names, at: Date.now() };
+      pr.updatedAt = Date.now();
+      const said = `Autofix try ${tries + 1} of ${AUTOFIX_TRIES}: ${names.length ? names.join(', ') + ' failed' : 'checks failed'} on ${label}. Fixing it.`;
+      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: said });
+      t.status = 'working';
+      t.line = 'Fixing CI on ' + label + '.';
+      t.updatedAt = Date.now();
+      this.store.changed();
+      const prompt = autofixPrompt(pr, failing, logs, tries + 1);
+      this.queueTurn(t, async () => {
+        await this.taskTurn(t, prompt);
+        const cur = this.data.prs.find((r) => r.id === pr.id);
+        if (cur?.autofix?.state === 'fixing' && cur.autofix.sha === sha) {
+          const why = replyText(t.summary || t.line || '').trim();
+          this.stopAutofix(cur, t, why ? 'No fix pushed: ' + why : 'No fix was pushed.');
+        } else if (cur?.autofix?.state === 'pushed' && t.readyAt && t.seenAt !== undefined) {
+          // The fix is out, CI runs again: no Ready ping yet. You hear when checks pass, or when autofix stops.
+          t.seenAt = Math.max(t.seenAt, t.readyAt);
+        }
+      });
+      return true;
+    } catch (e) {
+      console.error('[autofix]', pr.id, e);
+      return false;
+    } finally {
+      this.autofixLooking.delete(pr.id);
+    }
+  }
+
+  /** Autofix gave up: the pull request says why, and the task needs you. */
+  private stopAutofix(pr: PullRequest, t: Task | undefined, why: string) {
+    pr.autofix = { ...(pr.autofix || { tries: AUTOFIX_TRIES }), state: 'stopped', why, at: Date.now() };
+    pr.updatedAt = Date.now();
+    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+    if (t) {
+      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Autofix stopped on ${label}. ${why}` });
+      if (!this.running(t) && t.status !== 'done') this.waitOnOwner(t, `Autofix stopped on ${label}: ${why}`);
+    }
+    this.store.changed();
+  }
+
+  /** A push reached a pull request autofix was working on: CI runs again on the fix. */
+  private autofixPushed(pr: PullRequest) {
+    if (pr.autofix?.state !== 'fixing') return;
+    pr.autofix = { ...pr.autofix, state: 'pushed', at: Date.now() };
+    pr.updatedAt = Date.now();
+  }
+
+  /** POST /api/prs/:id/autofix { off }: turns autofix off or on for one pull request. */
+  setPrAutofix(prId: string, off: boolean): { note: string } {
+    const pr = this.prById(prId);
+    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+    if (off) pr.autofixOff = true;
+    else {
+      delete pr.autofixOff;
+      if (pr.autofix?.state === 'stopped') delete pr.autofix;
+    }
+    pr.updatedAt = Date.now();
+    this.store.changed();
+    if (!off) void this.considerAutofix(pr).catch(() => undefined);
+    const global = this.data.settings?.prAutofix === false;
+    return { note: off ? `Autofix is off for ${label}` : global ? `Autofix is on for ${label}, though it is off in Settings` : `Autofix is on for ${label}` };
+  }
+
+  /**
+   * POST /api/prs/:id/fix, the Fix checks button: a try right now with the failing logs, the count started over.
+   * started false: no copy of its branch is left on this Mac, so the caller asks the crew in words instead.
+   */
+  async fixPrNow(prId: string): Promise<{ started: boolean }> {
+    const pr = this.prById(prId);
+    if (pr.autofix?.state === 'fixing') return { started: true };
+    return { started: await this.considerAutofix(pr, true) };
+  }
+
   /**
    * POST /api/prs/:id/untrack: Surfers stops following a pull request. It stays on the host as it is; linkPrs won't
    * pick it up again (prIgnore), until a task opens a pull request from that branch again.
@@ -3768,13 +3959,24 @@ export class Orchestrator {
    * Review button, the task's open_pr and the lead's open_task_pr. A repo that already has one open
    * gets its latest work pushed to it instead, and comes back under already.
    */
-  async openPrs(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
+  async openPrs(taskId: string, quietLocal = false, text?: PrText): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
     const t = this.store.task(taskId);
-    return this.appStep(t, this.prsOf(t).some((r) => r.state === 'open') ? 'Pushing to the pull request' : 'Opening a pull request', () => this.openPrsInner(taskId, quietLocal));
+    return this.appStep(t, this.prsOf(t).some((r) => r.state === 'open') ? 'Pushing to the pull request' : 'Opening a pull request', () => this.openPrsInner(taskId, quietLocal, text));
   }
 
-  private async openPrsInner(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
+  /**
+   * The description of a task's pull request: what its agent wrote (Problem, Solution, Examples), else one made from
+   * your request and its summary. Never an AI attribution line (stripAttribution), whichever agent wrote it.
+   */
+  private async prBodyOf(t: Task, w: Worktree): Promise<string> {
+    if (t.prText && !prTextGap(t.prText)) return prBody(t.prText);
+    const files = (await changedFiles(w).catch(() => [] as ReviewFile[])).map((f) => f.path);
+    return fallbackPrBody({ brief: t.brief, summary: t.summary, files });
+  }
+
+  private async openPrsInner(taskId: string, quietLocal = false, text?: PrText): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
     const t = this.store.task(taskId);
+    if (text) t.prText = text;
     const p = this.store.project(t.projectId);
     const made: PullRequest[] = [];
     const already: PullRequest[] = [];
@@ -3795,14 +3997,22 @@ export class Orchestrator {
         continue;
       }
       // One pull request per branch: a copy that moved to a new branch gets a new one, an older one stays tracked.
+      // No "Co-Authored-By: Claude" or "Generated with …" in what goes out, whichever agent made the commits.
+      await cleanUnpushedMessages(w.path, branch, cleanCommitMessage).catch((e) => console.error('[clean commits]', w.folderName, e));
       const tracked = this.trackedPr(t, w.folderName, branch);
       if (tracked) {
         already.push(tracked);
         try {
           await git(w.path, ['push', 'origin', branch]);
           pushed.push(tracked);
+          this.autofixPushed(tracked);
         } catch (e) {
           errors.push('Could not push ' + w.folderName + ': ' + this.notePushRefusal(p, (e as Error).message, await this.whoOf(p.id)));
+        }
+        // A new description from the agent goes on the open pull request too.
+        if (text && tracked.number && tracked.state === 'open') {
+          const api = await this.host(folder).catch(() => undefined);
+          if (api?.updatePr) await api.updatePr(folder, tracked.number, await this.prBodyOf(t, w)).catch((e) => errors.push(`Pushed ${w.folderName}, but its description could not be updated: ${(e as Error).message}`));
         }
         continue;
       }
@@ -3815,11 +4025,12 @@ export class Orchestrator {
       // Opening one again from an untracked branch follows it again.
       if (this.data.prIgnore) this.data.prIgnore = this.data.prIgnore.filter((k) => k !== `${p.id}:${w.folderName}@${branch}`);
       const api = await this.host(folder);
-      const body = (t.summary || '') + '\n\nOpened from Surfers.';
-      const pr: PullRequest = { id: newId('pr'), projectId: p.id, taskId: t.id, folderName: w.folderName, host: folder.host, url: compareUrl(folder, branch, w.baseBranch), title: t.title, state: 'untracked', checks: 'none', branch, base: w.baseBranch, updatedAt: Date.now() };
+      const body = await this.prBodyOf(t, w);
+      const title = stripAttribution(t.title) || t.title;
+      const pr: PullRequest = { id: newId('pr'), projectId: p.id, taskId: t.id, folderName: w.folderName, host: folder.host, url: compareUrl(folder, branch, w.baseBranch), title, state: 'untracked', checks: 'none', branch, base: w.baseBranch, updatedAt: Date.now() };
       if (api) {
         try {
-          const r = await api.openPr(folder, branch, w.baseBranch, t.title, body);
+          const r = await api.openPr(folder, branch, w.baseBranch, title, body);
           Object.assign(pr, { number: r.number, url: r.url, headSha: r.headSha, state: 'open' });
         } catch (e) {
           errors.push('Pushed ' + w.folderName + ', but the host said: ' + (e as Error).message);
@@ -4418,6 +4629,8 @@ export class Orchestrator {
         amChanged = true;
       }
     }
+    // A new commit on a pull request autofix is working on: its fix is out (pushed some other way than open_pr).
+    if (fields.headSha && pr.autofix?.state === 'fixing' && pr.autofix.sha && fields.headSha !== pr.autofix.sha) this.autofixPushed(pr);
     if (fields.state === pr.state && fields.checks === pr.checks) {
       const quiet = { base: fields.base || pr.base, draft: fields.draft ?? pr.draft, headSha: fields.headSha || pr.headSha, mergeable: fields.mergeable ?? pr.mergeable };
       if (amChanged || quiet.base !== pr.base || quiet.draft !== pr.draft || quiet.headSha !== pr.headSha || quiet.mergeable !== pr.mergeable) {
@@ -4425,6 +4638,7 @@ export class Orchestrator {
         this.store.changed();
       }
       await this.evaluateAutoMerge(pr);
+      await this.considerAutofix(pr);
       return;
     }
     const prevChecks = pr.checks;
@@ -4455,6 +4669,7 @@ export class Orchestrator {
     }
     this.store.changed();
     if (pr.state === 'open') await this.evaluateAutoMerge(pr);
+    await this.considerAutofix(pr);
   }
 
   /**
@@ -6830,6 +7045,29 @@ function day() {
 
 function prLines(list: PullRequest[]): string {
   return list.map((r) => `${r.folderName} ${r.number ? '#' + r.number : ''} · ${r.title} · ${r.state} · checks ${r.checks}${r.mergeable ? ' · mergeable ' + r.mergeable : ''} · ${r.url}`).join('\n') || 'No pull requests yet.';
+}
+
+/** What an autofix turn tells the task's agent: the failing checks, their logs, and how to fix and push. */
+export function autofixPrompt(pr: PullRequest, failing: PrCheck[], logs: string[], attempt: number): string {
+  const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+  const checks = failing.length
+    ? failing
+        .map((c, i) => {
+          const log = (logs[i] || '').trim();
+          const head = `- ${c.name}${c.summary ? ': ' + c.summary : ''}${c.url ? ` (${c.url})` : ''}`;
+          return log ? `${head}\n  Log around the first error:\n\`\`\`\n${log.length > 6000 ? log.slice(-6000) : log}\n\`\`\`` : head;
+        })
+        .join('\n')
+    : '- The host did not say which check failed. Open the pull request to see.';
+  return [
+    `[Autofix · try ${attempt} of ${AUTOFIX_TRIES}] CI failed on your pull request ${label}${pr.url ? ` (${pr.url})` : ''}, branch ${pr.branch || '?'}, commit ${(pr.headSha || '').slice(0, 7)}.`,
+    '',
+    'Failing checks:',
+    checks,
+    '',
+    `Find what makes these checks fail and fix it in your copy of ${pr.folderName}. Run the failing check locally when you can. Then call open_pr to push the fix to the same pull request, and call finish with one plain sentence on what you fixed.`,
+    "If the failure isn't caused by the code (a flaky test, a CI outage, a missing secret or permission), change nothing: say why in one plain line and call finish. Never skip, disable or loosen tests or checks just to make them pass.",
+  ].join('\n');
 }
 
 function prNews(pr: PullRequest, state: PullRequest['state'], checks: PullRequest['checks']): string {

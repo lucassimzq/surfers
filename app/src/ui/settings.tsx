@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
 import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, NotifyPrefs, Project } from '../shared/types';
+import { AUTOFIX_TRIES } from '../shared/types';
 import { formatBytes } from '../shared/format';
 import type { Ctx } from './App';
 import { api } from './api';
@@ -188,6 +189,19 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
           ))}
         </div>
         <p className="set-note faint">To quiet one crew member, right-click it in the sidebar and pick Mute notifications.</p>
+      </div>
+      <div>
+        <div className="gcap"><span>Pull requests</span></div>
+        <div className="group">
+          <label className="grow" style={{ cursor: 'pointer' }}>
+            <span className="frow-name">
+              <b>Fix failing CI automatically</b>
+              <span>When a check fails on a crew member's pull request, they read the log, fix it and push. Up to {AUTOFIX_TRIES} tries per pull request.</span>
+            </span>
+            <input type="checkbox" className="cm-switch" aria-label="Fix failing CI automatically" checked={ctx.snap.settings?.prAutofix !== false} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { prAutofix: e.target.checked }))} />
+          </label>
+        </div>
+        <p className="set-note faint">To turn it off for one pull request, open its ⋯ menu in the PR panel.</p>
       </div>
     </>
   );

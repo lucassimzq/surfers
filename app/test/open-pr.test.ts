@@ -10,6 +10,7 @@ import { FileSecrets } from '../src/server/secrets';
 import { riskyCommand } from '../src/server/safe-commands';
 import { prRule } from '../src/server/prompts';
 import type { Task } from '../src/shared/types';
+import { PR_DESC } from './pr-desc';
 
 /** The fake engine, keeping every turn it was asked to run so a test can look at its tools and prompt. */
 class SpyEngine extends FakeEngine {
@@ -112,7 +113,7 @@ describe('agents open pull requests when asked', () => {
     await app.orch.idle();
     const task = (await api('GET', '/api/state')).tasks[0];
     const tool = toolOf(turns('task')[0], 'open_pr')!;
-    expect(await text(tool.run({}))).toBe('Opened: https://github.com/me/app/pull/7.');
+    expect(await text(tool.run(PR_DESC))).toBe('Opened: https://github.com/me/app/pull/7.');
     let s = await api('GET', '/api/state');
     expect(s.tasks[0].line).toBe('Pull request opened.');
     expect(s.prs).toHaveLength(1);
@@ -137,7 +138,7 @@ describe('agents open pull requests when asked', () => {
     expect(lead.system).toContain('call open_task_pr with its id');
     const tool = toolOf(lead, 'open_task_pr')!;
     expect(tool).toBeDefined();
-    expect(await text(tool.run({ task_id: task.id }))).toBe('Opened: https://github.com/me/app/pull/7.');
+    expect(await text(tool.run({ ...PR_DESC, task_id: task.id }))).toBe('Opened: https://github.com/me/app/pull/7.');
     expect((await api('GET', '/api/state')).tasks[0].line).toBe('Pull request opened.');
     expect(await text(tool.run({ task_id: task.id }))).toContain('already open');
     expect(opened).toBe(1);
@@ -147,7 +148,7 @@ describe('agents open pull requests when asked', () => {
     await api('POST', `/api/projects/${q.id}/messages`, { text: 'hello' });
     await app.orch.idle();
     const other = turns('lead').find((r) => r.system.includes('"Q"'))!;
-    await expect(toolOf(other, 'open_task_pr')!.run({ task_id: task.id })).rejects.toThrow(/another project/);
+    await expect(toolOf(other, 'open_task_pr')!.run({ ...PR_DESC, task_id: task.id })).rejects.toThrow(/another project/);
   });
 
   it('keeps open_pr and the workflow wording for a task that follows a workflow', async () => {
@@ -177,7 +178,7 @@ describe('agents merge when asked', () => {
     const p = await project();
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix it' });
     await app.orch.idle();
-    const said = await text(toolOf(turns('task')[0], 'merge')!.run({}));
+    const said = await text(toolOf(turns('task')[0], 'merge')!.run(PR_DESC));
     expect(said).toContain('Opened https://github.com/me/app/pull/7.');
     expect(said).toContain('Merged https://github.com/me/app/pull/7.');
     expect(merges).toEqual([{ url: expect.stringContaining('/repos/me/app/pulls/7/merge'), body: { merge_method: 'squash' } }]);
@@ -195,8 +196,8 @@ describe('agents merge when asked', () => {
     const task = (await api('GET', '/api/state')).tasks[0];
     const lead = turns('lead')[0];
     expect(lead.system).toContain('call merge_task');
-    await text(toolOf(lead, 'open_task_pr')!.run({ task_id: task.id }));
-    const said = await text(toolOf(lead, 'merge_task')!.run({ task_id: task.id, method: 'merge' }));
+    await text(toolOf(lead, 'open_task_pr')!.run({ ...PR_DESC, task_id: task.id }));
+    const said = await text(toolOf(lead, 'merge_task')!.run({ ...PR_DESC, task_id: task.id, method: 'merge' }));
     expect(said).toBe('Merged https://github.com/me/app/pull/7.');
     expect(merges[0].body).toEqual({ merge_method: 'merge' });
     expect(opened).toBe(1);
@@ -211,7 +212,7 @@ describe('agents merge when asked', () => {
     const real = app.orch.gh!;
     app.orch.gh = async (args, input) =>
       args[4]?.endsWith('/merge') ? { code: 1, stdout: 'HTTP/2.0 405 X\n\n' + JSON.stringify({ message: 'Required status check "test" is failing.' }) } : real(args, input);
-    const said = await text(toolOf(turns('lead')[0], 'merge_task')!.run({ task_id: task.id }));
+    const said = await text(toolOf(turns('lead')[0], 'merge_task')!.run({ ...PR_DESC, task_id: task.id }));
     expect(said).toContain("Couldn't merge https://github.com/me/app/pull/7: 405 Required status check");
     expect((await api('GET', '/api/state')).tasks[0].status).not.toBe('done');
   });
@@ -228,7 +229,7 @@ describe('agents merge when asked', () => {
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'fix it' });
     await app.orch.idle();
     const task = (await api('GET', '/api/state')).tasks[0];
-    const said = await text(toolOf(turns('lead')[0], 'merge_task')!.run({ task_id: task.id }));
+    const said = await text(toolOf(turns('lead')[0], 'merge_task')!.run({ ...PR_DESC, task_id: task.id }));
     expect(said).toBe("Merged local into the owner's folder.");
     expect(fs.existsSync(path.join(a, 'FAKE_CHANGE.md'))).toBe(true);
     expect((await api('GET', '/api/state')).tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged here.' });

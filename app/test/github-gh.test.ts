@@ -11,6 +11,7 @@ import { hostFor } from '../src/server/hosts';
 import { HostHints } from '../src/server/pr-poll';
 import { namesGonePr, stepAction } from '../src/server/orchestrator';
 import type { Folder } from '../src/shared/types';
+import { PR_DESC } from './pr-desc';
 
 /*
  * The app reaches GitHub only through the gh CLI's sign-in: pull requests are opened, checked (with ETags) and merged
@@ -205,7 +206,7 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     await runTask(async (req) => {
       const c = path.join(req.cwd, 'site');
       g(c, 'push', '-q', '-u', 'origin', BRANCH);
-      await req.tools.find((x) => x.name === 'open_pr')!.run({});
+      await req.tools.find((x) => x.name === 'open_pr')!.run(PR_DESC);
     }, STEPS);
     const t = await app.orch.startTask(app.store.project(p.id), { title: 'Monorepo', brief: 'Move to Next.js' });
     await app.orch.idle();
@@ -243,7 +244,7 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     app.orch.gh = undefined;
     await runTask(async (req) => {
       g(path.join(req.cwd, 'site'), 'push', '-q', '-u', 'origin', BRANCH);
-      await req.tools.find((x) => x.name === 'open_pr')!.run({});
+      await req.tools.find((x) => x.name === 'open_pr')!.run(PR_DESC);
     }, STEPS);
     const t = await app.orch.startTask(app.store.project(p.id), { title: 'Monorepo', brief: 'Move to Next.js' });
     await app.orch.idle();

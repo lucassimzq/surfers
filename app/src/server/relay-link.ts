@@ -105,7 +105,7 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/tasks\/[\w-]+\/changes(\/file)?$/],
   ['GET', /^\/api\/prs\/[\w-]+\/(changes|file|details)$/],
   ['GET', /^\/api\/prs\/[\w-]+\/checks\/[\w-]+\/log$/],
-  ['POST', /^\/api\/prs\/[\w-]+\/(untrack|checks\/[\w-]+\/rerun)$/],
+  ['POST', /^\/api\/prs\/[\w-]+\/(untrack|autofix|fix|checks\/[\w-]+\/rerun)$/],
   // The files a task wrote, for the phone's viewer: text, or an image or PDF.
   ['GET', /^\/api\/tasks\/[\w-]+\/files\/(text|raw)$/],
   ['POST', /^\/api\/prs\/refresh$/],

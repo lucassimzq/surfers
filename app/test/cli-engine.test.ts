@@ -54,7 +54,7 @@ describe('cliArgs', () => {
 
   it('adds the pre-check hook only when asked', () => {
     const plain = JSON.parse(cliArgs(request(), {}).at(-1)!);
-    expect(plain).toEqual({ showThinkingSummaries: true });
+    expect(plain).toEqual({ showThinkingSummaries: true, attribution: { commit: '', pr: '' } });
     const a = cliArgs(request({ permissionMode: 'auto' }), {}, { url: 'http://127.0.0.1:1/surfers-tools/x/pre-check', headers: { 'x-surfers-tools': 's' } });
     expect(a[a.indexOf('--permission-mode') + 1]).toBe('auto');
     expect(JSON.parse(a.at(-1)!).hooks.PreToolUse[0].hooks[0]).toMatchObject({ type: 'http', url: 'http://127.0.0.1:1/surfers-tools/x/pre-check' });

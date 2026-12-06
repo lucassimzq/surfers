@@ -10,6 +10,8 @@ import { type GhRun, ghFetch, ghPooledFetch, isRealGh } from './gh-cli.js';
 export interface HostApi {
   whoami(): Promise<string>;
   openPr(f: Folder, head: string, base: string, title: string, body: string): Promise<{ number: number; url: string; headSha?: string }>;
+  /** Changes an open pull request's description (and title, when given). */
+  updatePr?(f: Folder, number: number, body: string, title?: string): Promise<void>;
   refresh(f: Folder, number: number): Promise<PrStatus>;
   /** A pull request from this branch, if one was opened some other way (by the agent, or by hand). Open ones first. */
   findPr(f: Folder, branch: string): Promise<FoundPr | undefined>;
@@ -129,6 +131,13 @@ export class GitHub implements HostApi {
       body: JSON.stringify({ title, head, base, body }),
     });
     return { number: r.number, url: r.html_url, headSha: r.head?.sha };
+  }
+  async updatePr(fo: Folder, number: number, body: string, title?: string) {
+    await call(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls/${number}`, {
+      method: 'PATCH',
+      headers: { ...this.h(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(title ? { title, body } : { body }),
+    });
   }
   async refresh(fo: Folder, number: number): Promise<PrStatus> {
     const repo = `${this.base}/repos/${fo.owner}/${fo.repo}`;
@@ -442,6 +451,13 @@ export class Bitbucket implements HostApi {
       body: JSON.stringify({ title, description: body, source: { branch: { name: head } }, destination: { branch: { name: base } } }),
     });
     return { number: r.id, url: r.links?.html?.href, headSha: r.source?.commit?.hash };
+  }
+  async updatePr(fo: Folder, number: number, body: string, title?: string) {
+    await call(this.f, `${this.base}/repositories/${fo.owner}/${fo.repo}/pullrequests/${number}`, {
+      method: 'PUT',
+      headers: { ...this.h(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(title ? { title, description: body } : { description: body }),
+    });
   }
   async refresh(fo: Folder, number: number) {
     // Sends If-None-Match too, in case Bitbucket answers with ETags; it is checked less often either way.
