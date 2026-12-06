@@ -255,7 +255,7 @@ struct ProjectSettings: View {
                         Text("None").tag("")
                         ForEach(sandboxes) { Text($0.label).tag($0.id) }
                         if !draft.computer.isEmpty && !sandboxes.contains(where: { $0.id == draft.computer }) {
-                            Text("Picked on your \(Desktop.word)").tag(draft.computer)
+                            Text(draft.computer == "mac:browser" ? "My browser" : "Picked on your \(Desktop.word)").tag(draft.computer)
                         }
                     }
                     .pickerStyle(.menu)
@@ -768,7 +768,6 @@ extension View {
 
     /// A grouped form on the app's own background.
     func paperForm() -> some View {
-        // Settings forms sit in sheets, where the soft edge left the list readable through the title.
-        scrollContentBackground(.hidden).solidTopEdge().screenBackground()
+        scrollContentBackground(.hidden).screenBackground()
     }
 }

@@ -1,6 +1,7 @@
 // The artifact viewer on the fake engine in Chromium: slides into the resizable right split panel without stealing
 // focus from the chat composer, switches to draggable/resizable Picture in Picture, takes pinned notes and sends them
-// as one message, goes true full screen (over the whole window), swaps in v2, and closes on Esc.
+// as one message, goes true full screen (over the whole window), swaps in v2, and closes on Esc. Pressing a card opens
+// it full screen first: Minimize (or Esc) drops it to the split panel, and the next Esc closes it.
 // Run: npm run build && node test/artifact-window-e2e.mjs   (or make artifact-window-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -29,11 +30,11 @@ try {
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   await page.getByRole('heading', { name: 'KL', level: 1 }).waitFor();
 
-  // Check compact sidebar dimensions (260px wide, 36px avatar).
+  // Check compact sidebar dimensions (260px wide, 40px avatar).
   const sideBox = await page.locator('.side').boundingBox();
   assert.ok(Math.abs(sideBox.width - 260) < 2, `compact sidebar width: ${sideBox.width}`);
   const avBox = await page.locator('.prow .avatar').first().boundingBox();
-  assert.ok(Math.abs(avBox.width - 36) < 2, `compact sidebar avatar: ${avBox.width}`);
+  assert.ok(Math.abs(avBox.width - 40) < 2, `compact sidebar avatar: ${avBox.width}`);
 
   const box = page.getByRole('textbox', { name: 'Message KL' });
   await box.fill('make an artifact'); await box.press('Enter');
@@ -145,6 +146,48 @@ try {
 
   // Esc closes it while it has focus.
   await split.locator('.aw-head b').click();
+  await page.keyboard.press('Escape');
+  await split.waitFor({ state: 'detached' });
+
+  // Pressing a card always opens full screen, with a spelled-out Minimize instead of the expand icon.
+  const card = page.locator('.artifact-card.art-card').last();
+  await card.click();
+  await full.waitFor();
+  await page.waitForTimeout(300);
+  const fb = await full.boundingBox();
+  assert.ok(fb.x === 0 && fb.y === 0 && fb.width === 1280 && fb.height === 820, `press opens full screen: ${JSON.stringify(fb)}`);
+  const min = full.getByRole('button', { name: 'Minimize' });
+  assert.equal(await min.innerText(), 'Minimize');
+  assert.equal(await full.getByRole('button', { name: 'Full screen' }).count(), 0, 'no expand icon in full screen');
+  // Every header icon is centred in its button, and every button is centred on the header's line.
+  const centring = await full.locator('.aw-head').evaluate((head) => {
+    const hb = head.getBoundingClientRect();
+    return [...head.querySelectorAll('button')].map((b) => {
+      const r = b.getBoundingClientRect();
+      const svg = b.querySelector('svg').getBoundingClientRect();
+      const label = b.getAttribute('aria-label') || b.textContent;
+      return { label, dy: (r.top + r.height / 2) - (hb.top + hb.height / 2), iy: (svg.top + svg.height / 2) - (r.top + r.height / 2), ix: b.classList.contains('iconbtn') ? (svg.left + svg.width / 2) - (r.left + r.width / 2) : 0 };
+    });
+  });
+  for (const c of centring) assert.ok(Math.abs(c.dy) < 0.5 && Math.abs(c.iy) < 0.5 && Math.abs(c.ix) < 0.5, `centred: ${JSON.stringify(c)}`);
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(shots, `artifact-full-press-${scheme}.png`) });
+    await page.screenshot({ path: path.join(shots, `artifact-full-head-${scheme}.png`), clip: { x: 760, y: 0, width: 520, height: 46 } });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  // Minimize drops it into the split panel beside the chat, with focus there, so one Esc then closes it.
+  await min.click();
+  await split.waitFor();
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.aw-split')), true, 'focus moved into the split panel');
+  await page.keyboard.press('Escape');
+  await split.waitFor({ state: 'detached' });
+  // Esc from full screen also minimizes first, then closes.
+  await card.click();
+  await full.waitFor();
+  await page.keyboard.press('Escape');
+  await split.waitFor();
   await page.keyboard.press('Escape');
   await split.waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);

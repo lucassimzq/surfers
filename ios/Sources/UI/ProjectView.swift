@@ -47,7 +47,7 @@ struct ProjectView: View {
                         AgentChip(project: project, inMenu: true)
                         UsageMenuButton(agent: project.agent ?? "claude") { showUsage = true }
                         Button("Board", systemImage: "rectangle.stack") { showBoard = true }
-                        if project.computer?.isEmpty == false {
+                        if project.hasSandbox {
                             Button("Sandbox", systemImage: "display") { sandbox = true }
                         }
                         if store.busy(project) {
@@ -391,7 +391,6 @@ struct Memory: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .solidTopEdge()
         .screenBackground()
         .navigationTitle("Memory")
         .navigationBarTitleDisplayMode(.inline)

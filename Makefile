@@ -215,7 +215,7 @@ choices-e2e: build ## Decision buttons and the Artifacts pill on the fake engine
 code-copy-e2e: build ## The copy button on code blocks in replies: hover, click, Copied, keyboard, light and dark screenshots in $$SHOTS; BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && node test/code-copy-e2e.mjs
 
-artifact-window-e2e: build ## The floating artifact window (move, fold, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
+artifact-window-e2e: build ## The artifact viewer (opens full screen on press, Minimize to split, PiP, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/artifact-window-e2e.mjs
 
 pr-workspace-e2e: build ## The PR workspace beside a task (checks and a failed log, files from the copy with review comments, untrack, full screen) on the fake engine; BROWSER=chrome, screenshots in $$SHOTS (needs Playwright)
