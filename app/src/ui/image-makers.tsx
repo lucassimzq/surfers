@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { HubModel, ImageMakersView, InstallStep, LocalModelView } from '../shared/types';
 import type { Ctx } from './App';
-import { api } from './api';
+import { api, isUnreachable } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
 import { confirmFirst, onMenu, openMenu } from './menu';
@@ -37,10 +37,31 @@ export function fits(v: { memoryGB: number | null; bytes: number }, mac: ImageMa
   return { mem, disk, ok: mem !== false && disk };
 }
 
+/** How long the page waits for the server before it says so, instead of showing the loading foam forever. */
+export const MAKERS_TIMEOUT_MS = 15_000;
+/** While it couldn't load, it tries again by itself this often (the server may be starting again). */
+export const MAKERS_RETRY_MS = 5_000;
+
 function useMakers() {
   const [view, setView] = useState<ImageMakersView | null>(null);
-  const load = () => api<ImageMakersView>('GET', '/api/image-makers').then(setView).catch(() => undefined);
+  const [error, setError] = useState<string | null>(null);
+  const load = () =>
+    api<ImageMakersView>('GET', '/api/image-makers', undefined, { timeoutMs: MAKERS_TIMEOUT_MS })
+      .then((v) => (setView(v), setError(null)))
+      .catch((e: Error) =>
+        setError(
+          isUnreachable(e)
+            ? "Can't reach Surfers' background server, so this page couldn't load. It starts again by itself, and this page tries again every few seconds."
+            : e.message || "Couldn't load AI & Usage.",
+        ),
+      );
   useEffect(() => void load(), []);
+  // Nothing to show yet and it failed: keep trying quietly, so it fills in as soon as the server answers.
+  useEffect(() => {
+    if (!error || view) return;
+    const t = setTimeout(load, MAKERS_RETRY_MS);
+    return () => clearTimeout(t);
+  }, [error, view]);
   // Installs move on in the background: check every second while one runs.
   const busy = view?.local.some((m) => m.state === 'installing');
   useEffect(() => {
@@ -48,11 +69,11 @@ function useMakers() {
     const t = setInterval(load, 1000);
     return () => clearInterval(t);
   }, [busy]);
-  return { view, setView, load };
+  return { view, setView, load, error };
 }
 
 export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; section?: SettingsSection; onSection?: (s: SettingsSection) => void }) {
-  const { view, setView } = useMakers();
+  const { view, setView, load, error } = useMakers();
   const [tab, setTab] = useState<'ai' | 'usage' | 'images'>(section === 'usage' ? 'usage' : 'ai');
   const [page, setPage] = useState<'list' | 'browse'>('list');
   const [install, setInstall] = useState<LocalModelView | null>(null);
@@ -111,7 +132,26 @@ export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; sec
     );
   }
 
-  if (!view) return <div className="set-detail"><div className="set-narrow"><h2 className="set-h">AI &amp; Usage</h2>{subtabs}<Foam /></div></div>;
+  if (!view) {
+    return (
+      <div className="set-detail">
+        <div className="set-narrow">
+          <h2 className="set-h">AI &amp; Usage</h2>
+          {subtabs}
+          {error ? (
+            <div className="set-load-err" role="alert" data-makers-error>
+              <p className="au-err">{error}</p>
+              <button type="button" className="btn" onClick={() => void load()}>
+                Try again
+              </button>
+            </div>
+          ) : (
+            <Foam />
+          )}
+        </div>
+      </div>
+    );
+  }
   const act = (fn: () => Promise<ImageMakersView>) => ctx.run(async () => (setView(await fn()), await ctx.refreshAcc()));
   const sheets = (
     <>
