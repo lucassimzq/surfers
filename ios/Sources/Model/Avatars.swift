@@ -91,15 +91,3 @@ enum Avatars {
         return ids[Int(h % UInt32(ids.count))]
     }
 }
-
-extension Project {
-    /// Its face: the one it picked, or one from its id.
-    var avatarId: String { Avatars.isFace(avatar) ? avatar! : Avatars.fromId(id) }
-    /// Kept for compatibility; cats render without accessories.
-    var avatarAccessoryId: String {
-        if let acc = avatarAccessory, Avatars.isAccessory(acc) { return acc }
-        return Avatars.defaultAccessory(for: avatarId)
-    }
-    /// Thinking while its lead works.
-    var avatarMood: String { leadBusy ? "thinking" : "idle" }
-}

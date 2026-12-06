@@ -566,6 +566,8 @@ describe('your iPhone through the relay', () => {
       body: expect.stringMatching(/^Ready: /),
       category: 'READY',
       threadId: p.id,
+      // The bot it's from, so the phone shows it as a message with the bot's face.
+      sender: { name: 'KL', avatar: s.projects.find((x: any) => x.id === p.id).avatar },
       surfers: { kind: 'ready', projectId: p.id, taskId: s.tasks[0].id, id: `ready:${s.tasks[0].id}:${s.tasks[0].readyAt}` },
     });
     // Opened on the Mac: the phone is told to take it away.

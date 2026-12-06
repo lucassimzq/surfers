@@ -1625,6 +1625,8 @@ export async function startApp(opts: AppOptions = {}) {
     }],
     ['POST', /^\/api\/daemon\/restart-now$/, async () => daemon.restartNow()],
     ['POST', /^\/api\/daemon\/shutdown$/, async () => {
+      // Stopped on purpose (`make app-stop`): an open window must not start it again (daemon.rs, start_shell_bridge).
+      emitShell('Shutdown: {}');
       setTimeout(() => void closeApp().then(() => process.exit(0)), 50).unref();
       return { ok: true };
     }],
