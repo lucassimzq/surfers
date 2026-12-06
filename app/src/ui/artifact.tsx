@@ -48,7 +48,7 @@ export function ArtifactCard({ m, version = 1, updated, fresh }: {
     handled.add(m.id);
     const panelFocused = !!document.activeElement?.closest('.panel.open');
     const blocked = document.visibilityState !== 'visible' || document.querySelector('.fv-dim, [aria-modal="true"]') || panelFocused;
-    if (m.at >= STARTED - 2000 && Date.now() - m.at < FRESH_FOR && !m.artifact?.old && !updated && !blocked) show();
+    if (m.at >= STARTED - 2000 && Date.now() - m.at < FRESH_FOR && !m.artifact?.old && !updated && !blocked) openArtifact(m, undefined, 'auto');
   }, [m.id]);
   if (!a) return null;
   const app = isApp(m);
