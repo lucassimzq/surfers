@@ -47,9 +47,7 @@ struct PrsPill: View {
 
     var body: some View {
         let prs = store.prs(of: task.id)
-        let live = prs.filter(\.isOpen)
-        let fails = live.filter { $0.tone == "fail" }.count
-        let ready = live.filter(\.isReady).count
+        let note = PullRequest.pillNote(prs)
         let tone = PullRequest.pillTone(prs)
         let changed = (task.worktrees ?? []).contains { $0.merged != true && !($0.changed ?? []).isEmpty }
         if !prs.isEmpty || changed {
@@ -66,10 +64,9 @@ struct PrsPill: View {
                             Text("PRs").foregroundStyle(Theme.ink2)
                             Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
                         }
-                        if fails > 0 {
-                            Text("· \(fails) failing").fontWeight(.semibold).foregroundStyle(Theme.del)
-                        } else if ready > 0 {
-                            Text("· \(ready) ready").fontWeight(.semibold).foregroundStyle(Theme.add)
+                        // "· 2 failing" red, "· 1 fixing" amber (autofix is on them), or "· 1 ready" green, as the Mac's.
+                        if let note {
+                            Text(note.text).fontWeight(.semibold).foregroundStyle(Theme.pr(note.tone, words: true))
                         }
                     }
                 }
@@ -177,6 +174,7 @@ struct PrsSheet: View {
                             .fontWeight(pr.tone == "quiet" ? .medium : .semibold)
                             .foregroundStyle(Theme.pr(pr.tone, words: true))
                         Text("· " + pr.label).fontWeight(.regular).foregroundStyle(Theme.ink3)
+                        if pr.autofixing { Text("· Autofixing").foregroundStyle(Theme.waitInk) }
                     }
                     .font(.footnote.weight(.medium))
                     if let branch = pr.branch {

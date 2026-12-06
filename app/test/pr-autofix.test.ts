@@ -270,3 +270,21 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     expect(fixTurns()).toHaveLength(1);
   });
 });
+
+describe('autofix from the phone', { timeout: 20_000 }, () => {
+  it("has a Settings route of its own the phone may call, and the rest of Settings stays on the Mac", async () => {
+    const { PHONE_ROUTES } = await import('../src/server/relay-link');
+    const allowed = (m: string, p: string) => PHONE_ROUTES.some(([mm, re]) => mm === m && re.test(p));
+    expect(allowed('PATCH', '/api/settings/pr-autofix')).toBe(true);
+    expect(allowed('PATCH', '/api/settings')).toBe(false);
+    expect(allowed('POST', '/api/prs/p1/autofix')).toBe(true);
+    expect(allowed('POST', '/api/prs/p1/fix')).toBe(true);
+
+    expect(await api('PATCH', '/api/settings/pr-autofix', { on: false })).toEqual({ prAutofix: false });
+    expect(app.store.data.settings?.prAutofix).toBe(false);
+    expect(await api('PATCH', '/api/settings/pr-autofix', { on: true })).toEqual({ prAutofix: true });
+    expect(app.store.data.settings?.prAutofix).toBe(true);
+    await expect(api('PATCH', '/api/settings/pr-autofix', { on: 'yes', myBrowser: true })).rejects.toMatchObject({ status: 400 });
+    expect(app.store.data.settings?.myBrowser).toBeUndefined();
+  });
+});

@@ -18,6 +18,8 @@ struct Snapshot: Decodable {
     var workflows: [Workflow] = []
     /// The workflow new projects and bots start with.
     var defaultWorkflow: String?
+    /// Settings, Pull requests: fix failing CI automatically. Missing (nil) means on.
+    var prAutofix: Bool?
     /// Plan limits per AI ("claude", "codex"), as the Mac last heard them from each AI's own program. Missing on older Mac apps.
     var usage: [String: PlanUsage] = [:]
     /// Prompts waiting in a chat's queue tray (queued behind a live turn, paused, scheduled, or after another task). Missing on older Mac apps.
@@ -63,7 +65,7 @@ struct Snapshot: Decodable {
 
     enum CodingKeys: String, CodingKey { case projects, tasks, messages, prs, notes, mcpServers, settings, workflows, usage, queued, jobs, groups, threads, sideOrder }
 
-    private struct SettingsPart: Decodable { var tipsSeen: [String]?; var defaultWorkflow: String? }
+    private struct SettingsPart: Decodable { var tipsSeen: [String]?; var defaultWorkflow: String?; @Lenient var prAutofix: Bool? }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -76,6 +78,7 @@ struct Snapshot: Decodable {
         let settings = try? c.decodeIfPresent(SettingsPart.self, forKey: .settings)
         tipsSeen = settings?.tipsSeen ?? []
         defaultWorkflow = settings?.defaultWorkflow
+        prAutofix = settings?.prAutofix
         workflows = (try? c.decodeIfPresent([Workflow].self, forKey: .workflows)) ?? []
         usage = (try? c.decodeIfPresent([String: PlanUsage].self, forKey: .usage)) ?? [:]
         queued = (try? c.decodeIfPresent([QueuedPrompt].self, forKey: .queued)) ?? []
@@ -298,6 +301,13 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     var mergeable: Mergeable?
     /// The Mac is asking the host about it right now: a spinner and "Checking…".
     var checking: Bool?
+    /// Where autofix stands on it, while a run is on or just stopped. Missing on older Macs.
+    @Lenient var autofix: PrAutofix? = nil
+    /// You turned autofix off for this pull request (its ⋯ menu), whatever Settings says. Missing on older Macs.
+    @Lenient var autofixOff: Bool? = nil
+
+    /// Autofix is on a failing pull request right now, as the Mac's autofixing (pr-status.ts).
+    var autofixing: Bool { state == "open" && autofix?.state == "fixing" }
 
     /// Whether GitHub would merge it now. Values this app doesn't know read as unknown.
     enum Mergeable: String, Decodable, Hashable {
@@ -368,11 +378,38 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     }
 
     static func pillTone(_ prs: [PullRequest]) -> String? {
-        let tones = prs.map(\.tone).filter { $0 != "quiet" }
+        // A failing one autofix is working on is amber, like checks running: it is being handled.
+        let tones = prs.map { $0.autofixing && $0.tone == "fail" ? "wait" : $0.tone }.filter { $0 != "quiet" }
         if tones.isEmpty { return nil }
         for t in ["fail", "wait", "ready"] where tones.contains(t) { return t }
         return "merged"
     }
+
+    /// What the PRs pill says after its count, as the Mac's prPillNote: "· N failing" in red, else "· N fixing" in
+    /// amber (failing ones autofix is working on), else "· N ready" in green, else nothing. Open ones only.
+    static func pillNote(_ prs: [PullRequest]) -> (text: String, tone: String)? {
+        let live = prs.filter { $0.state == "open" }
+        let failing = live.filter { $0.stage == "fail" }
+        let fails = failing.filter { !$0.autofixing }.count
+        if fails > 0 { return ("· \(fails) failing", "fail") }
+        if !failing.isEmpty { return ("· \(failing.count) fixing", "wait") }
+        let ready = live.filter { $0.stage == "ready" }.count
+        if ready > 0 { return ("· \(ready) ready", "ready") }
+        return nil
+    }
+}
+
+/// Autofix on a pull request (PrAutofix in the Mac's types.ts): a check failed and the task's agent was sent its logs
+/// to fix it and push. state: "fixing" (a turn is on it), "pushed" (checks run again) or "stopped" (why says why).
+struct PrAutofix: Decodable, Hashable {
+    let state: String
+    /// Tries so far in this run, up to PRView.autofixTries.
+    let tries: Int
+    var sha: String?
+    /// The checks that failed, by name.
+    var failed: [String]?
+    var why: String?
+    let at: Double
 }
 
 struct Question: Decodable, Hashable {

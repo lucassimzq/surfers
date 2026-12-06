@@ -44,6 +44,7 @@ struct StateDeltaCollections: Decodable {
 struct SnapshotSettingsDelta: Decodable {
     var tipsSeen: [String]?
     var defaultWorkflow: String?
+    @Lenient var prAutofix: Bool?
 }
 
 /// Answer from `GET /api/state/delta?since=<cursor>`.
@@ -151,6 +152,7 @@ extension Snapshot {
         if delta.hasSettings {
             tipsSeen = delta.settings?.tipsSeen ?? []
             defaultWorkflow = delta.settings?.defaultWorkflow
+            prAutofix = delta.settings?.prAutofix
         }
         if delta.hasUsage {
             usage = delta.usage ?? [:]

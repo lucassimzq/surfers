@@ -18,6 +18,8 @@ struct SettingsSheet: View {
     @State private var linking: String?
     @State private var removing: String?
     @State private var linkProblem: (provider: String, message: String)?
+    /// The autofix switch as just flipped, until the Mac's state says the same.
+    @State private var autofixWant: Bool?
 
     var body: some View {
         let relay = store.relay
@@ -120,6 +122,25 @@ struct SettingsSheet: View {
                         group { UsageGroupRows(agents: usageAgents) }
                     }
 
+                    // A setting on the Mac, mirrored here (Settings, Pull requests there). Missing means on.
+                    label("Pull requests")
+                    group {
+                        Toggle(isOn: Binding(get: { autofixWant ?? (store.live.prAutofix != false) }, set: { on in Task { await setAutofix(on) } })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Fix failing CI automatically").foregroundStyle(Theme.ink)
+                                Text(Self.autofixHint).font(.footnote).foregroundStyle(Theme.ink2)
+                            }
+                        }
+                        .tint(Theme.add)
+                        .padding(14)
+                        .disabled(store.reach != .live)
+                        .onChange(of: store.live.prAutofix) { autofixWant = nil }
+                    }
+                    Text("To turn it off for one pull request, open its ⋯ menu.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.ink3)
+                        .padding(.horizontal, 14)
+
                     label("This iPhone")
                     group {
                         Button { Task { await notifications() } } label: {
@@ -220,6 +241,16 @@ struct SettingsSheet: View {
         "Which AIs you connect, by name only",
         "Never your chats, files, prompts or crew",
     ]
+
+    /// The Mac's words under its switch (settings.tsx).
+    static let autofixHint = "When a check fails on a crew member's pull request, they read the log, fix it and push. Up to \(PRView.autofixTries) tries per pull request."
+
+    /// Turns autofix on or off for every pull request, on the Mac (PATCH /api/settings/pr-autofix).
+    private func setAutofix(_ on: Bool) async {
+        autofixWant = on
+        let ok = await store.run { try await $0.send("PATCH", "/api/settings/pr-autofix", body: ["on": on]) }
+        if ok { store.notice = on ? "Autofix is on" : "Autofix is off" } else { autofixWant = nil }
+    }
 
     static let methodNames = ["apple": "Apple", "google": "Google", "email": "Email"]
 

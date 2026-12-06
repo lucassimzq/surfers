@@ -191,6 +191,33 @@ enum PRView {
         return ("quiet", "No reviews yet")
     }
 
+    /// Most autofix tries a pull request gets in a row, as the Mac's AUTOFIX_TRIES.
+    static let autofixTries = 3
+
+    /// The autofix chip on a pull request, as the Mac's autofixLabel: its words, its tone (wait amber with a spinner,
+    /// quiet outline, fail red) and the longer reason shown under it.
+    static func autofixLabel(_ af: PrAutofix) -> (text: String, tone: String, tip: String?) {
+        let of = "try \(af.tries) of \(autofixTries)"
+        switch af.state {
+        case "fixing":
+            let failed = af.failed ?? []
+            return ("Autofix · \(of)", "wait", failed.isEmpty ? nil : "Fixing " + failed.joined(separator: ", "))
+        case "pushed":
+            return ("Autofix pushed a fix · \(of)", "quiet", nil)
+        default:
+            let after = af.tries >= autofixTries && (af.why ?? "").range(of: #"after \d+ tries"#, options: .regularExpression) != nil
+            return (after ? "Autofix stopped after \(af.tries) tries" : "Autofix stopped", "fail", af.why)
+        }
+    }
+
+    /// Autofix is off for this pull request: in Settings for all of them, or in its own ⋯ menu.
+    static func autofixOff(_ pr: PullRequest, setting: Bool?) -> Bool { setting == false || pr.autofixOff == true }
+
+    /// The ⋯ menu's autofix item, as the Mac's.
+    static func autofixMenuTitle(_ pr: PullRequest) -> String {
+        pr.autofixOff == true ? "Turn on autofix for this PR" : "Turn off autofix for this PR"
+    }
+
     /// What a tap on an "Ask crew" button says to the crew, in the Mac's words (pr-workspace.tsx).
     enum Ask {
         static func merge(_ pr: PullRequest) -> String { "Merge \(pr.label) (\(pr.url))." }
