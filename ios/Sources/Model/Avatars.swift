@@ -52,8 +52,6 @@ enum Avatars {
     static let accessoryIds = accessories.map(\.id)
     /// The app's own face, for tips and empty screens.
     static let appFace = "british-shorthair"
-    /// Thinking while its lead works. Needs you keeps its yellow dot as well.
-    static let moods = ["idle", "thinking"]
 
     static func isFace(_ id: String?) -> Bool { id.map(ids.contains) ?? false }
     static func face(_ id: String) -> AvatarFace { all.first { $0.id == id } ?? all[0] }

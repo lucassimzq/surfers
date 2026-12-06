@@ -27,17 +27,14 @@ for (const scheme of ['light', 'dark']) {
   const page = await ctx.newPage();
   await page.goto('http://127.0.0.1:4620/?t=tok');
   await page.getByRole('button', { name: /^Settings/ }).click();
-  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Devices' }).click();
-  await page.locator('[data-devices="signed-out"]').waitFor();
-  pages[scheme] = page;
-  await shot('devices-1-signed-out' + (scheme === 'dark' ? '-dark' : ''), page);
-  // Devices only points to Accounts; signing in starts there, in "Your Surfers account".
-  await page.getByRole('button', { name: 'Go to Accounts' }).click();
+  // Devices live in Account, under "Your Surfers account"; signed out, only the sign-in shows.
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Account' }).click();
   await page.locator('[data-account-state="signed-out"]').waitFor();
+  pages[scheme] = page;
   await shot('accounts-1-signed-out' + (scheme === 'dark' ? '-dark' : ''), page);
 }
 const devices = async (page) => {
-  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Devices' }).click();
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Account' }).click();
   await page.locator('[data-devices="signed-in"]').waitFor();
 };
 try {

@@ -1,5 +1,5 @@
 /**
- * The main agents in Settings, Agents and models: is each one's program on this Mac, is it connected
+ * The main agents in Settings, AI & Usage: is each one's program on this Mac, is it connected
  * (a plan sign-in inside the program, or an API key in the Keychain), and which models it offers.
  *
  * Sign-ins always happen in the maker's own program: Codex opens OpenAI's page in your browser; Grok's

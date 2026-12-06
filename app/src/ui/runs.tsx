@@ -209,9 +209,3 @@ function withNotes(notes: Message[], phases: RunPhase[], phase: (p: RunPhase, i:
     ),
   );
 }
-
-/** The run of the current turn, if one is still going. */
-export function liveRun(msgs: { run?: Run }[]): Run | undefined {
-  for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].run?.live) return msgs[i].run;
-  return undefined;
-}

@@ -11,6 +11,7 @@ import path from 'node:path';
 const tauri = path.resolve(__dirname, '..', 'src-tauri');
 const script = path.join(tauri, 'scripts', 'node-helper.sh');
 const HELPER_NODE = 'Contents/Frameworks/Surfers Helper.app/Contents/MacOS/node';
+const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 
 /** The Launch Services type of a running process ("Foreground", "UIElement", "BackgroundOnly"), once it checked in. */
 async function lsType(pid: number): Promise<string | undefined> {
@@ -51,6 +52,10 @@ describe('the bundled Node helper', () => {
       expect(type).toBe('BackgroundOnly');
     } finally {
       child.kill();
+      // Running the helper registers this throwaway app with Launch Services; take it back out so runs don't pile up.
+      for (const bundle of [path.join(app, 'Contents/Frameworks/Surfers Helper.app'), app]) {
+        try { execFileSync(LSREGISTER, ['-u', bundle], { stdio: 'ignore' }); } catch { /* best effort */ }
+      }
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 15_000);

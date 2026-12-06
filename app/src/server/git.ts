@@ -419,11 +419,6 @@ export async function branchExists(repo: string, name: string): Promise<boolean>
   return git(repo, ['show-ref', '--verify', '--quiet', 'refs/heads/' + name]).then(() => true, () => false);
 }
 
-/** Deletes a branch only if git says it is merged into your folder's branch (git branch -d). True when it went. */
-export async function deleteMergedBranch(repo: string, name: string): Promise<boolean> {
-  return git(repo, ['branch', '-d', name]).then(() => true, () => false);
-}
-
 /** Files a task changed since it started, committed or not, new files included. */
 export async function changedNames(worktree: string, base: string): Promise<string[]> {
   const [diff, added] = await Promise.all([git(worktree, ['diff', '--name-only', base]).catch(() => ''), git(worktree, ['ls-files', '-o', '--exclude-standard']).catch(() => '')]);

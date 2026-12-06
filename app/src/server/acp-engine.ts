@@ -210,12 +210,12 @@ export class AcpEngine implements Engine {
   /** Starts the program, says hello and signs in. The caller stops it. */
   async open(req: Pick<TurnRequest, 'model' | 'extraDirs' | 'writeRoots' | 'agentKey' | 'env'>, cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {}): Promise<{ rpc: RpcProcess; init: any }> {
     const bin = await this.setup.find();
-    if (!bin) throw new Error(`${this.label} isn’t installed on this ${MAC}. In Settings, Agents and models, choose Install.`);
-    if (this.setup.agent === 'gemini' && !req.agentKey) throw new Error('Gemini needs an API key. Add one in Settings, Agents and models.');
+    if (!bin) throw new Error(`${this.label} isn’t installed on this ${MAC}. In Settings, AI & Usage, choose Install.`);
+    if (this.setup.agent === 'gemini' && !req.agentKey) throw new Error('Gemini needs an API key. Add one in Settings, AI & Usage.');
     // Antigravity and Grok on your plan leave the API key out, so the plan (and its full model list) is what they use.
     const plan = (this.setup.agent === 'antigravity' || this.setup.agent === 'grok') && !!(await this.setup.signedIn?.());
     const key = plan ? undefined : req.agentKey;
-    if (this.setup.agent === 'antigravity' && !plan && !key) throw new Error('Antigravity isn’t signed in. In Settings, Agents and models, sign in with Google or add a Gemini API key.');
+    if (this.setup.agent === 'antigravity' && !plan && !key) throw new Error('Antigravity isn’t signed in. In Settings, AI & Usage, sign in with Google or add a Gemini API key.');
     const rpc = new RpcProcess(bin, acpArgs(this.setup.agent, req), { cwd, env: this.env(key, req.env), jsonrpcField: true, procs: this.procs, ...o });
     try {
       const init = await rpc.request('initialize', {
@@ -424,11 +424,11 @@ export class AcpEngine implements Engine {
   }
 
   private friendly(text: string): string {
-    if (/Settings, Agents and models/.test(text)) return text; // already says what to do
+    if (/Settings, AI & Usage/.test(text)) return text; // already says what to do
     if (/auth|401|403|sign.?in|log.?in|api key|credential|unauthori[sz]ed/i.test(text)) {
-      if (this.setup.agent === 'grok') return 'Grok isn’t signed in. In Settings, Agents and models, sign in with Grok or add an xAI API key.';
-      if (this.setup.agent === 'antigravity') return 'Antigravity isn’t signed in. In Settings, Agents and models, sign in with Google or add a Gemini API key.';
-      return 'Gemini didn’t accept the API key. Check it in Settings, Agents and models.';
+      if (this.setup.agent === 'grok') return 'Grok isn’t signed in. In Settings, AI & Usage, sign in with Grok or add an xAI API key.';
+      if (this.setup.agent === 'antigravity') return 'Antigravity isn’t signed in. In Settings, AI & Usage, sign in with Google or add a Gemini API key.';
+      return 'Gemini didn’t accept the API key. Check it in Settings, AI & Usage.';
     }
     if (/429|quota|rate limit|resource exhausted/i.test(text)) return `${this.label} says you’ve hit your limit for now: ` + text.trim().slice(0, 200);
     return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;

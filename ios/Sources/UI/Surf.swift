@@ -10,7 +10,6 @@ import SwiftUI
 extension Theme {
     static let sea = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x58A6D6) : UIColor(hex: 0x2F8FCB) })
     static let seaDeep = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x2A5F8A) : UIColor(hex: 0x7CC3EA) })
-    static let foam = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xE8F4FF) : UIColor(hex: 0xFFFFFF) })
     /// The board: the Mac's motto orange.
     static let board = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xFF8A4F) : UIColor(hex: 0xC2501A) })
 }

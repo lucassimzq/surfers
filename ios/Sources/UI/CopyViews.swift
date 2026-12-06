@@ -1,8 +1,8 @@
 import SwiftUI
 
 // Each task works on its own copy of your repo (a git worktree in <repo>/.surfers/worktrees on the Mac),
-// on a type/slug branch. The same pieces as the Mac: the branch chip and its details, the overlap
-// line on task cards, the project's "Where tasks work" settings, and Settings, Storage.
+// on a type/slug branch. The same pieces as the Mac: the branch details, the overlap line on task cards,
+// and the project's "Where tasks work" settings.
 
 enum CopyWords {
     static func ago(_ ms: Double) -> String {
@@ -13,44 +13,6 @@ enum CopyWords {
         if h < 24 { return h == 1 ? "1 hour ago" : "\(h) hours ago" }
         let d = Int((Double(h) / 24).rounded())
         return d == 1 ? "1 day ago" : "\(d) days ago"
-    }
-
-    static func size(_ mb: Int?) -> String {
-        guard let mb else { return "" }
-        if mb < 1 { return "Under 1 MB" }
-        if mb >= 1024 { return String(format: "%.1f GB", Double(mb) / 1024) }
-        return "\(mb) MB"
-    }
-}
-
-/// Under the task's status: its branch, or "Your folder". Tapping it shows the same details as the Mac's popover.
-struct CopyChip: View {
-    let task: AgentTask
-    @State private var open = false
-
-    var body: some View {
-        if let trees = task.worktrees, !trees.isEmpty {
-            Button { open = true } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.branch").font(.caption2.weight(.semibold))
-                    Text(task.inPlace == true ? "Your folder" : (task.branch ?? "")).lineLimit(1).truncationMode(.middle)
-                }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(Theme.ink2)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .overlay(Capsule().stroke(Theme.line))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(task.inPlace == true ? "Works in the same folder" : "Worktree on \(task.branch ?? "")")
-            .sheet(isPresented: $open) {
-                CopySheet(task: task)
-                    .notices()
-                    .presentationDetents([.medium, .large])
-                    .presentationBackground(Theme.bg)
-                    .presentationDragIndicator(.visible)
-            }
-        }
     }
 }
 
@@ -368,65 +330,6 @@ struct ProjectCommitSection: View {
                 editing = false
             }
         }
-    }
-}
-
-/// Settings, Storage: every task copy on the Mac, and removing the ones left behind. Branches stay.
-@MainActor
-struct StorageScreen: View {
-    @Environment(AppStore.self) private var store
-    @State private var list: [CopyView]?
-    @State private var failed = false
-    @State private var confirming: [String]?
-
-    private func loadCopies() async {
-        failed = false
-        list = await store.copies()
-        failed = list == nil
-    }
-
-    var body: some View {
-        List {
-            Section {
-                if let list {
-                    if list.isEmpty { Text("No task copies on your \(Desktop.word).").foregroundStyle(Theme.ink3) }
-                    ForEach(list) { c in
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.taskTitle ?? "From a task that is gone").font(.subheadline.weight(.semibold))
-                                Text([c.projectName, c.branch, c.leftover ? "Left behind" : Words.status(c.status ?? "working")].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.footnote).foregroundStyle(Theme.ink3)
-                            }
-                            Spacer(minLength: 0)
-                            Text(CopyWords.size(c.mb)).font(.footnote).foregroundStyle(Theme.ink3)
-                        }
-                        .swipeActions {
-                            if c.leftover { Button("Remove", role: .destructive) { confirming = [c.path] } }
-                        }
-                    }
-                } else if failed {
-                    LoadFailed { await loadCopies() }
-                } else {
-                    Text("Measuring…").foregroundStyle(Theme.ink3)
-                }
-            } footer: {
-                Text("Task worktrees live in each repo's .surfers/worktrees folder (.ao/worktrees for older ones). Removing one left behind keeps its branch, and work not on the branch yet is saved to it first.")
-            }
-            let left = (list ?? []).filter(\.leftover)
-            if left.count > 1 {
-                Section { Button("Remove \(left.count) leftover worktrees", role: .destructive) { confirming = left.map(\.path) } }
-            }
-        }
-        .navigationTitle("Storage")
-        .task { await loadCopies() }
-        .confirmationDialog("Remove \(confirming?.count == 1 ? "this worktree" : "\(confirming?.count ?? 0) worktrees")?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
-            Button("Remove", role: .destructive) {
-                let paths = confirming ?? []
-                Task {
-                    if await store.removeCopies(paths) { list = await store.copies() }
-                }
-            }
-        } message: { Text("Their branches stay on your \(Desktop.word).") }
     }
 }
 

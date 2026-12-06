@@ -12,16 +12,6 @@ extension EnvironmentValues {
 /// What the feeds call you: the captain of your crew of bots (the Mac's YOU_NAME in threads.tsx).
 let youName = "Captain"
 
-/// You, the captain, in a feed: a gray tabby cat in a captain's cap (the Mac's CaptainAvatar). Not one of the 12 bot cats,
-/// so bots can't pick it.
-struct YouFace: View {
-    var size: CGFloat = 28
-
-    var body: some View {
-        AvatarView(id: "captain", accessory: "sailor-cap", size: size)
-    }
-}
-
 /// Small pills under a task or thread, like reactions in a team chat: a question waiting on you, pull requests,
 /// artifacts, images, progress and a live computer. The card around them opens the work.
 struct CountPills: View {

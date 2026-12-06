@@ -76,7 +76,7 @@ final class TidyTests: XCTestCase {
         let b = send.sizeThatFits(in: CGSize(width: 500, height: 500))
         XCTAssertEqual(a, CGSize(width: 44, height: 44))
         XCTAssertEqual(a, b)
-        XCTAssertEqual(RoundIcon.face, 32)
+        XCTAssertEqual(RoundIcon.face, 28)
     }
 
     func testPickerWaitsForTheMenuToClose() {
