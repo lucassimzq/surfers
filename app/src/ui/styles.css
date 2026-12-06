@@ -3448,10 +3448,13 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-file { width: 100%; display: flex; align-items: center; gap: 6px; border: 0; background: none; border-radius: 10px; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--ink); text-align: left; }
 .prw-file:hover { background: color-mix(in srgb, var(--raised) 70%, transparent); }
 .prw-file.on { background: var(--raised); font-weight: 600; }
-.prw-st { flex: none; width: 15px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 10px; background: var(--hover); color: var(--ink2); }
-.prw-st.A { background: color-mix(in srgb, var(--add) 16%, transparent); color: var(--add); }
-.prw-st.M { background: color-mix(in srgb, var(--wait) 18%, transparent); color: var(--waitink); }
-.prw-st.D { background: color-mix(in srgb, var(--del) 14%, transparent); color: var(--del); }
+/* File status: just the coloured letter, like the phone (owner's pick 2026-12-06: no badge background). A fixed 14px
+   column keeps file names lined up; the row's flex centring puts the capital mid-row (measured within 0.25px both
+   ways in WebKit), and text-box trims to the capital where the engine supports it. */
+.prw-st { flex: none; width: 14px; display: flex; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1; text-box: trim-both cap alphabetic; color: var(--ink2); }
+.prw-st.A { color: var(--add); }
+.prw-st.M { color: var(--waitink); }
+.prw-st.D { color: var(--del); }
 .prw-fname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prw-fnotes { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: var(--waitink); }
 .prw-fstat { flex: none; display: inline-flex; gap: 4px; font-size: 11px; }
@@ -3468,16 +3471,21 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-diff-body.ov-l::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
 .prw-overflow-cue { position: absolute; right: 12px; bottom: 12px; z-index: 3; border: 1px solid var(--edge); background: color-mix(in srgb, var(--raised) 92%, var(--bg)); color: var(--ink2); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 11px; font-weight: 560; box-shadow: var(--shadow); cursor: pointer; }
 .prw-overflow-cue:hover { background: var(--hover); color: var(--ink); }
-.prw-cmt { margin: 4px 12px 8px 66px; max-width: 560px; padding: 8px 11px; border-radius: 10px; background: var(--raised); border-left: 3px solid var(--wait); font-family: var(--font); font-size: 13px; white-space: normal; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.prw-cmt { margin: 4px 12px 8px 66px; max-width: 560px; padding: 8px 11px; border-radius: 10px; background: var(--raised); border-left: 3px solid var(--wait); font-family: var(--font); font-size: 13px; line-height: 1.45; white-space: normal; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .prw-cmt-h { display: flex; gap: 6px; font-size: 12px; }
 .prw-cmt-b { white-space: pre-wrap; overflow-wrap: anywhere; }
-.df-code { padding: 4px 0 16px; font-size: 12px; line-height: 1.55; }
+/* Rows are a whole-pixel 20px; unchanged lines get a faint zebra band on every other line (.z, owner's pick 2026-12-06)
+   so the eye keeps its line, add/remove keep their tint, and the row under the pointer lights up. The hover is a
+   background-image so it layers over the tint and leaves .flash's inset bar alone. */
+.df-code { --df-zebra: color-mix(in srgb, var(--ink) 3%, transparent); --df-hover: color-mix(in srgb, var(--ink) 5%, transparent); padding: 4px 0 16px; font-size: 12px; line-height: 20px; }
 .df-code.wrap { width: 100%; min-width: 0; }
 .df-code.nowrap { width: max-content; min-width: 100%; }
 .df-line { display: flex; padding: 0 12px; white-space: pre; min-width: 100%; }
 .df-code.wrap .df-line { white-space: pre-wrap; min-width: 0; align-items: flex-start; }
 .df-line.add { background: color-mix(in srgb, var(--add) 14%, transparent); }
 .df-line.del { background: color-mix(in srgb, var(--del) 14%, transparent); }
+.df-line.ctx.z { background: var(--df-zebra); }
+.df-line:not(.hunk):hover { background-image: linear-gradient(var(--df-hover), var(--df-hover)); }
 .df-line.hunk { color: var(--ink3); padding-top: 6px; padding-bottom: 4px; }
 .df-line.flash { box-shadow: inset 3px 0 0 var(--wait); }
 .df-ln { width: 38px; flex: none; text-align: right; padding-right: 10px; color: var(--ink3); user-select: none; }
