@@ -1005,7 +1005,7 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/agents$/,
       async () => {
         const v = await agents.view();
-        // Settings, Agents and models is open: fresh plan numbers too (at most once a minute).
+        // Settings, AI & Usage is open: fresh plan numbers too (at most once a minute).
         void usage.refreshAll();
         // Connected agents are asked for their models in the background (MainAgents.one); onModels tells the UI.
         return v;
@@ -1298,7 +1298,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['DELETE', /^\/api\/tasks\/([\w-]+)$/, async (m) => orch.deleteTask(m[1])],
     // An image an agent made: once more with the same prompt, show it in Finder, or copy it.
     ['POST', /^\/api\/images\/([\w-]+)\/retry$/, async (m) => orch.retryImage(m[1])],
-    // Image makers: Settings, Agents and models. GET reports install progress; the page polls while one runs.
+    // Image makers: Settings, AI & Usage. GET reports install progress; the page polls while one runs.
     ['GET', /^\/api\/image-makers$/, async () => makers.view()],
     ['PATCH', /^\/api\/image-makers$/, async (_m, b) => (bad(() => makers.setDefault(b.default || null)), makers.view())],
     ['GET', /^\/api\/image-models\/search$/, async (_m, _b, url) => {

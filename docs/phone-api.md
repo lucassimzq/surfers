@@ -284,7 +284,7 @@ Those tasks stay hidden (2026-11-25): a task with `threadId` shows in no bot cha
 | `POST /api/threads/:id/answer` `{ answer }` | Answer `Thread.question`. Bots asking each other count toward `Thread.stepLimit` (`steps` so far); past it the thread asks "Keep going" or "Stop here" (`MORE_STEPS`/`STOP_STEPS`) |
 | `POST /api/threads/:id/stop` | Stop the whole thread |
 | `POST /api/threads/:id/resolve` | Mark done: closes every bot's part of the thread (stops it first if working) |
-| `POST /api/groups/:id/seen`, `POST /api/threads/:id/seen` | Clear unread (`seenAt`; counts from `groupUnread`/`threadUnread`) |
+| `POST /api/groups/:id/seen`, `POST /api/threads/:id/seen` | Clear unread (`seenAt`; counts from `threadUnread`; a group's is the sum over its threads) |
 
 ## Live-data artifacts (`window.surfers.data`)
 

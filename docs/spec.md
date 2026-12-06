@@ -1,6 +1,6 @@
 # Product spec
 
-Status: base agreed 10 Nov 2026. Nothing built.
+Status: base agreed 10 Nov 2026. Built: the Mac app (`app/`, also builds for Windows), the iPhone app (`ios/`) and the relay (`relay/`).
 
 ## What it is
 
@@ -20,7 +20,7 @@ What does not work, and what this app must fix:
 | 1 | Only GitHub. No GitLab or Bitbucket | A project is a local git repo. The host is only used to open reviews. GitHub, GitLab, Bitbucket, any git URL, or a plain folder |
 | 2 | Hard to navigate once tasks pile up | A board per project, plus a row of pills above the message box showing what is open right now |
 | 3 | Only one thread open at a time | A task opens in the lead chat's place, with a back button to the lead. Tasks run in parallel in separate worktrees |
-| 4 | No quick way to drop an idea | Quick capture from anywhere with ⌥Space: type, pick the project, Enter. Also just message the lead |
+| 4 | No quick way to drop an idea | Just message the lead, from the Mac or the iPhone |
 | 5 | Cloud only | Runs on this Mac |
 
 ## Words
@@ -32,7 +32,6 @@ What does not work, and what this app must fix:
 | Task | One piece of work. Own session, own worktree, own branch. Starts from project memory plus a brief from the lead. Does not see the lead's full chat |
 | Brief | The short instruction the lead hands a task |
 | Memory | A library of short files the project keeps across sessions, plus one library shared by all projects. Sessions start with a short index and open the files they need |
-| Idea | Something captured but not started |
 | Review | A finished task waiting for you to look at the change |
 
 ## Status words
@@ -41,14 +40,15 @@ These four words are fixed and used everywhere, with the same spelling:
 
 - **Working**: the task is running.
 - **Needs you**: the task is blocked on an answer from you.
-- **Ready**: the task finished and its change waits to be merged.
-- **Done**: its work is merged, or it finished with nothing to merge, or it was closed. The app decides this itself; there is no Mark done button (2026-11-21), only Mark as resolved tucked in the task's ⋯ menu (2026-11-22). Writing to a Done task reopens it.
+- **Ready**: the task finished. Its change waits to be merged, or it is settled (merged, closed, or finished with nothing to merge) and waits for you to look.
+- **Resolved**: it's over (stored as "done"). There is no Mark done button (2026-11-21), only Mark as resolved tucked in the task's ⋯ menu (2026-11-22), and Mark it done among its next steps. Writing to a Resolved task reopens it.
 
-How a task becomes Done, with no button:
+How a task ends:
 
-- A task that changes code is Ready until all its work is merged: its pull requests merged on the host (the app checks), or merged here. Then Done.
-- A task with no repo, or one that finishes with nothing to merge (nothing_to_merge, no changes, or changes already in your folder), is Done as soon as it finishes with every item of its Fixed and left list done. It skips Ready. If it says part of the work is missing, it stays Ready. It also stays Ready when it made files in its own folder for you (designs, reports, downloads) or you are still sending it changes since it finished; its next steps then end with Mark it done, which closes it (2026-11-24). Routine runs still close at once.
-- A pull request closed without merging, with nothing else open or unmerged: Done, "Closed without merging."
+- A task that changes code is Ready until all its work is merged: its pull requests merged on the host (the app checks), or merged here. It then stays Ready, settled as merged ("Merged here.", "Merged on github."), so it stays easy to find and follow up.
+- A task with no repo, or one that finishes with nothing to merge, also stays Ready, settled as finished. If it says part of the work is missing, it stays Ready and unsettled.
+- A pull request closed without merging, with nothing else open or unmerged: Ready, settled as closed, "Closed without merging."
+- A settled task resolves itself after a few quiet days with nothing new, or when you say it's done (Mark it done, or Mark as resolved). One you wrote to after it settled stays until you close it. Routine runs resolve at once.
 - You can drop a task by asking the lead or bot ("close that task"): it calls close_task.
 
 Each task keeps a short Fixed and left list (2 to 8 items) that it writes from the brief, ticks off and adds to as it goes. It may only finish when every item is done; if it is blocked it asks you (Needs you). When it finishes it suggests up to three next steps; the app checks them (no Merge with nothing to merge, no second pull request) and shows them under its final reply. Tapping one sends it as your message and the agent does it.
@@ -64,25 +64,17 @@ In:
 - Review: summary, files, diff, then open a pull request, merge locally, or send back
 - Board per project
 - Memory per project as a library of files, plus one library shared by all projects
-- Quick capture with a global shortcut
 - Light and dark, following macOS
+- An iPhone app (`ios/`) that reaches the Mac through the relay
 
 Out for v1:
 
-- A phone or Telegram bot. Capture is in the app only
-- Running while the Mac is asleep. Ideas dropped then wait in a queue until it wakes
+- A Telegram bot
+- Running while the Mac is asleep
 - Cloud or a second always on machine
 - A view across all projects at once
 
 ## Flows
-
-### Drop an idea
-
-1. Press ⌥Space anywhere. The capture window opens.
-2. Type the idea. Pick the project with the mouse or ⌘1 to ⌘4.
-3. **Start now** hands it to that project's lead. **Park for later** puts it in Ideas.
-
-Inside the app the message box does the same job: just tell the lead.
 
 ### The lead splits work
 
@@ -108,14 +100,14 @@ The lead routes and reports (decided 2026-11-22, docs/decisions.md "Lead routes,
 
 1. A finished task with something to merge shows **Ready**. Its final reply says what it did; under it, a **Next** card holds the steps the agent suggests (like "Merge PR #12", "Take screenshots"), its recommendation filled. There is no Review page (removed 2026-11-20) and no box of fixed buttons (removed 2026-11-21).
 2. Tap a step, or just type what you want ("open a pull request", "merge it", "update from main", "change the label"). The agent does it with its tools: open_pr, merge, git in its own copy.
-3. Once its work is merged it is **Done** by itself.
+3. Once its work is merged it stays **Ready**, settled as merged, and resolves itself after a few quiet days. Writing to it picks it up again on a new branch ("Picked up again · new branch <name> from <base>").
 
-### Reopening a Done task
+### Reopening a Resolved task
 
-1. A Done task keeps its message box: "Add to this task. It picks up where it left off".
+1. A Resolved task keeps its message box: "Add to this task. It picks up where it left off".
 2. Sending a message reopens it: Working, line "Reopened.", and a quiet centred line "Reopened" in the chat. The same agent session carries on with its whole history.
 3. Its copy comes back. If its branch still exists and wasn't merged, on that branch. If its work was merged (or the branch is gone), on a new branch `<old>-2` (then -3…) from the latest base, and the chat line says "Reopened · new branch <name> from <base>". The agent is told which branch it is on.
-4. The lead does the same: when you ask for more on something a Done task did, it sends it to that task instead of starting a new one.
+4. The lead does the same: when you ask for more on something a Resolved task did, it sends it to that task instead of starting a new one.
 
 ### Memory
 

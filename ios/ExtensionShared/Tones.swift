@@ -7,11 +7,9 @@ import UIKit
 enum Tones {
     static let bg = pair(0xFAFAF9, 0x16171A)
     static let raised = pair(0xEFEFEC, 0x212327)
-    static let hover = pair(0xE2E2DE, 0x2B2E33)
     static let ink = pair(0x141518, 0xF2F3F5)
     static let ink2 = pair(0x50545C, 0xA9ADB6)
     static let ink3 = pair(0x666A73, 0x8A8F99)
-    static let onInk = pair(0xFFFFFF, 0x141518)
     static let work = pair(0x2F5BFF, 0x8FA8FF)
     /// Yellow only ever means "needs you".
     static let signal = pair(0xFFD60A, 0xFFD60A)

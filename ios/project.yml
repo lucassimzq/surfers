@@ -27,7 +27,7 @@ targets:
         PRODUCT_MODULE_NAME: Surfers
         PRODUCT_BUNDLE_IDENTIFIER: com.heysurfers.ios
         CODE_SIGN_STYLE: Automatic
-        # The icon, the 12 faces and the agent logos are in Sources/Assets.xcassets.
+        # The icon, the agent logos and the Google mark are in Sources/Assets.xcassets.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       # Push Notifications: debug builds get the APNs sandbox, release builds production. Push needs a paid Apple
       # Developer Program team; a free team can't sign this capability.

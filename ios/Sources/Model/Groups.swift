@@ -165,14 +165,6 @@ enum Groups {
         return nil
     }
 
-    /// Group threads, open ones first, each part newest first. Same order as the Mac's feed.
-    static func feed(_ g: ChatGroup, threads: [GroupThread], tasks: [AgentTask]) -> [GroupThread] {
-        let mine = threads.filter { $0.groupId == g.id }
-        let open = mine.filter { status($0, tasks) != "done" }.sorted { $0.lastActivity > $1.lastActivity }
-        let done = mine.filter { status($0, tasks) == "done" }.sorted { $0.lastActivity > $1.lastActivity }
-        return open + done
-    }
-
     /// The group screen as a chat: every thread's first post, oldest at the top and newest at the bottom.
     static func posts(_ g: ChatGroup, threads: [GroupThread]) -> [GroupThread] {
         threads.filter { $0.groupId == g.id }.sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id < $1.id }

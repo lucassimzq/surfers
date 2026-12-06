@@ -1,7 +1,6 @@
 node_modules/
 dist/
 e2e-shots/
-overflow-shots/
 tooltip-shots/
 sandbox-shots/
 my-browser-shots/

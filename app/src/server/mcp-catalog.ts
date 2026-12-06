@@ -13,8 +13,6 @@
  */
 import type { McpCatalogEntry, McpCatalogSite } from '../shared/types.js';
 
-export const GOOGLE_SETUP_URL = 'https://developers.google.com/workspace/guides/configure-mcp-servers';
-
 /**
  * Datadog runs one server per site (docs.datadoghq.com/mcp_server/setup): `mcp.` before the site, then /v1/mcp.
  * The US1-FED and US2-FED government sites have no MCP server. The host is where you sign in.

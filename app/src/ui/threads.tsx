@@ -8,17 +8,12 @@ import type { Ctx } from './App';
 import { SandboxScreen, clearComputerHandoff, resolveComputer, useComputerHandoff, useComputers, useProjectComputer } from './computers';
 import { Icon, when } from './ui';
 import { recall, remember } from './storage';
-import { Avatar, CaptainAvatar } from './avatar';
+import { Avatar } from './avatar';
 
 /*
  * What bot chats and group chats share: a Slack-like feed where everyone posts from the left with a face and a name,
  * work (a task, or a group's thread) as a card with small count pills, and a panel on the right that opens it.
  */
-
-/** You, the captain, in a feed. */
-export function YouFace({ size = 28 }: { size?: number }) {
-  return <CaptainAvatar size={size} />;
-}
 
 /** What the feeds call you: the captain of your crew of bots. */
 export const YOU_NAME = 'Captain';

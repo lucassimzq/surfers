@@ -1,8 +1,8 @@
 // The Connect sheet (ui/agents.tsx) on the fake engine:
-// - Settings, Agents and models, ChatGPT, Use my plan: the sheet opens above Settings, which stays open under it.
+// - Settings, AI & Usage, ChatGPT, Use my plan: the sheet opens above Settings, which stays open under it.
 // - Sign in with ChatGPT: busy the moment it's clicked (spinner, "Opening your browser…", aria-busy), a second
 //   click starts nothing; then the waiting block; then "ChatGPT is connected", which closes by itself, leaving
-//   Settings on Agents and models with ChatGPT connected.
+//   Settings on AI & Usage with ChatGPT connected.
 // - A sign-in that can't start shows the reason in the sheet with Try again.
 // - New bot's Connect… opens it above the New bot dialog too.
 // - Gemini CLI missing: the sheet says what Install does, shows progress, then "Gemini CLI is installed" and the key field.
@@ -55,7 +55,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   await page.getByRole('button', { name: 'Settings' }).click();
   const settings = page.getByRole('dialog', { name: 'Settings' });
-  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Agents and models' }).click();
+  await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI & Usage' }).click();
   const row = page.locator('[data-agent-row="codex"]');
   await row.getByRole('button', { name: 'Use my plan' }).click();
 
@@ -65,7 +65,7 @@ try {
   assert.ok(await onTop('[data-connect-sheet="codex"]'), 'the sheet is above Settings');
   assert.ok(await settings.isVisible(), 'Settings stays open');
   // Its dim covers Settings: a click on Settings' own nav lands on the dim, not on Settings.
-  const nav = await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Accounts' }).boundingBox();
+  const nav = await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Account' }).boundingBox();
   assert.ok(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).classList.contains('ag-layer'), [nav.x + 10, nav.y + 10]), 'the dim covers Settings');
 
   // 2. Busy at once: before the server answers.

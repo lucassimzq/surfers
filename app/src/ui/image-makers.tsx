@@ -12,7 +12,7 @@ import { Foam } from './surf';
 import { SHOW_IN_FINDER, MAC } from './platform';
 
 /**
- * Settings, Agents and models. Models agents can use, by kind; images is the first kind:
+ * Settings, AI & Usage. Models agents can use, by kind; images is the first kind:
  * who draws when an agent calls make_image. OpenAI, models installed on
  * this Mac (with a browser to find them), and your own servers. One is the Default; a project
  * can pick another in its settings.
@@ -380,7 +380,7 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
   return (
     <div className="set-detail im-browse" data-model-browser>
       <div className="im-head">
-        <button className="btn small quiet" onClick={onBack}><Icon name="back" size={13} /> Agents and models</button>
+        <button className="btn small quiet" onClick={onBack}><Icon name="back" size={13} /> AI & Usage</button>
         <h2 className="set-h">Browse models</h2>
         <span className="faint" style={{ fontSize: 13 }}>{view.mac.memoryGB} GB memory · {gb(view.mac.freeBytes)} free</span>
       </div>
@@ -477,7 +477,7 @@ function ModelDetail({ m, mac, via, onInstall }: { m: LocalModelView; mac: Image
         {m.state === 'ready' ? (
           <span className="im-ok" style={{ fontSize: 14 }}><Icon name="check" size={13} sw={2.2} /> Installed</span>
         ) : m.state === 'installing' ? (
-          <span className="faint" style={{ fontSize: 14 }}>Installing. Progress is under Agents and models.</span>
+          <span className="faint" style={{ fontSize: 14 }}>Installing. Progress is under AI & Usage.</span>
         ) : (
           <button className="btn small" disabled={!any} onClick={onInstall} data-install-open>{m.state === 'none' ? 'Install…' : 'Resume…'}</button>
         )}
