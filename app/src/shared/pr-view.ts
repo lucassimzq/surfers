@@ -83,6 +83,12 @@ export function parseUnifiedDiff(raw: string): ParsedLine[] {
   return out;
 }
 
+/** Whether a diff row gets the faint zebra band: unchanged lines at an odd position in the parsed list. The phone's
+ *  PRView.zebra uses the same rule, so both stripe the same lines. */
+export function zebraRow(l: ParsedLine, i: number): boolean {
+  return l.kind === 'ctx' && i % 2 === 1;
+}
+
 /** The review comments that belong under a diff line: on the new side by its new number, on the old side by its old one. */
 export function commentsAt(l: ParsedLine, comments: PrComment[]): PrComment[] {
   if (l.kind === 'hunk' || l.kind === 'meta') return [];

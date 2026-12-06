@@ -14,6 +14,8 @@ final class PRViewTests: XCTestCase {
         XCTAssertEqual(PRView.comments(at: lines[3], notes).map(\.id), ["new4"])
         XCTAssertEqual(PRView.comments(at: lines[2], notes).map(\.id), ["old4"])
         XCTAssertEqual(PRView.comments(at: lines[0], notes), [])
+        // Zebra bands only unchanged lines at odd positions, the same lines as the Mac's zebraRow.
+        XCTAssertEqual(lines.map(PRView.zebra), [false, true, false, false, false])
     }
 
     func testCountsChecksAndSaysHowLongTheyTook() {
