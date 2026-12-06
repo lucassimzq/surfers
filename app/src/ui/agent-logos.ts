@@ -15,4 +15,9 @@ export const GEMINI_WASHES = [
   { x1: 3.5, y1: 13.5, x2: 17.5, y2: 12, color: '#FABC12', stop: 0.46 },
 ];
 /** Antigravity's arch, one colour (Lobe Icons 1.106.0, antigravity.svg). */
+/** OpenCode's mark and OpenRouter's, one colour (Lobe Icons 1.107.0, opencode.svg and openrouter.svg). */
+export const OPENCODE_LOGO = 'M16 6H8v12h8V6zm4 16H4V2h16v20z';
+export const OPENROUTER_LOGO = 'M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z';
+/** Your own API: no maker's logo, a plain server (two racks with a light each, drawn for the app). */
+export const CUSTOM_API_LOGO = 'M4 2.5h16A2.5 2.5 0 0122.5 5v3.5A2.5 2.5 0 0120 11H4a2.5 2.5 0 01-2.5-2.5V5A2.5 2.5 0 014 2.5zm0 10.5h16a2.5 2.5 0 012.5 2.5V19a2.5 2.5 0 01-2.5 2.5H4A2.5 2.5 0 011.5 19v-3.5A2.5 2.5 0 014 13zM6.25 5.5a1.25 1.25 0 100 2.5 1.25 1.25 0 000-2.5zm0 10.5a1.25 1.25 0 100 2.5 1.25 1.25 0 000-2.5z';
 export const ANTIGRAVITY_LOGO = "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";

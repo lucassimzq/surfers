@@ -1386,6 +1386,9 @@ enum Words {
         Choice(id: "grok", label: "Grok"),
         Choice(id: "gemini", label: "Gemini"),
         Choice(id: "antigravity", label: "Antigravity"),
+        Choice(id: "opencode", label: "OpenCode"),
+        Choice(id: "openrouter", label: "OpenRouter"),
+        Choice(id: "custom", label: "Your own API"),
     ]
     static func agent(_ id: String?) -> String {
         let key = (id?.isEmpty == false) ? id! : "claude"
@@ -1398,6 +1401,9 @@ enum Words {
         "grok": [AgentNote("≈", "Auto mode uses Grok’s own auto mode"), AgentNote("?", "Developer mode doesn’t record it yet")],
         "gemini": [AgentNote("✕", "No auto mode: commands follow Safe ones"), AgentNote("≈", "Uses your Gemini API key, billed by Google"), AgentNote("?", "Thinking summaries and helpers not checked yet")],
         "antigravity": [AgentNote("≈", "Auto mode uses Antigravity’s own auto mode"), AgentNote("≈", "Uses your Google AI plan, or your Gemini API key"), AgentNote("?", "Thinking summaries and helpers not checked yet")],
+        "opencode": [AgentNote("≈", "Auto mode uses OpenCode’s own permission rules"), AgentNote("≈", "Free models, or your OpenCode Console key"), AgentNote("?", "Developer mode doesn’t record it yet")],
+        "openrouter": [AgentNote("≈", "Runs through OpenCode; auto mode uses its permission rules"), AgentNote("≈", "Billed per use from your OpenRouter credit"), AgentNote("?", "Some models handle tools better than others")],
+        "custom": [AgentNote("≈", "Runs through OpenCode; auto mode uses its permission rules"), AgentNote("≈", "Billed by whoever runs the endpoint"), AgentNote("?", "The model must support tool calls")],
     ]
 
     /// The models to offer in menus (same as menuModels on the Mac).

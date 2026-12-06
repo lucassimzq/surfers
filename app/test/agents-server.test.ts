@@ -50,10 +50,10 @@ const until = async (f: () => Promise<boolean>, ms = 5000) => {
 };
 
 describe('main agents', () => {
-  it('lists the five agents; Gemini offers no plan sign-in', async () => {
+  it('lists every agent; Gemini offers no plan sign-in', async () => {
     const v = await api('GET', '/api/agents');
     expect(v.default).toBe('claude');
-    expect(v.agents.map((a: any) => a.id)).toEqual(['claude', 'codex', 'grok', 'gemini', 'antigravity']);
+    expect(v.agents.map((a: any) => a.id)).toEqual(['claude', 'codex', 'grok', 'gemini', 'antigravity', 'opencode', 'openrouter', 'custom']);
     expect(v.agents.find((a: any) => a.id === 'antigravity')).toMatchObject({ installed: false, canPlan: true, canKey: true, ready: false, line: 'Not connected · installs Antigravity CLI when you connect' });
     const gem = v.agents.find((a: any) => a.id === 'gemini');
     expect(gem).toMatchObject({ canPlan: false, canKey: true, ready: false, line: `Not connected · Gemini CLI is on this ${MAC}, API key only`, tone: '' });
@@ -333,5 +333,71 @@ describe('checkAgentKey', () => {
     }) as any;
     await expect(checkAgentKey('xai', 'xai-' + 'a'.repeat(30), fx)).rejects.toThrow(/didn't accept/);
     await expect(checkAgentKey('gemini', 'nope')).rejects.toThrow(/starts with AIza/);
+  });
+});
+
+describe('OpenCode, OpenRouter and Your own API', () => {
+  const row = (v: any, id: string) => v.agents.find((a: any) => a.id === id);
+  beforeEach(() => {
+    process.env.SURFERS_FAKE_INSTALL_MS = '100';
+    process.env.SURFERS_FAKE_SIGNIN_MS = '100';
+  });
+  afterEach(() => {
+    delete process.env.SURFERS_FAKE_INSTALL_MS;
+    delete process.env.SURFERS_FAKE_SIGNIN_MS;
+  });
+
+  it('OpenRouter’s sign-in puts its key in the Keychain and installs OpenCode; signing out deletes it', async () => {
+    expect(row(await api('GET', '/api/agents'), 'openrouter')).toMatchObject({ ready: false, canPlan: true, canKey: true, line: 'Not connected · installs OpenCode when you connect' });
+    expect(row(await api('POST', '/api/agents/openrouter/sign-in'), 'openrouter')).toMatchObject({ waiting: 'sign-in', line: 'Finish signing in, in your browser' });
+    await until(async () => row(await api('GET', '/api/agents'), 'openrouter').ready);
+    const or = row(await api('GET', '/api/agents'), 'openrouter');
+    expect(or).toMatchObject({ key: true, installed: true, line: 'Connected · OpenRouter key, billed per use', tone: 'ok' });
+    expect(or.models.find((m: any) => m.id === 'moonshotai/kimi-k3')).toMatchObject({ price: { in: 0.6, out: 2.5 } });
+    // OpenCode was installed for OpenRouter, but isn't connected itself.
+    expect(row(await api('GET', '/api/agents'), 'opencode')).toMatchObject({ ready: false, installed: true });
+    await api('DELETE', '/api/agents/openrouter/sign-in');
+    expect(row(await api('GET', '/api/agents'), 'openrouter')).toMatchObject({ key: false, ready: false });
+  });
+
+  it('a pasted OpenRouter key is checked; OpenCode’s free models need no key', async () => {
+    await expect(api('POST', '/api/accounts', { name: 'openrouter', value: 'sk-ant-xyz' })).rejects.toMatchObject({ status: 400 });
+    await api('POST', '/api/accounts', { name: 'openrouter', value: 'sk-or-v1-' + 'a'.repeat(40) });
+    await until(async () => row(await api('GET', '/api/agents'), 'openrouter').ready);
+    await api('POST', '/api/agents/opencode/sign-in');
+    const oc = row(await api('GET', '/api/agents'), 'opencode');
+    expect(oc).toMatchObject({ ready: true, plan: true, line: 'Connected · OpenCode’s free models' });
+    expect(oc.models.map((m: any) => m.id)).toContain('opencode/big-pickle');
+    await api('DELETE', '/api/agents/opencode/sign-in');
+    expect(row(await api('GET', '/api/agents'), 'opencode').ready).toBe(false);
+    await api('DELETE', '/api/accounts/openrouter');
+    expect(row(await api('GET', '/api/agents'), 'openrouter').key).toBe(false);
+  });
+
+  it('adds an endpoint (its key only in the Keychain), lists its models under its name, removes it', async () => {
+    expect(row(await api('GET', '/api/agents'), 'custom')).toMatchObject({ ready: false, canPlan: false, canKey: false, endpoints: [], line: 'Not connected · any OpenAI- or Anthropic-format URL' });
+    expect(await api('POST', '/api/agents/custom/test', { baseUrl: 'https://api.moonshot.ai/anthropic' })).toMatchObject({ format: 'anthropic', models: ['kimi-k3', 'kimi-k3-turbo'] });
+    await expect(api('POST', '/api/agents/custom/test', { baseUrl: 'https://fail.example.com' })).rejects.toMatchObject({ status: 400 });
+    await expect(api('POST', '/api/agents/custom/endpoints', { baseUrl: 'https://x.example.com' })).rejects.toThrow('Give it a name');
+    await api('POST', '/api/agents/custom/endpoints', { name: 'Moonshot (Kimi)', baseUrl: 'https://api.moonshot.ai/anthropic', key: 'sk-kimi-secret' });
+    await until(async () => row(await api('GET', '/api/agents'), 'custom').ready);
+    const cu = row(await api('GET', '/api/agents'), 'custom');
+    expect(cu).toMatchObject({ line: 'Connected · Moonshot (Kimi)', endpoints: [{ id: 'moonshot-kimi', name: 'Moonshot (Kimi)', format: 'anthropic', key: true }] });
+    expect(cu.models).toEqual([
+      { id: 'moonshot-kimi/kimi-k3', label: 'kimi-k3', efforts: [], group: 'Moonshot (Kimi)' },
+      { id: 'moonshot-kimi/kimi-k3-turbo', label: 'kimi-k3-turbo', efforts: [], group: 'Moonshot (Kimi)' },
+    ]);
+    expect(JSON.stringify(cu)).not.toContain('sk-kimi-secret');
+    // Only the secrets file holds it: not the app's state or anything else in its folder.
+    await app.close().catch(() => undefined);
+    const files = (fs.readdirSync(path.join(tmp, 'data'), { recursive: true }) as string[]).map((f) => path.join(tmp, 'data', f)).filter((f) => fs.statSync(f).isFile() && !/secrets/.test(path.basename(f)));
+    expect(files.some((f) => path.basename(f) === 'state.json')).toBe(true);
+    for (const f of files) expect(fs.readFileSync(f, 'utf8'), f).not.toContain('sk-kimi-secret');
+    app = await startApp({ dataDir: path.join(tmp, 'data'), port: 0, engine: spy, secrets: new FileSecrets(path.join(tmp, 'data')), token: 'tok', noMcpCheck: true });
+    // Editing without the key keeps the saved one; typed models win.
+    await api('POST', '/api/agents/custom/endpoints', { id: 'moonshot-kimi', name: 'Kimi', baseUrl: 'https://api.moonshot.ai/anthropic', models: ['kimi-k3'] });
+    expect(row(await api('GET', '/api/agents'), 'custom').endpoints).toMatchObject([{ id: 'moonshot-kimi', name: 'Kimi', models: ['kimi-k3'], key: true }]);
+    await api('DELETE', '/api/agents/custom/endpoints/moonshot-kimi');
+    expect(row(await api('GET', '/api/agents'), 'custom')).toMatchObject({ ready: false, endpoints: [] });
   });
 });

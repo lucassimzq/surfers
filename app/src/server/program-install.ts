@@ -7,6 +7,8 @@
  *   its sha512, downloaded from Google's storage, checked and kept in the app's folder as `agy` (`agy.exe` on Windows).
  * - Claude Code and Grok Build: the makers' own install scripts (shared/install-plan.ts), run without Terminal:
  *   bash scripts on a Mac, PowerShell scripts on Windows.
+ * - OpenCode: the pinned release's build for this computer, from npm (@opencode/cli-<system>-<chip>), checked against
+ *   npm's sha512 and kept in the app's folder. OpenCode, OpenRouter and Your own API all run on it (opencode.ts).
  * Codex isn't here: its sign-in downloads it (openai.ts).
  */
 import { execFile } from 'node:child_process';
@@ -16,9 +18,12 @@ import path from 'node:path';
 import type { AgentId } from '../shared/types.js';
 import { CLAUDE_SCRIPT, CLAUDE_SCRIPT_WIN, GROK_SCRIPT, GROK_SCRIPT_WIN } from '../shared/install-plan.js';
 import { isWin, RM_TREE, tarProgram, renameOver } from './platform.js';
+import { OPENCODE_VERSION } from './opencode.js';
 
-export type Installable = 'gemini' | 'grok' | 'claude' | 'antigravity';
-export const isInstallable = (a: AgentId): a is Installable => a === 'gemini' || a === 'grok' || a === 'claude' || a === 'antigravity';
+export type Installable = 'gemini' | 'grok' | 'claude' | 'antigravity' | 'opencode';
+export const isInstallable = (a: AgentId): a is Installable => a === 'gemini' || a === 'grok' || a === 'claude' || a === 'antigravity' || a === 'opencode';
+/** The program an AI runs on: OpenRouter and Your own API run on OpenCode. */
+export const programOf = (a: AgentId): AgentId => (a === 'openrouter' || a === 'custom' ? 'opencode' : a);
 
 /** Where agy's own updater asks which build is current (the same manifest agy reads). */
 export const AGY_MANIFEST = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/';
@@ -97,6 +102,7 @@ export class ProgramInstalls {
   private running = new Map<Installable, Promise<void>>();
   private root: string;
   private agyRoot: string;
+  private ocRoot: string;
   /** Fake mode: the programs "installed" here. */
   private fakeHave = new Set<Installable>();
 
@@ -106,6 +112,18 @@ export class ProgramInstalls {
   ) {
     this.root = path.join(dataDir, 'gemini-cli');
     this.agyRoot = path.join(dataDir, 'antigravity-cli');
+    this.ocRoot = path.join(dataDir, 'opencode-cli');
+  }
+
+  /** The app's own OpenCode, if it installed the pinned version. */
+  ownOpencode(): string | undefined {
+    const p = path.join(this.ocRoot, OPENCODE_VERSION, this.os === 'win32' ? 'opencode.exe' : 'opencode');
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      return p;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The app's own Antigravity CLI, if it installed one. */
@@ -129,7 +147,8 @@ export class ProgramInstalls {
   }
 
   state(a: AgentId): InstallState | undefined {
-    return isInstallable(a) ? this.states.get(a) : undefined;
+    const p = programOf(a);
+    return isInstallable(p) ? this.states.get(p) : undefined;
   }
 
   /** Fake mode: whether a program was "installed" here. */
@@ -171,7 +190,7 @@ export class ProgramInstalls {
     let p = this.running.get(a);
     if (!p) {
       const kind = o.upgrade ? ({ kind: 'upgrade' } as const) : {};
-      this.states.set(a, { state: 'installing', ...kind, since: Date.now(), ...(a === 'gemini' || a === 'antigravity' ? { progress: 0 } : {}) });
+      this.states.set(a, { state: 'installing', ...kind, since: Date.now(), ...(a === 'gemini' || a === 'antigravity' || a === 'opencode' ? { progress: 0 } : {}) });
       p = this.work(a, o)
         .then(() => void this.states.delete(a))
         .catch((e) => void this.states.set(a, { state: 'failed', ...kind, error: (e as Error).message || 'Something went wrong.' }))
@@ -204,6 +223,7 @@ export class ProgramInstalls {
     }
     if (a === 'gemini') return this.downloadGemini();
     if (a === 'antigravity') return this.downloadAgy();
+    if (a === 'opencode') return this.downloadOpencode();
     const s = SCRIPTS[a];
     const st = this.states.get(a)!;
     const r = await (this.o.run || runScript)(s.command, 10 * 60 * 1000, (line) => (st.note = line));
@@ -302,6 +322,51 @@ export class ProgramInstalls {
         throw e;
       }
       if (info.version) fs.writeFileSync(path.join(this.agyRoot, 'version'), String(info.version));
+    } finally {
+      fs.rmSync(tmp, RM_TREE);
+    }
+  }
+
+  /** npm's name for this computer's build: darwin-arm64, darwin-x64, windows-x64, linux-arm64… */
+  private ocPlatform(): string {
+    const os = this.os === 'win32' ? 'windows' : this.os;
+    const arch = (this.o.arch || process.arch) === 'arm64' ? 'arm64' : 'x64';
+    if (!['darwin', 'windows', 'linux'].includes(os)) throw new Error('OpenCode has no build for this computer. Install it yourself from opencode.ai.');
+    return `${os}-${arch}`;
+  }
+
+  private async downloadOpencode() {
+    const fx = this.o.fx || fetch;
+    const pkg = `@opencode/cli-${this.ocPlatform()}`;
+    const tmp = path.join(this.ocRoot, `.download-${process.pid}`);
+    try {
+      let meta: Response;
+      try {
+        meta = await fx(`https://registry.npmjs.org/${pkg.replace('/', '%2F')}/${OPENCODE_VERSION}`);
+      } catch {
+        throw new Error('Couldn’t reach npm. Check your internet connection.');
+      }
+      if (!meta.ok) throw new Error(`npm answered ${meta.status}. Try again later.`);
+      const info = (await meta.json()) as any;
+      const dist = info?.dist;
+      const [algo, want] = String(dist?.integrity || '').split('-');
+      if (info?.version !== OPENCODE_VERSION || algo !== 'sha512' || !want || !/^https:\/\/registry\.npmjs\.org\//.test(dist?.tarball || '')) throw new Error('npm sent no checksum for OpenCode, so nothing was downloaded');
+      fs.rmSync(tmp, RM_TREE);
+      fs.mkdirSync(tmp, { recursive: true });
+      const tgz = path.join(tmp, 'opencode.tgz');
+      if ((await this.download('opencode', dist.tarball, tgz)).base64 !== want) throw new Error('The download didn’t match npm’s checksum, so it was thrown away.');
+      await new Promise<void>((resolve, reject) => execFile(tarProgram(), ['-xzf', tgz, '-C', tmp], { windowsHide: true }, (e) => (e ? reject(new Error('Couldn’t unpack the download.')) : resolve())));
+      fs.rmSync(tgz);
+      const file = this.os === 'win32' ? 'opencode.exe' : 'opencode';
+      const bin = path.join(tmp, 'package', 'bin', file);
+      if (!fs.existsSync(bin)) throw new Error('OpenCode wasn’t in the download. It may have changed how it’s packaged; install it yourself instead.');
+      fs.chmodSync(bin, 0o755);
+      const dest = path.join(this.ocRoot, OPENCODE_VERSION);
+      fs.rmSync(dest, RM_TREE);
+      fs.mkdirSync(dest, { recursive: true });
+      renameOver(bin, path.join(dest, file));
+      // Older copies the app no longer runs.
+      for (const d of fs.readdirSync(this.ocRoot)) if (d !== OPENCODE_VERSION && !d.startsWith('.') && d !== 'home') fs.rmSync(path.join(this.ocRoot, d), RM_TREE);
     } finally {
       fs.rmSync(tmp, RM_TREE);
     }

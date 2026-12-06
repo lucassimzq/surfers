@@ -103,7 +103,7 @@ export interface SetupFacts {
   commit?: CommitAsView | null;
 }
 
-const AI_NAME: Record<AgentId, string> = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Gemini', grok: 'Grok', antigravity: 'Antigravity' };
+const AI_NAME: Record<AgentId, string> = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Gemini', grok: 'Grok', antigravity: 'Antigravity', opencode: 'OpenCode', openrouter: 'OpenRouter', custom: 'your own API' };
 
 /** The ring's list, in order. Items that don't apply (Commits as without a git folder) are left out. */
 export function setupItems(f: SetupFacts): SetupItem[] {

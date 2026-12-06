@@ -1121,7 +1121,7 @@ export class Orchestrator {
           title: z.string().describe('Short title in sentence case, under 60 characters'),
           brief: z.string().describe('Everything the task needs to know. It cannot see this chat.'),
           folders: z.array(z.string()).optional().describe('Names of the folders the task works in. Empty means all.'),
-          agent: z.enum(AGENT_IDS as [AgentId, ...AgentId[]]).optional().describe('Which AI runs the task: claude, codex (ChatGPT), grok or gemini. Empty uses the AI of the model you name, or the project default.'),
+          agent: z.enum(AGENT_IDS as [AgentId, ...AgentId[]]).optional().describe('Which AI runs the task, by its agent id from the list of AIs (claude, codex for ChatGPT, grok, gemini, antigravity, opencode, openrouter, custom for Your own API). Empty uses the AI of the model you name, or the project default.'),
           model: z.string().optional().describe(`The exact model id the owner asked for. ${taskModelChoices(choices)}. Empty uses the project default (or the AI's first model when you name another AI). Never swap in another model.`),
           effort: z.string().optional().describe('low, medium, high, xhigh or max. Empty uses the project default.'),
           type: z.enum(BRANCH_TYPES).optional().describe('What kind of change, for the branch name: feature (new behaviour), fix (a bug), chore, docs, refactor or test. Empty guesses from the title.'),
