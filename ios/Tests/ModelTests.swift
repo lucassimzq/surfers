@@ -117,18 +117,18 @@ final class ModelTests: XCTestCase {
     func testProjectAvatarFallsBackLikeTheMac() {
         var project = Project(id: "p_2ef50f53b05d", kind: nil, name: "P", job: nil, face: "k", leadBusy: false, leadStep: nil, lastActivity: 0, lastLine: "", seenAt: nil, computer: nil)
         XCTAssertEqual(project.avatarId, "bombay")
-        XCTAssertEqual(project.avatarAccessoryId, "goggles")
+        XCTAssertEqual(project.avatarAccessoryId, "none")
         project.avatar = "penguin"
         XCTAssertEqual(project.avatarId, "bombay")
         project.avatar = "tuxedo"
         XCTAssertEqual(project.avatarId, "tuxedo")
-        XCTAssertEqual(project.avatarAccessoryId, "bucket-hat")
+        XCTAssertEqual(project.avatarAccessoryId, "none")
         project.avatarAccessory = "hibiscus"
         XCTAssertEqual(project.avatarAccessoryId, "hibiscus")
         project.avatarAccessory = "none"
         XCTAssertEqual(project.avatarAccessoryId, "none")
         project.avatarAccessory = "unknown"
-        XCTAssertEqual(project.avatarAccessoryId, "bucket-hat")
+        XCTAssertEqual(project.avatarAccessoryId, "none")
         XCTAssertEqual(Avatars.fromId("p_abc"), "orange-tabby")
         XCTAssertEqual(Avatars.fromId("x"), "british-shorthair")
         XCTAssertEqual(project.avatarMood, "idle")

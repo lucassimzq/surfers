@@ -238,6 +238,18 @@ struct Project: Decodable, Identifiable, Hashable {
     var workflow: String?
     /// Revision of this bot/project's live JSON store (stored outside state.json).
     var dataRev: Int?
+    /// When this bot was pinned to the top of the list (ms since 1970). Missing means unpinned.
+    @Lenient var pinnedAt: Double? = nil
+    /// Hidden from the sidebar on Mac and Home's Chats list on iPhone.
+    @Lenient var hiddenFromSidebar: Bool? = nil
+    /// Notifications muted for this bot.
+    @Lenient var muted: Bool? = nil
+
+    /// True when this bot uses a remote/local VNC sandbox (not Ego Lite / My browser "mac:browser").
+    var hasSandbox: Bool {
+        guard let computer, !computer.isEmpty else { return false }
+        return computer != "mac:browser"
+    }
 
     // Everything is a bot now. Older Macs still send kind "project" for ones made before the merge: the phone reads
     // both the same and never looks at kind.
@@ -951,10 +963,12 @@ struct ChatGroup: Decodable, Identifiable, Hashable {
     var seenAt: Double?
     /// The group's live data revision (its Apps' data); bumps on every write so open Apps refresh.
     var dataRev: Int?
+    /// When this group was pinned to the top of the list (ms since 1970). Missing means unpinned.
+    var pinnedAt: Double? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, about, members, createdAt, lastActivity, lastLine, seenAt, dataRev }
+    enum CodingKeys: String, CodingKey { case id, name, about, members, createdAt, lastActivity, lastLine, seenAt, dataRev, pinnedAt }
 
-    init(id: String, name: String, about: String? = nil, members: [String] = [], createdAt: Double = 0, lastActivity: Double = 0, lastLine: String = "", seenAt: Double? = nil) {
+    init(id: String, name: String, about: String? = nil, members: [String] = [], createdAt: Double = 0, lastActivity: Double = 0, lastLine: String = "", seenAt: Double? = nil, pinnedAt: Double? = nil) {
         self.id = id
         self.name = name
         self.about = about
@@ -963,6 +977,7 @@ struct ChatGroup: Decodable, Identifiable, Hashable {
         self.lastActivity = lastActivity
         self.lastLine = lastLine
         self.seenAt = seenAt
+        self.pinnedAt = pinnedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -976,6 +991,7 @@ struct ChatGroup: Decodable, Identifiable, Hashable {
         lastLine = (try? c.decodeIfPresent(String.self, forKey: .lastLine)) ?? ""
         dataRev = try? c.decodeIfPresent(Int.self, forKey: .dataRev)
         seenAt = try? c.decodeIfPresent(Double.self, forKey: .seenAt)
+        pinnedAt = try? c.decodeIfPresent(Double.self, forKey: .pinnedAt)
     }
 }
 
@@ -1145,10 +1161,13 @@ struct RunHealth: Decodable, Hashable {
 extension Array where Element == Message {
     /// Whether the chat's last item is a live run with a phase going, so its spinner already shows what
     /// the agent is doing. When it isn't (no step yet, or the agent wrote a line since its last step),
-    /// the chat shows a working line at the bottom instead. Same rule as the Mac.
-    var runShowsAtEnd: Bool {
-        // Progress notes don't show in the chat, so one written since the last step doesn't count as "after" it.
-        guard let last = last(where: { !$0.isProgressNote }), last.role == "run", let run = last.run, run.live else { return false }
+    /// the chat shows a working line at the bottom instead. Same rule as the Mac (`runShowsAtEnd` in shared/run-at-end.ts).
+    var runShowsAtEnd: Bool { runShowsAtEnd(hidden: []) }
+
+    /// Same check, also skipping any message ids the chat hides in place (like BotThreads.hidden task cards).
+    func runShowsAtEnd(hidden: Set<String>) -> Bool {
+        // Progress notes and hidden cards don't show in place, so ones after the last step don't count as "after" it.
+        guard let last = last(where: { !$0.isProgressNote && !hidden.contains($0.id) }), last.role == "run", let run = last.run, run.live else { return false }
         return run.phases.contains { $0.state == "live" }
     }
 }

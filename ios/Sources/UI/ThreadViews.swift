@@ -182,6 +182,7 @@ struct ThreadScreen: View, Equatable {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 16)
+                .noScrollToTop()
                 }
             }
             .overlay {
@@ -350,7 +351,7 @@ struct WorkingBot: View {
             let b = store.project(t.projectId)
             VStack(alignment: .leading, spacing: 8) {
                 LiveLine(bot: b, group: group, label: "\(b?.name ?? "A crew member"): \(t.appStep.map { $0 + "…" } ?? ReplyWords.line(t.line.isEmpty ? "Working" : t.line))")
-                if let b, let computer = b.computer, !computer.isEmpty, Groups.usingComputer(t) {
+                if let b, b.hasSandbox, let computer = b.computer, Groups.usingComputer(t) {
                     ComputerCard(bot: b, name: computerNames[computer])
                         .padding(.leading, ThreadView.indent)
                 }

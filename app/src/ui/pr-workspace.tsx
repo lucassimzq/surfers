@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { createPortal } from 'react-dom';
 import type { ChangeFile, DiffText, HostFile, PrCheck, PrComment, PrDetails, PrReview, PullRequest, RepoChanges, Task, TaskChanges } from '../shared/types';
 import { prCopy, prOfTask, prStage, prStatus } from '../shared/pr-status';
-import { autofixLabel, autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took } from '../shared/pr-view';
+import { autofixLabel, autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took, zebraRow } from '../shared/pr-view';
 import { api } from './api';
 import type { Ctx } from './App';
 import { PR_VIEW, closeArtifact, openNow, openPrView, setArtifactMode, useOpenArtifact } from './artifact-window';
@@ -98,7 +98,7 @@ function DiffCode({ path, diff, comments, onAsk, flash, wrap = true }: { path: s
           );
         return (
           <div key={i}>
-            <div className={'df-line ' + l.kind + (flash !== undefined && l.newNo === flash ? ' flash' : '')} data-new={l.newNo}>
+            <div className={'df-line ' + l.kind + (zebraRow(l, i) ? ' z' : '') + (flash !== undefined && l.newNo === flash ? ' flash' : '')} data-new={l.newNo}>
               <span className="df-ln">{l.oldNo ?? ''}</span>
               <span className="df-ln">{l.newNo ?? ''}</span>
               <span className="df-sg">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>

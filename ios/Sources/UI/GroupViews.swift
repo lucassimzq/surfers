@@ -67,8 +67,14 @@ struct GroupRow: View {
                 // With the Mac out of reach nothing is known to be running, as on a crew member's row.
                 .overlay(alignment: .bottomTrailing) { if working, store.reach != .down { RunningDot(size: 57) } }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(group.name).font(.body.weight(.semibold)).lineLimit(1)
+                    if group.pinnedAt != nil {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.ink3)
+                            .accessibilityLabel("Pinned")
+                    }
                     Spacer(minLength: 8)
                     Text(Words.when(group.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink3)
                 }
@@ -171,6 +177,7 @@ struct GroupView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .noScrollToTop()
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
@@ -312,7 +319,7 @@ struct GroupPost: View {
     private func counts(_ tasks: [AgentTask], _ slice: StateIndex.ThreadSlice) -> WorkCounts {
         var c = WorkCounts.of(tasks: tasks, messages: slice.messages, prs: slice.prs)
         // Only while a bot is really on its computer, not just at work with one.
-        if let w = tasks.first(where: { Groups.usingComputer($0) }), let b = store.project(w.projectId), b.computer?.isEmpty == false { c.computer = "Computer" }
+        if let w = tasks.first(where: { Groups.usingComputer($0) }), let b = store.project(w.projectId), b.hasSandbox { c.computer = "Computer" }
         return c
     }
 }

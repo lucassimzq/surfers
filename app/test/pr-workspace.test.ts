@@ -9,7 +9,7 @@ import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/eng
 import { FileSecrets } from '../src/server/secrets';
 import { copyChanges } from '../src/server/git';
 import { githubChecks, githubReviews, githubStatuses, logTail } from '../src/server/hosts';
-import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took } from '../src/shared/pr-view';
+import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took, zebraRow } from '../src/shared/pr-view';
 import type { PrComment, PrDetails, PullRequest } from '../src/shared/types';
 import { PR_DESC } from './pr-desc';
 
@@ -118,6 +118,8 @@ describe('the diff and its comments', () => {
     expect(commentsAt(lines[3], notes).map((x) => x.id)).toEqual(['new4']);
     expect(commentsAt(lines[2], notes).map((x) => x.id)).toEqual(['old4']);
     expect(commentsAt(lines[0], notes)).toEqual([]);
+    // Zebra bands only unchanged lines at odd positions; the phone's PRView.zebra stripes the same ones.
+    expect(lines.map((l, i) => zebraRow(l, i))).toEqual([false, true, false, false, false]);
   });
 
   it('groups files by folder and counts checks in words', () => {

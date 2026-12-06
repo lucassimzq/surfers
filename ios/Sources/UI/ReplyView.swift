@@ -7,7 +7,7 @@ import SwiftUI
 struct ReplyText: View {
     @Environment(AppStore.self) private var store
     let text: String
-    /// When the reply was sent (ms since 1970). Tapping a bubble toggles this quiet timestamp underneath.
+    /// When the reply was sent (ms since 1970). Shown in the long-press menu, matching your own bubbles.
     var at: Double? = nil
     /// Sends a follow-up the agent offered. Only the latest reply gets one; without it the buttons are hidden.
     var onNext: ((String) -> Void)?
@@ -21,7 +21,6 @@ struct ReplyText: View {
     var onThread: (() -> Void)? = nil
     /// Tightens the top-left corner when grouped directly under another reply from the same crew member.
     var groupedTop = false
-    @State private var showTime = false
     /// In a group: the bots' names, for the orange @mention tags. Empty everywhere else.
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, replies read as plain text under the bot's name; warnings and wide blocks keep their box.
@@ -63,18 +62,6 @@ struct ReplyText: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(grouped.bubbles.enumerated()), id: \.offset) { index, bubble in
                 bubbleView(bubble, top: index == 0, bottom: index == count - 1)
-                    .onTapGesture {
-                        guard at != nil else { return }
-                        withAnimation(.snappy(duration: 0.18)) { showTime.toggle() }
-                    }
-            }
-            if showTime, let at {
-                Text(Stamp.message(at))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(Theme.ink3)
-                    .padding(.leading, 4)
-                    .padding(.top, 2)
-                    .transition(.opacity)
             }
             if let choose = grouped.choose {
                 chooseCard(choose.question, choose.choices, onPick: onPick).padding(.top, 6)
@@ -103,6 +90,9 @@ struct ReplyText: View {
         .background(plain ? Color.clear : Theme.raised, in: shape)
         .contentShape(.contextMenuPreview, shape)
         .contextMenu {
+            if let at {
+                Text(Stamp.label(Date(timeIntervalSince1970: at / 1000)))
+            }
             Button("Copy this part", systemImage: "doc.on.doc") { store.copy(ReplyFormat.plain(bubble)) }
             Button("Copy whole reply", systemImage: "doc.on.doc.fill") { store.copy(ReplyFormat.plain(text)) }
             if let quoteKey {

@@ -433,23 +433,60 @@ struct FilesListView: View {
                         NavigationLink {
                             FileDiffView(file: f, comments: comments.filter { $0.path == f.path }, load: diff, ask: ask)
                         } label: {
-                            HStack(spacing: 8) {
-                                Text(f.status ?? "M").font(.caption2.weight(.bold)).frame(width: 16).foregroundStyle(f.status == "A" ? Theme.add : f.status == "D" ? Theme.del : Theme.waitInk)
-                                Text(f.name).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                let n = comments.filter { $0.path == f.path }.count
-                                if n > 0 { Label("\(n)", systemImage: "bubble.left").font(.caption2).foregroundStyle(Theme.waitInk) }
-                                if f.added > 0 { Text("+\(f.added)").font(.caption.monospacedDigit()).foregroundStyle(Theme.add) }
-                                if f.removed > 0 { Text("−\(f.removed)").font(.caption.monospacedDigit()).foregroundStyle(Theme.del) }
-                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Theme.ink3)
-                            }
-                            .padding(.vertical, 7)
-                            .contentShape(Rectangle())
+                            FileRow(file: f, notes: comments.filter { $0.path == f.path }.count)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
         }
+    }
+}
+
+/// A changed file in the list: its status as a plain coloured letter (no badge, owner's pick 2026-12-06, same as the
+/// Mac), name, comment count and +/− counts. The letter sits in a fixed 16pt column so names line up;
+/// FileRowCentreTests measures that its ink is centred in that column and in the row.
+struct FileRow: View {
+    let file: ChangeFile
+    var notes = 0
+
+    static func tint(_ status: String?) -> Color { status == "A" ? Theme.add : status == "D" ? Theme.del : status == "R" ? Theme.ink2 : Theme.waitInk }
+    static let letterColumn: CGFloat = 16
+    static let words = ["A": "Added", "M": "Changed", "D": "Deleted", "R": "Renamed"]
+
+    var body: some View {
+        HStack(spacing: 8) {
+            let letter = file.status ?? "M"
+            CentredLetter(letter: letter).fill(Self.tint(file.status))
+                .frame(width: Self.letterColumn, height: Self.letterColumn)
+                .accessibilityLabel(Self.words[letter] ?? letter)
+            Text(file.name).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            if notes > 0 { Label("\(notes)", systemImage: "bubble.left").font(.caption2).foregroundStyle(Theme.waitInk) }
+            if file.added > 0 { Text("+\(file.added)").font(.caption.monospacedDigit()).foregroundStyle(Theme.add) }
+            if file.removed > 0 { Text("−\(file.removed)").font(.caption.monospacedDigit()).foregroundStyle(Theme.del) }
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Theme.ink3)
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A letter drawn as its glyph outline (caption2 bold), centred by the outline's own bounds both ways. As Text, SF's
+/// side-bearings and line metrics left D and R up to a third of a point right and every capital 0.2pt high; the
+/// message box's round icons are drawn as shapes for the same reason.
+struct CentredLetter: Shape {
+    let letter: String
+
+    func path(in rect: CGRect) -> Path {
+        let font = UIFont.systemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .bold) as CTFont
+        var chars = Array(letter.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: chars.count)
+        guard chars.count == 1, CTFontGetGlyphsForCharacters(font, &chars, &glyphs, 1),
+              let outline = CTFontCreatePathForGlyph(font, glyphs[0], nil) else { return Path() }
+        let box = outline.boundingBoxOfPath
+        // Glyph outlines are y-up; flip, then put the outline's centre on the rect's centre.
+        var t = CGAffineTransform(translationX: rect.midX - box.midX, y: rect.midY + box.midY).scaledBy(x: 1, y: -1)
+        return Path(outline.copy(using: &t) ?? outline)
     }
 }
 
@@ -496,18 +533,20 @@ struct FileDiffView: View {
         }
     }
 
+    /// Rows are at least 18pt; unchanged lines get a faint zebra band on every other line so the eye keeps its line,
+    /// while added and removed lines keep their tint (owner's pick 2026-12-06, same as the Mac's .df-line.z).
     private func row(_ l: DiffLine) -> some View {
         let sign = l.kind == .add ? "+" : l.kind == .del ? "−" : " "
-        let bg: Color = l.kind == .add ? Theme.add.opacity(0.13) : l.kind == .del ? Theme.del.opacity(0.12) : l.kind == .hunk ? Theme.raised : .clear
+        let bg: Color = l.kind == .add ? Theme.add.opacity(0.13) : l.kind == .del ? Theme.del.opacity(0.12) : l.kind == .hunk ? Theme.raised : PRView.zebra(l) ? Theme.ink.opacity(0.035) : .clear
         return HStack(spacing: 6) {
-            Text(l.kind == .hunk || l.kind == .meta ? "" : "\(l.kind == .del ? l.oldNo ?? 0 : l.newNo ?? 0)").frame(width: 34, alignment: .trailing).foregroundStyle(Theme.ink3)
-            Text(sign).foregroundStyle(l.kind == .add ? Theme.add : l.kind == .del ? Theme.del : Theme.ink3)
+            // Number and sign never give way to a long line (they used to squeeze to nothing, shifting the code left).
+            Text(l.kind == .hunk || l.kind == .meta ? "" : "\(l.kind == .del ? l.oldNo ?? 0 : l.newNo ?? 0)").fixedSize().frame(width: 34, alignment: .trailing).foregroundStyle(Theme.ink3)
+            Text(sign).fixedSize().foregroundStyle(l.kind == .add ? Theme.add : l.kind == .del ? Theme.del : Theme.ink3)
             Text(l.text.isEmpty ? " " : l.text).foregroundStyle(l.kind == .hunk ? Theme.ink3 : Theme.ink).fixedSize()
         }
         .font(.caption2.monospaced())
         .padding(.trailing, 12)
-        .padding(.vertical, 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
         .background(bg)
     }
 

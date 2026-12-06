@@ -153,6 +153,10 @@ enum PRView {
         return out
     }
 
+    /// Whether a diff row gets the faint zebra band: unchanged lines at an odd position in the file's list, the same
+    /// rule as the Mac's zebraRow in app/src/shared/pr-view.ts, so both stripe the same lines.
+    static func zebra(_ l: DiffLine) -> Bool { l.kind == .ctx && l.id % 2 == 1 }
+
     /// The comments under a diff line: on the new side by its new number, on the old side by its old one.
     static func comments(at l: DiffLine, _ all: [PrComment]) -> [PrComment] {
         if l.kind == .hunk || l.kind == .meta { return [] }
