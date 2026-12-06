@@ -127,7 +127,6 @@ struct RepliesLine: View {
                 Text("\(fresh)").font(.caption2.weight(.bold)).foregroundStyle(.white)
                     .padding(.horizontal, 6).frame(minHeight: 17).background(Theme.work, in: Capsule())
             }
-            if lastAt > 0 { Text(Stamp.message(lastAt)).foregroundStyle(Theme.ink3) }
             if !trailing { Spacer(minLength: 0) }
         }
         .font(.footnote)

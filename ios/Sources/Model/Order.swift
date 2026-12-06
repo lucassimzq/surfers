@@ -92,6 +92,24 @@ enum SideOrder {
         SidebarOrder.newOnTop(ids.map(Key.init), kept).map(\.id)
     }
 
+    /// Bots and groups in one list, latest worked first (matching Mac's latestFirst in shared/order.ts):
+    /// pinned rows come first in the order they were pinned, then the rest by lastActivity descending.
+    /// Hidden bots (`hiddenFromSidebar == true`) are excluded. Ties keep their order (groups before bots).
+    static func latestFirst(projects: [Project], groups: [ChatGroup]) -> [SideRow] {
+        let visibleBots = projects.filter { $0.hiddenFromSidebar != true }.map(SideRow.bot)
+        let indexed = (groups.map(SideRow.group) + visibleBots).enumerated().map { ($0.offset, $0.element) }
+        return indexed.sorted { a, b in
+            let pa = a.1.pinnedAt ?? 0
+            let pb = b.1.pinnedAt ?? 0
+            if pa > 0 || pb > 0 {
+                if pa > 0 && pb > 0 { return pa != pb ? pa < pb : a.0 < b.0 }
+                return pa > 0
+            }
+            if a.1.lastActivity != b.1.lastActivity { return a.1.lastActivity > b.1.lastActivity }
+            return a.0 < b.0
+        }.map(\.1)
+    }
+
     private struct Key: Identifiable { let id: String }
 }
 
@@ -111,6 +129,20 @@ enum SideRow: Identifiable, Hashable {
         switch self {
         case .bot(let p): return p.name
         case .group(let g): return g.name
+        }
+    }
+
+    var lastActivity: Double {
+        switch self {
+        case .bot(let p): return p.lastActivity
+        case .group(let g): return g.lastActivity
+        }
+    }
+
+    var pinnedAt: Double? {
+        switch self {
+        case .bot(let p): return p.pinnedAt
+        case .group(let g): return g.pinnedAt
         }
     }
 
