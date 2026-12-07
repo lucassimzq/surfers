@@ -62,8 +62,18 @@ struct MessageList: View {
     /// False on the very first frame of a longer chat so NavigationStack slides in immediately while
     /// layout and reply formatting pre-warm off the main thread in parallel.
     @State private var ready = false
+    /// The chat has been on screen. A notification opens a task on top of its bot's chat, both at once: that chat is
+    /// made under the task without ever showing. It draws once the task has slid in, not in the same frames, and it
+    /// stays at its latest message with no older page going in until you come back to it.
+    @State private var shown = false
 
     var body: some View {
+        content
+            .onShowing { if $0, !shown { shown = true } }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let look = chat.map { store.chatLook($0) } ?? self.look
         if let look, ready || look.rows.count <= 2 {
             chatBody(look)
@@ -77,8 +87,14 @@ struct MessageList: View {
                     .tint(Theme.ink3)
             }
             // Again once the look is in, to read the first page's replies off the main thread before it draws.
-            .task(id: look == nil) {
+            .task(id: [look == nil, shown]) {
                 guard let rows = look?.rows else { return }
+                // Under another screen: after that one has slid in. Drawn with it, the two froze the slide for about
+                // half a second. Coming back sooner starts this again at once.
+                if !shown {
+                    try? await Task.sleep(for: .seconds(ChatWindow.covered))
+                    if Task.isCancelled { return }
+                }
                 let focusId = store.focusMessage
                 let startId: String? = await Task.detached(priority: .userInitiated) {
                     guard !rows.isEmpty else { return nil }
@@ -89,6 +105,7 @@ struct MessageList: View {
                     ReplyCache.shared.prewarm(rows[first..<rows.count])
                     return rows[first].id
                 }.value
+                if Task.isCancelled { return }
                 if firstShown == nil { firstShown = startId }
                 ready = true
             }
@@ -204,8 +221,12 @@ struct MessageList: View {
                     Task { @MainActor in proxy.scrollTo("end", anchor: .bottom) }
                 }
             }
-            .task {
+            // From when it is first on screen: made under another screen, it was done opening before you saw it, so
+            // it came up away from its end with an older page going in.
+            .task(id: shown) {
+                guard shown else { return }
                 try? await Task.sleep(for: .seconds(0.4))
+                if Task.isCancelled { return }
                 opening = false
             }
             // Only once your finger is off: keeping your place moves the scroll position, which stopped a glide.
@@ -250,6 +271,7 @@ struct MessageList: View {
             growingUp = true
             try? await Task.sleep(for: .milliseconds(16))
             firstShown = messages[next].id
+            OlderPages.wentIn()
             try? await Task.sleep(for: .milliseconds(80))
             growingUp = false
         }
@@ -297,6 +319,9 @@ enum ChatWindow {
     static let ahead: CGFloat = 1.5
     /// Seconds after opening when new messages are the chat catching up, not someone replying.
     static let settle = 2.0
+    /// Seconds a chat made under another screen waits before it draws, so the screen on top slides in first.
+    /// A var so a test can stretch it.
+    nonisolated(unsafe) static var covered = 0.8
 
     /// The index of the first message of the page that ends just before `end` (the end of the chat by default).
     static func split(_ messages: [Message], end: Int? = nil, chars screenful: Int = screenful) -> Int {
@@ -309,6 +334,41 @@ enum ChatWindow {
             chars += messages[start].text.count
         }
         return start
+    }
+}
+
+/// Tells when the view is really on screen (in a window) and when it leaves. onAppear can't say: SwiftUI makes and
+/// "appears" every screen of a navigation path set in one go, the ones underneath too, and after the one on top. A
+/// notification's task opened on its bot's chat that way, so the chat you never saw counted as the screen in front
+/// and was marked read. UIKit only puts the top screen in the window, and takes a covered one out.
+private struct InWindow: UIViewRepresentable {
+    let change: (Bool) -> Void
+
+    final class Probe: UIView {
+        var change: ((Bool) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            let on = window != nil
+            // Not inside UIKit's own pass: it changes SwiftUI state.
+            DispatchQueue.main.async { [weak self] in self?.change?(on) }
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let v = Probe()
+        v.isUserInteractionEnabled = false
+        v.isAccessibilityElement = false
+        v.change = change
+        return v
+    }
+
+    func updateUIView(_ v: Probe, context: Context) { v.change = change }
+}
+
+extension View {
+    /// Calls `change` with true when this is really on screen, and with false when it is covered or closed.
+    func onShowing(_ change: @escaping (Bool) -> Void) -> some View {
+        background { InWindow(change: change) }
     }
 }
 

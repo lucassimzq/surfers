@@ -322,11 +322,15 @@ struct ThreadScreen: View, Equatable {
         }
         .sheet(isPresented: $settings) { GroupSheet(group: group) { _ in } }
         .task(id: look.computers.compactMap(\.computer).joined(separator: ",")) { await loadComputerNames(look.computers) }
-        .onAppear {
-            store.seen(thread: th)
-            store.onScreen = "p:" + group.id
+        .onShowing { on in
+            if on {
+                store.seen(thread: th)
+                store.onScreen = "p:" + group.id
+            } else if store.onScreen == "p:" + group.id {
+                // The group underneath shows again just after and says so itself.
+                store.onScreen = nil
+            }
         }
-        .onDisappear { if store.onScreen == "p:" + group.id { store.onScreen = nil } }
     }
 
     private func loadComputerNames(_ bots: [Project]) async {

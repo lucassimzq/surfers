@@ -7,6 +7,11 @@ struct ProjectView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openRoute) private var openRoute
     let id: String
+    /// Made under another screen: a notification opens a task on top of its bot's chat, both in one go.
+    var covered = false
+    /// The screen has been built. Covered from the start, it waits until the task on top has slid in: built in the
+    /// same frame, the two froze the slide (373 ms against 190 ms for the task alone, in a debug build).
+    @State private var built = false
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
     @State private var showUsage = false
@@ -17,7 +22,19 @@ struct ProjectView: View {
 
     var body: some View {
         if let project = store.index.project(id).project ?? store.project(id) {
-            content(project)
+            Group {
+                if built || !covered {
+                    content(project)
+                } else {
+                    Color.clear.screenBackground().navigationTitle(project.name).navigationBarTitleDisplayMode(.inline)
+                }
+            }
+            // Back before the wait is over: built as it comes on screen.
+            .onShowing { if $0, !built { built = true } }
+            .task {
+                if covered { try? await Task.sleep(for: .seconds(ChatWindow.covered)) }
+                if !built { built = true }
+            }
         } else {
             Gone(what: "This was removed")
         }
@@ -137,14 +154,19 @@ struct ProjectView: View {
             }
             .modifier(KeyboardUp(up: $keyboard))
             // Looking at the chat clears its unread count, now and as replies arrive.
-            .onAppear {
-                store.seen(project: project)
-                store.onScreen = "p:" + id
+            // Not onAppear: under a task a notification opened, this chat "appears" without being seen (onShowing).
+            .onShowing { on in
+                if on {
+                    store.seen(project: project)
+                    store.onScreen = "p:" + id
+                } else if store.onScreen == "p:" + id {
+                    store.onScreen = nil
+                }
             }
-            .onDisappear { if store.onScreen == "p:" + id { store.onScreen = nil } }
             // On a new message too: the Mac's seen mark and another reply can land together, unread staying at 1.
-            .onChange(of: store.index.project(id).leadUnread) { store.seen(project: project) }
-            .onChange(of: ends?.lastId) { store.seen(project: project) }
+            // Only while it is the screen in front: under a task, a reply here stays unread until you come back.
+            .onChange(of: store.index.project(id).leadUnread) { if store.onScreen == "p:" + id { store.seen(project: project) } }
+            .onChange(of: ends?.lastId) { if store.onScreen == "p:" + id { store.seen(project: project) } }
     }
 }
 

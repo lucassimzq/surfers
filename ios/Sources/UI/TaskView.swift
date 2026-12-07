@@ -226,12 +226,15 @@ struct TaskView: View {
             } message: {
                 Text("It stops working now. Its branch stays, and writing to it reopens it.")
             }
-            .onAppear {
-                store.seen(task: task)
-                store.onScreen = "t:" + id
-                if !store.prs(of: task.id).isEmpty { store.refreshPRs() }
+            .onShowing { on in
+                if on {
+                    store.seen(task: task)
+                    store.onScreen = "t:" + id
+                    if !store.prs(of: task.id).isEmpty { store.refreshPRs() }
+                } else if store.onScreen == "t:" + id {
+                    store.onScreen = nil
+                }
             }
-            .onDisappear { if store.onScreen == "t:" + id { store.onScreen = nil } }
             .onChange(of: id) {
                 store.onScreen = "t:" + id
                 if let t = store.task(id) { store.seen(task: t) }
