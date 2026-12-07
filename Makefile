@@ -230,7 +230,7 @@ thread-artifact-split-e2e: build ## Group and crew task threads promote to the l
 progress-e2e: build ## Progress notes fold away on the fake engine: never a bubble mid-turn, the live line, "Worked for … · 5 updates", lead and task, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/progress-e2e.mjs
 
-plain-chat-e2e: build ## One crew, two chat shapes on the fake engine: a crew with no repo has a plain chat (one quiet line, the work's reply in the chat, nothing opens, no sidebar task rows or Board tab), a crew with a repo keeps its task rows; in WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+plain-chat-e2e: build ## One crew, two chat shapes on the fake engine: a crew with no repo has a plain chat (one quiet line, the work's reply in the chat, nothing opens, no sidebar task rows or Board tab), a crew with a repo keeps its task rows, and an open task takes the chat's place (same pill and message box position, crew name, Back and Esc go back); in WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/plain-chat-e2e.mjs
 
 lifecycle-e2e: build ## Ready with Fixed and left and the Next card, merging (stays Ready), picking it up again and Mark as resolved on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)

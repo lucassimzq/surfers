@@ -1,6 +1,6 @@
 // One crew, two chat shapes (shared/crew-chat.ts chatShape), on the fake engine: a crew with no repo has a plain chat
 // (its work is one quiet line in the reply, what the work says lands in the chat, nothing opens, no task rows in the
-// sidebar, no Board tab), and a crew with a repo keeps rows that open the task beside the chat.
+// sidebar, no Board tab), and a crew with a repo keeps rows that open the task, which takes the chat's place.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
 // Run: npm run build && node test/plain-chat-e2e.mjs   (or make plain-chat-e2e)
 import assert from 'node:assert/strict';
@@ -108,14 +108,77 @@ try {
   await box2.press('Enter');
   const row = page.locator('.crew-chat .wrow').first();
   await row.waitFor({ timeout: 30000 });
+  // Where the crew chat's header pill, first bubble and message box sit, to compare the task's with.
+  const frame = () => page.evaluate(() => {
+    const shown = (sel) => [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length > 0);
+    const mid = (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+    const box = shown('.composer').getBoundingClientRect();
+    return { pill: mid(shown('.head-pill, .task-pill')), box: { left: box.left, right: box.right, bottom: box.bottom } };
+  });
+  const chatFrame = await frame();
   const st2 = await settled(dev.id);
   const news = st2.messages.filter((m) => m.projectId === dev.id && !m.taskId && m.news);
   assert.ok(news.length >= 1 && news.every((m) => m.news.kind !== 'said'), 'a crew with a repo gets the summary, not the full reply');
   assert.equal(await page.locator('.crew-chat .plines').count(), 0, 'no plain lines for a crew with a repo');
+  // An open task takes the chat's place: one chat, one header and one message box, not half the window.
   await row.click();
-  await page.locator('.g-panel').waitFor({ timeout: 10000 });
+  const taskPane = page.locator('.g-panel.task-panel.g-promoted');
+  await taskPane.waitFor({ timeout: 10000 });
+  assert.equal(await page.locator('.main.g-main-away').count(), 1, 'the crew\'s chat makes way for the task');
+  const visibleBoxes = () => page.locator('.composer').evaluateAll((els) => els.filter((e) => e.getClientRects().length > 0).length);
+  assert.equal(await visibleBoxes(), 1, 'one message box on screen');
+  await page.waitForTimeout(500); // its settle-in animation
+  const wide = await page.evaluate(() => {
+    const side = document.querySelector('.side').getBoundingClientRect();
+    const pane = document.querySelector('.g-panel.task-panel').getBoundingClientRect();
+    return { gap: Math.round(pane.left - side.right), right: Math.round(innerWidth - pane.right) };
+  });
+  assert.ok(wide.gap <= 1 && wide.right === 0, `the task fills the chat area (${JSON.stringify(wide)})`);
+  // Its header pill and message box sit exactly where the crew chat's did, so nothing jumps between the two.
+  const taskFrame = await frame();
+  assert.ok(Math.abs(taskFrame.pill.x - chatFrame.pill.x) <= 0.5 && Math.abs(taskFrame.pill.y - chatFrame.pill.y) <= 0.5, `the task's pill is centred where the chat's is (${JSON.stringify([taskFrame.pill, chatFrame.pill])})`);
+  for (const k of ['left', 'right', 'bottom']) assert.ok(Math.abs(taskFrame.box[k] - chatFrame.box[k]) <= 0.5, `the message box keeps its ${k} edge (${taskFrame.box[k]} vs ${chatFrame.box[k]})`);
+  // Back, the pill and More share one middle line; the status icon is centred on the pill's.
+  const headGeo = await page.evaluate(() => {
+    const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+    const pill = document.querySelector('.task-pill');
+    return { back: mid(document.querySelector('.task-panel .g-back')), pill: mid(pill), icon: mid(pill.querySelector('.sicon')), title: mid(pill.querySelector('b')) };
+  });
+  assert.ok(Math.abs(headGeo.back - headGeo.pill) <= 0.5 && Math.abs(headGeo.icon - headGeo.pill) <= 0.5, `the task header is on one line (${JSON.stringify(headGeo)})`);
+  // The sidebar marks the task, not the crew, as where you are.
+  assert.equal(await page.locator('.side .srow[aria-current="page"]').count(), 1, 'the task\'s row is current');
+  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 0, 'the crew\'s row is not');
   await shoot('work-task-open');
-  await page.locator('.head-pill').first().click().catch(() => {});
+  // The crew's name in the sidebar goes back to its chat; so do Back and Esc.
+  await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
+  await taskPane.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await page.locator('.main.g-main-away').count(), 0, 'the crew\'s chat is back');
+  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1);
+  await shoot('work-chat');
+  await page.locator('.side .srow').first().click();
+  await taskPane.waitFor({ timeout: 5000 });
+  await page.locator('.g-back').click();
+  await taskPane.waitFor({ state: 'detached', timeout: 5000 });
+  await page.locator('.crew-chat .wrow').first().click();
+  await taskPane.waitFor({ timeout: 5000 });
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Escape');
+  await taskPane.waitFor({ state: 'detached', timeout: 5000 });
+  // The side panel sits beside an open task, as it does beside the chat.
+  await page.locator('.side .srow').first().click();
+  await taskPane.waitFor({ timeout: 5000 });
+  await page.locator('.task-pill').click();
+  await page.getByRole('tab', { name: 'Details' }).waitFor({ timeout: 5000 });
+  assert.equal(await taskPane.count(), 1, 'the task stays open beside Details');
+  await shoot('work-task-details');
+  // Going to another crew and back by its name lands in the crew's chat, not in the task that was open.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Movie\b/ }).first().click();
+  await taskPane.waitFor({ state: 'detached', timeout: 5000 });
+  await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
+  await page.getByRole('textbox', { name: 'Message Midway Dev' }).waitFor({ timeout: 5000 });
+  assert.equal(await taskPane.count(), 0, 'a crew\'s name opens its chat');
+  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1);
   console.log('plain-chat-e2e: ok, shots in ' + shots);
 } finally {
   await browser.close();

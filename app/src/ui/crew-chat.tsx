@@ -53,7 +53,7 @@ function RowLine({ ctx, t, asking }: { ctx: Ctx; t: Task; asking: boolean }) {
   return <span className="wrow-ln" title={said}><span className="wrow-said">{said}</span></span>;
 }
 
-/** One piece of work the crew started, as a row that changes in place. A click opens it on the right. */
+/** One piece of work the crew started, as a row that changes in place. A click opens it in the chat's place. */
 function WorkRow({ ctx, t, asking, sent }: { ctx: Ctx; t: Task; asking: boolean; sent?: CardSent }) {
   const open = ctx.taskId === t.id;
   const mine = taskMessages(ctx.snap.messages, t.id);

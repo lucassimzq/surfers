@@ -36,7 +36,7 @@ import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
 import { replyText, chooseQuestion } from '../shared/reply-text';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
-import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
+import { CountPills, ComputerCard, PanelComputer, RepliesLine, countsOf, useComputerExpiry } from './threads';
 import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
@@ -1176,7 +1176,7 @@ export function lastSentId(msgs: Message[]): string {
 
 /**
  * A task in a chat, like a thread in a team chat: its title and status, what it's doing or asks, small count pills
- * for what it made, and a replies line. A click opens it in the panel on the right.
+ * for what it made, and a replies line. A click opens it in the chat's place.
  */
 /** The tag on a task the lead sent a message to rather than started (Message.cardSent). */
 function SentTag({ sent }: { sent: CardSent }) {
@@ -1621,22 +1621,22 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
 });
 
 /**
- * An open task: on the right of its bot's chat, or promoted to the left when an artifact opens beside it so you can
- * read and reply in the task while looking at what it made.
+ * An open task. It takes its crew's chat's place (owner's pick 2026-12-07): the whole chat area, with Back to the
+ * crew's chat in its header. What it made opens beside it, so you can read and reply while looking at it.
  */
-export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer, onLargeComputer, onClose }: {
+export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, onComputer, onLargeComputer, onClose }: {
   ctx: Ctx;
   stable: Ctx;
   taskId: string;
   computer?: boolean;
-  promoted?: boolean;
+  /** The side panel (Details, Board, Computer) is open beside the task; the pill opens and closes it. */
+  panelOpen?: boolean;
+  onPill?: () => void;
   onComputer?: (on: boolean) => void;
   onLargeComputer?: () => void;
   onClose: () => void;
 }) {
   const t = ctx.snap.tasks.find((x) => x.id === taskId);
-  const [width, setWidth] = usePanelWidth();
-  const panelRef = useRef<HTMLElement>(null);
   const project = t ? ctx.snap.projects.find((p) => p.id === t.projectId) : undefined;
   const showComputer = !!(computer && project);
   useEffect(() => () => closeArtifactFor('task:' + taskId), [taskId]);
@@ -1648,27 +1648,34 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
   const agent = t.agent || 'claude';
   return (
     <>
-      {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
-      <aside ref={panelRef} className={'g-panel task-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Task: ' + t.title}>
+      <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
+        {/* Like its crew's chat header: Back on the left, a centred pill that opens the side panel, More on the right. */}
         <header className="g-phead" data-tauri-drag-region={drag('deep')}>
+        <div className="head-side">
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
             <Icon name="back" size={16} />
           </button>
-        ) : promoted && project ? (
+        ) : project ? (
           <button className="g-back" aria-label={`Back to ${project.name}`} data-tip={`Back to ${project.name}  ${keys('⌘[')}`} onClick={onClose}>
             <Icon name="back" size={16} />
             <span>{project.name}</span>
           </button>
         ) : null}
-        <span className="g-ptitle">
+        </div>
+        <button
+          className="g-ptitle task-pill"
+          aria-label={showComputer ? project.name + "'s computer" : `${t.title}, ${STATUS_LABEL[t.status]}, ${agentLabel(agent)}, crew member settings`}
+          aria-expanded={!!panelOpen}
+          aria-controls="side-panel"
+          onClick={onPill}
+          onContextMenu={onMenu(() => taskMenu(ctx, t))}
+        >
+          {!showComputer && <span className="g-pmeta"><StatusIcon status={t.status} /></span>}
           <b>{showComputer ? project.name + "'s computer" : t.title}</b>
-          <span className="g-pmeta">
-            <StatusIcon status={t.status} />
-            {STATUS_LABEL[t.status]}
-            <span> · {agentLabel(agent)}</span>
-          </span>
-        </span>
+          {!showComputer && <span className="head-at">{'· ' + STATUS_LABEL[t.status]}</span>}
+        </button>
+        <div className="head-side head-end">
         {t.status !== 'done' && (
           <button
             className="iconbtn"
@@ -1685,11 +1692,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
             <Icon name="more" size={16} />
           </button>
         )}
-        {!promoted && (
-          <button className="iconbtn" aria-label="Close task" data-tip="Close  Esc" onClick={onClose}>
-            <Icon name="close" size={16} />
-          </button>
-        )}
+        </div>
       </header>
       {showComputer ? (
         <PanelComputer ctx={ctx} bot={project} tasks={[t]} onLarge={onLargeComputer} />

@@ -176,33 +176,47 @@ try {
   }
   await split.waitFor();
   await page.waitForTimeout(320);
-  assert.equal(await page.locator('.main.g-main-away').count(), 1, 'crew main chat hidden while task is promoted');
-  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task panel promoted');
+  assert.equal(await page.locator('.main.g-main-away').count(), 1, 'crew main chat hidden while a task is open');
+  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task in the chat\'s place');
   const taskBack = taskPanel.getByRole('button', { name: 'Back to Builder' });
   await taskBack.waitFor();
 
   const taskPromBox = await taskPanel.boundingBox();
+  // Squeezed by the artifact, the task's name pill still sits on the centre of its column, and Back stays inside it.
+  const pillBox = await taskPanel.locator('.task-pill').boundingBox();
+  const offCentre = pillBox.x + pillBox.width / 2 - (taskPromBox.x + taskPromBox.width / 2);
+  assert.ok(Math.abs(offCentre) <= 0.5, `task pill is centred beside an artifact (off by ${offCentre}px)`);
+  const backBox = await taskBack.boundingBox();
+  assert.ok(backBox.x >= taskPromBox.x && backBox.x + backBox.width <= pillBox.x, 'Back sits left of the pill, inside the task');
   const taskSplitBox = await split.boundingBox();
   assert.ok(taskSplitBox.x >= taskPromBox.x + taskPromBox.width, 'artifact sits right of promoted task panel');
 
   await page.screenshot({ path: path.join(shots, 'task-thread-artifact-dark.png') });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(shots, 'task-thread-artifact-light.png') });
+  await page.emulateMedia({ colorScheme: 'dark' });
 
-  // Clicking Close on the artifact snaps back to [Main chat | Task panel].
+  // Clicking Close on the artifact leaves the task where it was, now alone in the chat's place.
   await split.getByRole('button', { name: 'Close' }).click();
   await split.waitFor({ state: 'detached' });
-  assert.equal(await page.locator('.main.g-main-away').count(), 0, 'crew main chat restored on artifact close');
-  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 0, 'task panel back on right');
-  assert.equal(await taskPanel.count(), 1, 'task panel stays open');
+  await page.waitForTimeout(320);
+  assert.equal(await page.locator('.main.g-main-away').count(), 1, 'the task keeps the chat\'s place when the artifact closes');
+  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task stays in the chat\'s place');
+  const alone = await taskPanel.boundingBox();
+  const vw = page.viewportSize().width;
+  assert.ok(Math.abs(alone.x + alone.width - vw) <= 1, `the task fills the chat area again (right edge ${alone.x + alone.width} of ${vw})`);
 
   // Re-open by clicking card (full screen), Minimize, then Back to Builder -> returns to crew main chat.
   await taskCard.click();
   await full.waitFor();
   await full.getByRole('button', { name: 'Minimize' }).click();
   await split.waitFor();
-  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task promoted after Minimize');
+  assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task still in the chat\'s place after Minimize');
   await taskBack.click();
   await split.waitFor({ state: 'detached' });
   await taskPanel.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.main.g-main-away').count(), 0, 'Back shows the crew chat again');
   void builder;
 
   assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);

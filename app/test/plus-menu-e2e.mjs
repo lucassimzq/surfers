@@ -240,8 +240,8 @@ async function run(mode) {
     await box.click();
     await page.keyboard.type('build the screen fix');
     await page.keyboard.press('Enter');
-    // The task opens in the panel beside the chat, from its reply count under the message.
-    await page.locator('.g-replies').first().click({ timeout: 20000 });
+    // The task opens in the chat's place, from its row in the crew's reply.
+    await page.locator('.wrow').first().click({ timeout: 20000 });
     const tbox = page.locator('.g-panel .composer');
     await tbox.locator('[data-composer-model]').waitFor();
     assert.equal(await tbox.locator('[data-plus-ring]').count(), 0, 'no usage ring on task +');

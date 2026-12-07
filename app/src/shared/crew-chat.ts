@@ -149,7 +149,7 @@ export function crewHeads(order: Message[], crew: CrewChat, tasks: Task[], hidde
  * - 'plain', a crew with no repo: just replies. The work it started is one quiet line inside its reply, what that work
  *   says lands in the chat in full (Message.news 'said', posted by the server), and what it made (pages, images,
  *   forms) shows there too. No task to open, no task rows in the sidebar.
- * - 'work', a crew with a repo: rows that open the task beside the chat, pull requests and the board, as before.
+ * - 'work', a crew with a repo: rows that open the task in the chat's place, pull requests and the board.
  * Give a crew a repo and it gets tasks; take it away and its chat is plain again. Nobody picks a kind.
  * Mirrored on the phone in Sources/Model/CrewChat.swift: keep both in step.
  */

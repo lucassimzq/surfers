@@ -633,7 +633,7 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 .run-note-text > :last-child { margin-bottom: 0; }
 /* In the task view the brief stops with the reply text and the question, review and report boxes keep their old
    full-column width (712px), so they don't stretch across a wide window. Never below 100%: a small window is unchanged. */
-.chatcol > .brief { max-width: max(712px, var(--text-w)); }
+.chatcol > .brief, .chatcol > .checklist { max-width: max(712px, var(--text-w)); }
 .chatcol > .qblock { max-width: 712px; }
 .qblock { display: flex; flex-direction: column; gap: 10px; background: var(--raised); border-radius: 16px; padding: 16px 18px; }
 .report-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -2903,11 +2903,23 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-ptitle { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .g-ptitle b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-pmeta { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; }
-.g-panel .chatcol { --text-w: 100cqw; --card-w: 100cqw; padding: 16px calc(24px - var(--sbw, 0px)) 0 24px; }
-.g-panel.g-promoted .chatcol { --text-w: min(100cqw, 720px); }
+.g-panel:not(.task-panel) .chatcol { --text-w: 100cqw; --card-w: 100cqw; padding: 16px calc(24px - var(--sbw, 0px)) 0 24px; }
+.g-panel.g-promoted:not(.task-panel) .chatcol { --text-w: min(100cqw, 720px); }
+/* An open task takes its crew's chat's place (owner's pick 2026-12-07), so it is laid out as that chat is: the same
+   column and message box (the plain .chatcol and .dock rules), and a header like the chat's, with Back on the left,
+   a centred pill that opens the side panel, and More on the right. Nothing shifts when you go from one to the other. */
+.task-panel .chatcol { padding-top: 20px; }
+/* Equal sides, so the name pill stays on the column's centre even when an artifact squeezes the header: the crew's name on Back is cut first. */
+.task-panel > .g-phead { display: grid; grid-template-columns: minmax(84px, 1fr) minmax(0, max-content) minmax(84px, 1fr); gap: 12px; padding: 4px 14px; }
+.task-panel > .g-phead .g-back { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0; }
+.task-panel > .g-phead .head-side > .iconbtn:first-child { margin: 0; }
+.task-pill { position: relative; flex-direction: row; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 92%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); color: var(--ink); cursor: pointer; transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
+.task-pill:hover, .task-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 96%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
+.task-pill b { min-width: 0; font-size: 15px; font-weight: 560; letter-spacing: -0.01em; }
+.task-pill .g-pmeta { flex: none; }
 /* Same bottom inset as the chat's own dock, so the two message boxes side by side share one bottom edge. */
 /* Same 24px sides as the main chat, so two panes side by side read evenly. */
-.g-panel .dock { width: 100%; margin-left: 0; padding: 10px 24px 22px; }
+.g-panel:not(.task-panel) .dock { width: 100%; margin-left: 0; padding: 10px 24px 22px; }
 .g-text { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
 /* Your message in a thread: Copy and Quote on hover, like in a bot's chat. */
 .g-text { position: relative; }

@@ -5,7 +5,7 @@
 // its left, middle and right. Also checks live computer pills and clicks.
 // Run: npm run build && node test/tooltips-e2e.mjs   (or make tooltips-e2e; screenshots in $SHOTS or ./tooltip-shots)
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,10 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const root = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'surfers-tip-'));
 const shots = process.env.SHOTS || path.resolve('tooltip-shots');
 fs.mkdirSync(shots, { recursive: true });
+// A repo for the crew: only a crew with a repo has tasks that open, and the Board.
+const dir = path.join(root, 'tips'); fs.mkdirSync(dir);
+const g = (...a) => execFileSync('git', a, { cwd: dir });
+g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
 const problems = [];
 const port = 5300 + Math.floor(Math.random() * 400);
 const env = {
@@ -92,13 +96,13 @@ try {
   await page.getByRole('button', { name: 'Add to crew' }).click();
   await page.getByRole('heading', { name: 'Tips', level: 1 }).waitFor();
 
-  // Give the bot a sandbox computer so Computer pill & computer view are also tested.
+  // Give the bot a repo and a sandbox computer so the Computer pill & computer view are also tested.
   const state = await (await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'x-surfers-token': 'e2e' } })).json();
   const proj = state.projects.find((p) => p.name === 'Tips');
   await fetch(`http://127.0.0.1:${port}/api/projects/${proj.id}`, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' },
-    body: JSON.stringify({ computer: 'local:testbox' }),
+    body: JSON.stringify({ computer: 'local:testbox', folders: [dir] }),
   });
 
   const box = page.getByRole('textbox', { name: 'Message Tips' });
@@ -192,12 +196,12 @@ try {
   await page.waitForTimeout(300);
   await page.getByRole('button', { name: 'Close panel' }).click();
 
-  // Start a task and open it in the right TaskPanel.
+  // Start a task and open it: it takes the chat's place.
   await box.fill('Fix the job search. Ask me the long question first.');
   await box.press('Enter');
   await page.waitForTimeout(4000);
   const chat = page.getByRole('region', { name: 'Chat', exact: true });
-  await chat.locator('.g-replies').first().click();
+  await chat.locator('.wrow').first().click();
   const task = page.getByRole('region', { name: 'Task' });
   await task.waitFor();
   await page.waitForTimeout(600);

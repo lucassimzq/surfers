@@ -45,7 +45,7 @@ try {
   // Before any turn: Details has no Usage row.
   await page.locator('.head-pill').click();
   await page.getByRole('tab', { name: 'Details' }).click();
-  await page.locator('[data-ps-more="mcp"]').waitFor();
+  await page.locator('[data-ps-more="memory"]').waitFor();
   assert.equal(await row.count(), 0, 'no Usage row before anything was used');
 
   // A lead turn: the row shows what the lead used, and opens its page.
@@ -60,7 +60,7 @@ try {
   await usage.waitFor();
   assert.equal(await back.innerText(), 'Usage');
   const words = (await usage.innerText()).replace(/\s+/g, ' ');
-  assert.ok(words.startsWith(leadCost + ' What the lead has used so far, at API prices. Your plan counts usage its own way.'), words);
+  assert.ok(words.startsWith(leadCost + ' What this crew member has used so far, at API prices. Your plan counts usage its own way.'), words);
   for (const kind of ['Read again from its session 310k tokens', 'Added to its session 21k tokens', 'Written by the agent 2k tokens']) assert.ok(words.includes(kind), kind + ' in: ' + words);
   assert.ok(words.includes('Holds 24k tokens now. It summarises its older work before it reaches 150k'), words);
   assert.equal(await usage.getByRole('meter').getAttribute('aria-valuetext'), '24k of 150k tokens');
@@ -75,8 +75,8 @@ try {
   // A task: with it open in the chat's place, the same row is about the task.
   await box.fill('build the screen fix');
   await box.press('Enter');
-  await page.locator('.task-card').filter({ hasText: /screen fix/i }).first().click({ timeout: 15000 });
-  await page.locator('.task-focus').waitFor();
+  await page.locator('.wrow[data-thread*="screen fix" i]').first().click({ timeout: 15000 });
+  await page.locator('.task-panel').waitFor();
   await page.waitForFunction((lead) => { const t = document.querySelector('[data-ps-more="usage"]')?.textContent || ''; return /\$\d/.test(t) && !t.includes(lead); }, leadCost, { timeout: 60000 });
   const taskCost = (await row.innerText()).match(/\$[\d.]+/)[0];
   assert.ok(parseFloat(taskCost.slice(1)) > 1, 'a task turn costs more than the lead hello: ' + taskCost);
@@ -84,13 +84,13 @@ try {
   await usage.waitFor();
   const tw = (await usage.innerText()).replace(/\s+/g, ' ');
   assert.ok(tw.startsWith(taskCost + ' What this task has used so far'), tw);
-  assert.ok(tw.includes('before it reaches 200k'), tw);
+  assert.ok(tw.includes('before it reaches 500k'), tw);
   await page.waitForTimeout(300);
   await shoot('usage-task');
 
   // Back on the lead, the open page is the lead's again (it has had a second turn by now).
   await page.keyboard.press('Meta+[');
-  await page.waitForFunction(() => (document.querySelector('[data-usage]')?.textContent || '').includes('What the lead has used so far'), null, { timeout: 15000 });
+  await page.waitForFunction(() => (document.querySelector('[data-usage]')?.textContent || '').includes('What this crew member has used so far'), null, { timeout: 15000 });
   console.log('usage-e2e: ok. Screenshots in ' + shots);
 } finally {
   await browser.close();
