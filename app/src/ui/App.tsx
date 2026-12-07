@@ -32,6 +32,7 @@ import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from '
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
 import { leadUnread, taskUnread } from '../shared/unread';
+import { chatShape, plainTask } from '../shared/crew-chat';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
 import { leadMessages } from './msg-index';
@@ -58,7 +59,8 @@ export interface Ctx {
   acc: AccountsView;
   run: (fn: () => Promise<unknown>) => Promise<boolean>;
   refreshAcc: () => Promise<void>;
-  openTask: (id: string | null, opts?: { computer?: boolean }) => void;
+  /** steps: open a plain chat's task anyway (its right-click 'Show the steps'); otherwise its crew's chat opens. */
+  openTask: (id: string | null, opts?: { computer?: boolean; steps?: boolean }) => void;
   /** Show the project's sandbox in the side panel's Computer tab. An open task stays open. */
   openBrowser: () => void;
   /** Opens a link from a reply in the project's sandbox, or in your own browser. From a task's reply, the task stays open. */
@@ -398,7 +400,8 @@ export function App() {
     setPid(p.id);
     remember('surfers-project', p.id);
     // The task you had open in this bot opens again on the right, unless a specific task (or null) was requested.
-    setTaskId(atTaskId === undefined ? opened.current[p.id] || null : atTaskId);
+    // A plain chat (a crew with no repo) has no task to open.
+    setTaskId(chatShape(p) === 'plain' ? null : atTaskId === undefined ? opened.current[p.id] || null : atTaskId);
     setTaskComputerFor(null);
     setView('chat');
     setBrowser(false);
@@ -493,7 +496,7 @@ export function App() {
       if (!modal && group) toggleGroupPanel();
       else if (!modal && project) togglePanel('details');
     } else if (cmd(e) && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
-      const tab = panelTabs()[Number(e.key) - 1];
+      const tab = panelTabs(project)[Number(e.key) - 1];
       if (!tab) return;
       e.preventDefault();
       togglePanel(tab);
@@ -656,7 +659,7 @@ export function App() {
       setModal(null);
       setView('chat');
       setBrowser(false);
-      setTaskId(task && snap.tasks.some((t) => t.id === task) ? task : null);
+      setTaskId(task && snap.tasks.some((t) => t.id === task) && chatShape(snap.projects.find((p) => p.id === projectId)) !== 'plain' ? task : null);
     };
     window.addEventListener('surfers-open', open);
     return () => window.removeEventListener('surfers-open', open);
@@ -732,6 +735,11 @@ export function App() {
         setPid(t.projectId);
         remember('surfers-project', t.projectId);
       }
+      // A plain chat (a crew with no repo) has no task to open: its work shows in the chat, so the chat opens.
+      if (t && !opts?.steps && !opts?.computer && plainTask(t, snap.projects.find((x) => x.id === t.projectId))) {
+        setTaskId(null);
+        return;
+      }
       // The task opens on the right, where the side panel was.
       if (id) setPanel((p) => (p.open ? { ...p, open: false } : p));
       setTaskId(id);
@@ -805,7 +813,8 @@ export function App() {
   };
   // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
   // A bot's work for a group thread stays hidden: it shows in the thread.
-  const subs = (p: Project) => snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId).sort((a, b) => a.createdAt - b.createdAt);
+  // A plain chat (a crew with no repo) shows no task rows: its work lives in the chat.
+  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId).sort((a, b) => a.createdAt - b.createdAt));
 
   // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
   const busy = (p: Project) => projectRunning(p, snap.tasks);

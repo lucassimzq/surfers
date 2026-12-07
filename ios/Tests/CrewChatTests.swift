@@ -149,3 +149,129 @@ final class CrewChatTests: XCTestCase {
         XCTAssertEqual(Unread.lead(p, s.messages.filter { $0.news != nil }), 0)
     }
 }
+
+/// One crew, two chat shapes: a bot with no repo has a plain chat (just replies, its work a quiet line, what the work
+/// says and makes in the chat itself, no task to open); a bot with a repo keeps tasks. As on the Mac
+/// (app/src/shared/crew-chat.ts, 'one crew, two chat shapes' in app/test/crew-chat.test.ts).
+@MainActor
+final class PlainChatTests: XCTestCase {
+    private let json = #"""
+    {
+      "projects": [
+        {"id":"p","kind":"bot","name":"Movie","face":"k","leadBusy":false,"lastActivity":1,"lastLine":"","seenAt":0,"folders":[{"path":"/notes","name":"notes","isGit":false,"canChange":true}]},
+        {"id":"w","kind":"bot","name":"Dev","face":"k","leadBusy":false,"lastActivity":1,"lastLine":"","seenAt":0,"folders":[{"path":"/notes","name":"notes","isGit":false},{"path":"/r","name":"r","isGit":true}]},
+        {"id":"n","kind":"bot","name":"New","face":"k","leadBusy":false,"lastActivity":1,"lastLine":""}
+      ],
+      "tasks": [
+        {"id":"t1","projectId":"p","title":"Find Saturday seats","brief":"","model":"","effort":"medium","status":"ready","busy":false,"line":"","createdAt":1,"updatedAt":1,"fromMessageId":"u","readyAt":45,"seenAt":0,
+         "nextSteps":[{"label":"Mark it done"},{"label":"Book the IMAX one"},{"label":"Mark as resolved"}]},
+        {"id":"th","projectId":"p","title":"Group part","brief":"","model":"","effort":"medium","status":"done","busy":false,"line":"","createdAt":2,"updatedAt":2,"fromMessageId":"u","threadId":"thread"},
+        {"id":"rt","projectId":"p","title":"Daily deals","brief":"","model":"","effort":"medium","status":"done","busy":false,"line":"","createdAt":3,"updatedAt":3,"routineId":"r"},
+        {"id":"lo","projectId":"p","title":"Loose card","brief":"","model":"","effort":"medium","status":"working","busy":true,"line":"","createdAt":4,"updatedAt":4},
+        {"id":"w1","projectId":"w","title":"Fix rounding","brief":"","model":"","effort":"medium","status":"ready","busy":false,"line":"","createdAt":5,"updatedAt":5,"fromMessageId":"wu","readyAt":45,"seenAt":0}
+      ],
+      "messages": [
+        {"id":"u","projectId":"p","role":"user","text":"find seats","at":10},
+        {"id":"gp","projectId":"p","taskId":"th","role":"artifact","text":"Group page","attachments":[{"id":"f0","name":"g.html"}],"at":15},
+        {"id":"a","projectId":"p","role":"assistant","text":"On it.","at":20},
+        {"id":"x1","projectId":"p","taskId":"t1","role":"assistant","text":"Checking…","progress":true,"at":25},
+        {"id":"page","projectId":"p","taskId":"t1","role":"artifact","text":"Seats","attachments":[{"id":"f1","name":"seats.html"}],"at":30},
+        {"id":"empty","projectId":"p","taskId":"t1","role":"artifact","text":"No file","at":31},
+        {"id":"x2","projectId":"p","taskId":"t1","role":"assistant","text":"Two options.","at":35},
+        {"id":"said","projectId":"p","role":"assistant","text":"Two options.","fromTask":{"id":"t1","title":"Find Saturday seats"},"news":{"kind":"said"},"at":40},
+        {"id":"form","projectId":"p","taskId":"t1","role":"form","text":"","at":50},
+        {"id":"ask","projectId":"p","role":"assistant","text":"Which one?","fromTask":{"id":"t1","title":"Find Saturday seats"},"news":{"kind":"ask","ask":"q1"},"at":60},
+        {"id":"wu","projectId":"w","role":"user","text":"fix it","at":10},
+        {"id":"wpage","projectId":"w","taskId":"w1","role":"artifact","text":"Report","attachments":[{"id":"f2","name":"r.html"}],"at":30},
+        {"id":"wdone","projectId":"w","role":"assistant","text":"Fixed.","fromTask":{"id":"w1","title":"Fix rounding"},"news":{"kind":"done"},"at":40}
+      ]
+    }
+    """#
+
+    private func snap() throws -> Snapshot { try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)) }
+    private func project(_ s: Snapshot, _ id: String) -> Project { s.projects.first { $0.id == id }! }
+    private func task(_ s: Snapshot, _ id: String) -> AgentTask { s.tasks.first { $0.id == id }! }
+
+    func testAChatIsPlainUntilTheBotHasARepo() throws {
+        let s = try snap()
+        // A plain folder it may change is not a repo; no folders at all (a new bot, an older Mac) is plain too.
+        XCTAssertEqual(CrewChat.chatShape(project(s, "p")), .plain)
+        XCTAssertEqual(CrewChat.chatShape(project(s, "w")), .work)
+        XCTAssertEqual(CrewChat.chatShape(project(s, "n")), .plain)
+        XCTAssertEqual(CrewChat.chatShape(nil as Project?), .plain)
+    }
+
+    func testAPlainBotsWorkStaysInItsChatButNotGroupWorkOrALooseCard() throws {
+        let s = try snap()
+        let plain = project(s, "p")
+        XCTAssertTrue(CrewChat.plainTask(task(s, "t1"), plain))
+        XCTAssertTrue(CrewChat.plainTask(task(s, "rt"), plain))
+        XCTAssertFalse(CrewChat.plainTask(task(s, "th"), plain))
+        XCTAssertFalse(CrewChat.plainTask(task(s, "lo"), plain))
+        XCTAssertFalse(CrewChat.plainTask(task(s, "w1"), project(s, "w")))
+        XCTAssertFalse(CrewChat.plainTask(nil, plain))
+    }
+
+    func testWhatTheWorkMadeGoesInTheChatByTime() throws {
+        let s = try snap()
+        let own = s.messages.filter { $0.projectId == "p" && $0.taskId == nil }
+        let extras = CrewChat.plainExtras(s.tasks.filter { $0.projectId == "p" }) { id in s.messages.filter { $0.taskId == id } }
+        // The page with its file and the form; not the page without a file, a progress note, or a group thread's page.
+        XCTAssertEqual(extras.map(\.id), ["page", "form"])
+        XCTAssertEqual(CrewChat.withExtras(own, extras).map(\.id), ["u", "a", "page", "said", "form", "ask"])
+        XCTAssertEqual(CrewChat.withExtras(own, []).map(\.id), own.map(\.id))
+    }
+
+    func testTheIndexPutsThemInAPlainChatOnly() throws {
+        let s = try snap()
+        let c = StateIndex.compute(s)
+        XCTAssertEqual(c.chatMessages["p:p"]?.map(\.id), ["u", "a", "page", "said", "form", "ask"])
+        // A bot with a repo keeps its chat as it was: what its task made stays in the task.
+        XCTAssertEqual(c.chatMessages["p:w"]?.map(\.id), ["wu", "wdone"])
+        // The task's own chat still holds it.
+        XCTAssertTrue(c.chatMessages["t:t1"]?.contains { $0.id == "page" } ?? false)
+    }
+
+    func testWhatTheWorkSaidCountsAsUnreadInAPlainChatOnly() throws {
+        let s = try snap()
+        let said = s.messages.first { $0.id == "said" }!
+        XCTAssertTrue(CrewChat.plainSaid(said))
+        XCTAssertFalse(CrewChat.plainSaid(s.messages.first { $0.id == "ask" }!))
+        XCTAssertFalse(CrewChat.plainSaid(s.messages.first { $0.id == "a" }!))
+        // Plain: the reply counts, the Ready task nobody can open doesn't. Work: the other way round.
+        // On its own (without the bot's "On it." before it) what the work said is still one unread reply; a question
+        // never is, it has its yellow dot.
+        XCTAssertEqual(Unread.lead(project(s, "p"), s.messages.filter { $0.id == "u" || $0.id == "said" }), 1)
+        XCTAssertEqual(Unread.lead(project(s, "p"), s.messages.filter { $0.id == "u" || $0.id == "ask" }), 0)
+        XCTAssertEqual(Unread.lead(project(s, "p"), s.messages), 1)
+        XCTAssertEqual(Unread.project(project(s, "p"), s), 1)
+        XCTAssertEqual(Unread.lead(project(s, "w"), s.messages), 0)
+        XCTAssertEqual(Unread.project(project(s, "w"), s), 1)
+        let c = StateIndex.compute(s)
+        XCTAssertEqual(c.projects["p"]?.leadUnread, 1)
+        XCTAssertEqual(c.projects["p"]?.totalUnread, 1)
+        XCTAssertEqual(c.projects["w"]?.leadUnread, 0)
+        XCTAssertEqual(c.projects["w"]?.totalUnread, 1)
+    }
+
+    func testItsNewestWordOffersTheNextStepsMinusTheOnesThatNeedATask() throws {
+        let s = try snap()
+        let own = s.messages.filter { $0.projectId == "p" && $0.taskId == nil }
+        let out = CrewChat.layout(own, tasks: s.tasks.filter { $0.projectId == "p" && $0.threadId == nil }, under: ["u": ["t1"]])
+        XCTAssertEqual(out.latestDone["t1"], "said")
+        XCTAssertEqual(CrewChat.plainSteps(task(s, "t1").nextSteps).map(\.label), ["Book the IMAX one"])
+        XCTAssertEqual(CrewChat.plainSteps(nil), [])
+    }
+
+    func testARoutineRunIsShownByItsLastWords() throws {
+        let s = try snap()
+        XCTAssertEqual(CrewChat.lastSaid(s.messages.filter { $0.taskId == "t1" }), "Two options.")
+        XCTAssertEqual(CrewChat.lastSaid([]), "")
+    }
+
+    func testAPlainLineSaysWhatTheWorkDoesNow() throws {
+        let s = try snap()
+        XCTAssertEqual(PlainRow.line(task(s, "t1")), "Find Saturday seats")
+        XCTAssertEqual(PlainRow.line(task(s, "lo")), "Starting")
+    }
+}

@@ -20,13 +20,16 @@ struct CrewRow: Equatable {
     var digest: [String]?
     /// Of this row's tasks, the ones whose "needs you" line further down still asks.
     var asking: Set<String> = []
-    /// A news message: it still asks; it's its task's newest "done".
+    /// A news message: it still asks; it's its task's newest "done" (or, in a plain chat, its newest word).
     var askLive = false
     var latestDone = false
+    /// The chat is plain (CrewChat.chatShape: a bot with no repo): work is a quiet line, and nothing opens a task.
+    var plain = false
 
     init() {}
 
-    init(_ m: Message, layout c: CrewChat.Layout) {
+    init(_ m: Message, layout c: CrewChat.Layout, plain: Bool = false) {
+        self.plain = plain
         head = c.heads.contains(m.id)
         work = c.rows[m.id] ?? []
         host = c.hosts[m.id]
@@ -78,11 +81,19 @@ struct WorkRows: View {
     var asking: Set<String> = []
     /// Your message it answered: tasks the lead messaged there carry a Sent or Reopened tag.
     var host: String?
+    /// In a plain chat: one quiet line per piece of work, under the reply, in step with the bubble's text.
+    var plain = false
 
     var body: some View {
         let tasks = ids.compactMap { store.task($0) }
-        let sent = host == nil ? [:] : store.index.chat("p:" + (tasks.first?.projectId ?? "")).threadsSent
-        if !tasks.isEmpty {
+        let sent = host == nil || plain ? [:] : store.index.chat("p:" + (tasks.first?.projectId ?? "")).threadsSent
+        if plain, !tasks.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(tasks) { t in PlainRow(task: t, asking: asking.contains(t.id)) }
+            }
+            .padding(.horizontal, 13)
+            .padding(.trailing, 28)
+        } else if !tasks.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(tasks) { t in
                     WorkRow(task: t, asking: asking.contains(t.id), sent: host.flatMap { sent[BotThreads.sentKey($0, t.id)] })
@@ -92,6 +103,54 @@ struct WorkRows: View {
             .frame(maxWidth: 520, alignment: .leading)
             .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
             .padding(.trailing, 28)
+        }
+    }
+}
+
+/// In a plain chat (a bot with no repo, CrewChat.chatShape) a piece of work is one quiet line: what it does now, that
+/// it waits on your answer below, or its name once it is over. A question only the app can ask (an error, a
+/// permission) shows right here. A tap opens nothing: what the work says lands in the chat itself. Its steps are
+/// still there for the curious, behind a long press.
+@MainActor
+struct PlainRow: View {
+    @Environment(\.openRoute) private var openRoute
+    let task: AgentTask
+    var asking = false
+    /// Grows with the text size, like the status icon in it.
+    @ScaledMetric(relativeTo: .footnote) private var icon: CGFloat = 16
+
+    var body: some View {
+        if task.status == "needs", task.question != nil, !asking {
+            QuestionBody(task: task, onYellow: true)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.sigSoft, in: bubbleShape)
+                // The yellow box lines up with the bubbles, not with their text.
+                .padding(.horizontal, -13)
+        } else {
+            HStack(spacing: 8) {
+                // The icon sits in a square as tall as the line, so it centres on it exactly.
+                // Over is over: Ready and Resolved differ only for work with something to merge.
+                StatusIcon(status: task.status == "ready" ? "done" : task.status, snug: true).frame(width: icon, height: icon)
+                Text(Self.line(task)).font(.footnote).lineLimit(1)
+                    .foregroundStyle(task.status == "needs" ? Theme.sigInk : task.status == "working" ? Theme.ink2 : Theme.ink3)
+            }
+            .frame(minHeight: icon)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .contextMenu { Button("Show the steps", systemImage: "list.bullet") { openRoute(.task(task.id)) } }
+        }
+    }
+
+    /// What the line says: what it does now, that it waits on you, or its name once it is over.
+    static func line(_ task: AgentTask) -> String {
+        switch task.status {
+        case "working":
+            let live = task.appStep.map { $0 + "…" } ?? task.workflow?.line ?? ReplyWords.line(task.line)
+            return live.isEmpty ? "Starting" : live
+        case "needs": return "Waiting on your answer below"
+        default: return task.title
         }
     }
 }
@@ -219,6 +278,8 @@ struct NewsReply: View {
     let message: Message
     var live = false
     var latest = false
+    /// In a plain chat there is no task to open: the question is asked right here, under a quiet label.
+    var plain = false
 
     var body: some View {
         let about = message.fromTask
@@ -226,6 +287,20 @@ struct NewsReply: View {
         let ask = message.news?.kind == "ask"
         let title = task?.title ?? about?.title ?? ""
         let steps = !ask && latest && task?.status == "ready" ? task?.nextSteps ?? [] : []
+        if plain {
+            VStack(alignment: .leading, spacing: 4) {
+                if ask && live { Eyebrow(icon: nil, dot: true, text: "Needs you") }
+                if ask && live, let task, task.question != nil {
+                    QuestionBody(task: task)
+                } else {
+                    Text(inline(message.text)).font(.callout).foregroundStyle(ask && !live ? Theme.ink2 : Theme.ink).textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background(Theme.raised, in: bubbleShape)
+            .padding(.trailing, 28)
+        } else {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
                 if let id = about?.id {
@@ -260,6 +335,40 @@ struct NewsReply: View {
                 }
             }
         }
+        }
+    }
+}
+
+/// In a plain chat, what the work said reads as any other reply of the bot: its words in full, its choice card, and
+/// the work's next steps under its newest word while that is the last thing said. What you tap goes in the chat, as
+/// if you had typed it.
+@MainActor
+struct PlainSaid: View {
+    @Environment(AppStore.self) private var store
+    let message: Message
+    /// Its task's newest word (CrewRow.latestDone).
+    var latest = false
+    var onNext: ((String) -> Void)?
+    var onPick: ((String) -> Void)?
+    var quoteKey: String?
+
+    var body: some View {
+        let task = message.fromTask.flatMap { store.task($0.id) }
+        let steps = latest && onNext != nil && task?.status == "ready" ? CrewChat.plainSteps(task?.nextSteps) : []
+        VStack(alignment: .leading, spacing: 6) {
+            ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
+            if !steps.isEmpty, let onNext {
+                FlowRow(spacing: 8) {
+                    ForEach(steps, id: \.label) { s in
+                        Button { onNext(s.label) } label: {
+                            Text(s.label).font(.subheadline).padding(.horizontal, 13).padding(.vertical, 7)
+                                .background(Theme.raised, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -268,11 +377,16 @@ struct NewsReply: View {
 @MainActor
 struct RunMessage: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openRoute) private var openRoute
     let task: AgentTask
+    /// In a plain chat there is no run to open: the routine says what it found in full, right here.
+    var plain = false
 
     var body: some View {
         let made = store.index.task(task.id).made
-        if task.status == "working" {
+        if plain {
+            plainBody.contextMenu { Button("Show the steps", systemImage: "list.bullet") { openRoute(.task(task.id)) } }
+        } else if task.status == "working" {
             NavigationLink(value: Route.task(task.id)) {
                 HStack(spacing: 10) {
                     TypingDots()
@@ -308,6 +422,37 @@ struct RunMessage: View {
         }
     }
 
+    @ViewBuilder
+    private var plainBody: some View {
+        if task.status == "working" {
+            HStack(spacing: 10) {
+                TypingDots()
+                (Text(task.title).fontWeight(.semibold).foregroundStyle(Theme.ink) + Text(" · " + (task.appStep.map { $0 + "…" } ?? task.workflow?.line ?? ReplyWords.line(task.line))))
+                    .font(.subheadline).foregroundStyle(Theme.ink2).lineLimit(1)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 2)
+            .frame(minHeight: 16 + UIFont.preferredFont(forTextStyle: .callout).lineHeight)
+            .background(Theme.raised, in: bubbleShape)
+            .padding(.trailing, 28)
+        } else {
+            // Its last words in full (the summary when it left none), as Markdown inside its own bubble.
+            let said = CrewChat.lastSaid(store.index.chat("t:" + task.id).messages)
+            VStack(alignment: .leading, spacing: 4) {
+                Eyebrow(icon: "clock", text: "\(task.title) · \(Self.time(task.createdAt))")
+                if task.status == "needs", task.question != nil {
+                    QuestionBody(task: task)
+                } else {
+                    ReplyText(text: !said.isEmpty ? said : CrewChat.runSaid(task).isEmpty ? "Finished." : CrewChat.runSaid(task), flat: true)
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background(Theme.raised, in: bubbleShape)
+            .padding(.trailing, 28)
+        }
+    }
+
     static func time(_ at: Double) -> String {
         Date(timeIntervalSince1970: at / 1000).formatted(date: .omitted, time: .shortened)
     }
@@ -318,6 +463,8 @@ struct RunMessage: View {
 struct RunDigest: View {
     @Environment(AppStore.self) private var store
     let ids: [String]
+    /// In a plain chat a row opens nothing.
+    var plain = false
 
     var body: some View {
         let runs = ids.compactMap { store.task($0) }
@@ -332,10 +479,14 @@ struct RunDigest: View {
             .background(Theme.raised, in: bubbleShape)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(runs) { t in
-                    NavigationLink(value: Route.task(t.id)) {
+                    if plain {
                         DigestRow(task: t, one: one)
+                    } else {
+                        NavigationLink(value: Route.task(t.id)) {
+                            DigestRow(task: t, one: one)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(4)

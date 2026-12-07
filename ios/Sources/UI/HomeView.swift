@@ -6,7 +6,15 @@ extension AppStore {
     /// opens the group, then the thread.
     func path(toTask id: String, project: String) -> [Route] {
         if let thId = task(id)?.threadId, let th = thread(thId) { return [.group(th.groupId), .thread(th.id)] }
+        // A plain chat (a bot with no repo) has no task to open: its work shows in the chat, so the chat opens.
+        if plainTask(id) { return [.project(project)] }
         return [.project(project), .task(id)]
+    }
+
+    /// Whether this task's work shows in its bot's own chat only (CrewChat.plainTask).
+    func plainTask(_ id: String) -> Bool {
+        guard let t = task(id) else { return false }
+        return CrewChat.plainTask(t, project(t.projectId))
     }
 }
 
@@ -63,7 +71,7 @@ struct HomeView: View {
                     .tabItem { Label(HomeTab.chats.rawValue, systemImage: HomeTab.chats.icon) }
                     .tag(HomeTab.chats)
                 GlobalBoardView(filter: $boardFilter) { task in
-                    path = [.project(task.projectId), .task(task.id)]
+                    path = store.path(toTask: task.id, project: task.projectId)
                 }
                 .screenBackground()
                 .tabItem { Label(HomeTab.tasks.rawValue, systemImage: HomeTab.tasks.icon) }
@@ -130,7 +138,7 @@ struct HomeView: View {
             .sheet(item: $tasksOf) { p in
                 TaskSheet(projectId: p.id) { task in
                     tasksOf = nil
-                    path = task.map { [.project(p.id), .task($0)] } ?? [.project(p.id)]
+                    path = task.map { store.path(toTask: $0, project: p.id) } ?? [.project(p.id)]
                 } close: {
                     tasksOf = nil
                 }
@@ -213,7 +221,8 @@ struct HomeView: View {
         switch route {
         case .thread(let id): return store.thread(id) != nil
         // Only a task still going: a resolved one is history, and the chat is what you came for.
-        case .task(let id): return store.task(id).map { $0.status != "done" } ?? false
+        // Nor a plain chat's task: it was opened for its steps, once, and the chat is where its work shows.
+        case .task(let id): return store.task(id).map { $0.status != "done" } ?? false && !store.plainTask(id)
         default: return false
         }
     }
@@ -764,7 +773,8 @@ struct QuestionBody: View {
             // The form itself opens from the task, where its questions are.
             VStack(alignment: .leading, spacing: 10) {
                 Text(ReplyWords.line(q.text)).font(.callout)
-                NavigationLink(value: Route.task(task.id)) { Text("Answer") }
+                // In a plain chat the form is in the bot's chat itself.
+                NavigationLink(value: store.plainTask(task.id) ? Route.project(task.projectId) : Route.task(task.id)) { Text("Answer") }
                     .buttonStyle(InkButton(wide: true))
             }
         } else if let q = task.question {

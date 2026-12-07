@@ -1,4 +1,5 @@
 import type { Message, Project, Snapshot, Task } from './types.js';
+import { chatShape, plainSaid } from './crew-chat.js';
 
 /**
  * Unread badges: finished work you haven't looked at yet.
@@ -9,6 +10,7 @@ import type { Message, Project, Snapshot, Task } from './types.js';
  */
 export function leadUnread(p: Project, messages: Message[]): number {
   const seen = p.seenAt ?? Infinity;
+  const plain = chatShape(p) === 'plain';
   // Progress notes never count. While the lead works, what it wrote this turn may still turn out to be one,
   // so the reply counts once the turn ends.
   let from = Infinity;
@@ -17,7 +19,8 @@ export function leadUnread(p: Project, messages: Message[]): number {
   let prev: Message['role'] | '' = '';
   for (const m of messages) {
     // The crew's own "done" or "needs you" line (Message.news) is the task's news: its Ready or yellow dot counts it.
-    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet || m.news) continue;
+    // In a plain chat there is no task to open, so what its work said counts as a reply of the crew.
+    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet || (m.news && !(plain && plainSaid(m)))) continue;
     if (m.role === 'assistant' && m.at >= from) continue;
     if (m.role === 'assistant' && m.at > seen && prev !== 'assistant') n++;
     prev = m.role;
@@ -32,6 +35,8 @@ export function taskUnread(t: Task): boolean {
 /** Everything new in one project or bot: lead replies plus finished tasks. */
 export function projectUnread(p: Project, snap: Pick<Snapshot, 'messages' | 'tasks'>): number {
   // A bot's work for a group thread counts in the group (its thread's replies), not on the bot.
+  // A plain chat (a crew with no repo) has no task to open: what its work said counted above, as a reply.
+  if (chatShape(p) === 'plain') return leadUnread(p, snap.messages);
   return leadUnread(p, snap.messages) + snap.tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t)).length;
 }
 

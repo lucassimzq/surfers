@@ -34,7 +34,7 @@ import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } fro
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
 import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
-import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
+import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
@@ -56,7 +56,7 @@ import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
-import { stripBlocks } from '../shared/crew-chat.js';
+import { chatShape, stripBlocks } from '../shared/crew-chat.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
@@ -119,6 +119,10 @@ export class Orchestrator {
   private privacyAllowed = new Map<string, Set<string>>();
   private aborts = new Map<string, AbortController>();
   private finished = new Set<string>();
+  /** Tasks whose turn already put its reply in a plain crew chat (plainReply): a summary after it would say it twice. */
+  private plainTold = new Set<string>();
+  /** A plain chat's summary or pick that came mid-turn: said when the turn ends, unless the task's own reply is. */
+  private plainWaiting = new Map<string, { kind: CrewNews['kind']; text: string; ask?: string }>();
   /** Tasks whose running turn has already written a choice card (`> [!CHOOSE]`), so finish knows whether the owner has options. */
   private cardShown = new Set<string>();
   /** Task turns queued or running, per task. A task counts as busy from the moment its turn is queued (queueTurn). */
@@ -1681,6 +1685,7 @@ export class Orchestrator {
     const abort = new AbortController();
     this.aborts.set('task:' + t.id, abort);
     this.liveKeyOf.set(abort.signal, 'task:' + t.id);
+    this.plainTold.delete(t.id);
     // The turn's answer so far, for the Ready summary: the last text that isn't a progress note.
     let last = undefined as Message | undefined;
     // The turn's newest reply with a choice card, which may not be its last text.
@@ -1717,7 +1722,7 @@ export class Orchestrator {
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
@@ -1808,7 +1813,10 @@ export class Orchestrator {
       }
     }
     this.halted.delete(t.id);
-    if (halted === 'deleted') return;
+    if (halted === 'deleted') {
+      this.plainWaiting.delete(t.id);
+      return;
+    }
     // Drain any non-paused 'next' queued follow-ups before deciding whether the task is idle or ready.
     const drained = !halted && !res.error ? this.drainTaskQueue(t) : false;
     // You wrote while it was ending (or a queued follow-up was just drained): your turn is next, so it stays busy.
@@ -1839,6 +1847,8 @@ export class Orchestrator {
     // notification: the owner sees the reply, then the bot stop, then the ping. Settling can take seconds (git looks).
     // A reply the app sends back for its options stays out of the thread; the one with the options goes there.
     if (t.threadId && !halted) this.threadReply(t, res.error || (lost && nothing) ? undefined : last);
+    // A plain crew chat has no task to open: what the turn ended on goes in the chat in full, the same way.
+    else if (!t.threadId) this.plainReply(t, halted || res.error ? undefined : last, !!halted || (lost && nothing));
     if (halted === 'stopped') {
       this.pauseQueued(t.projectId, t.id);
       this.setQuestion(t, { kind: 'error', text: 'You stopped this task.', options: ['Continue'] });
@@ -1905,6 +1915,7 @@ export class Orchestrator {
     await this.wrapUp(t, () => this.refreshOverlaps(t).catch(() => undefined));
     // The plan moves on now that the status has settled (its reply went up above).
     if (t.threadId && !halted) this.settleThread(t.threadId);
+    this.plainTold.delete(t.id);
     this.store.changed();
   }
 
@@ -6448,20 +6459,58 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return fs.existsSync(d) ? [d] : [];
   }
 
+  /** Whether a task hangs under a message of yours in its crew's own chat (not a routine run, not group work). */
+  private inCrewChat(t: Task): boolean {
+    if (t.threadId || !t.fromMessageId) return false;
+    const from = this.data.messages.find((m) => m.id === t.fromMessageId);
+    return !!from && from.role === 'user' && !from.taskId && !from.threadId && from.projectId === t.projectId;
+  }
+
   /**
    * Work started from the crew's own chat tells you there, as the crew, when it is done or waits on you (Message.news,
    * shared/crew-chat.ts). Only work that hangs under a message of yours: routine runs speak through their own card,
-   * and group work through its thread. Returns whether it said something.
+   * and group work through its thread. Returns whether it said something (or will, when the turn ends).
    */
   private crewNews(t: Task, kind: CrewNews['kind'], text: string, ask?: string): boolean {
-    if (t.threadId || !t.fromMessageId) return false;
-    const from = this.data.messages.find((m) => m.id === t.fromMessageId);
-    if (!from || from.role !== 'user' || from.taskId || from.threadId || from.projectId !== t.projectId) return false;
+    if (!this.inCrewChat(t)) return false;
     // A question reads as one plain line; a summary keeps its own words, minus any choice or next-step block.
     const said = kind === 'ask' ? replyText(text).trim() : stripBlocks(text).trim();
     if (!said) return false;
+    // A plain chat gets what the task itself said, in full, when its turn ends (plainReply): the summary, or the
+    // pick it waits on, would only say it twice. They wait as the fallback for a turn that ends without a word.
+    if ((kind === 'done' || ask === 'pick') && chatShape(this.store.project(t.projectId)) === 'plain') {
+      if (this.plainTold.has(t.id)) return true;
+      if (this.aborts.has('task:' + t.id)) {
+        this.plainWaiting.set(t.id, { kind, text: said, ...(ask ? { ask } : {}) });
+        return true;
+      }
+    }
     this.addMessage({ projectId: t.projectId, role: 'assistant', text: said, fromTask: { id: t.id, title: t.title }, news: { kind, ...(ask ? { ask } : {}) } });
     return true;
+  }
+
+  /**
+   * A task's turn ended in a plain crew chat (chatShape: a crew with no repo): its reply goes in the chat in full,
+   * as the crew, like a thread task's reply goes in its thread. With no reply, the summary or pick that waited goes
+   * instead. drop: the turn was stopped or sent back for its options, so nothing is said.
+   */
+  private plainReply(t: Task, reply: Message | undefined, drop: boolean) {
+    const waiting = this.plainWaiting.get(t.id);
+    this.plainWaiting.delete(t.id);
+    if (drop || !this.inCrewChat(t)) return;
+    const p = this.store.project(t.projectId);
+    const fromTask = { id: t.id, title: t.title };
+    // The crew got a repo mid-turn: its chat has rows to open again, so only a summary that waited is said.
+    if (chatShape(p) === 'plain' && reply && !reply.progress && reply.text.trim()) {
+      this.addMessage({ projectId: t.projectId, role: 'assistant', text: reply.text, fromTask, news: { kind: 'said' }, ...(reply.by ? { by: reply.by } : {}) });
+      this.plainTold.add(t.id);
+      const line = replyText(reply.text);
+      // The sidebar row reads what the crew just said, as after any reply of its own.
+      this.touch(p, line, t);
+      p.pending.push(`Task "${t.title}" (${t.id}) said this to the owner in the chat, in your name: ${line.length > 600 ? line.slice(0, 600) + '…' : line} The owner answers in this chat: pass an answer on to the task.`);
+    } else if (waiting) {
+      this.addMessage({ projectId: t.projectId, role: 'assistant', text: waiting.text, fromTask, news: { kind: waiting.kind, ...(waiting.ask ? { ask: waiting.ask } : {}) } });
+    }
   }
 
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {

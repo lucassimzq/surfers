@@ -3578,5 +3578,18 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .typing-in i:nth-child(3) { animation-delay: .3s; }
 .digest-line { font-size: 15px; line-height: 22px; }
 .reply > .ab.digest-rows .wrow { cursor: pointer; }
-@media (prefers-reduced-motion: reduce) { .typing-in i, .run-typing-t, .wrow-ln.live { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .typing-in i, .run-typing-t, .wrow-ln.live, .pline-t.live { animation: none; } }
 .wrow-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A plain chat (a crew with no repo, shared/crew-chat.ts chatShape): a piece of work is one quiet line under the reply,
+   in step with the bubble's text. Nothing opens. */
+.reply > .plines { display: flex; flex-direction: column; gap: 4px; max-width: min(var(--text-w), 100%); min-width: 0; padding: 0 13px; }
+.pline { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.pline-ic { flex: none; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; }
+.pline-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pline-t.live { color: var(--ink2); animation: surfers-shimmer 2s ease-in-out infinite; }
+.pline.needs { color: var(--sigink); }
+.pline.asks { flex-direction: column; align-items: stretch; gap: 8px; margin: 0 -13px; padding: 10px 13px; border-radius: 16px; background: var(--sigsoft); font-size: 14px; }
+.plain-eye, .run-msg.plain .news-ab, .reply.run-msg.plain > .ab.run-typing { cursor: default; }
+.plain-eye:hover { color: var(--ink3); }
+.reply > .ab.digest-rows.plain .wrow { cursor: default; }
+.reply > .ab.digest-rows.plain .wrow:hover { background: none; }

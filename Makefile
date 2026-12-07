@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e server-down-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e server-down-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -229,6 +229,9 @@ thread-artifact-split-e2e: build ## Group and crew task threads promote to the l
 
 progress-e2e: build ## Progress notes fold away on the fake engine: never a bubble mid-turn, the live line, "Worked for … · 5 updates", lead and task, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/progress-e2e.mjs
+
+plain-chat-e2e: build ## One crew, two chat shapes on the fake engine: a crew with no repo has a plain chat (one quiet line, the work's reply in the chat, nothing opens, no sidebar task rows or Board tab), a crew with a repo keeps its task rows; in WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/plain-chat-e2e.mjs
 
 lifecycle-e2e: build ## Ready with Fixed and left and the Next card, merging (stays Ready), picking it up again and Mark as resolved on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/lifecycle-e2e.mjs

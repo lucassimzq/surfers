@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from 'react';
 import type { CardSent, Message, Project, Task } from '../shared/types';
 import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
@@ -14,7 +15,7 @@ import { replyText } from '../shared/reply-text';
 import { shimmerTitle } from '../shared/task-meta';
 import { stepLine } from './workflows';
 import { timeOf } from '../shared/format';
-import { digestLine, runSaid } from '../shared/crew-chat';
+import { digestLine, lastSaid, runSaid } from '../shared/crew-chat';
 import { prOfTask } from '../shared/pr-status';
 
 /*
@@ -76,8 +77,30 @@ function WorkRow({ ctx, t, asking, sent }: { ctx: Ctx; t: Task; asking: boolean;
   );
 }
 
+/**
+ * In a plain chat (a crew with no repo, shared/crew-chat.ts chatShape) a piece of work is one quiet line: what it does
+ * now, that it waits on your answer below, or its name once it is over. A question only the app can ask (an error, a
+ * permission) shows right here. Nothing opens: what the work says lands in the chat itself.
+ */
+function PlainRow({ ctx, t, asking }: { ctx: Ctx; t: Task; asking: boolean }) {
+  const menu = onMenu(() => taskMenu(ctx, t, true));
+  if (t.status === 'needs' && !asking && t.question) {
+    return <div className="pline needs asks" data-task={t.id} data-plain onContextMenu={menu}><QuestionBody ctx={ctx} task={t} /></div>;
+  }
+  const working = t.status === 'working';
+  const text = working ? (t.appStep ? t.appStep + '…' : stepLine(t) || shimmerTitle(replyText(t.line || '')) || 'Starting') : t.status === 'needs' ? 'Waiting on your answer below' : t.title;
+  return (
+    <div className={'pline ' + t.status} data-task={t.id} data-plain onContextMenu={menu}>
+      {/* Over is over: Ready and Resolved differ only for work with something to merge. */}
+      <span className="pline-ic"><StatusIcon status={t.status === 'ready' ? 'done' : t.status} /></span>
+      <span className={'pline-t' + (working ? ' live' : '')} title={text}>{text}</span>
+    </div>
+  );
+}
+
 /** The work the crew started from your message, inside its reply (or in a bubble of its own when it said nothing). */
-export function WorkRows({ ctx, tasks, asking, sent }: { ctx: Ctx; tasks: Task[]; asking: Map<string, string>; sent?: (t: Task) => CardSent | undefined }) {
+export function WorkRows({ ctx, tasks, asking, sent, plain }: { ctx: Ctx; tasks: Task[]; asking: Map<string, string>; sent?: (t: Task) => CardSent | undefined; plain?: boolean }) {
+  if (plain) return <div className="plines" data-work>{tasks.map((t) => <PlainRow key={t.id} ctx={ctx} t={t} asking={asking.has(t.id)} />)}</div>;
   return (
     <div className="ab work" data-work>
       {tasks.map((t) => <WorkRow key={t.id} ctx={ctx} t={t} asking={asking.has(t.id)} sent={sent?.(t)} />)}
@@ -86,11 +109,11 @@ export function WorkRows({ ctx, tasks, asking, sent }: { ctx: Ctx; tasks: Task[]
 }
 
 /** Work with no reply of the crew to sit in (older chats, or a reply that never came): its own crew bubble. */
-export function LooseWork({ ctx, project, tasks, asking, sent, face, fresh }: { ctx: Ctx; project: Project; tasks: Task[]; asking: Map<string, string>; sent?: (t: Task) => CardSent | undefined; face: boolean; fresh: boolean }) {
+export function LooseWork({ ctx, project, tasks, asking, sent, face, fresh, plain }: { ctx: Ctx; project: Project; tasks: Task[]; asking: Map<string, string>; sent?: (t: Task) => CardSent | undefined; face: boolean; fresh: boolean; plain?: boolean }) {
   return (
     <div className={'reply crew-loose' + (face ? ' crew-head' : '') + (fresh ? ' fresh' : '')}>
       {face && <CrewFace project={project} />}
-      <WorkRows ctx={ctx} tasks={tasks} asking={asking} sent={sent} />
+      <WorkRows ctx={ctx} tasks={tasks} asking={asking} sent={sent} plain={plain} />
     </div>
   );
 }
@@ -99,13 +122,25 @@ export function LooseWork({ ctx, project, tasks, asking, sent, face, fresh }: { 
  * The crew telling you its work is done, or waits on you (Message.news). An ask that still waits carries the question
  * itself; once answered it reads as what was asked. Done carries the task's next steps while it is Ready.
  */
-export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink }: { ctx: Ctx; project: Project; m: Message; live: boolean; latest: boolean; face: boolean; fresh: boolean; onLink: (u: string, w: 'here' | 'external') => void }) {
+export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink, plain }: { ctx: Ctx; project: Project; m: Message; live: boolean; latest: boolean; face: boolean; fresh: boolean; onLink: (u: string, w: 'here' | 'external') => void; plain?: boolean }) {
   const t = ctx.snap.tasks.find((x) => x.id === m.fromTask!.id);
   const ask = m.news!.kind === 'ask';
   const steps = !ask && latest && t?.status === 'ready' ? t.nextSteps || [] : [];
   const send = (text: string) => t && void ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }));
   const title = t?.title || m.fromTask!.title;
   const openIt = () => t && ctx.openTask(t.id);
+  // A plain chat has no task to open: the question is asked right here, under a quiet label.
+  if (plain) {
+    return (
+      <div className={'reply news ' + m.news!.kind + (live ? ' live' : '') + (face ? ' crew-head' : '') + (fresh ? ' fresh' : '')} data-msg={m.id}>
+        {face && <CrewFace project={project} />}
+        <div className={'ab news-ab' + (ask && live ? ' asking' : '')}>
+          {ask && live && <span className="news-eye plain-eye"><span className="news-dot" aria-hidden="true" /><span>Needs you</span></span>}
+          {ask && live && t?.question ? <div className="news-q"><QuestionBody ctx={ctx} task={t} /></div> : <Text text={m.text} onLink={onLink} />}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={'reply news ' + m.news!.kind + (live ? ' live' : '') + (face ? ' crew-head' : '') + (fresh ? ' fresh' : '')} data-msg={m.id}>
       {face && <CrewFace project={project} />}
@@ -149,12 +184,38 @@ function RunEye({ ctx, t }: { ctx: Ctx; t: Task }) {
  * A routine run, said by the crew: while it runs, one quiet working line; when it waits on you, the question; when it
  * found something, what it found. Quiet runs never get here (they fold into RunDigest).
  */
-export function RunMessage({ ctx, project, t, face, fresh }: { ctx: Ctx; project: Project; t: Task; face: boolean; fresh: boolean }) {
+export function RunMessage({ ctx, project, t, face, fresh, plain }: { ctx: Ctx; project: Project; t: Task; face: boolean; fresh: boolean; plain?: boolean }) {
   const open = ctx.taskId === t.id;
   const mine = taskMessages(ctx.snap.messages, t.id);
   const said = mine.filter((m) => m.role === 'assistant' && !m.progress).length;
   const openIt = () => !window.getSelection()?.toString() && ctx.openTask(t.id);
   const head = face ? ' crew-head' : '';
+  // A plain chat has no run to open: the routine says what it found in full, right here.
+  if (plain) {
+    const menu = onMenu(() => taskMenu(ctx, t, true));
+    if (t.status === 'working') {
+      const live = t.appStep ? t.appStep + '…' : stepLine(t) || shimmerTitle(replyText(t.line || '')) || 'Starting';
+      return (
+        <div className={'reply run-msg working plain' + head + (fresh ? ' fresh' : '')} data-task={t.id} onContextMenu={menu}>
+          {face && <CrewFace project={project} />}
+          <div className="ab run-typing">
+            <span className="typing-in" aria-hidden="true"><i /><i /><i /></span>
+            <span className="run-typing-t"><b>{(ctx.snap.routines || []).find((x) => x.id === t.routineId)?.name || t.title}</b> · {live}</span>
+          </div>
+        </div>
+      );
+    }
+    const asks = t.status === 'needs';
+    return (
+      <div className={'reply run-msg plain ' + t.status + head + (fresh ? ' fresh' : '')} data-task={t.id} onContextMenu={menu}>
+        {face && <CrewFace project={project} />}
+        <div className={'ab news-ab' + (asks ? ' asking' : '')}>
+          <RunEye ctx={ctx} t={t} />
+          {asks && t.question ? <div className="news-q"><QuestionBody ctx={ctx} task={t} /></div> : <Text text={lastSaid(mine) || runSaid(t) || 'Finished.'} reply onLink={(u, w) => ctx.openLink(t.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: t.projectId, taskId: t.id, href, action })} />}
+        </div>
+      </div>
+    );
+  }
   if (t.status === 'working') {
     const live = t.appStep ? t.appStep + '…' : stepLine(t) || shimmerTitle(replyText(t.line || '')) || 'Starting';
     return (
@@ -185,7 +246,7 @@ export function RunMessage({ ctx, project, t, face, fresh }: { ctx: Ctx; project
 }
 
 /** A day's quiet routine runs in one message: nothing new, and what each one checked. A row opens that run. */
-export function RunDigest({ ctx, project, runs, face, fresh }: { ctx: Ctx; project: Project; runs: Task[]; face: boolean; fresh: boolean }) {
+export function RunDigest({ ctx, project, runs, face, fresh, plain }: { ctx: Ctx; project: Project; runs: Task[]; face: boolean; fresh: boolean; plain?: boolean }) {
   const name = (id: string) => (ctx.snap.routines || []).find((r) => r.id === id)?.name;
   return (
     <div className={'reply run-digest' + (face ? ' crew-head' : '') + (fresh ? ' fresh' : '')} data-digest={runs.length}>
@@ -194,12 +255,12 @@ export function RunDigest({ ctx, project, runs, face, fresh }: { ctx: Ctx; proje
         <span className="news-eye run-eye"><Icon name="clock" size={12} sw={1.8} /><span>Quiet routines</span></span>
         <span className="digest-line">{digestLine(runs, name)}</span>
       </div>
-      <div className="ab work digest-rows">
+      <div className={'ab work digest-rows' + (plain ? ' plain' : '')}>
         {runs.map((t) => {
           // One routine: the line above already names it, so each row is its time.
           const one = new Set(runs.map((x) => x.routineId)).size === 1;
           return (
-          <div key={t.id} className={'wrow done' + (ctx.taskId === t.id ? ' open' : '')} role="button" tabIndex={0} data-task={t.id} onClick={() => ctx.openTask(t.id)} onKeyDown={(e) => e.key === 'Enter' && ctx.openTask(t.id)} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
+          <div key={t.id} className={'wrow done' + (plain ? ' still' : ctx.taskId === t.id ? ' open' : '')} {...(plain ? {} : { role: 'button', tabIndex: 0, onClick: () => ctx.openTask(t.id), onKeyDown: (e: KeyboardEvent) => e.key === 'Enter' && ctx.openTask(t.id) })} data-task={t.id} onContextMenu={onMenu(() => taskMenu(ctx, t, plain))}>
             <span className="wrow-ic"><StatusIcon status="done" /></span>
             <span className="wrow-t">{one ? timeOf(t.createdAt) : name(t.routineId!) || t.title}</span>
             <span className="wrow-n">{one ? '' : timeOf(t.createdAt)}</span>

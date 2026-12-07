@@ -703,6 +703,8 @@ export interface Message {
    * written by the app, not the AI. 'done' when the work finished (text is its summary), 'ask' when it waits on you
    * (ask: the question's id, or 'pick' when it waits on your pick of the options it showed). The chat draws an 'ask'
    * with the question while it still waits (shared/crew-chat.ts). Never counts as unread: the task's own state does.
+   * 'said': in a plain chat (a crew with no repo, chatShape) there is no task to open, so text is what the task's turn
+   * ended on, in full; there 'said' and 'done' read as the crew's own replies and do count as unread.
    */
   news?: CrewNews;
   /** For role 'routine': a compact card in chat confirming a created or updated routine. */
@@ -849,9 +851,12 @@ export type MessageDelivery = 'queued' | 'read';
 /** How the lead reached a task it didn't start (Message.cardSent): it reopened a Resolved one, or sent an open one a message. */
 export type CardSent = 'reopened' | 'sent';
 
-/** Message.news: the crew telling you its work is done, or waits on you. */
+/**
+ * Message.news: the crew telling you its work is done, or waits on you. 'said': in a plain chat (shared/crew-chat.ts
+ * chatShape), what a task's turn ended on, in full, since there is no task to open.
+ */
 export interface CrewNews {
-  kind: 'done' | 'ask';
+  kind: 'done' | 'ask' | 'said';
   ask?: string;
 }
 
