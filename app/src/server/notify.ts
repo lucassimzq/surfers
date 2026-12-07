@@ -183,7 +183,11 @@ export class Notifier {
   check(data: Snapshot) {
     const now = Date.now();
     const ids = new Set<string>();
+    // Done while its turn is still ending (a routine run resolves inside finish): its Resolved ping waits for the turn
+    // (thingsOf skips busy tasks), so when it turned Done must be kept until then, not dropped as already over.
+    const held = new Set<string>();
     for (const t of data.tasks) {
+      if (t.status === 'done' && (t.busy || t.appStep)) held.add(t.id);
       const was = this.status.get(t.id);
       if (this.started && was && was !== 'done' && t.status === 'done') this.doneAt.set(t.id, now);
       this.status.set(t.id, t.status);
@@ -196,7 +200,7 @@ export class Notifier {
     this.quiet = (t) => off[t.kind] === false || muted.has(t.projectId);
     const things = thingsOf(data, this.doneAt);
     const keys = new Set(things.map((t) => t.key));
-    for (const id of this.doneAt.keys()) if (!keys.has('done:' + id)) this.doneAt.delete(id);
+    for (const id of this.doneAt.keys()) if (!keys.has('done:' + id) && !held.has(id)) this.doneAt.delete(id);
     const gone = [...this.live.keys()].filter((k) => !keys.has(k));
     const fresh = things.filter((t) => !this.live.has(t.key));
     this.live = new Map(things.map((t) => [t.key, t]));
