@@ -539,7 +539,7 @@ function AllowedCommands({ ctx, project }: { ctx: Ctx; project: Project }) {
   );
 }
 
-/** Whether its agents can make images, and who draws them. With no image maker set up, turning it on opens Settings, Agents and models. */
+/** Whether its agents can make images, and who draws them. With no image maker set up, turning it on opens Settings, AI & Usage. */
 function ProjectImages({ ctx, project }: { ctx: Ctx; project: Project }) {
   const { makers, default: def } = ctx.acc.imageMakers;
   const ready = makers.filter((m) => m.ready);

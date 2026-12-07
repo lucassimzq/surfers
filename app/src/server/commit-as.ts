@@ -98,11 +98,6 @@ export function commitEnv(p: CommitPerson): Record<string, string> {
   return { GIT_AUTHOR_NAME: p.name, GIT_AUTHOR_EMAIL: p.email, GIT_COMMITTER_NAME: p.name, GIT_COMMITTER_EMAIL: p.email };
 }
 
-/** -c arguments for one git command, same effect as commitEnv. */
-export function commitArgs(p: CommitPerson | undefined): string[] {
-  return p ? ['-c', 'user.name=' + p.name, '-c', 'user.email=' + p.email] : [];
-}
-
 /** True when a push failed because GitHub won't publish a private email (GH007). */
 export function pushRefusedForEmail(message: string): boolean {
   return /GH007|push would publish a private email/i.test(message);

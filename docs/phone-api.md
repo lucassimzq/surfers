@@ -107,6 +107,7 @@ The Mac decides when (`app/src/server/notify.ts`), seals what to say for each ph
 ```
 
 - `title`: the task's title, or the project or bot name for a lead or bot (and for a group). At most 100 characters.
+- `sender` (newer Macs): `{ "name", "avatar" }`, the bot it's from and its cat id (`avatarOf`). The phone shows the notification as a message from that bot (communication notification, `INSendMessageIntent`): its cat is the face on the left with the app icon as a small badge, its name is the title, and `title` moves to the subtitle when it differs. The conversation is `threadId`. Left out by older Macs; then the plain notification shows.
 - `body`: "Needs you: " plus the command, question, form title or choice question; "Ready: " plus the task's one-line summary; "Done: " plus one line (how the task ended, or the reply's first line). One line, at most 140 characters.
 - `category`: set it as the notification's category. `NEEDS_PERMISSION` (buttons Allow, Deny, Open), `NEEDS` (Open), `READY` (Review, Merge), `DONE` (none; a tap opens it). `threadId`: set it as the thread, one per project.
 - The push's own `badge` is how many things need the owner (the Mac's Dock shows the same number), not unread messages.
@@ -284,7 +285,7 @@ Those tasks stay hidden (2026-11-25): a task with `threadId` shows in no bot cha
 | `POST /api/threads/:id/answer` `{ answer }` | Answer `Thread.question`. Bots asking each other count toward `Thread.stepLimit` (`steps` so far); past it the thread asks "Keep going" or "Stop here" (`MORE_STEPS`/`STOP_STEPS`) |
 | `POST /api/threads/:id/stop` | Stop the whole thread |
 | `POST /api/threads/:id/resolve` | Mark done: closes every bot's part of the thread (stops it first if working) |
-| `POST /api/groups/:id/seen`, `POST /api/threads/:id/seen` | Clear unread (`seenAt`; counts from `groupUnread`/`threadUnread`) |
+| `POST /api/groups/:id/seen`, `POST /api/threads/:id/seen` | Clear unread (`seenAt`; counts from `threadUnread`; a group's is the sum over its threads) |
 
 ## Live-data artifacts (`window.surfers.data`)
 

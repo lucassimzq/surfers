@@ -94,11 +94,6 @@ export function useOpenArtifactId(): string {
   return useSyncExternalStore(subscribe, () => open?.id || '');
 }
 
-/** The open artifact's current mode, or null when closed. */
-export function useOpenArtifactMode(): ArtifactMode | null {
-  return useSyncExternalStore(subscribe, () => open?.mode ?? null);
-}
-
 function useOpen(): OpenArtifact | null {
   return useSyncExternalStore(subscribe, () => open);
 }

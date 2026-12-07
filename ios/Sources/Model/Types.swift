@@ -696,20 +696,6 @@ struct CopySettingsView: Decodable {
     let copyGuess: Bool
 }
 
-/// One task copy on the Mac, for Settings, Storage.
-struct CopyView: Decodable, Identifiable, Hashable {
-    let path: String
-    let folderName: String
-    var branch: String?
-    var projectName: String?
-    var taskId: String?
-    var taskTitle: String?
-    var status: String?
-    let leftover: Bool
-    var mb: Int?
-    var id: String { path }
-}
-
 struct UpdateBaseResult: Decodable {
     let updated: [String]
     let clashes: [String]
@@ -1348,16 +1334,6 @@ struct AgentsView: Decodable {
     func menuModels(_ id: String) -> [AgentModel] { Words.menuModels(models(id)) }
 }
 
-/// One line of what works differently with an agent.
-struct AgentNote: Hashable {
-    let mark: String
-    let text: String
-    init(_ mark: String, _ text: String) {
-        self.mark = mark
-        self.text = text
-    }
-}
-
 // MARK: - Words
 
 /// One pick in a list of choices, like a model.
@@ -1379,7 +1355,7 @@ enum Words {
     ]
     static let defaultEffort = "medium"
 
-    // Main agents, the same as AGENTS and AGENT_NOTES on the Mac. No built-in model lists: menus show only what the Mac reports.
+    // Main agents, the same as AGENTS on the Mac. No built-in model lists: menus show only what the Mac reports.
     static let agents = [
         Choice(id: "claude", label: "Claude"),
         Choice(id: "codex", label: "ChatGPT"),
@@ -1394,17 +1370,6 @@ enum Words {
         let key = (id?.isEmpty == false) ? id! : "claude"
         return agents.first { $0.id == key }?.label ?? (key.prefix(1).uppercased() + key.dropFirst())
     }
-    /// What works differently with each agent: "≈" another way, "✕" doesn't, "?" not checked yet.
-    static let agentNotes: [String: [AgentNote]] = [
-        "claude": [AgentNote("✓", "Everything in the app works")],
-        "codex": [AgentNote("≈", "Auto mode uses Codex’s own review"), AgentNote("≈", "Codex’s sandbox decides which commands it asks about"), AgentNote("?", "Developer mode doesn’t record it yet")],
-        "grok": [AgentNote("≈", "Auto mode uses Grok’s own auto mode"), AgentNote("?", "Developer mode doesn’t record it yet")],
-        "gemini": [AgentNote("✕", "No auto mode: commands follow Safe ones"), AgentNote("≈", "Uses your Gemini API key, billed by Google"), AgentNote("?", "Thinking summaries and helpers not checked yet")],
-        "antigravity": [AgentNote("≈", "Auto mode uses Antigravity’s own auto mode"), AgentNote("≈", "Uses your Google AI plan, or your Gemini API key"), AgentNote("?", "Thinking summaries and helpers not checked yet")],
-        "opencode": [AgentNote("≈", "Auto mode uses OpenCode’s own permission rules"), AgentNote("≈", "Free models, or your OpenCode Console key"), AgentNote("?", "Developer mode doesn’t record it yet")],
-        "openrouter": [AgentNote("≈", "Runs through OpenCode; auto mode uses its permission rules"), AgentNote("≈", "Billed per use from your OpenRouter credit"), AgentNote("?", "Some models handle tools better than others")],
-        "custom": [AgentNote("≈", "Runs through OpenCode; auto mode uses its permission rules"), AgentNote("≈", "Billed by whoever runs the endpoint"), AgentNote("?", "The model must support tool calls")],
-    ]
 
     /// The models to offer in menus (same as menuModels on the Mac).
     static func menuModels(_ list: [AgentModel]) -> [AgentModel] {

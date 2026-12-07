@@ -1,4 +1,5 @@
-// Automatic Done, Fixed and left, the Next card and reopening, on the fake engine in Chromium, light and dark.
+// Ready with Fixed and left and the Next card, merging (it stays Ready, settled as merged), picking it up again on a
+// new branch, and Mark as resolved, on the fake engine in Chromium, light and dark.
 // Saves screenshots to $SHOTS (default a temp folder). Run: npm run build && node test/lifecycle-e2e.mjs   (or make lifecycle-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -67,20 +68,21 @@ try {
   await page.waitForTimeout(300);
   await shoot(page, 'task-ready');
 
-  // Merged here (as the agent's merge would): Resolved by itself, and the message box stays.
+  // Merged here (as the agent's merge would): it stays Ready (settled as merged), and the message box stays.
   const { tasks } = await call('GET', '/api/state');
   const t = tasks[0];
   await call('POST', `/api/tasks/${t.id}/merge`);
-  await page.locator('.task-panel .g-pmeta .sicon[aria-label="Resolved"]').waitFor();
-  const doneBox = page.getByRole('textbox', { name: 'Add to this task. It picks up where it left off' });
+  assert.equal((await call('GET', '/api/state')).tasks.find((x) => x.id === t.id)?.settled?.kind, 'merged');
+  await page.locator('.task-panel .g-pmeta .sicon[aria-label="Ready"]').waitFor();
+  const doneBox = page.getByRole('textbox', { name: 'Message this task' });
   await doneBox.waitFor();
   await page.waitForTimeout(400);
-  await shoot(page, 'task-done');
+  await shoot(page, 'task-merged');
 
-  // Writing to it reopens it on a new branch, since its work was merged.
+  // Writing to it picks it up again on a new branch, since its work was merged.
   await doneBox.fill('Also fix the logout button');
   await doneBox.press('Enter');
-  const reopened = page.locator('.sys-mid', { hasText: 'Reopened · new branch ' + t.branch + '-2 from main' });
+  const reopened = page.locator('.sys-mid', { hasText: 'Picked up again · new branch ' + t.branch + '-2 from main' });
   await reopened.waitFor({ timeout: 20000 });
   await page.locator('.task-panel .g-pmeta .sicon[aria-label="Ready"]').waitFor({ timeout: 20000 });
   // The new finish has its own Next card, open again.

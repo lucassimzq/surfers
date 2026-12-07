@@ -1381,7 +1381,7 @@ export class Orchestrator {
       pick = found;
     }
     const off = choices.find((c) => c.agent === pick.agent)?.off;
-    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings, Agents and models, or name another model.`);
+    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings, AI & Usage, or name another model.`);
     return pick;
   }
 

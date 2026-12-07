@@ -1,5 +1,5 @@
 /**
- * Plan limits for the AIs whose programs report them, shown beside Send and in Settings, Agents and models.
+ * Plan limits for the AIs whose programs report them, shown beside Send and in Settings, AI & Usage.
  * The numbers always come from the AI's own program, never from its sign-in:
  *
  * - Claude, on your Claude Code sign-in:

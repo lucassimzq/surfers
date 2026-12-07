@@ -1498,7 +1498,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
-                m.handoff ? <HandoffLine key={m.id} ctx={ctx} m={m} /> : <p key={m.id} className={'sys' + (/^Reopened( · |$)/.test(m.text) ? ' sys-mid' : '')}>{m.text}</p>
+                m.handoff ? <HandoffLine key={m.id} ctx={ctx} m={m} /> : <p key={m.id} className={'sys' + (/^(Reopened|Picked up again)( · |$)/.test(m.text) ? ' sys-mid' : '')}>{m.text}</p>
               ) : m.role === 'memory' ? (
                 m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} /> : null
               ) : m.role === 'data' ? (

@@ -94,3 +94,16 @@ extension Color {
         self.init(hex: v)
     }
 }
+
+// Kept out of Avatars.swift so the notification extension can build that file without the app's Project type.
+extension Project {
+    /// Its face: the one it picked, or one from its id.
+    var avatarId: String { Avatars.isFace(avatar) ? avatar! : Avatars.fromId(id) }
+    /// Kept for compatibility; cats render without accessories.
+    var avatarAccessoryId: String {
+        if let acc = avatarAccessory, Avatars.isAccessory(acc) { return acc }
+        return Avatars.defaultAccessory(for: avatarId)
+    }
+    /// Thinking while its lead works.
+    var avatarMood: String { leadBusy ? "thinking" : "idle" }
+}

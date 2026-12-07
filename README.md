@@ -12,7 +12,7 @@ It runs on your own AI plan or key: Claude (Claude Code sign-in or API key), Cha
 | [ios/](ios/README.md) | The iPhone app (SwiftUI) |
 | [relay/](relay/README.md) | The relay on Cloudflare: sign-in, devices and an end-to-end sealed channel between the Mac and the iPhone, plus push notifications |
 | [docs/](docs/) | Spec, screens, architecture, decisions, the phone and relay APIs |
-| [design/](design/) | Screenshots of every screen and the colour tokens |
+| [design/](design/) | The colour tokens and the app icon |
 
 ## Run it
 
@@ -57,8 +57,6 @@ Users set nothing up: allow notifications on the iPhone and it signs up with the
 2. Run `make relay-push-key P8="$HOME/Downloads/AuthKey_<KeyID>.p8" TEAM_ID=<Team ID>`, then `make relay-deploy`.
 
 The Mac seals what each notification says for the phone, so the relay only passes along a blob it can't read. Details in [docs/relay-api.md](docs/relay-api.md).
-
-![Home](design/screens/home-dark.png)
 
 ## License
 

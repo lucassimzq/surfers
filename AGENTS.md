@@ -1,6 +1,6 @@
 # For agents working in this repo
 
-This repo is the spec and the design for a Mac app, plus a first MVP in `app/`.
+This repo is the Surfers Mac app in `app/` (it also builds for Windows), the iPhone app in `ios/`, the relay in `relay/`, and their spec and design.
 
 ## Before you write anything
 
@@ -16,7 +16,7 @@ This repo is the spec and the design for a Mac app, plus a first MVP in `app/`.
 - Yellow means "needs you" and nothing else.
 - Sentence case. No all caps labels. Plain verbs on buttons.
 - New UI is mocked first and shown to the owner before it is built.
-- Decided stack: Tauri, TypeScript sidecar, Claude Agent SDK, local only, one git worktree per task.
+- Decided stack: Tauri, TypeScript sidecar, agents run on this computer (Claude Agent SDK, Claude Code, Codex or ACP agents), one git worktree per task.
 
 ## Git and scripts
 

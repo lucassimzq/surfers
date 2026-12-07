@@ -29,12 +29,6 @@ export function cleanPath(raw: unknown): string | null {
   return [...parts.slice(0, 4), name + '.md'].join('/').slice(0, 120);
 }
 
-/** The folder part of a path, '' at the top. */
-export function folderOf(path: string): string {
-  const i = path.lastIndexOf('/');
-  return i < 0 ? '' : path.slice(0, i);
-}
-
 const GENERIC = new Set(['rules', 'notes', 'general', 'index', 'readme', 'misc', 'other', 'decisions']);
 
 /** A title for a new file: "product/mochi.md" is "Mochi", "git/rules.md" is "Git rules". */
@@ -43,10 +37,6 @@ export function titleFromPath(path: string): string {
   const name = parts.pop()!.replace(/[-_]+/g, ' ').trim();
   const words = GENERIC.has(name) && parts.length ? parts[parts.length - 1].replace(/[-_]+/g, ' ') + ' ' + name : name;
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-export function wordCount(text: string): number {
-  return text.split(/\s+/).filter(Boolean).length;
 }
 
 /** The files and notes one project sees. */

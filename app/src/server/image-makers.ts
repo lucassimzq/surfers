@@ -134,10 +134,10 @@ export class ImageMakers {
       const m = all.find((x) => x.id === want);
       if (m?.ready) return m;
       const whose = p?.madeBy ? "This project's image maker" : 'The default image maker';
-      throw new Error(`${whose}${m ? `, ${m.name},` : ''} isn't ready (${m ? m.detail.toLowerCase() : 'it was removed'}). Ask the owner to check Settings, Agents and models.`);
+      throw new Error(`${whose}${m ? `, ${m.name},` : ''} isn't ready (${m ? m.detail.toLowerCase() : 'it was removed'}). Ask the owner to check Settings, AI & Usage.`);
     }
     const first = all.find((x) => x.ready);
-    if (!first) throw new Error('No image maker is set up. Ask the owner to set one up under Settings, Agents and models.');
+    if (!first) throw new Error('No image maker is set up. Ask the owner to set one up under Settings, AI & Usage.');
     return first;
   }
 

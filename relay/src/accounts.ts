@@ -171,11 +171,6 @@ export async function loginsOf(env: Env, accountId: string): Promise<Login[]> {
   return rows.results.map(r => ({ provider: r.provider, email: r.email ?? null }));
 }
 
-/** The ways this account can sign in, like ["apple", "email"]. */
-export async function methodsOf(env: Env, accountId: string): Promise<string[]> {
-  return [...new Set((await loginsOf(env, accountId)).map(l => l.provider))].sort();
-}
-
 /**
  * Settings, "Link": adds a way in to an account that's signed in, whatever its email. A way in that already has its
  * own account is never merged ('taken'); one already on this account is fine as it is.
