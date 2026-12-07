@@ -3,7 +3,8 @@ import type { CardSent, Message, Task } from './types.js';
 /*
  * A bot's chat works like a group (owner's pick, 2026-11-27): quick answers stay in the chat, and work the bot starts
  * hangs under the owner's message that asked for it, as a thread with its status, pills and a replies line. The task's
- * card message stays stored as it was; the chat just shows it under that message instead. Mirrored on the phone in
+ * card message stays stored as it was; the chat just shows it there instead. Since 2026-12-07 the chat draws that work
+ * as rows inside the crew's reply to the message (shared/crew-chat.ts). Mirrored on the phone in
  * Sources/Model/BotThreads.swift: keep both in step.
  */
 

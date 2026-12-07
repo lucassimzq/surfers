@@ -526,9 +526,10 @@ final class StateIndex {
                 } else if let thId = m.threadId, !thId.isEmpty {
                     f.threadMessages[thId, default: []].append(m)
                 } else {
-                    // Lead chat: exclude hidden thread-task cards, and a turn that only started tasks (their cards say so).
+                    // Lead chat: exclude hidden thread-task cards, and the worked row and notes of a turn that only
+                    // started tasks; its reply stays, with the work's rows in it (CrewChat.hushed).
                     let hiddenCard = m.role == "card" && m.cardTaskId.flatMap { tasksById[$0] }?.threadId != nil
-                    if !hiddenCard && m.quiet != true {
+                    if !hiddenCard && !CrewChat.hushed(m) {
                         if m.projectId != lastProject { lastProject = m.projectId; lastProjectKey = "p:" + m.projectId }
                         let key = lastProjectKey
                         f.chatMessages[key, default: []].append(m)
@@ -654,19 +655,29 @@ final class StateIndex {
             let busy = ChatLook.busy(key, task: tasksById[id], project: projectsById[id])
             let under = key.hasPrefix("p:") ? chatThreads[key] ?? [:] : nil
             let msgs = chatMessages[key] ?? []
+            // A bot's own chat lays out its work, news and routine runs from its tasks too (CrewChat).
+            let crewTasks = key.hasPrefix("p:") ? ownTasksByProject[id] ?? [] : nil
             lookBusy[key] = busy
-            // Nothing it is made from changed: the look before, as it is.
+            // Nothing it is made from changed: the look before, as it is. Its tasks can change without its messages
+            // (a routine run gone quiet, a question answered), so the bot chat's layout is worked out again.
             if let old, let look = old.chatLooks[key], old.lookBusy[key] == busy, let was = old.chatMessages[key], Facts.sameList(was, msgs),
                (key.hasPrefix("p:") ? old.chatThreads[key] ?? [:] : nil) == under {
-                chatLooks[key] = look
-                looksKept.insert(key)
+                let crew = crewTasks.map { ChatLook.crew(msgs, look: look, tasks: $0, under: under ?? [:], before: ChatLook.Before(raw: msgs, look: look, threadsUnder: under, differs: msgs.count)) }
+                if crew == look.crew {
+                    chatLooks[key] = look
+                    looksKept.insert(key)
+                } else {
+                    var changed = look
+                    changed.crew = crew
+                    chatLooks[key] = changed
+                }
                 continue
             }
             var before: ChatLook.Before?
             if let old, let look = old.chatLooks[key], let raw = old.chatMessages[key] {
                 before = ChatLook.Before(raw: raw, look: look, threadsUnder: key.hasPrefix("p:") ? old.chatThreads[key] ?? [:] : nil, differs: facts.changedFrom[key])
             }
-            chatLooks[key] = ChatLook.make(msgs, busy: busy, threadsUnder: under, from: before)
+            chatLooks[key] = ChatLook.make(msgs, busy: busy, threadsUnder: under, tasks: crewTasks, from: before)
         }
 
         // Unseen notes by project (matches MemorySummary)

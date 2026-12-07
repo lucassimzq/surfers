@@ -33,13 +33,15 @@ struct ChatLook: Equatable, Sendable {
     var replied = false
     /// The newest message as stored: a new one marks the chat seen again even when its unread count stays the same.
     var lastId: String?
+    /// In a bot's own chat: where its work, news, routine runs and face go (CrewChat). Nil in task chats.
+    var crew: CrewChat.Layout?
 
     /// Told apart by the small parts first and the rows from the end, where chats change: two looks of a long chat
     /// that differ in the newest row are told apart at once, not after reading every row before it.
     static func == (a: ChatLook, b: ChatLook) -> Bool {
         a.lastId == b.lastId && a.live == b.live && a.latest == b.latest && a.openCard == b.openCard && a.lastReply == b.lastReply
             && a.underReply == b.underReply && a.runAtEnd == b.runAtEnd && a.next == b.next && a.replied == b.replied
-            && StateIndex.Facts.same(a.rows, b.rows) && a.stamps == b.stamps && a.heads == b.heads && a.threadable == b.threadable && a.notes == b.notes
+            && a.crew == b.crew && StateIndex.Facts.same(a.rows, b.rows) && a.stamps == b.stamps && a.heads == b.heads && a.threadable == b.threadable && a.notes == b.notes
     }
 
     /// What the screen around the list reads (ChatEnds). Changes far less often than the rows.
@@ -49,7 +51,33 @@ struct ChatLook: Equatable, Sendable {
     /// `threadsUnder`: in a bot's own chat, the tasks hanging under your messages.
     /// `before`: the chat as it was at the last update, with its look. Then only the turns from the change on are laid
     /// out again and the rest is kept (`tail`), so a reply streaming into a long chat costs a few turns, not the chat.
-    static func make(_ raw: [Message], busy: Bool, threadsUnder: [String: [String]]? = nil, from before: Before? = nil) -> ChatLook {
+    /// `tasks`: in a bot's own chat, its own tasks, for where its work and routine runs go (CrewChat).
+    static func make(_ raw: [Message], busy: Bool, threadsUnder: [String: [String]]? = nil, tasks: [AgentTask]? = nil, from before: Before? = nil) -> ChatLook {
+        var look = laid(raw, busy: busy, threadsUnder: threadsUnder, from: before)
+        look.crew = tasks.map { crew(raw, look: look, tasks: $0, under: threadsUnder ?? [:], before: before) }
+        return look
+    }
+
+    /// The bot chat's CrewChat layout for a look made from `raw`. Worked out on the whole chat every time: a quiet
+    /// routine run today moves the day's digest, which a look made from the changed turns on wouldn't see.
+    static func crew(_ raw: [Message], look: ChatLook, tasks: [AgentTask], under: [String: [String]], before: Before? = nil) -> CrewChat.Layout {
+        CrewChat.look(raw, rows: look.rows, stamps: look.stamps, tasks: tasks, under: under, before: before?.look.crew, same: before.map { sameFromTop(raw, $0) } ?? 0)
+    }
+
+    /// How many messages from the top are the same as at the last change (Facts.changedFrom when the index knows it).
+    static func sameFromTop(_ raw: [Message], _ before: Before) -> Int {
+        let old = before.raw
+        let n = min(old.count, raw.count)
+        if let known = before.differs { return min(n, known) }
+        if old.count == raw.count, old.withUnsafeBufferPointer({ a in raw.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress } }) { return n }
+        // Chats change at the end: check from the newest kept message of yours backwards is enough for reading on,
+        // but the whole prefix has to match, so compare from the top only up to where the read would start.
+        guard let at = before.look.crew?.scan?.at, at <= n else { return 0 }
+        for i in 0..<at where old[i] != raw[i] { return i }
+        return at
+    }
+
+    private static func laid(_ raw: [Message], busy: Bool, threadsUnder: [String: [String]]?, from before: Before?) -> ChatLook {
         if let before, let look = tail(raw, busy: busy, threadsUnder: threadsUnder, before: before) { return look }
         let folded = ProgressNotes.layout(raw, busy: busy)
         let rows = ChatTurns.arrange(folded.shown)

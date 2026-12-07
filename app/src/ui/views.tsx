@@ -40,6 +40,8 @@ import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, coun
 import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
+import { crewHeads, crewChat, hushed, isRunCard } from '../shared/crew-chat';
+import { CrewFace, LooseWork, NewsReply, RunDigest, RunMessage, WorkRows } from './crew-chat';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
@@ -62,9 +64,10 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // Your messages on their way show at the end at once (pending-send.ts).
   const chatKey = 'lead:' + project.id;
   const sending = usePendingSends(chatKey, ctx.snap);
-  // A turn that only started tasks stays out: their cards under your message already say so (Message.quiet).
+  // A turn that only started tasks keeps its reply (the crew answering you, with the work's rows in it), but not its
+  // "Worked for …" row or notes (Message.quiet, shared/crew-chat.ts).
   const lead = leadMessages(ctx.snap.messages, project.id);
-  const loud = perList(lead, 'loud', () => (lead.some((m) => m.quiet) ? lead.filter((m) => !m.quiet) : lead));
+  const loud = perList(lead, 'loud', () => (lead.some(hushed) ? lead.filter((m) => !hushed(m)) : lead));
   // A long chat works on its newest part only, and on more as you scroll up (useTail).
   const tail = useTail(chatKey, loud, newSince);
   const all = withPending(tail.msgs, sending.pending, project.id);
@@ -102,7 +105,15 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // A long chat draws its newest part, and earlier items as you scroll up.
   const from = useShownFrom(project.id, arts.order.map((m) => m.id), box, lineBefore, tail);
   // Like a group: work the bot started hangs under the message of yours that asked for it, as a thread.
-  const threads = botThreads(msgs, ctx.snap.tasks.filter((t) => t.projectId === project.id));
+  const mineTasks = ctx.snap.tasks.filter((t) => t.projectId === project.id);
+  const threads = botThreads(msgs, mineTasks);
+  // Like a friend talking: the work sits in the crew's reply, its news and routine runs speak as the crew (crew-chat.ts).
+  const crew = crewChat(msgs, mineTasks, threads);
+  const sentOf = (userId: string) => (t: Task) => threads.sent.get(sentKey(userId, t.id));
+  // The crew's face goes on the first thing it says after you (or after a gap in time), as in a chat with a friend.
+  const heads = crewHeads(arts.order.slice(from), crew, mineTasks, threads.hidden, (m, i) => !!stampBefore(arts.order, from + i) || m.id === lineBefore);
+  const newsLatest = new Map<string, string>();
+  for (const m of msgs) if (m.news?.kind === 'done' && m.fromTask) newsLatest.set(m.fromTask.id, m.id);
   const startThread = (id: string) => void ctx.run(async () => ctx.openTask((await api<Task>('POST', `/api/messages/${id}/thread`)).id));
   const threadAction = (m: Message) => {
     const from = askedBy(msgs, m.id);
@@ -113,12 +124,9 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const crewNames = ctx.snap.projects.filter((p) => p.id !== project.id).map((p) => p.name);
   const msgItem = (m: Message) => {
     if (m.role === 'user') {
-      const under = threads.under.get(m.id);
-      return (
-        <UserMessage key={m.id} m={m} className={fresh(m.id) + (under ? ' has-thread' : '') + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames}>
-          {under?.map((t) => <TaskThread key={t.id} ctx={ctx} task={t} titled={under.length > 1} sent={threads.sent.get(sentKey(m.id, t.id))} />)}
-        </UserMessage>
-      );
+      const loose = crew.loose.get(m.id);
+      const you = <UserMessage key={m.id} m={m} className={fresh(m.id) + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames} />;
+      return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} project={project} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} face={heads.has('work-' + m.id)} fresh={!!fresh(m.id)} />] : you;
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} onContinue={m.resume && m.id === resumeId && !project.leadBusy ? () => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: 'Continue where you left off.' })) : undefined} />;
@@ -134,15 +142,23 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'card') {
       if (threads.hidden.has(m.id)) return null;
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
+      // A routine run speaks as the crew; a quiet one folds into the day's digest.
+      if (isRunCard(m, t)) {
+        if (crew.folded.has(m.id)) return crew.digest.has(m.id) ? <RunDigest key={m.id} ctx={ctx} project={project} runs={crew.digest.get(m.id)!} face={heads.has(m.id)} fresh={!!fresh(m.id)} /> : null;
+        return <RunMessage key={m.id} ctx={ctx} project={project} t={t!} face={heads.has(m.id)} fresh={!!fresh(m.id)} />;
+      }
       // Older Macs put a card here for a group thread's task too: that work shows in the thread only.
       if (!t || t.threadId) return null;
       const tip = tipFor(ctx, t);
       // Always a pair, so the card isn't rebuilt when its tip comes or goes.
       return [<TaskCard key={m.id} ctx={ctx} task={t} fresh={!!fresh(m.id)} sent={m.cardSent} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
     }
+    if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />;
     const sendStep = (step: string) => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: step }));
     const onNext = m.id === lastReply ? sendStep : undefined;
-    return <div key={m.id} className={'reply' + fresh(m.id)} data-msg={m.id}>{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply onNext={onNext} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} /><MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
+    const work = crew.rows.get(m.id);
+    const host = work ? askedBy(msgs, m.id)?.id || '' : '';
+    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply onNext={onNext} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} />{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} />}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -152,10 +168,13 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const crewFaces = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   const depsOf = (m: Message): unknown[] => {
     const base = [m, fresh(m.id), ctx.taskId, ctx.acc];
-    if (m.role === 'user') return [...base, !!threadAction(m), crewNames.join('\n'), ownFace, ...tasksOf(threads.under.get(m.id)), ...(threads.under.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
+    const head = heads.has(m.id) || heads.has('work-' + m.id);
+    const asks = (list: Task[] | undefined) => (list || []).map((t) => crew.asking.get(t.id));
+    if (m.role === 'user') return [...base, !!threadAction(m), crewNames.join('\n'), ownFace, head, ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
     if (m.role === 'card') {
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
-      return [...base, threads.hidden.has(m.id), t ? tipFor(ctx, t) : '', ownFace, ...tasksOf(t ? [t] : [])];
+      const day = crew.digest.get(m.id);
+      return [...base, threads.hidden.has(m.id), t ? tipFor(ctx, t) : '', ownFace, head, crew.folded.has(m.id), ...tasksOf(day || (t ? [t] : [])), t?.routineId ? (ctx.snap.routines || []).find((r) => r.id === t.routineId)?.name : ''];
     }
     if (m.role === 'routine') return [...base, (ctx.snap.routines || []).find((r) => r.id === m.routine?.routineId)];
     if (m.role === 'memory') return [...base, ctx.snap.notes.some((n) => n.id === m.memory?.noteId)];
@@ -166,7 +185,13 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       return [...base, n?.length, n?.[n.length - 1], m.run?.live ? liveNote : '', m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', ownFace];
     }
     if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
-    if (m.role === 'assistant') return [...base, m.id === lastReply, JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : null];
+    if (m.role === 'assistant') {
+      const work = crew.rows.get(m.id);
+      const host = work ? askedBy(msgs, m.id)?.id || '' : '';
+      const about = m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : undefined;
+      const news = m.news && m.fromTask ? [crew.asking.get(m.fromTask.id) === m.id, newsLatest.get(m.fromTask.id) === m.id, ...tasksOf(about ? [about] : [])] : [];
+      return [...base, m.id === lastReply, JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, head, ownFace, ...tasksOf(work), ...asks(work), ...(work || []).map((t) => threads.sent.get(sentKey(host, t.id))), ...news];
+    }
     // System lines read the crew member only for Continue; the cards that show it (blocked, access) take it whole.
     if (m.role === 'system' && !m.blocked) return [...base, m.id === resumeId && !project.leadBusy];
     return [...base, project, m.id === resumeId];
@@ -184,7 +209,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   return (
     <div className="chatbody">
       <div ref={box} className="scroll">
-        <div className="chatcol feed">
+        <div className="chatcol feed crew-chat">
           <StillFaces>
           {msgs.length === 0 && <Starters ctx={ctx} project={project} />}
           {/* One flat keyed list, so an artifact moving to the end of its turn keeps its state (an open viewer stays open). */}
@@ -1147,36 +1172,6 @@ export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fre
         <OverlapLine ctx={ctx} task={task} />
         <CountPills c={counts} working={task.status === 'working'} onOpen={openIt} />
       </div>
-      <RepliesLine replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
-    </div>
-  );
-}
-
-/**
- * A task as a thread under the message of yours that asked for it, like a group's post: its status pill, the question
- * it waits on, count pills, and a replies line that opens it in the panel on the right. titled: more than one task
- * hangs under the same message, so each says which it is.
- */
-/** sent: the lead sent it a message rather than started it, so it always shows its title, tagged. */
-export function TaskThread({ ctx, task, titled, sent }: { ctx: Ctx; task: Task; titled?: boolean; sent?: CardSent }) {
-  const open = ctx.taskId === task.id;
-  const mine = taskMessages(ctx.snap.messages, task.id);
-  const said = mine.filter((m) => m.role === 'assistant' && !m.progress);
-  const counts = countsOf([task], mine, taskPrs(ctx.snap, task.id));
-  const openIt = () => ctx.openTask(task.id);
-  const live = task.appStep ? task.appStep : task.status === 'working' ? stepLine(task) || shimmerTitle(replyText(task.line)) : '';
-  return (
-    <div className={'bthread' + (open ? ' open' : '') + (task.status === 'done' ? ' done' : '')} data-thread={task.title} onContextMenu={onMenu(() => taskMenu(ctx, task))}>
-      {sent ? (
-        <span className="bthread-head"><SentTag sent={sent} /><button className="bthread-title" onClick={openIt}>{task.title}</button></span>
-      ) : titled && <button className="bthread-title" onClick={openIt}>{task.title}</button>}
-      <div className="g-post-stat" onClick={openIt}>
-        <span className="g-stat"><Chip status={task.status} compact ended={task.line} /></span>
-        {live && (task.status === 'working' || task.appStep) && <span className={'g-post-ask bthread-live' + (task.appStep ? ' app-step' : '')} title={live}>{live}</span>}
-        <CountPills c={counts} working={task.status === 'working'} onOpen={openIt} />
-      </div>
-      {task.status === 'needs' && task.question && !open && <div className="bthread-ask"><QuestionBody ctx={ctx} task={task} /></div>}
-      <OverlapLine ctx={ctx} task={task} />
       <RepliesLine replies={said.length} lastAt={said[said.length - 1]?.at || 0} fresh={taskUnread(task) && !open ? 1 : 0} open={open} onOpen={openIt} />
     </div>
   );

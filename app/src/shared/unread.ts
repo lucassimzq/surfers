@@ -16,7 +16,8 @@ export function leadUnread(p: Project, messages: Message[]): number {
   let n = 0;
   let prev: Message['role'] | '' = '';
   for (const m of messages) {
-    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet) continue;
+    // The crew's own "done" or "needs you" line (Message.news) is the task's news: its Ready or yellow dot counts it.
+    if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet || m.news) continue;
     if (m.role === 'assistant' && m.at >= from) continue;
     if (m.role === 'assistant' && m.at > seen && prev !== 'assistant') n++;
     prev = m.role;

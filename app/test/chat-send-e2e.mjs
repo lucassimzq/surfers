@@ -213,7 +213,7 @@ try {
   // ---------- a task ----------
   await leadBox.fill('Fix the login button on Safari'); await leadBox.press('Enter');
   // The task shows as a thread under the message that asked for it (a card when nothing of yours asked).
-  const card = page.locator('.task-card, .bthread').first();
+  const card = page.locator('.task-card, .wrow').first();
   await card.locator('.chip', { hasText: 'Ready' }).waitFor({ timeout: 30000 });
   const task = (await call('GET', '/api/state')).tasks[0];
   scene.taskId = task.id;
