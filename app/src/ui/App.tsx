@@ -32,6 +32,7 @@ import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from '
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
 import { leadUnread, taskUnread } from '../shared/unread';
+import { chatShape, plainTask } from '../shared/crew-chat';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
 import { leadMessages } from './msg-index';
@@ -58,7 +59,8 @@ export interface Ctx {
   acc: AccountsView;
   run: (fn: () => Promise<unknown>) => Promise<boolean>;
   refreshAcc: () => Promise<void>;
-  openTask: (id: string | null, opts?: { computer?: boolean }) => void;
+  /** steps: open a plain chat's task anyway (its right-click 'Show the steps'); otherwise its crew's chat opens. */
+  openTask: (id: string | null, opts?: { computer?: boolean; steps?: boolean }) => void;
   /** Show the project's sandbox in the side panel's Computer tab. An open task stays open. */
   openBrowser: () => void;
   /** Opens a link from a reply in the project's sandbox, or in your own browser. From a task's reply, the task stays open. */
@@ -397,8 +399,11 @@ export function App() {
     setGroupPanelOpen(false);
     setPid(p.id);
     remember('surfers-project', p.id);
-    // The task you had open in this bot opens again on the right, unless a specific task (or null) was requested.
-    setTaskId(atTaskId === undefined ? opened.current[p.id] || null : atTaskId);
+    // A crew's name means its chat: coming from elsewhere lands there, not in the task you last had open (its row in
+    // the sidebar is one click away). Staying in the same crew keeps the open task unless one (or null) was asked for.
+    // A plain chat (a crew with no repo) has no task to open.
+    const here = !gid && pid === p.id ? taskId : null;
+    setTaskId(chatShape(p) === 'plain' ? null : atTaskId === undefined ? here : atTaskId);
     setTaskComputerFor(null);
     setView('chat');
     setBrowser(false);
@@ -415,7 +420,7 @@ export function App() {
   };
   const closeGroupPanel = () => {
     setGroupPanelOpen(false);
-    document.querySelector<HTMLElement>('.head-pill')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.task-pill, .head-pill')?.focus({ preventScroll: true });
   };
   // What's open where, kept as you go (and on this Mac, for the next launch).
   useEffect(() => {
@@ -430,8 +435,7 @@ export function App() {
   // The panel opens at a tab; the same tab again closes it. The sandbox can't show twice, so its tab takes it back from large.
   const showPanel = (tab: PanelTab) => {
     if (tab === 'computer') setBrowser(false);
-    // One panel on the right at a time: the side panel takes the open task's place.
-    setTaskId(null);
+    // The side panel sits beside an open task as it does beside the chat: the task has the chat's place now.
     setTaskComputerFor(null);
     if (artMode === 'split') closeArtifact();
     setPanel({ open: true, tab });
@@ -440,7 +444,7 @@ export function App() {
   const closePanel = () => {
     setPanel((p) => ({ ...p, open: false }));
     // Focus goes back to the pill that opens it.
-    document.querySelector<HTMLElement>('.head-pill')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.task-pill, .head-pill')?.focus({ preventScroll: true });
   };
 
   const [palette, setPalette] = useState(false);
@@ -493,7 +497,7 @@ export function App() {
       if (!modal && group) toggleGroupPanel();
       else if (!modal && project) togglePanel('details');
     } else if (cmd(e) && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
-      const tab = panelTabs()[Number(e.key) - 1];
+      const tab = panelTabs(project)[Number(e.key) - 1];
       if (!tab) return;
       e.preventDefault();
       togglePanel(tab);
@@ -586,14 +590,17 @@ export function App() {
 
   // Unread badges. You are "looking" at the open chat while the window is in front and the chat is on screen.
   const looking = useLooking();
-  // An open task sits next to the chat, unless an artifact promotes the task into the left pane.
-  const focusTask = !browser && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
-  const taskPromoted = !!focusTask && artMode === 'split' && openArt?.chat === 'task:' + focusTask;
+  // An open task takes the chat's place (owner's pick 2026-12-07, after Qoder's task list on the left): one chat,
+  // one header and one message box on screen, never a task in half the window beside its crew's chat. The crew's
+  // name in the sidebar, Back or Esc go back to its chat. An artifact the crew's own chat opened keeps the chat.
   const leadArtOpen = !!project && !group && artMode === 'split' && openArt?.chat === 'lead:' + project.id;
+  const focusTask = !browser && !leadArtOpen && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
+  // What the task made sits beside it, where the task's own computer view would be.
+  const taskArtOpen = !!focusTask && artMode === 'split' && openArt?.chat === 'task:' + focusTask;
   useEffect(() => {
-    if (taskPromoted) setTaskComputerFor(null);
-  }, [taskPromoted]);
-  const chatShown = view === 'chat' && !browser && !taskPromoted;
+    if (taskArtOpen) setTaskComputerFor(null);
+  }, [taskArtOpen]);
+  const chatShown = view === 'chat' && !browser && !focusTask;
   // The same list seen at the same time gives the same count: worked out once per list, not on every redraw.
   const unreadOf = (p: Project) => perList(leadMessages(snap!.messages, p.id), `unread:${p.seenAt}:${!!p.leadBusy}`, () => leadUnread(p, leadMessages(snap!.messages, p.id)));
   const leadNew = project && snap ? unreadOf(project) : 0;
@@ -656,7 +663,7 @@ export function App() {
       setModal(null);
       setView('chat');
       setBrowser(false);
-      setTaskId(task && snap.tasks.some((t) => t.id === task) ? task : null);
+      setTaskId(task && snap.tasks.some((t) => t.id === task) && chatShape(snap.projects.find((p) => p.id === projectId)) !== 'plain' ? task : null);
     };
     window.addEventListener('surfers-open', open);
     return () => window.removeEventListener('surfers-open', open);
@@ -732,8 +739,13 @@ export function App() {
         setPid(t.projectId);
         remember('surfers-project', t.projectId);
       }
-      // The task opens on the right, where the side panel was.
-      if (id) setPanel((p) => (p.open ? { ...p, open: false } : p));
+      // A plain chat (a crew with no repo) has no task to open: its work shows in the chat, so the chat opens.
+      if (t && !opts?.steps && !opts?.computer && plainTask(t, snap.projects.find((x) => x.id === t.projectId))) {
+        setTaskId(null);
+        return;
+      }
+      // The task takes the chat's place. An artifact the crew's own chat had open beside it goes with the chat.
+      if (id && artMode === 'split' && openArt?.chat.startsWith('lead:')) closeArtifact();
       setTaskId(id);
       setTaskComputerFor(id && opts?.computer ? id : null);
     },
@@ -805,7 +817,8 @@ export function App() {
   };
   // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
   // A bot's work for a group thread stays hidden: it shows in the thread.
-  const subs = (p: Project) => snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId).sort((a, b) => a.createdAt - b.createdAt);
+  // A plain chat (a crew with no repo) shows no task rows: its work lives in the chat.
+  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId).sort((a, b) => a.createdAt - b.createdAt));
 
   // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
   const busy = (p: Project) => projectRunning(p, snap.tasks);
@@ -953,10 +966,10 @@ export function App() {
       <>
         <RowTag
           className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
-          aria-current={open ? 'page' : undefined}
+          aria-current={open && !focusTask ? 'page' : undefined}
           aria-label={sideCollapsed ? p.name : undefined}
           data-tip={tipText}
-          {...(renaming === p.id ? {} : { onClick: () => pick(p), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
+          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
             <ProjectAvatar project={p} size={40} running={busy(p)} />
@@ -1158,7 +1171,7 @@ export function App() {
         </main>
       ) : (
         <>
-          <main className={'main' + (taskPromoted ? ' g-main-away' : '')} aria-hidden={taskPromoted || undefined}>
+          <main className={'main' + (focusTask ? ' g-main-away' : '')} aria-hidden={!!focusTask || undefined}>
             <Head
               ctx={ctx}
               project={project}
@@ -1184,14 +1197,15 @@ export function App() {
               </section>
             )}
           </main>
-          {focusTask && !leadArtOpen && (
+          {focusTask && (
             <TaskPanel
               key={focusTask}
               ctx={ctx}
               stable={taskCtx!}
               taskId={focusTask}
               computer={taskComputerFor === focusTask}
-              promoted={taskPromoted}
+              panelOpen={panel.open}
+              onPill={() => (panel.open ? closePanel() : showPanel('details'))}
               onComputer={(on) => (on && closeArtifact(), setTaskComputerFor(on ? focusTask : null))}
               onLargeComputer={() => (setTaskComputerFor(null), setBrowser(true))}
               onClose={() => (closeArtifact(), setTaskComputerFor(null), setTaskId(null))}

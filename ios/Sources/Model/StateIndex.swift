@@ -81,6 +81,8 @@ final class StateIndex {
         var ownStatuses: [String] = []
         var leadUnread: Int = 0
         var totalUnread: Int = 0
+        /// Its own chat is plain (CrewChat.chatShape: no repo): just replies, with no task to open.
+        var plain: Bool = false
         var busy: Bool = false
         var needs: Bool = false
         var blocked: AgentBlock?
@@ -400,6 +402,8 @@ final class StateIndex {
         static func patched(_ old: Computed, _ snap: Snapshot, tasksById: [String: AgentTask]) -> Facts? {
             guard let change = snap.change, change.plain, change.base == old.facts.rev, change.count == snap.messages.count else { return nil }
             guard old.tasks.count == tasksById.count else { return nil }
+            // A bot that got or lost its repo: its chat changes shape, and with it what its list holds (CrewChat.chatShape).
+            for p in snap.projects where CrewChat.chatShape(old.projects[p.id]?.project) != CrewChat.chatShape(p) { return nil }
             var froms = Set<String>()
             for (id, t) in tasksById {
                 guard let was = old.tasks[id]?.task, routes(was) == routes(t) else { return nil }
@@ -563,6 +567,19 @@ final class StateIndex {
                 if !bt.sent.isEmpty { f.chatSent[key] = bt.sent }
                 f.chatMessages[key] = msgs.filter { !bt.hidden.contains($0.id) }
             }
+            // A plain chat (a bot with no repo, CrewChat.chatShape) has no task to open: what its work made (pages,
+            // images, forms) goes in the chat itself, by time, as a group thread shows its tasks' work. Only this
+            // pass puts them in: such a message is never a plain change (`plain`), so `patched` never meets one.
+            for p in snap.projects where CrewChat.chatShape(p) == .plain {
+                let tasks = ownTasksByProject[p.id] ?? []
+                // Tasks that made nothing (most) aren't read: TaskMade says which did. Forms are few and kept by id.
+                let formTasks = Set(f.forms.values.compactMap(\.taskId))
+                let makers = tasks.filter { t in (f.made[t.id].map { $0.artifacts > 0 || $0.images > 0 } ?? false) || formTasks.contains(t.id) }
+                guard !makers.isEmpty else { continue }
+                let extras = CrewChat.plainExtras(makers) { f.chatMessages["t:" + $0] ?? [] }
+                guard !extras.isEmpty else { continue }
+                f.chatMessages["p:" + p.id] = CrewChat.withExtras(f.chatMessages["p:" + p.id] ?? [], extras)
+            }
             return f
         }
     }
@@ -695,9 +712,12 @@ final class StateIndex {
             let leadMsgs = chatMessages["p:" + p.id] ?? []
             // Counted again only when the chat or when you last saw it changed.
             let leadUnread: Int
-            if let was = old?.projects[p.id], was.project.seenAt == p.seenAt, let list = old?.chatMessages["p:" + p.id], Facts.sameList(list, leadMsgs) {
+            // A chat that changed shape (CrewChat.chatShape) counts what its work said differently: counted afresh.
+            let plainChat = CrewChat.chatShape(p) == .plain
+            let sameShape = old?.projects[p.id].map { (CrewChat.chatShape($0.project) == .plain) == plainChat } ?? false
+            if sameShape, let was = old?.projects[p.id], was.project.seenAt == p.seenAt, let list = old?.chatMessages["p:" + p.id], Facts.sameList(list, leadMsgs) {
                 leadUnread = was.leadUnread
-            } else if let was = old?.projects[p.id], was.project.seenAt == p.seenAt, let list = old?.chatMessages["p:" + p.id],
+            } else if sameShape, let was = old?.projects[p.id], was.project.seenAt == p.seenAt, let list = old?.chatMessages["p:" + p.id],
                       let from = facts.changedFrom["p:" + p.id], from <= list.count, from <= leadMsgs.count {
                 // The same up to `from`: only the ends are counted, the old one taken off and the new one put on.
                 let after = Unread.speaker(p, leadMsgs, before: from)
@@ -705,7 +725,8 @@ final class StateIndex {
             } else {
                 leadUnread = Unread.lead(p, leadMsgs)
             }
-            let taskUnread = pOwnTasks.filter { Unread.task($0) }.count
+            // A plain chat has no task to open: what its work said counted above, as a reply.
+            let taskUnread = plainChat ? 0 : pOwnTasks.filter { Unread.task($0) }.count
             let busy = p.leadBusy || pAllTasks.contains { $0.busy || $0.status == "working" }
             let blocked = blockedByProject[p.id]
             let needs = pOwnTasks.contains { $0.status == "needs" }
@@ -929,6 +950,8 @@ final class StateIndex {
             if slice.ownStatuses != statuses { slice.ownStatuses = statuses }
             if slice.leadUnread != data.leadUnread { slice.leadUnread = data.leadUnread }
             if slice.totalUnread != data.totalUnread { slice.totalUnread = data.totalUnread }
+            let plain = CrewChat.chatShape(data.project) == .plain
+            if slice.plain != plain { slice.plain = plain }
             if slice.busy != data.busy { slice.busy = data.busy }
             if slice.needs != data.needs { slice.needs = data.needs }
             if slice.blocked != data.blocked { slice.blocked = data.blocked }

@@ -212,13 +212,13 @@ try {
 
   // ---------- a task ----------
   await leadBox.fill('Fix the login button on Safari'); await leadBox.press('Enter');
-  // The task shows as a thread under the message that asked for it (a card when nothing of yours asked).
-  const card = page.locator('.task-card, .wrow').first();
-  await card.locator('.chip', { hasText: 'Ready' }).waitFor({ timeout: 30000 });
+  // The task shows as a row in the crew's reply.
+  const card = page.locator('.wrow').first();
+  await card.locator('.sicon[aria-label="Ready"]').waitFor({ timeout: 30000 });
   const task = (await call('GET', '/api/state')).tasks[0];
   scene.taskId = task.id;
   scene.task = exchanges({ taskId: task.id });
-  await card.locator('.card-title, .g-replies').first().click();
+  await card.click();
   await page.locator('nav.next-card.open').waitFor();
   await page.waitForTimeout(600);
   const taskBox = page.locator('[aria-label="Task"] [role="textbox"]');

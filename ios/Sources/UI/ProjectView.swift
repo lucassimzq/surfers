@@ -64,7 +64,10 @@ struct ProjectView: View {
                     Menu {
                         AgentChip(project: project, inMenu: true)
                         UsageMenuButton(agent: project.agent ?? "claude") { showUsage = true }
-                        Button("Board", systemImage: "rectangle.stack") { showBoard = true }
+                        // A plain chat (a bot with no repo) has no board: its work lives in the chat.
+                        if CrewChat.chatShape(project) == .work {
+                            Button("Board", systemImage: "rectangle.stack") { showBoard = true }
+                        }
                         if project.hasSandbox {
                             Button("Sandbox", systemImage: "display") { sandbox = true }
                         }
@@ -87,7 +90,7 @@ struct ProjectView: View {
             .sheet(isPresented: $showBoard) {
                 TaskSheet(projectId: id, showLead: false) { taskId in
                     showBoard = false
-                    if let taskId { openRoute(.task(taskId)) }
+                    if let taskId, !store.plainTask(taskId) { openRoute(.task(taskId)) }
                 } close: {
                     showBoard = false
                 }
@@ -184,7 +187,8 @@ struct ProjectPills: View {
         let tasks = slice.ownTasks
         let apps = slice.apps
         let counts = TaskSheetLook.counts(tasks)
-        if !tasks.isEmpty || !apps.isEmpty {
+        // A plain chat (a bot with no repo) has no board: its work lives in the chat.
+        if (!tasks.isEmpty && !slice.plain) || !apps.isEmpty {
             HStack(spacing: 8) {
                 if let newest = apps.first {
                     Button { showApps = true } label: {
@@ -200,7 +204,7 @@ struct ProjectPills: View {
                     .accessibilityLabel("Apps: \(newest.title)\(apps.count > 1 ? ", \(apps.count - 1) more" : "")")
                     .sheet(isPresented: $showApps) { AppsSheet(projectId: projectId) }
                 }
-                if !tasks.isEmpty {
+                if !tasks.isEmpty, !slice.plain {
                     Button(action: openBoard) {
                         HStack(spacing: 6) {
                             Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.ink2).accessibilityHidden(true)

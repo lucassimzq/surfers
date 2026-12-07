@@ -82,7 +82,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
         computer: { label: 'Computer', words: 'open view tab sandbox browser', icon: 'screen' },
       };
       out.push({ id: 'view-chat', group: 'Go to', label: 'Chat', words: 'open view tab', icon: <Icon name="chat" size={16} />, run: () => onView('chat') });
-      for (const t of panelTabs()) {
+      for (const t of panelTabs(project || undefined)) {
         const g = goTab[t];
         out.push({ id: 'view-' + t, group: 'Go to', label: g.label, words: g.words, icon: <Icon name={g.icon} size={16} />, run: () => onView(t) });
       }

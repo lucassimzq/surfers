@@ -7,7 +7,7 @@
 // Run: npm run build && node test/live-reply-e2e.mjs   (or make live-reply-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
@@ -15,6 +15,10 @@ const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-live-'));
 const port = testPort(5800, 400);
+// A repo for Ana: only a crew with a repo has tasks that open (step 5).
+const dir = path.join(root, 'ana'); fs.mkdirSync(dir);
+const g = (...a) => execFileSync('git', a, { cwd: dir });
+g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
 const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1' };
 delete env.SURFERS_PARENT_PIPE; delete env.AO_PARENT_PIPE; // set when an agent of the app runs this; the server would quit at once
 const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -57,7 +61,7 @@ const watch = (page, sc) => page.evaluate((sc) => {
 }, sc);
 
 try {
-  const a = await call('POST', '/api/projects', { name: 'Ana', kind: 'bot', folders: [] });
+  const a = await call('POST', '/api/projects', { name: 'Ana', kind: 'bot', folders: [dir] });
   const b = await call('POST', '/api/projects', { name: 'Ben', kind: 'bot', folders: [] });
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
   page.on('pageerror', (e) => !/ResizeObserver loop/.test(e.message) && errors.push(e.message));

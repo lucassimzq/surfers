@@ -776,7 +776,7 @@ struct MessageFields: Decodable, Hashable {
     /// For role "assistant" in a bot's chat: this reply is about a task (a request it passed on, or its news).
     @Lenient var fromTask: FromTask? = nil
     /// For role "assistant" in a bot's own chat: the bot telling you its work is done or waits on you, written by the
-    /// Mac (CrewChat). Never unread: the task's own state counts it. Missing on older Macs.
+    /// Mac (CrewChat). Unread only in a plain chat (Unread); elsewhere the task's own state counts it. Missing on older Macs.
     @Lenient var news: CrewNews? = nil
     let at: Double
 }
@@ -788,7 +788,8 @@ struct FromTask: Decodable, Hashable {
 }
 
 /// Message.news: "done" when the work finished (text is its summary), "ask" when it waits on you (ask: the question's
-/// id, or "pick" when it waits on your pick of options it showed).
+/// id, or "pick" when it waits on your pick of options it showed), "said" in a plain chat (CrewChat.chatShape): what a
+/// task's turn ended on, in full, since there is no task to open.
 struct CrewNews: Decodable, Hashable {
     let kind: String
     var ask: String?

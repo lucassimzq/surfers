@@ -23,7 +23,7 @@ enum CrewChat {
         var runCards: Set<String> = []
         /// Task id → its "ask" news message that still waits on you. Its row points down to it instead of asking twice.
         var asking: [String: String] = [:]
-        /// Task id → its newest "done" news message: only that one offers the task's next steps.
+        /// Task id → its newest "done" or "said" news message: only that one offers the task's next steps.
         var latestDone: [String: String] = [:]
         /// Rows that carry the bot's face (heads), and "work-<your message id>" for loose work.
         var heads: Set<String> = []
@@ -116,7 +116,8 @@ enum CrewChat {
                 r.yours = m.id
             case "assistant":
                 if let news = m.news, let about = m.fromTask {
-                    if news.kind == "done" { r.latestDone[about.id] = m.id }
+                    // "said": in a plain chat, what the task's turn ended on. Its newest word offers the next steps too.
+                    if news.kind == "done" || news.kind == "said" { r.latestDone[about.id] = m.id }
                     else if news.kind == "ask" { r.asking[about.id] = stillAsks(m, byId[about.id]) ? m.id : nil }
                 } else if !r.yours.isEmpty, m.progress != true, m.fromTask == nil, said(m.text) {
                     r.replyTo[r.yours] = m.id
@@ -223,5 +224,79 @@ enum CrewChat {
     static func runSaid(_ t: AgentTask) -> String {
         let s = (t.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? t.line.trimmingCharacters(in: .whitespacesAndNewlines) : s
+    }
+}
+
+/// One crew, two chat shapes (owner's pick 2026-12-07, after studying Qoder's Projects and Bots): bots stay one kind,
+/// and the app picks how a bot's own chat reads from its folders.
+/// - plain, a bot with no repo: just replies. The work it started is one quiet line inside its reply, what that work
+///   says lands in the chat in full (Message.news "said", written by the Mac), and what it made (pages, images,
+///   forms) shows there too. No task to open.
+/// - work, a bot with a repo: rows that open the task, pull requests and the board, as before.
+/// Give a bot a repo and it gets tasks; take it away and its chat is plain again. Nobody picks a kind.
+/// Mirrors the Mac's app/src/shared/crew-chat.ts: keep both in step.
+extension CrewChat {
+    enum Shape: Equatable, Sendable { case plain, work }
+
+    /// How a bot's own chat reads: work once it has a repo to change, plain otherwise.
+    static func chatShape(_ p: Project?) -> Shape { chatShape(p?.folders) }
+    static func chatShape(_ folders: [Folder]?) -> Shape { (folders ?? []).contains { $0.isGit } ? .work : .plain }
+
+    /// Whether a task's work shows in its bot's own chat only: a plain chat, and work that speaks there (started from
+    /// a message of yours, or a routine run). Opening such a task opens the chat. Group thread work stays in its thread.
+    static func plainTask(_ t: AgentTask?, _ p: Project?) -> Bool {
+        guard let t, t.threadId == nil else { return false }
+        return (!(t.fromMessageId ?? "").isEmpty || !(t.routineId ?? "").isEmpty) && chatShape(p) == .plain
+    }
+
+    /// Roles from a task's own chat that show in a plain bot chat: what the work made for you. As in a group thread.
+    static let plainExtraRoles: Set<String> = ["artifact", "image", "form"]
+
+    /// A message of a task's own chat that a plain bot chat shows: a page with its file, an image, a form.
+    static func isPlainExtra(_ m: Message) -> Bool {
+        plainExtraRoles.contains(m.role) && (m.role != "artifact" || !(m.attachments ?? []).isEmpty)
+    }
+
+    /// What a bot's work made, from its tasks' own chats, oldest first (group thread work stays in its thread).
+    static func plainExtras(_ tasks: [AgentTask], messagesOf: (String) -> [Message]) -> [Message] {
+        var out: [Message] = []
+        for t in tasks where t.threadId == nil { out.append(contentsOf: messagesOf(t.id).filter(isPlainExtra)) }
+        // Stable, so two things made at the same moment keep the order they were made in.
+        return out.enumerated().sorted { a, b in a.element.at != b.element.at ? a.element.at < b.element.at : a.offset < b.offset }.map(\.element)
+    }
+
+    /// A plain chat as one list: the bot's own chat with what its work made put in by time. The chat's order is kept.
+    static func withExtras(_ chat: [Message], _ extras: [Message]) -> [Message] {
+        guard !extras.isEmpty else { return chat }
+        var out: [Message] = []
+        out.reserveCapacity(chat.count + extras.count)
+        var i = 0
+        for m in chat {
+            while i < extras.count, extras[i].at < m.at { out.append(extras[i]); i += 1 }
+            out.append(m)
+        }
+        out.append(contentsOf: extras[i...])
+        return out
+    }
+
+    /// The bot's plain speech about its work: what a task said ("said"), or its summary when it finished without a
+    /// word ("done").
+    static func plainSaid(_ m: Message) -> Bool {
+        guard m.fromTask != nil, let kind = m.news?.kind else { return false }
+        return kind == "said" || kind == "done"
+    }
+
+    /// What a task said last, in full: its newest reply that isn't a progress note. A plain chat shows a routine run by it.
+    static func lastSaid(_ taskMsgs: [Message]) -> String {
+        for m in taskMsgs.reversed() where m.role == "assistant" && !m.isProgressNote {
+            let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        return ""
+    }
+
+    /// Next steps that only make sense with a task to look at ("Mark it done"): a plain chat leaves them out.
+    static func plainSteps(_ steps: [NextStep]?) -> [NextStep] {
+        (steps ?? []).filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^mark (it |this )?(as )?(done|resolved)$"#, options: [.regularExpression, .caseInsensitive]) == nil }
     }
 }

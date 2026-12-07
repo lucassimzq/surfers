@@ -1,5 +1,5 @@
 import type { BotThreads } from './bot-threads.js';
-import type { Message, Task } from './types.js';
+import type { Message, Project, Task } from './types.js';
 
 /*
  * A crew's own chat reads like a friend talking to you (owner's pick 2026-12-07, "B + C mix"):
@@ -142,3 +142,66 @@ export function crewHeads(order: Message[], crew: CrewChat, tasks: Task[], hidde
   });
   return heads;
 }
+
+/*
+ * One crew, two chat shapes (owner's pick 2026-12-07, after studying Qoder's Projects and Bots): crew stay one kind,
+ * and the app picks how a crew's own chat reads from its folders.
+ * - 'plain', a crew with no repo: just replies. The work it started is one quiet line inside its reply, what that work
+ *   says lands in the chat in full (Message.news 'said', posted by the server), and what it made (pages, images,
+ *   forms) shows there too. No task to open, no task rows in the sidebar.
+ * - 'work', a crew with a repo: rows that open the task in the chat's place, pull requests and the board.
+ * Give a crew a repo and it gets tasks; take it away and its chat is plain again. Nobody picks a kind.
+ * Mirrored on the phone in Sources/Model/CrewChat.swift: keep both in step.
+ */
+export type ChatShape = 'plain' | 'work';
+
+/** How a crew's own chat reads: 'work' once it has a repo to change, 'plain' otherwise. */
+export const chatShape = (p: Pick<Project, 'folders'> | undefined): ChatShape => ((p?.folders || []).some((f) => f.isGit) ? 'work' : 'plain');
+
+/**
+ * Whether a task's work shows in its crew's own chat only: a plain chat, and work that speaks there (started from a
+ * message of yours, or a routine run). Opening such a task opens the chat. Group thread work stays in its thread.
+ */
+export const plainTask = (t: Pick<Task, 'threadId' | 'fromMessageId' | 'routineId'> | undefined, p: Pick<Project, 'folders'> | undefined): boolean =>
+  !!t && !t.threadId && (!!t.fromMessageId || !!t.routineId) && chatShape(p) === 'plain';
+
+/** Roles from a task's own chat that show in a plain crew chat: what the work made for you. As in a group thread. */
+export const PLAIN_EXTRA_ROLES: Message['role'][] = ['artifact', 'image', 'form'];
+
+/** What a crew's work made, from its tasks' own chats, oldest first (group thread work stays in its thread). */
+export function plainExtras(tasks: Task[], messagesOf: (taskId: string) => Message[]): Message[] {
+  const out: Message[] = [];
+  for (const t of tasks) {
+    if (t.threadId) continue;
+    for (const m of messagesOf(t.id)) if (PLAIN_EXTRA_ROLES.includes(m.role) && (m.role !== 'artifact' || m.attachments?.length)) out.push(m);
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** A plain chat as one list: the crew's own chat with what its work made put in by time. The chat's order is kept. */
+export function withExtras(chat: Message[], extras: Message[]): Message[] {
+  if (!extras.length) return chat;
+  const out: Message[] = [];
+  let i = 0;
+  for (const m of chat) {
+    while (i < extras.length && extras[i].at < m.at) out.push(extras[i++]);
+    out.push(m);
+  }
+  while (i < extras.length) out.push(extras[i++]);
+  return out;
+}
+
+/** The crew's plain speech about its work: what a task said ('said'), or its summary when it finished without a word ('done'). */
+export const plainSaid = (m: Pick<Message, 'news' | 'fromTask'>): boolean => !!m.fromTask && (m.news?.kind === 'said' || m.news?.kind === 'done');
+
+/** What a task said last, in full: its newest reply that isn't a progress note. A plain chat shows a routine run by it. */
+export function lastSaid(taskMsgs: Message[]): string {
+  for (let i = taskMsgs.length - 1; i >= 0; i--) {
+    const m = taskMsgs[i];
+    if (m.role === 'assistant' && !m.progress && m.text.trim()) return m.text.trim();
+  }
+  return '';
+}
+
+/** Next steps that only make sense with a task to look at ("Mark it done"): a plain chat leaves them out. */
+export const plainSteps = <T extends { label: string }>(steps: T[] | undefined): T[] => (steps || []).filter((s) => !/^mark (it |this )?(as )?(done|resolved)$/i.test(s.label.trim()));

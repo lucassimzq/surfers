@@ -33,7 +33,7 @@ export function boxMayTakeFocus(): boolean {
   return true;
 }
 
-/** Where you clicked last: with a task open beside the chat, the side you clicked is the one you're working in. */
+/** Where you clicked last: with a thread open beside the chat, the side you clicked is the one you're working in. */
 let clicked: Element | null = null;
 /** The chat, task or thread column a box or a click is in. */
 const column = (el: Element | null) => el?.closest('aside, main, .col') || null;

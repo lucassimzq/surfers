@@ -41,17 +41,14 @@ try {
   await box.fill('Fix the login button on Safari');
   await box.press('Enter');
 
-  // The task finishes Ready: its card in the lead chat says how far its list got, quietly.
-  // The task shows as a thread under the message that asked for it (a card when nothing of yours asked).
-  const card = page.locator('.task-card, .wrow').first();
-  await card.locator('.chip', { hasText: 'Ready' }).waitFor({ timeout: 20000 });
-  // How far its list got: the thread's progress pill (3/3), or the card's count (3 of 3).
-  assert.match(await card.locator('[data-cpill="done"], .card-count').first().innerText(), /^3( of |\/)3$/);
+  // The task finishes Ready: its row in the crew's reply shows the Ready icon and what it got done.
+  const card = page.locator('.wrow').first();
+  await card.locator('.sicon[aria-label="Ready"]').waitFor({ timeout: 20000 });
   await page.waitForTimeout(400);
   await shoot(page, 'lead-ready');
 
   // In the task: the Fixed and left card under the brief, and the Next card under the final reply. No Ready box, no Mark done.
-  await card.locator('.card-title, .g-replies').first().click();
+  await card.click();
   const list = page.locator('section.checklist');
   await list.waitFor();
   assert.equal(await list.locator('li.done').count(), 3);

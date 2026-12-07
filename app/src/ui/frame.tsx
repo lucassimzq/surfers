@@ -9,6 +9,7 @@ import type { Ctx } from './App';
 import { useEscape } from './escape';
 import { Icon, StatusIcon } from './ui';
 import { ProjectAvatar } from './avatar';
+import { chatShape } from '../shared/crew-chat';
 import { D, Glide, reduced } from './motion';
 import { onMenu, openMenu, type MenuItem } from './menu';
 import { BackButton, BoardList, resolveTask } from './views';
@@ -28,9 +29,9 @@ export type PanelTab = 'details' | 'board' | 'computer';
 
 const TAB_LABEL: Record<PanelTab, string> = { details: 'Details', board: 'Board', computer: 'Computer' };
 
-/** The panel's tabs. */
-export function panelTabs(): PanelTab[] {
-  return ['details', 'board', 'computer'];
+/** The panel's tabs. A plain chat (a crew with no repo, shared/crew-chat.ts) has no board: its work lives in the chat. */
+export function panelTabs(project?: Pick<Project, 'folders'>): PanelTab[] {
+  return project && chatShape(project) === 'plain' ? ['details', 'computer'] : ['details', 'board', 'computer'];
 }
 
 /** New things in Memory (a row in Details) you haven't opened: a dot on the tab, and on the pill while the panel is closed. */
@@ -184,7 +185,7 @@ export function SidePanel(props: {
     if (a && a !== document.body && !a.closest('.head-pill')) return;
     panelRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus({ preventScroll: true });
   }, [open, slid]);
-  const tabs = panelTabs();
+  const tabs = panelTabs(project);
   const tab = tabs.includes(props.tab) ? props.tab : 'details';
   const n = project.folders.length;
   const inGroups = (ctx.snap.groups || []).filter((g) => g.members.includes(project.id)).length;

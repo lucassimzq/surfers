@@ -36,11 +36,11 @@ import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
 import { replyText, chooseQuestion } from '../shared/reply-text';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
-import { CountPills, ComputerCard, PanelComputer, RepliesLine, SplitGutter, countsOf, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
+import { CountPills, ComputerCard, PanelComputer, RepliesLine, countsOf, useComputerExpiry } from './threads';
 import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
-import { crewHeads, crewChat, hushed, isRunCard } from '../shared/crew-chat';
+import { chatShape, crewHeads, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, plainTask, withExtras } from '../shared/crew-chat';
 import { CrewFace, LooseWork, NewsReply, RunDigest, RunMessage, WorkRows } from './crew-chat';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
@@ -58,6 +58,22 @@ function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
 
 // ---------- lead chat ----------
 
+/** A plain crew chat's messages: its own chat, with what its work made (pages, images, forms) put in by time. */
+function plainChat(snap: Ctx['snap'], projectId: string, own: Message[]): Message[] {
+  const extras = perList(snap.messages, 'plain-extras:' + projectId, () => plainExtras(snap.tasks.filter((t) => t.projectId === projectId), (id) => taskMessages(snap.messages, id)));
+  if (!extras.length) return own;
+  // The same list back while nothing in it changed, so the chat's own lists (its tail, what it hides) stay put.
+  const key = extras.map((m) => m.id).join(' ');
+  const was = plainKept.get(own);
+  if (was && was.key === key && was.extras.every((m, i) => m === extras[i])) return was.out;
+  const out = withExtras(own, extras);
+  plainKept.set(own, { key, extras, out });
+  return out;
+}
+const plainKept = new WeakMap<Message[], { key: string; extras: Message[]; out: Message[] }>();
+/** The tasks whose artifacts show in a plain chat, each once. */
+const madeBy = (chat: Message[]): string[] => perList(chat, 'made-by', () => [...new Set(chat.filter((m) => m.role === 'artifact' && m.taskId).map((m) => m.taskId!))]);
+
 // Memoised, with the window's stable Ctx: opening the side panel or a dialog doesn't render every message again.
 export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; project: Project; newSince?: number }) {
   countDraw('chat:' + project.id);
@@ -66,7 +82,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const sending = usePendingSends(chatKey, ctx.snap);
   // A turn that only started tasks keeps its reply (the crew answering you, with the work's rows in it), but not its
   // "Worked for …" row or notes (Message.quiet, shared/crew-chat.ts).
-  const lead = leadMessages(ctx.snap.messages, project.id);
+  // One crew, two chat shapes (shared/crew-chat.ts): with no repo the chat is plain. Its work is a quiet line in the
+  // reply, what the work says and makes shows right here, and there is no task to open.
+  const plain = chatShape(project) === 'plain';
+  const own = leadMessages(ctx.snap.messages, project.id);
+  const lead = plain ? plainChat(ctx.snap, project.id, own) : own;
   const loud = perList(lead, 'loud', () => (lead.some(hushed) ? lead.filter((m) => !hushed(m)) : lead));
   // A long chat works on its newest part only, and on more as you scroll up (useTail).
   const tail = useTail(chatKey, loud, newSince);
@@ -113,9 +133,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   // The crew's face goes on the first thing it says after you (or after a gap in time), as in a chat with a friend.
   const heads = crewHeads(arts.order.slice(from), crew, mineTasks, threads.hidden, (m, i) => !!stampBefore(arts.order, from + i) || m.id === lineBefore);
   const newsLatest = new Map<string, string>();
-  for (const m of msgs) if (m.news?.kind === 'done' && m.fromTask) newsLatest.set(m.fromTask.id, m.id);
+  for (const m of msgs) if ((m.news?.kind === 'done' || m.news?.kind === 'said') && m.fromTask) newsLatest.set(m.fromTask.id, m.id);
   const startThread = (id: string) => void ctx.run(async () => ctx.openTask((await api<Task>('POST', `/api/messages/${id}/thread`)).id));
   const threadAction = (m: Message) => {
+    // A plain chat has no threads to move a talk into.
+    if (plain) return undefined;
     const from = askedBy(msgs, m.id);
     if (!from || threads.under.has(from.id)) return undefined;
     return { label: m.role === 'user' ? 'Reply in thread' : 'Move to a thread', run: () => startThread(m.id) };
@@ -126,7 +148,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'user') {
       const loose = crew.loose.get(m.id);
       const you = <UserMessage key={m.id} m={m} className={fresh(m.id) + (isPendingId(m.id) ? ' pending' : '')} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} thread={isPendingId(m.id) ? undefined : threadAction(m)} mentions={crewNames} />;
-      return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} project={project} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} face={heads.has('work-' + m.id)} fresh={!!fresh(m.id)} />] : you;
+      return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} project={project} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} face={heads.has('work-' + m.id)} fresh={!!fresh(m.id)} plain={plain} />] : you;
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} onContinue={m.resume && m.id === resumeId && !project.leadBusy ? () => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: 'Continue where you left off.' })) : undefined} />;
@@ -144,8 +166,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       const t = ctx.snap.tasks.find((x) => x.id === m.cardTaskId);
       // A routine run speaks as the crew; a quiet one folds into the day's digest.
       if (isRunCard(m, t)) {
-        if (crew.folded.has(m.id)) return crew.digest.has(m.id) ? <RunDigest key={m.id} ctx={ctx} project={project} runs={crew.digest.get(m.id)!} face={heads.has(m.id)} fresh={!!fresh(m.id)} /> : null;
-        return <RunMessage key={m.id} ctx={ctx} project={project} t={t!} face={heads.has(m.id)} fresh={!!fresh(m.id)} />;
+        if (crew.folded.has(m.id)) return crew.digest.has(m.id) ? <RunDigest key={m.id} ctx={ctx} project={project} runs={crew.digest.get(m.id)!} face={heads.has(m.id)} fresh={!!fresh(m.id)} plain={plain} /> : null;
+        return <RunMessage key={m.id} ctx={ctx} project={project} t={t!} face={heads.has(m.id)} fresh={!!fresh(m.id)} plain={plain} />;
       }
       // Older Macs put a card here for a group thread's task too: that work shows in the thread only.
       if (!t || t.threadId) return null;
@@ -153,12 +175,26 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       // Always a pair, so the card isn't rebuilt when its tip comes or goes.
       return [<TaskCard key={m.id} ctx={ctx} task={t} fresh={!!fresh(m.id)} sent={m.cardSent} />, tip ? <Tip key={'tip-' + m.id} ctx={ctx} id={tip} task={t} /> : null];
     }
-    if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />;
     const sendStep = (step: string) => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: step }));
+    // In a plain chat, what the work said reads as any other reply of the crew: its words in full, its choice card,
+    // and the work's next steps under its latest word. What you tap goes in the chat, as if you had typed it.
+    if (plain && plainSaid(m)) {
+      const t = ctx.snap.tasks.find((x) => x.id === m.fromTask!.id);
+      const steps = t && t.status === 'ready' && newsLatest.get(t.id) === m.id && m.id === lastReply ? plainSteps(t.nextSteps) : [];
+      return (
+        <div key={m.id} className={'reply said' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id} data-said>
+          {heads.has(m.id) && <CrewFace project={project} />}
+          <Text text={m.text} reply onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} />
+          {steps.length > 0 && <div className="next news-next">{steps.map((s) => <button key={s.label} type="button" onClick={() => sendStep(s.label)} data-tip={s.line}>{s.label}</button>)}</div>}
+          <MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} />
+        </div>
+      );
+    }
+    if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} plain={plain} />;
     const onNext = m.id === lastReply ? sendStep : undefined;
     const work = crew.rows.get(m.id);
     const host = work ? askedBy(msgs, m.id)?.id || '' : '';
-    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply onNext={onNext} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} />{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} />}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
+    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply onNext={onNext} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} />{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -167,7 +203,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const ownFace = [project.name, project.avatar, project.face].join('\n');
   const crewFaces = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   const depsOf = (m: Message): unknown[] => {
-    const base = [m, fresh(m.id), ctx.taskId, ctx.acc];
+    const base = [m, fresh(m.id), ctx.taskId, ctx.acc, plain];
     const head = heads.has(m.id) || heads.has('work-' + m.id);
     const asks = (list: Task[] | undefined) => (list || []).map((t) => crew.asking.get(t.id));
     if (m.role === 'user') return [...base, !!threadAction(m), crewNames.join('\n'), ownFace, head, ...tasksOf(crew.loose.get(m.id)), ...asks(crew.loose.get(m.id)), ...(crew.loose.get(m.id) || []).map((t) => threads.sent.get(sentKey(m.id, t.id)))];
@@ -266,6 +302,10 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
         />
       </div>
       <ArtifactWindow chat={'lead:' + project.id} msgs={artMsgs} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
+      {/* A plain chat shows what its work made: each task's pages open from here, and notes on them go in this chat. */}
+      {plain && madeBy(lead).filter((id) => id !== ctx.taskId).map((id) => (
+        <ArtifactWindow key={id} chat={'task:' + id} msgs={taskMessages(ctx.snap.messages, id).filter((m) => m.role === 'artifact' || m.role === 'assistant')} snap={ctx.snap} onSend={(text) => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text }))} onLink={(u, w) => ctx.openLink(project.id, u, w)} />
+      ))}
       {/* The bot chat's PRs pill: direct open pull requests of the bot, with an optional "All open" toggle if group threads have others. */}
       <PrWorkspaceHost
         ctx={ctx}
@@ -1136,7 +1176,7 @@ export function lastSentId(msgs: Message[]): string {
 
 /**
  * A task in a chat, like a thread in a team chat: its title and status, what it's doing or asks, small count pills
- * for what it made, and a replies line. A click opens it in the panel on the right.
+ * for what it made, and a replies line. A click opens it in the chat's place.
  */
 /** The tag on a task the lead sent a message to rather than started (Message.cardSent). */
 function SentTag({ sent }: { sent: CardSent }) {
@@ -1342,10 +1382,12 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   const ref = useOutside(!!open, () => setOpen(''));
   const [shown, closing] = usePresence(open, 100);
   // A bot's work for a group thread shows in that thread only.
-  const tasks = ctx.snap.tasks.filter((t) => t.projectId === project.id && t.status !== 'done' && !t.threadId);
+  const going = ctx.snap.tasks.filter((t) => t.projectId === project.id && t.status !== 'done' && !t.threadId);
+  // Nor does the pill list work that lives in a plain chat (a crew with no repo): there is no task to open.
+  const tasks = going.filter((t) => !plainTask(t, project));
   const prs = projectDirectPrs(ctx.snap, project.id);
-  useComputerExpiry(tasks);
-  const livePc = !!project.computer && tasks.some((t) => usingComputer(t));
+  useComputerExpiry(going);
+  const livePc = !!project.computer && going.some((t) => usingComputer(t));
   const needs = tasks.some((t) => t.status === 'needs');
   return (
     <div className="pills" ref={ref}>
@@ -1579,22 +1621,22 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
 });
 
 /**
- * An open task: on the right of its bot's chat, or promoted to the left when an artifact opens beside it so you can
- * read and reply in the task while looking at what it made.
+ * An open task. It takes its crew's chat's place (owner's pick 2026-12-07): the whole chat area, with Back to the
+ * crew's chat in its header. What it made opens beside it, so you can read and reply while looking at it.
  */
-export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer, onLargeComputer, onClose }: {
+export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, onComputer, onLargeComputer, onClose }: {
   ctx: Ctx;
   stable: Ctx;
   taskId: string;
   computer?: boolean;
-  promoted?: boolean;
+  /** The side panel (Details, Board, Computer) is open beside the task; the pill opens and closes it. */
+  panelOpen?: boolean;
+  onPill?: () => void;
   onComputer?: (on: boolean) => void;
   onLargeComputer?: () => void;
   onClose: () => void;
 }) {
   const t = ctx.snap.tasks.find((x) => x.id === taskId);
-  const [width, setWidth] = usePanelWidth();
-  const panelRef = useRef<HTMLElement>(null);
   const project = t ? ctx.snap.projects.find((p) => p.id === t.projectId) : undefined;
   const showComputer = !!(computer && project);
   useEffect(() => () => closeArtifactFor('task:' + taskId), [taskId]);
@@ -1606,27 +1648,34 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
   const agent = t.agent || 'claude';
   return (
     <>
-      {!promoted && <SplitGutter panelRef={panelRef} width={width} onWidth={setWidth} />}
-      <aside ref={panelRef} className={'g-panel task-panel' + (promoted ? ' g-promoted' : '')} style={promoted ? undefined : panelStyle(width)} aria-label={'Task: ' + t.title}>
+      <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
+        {/* Like its crew's chat header: Back on the left, a centred pill that opens the side panel, More on the right. */}
         <header className="g-phead" data-tauri-drag-region={drag('deep')}>
+        <div className="head-side">
         {showComputer ? (
           <button className="iconbtn" aria-label="Back to the task" data-tip="Back to the task" onClick={() => onComputer?.(false)}>
             <Icon name="back" size={16} />
           </button>
-        ) : promoted && project ? (
+        ) : project ? (
           <button className="g-back" aria-label={`Back to ${project.name}`} data-tip={`Back to ${project.name}  ${keys('⌘[')}`} onClick={onClose}>
             <Icon name="back" size={16} />
             <span>{project.name}</span>
           </button>
         ) : null}
-        <span className="g-ptitle">
+        </div>
+        <button
+          className="g-ptitle task-pill"
+          aria-label={showComputer ? project.name + "'s computer" : `${t.title}, ${STATUS_LABEL[t.status]}, ${agentLabel(agent)}, crew member settings`}
+          aria-expanded={!!panelOpen}
+          aria-controls="side-panel"
+          onClick={onPill}
+          onContextMenu={onMenu(() => taskMenu(ctx, t))}
+        >
+          {!showComputer && <span className="g-pmeta"><StatusIcon status={t.status} /></span>}
           <b>{showComputer ? project.name + "'s computer" : t.title}</b>
-          <span className="g-pmeta">
-            <StatusIcon status={t.status} />
-            {STATUS_LABEL[t.status]}
-            <span> · {agentLabel(agent)}</span>
-          </span>
-        </span>
+          {!showComputer && <span className="head-at">{'· ' + STATUS_LABEL[t.status]}</span>}
+        </button>
+        <div className="head-side head-end">
         {t.status !== 'done' && (
           <button
             className="iconbtn"
@@ -1643,11 +1692,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, promoted, onComputer,
             <Icon name="more" size={16} />
           </button>
         )}
-        {!promoted && (
-          <button className="iconbtn" aria-label="Close task" data-tip="Close  Esc" onClick={onClose}>
-            <Icon name="close" size={16} />
-          </button>
-        )}
+        </div>
       </header>
       {showComputer ? (
         <PanelComputer ctx={ctx} bot={project} tasks={[t]} onLarge={onLargeComputer} />
@@ -2131,12 +2176,13 @@ function BoardEmpty({ ctx, project }: { ctx: Ctx; project: Project }) {
 // ---------- right-click menus ----------
 
 /** The menu for a task, wherever it shows: sidebar, chat card, Board, Tasks popover. */
-export function taskMenu(ctx: Ctx, t: Task): MenuItem[] {
+export function taskMenu(ctx: Ctx, t: Task, plain = false): MenuItem[] {
   const running = t.busy || t.status === 'working' || (t.status === 'needs' && !!t.question && t.question.kind !== 'error');
   const hasFolder = t.worktrees.some((w) => !w.merged);
   const live = t.worktrees.find((w) => !w.merged && !w.removed && !w.inPlace);
   return [
-    { label: 'Open', run: () => ctx.openTask(t.id) },
+    // A plain chat has no task to open; its steps are still there for the curious.
+    { label: plain ? 'Show the steps' : 'Open', run: () => ctx.openTask(t.id, plain ? { steps: true } : undefined) },
     '-',
     ...(t.worktrees.length ? [{ label: 'Copy branch name', run: () => void copyText(live?.branch || t.worktrees.find((w) => !w.inPlace)?.branch || t.branch) }] : []),
     ...(hasFolder ? [{ label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),

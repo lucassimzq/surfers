@@ -1,17 +1,20 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { botThreads } from '../src/shared/bot-threads';
-import { crewChat, crewHeads, digestLine, hushed, stillAsks, stripBlocks } from '../src/shared/crew-chat';
-import { leadUnread } from '../src/shared/unread';
-import type { Message, Task } from '../src/shared/types';
+import { chatShape, crewChat, crewHeads, digestLine, hushed, lastSaid, plainExtras, plainSaid, plainSteps, plainTask, stillAsks, stripBlocks, withExtras } from '../src/shared/crew-chat';
+import { leadUnread, projectUnread } from '../src/shared/unread';
+import type { Message, Project, Task } from '../src/shared/types';
+import { leadSystem, plainTaskRules } from '../src/server/prompts';
 
 const msg = (id: string, role: Message['role'], text = '', extra: Partial<Message> = {}): Message => ({ id, projectId: 'p', role, text, at: 0, ...extra }) as Message;
 const task = (id: string, extra: Partial<Task> = {}): Task => ({ id, projectId: 'p', title: id, status: 'working', ...extra }) as Task;
+const REPO = { path: '/r', name: 'r', isGit: true, host: 'none' as const };
 const layout = (msgs: Message[], tasks: Task[], dayOf?: (at: number) => string) => crewChat(msgs, tasks, botThreads(msgs, tasks), dayOf);
 
 describe('a crew chat that talks like a friend', () => {
@@ -85,9 +88,73 @@ describe('a crew chat that talks like a friend', () => {
   });
 
   it("doesn't count the crew's news as unread: the task's own state does", () => {
-    const p = { id: 'p', seenAt: 0 } as never;
+    const p = { id: 'p', seenAt: 0, folders: [REPO] } as never;
     const msgs = [msg('u', 'user', 'go', { at: 1 }), msg('n', 'assistant', 'Done.', { at: 2, news: { kind: 'done' }, fromTask: { id: 't', title: 't' } })];
     expect(leadUnread(p, msgs)).toBe(0);
+  });
+});
+
+describe('one crew, two chat shapes', () => {
+  it('is plain until the crew has a repo, and plain again without it', () => {
+    expect(chatShape({ folders: [] })).toBe('plain');
+    expect(chatShape({ folders: [{ ...REPO, isGit: false, canChange: true }] })).toBe('plain');
+    expect(chatShape({ folders: [{ ...REPO, isGit: false }, REPO] })).toBe('work');
+    expect(chatShape(undefined)).toBe('plain');
+  });
+
+  it('keeps a plain crew\'s work in its chat: opening it opens the chat, but not group work or a loose card', () => {
+    const plain = { folders: [] };
+    expect(plainTask(task('t', { fromMessageId: 'u' }), plain)).toBe(true);
+    expect(plainTask(task('t', { routineId: 'r' }), plain)).toBe(true);
+    expect(plainTask(task('t', { fromMessageId: 'u', threadId: 'th' }), plain)).toBe(false);
+    expect(plainTask(task('t'), plain)).toBe(false);
+    expect(plainTask(task('t', { fromMessageId: 'u' }), { folders: [REPO] })).toBe(false);
+  });
+
+  it('brings what the work made into the chat by time, and leaves the chat\'s own order alone', () => {
+    const chat = [msg('u', 'user', 'find seats', { at: 10 }), msg('a', 'assistant', 'On it.', { at: 20 }), msg('n', 'assistant', 'Two options.', { at: 40 })];
+    const mine: Record<string, Message[]> = {
+      t1: [msg('x1', 'assistant', 'thinking', { taskId: 't1', at: 25 }), msg('page', 'artifact', 'Seats', { taskId: 't1', at: 30, attachments: [{ name: 'seats.html' }] as never }), msg('empty', 'artifact', 'No file', { taskId: 't1', at: 31 }), msg('form', 'form', '', { taskId: 't1', at: 50 })],
+      th: [msg('gp', 'artifact', 'Group page', { taskId: 'th', at: 15, attachments: [{ name: 'g.html' }] as never })],
+    };
+    const extras = plainExtras([task('t1', { fromMessageId: 'u' }), task('th', { threadId: 'thread' })], (id) => mine[id] || []);
+    expect(extras.map((m) => m.id)).toEqual(['page', 'form']);
+    expect(withExtras(chat, extras).map((m) => m.id)).toEqual(['u', 'a', 'page', 'n', 'form']);
+    expect(withExtras(chat, [])).toBe(chat);
+  });
+
+  it('reads what the work said as the crew\'s own reply, and counts it as unread in a plain chat only', () => {
+    const said = msg('n', 'assistant', 'Two options.', { at: 2, news: { kind: 'said' }, fromTask: { id: 't', title: 't' } });
+    const ask = msg('q', 'assistant', 'Which one?', { at: 3, news: { kind: 'ask', ask: 'q1' }, fromTask: { id: 't', title: 't' } });
+    expect(plainSaid(said)).toBe(true);
+    expect(plainSaid(ask)).toBe(false);
+    const msgs = [msg('u', 'user', 'go', { at: 1 }), said, ask];
+    const ready = [task('t', { status: 'ready', readyAt: 5, seenAt: 0 })];
+    const plain = { id: 'p', seenAt: 0, folders: [] } as never;
+    const work = { id: 'p', seenAt: 0, folders: [REPO] } as never;
+    // Plain: the reply counts, the Ready task nobody can open doesn't. Work: the other way round.
+    expect(projectUnread(plain, { messages: msgs, tasks: ready })).toBe(1);
+    expect(projectUnread(work, { messages: msgs, tasks: ready })).toBe(1);
+    expect(leadUnread(work, msgs)).toBe(0);
+    expect(projectUnread(plain, { messages: msgs.slice(0, 1), tasks: ready })).toBe(0);
+  });
+
+  it('tells a plain crew to talk, not to point at tasks, and its work that its last reply is what you read', () => {
+    const base = { id: 'p', name: 'Movie', job: 'Help with movies', face: 'a', folders: [], pending: [] } as never as Project;
+    const plain = leadSystem(base, '');
+    expect(plain).toContain('This chat is plain');
+    expect(plain).not.toContain('its card under their message says it');
+    const work = leadSystem({ ...base, folders: [REPO] } as never, '');
+    expect(work).toContain('its card under their message says it');
+    expect(work).not.toContain('This chat is plain');
+    expect(plainTaskRules(base)).toContain("posted in that chat under Movie's name");
+  });
+
+  it('shows a routine run by its last words, and leaves out steps that need a task to look at', () => {
+    expect(lastSaid([msg('a', 'assistant', 'Checking…', { progress: true } as never), msg('b', 'assistant', 'Found 3 deals.'), msg('c', 'run')])).toBe('Found 3 deals.');
+    expect(lastSaid([])).toBe('');
+    expect(plainSteps([{ label: 'Mark it done' }, { label: 'Book the IMAX one' }, { label: 'Mark as resolved' }]).map((s) => s.label)).toEqual(['Book the IMAX one']);
+    expect(plainSteps(undefined)).toEqual([]);
   });
 });
 
@@ -112,7 +179,11 @@ describe('crew news on the server', () => {
   });
 
   it('tells you in the crew chat when work you asked for is done', async () => {
-    const p = await api('POST', '/api/projects', { name: 'P' });
+    const repo = path.join(tmp, 'repo');
+    fs.mkdirSync(repo);
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'start'], { cwd: repo });
+    const p = await api('POST', '/api/projects', { name: 'P', folders: [repo] });
     await api('POST', `/api/projects/${p.id}/messages`, { text: 'build it' });
     await app.orch.idle();
     const st = await api('GET', '/api/state');
@@ -122,6 +193,54 @@ describe('crew news on the server', () => {
     expect(news).toHaveLength(1);
     expect(news[0]).toMatchObject({ role: 'assistant', news: { kind: 'done' }, fromTask: { id: t.id } });
     expect(news[0].text.trim().length).toBeGreaterThan(0);
+  });
+
+  it('puts what the work said in a plain chat in full, once, with no summary on top', async () => {
+    // No repo: the chat is plain, and there is no task to open.
+    const p = await api('POST', '/api/projects', { name: 'P' });
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'build it' });
+    await app.orch.idle();
+    const st = await api('GET', '/api/state');
+    const t = st.tasks.find((x: any) => x.projectId === p.id);
+    expect(['ready', 'done']).toContain(t.status);
+    const news = st.messages.filter((m: any) => m.projectId === p.id && !m.taskId && m.news);
+    expect(news).toHaveLength(1);
+    expect(news[0]).toMatchObject({ role: 'assistant', news: { kind: 'said' }, fromTask: { id: t.id } });
+    // Its words are the task's own last reply, not the short summary.
+    const last = st.messages.filter((m: any) => m.taskId === t.id && m.role === 'assistant' && !m.progress && m.text.trim()).pop();
+    expect(news[0].text).toBe(last.text);
+    // The crew's own chat counts it as a reply you haven't read; the Ready task itself doesn't count.
+    expect(projectUnread({ ...st.projects.find((x: any) => x.id === p.id), seenAt: 0 }, st)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('falls back to the summary in a plain chat when the turn ends without a word', async () => {
+    const p = await api('POST', '/api/projects', { name: 'P' });
+    const orch = app.orch as any;
+    const you = orch.addMessage({ projectId: p.id, role: 'user', text: 'tidy up' });
+    const t = { id: 't_y', projectId: p.id, title: 'Tidy up', status: 'working', steps: [], worktrees: [], fromMessageId: you.id, createdAt: Date.now(), updatedAt: Date.now() };
+    orch.data.tasks.push(t);
+    // Mid-turn (the task is running): the summary waits for the turn to end.
+    orch.aborts.set('task:t_y', new AbortController());
+    expect(orch.crewNews(t, 'done', 'Tidied 3 lists.')).toBe(true);
+    expect(orch.data.messages.filter((m: Message) => m.news)).toHaveLength(0);
+    orch.aborts.delete('task:t_y');
+    // The turn ended with no reply: the summary goes up. Sent back for its options or stopped: nothing does.
+    orch.plainReply(t, undefined, false);
+    const news = orch.data.messages.filter((m: Message) => m.news);
+    expect(news).toHaveLength(1);
+    expect(news[0]).toMatchObject({ text: 'Tidied 3 lists.', news: { kind: 'done' }, fromTask: { id: 't_y' } });
+    orch.aborts.set('task:t_y', new AbortController());
+    orch.crewNews(t, 'ask', 'Which list first?', 'pick');
+    orch.aborts.delete('task:t_y');
+    orch.plainReply(t, undefined, true);
+    expect(orch.data.messages.filter((m: Message) => m.news)).toHaveLength(1);
+    // With a reply, the reply goes up and a pick asked after it says nothing more.
+    orch.plainReply(t, { id: 'm_r', projectId: p.id, taskId: 't_y', role: 'assistant', text: 'Pick a list:\n\n> [!CHOOSE] Which first?\n> - A · Groceries', at: Date.now() }, false);
+    expect(orch.crewNews(t, 'ask', 'Which first?', 'pick')).toBe(true);
+    const all = orch.data.messages.filter((m: Message) => m.news);
+    expect(all).toHaveLength(2);
+    expect(all[1]).toMatchObject({ news: { kind: 'said' }, fromTask: { id: 't_y' } });
+    expect(all[1].text).toContain('[!CHOOSE]');
   });
 
   it('asks in the crew chat when that work waits on you, and only for real questions', async () => {
