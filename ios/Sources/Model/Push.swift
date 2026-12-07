@@ -77,12 +77,20 @@ enum Push {
         let peers: [String: String]
     }
 
+    /// Who a notification is from: the crew member's name and cat id (Avatars.swift).
+    struct Sender: Equatable {
+        let name: String
+        let avatar: String
+    }
+
     /// What a sealed alert opens to (docs/phone-api.md, "What the phone opens").
     struct OpenedAlert {
         let title: String
         let body: String
         let category: String
         let threadId: String
+        /// The crew member it's from (sealed notify.sender, newer Macs): shown as a message from them, with their face.
+        var sender: Sender? = nil
         /// The inner "surfers" (or "ao") dictionary, placed into userInfo["surfers"] by the extension so taps and
         /// buttons read it.
         let inner: [String: Any]
@@ -111,7 +119,11 @@ enum Push {
               let inner = part(j) else { return nil }
         let category = j["category"] as? String ?? ""
         let threadId = j["threadId"] as? String ?? ""
-        return OpenedAlert(title: title, body: body, category: category, threadId: threadId, inner: inner)
+        var sender: Sender?
+        if let s = j["sender"] as? [String: Any], let name = s["name"] as? String, !name.isEmpty {
+            sender = Sender(name: name, avatar: s["avatar"] as? String ?? "")
+        }
+        return OpenedAlert(title: title, body: body, category: category, threadId: threadId, sender: sender, inner: inner)
     }
 
     /// Reads a clear push: either already plain (tests / legacy) or sealed from the relay (t == "clear").

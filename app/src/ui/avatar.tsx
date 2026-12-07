@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import {
-  AVATAR_ACCESSORIES,
   AVATAR_IDS,
   accessoryOf,
   avatarName,
@@ -131,32 +130,3 @@ export function AvatarGrid({
   );
 }
 
-/** Mix-and-match surfer accessory strip, previewed live on the chosen cat breed. */
-export function AccessoryGrid({
-  avatar,
-  value,
-  onPick,
-}: {
-  avatar: AvatarId;
-  value: AvatarAccessoryId;
-  onPick: (a: AvatarAccessoryId) => void;
-}) {
-  return (
-    <div className="acc-strip" role="radiogroup" aria-label="Accessory">
-      {AVATAR_ACCESSORIES.map((acc) => (
-        <button
-          key={acc.id}
-          type="button"
-          role="radio"
-          aria-checked={acc.id === value}
-          className={'acc-opt' + (acc.id === 'none' ? ' plain' : '')}
-          aria-label={acc.name}
-          onClick={() => onPick(acc.id)}
-        >
-          {acc.id !== 'none' && <Avatar id={avatar} accessory={acc.id} size={22} noBlink />}
-          <span>{acc.name}</span>
-        </button>
-      ))}
-    </div>
-  );
-}

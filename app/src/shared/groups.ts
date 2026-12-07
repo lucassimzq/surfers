@@ -46,11 +46,6 @@ export function threadStatus(th: Thread, tasks: Task[]): TaskStatus {
   return 'done';
 }
 
-/** A thread's status in the group's terms for the sidebar row: the worst of its threads that aren't Resolved. */
-export function groupNeeds(g: Pick<Group, 'id'>, threads: Thread[], tasks: Task[]): boolean {
-  return threads.some((th) => th.groupId === g.id && threadStatus(th, tasks) === 'needs');
-}
-
 /** "Launch the pricing page" from "Let's launch the new pricing page on Friday. We need…": the first sentence, short. */
 export function threadTitle(text: string, names: string[] = []): string {
   let t0 = text;
@@ -158,10 +153,6 @@ export function threadMessages(th: Pick<Thread, 'id'>, messages: Message[]): Mes
 /** Thread replies after you last opened it, from the group or its bots. Counts the same things as "5 replies" (plan cards and the like aren't replies), so the badge never outnumbers it. */
 export function threadUnread(th: Thread, messages: Message[]): number {
   return messages.filter((m) => m.threadId === th.id && m.role === 'assistant' && m.at > (th.seenAt || 0)).length;
-}
-
-export function groupUnread(g: Group, threads: Thread[], messages: Message[]): number {
-  return threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, messages), 0);
 }
 
 /*

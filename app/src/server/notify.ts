@@ -19,6 +19,7 @@ import type { Message, Project, Snapshot, Task, TaskStatus } from '../shared/typ
 import { chooseQuestion, replyLines, replyText } from '../shared/reply-text.js';
 import { taskUnread } from '../shared/unread.js';
 import type { PushNote } from './phone-push.js';
+import { avatarOf } from '../shared/avatars.js';
 
 export const GROUP_MS = 2500;
 export const AWAY_CHECK_MS = 60_000;
@@ -79,7 +80,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     if (m.role === 'user' || (m.role === 'assistant' && !m.progress && !m.quiet)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
     if (m.role === 'form') forms.set(m.id, m);
   }
-  const base = (p: Project) => ({ projectId: p.id, projectName: p.name });
+  const base = (p: Project) => ({ projectId: p.id, projectName: p.name, sender: { name: p.name, avatar: avatarOf(p) } });
 
   for (const t of data.tasks) {
     const p = projects.get(t.projectId);
@@ -254,7 +255,7 @@ export class Notifier {
     } else {
       const kind = things.some((t) => t.kind === 'needs') ? 'needs' : things.some((t) => t.kind === 'ready') ? 'ready' : 'done';
       // Several at once get no buttons: Allow or Merge would be a guess about which one.
-      note = { id: `group:${projectId}:${Date.now().toString(36)}`, kind, category: kind === 'needs' ? 'NEEDS' : 'DONE', projectId, title: things[0].projectName, body: groupBody(things) };
+      note = { id: `group:${projectId}:${Date.now().toString(36)}`, kind, category: kind === 'needs' ? 'NEEDS' : 'DONE', projectId, title: things[0].projectName, body: groupBody(things), ...(things[0].sender ? { sender: things[0].sender } : {}) };
     }
     this.shown.set(note.id, { note, covers: new Set(things.map((t) => t.key)), pushed: false });
     for (const t of things) this.byThing.set(t.key, note.id);

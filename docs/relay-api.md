@@ -164,7 +164,7 @@ The iPhone's notification service extension opens `sealed` and replaces the titl
 
 | `t` | Fields |
 |---|---|
-| `notify` | `title`, `body`, `category` (`NEEDS_PERMISSION`, `NEEDS`, `READY`, `DONE`, the notification category for the buttons), `threadId` (the project id), `ao: { kind, projectId, taskId?, askId?, id }` |
+| `notify` | `title`, `body`, `category` (`NEEDS_PERMISSION`, `NEEDS`, `READY`, `DONE`, the notification category for the buttons), `threadId` (the project id), `sender?: { name, avatar }` (the bot and its cat, for the phone's message-style notification), `ao: { kind, projectId, taskId?, askId?, id }` |
 | `clear` | `ids`: notification ids (`ao.id` of earlier alerts) to remove from Notification Center, at most 20 per push |
 
 What the relay and Apple still see: that something was sent, when, to which device, the badge number and the collapse id (a hash of `ao.id`, nothing readable).

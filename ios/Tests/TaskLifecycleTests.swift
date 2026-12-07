@@ -81,6 +81,7 @@ final class TaskLifecycleTests: XCTestCase {
     func testReopenedLineIsQuiet() {
         XCTAssertTrue(HairlineNote.shows(message("1", "system", "Reopened")))
         XCTAssertTrue(HairlineNote.shows(message("1", "system", "Reopened · new branch fix/a from main")))
+        XCTAssertTrue(HairlineNote.shows(message("1", "system", "Picked up again · new branch fix/a-2 from main")))
         XCTAssertFalse(HairlineNote.shows(message("1", "system", "Reopening soon")))
         XCTAssertFalse(HairlineNote.shows(message("1", "assistant", "Reopened")))
     }

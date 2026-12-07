@@ -236,11 +236,6 @@ export function gitBash(): string | undefined {
   return bashFound;
 }
 
-/** For tests: forget where bash was found. */
-export function forgetGitBash() {
-  bashFound = null;
-}
-
 /**
  * How to run a command line the way you would in your own terminal. On a Mac that's your login shell, which
  * brings your PATH (apps opened from Finder don't get it). On Windows it's Git Bash when it's installed, since
@@ -391,11 +386,6 @@ let gitFound: string | undefined;
 export function gitProgram(): string {
   if (!isWin) return 'git';
   return (gitFound ||= findProgramFile('git')) || 'git';
-}
-
-/** A tool's output as its lines with something on them. Windows tools end lines with \r\n. */
-export function textLines(out: string): string[] {
-  return out.split(/\r?\n/).filter((l) => l.trim());
 }
 
 /**

@@ -1,6 +1,6 @@
 // Sending a message from the end of a chat never moves it up: the view ends at the very end, on your message and
 // then the reply. Every way of sending is tried, in the lead chat and in a task: Enter, the Send button, a decision
-// card, a Next step, writing while the agent is still working, writing under a "N new" line, and writing to a Done task.
+// card, a Next step, writing while the agent is still working, writing under a "N new" line, and writing to a merged task.
 // Runs the built app on the fake engine in WebKit (what the Mac app runs in), or BROWSER=chrome.
 // The test serves a long lead chat and a long task chat on top of the real state, as chat-scroll-e2e does.
 // Run: npm run build && node test/chat-send-e2e.mjs   (or make chat-send-e2e). TRACE=1 prints what moved the chat.
@@ -236,11 +236,12 @@ try {
     await page.waitForTimeout(150);
     await taskBox.fill('and the footer'); await taskBox.press('Enter');
   }, { done: taskDone });
-  // Merged, so Resolved by itself. Writing to it reopens it: a "Reopened" line, a new branch, Working again.
+  // Merged, so it stays Ready, settled as merged. Writing to it picks it up again: a "Picked up again" line, a new branch, Working again.
   await call('POST', `/api/tasks/${task.id}/merge`);
-  await chip('Resolved');
-  await sending('task: writing to a Resolved task', taskSc, async () => { await taskBox.fill('One more thing: fix the footer link'); await taskBox.press('Enter'); }, { done: async () => { await page.locator('[aria-label="Task"] .sys-mid', { hasText: 'Reopened' }).waitFor({ timeout: 20000 }); await taskDone(); } });
-  res.reopened = await page.locator('[aria-label="Task"] .sys-mid', { hasText: 'Reopened' }).count();
+  assert.equal((await call('GET', '/api/state')).tasks.find((x) => x.id === task.id)?.settled?.kind, 'merged');
+  await chip('Ready');
+  await sending('task: writing to a merged task', taskSc, async () => { await taskBox.fill('One more thing: fix the footer link'); await taskBox.press('Enter'); }, { done: async () => { await page.locator('[aria-label="Task"] .sys-mid', { hasText: 'Picked up again' }).waitFor({ timeout: 20000 }); await taskDone(); } });
+  res.reopened = await page.locator('[aria-label="Task"] .sys-mid', { hasText: 'Picked up again' }).count();
 } catch (e) { if (process.env.SHOTS) await browser.contexts()[0]?.pages()[0]?.screenshot({ path: path.join(process.env.SHOTS, 'chat-send-failed.png') }); console.log(JSON.stringify(res, null, 1)); throw e; } finally { await browser.close(); server.kill(); }
 console.log(JSON.stringify(res, null, 1));
 assert.deepEqual(fails, [], 'sending stays at the end:\n' + fails.join('\n'));
@@ -248,5 +249,5 @@ assert.equal(res.shortNew.lines, 1, 'the "N new" line shows after coming back');
 assert.ok(res.shortNew.gap <= 1, 'a short unread reply leaves the chat at the end');
 assert.ok(res.tallNew.lines === 1 && res.tallNew.gap > 300, 'coming back to an unread reply taller than the view starts at its "N new" line');
 assert.equal(res.newLineAfterSending, 0, 'the "N new" line goes once you write back');
-assert.ok(res.reopened >= 1, 'writing to the Done task reopened it');
+assert.ok(res.reopened >= 1, 'writing to the merged task picked it up again');
 console.log(`Sending keeps the chat at the end (${engine}).`);

@@ -202,57 +202,6 @@ struct ProjectPills: View {
     }
 }
 
-/// Every task of a project, grouped by where it stands, as on the Mac: Working, Needs you, Ready, Resolved.
-/// Each card is the title and one short line; Resolved shows the newest ten until you ask for all.
-@MainActor
-struct Board: View {
-    @Environment(AppStore.self) private var store
-    let projectId: String
-    var askInChat: () -> Void = {}
-    @State private var allResolved = false
-
-    var body: some View {
-        let tasks = store.index.project(projectId).ownTasks
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                ForEach(BoardLook.columns, id: \.self) { kind in
-                    let rows = tasks.filter { $0.status == kind.raw }.sorted { $0.updatedAt > $1.updatedAt }
-                    if !rows.isEmpty {
-                        let cut = kind == .resolved && !allResolved && rows.count > BoardLook.resolvedLimit
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                StatusIcon(status: kind.raw).accessibilityHidden(true)
-                                Text(kind.word).font(.subheadline.weight(.semibold))
-                                Text("\(rows.count)").font(.subheadline).foregroundStyle(Theme.ink3)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.horizontal, 4)
-                            ForEach(cut ? Array(rows.prefix(BoardLook.resolvedLimit)) : rows) { task in
-                                NavigationLink(value: Route.task(task.id)) { BoardCard(task: task) }
-                                    .buttonStyle(CardPress(radius: 14))
-                            }
-                            if cut {
-                                Button("Show all \(rows.count)") { withAnimation(.snappy) { allResolved = true } }
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(Theme.ink2)
-                                    .padding(.horizontal, 4)
-                                    .padding(.top, 2)
-                            }
-                        }
-                    }
-                }
-                if tasks.isEmpty, let project = store.project(projectId) {
-                    BoardEmpty(project: project, askInChat: askInChat)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-    }
-}
-
 /// One task on the board: optional project tag (on the global Tasks tab), its title (two lines at most),
 /// one short meta line, unread badge or "Here" label, and a quick Resolve button on Ready cards.
 @MainActor

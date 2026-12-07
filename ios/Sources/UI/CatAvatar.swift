@@ -134,8 +134,6 @@ private struct CatPalette {
             return CatPalette(coat: Color(hex: 0xCC724C), ear: Color(hex: 0xF2CEAC), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x733520))
         case "snow-white":
             return CatPalette(coat: .white, ear: Color(hex: 0xF5B7C0), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xEC99A6))
-        case "captain":
-            return CatPalette(coat: Color(hex: 0x9A9FA8), ear: Color(hex: 0xDFB8C0), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x6F646B))
         default:
             return CatPalette(coat: Color(hex: 0x8E9BB0), ear: Color(hex: 0xC7BAC3), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x4E586B))
         }
@@ -337,10 +335,6 @@ private enum CatVector {
             drawEarTips(in: &ctx, color: Color(hex: 0x853B20))
             ctx.fill(ellipse(68, 82.5, 23.5, 15), with: .color(Color(hex: 0xE9BA91)))
             ctx.fill(ellipse(68.5, 89.5, 14.5, 8.5), with: .color(Color(hex: 0xF9EBD9)))
-
-        case "captain":
-            drawTabbyStripes(in: &ctx, color: Color(hex: 0x4F545E))
-            ctx.fill(ellipse(68, 85, 20, 12.5), with: .color(Color(hex: 0xE8EBF0)))
 
         default:
             break

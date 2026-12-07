@@ -16,7 +16,6 @@ export function formatBytes(n: number): string {
 const TIME = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
 const DAY_MONTH = new Intl.DateTimeFormat([], { day: 'numeric', month: 'short' });
 const WEEKDAY = new Intl.DateTimeFormat([], { weekday: 'long' });
-const WEEKDAY_SHORT = new Intl.DateTimeFormat([], { weekday: 'short' });
 
 /** "8:41 AM" in the Mac's own way of writing times. */
 export const timeOf = (ts: number | Date): string => TIME.format(ts);
@@ -24,8 +23,6 @@ export const timeOf = (ts: number | Date): string => TIME.format(ts);
 export const dayMonthOf = (ts: number | Date): string => DAY_MONTH.format(ts);
 /** "Tuesday". */
 export const weekdayOf = (ts: number | Date): string => WEEKDAY.format(ts);
-/** "Tue". */
-export const weekdayShortOf = (ts: number | Date): string => WEEKDAY_SHORT.format(ts);
 /** The same calendar day, in local time. */
 export function sameDay(a: number | Date, b: number | Date): boolean {
   const x = new Date(a);

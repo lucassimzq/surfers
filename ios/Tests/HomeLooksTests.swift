@@ -2,12 +2,8 @@ import XCTest
 @testable import Surfers
 
 /// Words and small layout rules on Home and around the message box: the Tasks tab's line, the grey words in an empty
-/// message box, Home's compact question card, what a held row offers, and when a bubble says its own time.
+/// message box, Home's compact question card, and when a bubble says its own time.
 final class HomeLooksTests: XCTestCase {
-    private func bot(_ id: String) throws -> Project {
-        try JSONDecoder().decode(Project.self, from: Data(#"{"id":"\#(id)","name":"Atlas","face":"a","leadBusy":false,"lastActivity":1,"lastLine":""}"#.utf8))
-    }
-
     // MARK: Tasks tab
 
     func testTasksLineSaysCrewMembersNeverWorkspaces() {
@@ -54,28 +50,6 @@ final class HomeLooksTests: XCTestCase {
         // Two answers, one of them long: stacked, so neither is squeezed.
         XCTAssertEqual(QuestionLook.compact(kind: "question", options: ["Yes", "Wait until the tests pass"]), .init(stack: [0, 1]))
         XCTAssertEqual(QuestionLook.compact(kind: "question", options: []), .init())
-    }
-
-    // MARK: A held row
-
-    func testAHeldRowOffersOnlyWhatWouldDoSomething() throws {
-        let row = SideRow.bot(try bot("p"))
-        XCTAssertEqual(RowActions.of(row, unread: 2, hasTasks: true), [.read, .board])
-        XCTAssertEqual(RowActions.of(row, unread: 0, hasTasks: true), [.board])
-        XCTAssertEqual(RowActions.of(row, unread: 0, hasTasks: false), [])
-        let group = SideRow.group(ChatGroup(id: "g", name: "Launch crew"))
-        XCTAssertEqual(RowActions.of(group, unread: 1, hasTasks: true), [.read], "a group has no board")
-        XCTAssertEqual(RowActions.of(group, unread: 0, hasTasks: false), [])
-        XCTAssertEqual(row.name, "Atlas")
-        XCTAssertEqual(group.name, "Launch crew")
-        XCTAssertEqual(RowActions.Action.read.rawValue, "Mark as read")
-    }
-
-    func testOnlyAHoldWithoutADragShowsTheActions() {
-        XCTAssertTrue(RowActions.wasHoldOnly(from: 2, to: 2, reach: 0))
-        XCTAssertTrue(RowActions.wasHoldOnly(from: 2, to: 2, reach: RowActions.slack))
-        XCTAssertFalse(RowActions.wasHoldOnly(from: 2, to: 2, reach: 40), "dragged away and back is a reorder that ended where it began")
-        XCTAssertFalse(RowActions.wasHoldOnly(from: 2, to: 3, reach: 80))
     }
 
     // MARK: Pull request words

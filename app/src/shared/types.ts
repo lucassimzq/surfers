@@ -1844,7 +1844,7 @@ export interface OpenAIView {
   signIn?: { status: 'waiting'; url?: string } | { status: 'error'; error: string };
 }
 
-/** One image maker in Settings, Agents and models: OpenAI, a model on this Mac, or your own server. */
+/** One image maker in Settings, AI & Usage: OpenAI, a model on this Mac, or your own server. */
 export interface ImageMakerView {
   /** 'openai', 'local:<model id>' or 'server:<id>'. */
   id: string;
@@ -2342,10 +2342,6 @@ export interface RelayView {
   /** Something to say: a sign-in that didn't finish, or another copy of the app took over. */
   problem?: string;
   devices: RelayDeviceView[];
-}
-export interface SandboxScreenView {
-  /** The noVNC page to show, with the ticket and password in it. */
-  url: string;
 }
 
 /**

@@ -405,13 +405,6 @@ final class AppStore {
         if let v: AgentsView = try? await api.get("/api/agents") { agents = v }
     }
 
-    /// The agent new projects and bots start with.
-    func setDefaultAgent(_ id: String) async {
-        var got: AgentsView?
-        await run { api in got = try await api.call("POST", "/api/agents/default", body: ["agent": id]) }
-        if let got { agents = got }
-    }
-
     /// Pull to refresh. Quiet on failure: the connection loop notices when the Mac is gone.
     func refresh() async {
         await load()
@@ -1376,17 +1369,6 @@ final class AppStore {
         return out
     }
 
-    /// Every task copy on the Mac, with sizes, for Settings, Storage.
-    func copies() async -> [CopyView]? {
-        guard let api else { return nil }
-        return try? await api.get("/api/copies?sizes=1")
-    }
-
-    @discardableResult
-    func removeCopies(_ paths: [String]) async -> Bool {
-        await run { try await $0.send("POST", "/api/copies/remove", body: ["paths": paths], patient: true) }
-    }
-
     // MARK: Access
 
     /// Answers a bot's access card: what it asked for ({} for images, {path, canChange}, {mcp}, {computer}), or
@@ -1479,32 +1461,6 @@ final class AppStore {
     func seen(thread: GroupThread) {
         guard index.thread(thread.id).unread > 0, let api else { return }
         Task { try? await api.send("POST", "/api/threads/\(thread.id)/seen") }
-    }
-
-    // MARK: Workflows
-
-    /// Makes a workflow (or a copy of one) and returns its id, to open it.
-    func createWorkflow(copyOf: String? = nil) async -> String? {
-        var made: String?
-        await run { api in
-            var body: [String: Any] = [:]
-            if let copyOf { body["copyOf"] = copyOf }
-            let w: Workflow = try await api.call("POST", "/api/workflows", body: body)
-            made = w.id
-        }
-        return made
-    }
-
-    /// Name, steps or isDefault. The Mac cleans what it gets.
-    @discardableResult
-    func updateWorkflow(_ id: String, _ patch: [String: Any]) async -> Bool {
-        await run { try await $0.send("PATCH", "/api/workflows/\(id)", body: patch) }
-    }
-
-    /// Projects and bots that used it are left with no workflow. Running tasks keep their copy.
-    @discardableResult
-    func deleteWorkflow(_ w: Workflow) async -> Bool {
-        await run { try await $0.send("DELETE", "/api/workflows/\(w.id)") }
     }
 
     @discardableResult
@@ -1613,16 +1569,8 @@ final class AppStore {
 
     // MARK: Order
 
-    /// Your order of projects and bots: the Mac's (or the one kept here for an older Mac).
-    let order = OrderKeeper()
-    /// A new order shown at once, while it saves.
-    private var pendingOrder: [String]?
-
     /// Home's rows: bots and groups in one list, pinned first then latest worked on top (matching Mac's latestFirst).
     var sideRows: [SideRow] { SideOrder.latestFirst(projects: live.projects, groups: live.groups) }
-
-    /// Home's mixed list of bot and group ids, in display order.
-    var sideIds: [String] { sideRows.map(\.id) }
 
     /// Bots in display order, for pickers and filters (including hidden bots at the end so pickers stay complete).
     var projects: [Project] {
@@ -1663,22 +1611,6 @@ final class AppStore {
         }
     }
 
-    /// The list got a new order by a drag: the whole mixed list of bot and group ids. Shown at once (in the caller's
-    /// transaction); saved on the Mac, or kept here when the Mac is too old for it (it answers 404, and nothing is said).
-    func reorder(_ all: [String]) {
-        guard let api else { return }
-        pendingOrder = all
-        Task {
-            let out = await order.save(all) { method, path, body in try await api.send(method, path, body: body) }
-            switch out {
-            case .saved: await load()
-            case .keptHere: break
-            case .failed(let why): notice = reach == .down ? "Can't reach \(macName)" : why
-            }
-            if pendingOrder == all { pendingOrder = nil }
-        }
-    }
-
     // One bot, group, thread or task: a screen that reads one redraws only when that one changed.
     func project(_ id: String) -> Project? { index.project(id).project }
     func group(_ id: String) -> ChatGroup? { index.group(id).group }
@@ -1695,11 +1627,6 @@ final class AppStore {
     /// Whether its lead or any of its tasks is running.
     func busy(_ p: Project) -> Bool {
         index.project(p.id).busy
-    }
-
-    /// A task waiting on you, or a form the lead or bot asked that you haven't sent.
-    func needs(_ p: Project) -> Bool {
-        index.project(p.id).needs
     }
 
     /// Why its messages are waiting for an AI, if they are.
@@ -1747,6 +1674,4 @@ final class AppStore {
 
     /// A form card, by its message id.
     func form(_ id: String) -> Message? { index.forms[id] }
-
-    var phoneName: String { UIDevice.current.name }
 }

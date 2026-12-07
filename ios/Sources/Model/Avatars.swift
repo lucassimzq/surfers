@@ -52,8 +52,6 @@ enum Avatars {
     static let accessoryIds = accessories.map(\.id)
     /// The app's own face, for tips and empty screens.
     static let appFace = "british-shorthair"
-    /// Thinking while its lead works. Needs you keeps its yellow dot as well.
-    static let moods = ["idle", "thinking"]
 
     static func isFace(_ id: String?) -> Bool { id.map(ids.contains) ?? false }
     static func face(_ id: String) -> AvatarFace { all.first { $0.id == id } ?? all[0] }
@@ -92,16 +90,4 @@ enum Avatars {
         for unit in id.utf16 { h = h &* 31 &+ UInt32(unit) }
         return ids[Int(h % UInt32(ids.count))]
     }
-}
-
-extension Project {
-    /// Its face: the one it picked, or one from its id.
-    var avatarId: String { Avatars.isFace(avatar) ? avatar! : Avatars.fromId(id) }
-    /// Kept for compatibility; cats render without accessories.
-    var avatarAccessoryId: String {
-        if let acc = avatarAccessory, Avatars.isAccessory(acc) { return acc }
-        return Avatars.defaultAccessory(for: avatarId)
-    }
-    /// Thinking while its lead works.
-    var avatarMood: String { leadBusy ? "thinking" : "idle" }
 }

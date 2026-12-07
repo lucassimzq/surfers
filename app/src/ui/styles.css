@@ -157,7 +157,6 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .side.collapsed .usage-dock-pill.quiet .ag-mark:first-child { display: inline-flex; }
 .side.collapsed .side-status { width: 34px; height: 34px; padding: 0; justify-content: center; }
 .side.collapsed .side-status > span:not(.dot) { display: none; }
-.side.collapsed .cc-pop { left: 0; right: auto; max-width: calc(100vw - 24px); }
 .side-top { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px 0 10px; font-weight: 600; font-size: 14px; color: var(--ink2); }
 /* Top of the sidebar: search and new on the right. In the Mac app the window has no title bar, so the traffic lights
    sit on the left of this row and its empty space drags the window. The 34px buttons sit level with the traffic lights
@@ -1526,7 +1525,7 @@ button.set-li:hover { background: var(--hover); }
 .made-by { font-size: 12px; color: var(--ink3); user-select: none; -webkit-user-select: none; }
 @media (prefers-reduced-motion: reduce) { .made-acts { transition: none; } }
 
-/* Settings, Agents and models */
+/* Settings, AI & Usage */
 .im-kind { display: flex; flex-direction: column; gap: 16px; }
 .im-kind > h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .im-kind > p { margin: -12px 0 0; font-size: 13px; color: var(--ink3); }
@@ -1607,14 +1606,6 @@ button.set-li:hover { background: var(--hover); }
 .avatar-opt span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .avatar-opt:hover { background: var(--raised); }
 .avatar-opt[aria-checked='true'] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); font-weight: 600; }
-.pn-pick-acc { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
-.pn-pick-lbl { font-size: 12px; font-weight: 600; color: var(--ink3); }
-.acc-strip { display: flex; flex-wrap: wrap; gap: 5px; }
-.acc-opt { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 999px; padding: 3px 9px 3px 4px; background: var(--bg); color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out), transform var(--d1) var(--e-out); }
-.acc-opt.plain { padding: 4px 10px; }
-.acc-opt:hover { background: var(--hover); color: var(--ink); }
-.acc-opt:active { transform: scale(0.97); }
-.acc-opt[aria-checked='true'] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
 .np-look { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 14px; align-items: start; }
 .np-preview { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px 12px; border-radius: 16px; background: var(--raised); text-align: center; }
 .np-preview .np-name { font-weight: 600; margin-top: 4px; }
@@ -1934,21 +1925,8 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .np-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .side-foot-wrap { margin-top: auto; display: flex; align-items: center; gap: 2px; }
 .side-foot-wrap .side-status { flex: 1; min-width: 0; }
-/* The gear's Claude Code update dot and card (claude-update.tsx). The dot is signal, 8px, with a 2px ring in the sidebar's ground. */
-.gear-wrap { position: relative; flex: none; }
+/* The sidebar gear, and the Claude Code update card's parts (claude-update-card.tsx). */
 .side-gear { position: relative; }
-.side-gear.open { background: var(--raised); color: var(--ink); }
-.gear-dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); box-shadow: 0 0 0 2px var(--ground); animation: nb-in var(--d3) var(--e-spring); pointer-events: none; }
-.side-gear:hover .gear-dot { box-shadow: 0 0 0 2px var(--raised); }
-/* Floating above the gear, on the sheet's own ground. */
-.cc-pop { position: absolute; right: 0; bottom: calc(100% + 10px); width: 300px; max-width: calc(var(--side-w) - 24px); padding: 14px 16px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow);
-  display: flex; flex-direction: column; gap: 10px; z-index: 20; text-align: left; cursor: default; user-select: text; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom right; }
-@media (prefers-color-scheme: dark) { .cc-pop { --bg: var(--sheet); --raised: var(--card); --hover: var(--edge); --line: var(--edge); } }
-.cc-pop.leaving { animation: fade-out var(--d1) var(--e-in) forwards; }
-.cc-pop h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; line-height: 1.35; }
-.cc-pop .sdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); }
-.cc-pop p { margin: 0; font-size: 13px; color: var(--ink2); }
-.cc-pop p.faint { color: var(--ink3); }
 .cc-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 /* A label never breaks inside its button; short of room, a whole button moves to the next line. */
 .cc-actions > * { white-space: nowrap; }
@@ -1959,7 +1937,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .cc-bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 999px; background: var(--work); animation: cc-slide 1.3s var(--e-io) infinite; }
 .cc-bar b { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 999px; background: var(--work); transition: width var(--d2) var(--e-out); }
 @keyframes cc-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-@media (prefers-reduced-motion: reduce) { .cc-bar i { animation: none; width: 100%; opacity: .55; } .gear-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cc-bar i { animation: none; width: 100%; opacity: .55; } }
 .side-status { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 13px; color: var(--ink3); border: 0; background: transparent; border-radius: 10px; text-align: left; font-family: inherit; }
 /* One line: the place name gives way with … and the count never wraps. */
 .side-status { white-space: nowrap; }
@@ -2763,6 +2741,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .au-fine { font-size: 12px; color: var(--ink3); max-width: 360px; margin: 6px 0 0; line-height: 1.5; }
 .au-fine .linkbtn.inline { color: var(--ink2); }
 .au-err { margin: 0; color: var(--del); font-size: 13px; max-width: 360px; }
+/* Settings, AI & Usage: the page couldn't load (server down or slow). Says so, with Try again, instead of endless foam. */
+.set-load-err { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 18px 0; }
 .au-field { height: 42px; width: 100%; border: 0; border-radius: 12px; background: var(--raised); color: var(--ink); padding: 0 14px; font-size: 14px; outline: none; }
 .au-field:focus { box-shadow: inset 0 0 0 2px var(--focus); }
 .au-code { display: flex; gap: 8px; justify-content: center; }
@@ -3097,8 +3077,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-stat .chip.ready .sicon i { box-shadow: inset 0 0 0 2px currentColor; }
 .g-post-ask { flex: 1 1 220px; min-width: 0; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-post-stat .cpill { height: 25px; }
-/* A bot chat's thread (views.tsx TaskThread): docked directly under your right-aligned bubble with a quiet 2px right rail. */
-
 /* The thread/task panel width is kept on this Mac (--pw) and resized by the sibling .split-gutter. */
 .g-panel { width: var(--pw, clamp(360px, 34vw, 480px)); }
 .g-panel.g-promoted { width: auto; }
