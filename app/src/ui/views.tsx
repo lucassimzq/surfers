@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
 import type { AgentId, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
 import { AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
@@ -1919,7 +1919,19 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   const bv = agents.view?.agents.find((x) => x.id === b);
   const bReady = !bv || bv.ready;
   const bHere = b === agent && !def?.on;
-  const bModels = menuModels(modelsOf(agents.view, b));
+  const allModels = menuModels(modelsOf(agents.view, b));
+  // Long lists (OpenRouter's hundreds): a search box, your starred ones first, the rest as you type.
+  const long = allModels.length > LONG_LIST;
+  const [q, setQ] = useState('');
+  const [stars, setStars] = useState<string[]>(() => starredModels(b));
+  useEffect(() => (setQ(''), setStars(starredModels(b))), [b]);
+  const star = (id: string) => setStars(toggleStar(b, id));
+  const ql = q.trim().toLowerCase();
+  const matches = ql ? allModels.filter((x) => x.label.toLowerCase().includes(ql) || x.id.toLowerCase().includes(ql)) : allModels;
+  const starred = long && !ql ? allModels.filter((x) => stars.includes(x.id)) : [];
+  const unstarred = long && !ql ? matches.filter((x) => !stars.includes(x.id)) : matches;
+  const bModels = [...starred, ...unstarred.slice(0, long ? SHOWN_OF_LONG : undefined)];
+  const hiddenModels = unstarred.length - (bModels.length - starred.length);
   const bu = usageOf(b);
   const oneAi = (
     <>
@@ -1934,6 +1946,11 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
         <b>{agentLabel(b)}</b>
         {bu && <span className={'tm-pct' + usageTone(bu.state)} data-model-group-usage={b}>{bu.pct}%</span>}
       </div>
+      {bReady && long && (
+        <div className="tm-search">
+          <input type="search" placeholder={`Search ${allModels.length} models`} aria-label={`Search ${agentLabel(b)} models`} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} data-models-search />
+        </div>
+      )}
       <div className="tm-models" role="listbox" aria-label={`${agentLabel(b)} models`}>
         {bReady ? (
           <>
@@ -1943,29 +1960,43 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
                 <Icon name="check" size={13} sw={2.2} />
               </button>
             )}
-            {bModels.map((x) => {
+            {bModels.map((x, i) => {
               const on = bHere && x.id === model;
+              const isStar = stars.includes(x.id);
+              // Headings: Starred and All for long lists, each endpoint's name for Your own API.
+              const head = long && !ql ? (i === 0 && starred.length ? 'Starred' : i === starred.length && starred.length ? 'All models' : '') : x.group && x.group !== bModels[i - 1]?.group ? x.group : '';
               return (
-                <button key={x.id} role="option" aria-selected={on} className={'tm-item' + (on ? ' on' : '')} onClick={() => onPick(b, x.id)}>
-                  <span>{x.label}</span>
-                  {on && <Icon name="check" size={13} sw={2.2} />}
-                </button>
+                <Fragment key={x.id}>
+                  {head && <span className="tm-sec">{head}</span>}
+                  <div className={'tm-item' + (on ? ' on' : '') + (long ? ' tm-starable' : '')} role="option" aria-selected={on} tabIndex={0} onClick={() => onPick(b, x.id)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(b, x.id))} data-model-id={x.id}>
+                    <span className="tm-item-n">{x.label}</span>
+                    {x.price && <span className="tm-price" title="US dollars per million tokens, in · out">{priceLabel(x.price)}</span>}
+                    {long && (
+                      <button type="button" className={'tm-star' + (isStar ? ' on' : '')} aria-label={isStar ? `Unstar ${x.label}` : `Star ${x.label}`} aria-pressed={isStar} onClick={(e) => (e.stopPropagation(), star(x.id))}>
+                        <Icon name={isStar ? 'star-fill' : 'star'} size={13} />
+                      </button>
+                    )}
+                    {on && <Icon name="check" size={13} sw={2.2} />}
+                  </div>
+                </Fragment>
               );
             })}
+            {long && hiddenModels > 0 && <span className="tm-item tm-none faint" data-models-more>{ql ? `${hiddenModels} more · keep typing to narrow` : `${hiddenModels} more · search to find them`}</span>}
+            {long && ql && !matches.length && <span className="tm-item tm-none faint">No model matches “{q.trim()}”</span>}
             {bHere && !!model && !bModels.some((x) => x.id === model) && (
               <button role="option" aria-selected className="tm-item on" onClick={onClose}>
                 <span>{m?.label || model}</span>
                 <Icon name="check" size={13} sw={2.2} />
               </button>
             )}
-            {!bModels.length && (
+            {!allModels.length && (
               <span className="tm-item tm-none faint" data-models-none={b}>
                 {bv?.modelsChecking || asking ? 'Asking for its models…' : bv?.modelsError ? `Couldn't get its models` : 'Models not listed yet'}
               </span>
             )}
           </>
         ) : (
-          <button className="tm-item tm-connect" onClick={() => (onClose(), connectAgent(b))}>{bv?.waiting ? bv.line : `Connect ${agentLabel(b)}…`}</button>
+          <button className="tm-item tm-connect" onClick={() => (onClose(), connectAgent(b))}>{bv?.waiting ? bv.line : b === 'custom' ? 'Add an endpoint…' : `Connect ${agentLabel(b)}…`}</button>
         )}
       </div>
       <PickerUsageCard usage={ctx.snap?.usage?.[b]} agent={b} />
@@ -1996,6 +2027,32 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
       </div>
     </div>
   );
+}
+
+/** Lists longer than this get a search box and stars; only the first SHOWN_OF_LONG show until you search. */
+const LONG_LIST = 12;
+const SHOWN_OF_LONG = 40;
+const starKey = (a: AgentId) => `surfers-model-stars:${a}`;
+/** The models you starred for an AI, on this Mac. */
+function starredModels(a: AgentId): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(starKey(a)) || '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function toggleStar(a: AgentId, id: string): string[] {
+  const now = starredModels(a);
+  const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+  localStorage.setItem(starKey(a), JSON.stringify(next));
+  return next;
+}
+/** "$0.60 · $2.50" per million tokens in and out, "Free" when both are 0. */
+export function priceLabel(p: { in: number; out: number }): string {
+  if (!p.in && !p.out) return 'Free';
+  const usd = (n: number) => '$' + (n >= 10 || Number.isInteger(n) ? Math.round(n).toString() : n < 0.1 ? n.toFixed(3).replace(/0+$/, '') : n.toFixed(2));
+  return `${usd(p.in)} · ${usd(p.out)}`;
 }
 
 /** The lead's (or bot's) model, saved on the project, so new tasks start on it too unless the lead picks another. */

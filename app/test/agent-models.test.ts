@@ -183,7 +183,7 @@ describe("ChatGPT's models in MainAgents", () => {
       throw Object.assign(new Error('spawn ENOEXEC'), { code: 'ENOEXEC' });
     };
     const v = await agents.view();
-    expect(v.agents.map((a) => a.id)).toEqual(['claude', 'codex', 'grok', 'gemini', 'antigravity']);
+    expect(v.agents.map((a) => a.id)).toEqual(['claude', 'codex', 'grok', 'gemini', 'antigravity', 'opencode', 'openrouter', 'custom']);
     const claude = v.agents.find((a) => a.id === 'claude')!;
     expect(claude.ready).toBe(false);
     expect(claude.broken).toBe(true);

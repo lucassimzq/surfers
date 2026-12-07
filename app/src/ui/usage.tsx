@@ -97,6 +97,29 @@ export function PlanRing({ pct, state }: { pct: number; state: 'ok' | 'warning' 
 export function PickerUsageCard({ usage, agent }: { usage: PlanUsage | undefined; agent: AgentId }) {
   const now = useNow();
   const info = chipUsageInfo(usage, now, agent);
+  // Pay-per-use credit (OpenRouter): what's used and left, and a bar when the key has a limit.
+  const c = usage?.credit;
+  if (c) {
+    const pct = c.limit ? Math.round((c.used / c.limit) * 100) : undefined;
+    const tone = pct !== undefined && pct >= 85 ? ' u-close' : '';
+    const usd = (n: number) => '$' + n.toFixed(2);
+    return (
+      <div className="tm-usage-card" data-picker-usage={agent} data-picker-credit>
+        <div className="tm-usage-row tm-usage-credit">
+          <div className="tm-usage-top">
+            <span className="tm-usage-n">Credit</span>
+            <small>{c.limit !== undefined ? `${usd(c.used)} of ${usd(c.limit)}` : `${usd(c.used)} used`}{c.today !== undefined ? ` · today ${usd(c.today)}` : ''}</small>
+            {c.left !== undefined && <b className={tone}>{usd(c.left)} left</b>}
+          </div>
+          {pct !== undefined && (
+            <div className={'tm-usage-bar' + tone}>
+              <i style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
   if (!usage || !info) return null;
   const rows = limitRows(usage, now, agent);
   if (!rows.length) return null;

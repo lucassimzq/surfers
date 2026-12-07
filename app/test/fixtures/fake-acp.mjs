@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import fs from 'node:fs';
 import readline from 'node:readline';
 
-const log = { args: process.argv.slice(2), env: { XAI_API_KEY: process.env.XAI_API_KEY || null, GEMINI_API_KEY: process.env.GEMINI_API_KEY || null, GEMINI_CLI_HOME: process.env.GEMINI_CLI_HOME || null, AGY_CLI_DISABLE_AUTO_UPDATE: process.env.AGY_CLI_DISABLE_AUTO_UPDATE || null, TMPDIR: process.env.TMPDIR }, calls: [] };
+const log = { args: process.argv.slice(2), env: { XAI_API_KEY: process.env.XAI_API_KEY || null, GEMINI_API_KEY: process.env.GEMINI_API_KEY || null, GEMINI_CLI_HOME: process.env.GEMINI_CLI_HOME || null, AGY_CLI_DISABLE_AUTO_UPDATE: process.env.AGY_CLI_DISABLE_AUTO_UPDATE || null, TMPDIR: process.env.TMPDIR }, opencode: Object.fromEntries(['OPENCODE_CONFIG_CONTENT', 'OPENCODE_API_KEY', 'OPENROUTER_API_KEY', 'OPENCODE_DISABLE_AUTOUPDATE', 'OPENCODE_CONFIG', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'SURFERS_XDG_CONFIG_HOME', 'SHELL', 'SURFERS_SHELL', 'SURFERS_API_KEY_KIMI'].map((k) => [k, process.env[k] ?? null])), calls: [] };
 const save = () => process.env.FAKE_ACP_LOG && fs.writeFileSync(process.env.FAKE_ACP_LOG, JSON.stringify(log));
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 let next = 500;
@@ -19,6 +19,15 @@ let servers = [];
 async function prompt(p) {
   const s = p.sessionId;
   const text = p.prompt.find((c) => c.type === 'text').text;
+  // OpenCode's Code Mode: a script calling MCP tools, announced bare, then with its code, then asked about.
+  if (process.env.FAKE_ACP_CODE) {
+    const code = process.env.FAKE_ACP_CODE;
+    update(s, { sessionUpdate: 'tool_call', toolCallId: 'k1', name: 'execute', title: 'execute', kind: 'other', status: 'pending', rawInput: {} });
+    update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'k1', title: 'execute', kind: 'other', status: 'in_progress', rawInput: { code } });
+    const ok = await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 'k1', name: 'execute', title: 'execute', kind: 'other', rawInput: { code } }, options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
+    update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify({ code: ok.outcome.optionId }) } });
+    return { stopReason: 'end_turn' };
+  }
   update(s, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking ' } });
   update(s, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'it over' } });
   const ao = servers.find((x) => x.name === 'surfers');
@@ -35,6 +44,11 @@ async function prompt(p) {
   const body = JSON.stringify({ saved: saved.content[0].text, own: own.outcome.optionId, cmd: cmd.outcome.optionId, edit: edit.outcome.optionId, text, images: p.prompt.filter((c) => c.type === 'image').length });
   update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: body.slice(0, 10) } });
   update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: body.slice(10) } });
+  // OpenCode reports how full the session is and its running cost, and the turn's tokens in the answer.
+  if (process.env.FAKE_ACP_USAGE) {
+    update(s, { sessionUpdate: 'usage_update', used: 5130, size: 200000, cost: { amount: Number(process.env.FAKE_ACP_USAGE), currency: 'USD' } });
+    return { stopReason: 'end_turn', usage: { inputTokens: 3744, outputTokens: 73, thoughtTokens: 7, totalTokens: 10224, cachedReadTokens: 6400 } };
+  }
   return { stopReason: process.env.FAKE_ACP_STOP || 'end_turn' };
 }
 
@@ -64,10 +78,14 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
       servers = m.params.mcpServers;
       update(m.params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OLD HISTORY' } });
       return m.params.sessionId === 'gone' ? send({ id: m.id, error: { code: -32000, message: 'no session' } }) : reply({});
-    case 'session/set_config_option': return reply({ configOptions: [] });
+    // FAKE_ACP_BAD_MODEL: that model can't be picked (a name the provider doesn't know).
+    case 'session/set_config_option':
+      if (m.params?.configId === 'model' && m.params?.value === process.env.FAKE_ACP_BAD_MODEL) return send({ id: m.id, error: { code: -32602, message: 'Unknown model' } });
+      return reply({ configOptions: [] });
     case 'session/set_mode': return reply({});
     case 'logout': return reply({});
-    case 'session/prompt': return reply(await prompt(m.params));
+    // FAKE_ACP_PROMPT_ERROR: the turn fails the way OpenCode reports a provider's refusal.
+    case 'session/prompt': return process.env.FAKE_ACP_PROMPT_ERROR ? send({ id: m.id, error: { code: -32603, message: process.env.FAKE_ACP_PROMPT_ERROR } }) : reply(await prompt(m.params));
     case 'session/cancel': return;
     default: return send({ id: m.id, error: { code: -32601, message: 'unknown ' + m.method } });
   }

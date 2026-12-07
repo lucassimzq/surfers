@@ -8,7 +8,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { docToMarkdown, looksLikeMarkdown, markdownToHtml, type DocNode } from './markdown';
 import { mentionPattern, splitMentions } from './mention-marks';
 import { looseEscape } from './escape';
-import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
+import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, CUSTOM_API_LOGO, GEMINI_LOGO, GROK_LOGO, OPENAI_LOGO, OPENCODE_LOGO, OPENROUTER_LOGO } from './agent-logos';
 import type { AgentId } from '../shared/types';
 
 /**
@@ -145,6 +145,9 @@ const LOGOS: Record<AgentId, { d: string; fill: string }> = {
   grok: { d: GROK_LOGO, fill: 'currentColor' },
   antigravity: { d: ANTIGRAVITY_LOGO, fill: 'currentColor' },
   gemini: { d: GEMINI_LOGO[0], fill: '#3186FF' },
+  opencode: { d: OPENCODE_LOGO, fill: 'currentColor' },
+  openrouter: { d: OPENROUTER_LOGO, fill: 'currentColor' },
+  custom: { d: CUSTOM_API_LOGO, fill: 'currentColor' },
 };
 
 /** The AI's logo, small, for a model tag in the text (plain DOM: ProseMirror widgets aren't React). */

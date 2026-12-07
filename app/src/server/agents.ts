@@ -6,14 +6,20 @@
  * `grok login` runs in Terminal. The app never reads or stores those sign-ins, the same rule as for Claude Code.
  * Gemini only takes an API key: Google ended Gemini CLI's plan sign-in. Antigravity's `agy` opens Google's page in
  * your browser itself and keeps the sign-in (antigravity.ts).
+ * OpenCode, OpenRouter and Your own API run on the app's own OpenCode (opencode.ts): OpenCode on its free models or
+ * your OpenCode Console key, OpenRouter on your key (pasted, or handed over by OpenRouter's browser sign-in), Your own
+ * API on the endpoints you add (their keys in the Keychain as api:<id>).
  */
 import { execFile } from 'node:child_process';
 import { installDirs, isWin, pathDirs, programFile, startLine, MAC, TERMINAL, renameOver } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentId, AgentModel, AgentsView, AgentView } from '../shared/types.js';
-import { AGENTS, AGENT_IDS, DEFAULT_AGENT, isAgent } from '../shared/types.js';
+import type { AgentId, AgentModel, AgentsView, AgentView, ApiEndpoint } from '../shared/types.js';
+import { AGENTS, AGENT_IDS, DEFAULT_AGENT, isAgent, isOpencodeAgent } from '../shared/types.js';
+import { endpointModels } from './api-endpoints.js';
+import { opencodeOwnModels } from './opencode.js';
+import { askOpenrouterModels } from './openrouter.js';
 import type { AcpEngine } from './acp-engine.js';
 import { agyForget, agySignedIn } from './antigravity.js';
 import { friendlySpawnError, isEnoexec } from './cli-engine.js';
@@ -23,9 +29,13 @@ import type { ProgramInstalls } from './program-install.js';
 import type { SecretName, Secrets } from './secrets.js';
 import type { Store } from './store.js';
 
-/** The Keychain entry for each agent's API key. Codex shares OpenAI's with images. */
-/** Codex shares OpenAI's with images; Antigravity uses the same Gemini API key as Gemini. */
-export const KEY_OF: Record<Exclude<AgentId, 'claude'>, SecretName> = { codex: 'openai', grok: 'xai', gemini: 'gemini', antigravity: 'gemini' };
+/**
+ * The Keychain entry for each agent's API key. Codex shares OpenAI's with images; Antigravity uses the same Gemini API
+ * key as Gemini. Your own API has one per endpoint (api:<id>).
+ */
+export const KEY_OF: Record<Exclude<AgentId, 'claude' | 'custom'>, SecretName> = { codex: 'openai', grok: 'xai', gemini: 'gemini', antigravity: 'gemini', opencode: 'opencode', openrouter: 'openrouter' };
+/** The Keychain entry for one of Your own API's endpoints. */
+export const endpointKey = (id: string): SecretName => `api:${id}`;
 /** How old a list may get before it's asked again: models and plans change without an app update. */
 export const MODELS_FOR = 60 * 60 * 1000;
 /** First wait after a failed ask; doubles on consecutive failures up to MAX_RETRY_AFTER. */
@@ -73,6 +83,28 @@ export const FAKE_MODELS: Record<AgentId, AgentModel[]> = {
     { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: [] },
     { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: [] },
   ],
+  opencode: [
+    { id: 'opencode/big-pickle', label: 'Big Pickle', efforts: [], isDefault: true },
+    { id: 'opencode/deepseek-v4.1-flash-free', label: 'DeepSeek V4.1 Flash Free', efforts: [] },
+    { id: 'opencode/mimo-v2.6-flash-free', label: 'MiMo-V2.6-Flash Free', efforts: [] },
+  ],
+  openrouter: [
+    { id: 'openrouter/auto', label: 'Auto Router', efforts: [], isDefault: true },
+    { id: 'moonshotai/kimi-k3', label: 'Kimi K3', efforts: [], price: { in: 0.6, out: 2.5 } },
+    { id: 'z-ai/glm-5.4', label: 'GLM 5.4', efforts: [], price: { in: 0.6, out: 2.2 } },
+    { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', efforts: [], price: { in: 3, out: 15 } },
+    { id: 'minimax/minimax-m4', label: 'MiniMax M4', efforts: [], price: { in: 0.3, out: 1.2 } },
+    { id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', efforts: [], price: { in: 1.25, out: 10 } },
+    { id: 'deepseek/deepseek-v4.1', label: 'DeepSeek V4.1', efforts: [], price: { in: 0.28, out: 0.42 } },
+    { id: 'qwen/qwen4-coder', label: 'Qwen4 Coder', efforts: [], price: { in: 0.22, out: 0.95 } },
+    { id: 'google/gemini-3.5-flash', label: 'Gemini 3.5 Flash', efforts: [], price: { in: 0.3, out: 2.5 } },
+    { id: 'x-ai/grok-4.6', label: 'Grok 4.6', efforts: [], price: { in: 3, out: 15 } },
+    { id: 'mistralai/devstral-3', label: 'Devstral 3', efforts: [], price: { in: 0.4, out: 2 } },
+    { id: 'meta-llama/llama-5-maverick', label: 'Llama 5 Maverick', efforts: [], price: { in: 0.2, out: 0.8 } },
+    { id: 'openai/gpt-oss-240b:free', label: 'gpt-oss-240b (free)', efforts: [], price: { in: 0, out: 0 } },
+  ],
+  // Your own API's models are the endpoints' own (endpointModels), never a sample list.
+  custom: [],
 };
 
 function readAgentModels(file: string | undefined): Map<AgentId, AgentModels> {
@@ -251,6 +283,12 @@ export interface AgentDeps {
   grok?: AcpEngine;
   gemini?: AcpEngine;
   antigravity?: AcpEngine;
+  /** OpenCode, for OpenCode's own model list (OpenRouter's comes from OpenRouter, Your own API's from its endpoints). */
+  opencode?: AcpEngine;
+  /** For OpenRouter's model list. */
+  fx?: typeof fetch;
+  /** OpenRouter's browser sign-in: resolves with the key it handed over. */
+  openrouterSignIn?(signal: AbortSignal): Promise<string>;
   /** Runs a command in a Terminal window you can see (Grok's sign-in). */
   terminal(argv: string[]): Promise<void>;
   /** Installs missing programs in the background (Claude Code, Grok Build, Gemini CLI), with progress. */
@@ -297,6 +335,9 @@ export class MainAgents {
   /** Antigravity's sign-in in your browser, while it runs (Cancel stops it), and why the last one failed. */
   private agySignIn?: AbortController;
   private agyError?: string;
+  /** OpenRouter's sign-in in your browser, while it runs, and why the last one failed. */
+  private orSignIn?: AbortController;
+  private orError?: string;
   /** Asks in flight, so two looks at once start one program. */
   private asking = new Map<AgentId, Promise<AgentModel[]>>();
   /** A fresh ask arrived while one was already in flight (e.g. connection changed mid-ask): ask once more after. */
@@ -357,10 +398,22 @@ export class MainAgents {
     this.d.store.changed();
   }
 
-  /** The API key saved for an agent, if any. */
+  /** The API key saved for an agent, if any. Your own API's keys are per endpoint (endpointKeys). */
   async key(a: AgentId): Promise<string | undefined> {
-    if (a === 'claude') return undefined;
+    if (a === 'claude' || a === 'custom') return undefined;
     return (await this.d.secrets.get(KEY_OF[a])) || undefined;
+  }
+
+  /** Your own API's endpoints, as saved in settings. */
+  get endpoints(): ApiEndpoint[] {
+    return this.d.store.data.settings?.apiEndpoints || [];
+  }
+
+  /** Each endpoint's key from the Keychain, by endpoint id. */
+  async endpointKeys(): Promise<Record<string, string | undefined>> {
+    const out: Record<string, string | undefined> = {};
+    for (const ep of this.endpoints) out[ep.id] = (await this.d.secrets.get(endpointKey(ep.id))) || undefined;
+    return out;
   }
 
   private wait(a: AgentId, what: 'sign-in' | 'install') {
@@ -390,8 +443,8 @@ export class MainAgents {
       ready: false,
       line: msg,
       tone: 'need',
-      canPlan: a !== 'gemini',
-      canKey: true,
+      canPlan: a !== 'gemini' && a !== 'custom',
+      canKey: a !== 'custom',
       broken: true,
       error: msg,
       models: this.modelsOf(a).list,
@@ -462,6 +515,7 @@ export class MainAgents {
       return { ...base, installed: !!bin, version, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting, ...(upgrade ? { upgrade } : {}) };
     }
     if (a === 'antigravity') return this.antigravityRow(key, shown, setup);
+    if (isOpencodeAgent(a)) return this.opencodeRow(a, key, shown, setup);
     const bin = this.d.fake ? (process.env.SURFERS_FAKE_GEMINI !== 'missing' || this.d.installs?.fakeInstalled('gemini') ? '/fake/gemini' : undefined) : (await this.find('gemini')) || this.d.installs?.ownGemini();
     const base = shown(bin && key ? 'key' : '');
     let line: string, tone: AgentView['tone'];
@@ -492,6 +546,77 @@ export class MainAgents {
     if (key) return { ...out, line: 'Connected · Gemini API key, billed by Google', tone: 'ok' };
     if (this.agyError) return { ...out, line: this.agyError, tone: 'need', error: this.agyError };
     return { ...out, line: `Not connected · Antigravity CLI is on this ${MAC}`, tone: '' };
+  }
+
+  /** The app's own OpenCode, which OpenCode, OpenRouter and Your own API all run on. Fake mode: SURFERS_FAKE_OPENCODE=installed has it from the start. */
+  private opencodeBin(): string | undefined {
+    if (this.d.fake) return process.env.SURFERS_FAKE_OPENCODE === 'installed' || this.d.installs?.fakeInstalled('opencode') ? '/fake/opencode' : undefined;
+    return this.d.installs?.ownOpencode();
+  }
+
+  private async opencodeRow(a: 'opencode' | 'openrouter' | 'custom', key: boolean, shown: (via: ModelsVia) => Pick<AgentView, 'id' | 'key' | 'models' | 'modelsFrom' | 'modelsChecking' | 'modelsError'>, setup: AgentView['setup']): Promise<AgentView> {
+    const bin = this.opencodeBin();
+    const installing = setup?.state === 'installing';
+    if (a === 'custom') {
+      const eps = this.endpoints;
+      const keys = await this.endpointKeys();
+      const endpoints = eps.map((ep) => ({ ...ep, key: !!keys[ep.id] }));
+      const ready = !!bin && eps.length > 0;
+      const base = { ...shown(ready ? 'key' : ''), installed: !!bin, plan: false, ready, canPlan: false, canKey: false, endpoints };
+      if (eps.length && !bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
+      if (!eps.length) return { ...base, line: 'Not connected · any OpenAI- or Anthropic-format URL', tone: '' };
+      if (!bin) return { ...base, line: 'Not ready · install OpenCode to use your endpoints', tone: 'need', retry: true };
+      return { ...base, line: `Connected · ${eps.map((e) => e.name).join(', ')}`, tone: 'ok' };
+    }
+    if (a === 'opencode') {
+      const free = !!this.d.store.data.settings?.opencodeFree;
+      const via: ModelsVia = !bin ? '' : key ? 'key' : free ? 'plan' : '';
+      const base = { ...shown(via), installed: !!bin, plan: free, ready: !!bin && (key || free), canPlan: true, canKey: true };
+      // OpenCode downloading for OpenRouter or Your own API isn't OpenCode being connected: only show it once you asked for it.
+      if (!bin && setup && (key || free)) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
+      if (!bin) return { ...base, line: key || free ? 'Not ready · install OpenCode to use it' : 'Not connected · installs OpenCode when you connect', tone: key || free ? 'need' : '', ...(key || free ? { retry: true } : {}) };
+      if (key) return { ...base, line: 'Connected · OpenCode Console key, billed per use', tone: 'ok' };
+      if (free) return { ...base, line: 'Connected · OpenCode’s free models', tone: 'ok' };
+      return { ...base, line: `Not connected · OpenCode is on this ${MAC}`, tone: '' };
+    }
+    const base = { ...shown(bin && key ? 'key' : ''), installed: !!bin, plan: false, ready: !!bin && key && !installing, canPlan: true, canKey: true };
+    if (this.orSignIn) return { ...base, line: 'Finish signing in, in your browser', tone: 'work', waiting: 'sign-in' };
+    if (key && !bin && setup) return { ...base, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
+    if (this.orError && !key) return { ...base, line: this.orError, tone: 'need', error: this.orError };
+    if (!key) return { ...base, line: bin ? 'Not connected · sign in or add an OpenRouter key' : 'Not connected · installs OpenCode when you connect', tone: '' };
+    if (!bin) return { ...base, line: 'Not ready · install OpenCode to use your key', tone: 'need', retry: true };
+    return { ...base, line: 'Connected · OpenRouter key, billed per use', tone: 'ok' };
+  }
+
+  /** OpenRouter's browser sign-in, in the background: the key it hands over goes into the Keychain. */
+  private startOpenrouterSignIn() {
+    this.orSignIn?.abort();
+    const ctl = new AbortController();
+    this.orSignIn = ctl;
+    this.orError = undefined;
+    const done = async (key?: string, err?: string) => {
+      if (this.orSignIn !== ctl) return;
+      if (key) await this.d.secrets.set(KEY_OF.openrouter, key).catch((e) => (err = `Couldn’t save the key · ${(e as Error).message}`));
+      this.orSignIn = undefined;
+      this.orError = err;
+      if (key && !err && !this.opencodeBin()) void this.install('openrouter');
+      void this.one('openrouter').catch(() => undefined);
+      this.d.onChange?.('openrouter');
+    };
+    if (this.d.fake) {
+      // SURFERS_FAKE_OPENROUTER_SIGNIN=fail makes it fail; SURFERS_FAKE_SIGNIN_MS sets how long you "take" in the browser.
+      const t = setTimeout(() => {
+        if (process.env.SURFERS_FAKE_OPENROUTER_SIGNIN === 'fail') return void done(undefined, 'Couldn’t sign in · the sign-in was cancelled in the browser');
+        void done('sk-or-v1-' + 'f'.repeat(64));
+      }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 1500);
+      ctl.signal.addEventListener('abort', () => clearTimeout(t));
+      return;
+    }
+    if (!this.d.openrouterSignIn) throw new Error('OpenRouter can’t sign in here. Paste a key instead.');
+    this.d.openrouterSignIn(ctl.signal).then(
+      (key) => done(key),
+      (e) => done(undefined, ctl.signal.aborted ? undefined : `Couldn’t sign in · ${(e as Error).message}`),
+    );
   }
 
   /** Antigravity's Google sign-in, in the background: agy opens your browser; the row shows it waiting. */
@@ -545,6 +670,11 @@ export class MainAgents {
    */
   async install(a: AgentId, o: { program?: boolean; upgrade?: boolean } = {}): Promise<void> {
     const inst = this.d.installs;
+    if (isOpencodeAgent(a)) {
+      if (!inst) throw new Error('Install OpenCode yourself, then check again.');
+      void inst.install('opencode');
+      return;
+    }
     if (a === 'codex') {
       void this.d.openai.installCodex().catch(() => undefined);
       return;
@@ -567,6 +697,14 @@ export class MainAgents {
     this.failStreak.delete(a);
     // Runs in the background: it may download Codex first. The row shows progress and any error.
     if (a === 'codex') return void this.d.openai.startSignIn().catch(() => undefined);
+    if (a === 'openrouter') return this.startOpenrouterSignIn();
+    if (a === 'opencode') {
+      // OpenCode's free models need no account: connecting is choosing them (and installing OpenCode when it's missing).
+      this.d.store.data.settings = { ...this.d.store.data.settings, opencodeFree: true };
+      this.d.store.changed();
+      if (!this.opencodeBin()) await this.install('opencode');
+      return;
+    }
     if (a === 'antigravity') {
       if (!(await this.agyBin())) throw new Error('Install Antigravity CLI first.');
       return this.startAgySignIn();
@@ -592,6 +730,12 @@ export class MainAgents {
 
   /** Stops waiting on a sign-in in Terminal (Cancel). False when none was waiting, so the caller signs out instead. */
   cancelSignIn(a: AgentId): boolean {
+    if (a === 'openrouter') {
+      if (!this.orSignIn) return false;
+      this.orSignIn.abort();
+      this.orSignIn = undefined;
+      return true;
+    }
     if (a === 'antigravity') {
       if (!this.agySignIn) return false;
       this.agySignIn.abort();
@@ -605,6 +749,15 @@ export class MainAgents {
 
   async signOut(a: AgentId): Promise<void> {
     if (a === 'codex') return this.d.openai.signOut();
+    if (a === 'opencode') {
+      this.d.store.data.settings = { ...this.d.store.data.settings, opencodeFree: false };
+      this.d.store.changed();
+      return;
+    }
+    if (a === 'openrouter') {
+      this.orError = undefined;
+      return this.d.secrets.remove(KEY_OF.openrouter);
+    }
     if (a === 'grok') {
       grokAuthForget();
       if (this.d.fake) return void (this.fakeState.grokPlan = false);
@@ -636,6 +789,11 @@ export class MainAgents {
   }
 
   modelsOf(a: AgentId): { list: AgentModel[]; from: 'agent' | 'none' } {
+    // Your own API's are the endpoints' own, as saved when you added them.
+    if (a === 'custom') {
+      const list = endpointModels(this.endpoints);
+      return list.length ? { list, from: 'agent' } : { list: [], from: 'none' };
+    }
     const got = this.models.get(a);
     if (got?.list.length) return { list: got.list, from: 'agent' };
     // The fake engine (demo, tests) has its sample lists from the start; SURFERS_FAKE_MODELS=none shows the empty menus.
@@ -649,6 +807,7 @@ export class MainAgents {
    * tried again a minute later. A model menu opening asks with a shorter maxAge. Resolves to the list after the ask.
    */
   async refreshModels(a: AgentId, fresh = false, maxAge = MODELS_FOR): Promise<AgentModel[]> {
+    if (a === 'custom') return this.modelsOf(a).list;
     const got = this.models.get(a);
     if (fresh) {
       this.authStopped.delete(a);
@@ -692,6 +851,8 @@ export class MainAgents {
         } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));
         else if (a === 'gemini' && this.d.gemini) got.list = await this.d.gemini.models(await this.key(a));
         else if (a === 'antigravity' && this.d.antigravity) got.list = await this.d.antigravity.models(await this.key(a));
+        else if (a === 'opencode' && this.d.opencode) got.list = opencodeOwnModels(await this.d.opencode.models(await this.key(a)));
+        else if (a === 'openrouter') got.list = await askOpenrouterModels(this.d.fx || fetch);
         if (!got.list.length) throw new Error('it listed no models');
         this.failed.delete(a);
         this.failStreak.delete(a);

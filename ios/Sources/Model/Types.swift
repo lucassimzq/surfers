@@ -1384,6 +1384,9 @@ enum Words {
         Choice(id: "grok", label: "Grok"),
         Choice(id: "gemini", label: "Gemini"),
         Choice(id: "antigravity", label: "Antigravity"),
+        Choice(id: "opencode", label: "OpenCode"),
+        Choice(id: "openrouter", label: "OpenRouter"),
+        Choice(id: "custom", label: "Your own API"),
     ]
     static func agent(_ id: String?) -> String {
         let key = (id?.isEmpty == false) ? id! : "claude"

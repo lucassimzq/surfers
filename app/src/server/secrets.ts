@@ -3,7 +3,7 @@ import { renameOver } from './platform.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type SecretName = 'claude' | 'github' | 'github-refresh' | 'github-expires' | 'bitbucket' | 'bitbucket-user' | 'openai' | 'xai' | 'gemini' | 'relay-token' | 'relay-key' | `mcp:${string}`;
+export type SecretName = 'claude' | 'github' | 'github-refresh' | 'github-expires' | 'bitbucket' | 'bitbucket-user' | 'openai' | 'xai' | 'gemini' | 'openrouter' | 'opencode' | `api:${string}` | 'relay-token' | 'relay-key' | `mcp:${string}`;
 
 /**
  * macOS: the login Keychain, through the `security` tool. Values go over stdin, never argv,

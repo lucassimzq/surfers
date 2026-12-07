@@ -6,9 +6,13 @@ const COMPUTER = process.platform === 'win32' ? 'Windows' : 'Mac';
 
 /** ": Opus 5.5 (claude-opus-5-5), Sonnet 5.5 (claude-sonnet-5-5)": the models the agent's program offers now, by name and id. */
 export const modelChoices = (list: AgentModel[]) => {
-  const shown = menuModels(list);
-  return shown.length ? ': ' + shown.map((m) => (m.label === m.id ? m.id : `${m.label} (${m.id})`)).join(', ') : ' (its models aren\'t known yet: leave model empty for its default)';
+  const all = menuModels(list);
+  // OpenRouter lists hundreds: the newest few are named, so the prompt stays small; any id it lists still works.
+  const shown = all.slice(0, MAX_NAMED);
+  const more = all.length - shown.length;
+  return shown.length ? ': ' + shown.map((m) => (m.label === m.id ? m.id : `${m.label} (${m.id})`)).join(', ') + (more ? `, and ${more} more (any of its model ids works)` : '') : ' (its models aren\'t known yet: leave model empty for its default)';
 };
+const MAX_NAMED = 25;
 /** An AI a lead can start tasks on: its models, and whether it's connected (and not out of usage) right now. */
 export interface TaskAgentChoice {
   agent: AgentId;

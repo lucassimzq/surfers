@@ -2,7 +2,7 @@
 
 **Smart Utility Robots For Everyday Routine Solutions.** A Mac and iPhone app for running AI coding agents across your projects. Say what you need in one chat; your crew member splits it into tasks, each runs on its own in a separate copy of the repo, and everything a project learns goes into a shared memory. The Mac does the work; the iPhone reaches it from anywhere.
 
-It runs on your own AI plan or key: Claude (Claude Code sign-in or API key), ChatGPT (Codex), Gemini or Grok.
+It runs on your own AI plan or key: Claude (Claude Code sign-in or API key), ChatGPT (Codex), Gemini, Grok or Antigravity, plus OpenCode (free models or a Console key), OpenRouter and any OpenAI- or Anthropic-format API you add (run through OpenCode).
 
 ## What's here
 
