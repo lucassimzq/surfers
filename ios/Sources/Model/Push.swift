@@ -145,6 +145,14 @@ enum Push {
         return openAlert(userInfo, key: key, peers: peers)?.payload
     }
 
+    /// The same, asking for the key and peers only when the notification is still sealed. The extension has nearly
+    /// always opened it already, and reading the two Keychain items held the main thread on every tap and banner.
+    static func resolvePayload(_ userInfo: [AnyHashable: Any], secrets: () -> (key: Curve25519.KeyAgreement.PrivateKey, peers: Peers)?) -> Payload? {
+        if let plain = Payload(userInfo) { return plain }
+        guard let creds = secrets() else { return nil }
+        return openAlert(userInfo, key: creds.key, peers: creds.peers)?.payload
+    }
+
     /// One notification: the "surfers" (or "ao") part, plus the category from "aps".
     struct Payload: Equatable {
         /// "needs", "ready" or "done".

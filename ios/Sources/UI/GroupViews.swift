@@ -239,11 +239,15 @@ struct GroupView: View {
         } message: {
             Text("Its threads are deleted. The crew stays, with the tasks they ran.")
         }
-        .onAppear {
-            store.seen(group: group)
-            store.onScreen = "p:" + id
+        // Not onAppear: under a thread a notification opened, the group "appears" without being seen (onShowing).
+        .onShowing { on in
+            if on {
+                store.seen(group: group)
+                store.onScreen = "p:" + id
+            } else if store.onScreen == "p:" + id {
+                store.onScreen = nil
+            }
         }
-        .onDisappear { if store.onScreen == "p:" + id { store.onScreen = nil } }
         .onChange(of: unread) { store.seen(group: group) }
     }
 }

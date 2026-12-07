@@ -20,11 +20,20 @@ enum Redraws {
 /// page from going in, a scroll by code doesn't, so a test waits for one to land before it scrolls again.
 enum OlderPages {
     nonisolated(unsafe) private(set) static var loading = 0
+    /// How many pages have gone in since the app started (NotificationOpenTests: none under another screen).
+    nonisolated(unsafe) private(set) static var went = 0
 
     @inline(__always)
     static func began() {
         #if DEBUG
         loading += 1
+        #endif
+    }
+
+    @inline(__always)
+    static func wentIn() {
+        #if DEBUG
+        went += 1
         #endif
     }
 

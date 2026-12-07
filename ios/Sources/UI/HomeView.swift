@@ -37,6 +37,7 @@ struct HomeView: View {
     @State private var tasksOf: TasksOf?
     /// The path was just set by a notification: it opens exactly that screen, not the task last open there.
     @State private var followed = false
+    @State private var router = HomeRouter()
 
     enum HomeTab: String, CaseIterable {
         case chats = "Chats", tasks = "Tasks"
@@ -51,6 +52,7 @@ struct HomeView: View {
 
     var body: some View {
         @Bindable var store = store
+        let _ = router.bind(path: $path, tasksOf: $tasksOf)
         NavigationStack(path: $path) {
             // The system tab bar, so on iOS 26 it is Apple's own Liquid Glass bar: icon over label, and the
             // selected pill swells and flows like water as you hold and slide. It lives inside the stack, so a pushed
@@ -100,7 +102,8 @@ struct HomeView: View {
             }
             .navigationDestination(for: Route.self) { route in
                 switch route {
-                case .project(let id): ProjectView(id: id)
+                // Under the screen on top (a notification's task opens on its bot's chat): built after it (ProjectView).
+                case .project(let id): ProjectView(id: id, covered: path.last != route)
                 case .task(let id): TaskView(id: id)
                 case .sandbox(let id): SandboxScreen(projectId: id)
                 case .group(let id): GroupView(id: id)
@@ -137,14 +140,11 @@ struct HomeView: View {
         }
         // On the stack itself, not its root: values set inside the stack don't reach pushed screens, so a project's
         // Board sheet couldn't open a task.
-        .environment(\.openTasks) { tasksOf = TasksOf(id: $0) }
-        .environment(\.openRoute) { path.append($0) }
-        .environment(\.replaceTop) { route in
-            guard !path.isEmpty else { return }
-            var now = Transaction()
-            now.disablesAnimations = true
-            withTransaction(now) { path[path.count - 1] = route }
-        }
+        // The same three closures every time Home draws (HomeRouter): made here anew, they read as changed, and every
+        // row of the chat underneath that reads one (MessageRow) drew again on each push and each Back.
+        .environment(\.openTasks, router.openTasks)
+        .environment(\.openRoute, router.openRoute)
+        .environment(\.replaceTop, router.replaceTop)
         // The open artifact floats over everything, full screen or small, so you can chat while it's open.
         .overlay { ArtifactLayer() }
         .overlay(alignment: .bottom) { NoticeBar(text: $store.notice) }
@@ -355,6 +355,34 @@ struct LatestRows: View {
         case .bot(let p): NavigationLink(value: Route.project(p.id)) { ProjectRow(project: p) }
         case .group(let g): NavigationLink(value: Route.group(g.id)) { GroupRow(group: g) }
         }
+    }
+}
+
+/// What Home's pushed screens call to move around, as closures that stay the same for as long as Home lives. SwiftUI
+/// tells every reader of an environment value when it changes, and a closure made in body is a new one each time.
+@MainActor
+final class HomeRouter {
+    private var path: Binding<[Route]>?
+    private var tasksOf: Binding<HomeView.TasksOf?>?
+    private(set) var openTasks: (String) -> Void = { _ in }
+    private(set) var openRoute: (Route) -> Void = { _ in }
+    private(set) var replaceTop: (Route) -> Void = { _ in }
+
+    init() {
+        openTasks = { [weak self] id in self?.tasksOf?.wrappedValue = HomeView.TasksOf(id: id) }
+        openRoute = { [weak self] route in self?.path?.wrappedValue.append(route) }
+        replaceTop = { [weak self] route in
+            guard let path = self?.path, !path.wrappedValue.isEmpty else { return }
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) { path.wrappedValue[path.wrappedValue.count - 1] = route }
+        }
+    }
+
+    /// Home's own state, handed over each time it draws (the bindings point at the same state every time).
+    func bind(path: Binding<[Route]>, tasksOf: Binding<HomeView.TasksOf?>) {
+        self.path = path
+        self.tasksOf = tasksOf
     }
 }
 

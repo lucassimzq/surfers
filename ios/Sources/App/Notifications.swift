@@ -104,8 +104,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let userInfo = notification.request.content.userInfo
         // The app asks by itself while it's open ("Allow a new Mac?"), so no banner on top of it.
         if Push.allowDevice(userInfo) != nil { return completionHandler([.list]) }
-        let creds = PushSecrets.load()
-        let payload = Push.resolvePayload(userInfo, key: creds?.key, peers: creds?.peers)
+        let payload = Push.resolvePayload(userInfo, secrets: PushSecrets.load)
         Task { @MainActor in
             if let payload, Push.isOnScreen(payload, screen: self.store.onScreen) {
                 completionHandler([.badge])
@@ -125,8 +124,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             }
             return
         }
-        let creds = PushSecrets.load()
-        let payload = Push.resolvePayload(userInfo, key: creds?.key, peers: creds?.peers)
+        let payload = Push.resolvePayload(userInfo, secrets: PushSecrets.load)
         Task { @MainActor in
             guard let payload else { return completionHandler() }
             // Answering and merging can outlast the moment iOS gives a button; ask for more time.
