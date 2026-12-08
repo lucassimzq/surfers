@@ -87,7 +87,7 @@ struct ReplyText: View {
         .padding(.vertical, plain ? 2 : bubble.kind == .wide ? 6 : 8)
         .frame(maxWidth: bubble.kind == .wide ? CGFloat.infinity : nil, alignment: .leading)
         .background(bubble.kind == .warn ? Theme.del.opacity(0.10) : .clear, in: shape)
-        .background(plain ? Color.clear : Theme.raised, in: shape)
+        .background(plain ? Color.clear : Theme.crew, in: shape)
         .contentShape(.contextMenuPreview, shape)
         .contextMenu {
             if let at {

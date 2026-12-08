@@ -1659,6 +1659,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
         ) : project ? (
           <button className="g-back" aria-label={`Back to ${project.name}`} data-tip={`Back to ${project.name}  ${keys('⌘[')}`} onClick={onClose}>
             <Icon name="back" size={16} />
+            <ProjectAvatar project={project} size={20} />
             <span>{project.name}</span>
           </button>
         ) : null}
