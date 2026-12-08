@@ -47,12 +47,15 @@ test-only: ## Run already-built tests on the simulator (after `make build-tests`
 # bots worked (2026-11-27). Still the Debug configuration, so signing, the APNs sandbox and the bundle stay as they
 # were: only the compiler's optimization is turned on. Running from Xcode (`make dev`) stays unoptimized, for debugging.
 PHONE_SPEED = SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule GCC_OPTIMIZATION_LEVEL=s
+# Every install gets a newer build number (the time). With the same number each time, iOS keeps the app icon it saved
+# first and goes on showing an old one on the notification badge and the Home Screen.
+PHONE_BUILD := $(shell date +%Y%m%d%H%M)
 
 phone: ## Build, install and open the app on your iPhone. Needs TEAM=<id> or a .team file
 	@test -n "$(TEAM)" || { echo "No signing team. Run make phone TEAM=<your team id>, or put the id in a file named .team. Find it in Xcode > Settings > Accounts."; exit 1; }
 	@test -n "$(PHONE_ID)" || { echo "No iPhone found. Plug it in with a cable or join the same Wi-Fi, unlock it, tap Trust, and turn on Settings > Privacy & Security > Developer Mode."; exit 1; }
 	@$(MAKE) --no-print-directory project
-	xcodebuild -project Surfers.xcodeproj -scheme Surfers -configuration Debug -destination 'platform=iOS,id=$(PHONE_ID)' -derivedDataPath build -allowProvisioningUpdates DEVELOPMENT_TEAM=$(TEAM) CODE_SIGN_STYLE=Automatic $(PHONE_SPEED) -quiet build
+	xcodebuild -project Surfers.xcodeproj -scheme Surfers -configuration Debug -destination 'platform=iOS,id=$(PHONE_ID)' -derivedDataPath build -allowProvisioningUpdates DEVELOPMENT_TEAM=$(TEAM) CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=$(PHONE_BUILD) $(PHONE_SPEED) -quiet build
 	xcrun devicectl device install app --device $(PHONE_ID) build/Build/Products/Debug-iphoneos/Surfers.app
 	@xcrun devicectl device process launch --device $(PHONE_ID) $(BUNDLE_ID) >/dev/null 2>&1 && echo "Open on your iPhone." || { echo "Installed, but the iPhone would not open it. Unlock it and tap Surfers. If it says the developer is not trusted: Settings > General > VPN & Device Management, trust your developer app."; exit 1; }
 
