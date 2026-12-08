@@ -44,7 +44,24 @@ export function replyMarks() {
     });
     quoteMarks(tree);
     walk(tree);
+    numberCards(tree);
   };
+}
+
+/**
+ * Tells each choice card where it sits among the reply's cards (data-index, and data-questions for all of them), so
+ * a reply with several cards collects a pick per card and sends them together (ChoiceCard in ui.tsx).
+ */
+function numberCards(tree: Node) {
+  const cards: Node[] = [];
+  const find = (n: Node) => {
+    const p = n.data?.hProperties as { className?: string[] } | undefined;
+    if (n.data?.hName === 'nav' && p?.className?.[0] === 'choose') cards.push(n);
+    (n.children || []).forEach(find);
+  };
+  find(tree);
+  const questions = JSON.stringify(cards.map((c) => (c.data!.hProperties as { dataQuestion: string }).dataQuestion));
+  cards.forEach((c, i) => Object.assign(c.data!.hProperties as object, { dataIndex: String(i), dataQuestions: questions }));
 }
 
 /** A mark with no ">" in front ("[!CHOOSE] Which?" then a list): wrap it and the list under it in a quote, so it reads the same. */
@@ -194,6 +211,33 @@ export function matchChoice(choices: Choice[], text: string): number {
   const norm = (s: string) => s.replace(/\s+/g, ' ').trim().replace(/[.!]$/, '').toLowerCase();
   const t = norm(text);
   return choices.findIndex((c) => t === norm(choiceText(c)) || t === norm(c.name) || (!!c.key && t === norm(c.key)));
+}
+
+/** Between a card's question and its pick, in the one message a reply with several cards sends. */
+const PICK_SEP = ' → ';
+
+/**
+ * The one message for a reply with several cards: a line per card you picked, "Open task? → C1 · Sidebar rail".
+ * `picks` is by card, in card order; cards left out are skipped.
+ */
+export function picksText(questions: string[], picks: (string | undefined)[]): string {
+  return questions.flatMap((q, i) => (picks[i] ? [q + PICK_SEP + picks[i]] : [])).join('\n');
+}
+
+/**
+ * What card `index` of `questions` was answered with: its line of a picksText message, or the whole message (one
+ * card, or something typed). A question asked twice ("Which one?") takes its line by order.
+ */
+export function answerFor(questions: string[], index: number, answer: string): string {
+  if (questions.length < 2) return answer;
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const q = norm(questions[index] || '');
+  const nth = questions.slice(0, index).filter((x) => norm(x) === q).length;
+  const lines = answer.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.includes(PICK_SEP));
+  if (!lines.length) return answer;
+  const mine = lines.filter((l) => norm(l.slice(0, l.indexOf(PICK_SEP))) === q);
+  const line = mine[nth];
+  return line ? line.slice(line.indexOf(PICK_SEP) + PICK_SEP.length).trim() : '';
 }
 
 /**

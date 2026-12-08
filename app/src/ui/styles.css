@@ -2055,6 +2055,14 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .choose.choose-lite .choice.picked { background: var(--hover); border-color: var(--edge); }
 .choose.choose-lite .choice.picked .choice-key { background: var(--ink); color: var(--on-ink); }
 .choose.choose-lite:not(.open) .choice:not(.picked) { opacity: .42; }
+/* A reply with several cards: picks wait here until you send them together. */
+.choose-send { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 8px; width: min(560px, 100%); box-sizing: border-box; animation: choose-send-in var(--d2) var(--e-out); }
+.choose-count { font-size: 13px; color: var(--ink2); }
+.choose-go { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--ink); color: var(--on-ink); font: inherit; font-size: 14px; font-weight: 500; line-height: 1; cursor: pointer; transition: background var(--d1) var(--e-out), transform var(--d1) var(--e-out); }
+.choose-go:hover { background: color-mix(in srgb, var(--ink) 88%, var(--bg)); }
+.choose-go:active { transform: scale(.97); transition-duration: 60ms; }
+@keyframes choose-send-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .choose-send { animation: none; } }
 /* The task's Next card: the decision card's look, with the agent's recommendation filled while it takes taps. */
 .choice.rec { background: var(--ink); color: var(--on-ink); }
 .choice.rec .choice-line { color: color-mix(in srgb, var(--on-ink) 72%, transparent); }
