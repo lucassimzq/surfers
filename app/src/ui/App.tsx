@@ -25,7 +25,7 @@ import { AppIcon } from './artifact';
 import { botApps, type BotApp } from '../shared/apps';
 import { D, EASE, reduced, useExiting, usePresence } from './motion';
 import { LatestList } from './latest-list';
-import { latestFirst } from '../shared/order';
+import { heldOrder, latestFirst, latestTasks } from '../shared/order';
 import { recall, remember } from './storage';
 import { PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
@@ -818,7 +818,8 @@ export function App() {
   // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
   // A bot's work for a group thread stays hidden: it shows in the thread.
   // A plain chat (a crew with no repo) shows no task rows: its work lives in the chat.
-  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId).sort((a, b) => a.createdAt - b.createdAt));
+  // Latest active on top (latestTasks); ProjectRow holds the order while you point at the list.
+  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : latestTasks(snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId)));
 
   // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
   const busy = (p: Project) => projectRunning(p, snap.tasks);
@@ -1395,14 +1396,33 @@ function ProjectRow({ label, kids, subRow, apps, onApp, children }: {
   onApp: (a: BotApp) => void;
   children: React.ReactNode;
 }) {
-  const rows = useExiting(kids, (t) => t.id);
+  // While the pointer is on the task rows (or you tab through them) they keep their places, so a row never moves under a
+  // click; the latest-active order comes back once you leave.
+  const [hover, setHover] = useState(false);
+  const [keys, setKeys] = useState(false);
+  const held = hover || keys;
+  const shownIds = useRef<string[]>([]);
+  const ordered = held ? heldOrder(shownIds.current, kids) : kids;
+  shownIds.current = ordered.map((t) => t.id);
+  const rows = useExiting(ordered, (t) => t.id);
   const [all, setAll] = useState(false);
   const openId = useOpenArtifactId();
   const shown = all ? apps : apps.slice(0, SIDE_APPS);
   return (
     <div className="pgroup">
       {children}
-      {rows.length > 0 && <div className="subs" aria-label={label}>{rows.map((r) => subRow(r.item, r.leaving))}</div>}
+      {rows.length > 0 && (
+        <div
+          className="subs"
+          aria-label={label}
+          onPointerEnter={() => setHover(true)}
+          onPointerLeave={() => setHover(false)}
+          onFocus={(e) => setKeys(e.target.matches(':focus-visible'))}
+          onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setKeys(false)}
+        >
+          {rows.map((r) => subRow(r.item, r.leaving))}
+        </div>
+      )}
       {apps.length > 0 && (
         <div className="subs" aria-label="Apps">
           {shown.map((a) => (
