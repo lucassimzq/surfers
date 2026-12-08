@@ -4,9 +4,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { ZodRawShape } from 'zod';
 import type { AgentId, ClaudeVia, Effort, TokenUse } from '../shared/types.js';
+import { AGENTS } from '../shared/types.js';
 import type { McpRunConfig } from './mcp.js';
 import { inlineImage, sizeLabel, type AttachedFile } from './attachments.js';
 import { contextOf, totalsOf, windowOf } from './token-use.js';
+import { fakeSignIn, signInLine } from './sign-in-errors.js';
 import { ownToolName } from './tools-server.js';
 
 /** The step shown when Claude Code summarised the older part of a long session to keep it small. */
@@ -100,6 +102,8 @@ export interface TurnRequest {
 export interface TurnResult {
   sessionId?: string;
   error?: string;
+  /** The error says the AI's sign-in (or API key) stopped working: the chat offers Sign in (sign-in-errors.ts). */
+  signIn?: boolean;
   /** The earlier session couldn't be found, so nothing ran: the engine starts a new one from req.fallback. */
   lost?: boolean;
 }
@@ -373,6 +377,9 @@ export class FakeEngine implements Engine {
     const sessionId = req.sessionId || crypto.randomUUID();
     const tool = (n: string) => req.tools.find((t) => t.name === n)!;
     await tick();
+    // SURFERS_FAKE_SIGNIN_EXPIRED: this AI's sign-in has expired, the way Claude Code says it.
+    const agent = req.agent || 'claude';
+    if (fakeSignIn.expired.has(agent)) return { sessionId: req.sessionId, error: signInLine(AGENTS[agent].label), signIn: true };
     // "long answer": a long Markdown reply written slowly, word by word, after a thought, for the live bubble's tests
     // (M06). Stopped partway, nothing is saved, as with Claude.
     if (/\blong answer\b/i.test(req.prompt) && !req.tools.some((t) => t.name === 'make_plan' || t.name === 'propose_memory_files')) {

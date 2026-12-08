@@ -76,7 +76,7 @@ describe('claudeEnv', () => {
 
 describe('friendlyError', () => {
   it('points to sign-in when Claude Code is signed out', () => {
-    expect(friendlyError('Not logged in · Please run /login')).toMatch(/isn't signed in/);
+    expect(friendlyError('Not logged in · Please run /login')).toMatch(/Your Claude sign-in expired/);
     expect(friendlyError('something else broke')).toBe('something else broke');
   });
 });
@@ -162,7 +162,16 @@ describe('CliEngine with a stand-in claude', () => {
     process.env.FAKE_SIGNED_OUT = '1';
     const res = await engine.run(request());
     delete process.env.FAKE_SIGNED_OUT;
-    expect(res.error).toMatch(/isn't signed in/);
+    expect(res).toMatchObject({ error: expect.stringMatching(/Your Claude sign-in expired/), signIn: true });
+  });
+
+  it('flags an expired sign-in and leaves Claude Code\'s "OAuth token has expired" out of the chat', async () => {
+    process.env.FAKE_OAUTH_EXPIRED = '1';
+    const req = request();
+    const res = await engine.run(req);
+    delete process.env.FAKE_OAUTH_EXPIRED;
+    expect(res).toMatchObject({ error: expect.stringMatching(/Your Claude sign-in expired/), signIn: true });
+    expect(req.texts.join('')).not.toMatch(/OAuth token/);
   });
 
   it("passes on limit events and leaves Claude Code's limit notice out of the chat", async () => {

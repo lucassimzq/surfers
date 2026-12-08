@@ -345,6 +345,8 @@ export interface Question {
   computer?: { key: string; name: string; site?: string };
   /** Asked about a workflow step the task couldn't finish: its options include Skip this step. */
   step?: boolean;
+  /** For kind 'error': the task stopped because this AI's sign-in expired (or its key was refused). The card offers Sign in. */
+  signIn?: AgentId;
 }
 
 // ---------- forms ----------
@@ -946,7 +948,8 @@ export interface DataMutation {
  */
 export interface AgentBlock {
   agent: AgentId;
-  why: 'off' | 'limit' | 'error';
+  /** signin: its sign-in expired or its key was refused; the card offers Sign in, then Try again (never sends by itself). */
+  why: 'off' | 'limit' | 'error' | 'signin';
   resetAt?: number;
   /** For why 'error': plain-language error message shown in the recovery card. */
   error?: string;
@@ -1683,6 +1686,12 @@ export interface AgentView {
   modelsChecking?: boolean;
   /** Why its program couldn't be asked for the list, until an ask works. */
   modelsError?: string;
+  /**
+   * Its sign-in stopped working (expired, revoked, or signed out outside the app), or the AI refused its API key:
+   * 'plan' or 'key'. Kept until you sign in again (or change the key) or a turn on it works. The chat, the model
+   * picker and Settings offer Sign in right there.
+   */
+  expired?: 'plan' | 'key';
 }
 
 export interface AgentsView {

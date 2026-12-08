@@ -156,7 +156,8 @@ describe('Codex (ChatGPT)', { timeout: 30000 }, () => {
     process.env.FAKE_CODEX_ACCOUNT = 'none';
     expect((await engine.run(request({ agentKey: 'sk-test-key' }).req)).error).toBeUndefined();
     expect(readLog(logFile).calls.find((c: any) => c.method === 'account/login/start').params).toEqual({ type: 'apiKey', apiKey: 'sk-test-key' });
-    expect((await engine.run(request().req)).error).toMatch(/sign in with ChatGPT or add an OpenAI API key/);
+    // Codex answered with no account and there's no key: the ChatGPT sign-in it had is gone.
+    expect(await engine.run(request().req)).toMatchObject({ error: expect.stringMatching(/Your ChatGPT sign-in expired/), signIn: true });
     delete process.env.FAKE_CODEX_ACCOUNT;
   });
 
@@ -164,7 +165,7 @@ describe('Codex (ChatGPT)', { timeout: 30000 }, () => {
     process.env.FAKE_CODEX_FAIL = 'HTTP 401 Unauthorized';
     const res = await engine.run(request().req);
     delete process.env.FAKE_CODEX_FAIL;
-    expect(res.error).toMatch(/isn’t signed in any more/);
+    expect(res).toMatchObject({ error: expect.stringMatching(/Your ChatGPT sign-in expired/), signIn: true });
   });
 
   it('lists models from Codex, and says so when Codex is missing', async () => {
@@ -307,7 +308,7 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
 
   it('says what to do when Gemini has no key or a bad one, and when a program is missing', async () => {
     expect((await gemini.run(request().req)).error).toMatch(/needs an API key/);
-    expect((await gemini.run(request({ agentKey: 'AIzaBAD' }).req)).error).toMatch(/didn’t accept the API key/);
+    expect(await gemini.run(request({ agentKey: 'AIzaBAD' }).req)).toMatchObject({ error: expect.stringMatching(/Gemini didn’t accept your API key/), signIn: true });
     expect((await new AcpEngine({ agent: 'grok', find: async () => undefined, dataDir: tmp }, tt).run(request().req)).error).toMatch(/Grok isn’t installed/);
   });
 
@@ -347,8 +348,8 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     expect(log.env.GEMINI_API_KEY).toBe('AIzaGOOD');
     expect(log.calls.find((c: any) => c.method === 'authenticate').params).toEqual({ methodId: 'gemini-api-key', _meta: { 'api-key': 'AIzaGOOD' } });
     expect(log.calls.some((c: any) => c.method === 'session/set_mode')).toBe(false);
-    expect((await agy.run(request().req)).error).toMatch(/Antigravity isn’t signed in\. .*sign in with Google or add a Gemini API key/);
-    expect((await agy.run(request({ agentKey: 'AIzaBAD' }).req)).error).toMatch(/Antigravity isn’t signed in/);
+    expect(await agy.run(request().req)).toMatchObject({ error: expect.stringMatching(/Your Antigravity sign-in expired/), signIn: true });
+    expect(await agy.run(request({ agentKey: 'AIzaBAD' }).req)).toMatchObject({ error: expect.stringMatching(/Antigravity didn’t accept your API key/), signIn: true });
   });
 
   it('signs Antigravity in with Google and out again through agy, and Cancel stops a sign-in', async () => {

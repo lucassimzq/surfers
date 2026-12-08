@@ -27,12 +27,13 @@ import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 import { installDirs, isWin, killTree, pathDirs, programFile, realPath, spawnProgram, startLine, MAC, clearTemp, gitBash } from './platform.js';
 
 const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
 const DROP_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_CLIENT_APP'];
-const SIGN_IN_HINT = `Claude Code isn't signed in. In Settings, Accounts, choose Sign in to open ${isWin ? 'a console window' : 'Terminal'}, then follow Claude Code's sign-in.`;
+const SIGN_IN_HINT = signInLine('Claude');
 
 export function claudeEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
@@ -470,7 +471,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
 
 /** Turns Claude Code's sign-in and limit errors into words for the chat. */
 export function friendlyError(text: string): string {
-  if (/not logged in|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|\b401\b/i.test(text)) return SIGN_IN_HINT;
+  if (isSignInError(text)) return SIGN_IN_HINT;
   return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Claude Code stopped without saying why.';
 }
 
@@ -567,6 +568,7 @@ export class CliEngine implements Engine {
     let sessionId = req.sessionId;
     const timing = new TurnTiming('cli', req.role);
     let errorText = '';
+    let signIn = false;
     let gotResult = false;
     let lost = false;
     const stderr: string[] = [];
@@ -636,22 +638,28 @@ export class CliEngine implements Engine {
         }
         if (typeof m.session_id === 'string' && m.session_id) sessionId = m.session_id;
         timing.saw(m);
-        // "You've hit your limit" isn't a reply: the app says it itself and holds the work (plan-usage.ts).
-        if (!(m.type === 'assistant' && m.error === 'rate_limit')) forwardMessage(m, req);
+        // "You've hit your limit" and "Please run /login" aren't replies: the app says them itself, with a card.
+        if (m.type === 'assistant' && m.error === 'authentication_failed') signIn = true;
+        if (!(m.type === 'assistant' && (m.error === 'rate_limit' || m.error === 'authentication_failed'))) forwardMessage(m, req);
         if (m.type === 'rate_limit_event') req.onRateLimit?.(m.rate_limit_info);
         if (m.type === 'result') {
           gotResult = true;
           child.stdin!.end();
           if (m.subtype !== 'success') errorText = 'The run stopped: ' + String(m.subtype).replace(/_/g, ' ');
           if (m.subtype !== 'success' && lostSession(m)) lost = true;
-          else if (m.is_error) errorText = friendlyError(String(m.result || ''));
+          else if (m.is_error) {
+            if (isSignInError(String(m.result || ''))) signIn = true;
+            errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
+          }
         }
       }
       const code = await exited;
       if (req.signal.aborted) return { sessionId, error: 'Stopped' };
       if (lost) return { lost: true, error: errorText };
+      if (signIn) return { sessionId, error: SIGN_IN_HINT, signIn: true };
       if (errorText) return { sessionId, error: errorText };
-      if (!gotResult) return { sessionId, error: friendlyError(stderr.join('') || `Claude Code exited (code ${code}).`) };
+      const said = stderr.join('') || `Claude Code exited (code ${code}).`;
+      if (!gotResult) return { sessionId, error: friendlyError(said), ...(isSignInError(said) ? { signIn: true } : {}) };
       return { sessionId };
     } finally {
       timing.end();

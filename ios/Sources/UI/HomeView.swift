@@ -769,6 +769,9 @@ struct QuestionBody: View {
                     .buttonStyle(InkButton(wide: true))
             }
             .sheet(isPresented: $form) { FormSheet(messageId: formId) }
+        } else if let q = task.question, q.kind == "error", let agent = q.signIn {
+            // Its AI's sign-in expired: Sign in, then Continue, the same as the Mac.
+            SignInCard(agent: agent, task: true, retry: { await store.answer(task, q.options.first ?? "Continue") }, instead: { a in await store.continueTask(task, on: a) }, inline: true)
         } else if let q = task.question, q.kind == "form" {
             // The form itself opens from the task, where its questions are.
             VStack(alignment: .leading, spacing: 10) {

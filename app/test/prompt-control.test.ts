@@ -326,7 +326,8 @@ describe('prompt control PR 2: slow, retrying, stalled & failing providers', { t
     const p = await api('POST', '/api/projects', { name: 'P' });
     let fail = true;
     engine.script = async (req) => {
-      if (fail) return { error: '401 Unauthorized: invalid api key' };
+      // A hard error that isn't a sign-in (a 401 gets the sign-in card instead: sign-in-expired.test.ts).
+      if (fail) return { error: '400 Bad Request: the prompt is too long for this model' };
       req.onText('Recovered on retry.');
       return { sessionId: 's2' };
     };
@@ -337,7 +338,7 @@ describe('prompt control PR 2: slow, retrying, stalled & failing providers', { t
     let st = await api('GET', '/api/state');
     const card = st.messages.find((m: any) => m.blocked?.why === 'error');
     expect(card).toBeTruthy();
-    expect(card.blocked.error).toContain('401 Unauthorized');
+    expect(card.blocked.error).toContain('400 Bad Request');
     const userMsg = st.messages.find((m: any) => m.role === 'user' && m.text === 'Please help');
     expect(userMsg.waiting).toBe(true);
     expect(userMsg.delivery).toBe('queued');
