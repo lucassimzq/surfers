@@ -31,7 +31,7 @@ import { PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
-import { leadUnread, taskUnread } from '../shared/unread';
+import { chatSeesTasks, leadUnread, rowTasksUnread, taskUnread } from '../shared/unread';
 import { chatShape, plainTask } from '../shared/crew-chat';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
@@ -604,6 +604,8 @@ export function App() {
   // The same list seen at the same time gives the same count: worked out once per list, not on every redraw.
   const unreadOf = (p: Project) => perList(leadMessages(snap!.messages, p.id), `unread:${p.seenAt}:${!!p.leadBusy}`, () => leadUnread(p, leadMessages(snap!.messages, p.id)));
   const leadNew = project && snap ? unreadOf(project) : 0;
+  // A plain chat's finished tasks: looking at the chat sees them (it is where their work shows).
+  const chatTasksNew = project && snap ? chatSeesTasks(project, snap.tasks).length : 0;
   // The "N new" line marks where unread replies start. It is set when you arrive at a chat, not for replies that come in while you watch.
   const [newSince, setNewSince] = useState<{ pid: string; at: number } | null>(null);
   const arrived = useRef('');
@@ -618,8 +620,8 @@ export function App() {
       // Opening it again clears your own "Mark as unread" (marking the open one keeps its dot until you come back).
       if (project.unread && !leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
     }
-    if (leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
-  }, [project, looking, chatShown, leadNew]);
+    if (leadNew || chatTasksNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
+  }, [project, looking, chatShown, leadNew, chatTasksNew]);
   // An open task counts as seen.
   useEffect(() => {
     if (!snap || !looking || !taskId) return;
@@ -951,7 +953,8 @@ export function App() {
     );
   };
   // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
-  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + snap.tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t)).length);
+  // A plain chat (no repo) has no task to open, so its tasks never count here (rowTasksUnread).
+  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snap.tasks));
   // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
   const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {

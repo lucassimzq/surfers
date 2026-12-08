@@ -1187,7 +1187,9 @@ final class AppStore {
     /// From the count the index worked out off the main thread: counting here read every message on the main thread,
     /// as the chat opened and on every new reply.
     func seen(project: Project) {
-        guard index.project(project.id).leadUnread > 0, let api else { return }
+        let slice = index.project(project.id)
+        // A plain chat's finished tasks count as seen with it: they have no page to open, so nothing else would.
+        guard slice.leadUnread > 0 || Unread.chatSeesTasks(project, slice.ownTasks), let api else { return }
         Task { try? await api.send("POST", "/api/projects/\(project.id)/seen") }
     }
 
