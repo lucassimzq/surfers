@@ -867,7 +867,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .welcome { margin: auto; max-width: 420px; text-align: center; display: flex; flex-direction: column; gap: 14px; align-items: center; padding: 24px; }
 .welcome h1 { margin: 0; font-size: 19px; }
 .welcome .mt-head h1, .au-step .mt-head h1 { margin: 0; font-size: 19px; }
-/* The motto: the penguin bobs on a wave, the words rise, fold to their initials and become "Surfers" in Pacifico. */
+/* The motto: the logo bobs on a wave, the words rise, fold to their initials and become "Surfers" in Pacifico. */
 .mt-surf { display: flex; flex-direction: column; align-items: center; }
 .mt-av { animation: mt-bob 3.4s ease-in-out infinite; transform-origin: 50% 90%; display: block; }
 @keyframes mt-bob { 0%, 100% { transform: translateY(0) rotate(0); } 30% { transform: translateY(-4px) rotate(-3deg); } 65% { transform: translateY(-1px) rotate(2deg); } }

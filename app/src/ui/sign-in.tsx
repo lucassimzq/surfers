@@ -78,7 +78,7 @@ export function CountsList() {
 const WORDS = ['Smart', 'Utility', 'Robots', 'For', 'Everyday', 'Routine', 'Solutions'];
 
 /**
- * The penguin bobs on a wave; under "Welcome to", the motto rises in word by word, folds down to its initials and
+ * The logo bobs on a wave; under "Welcome to", the motto rises in word by word, folds down to its initials and
  * becomes "Surfers" in Pacifico. Plays once each time the welcome opens; with Reduce Motion it starts finished.
  * Screen readers hear the whole motto.
  */

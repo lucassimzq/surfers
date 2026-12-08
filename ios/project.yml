@@ -39,6 +39,9 @@ targets:
     info:
       path: Support/Info.plist
       properties:
+        # The build number make phone stamps on each install, so iOS refreshes its saved icon; the extensions must match the app.
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Surfers
         CFBundleName: Surfers
         UILaunchScreen: {}
@@ -90,6 +93,8 @@ targets:
     info:
       path: Support/NotifyExtension-Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Surfers
         CFBundleName: Surfers
         NSExtension:
@@ -119,6 +124,8 @@ targets:
     info:
       path: Support/ShareExtension-Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Surfers
         CFBundleName: Surfers
         NSExtension:
@@ -149,6 +156,8 @@ targets:
     info:
       path: Support/WidgetExtension-Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Surfers
         CFBundleName: Surfers
         NSExtension:
