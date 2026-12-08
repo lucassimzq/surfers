@@ -813,7 +813,7 @@ export function App() {
   // A message waiting for an AI says so in the sidebar, in place of the last line.
   const blockedLine = (p: Project) => {
     const b = perList(leadMessages(snap.messages, p.id), 'blocked', () => leadMessages(snap.messages, p.id).find((m) => m.blocked))?.blocked;
-    return b ? (b.why === 'off' ? 'Connect an AI' : `${agentLabel(b.agent)} hit its usage limit`) : '';
+    return b ? (b.why === 'off' ? 'Connect an AI' : b.why === 'signin' ? `${agentLabel(b.agent)} sign-in expired` : b.why === 'error' ? `${agentLabel(b.agent)} stopped` : `${agentLabel(b.agent)} hit its usage limit`) : '';
   };
   // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
   // A bot's work for a group thread stays hidden: it shows in the thread.

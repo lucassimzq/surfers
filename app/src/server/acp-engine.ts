@@ -30,6 +30,7 @@ import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { clearTemp, MAC } from './platform.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -389,6 +390,10 @@ export class AcpEngine implements Engine {
     } catch (e) {
       flush();
       if (req.signal.aborted) return { sessionId, error: 'Stopped' };
+      // ACP's auth_required is error -32000; the agents also pass on their API's 401s and "API key not valid".
+      if ((e as { code?: number }).code === -32000 || isSignInError((e as Error).message)) {
+        return { sessionId, error: signInLine(this.label, this.setup.agent === 'gemini' || req.agentKey ? 'key' : 'plan'), signIn: true };
+      }
       return { sessionId, error: this.friendly((e as Error).message) };
     } finally {
       req.signal.removeEventListener('abort', stop);
@@ -425,11 +430,7 @@ export class AcpEngine implements Engine {
 
   private friendly(text: string): string {
     if (/Settings, AI & Usage/.test(text)) return text; // already says what to do
-    if (/auth|401|403|sign.?in|log.?in|api key|credential|unauthori[sz]ed/i.test(text)) {
-      if (this.setup.agent === 'grok') return 'Grok isn’t signed in. In Settings, AI & Usage, sign in with Grok or add an xAI API key.';
-      if (this.setup.agent === 'antigravity') return 'Antigravity isn’t signed in. In Settings, AI & Usage, sign in with Google or add a Gemini API key.';
-      return 'Gemini didn’t accept the API key. Check it in Settings, AI & Usage.';
-    }
+    if (isSignInError(text)) return signInLine(this.label, this.setup.agent === 'gemini' ? 'key' : 'plan');
     if (/429|quota|rate limit|resource exhausted/i.test(text)) return `${this.label} says you’ve hit your limit for now: ` + text.trim().slice(0, 200);
     return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || `${this.label} stopped without saying why.`;
   }

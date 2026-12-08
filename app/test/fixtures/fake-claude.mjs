@@ -86,6 +86,12 @@ if (process.env.FAKE_LIMIT === '1') {
   out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit", session_id: sessionId });
   process.exit(1);
 }
+if (process.env.FAKE_OAUTH_EXPIRED === '1') {
+  // What Claude Code says when its claude.ai sign-in has expired mid-session.
+  out({ type: 'assistant', parent_tool_use_id: null, error: 'authentication_failed', message: { content: [{ type: 'text', text: 'OAuth token has expired. Please obtain a new token or refresh your existing token.' }] } });
+  out({ type: 'result', subtype: 'success', is_error: true, result: 'Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}', session_id: sessionId });
+  process.exit(1);
+}
 if (process.env.FAKE_SIGNED_OUT === '1') {
   out({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', session_id: sessionId });
   process.exit(1);

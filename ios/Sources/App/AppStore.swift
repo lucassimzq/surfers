@@ -1229,6 +1229,18 @@ final class AppStore {
         await run { try await $0.send("POST", "/api/projects/\(project.id)/retry") }
     }
 
+    /// Starts the AI's own sign-in again on the Mac (Terminal or its browser), after its sign-in expired. The card
+    /// follows the Mac's agents list, which the Mac pushes again as the sign-in moves on.
+    @discardableResult
+    func signInAgain(_ agent: String) async -> Bool {
+        let ok = await run { api in
+            let v: AgentsView = try await api.call("POST", "/api/agents/\(agent)/sign-in-again")
+            await MainActor.run { self.agents = v }
+        }
+        if !ok { await loadAgents() }
+        return ok
+    }
+
     /// Retries a task (answers an error card or aborts a stalled turn and continues).
     @discardableResult
     func retry(task: AgentTask) async -> Bool {

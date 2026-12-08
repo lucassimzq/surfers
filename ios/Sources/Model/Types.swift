@@ -426,6 +426,8 @@ struct Question: Decodable, Hashable {
     var step: Bool?
     /// For kind "computer" (a sign-in handed to you on the sandbox): which sandbox, and the site when known.
     @Lenient var computer: QuestionComputer? = nil
+    /// For kind "error": the task stopped because this AI's sign-in expired. The card offers Sign in (SignIn.swift).
+    @Lenient var signIn: String? = nil
 }
 
 struct QuestionComputer: Decodable, Hashable {
@@ -1147,7 +1149,7 @@ struct DataChange: Decodable, Hashable {
 /// Why a project's messages are waiting for its AI.
 struct AgentBlock: Decodable, Hashable {
     let agent: String
-    /// "off" (not connected), "limit" (hit its usage limit), or "error" (turn failed).
+    /// "off" (not connected), "limit" (hit its usage limit), "error" (turn failed), or "signin" (its sign-in expired).
     let why: String
     /// When the limit should lift, if the AI said (ms since 1970).
     var resetAt: Double?
@@ -1342,6 +1344,8 @@ struct AgentInfo: Decodable, Hashable, Identifiable {
     @Lenient var modelsChecking: Bool? = nil
     /// Why its program couldn't be asked for the list. Missing on older Macs.
     @Lenient var modelsError: String? = nil
+    /// Its sign-in stopped working: "plan" (expired or revoked) or "key" (the AI refused its API key). Missing on older Macs.
+    @Lenient var expired: String? = nil
 }
 
 struct AgentsView: Decodable {

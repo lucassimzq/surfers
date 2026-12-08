@@ -31,6 +31,7 @@ import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
 import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, isUsageAgent, type ClaudeUsageReply } from './plan-usage.js';
+import { fakeSignIn as fakeAiSignIn } from './sign-in-errors.js';
 import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
 import { ClaudeUpdateWatch } from './claude-update.js';
@@ -297,6 +298,14 @@ export async function startApp(opts: AppOptions = {}) {
     // Each AI's list: what your plan or key can use, as its own program said. A chat on a model that left the
     // list moves to the AI's default and says so (Orchestrator.fitModels).
     modelsFile: path.join(dataDir, 'agent-models.json'),
+    lostFile: path.join(dataDir, 'sign-ins-lost.json'),
+    claudeSignIn: async () => {
+      const bin = await findClaude();
+      if (!bin) throw new Error(`Claude Code isn't installed on this ${MAC} yet.`);
+      if (process.platform !== 'darwin' && !isWin) throw new Error(`Run "${bin} auth login" in a terminal, then try again.`);
+      ccStatus = null;
+      await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
+    },
     onModels: (a) => {
       tell('agents');
       orch.fitModels(a);
@@ -312,6 +321,8 @@ export async function startApp(opts: AppOptions = {}) {
       const via = store.data.settings?.claudeVia || 'api-key';
       const key = !!(await secrets.get('claude'));
       // The fake engine needs no key, so Claude counts as connected there (SURFERS_FAKE_CLAUDE=off shows the not-connected screens).
+      // SURFERS_FAKE_SIGNIN_EXPIRED=claude: Claude is on a (fake) plan whose sign-in has expired.
+      if (fakeMode && fakeAiSignIn.expired.has('claude')) return { ready: true, plan: true, key, line: 'Connected · your Pro or Max plan through Claude Code', tone: 'ok' };
       if (via === 'api-key' && fakeMode && !key && process.env.SURFERS_FAKE_CLAUDE !== 'off') return { ready: true, plan: false, key, line: 'Connected · fake engine, no key needed', tone: 'ok' };
       if (via === 'api-key' && fakeMode) return { ready: key, plan: false, key, line: key ? 'Connected · Claude API key, billed per use' : 'Not connected · your Claude plan or an API key', tone: key ? 'ok' : '' };
       if (via === 'api-key') return claudeOnKey(key);
@@ -818,13 +829,17 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.name === 'claude') {
           if (!/^sk-ant-/.test(value)) throw new HttpError(400, 'That does not look like a Claude API key. It starts with sk-ant-.');
           await secrets.set('claude', value);
+          if (agents.lostSignIn('claude') === 'key') agents.clearLost('claude');
           void agents.one('claude').catch(() => undefined);
         } else if (b.name === 'openai') {
           await openai.saveKey(value).catch((e) => Promise.reject(new HttpError(400, e.message)));
+          if (agents.lostSignIn('codex') === 'key') agents.clearLost('codex');
           void agents.one('codex').catch(() => undefined);
         } else if (b.name === 'xai' || b.name === 'gemini') {
           await checkAgentKey(b.name, value, fakeMode ? undefined : fx);
           await secrets.set(b.name, value);
+          // A new key for an AI that refused its old one: the card turns into Try again.
+          for (const a of b.name === 'xai' ? (['grok'] as const) : (['gemini', 'antigravity'] as const)) if (agents.lostSignIn(a) === 'key') agents.clearLost(a);
           if (b.name === 'xai') void agents.one('grok').catch(() => undefined);
           else {
             void agents.one('gemini').catch(() => undefined);
@@ -882,6 +897,8 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/accounts\/claude\/via$/,
       async (_m, b) => {
         if (b.via !== 'api-key' && b.via !== 'claude-code') throw new HttpError(400, 'Pick API key or Claude Code');
+        // Picking another way to pay isn't a sign-in that expired.
+        if (store.data.settings?.claudeVia !== b.via) agents.signedOut('claude');
         store.data.settings = { ...store.data.settings, claudeVia: b.via };
         store.changed();
         ccStatus = null;
@@ -975,6 +992,7 @@ export async function startApp(opts: AppOptions = {}) {
       async () => {
         if (openai.signingIn) openai.cancelSignIn();
         else {
+          agents.signedOut('codex');
           await openai.signOut();
           void agents.one('codex').catch(() => undefined);
           void usage.refresh('codex', true);
@@ -1032,6 +1050,17 @@ export async function startApp(opts: AppOptions = {}) {
         return agents.view();
       },
     ],
+    // Sign in again, from the chat's card, the model picker, Settings or the phone: straight into the AI's own
+    // sign-in (Claude Code's in Terminal, ChatGPT's and Google's in the browser), no Connect sheet in between.
+    [
+      'POST',
+      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/sign-in-again$/,
+      async (m) => {
+        if (m[1] === 'claude') ccStatus = null;
+        await agents.signInAgain(m[1] as 'claude').catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
+        return agents.view();
+      },
+    ],
     [
       'POST',
       /^\/api\/agents\/(codex|grok|antigravity)\/sign-in$/,
@@ -1042,7 +1071,7 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     [
       'DELETE',
-      /^\/api\/agents\/(codex|grok|antigravity)\/sign-in$/,
+      /^\/api\/agents\/(claude|codex|grok|antigravity)\/sign-in$/,
       async (m) => {
         if (m[1] === 'codex' && openai.signingIn) openai.cancelSignIn();
         else if (!agents.cancelSignIn(m[1] as 'grok')) {

@@ -13,6 +13,7 @@ const KNOWN: [string, string][] = [
   ['GET', '/api/state/delta'],
   ['GET', '/api/agents'],
   ['POST', '/api/agents/default'],
+  ['POST', '/api/agents/x/sign-in-again'],
   ['GET', '/api/computers'],
   ['PATCH', '/api/computers/x'],
   ['POST', '/api/computers/x/start'],

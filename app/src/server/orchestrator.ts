@@ -16,6 +16,7 @@ import { type DirtyHint, HttpError, Store, capChanged, newId } from './store.js'
 import type { Engine, Permission, PreCheck, ToolSpec, TurnRequest, TurnResult } from './engine.js';
 import type { Recorder } from './recorder.js';
 import type { PlanUsageWatch } from './plan-usage.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 import { checkCommand, riskOf, scratchOnly, type TaskPaths } from './safe-commands.js';
 import { privacyQuestion, privacyRefusal, toolHit, type PrivacyHit, type PrivacyScope } from './mac-privacy.js';
 import { Scratch } from './scratch.js';
@@ -825,7 +826,7 @@ export class Orchestrator {
         msg.waiting = true;
         this.store.changed();
         if (await this.canRun(p)) return this.release(p);
-        return this.block(p, { agent: p.agent || 'claude', why: 'off' });
+        return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
       }
       await this.leadTurn(p, text + attachmentNote(files), files, undefined, [msg]);
     });
@@ -860,7 +861,9 @@ export class Orchestrator {
     this.data.messages = this.data.messages.filter((m) => !(m.projectId === p.id && !m.taskId && m.blocked));
     const name = AGENTS[b.agent].label;
     const text =
-      b.why === 'off'
+      b.why === 'signin'
+        ? signInLine(name, this.agents?.lostSignIn(b.agent) === 'key' ? 'key' : 'plan') + ' Your message is saved.'
+        : b.why === 'off'
         ? `${name} isn’t connected, so your message is waiting. It sends once an AI is ready.`
         : b.why === 'error'
         ? b.error || `${name} stopped with an error. Your message is saved — try again or run on another AI.`
@@ -872,6 +875,14 @@ export class Orchestrator {
       t.unref?.();
     }
     this.store.changed();
+  }
+
+  /**
+   * Why the project's AI can't take a message right now: its sign-in expired (it was connected, and its sign-in
+   * stopped working: the card offers Sign in), or it isn't connected at all.
+   */
+  private offWhy(p: Project): 'off' | 'signin' {
+    return this.agents?.lostSignIn(p.agent || 'claude') ? 'signin' : 'off';
   }
 
   /** Sends what is waiting in a project as one turn, and takes the block away. */
@@ -905,7 +916,7 @@ export class Orchestrator {
       const heldOnSame =
         !!b &&
         b.agent === agent &&
-        (b.why === 'error' || (b.why === 'limit' && (reported ? !!this.usage!.limited(agent) : !(b.resetAt && b.resetAt <= Date.now()))));
+        (b.why === 'error' || b.why === 'signin' || (b.why === 'limit' && (reported ? !!this.usage!.limited(agent) : !(b.resetAt && b.resetAt <= Date.now()))));
       if (heldOnSame || !(await this.canRun(p))) continue;
       this.queueLead(p, async () => {
         if (this.waitingIn(p.id).length) await this.release(p);
@@ -924,7 +935,7 @@ export class Orchestrator {
       return;
     }
     this.queueLead(p, async () => {
-      if (!(await this.canRun(p))) return this.block(p, { agent: p.agent || 'claude', why: 'off' });
+      if (!(await this.canRun(p))) return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
       await this.release(p);
     });
   }
@@ -1054,10 +1065,18 @@ export class Orchestrator {
       p.leadSessionAgent = agent;
     }
     this.halted.delete('lead:' + p.id);
-    const limit = res.error && !halted ? planLimit(res.error) : null;
+    // Its sign-in expired (or its key was refused): never a limit or a network error, and never retried by itself.
+    const signIn = !!res.error && !halted && (res.signIn || isSignInError(res.error));
+    if (signIn) this.agents?.signInFailed(agent);
+    else if (!res.error && !halted) this.agents?.signInWorked(agent);
+    const limit = res.error && !halted && !signIn ? planLimit(res.error) : null;
     this.handoffs.delete(p.id);
-    if (handoff && !limit) this.handoffDone(p, handoff);
-    if (handoff && limit) {
+    if (handoff && !limit && !signIn) this.handoffDone(p, handoff);
+    if (handoff && signIn) {
+      // The request waits as news for the lead's next turn, once you've signed in again.
+      p.pending.push(text);
+      this.addMessage({ projectId: p.id, role: 'system', text: `${signInLine(AGENTS[agent].label)} The request from "${handoff.task.title}" waits for the next turn.` });
+    } else if (handoff && limit) {
       // Out of plan usage before it could act: the request waits as news for the lead's next turn.
       p.pending.push(text);
       this.addMessage({ projectId: p.id, role: 'system', text: `${AGENTS[agent].label} hit its usage limit, so the request from "${handoff.task.title}" waits for the next turn.` });
@@ -1066,6 +1085,14 @@ export class Orchestrator {
       this.addMessage({ projectId: p.id, role: 'system', text: 'Stopped.' });
     } else if (halted === 'interjected') {
       this.addMessage({ projectId: p.id, role: 'system', text: 'Interjected mid-turn.' });
+    } else if (signIn) {
+      // Sign-in expired: your message waits, and the card offers Sign in, then Try again (never sent by itself).
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
+      if (last) {
+        last.waiting = true;
+        last.delivery = 'queued';
+      }
+      this.block(p, { agent, why: 'signin' });
     } else if (limit) {
       // Out of plan usage: your message waits, and the chat offers your other AIs.
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
@@ -1803,6 +1830,7 @@ export class Orchestrator {
     const halted = this.halted.get(t.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     this.aborts.delete('task:' + t.id);
+    if (!halted && !res.error) this.agents?.signInWorked(agent);
     if (res.sessionId) {
       t.sessionId = res.sessionId;
       t.sessionAgent = agent;
@@ -1855,6 +1883,12 @@ export class Orchestrator {
       p.pending.push(`Task "${t.title}" (${t.id}) was stopped by the owner.`);
     } else if (halted === 'interjected') {
       this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: 'Interjected mid-turn.' });
+    } else if (res.error && (res.signIn || isSignInError(res.error))) {
+      // Sign-in expired: Needs you, with Sign in on the card; Continue picks up on the same session once you're back.
+      this.agents?.signInFailed(agent);
+      const via = this.agents?.lostSignIn(agent) === 'key' ? 'key' : 'plan';
+      this.setQuestion(t, { kind: 'error', signIn: agent, text: signInLine(AGENTS[agent].label, via).replace(/ to carry on\.$/, ', and it carries on from here.'), options: ['Continue'] });
+      p.pending.push(`Task "${t.title}" (${t.id}) stopped: its ${AGENTS[agent].label} sign-in expired.`);
     } else if (res.error) {
       this.setQuestion(t, { kind: 'error', text: res.error, options: ['Retry'] });
       p.pending.push(`Task "${t.title}" (${t.id}) stopped: ${res.error}`);
@@ -5179,7 +5213,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         for (const m of msgs) m.waiting = true;
         this.store.changed();
         if (await this.canRun(p)) return this.release(p);
-        return this.block(p, { agent: p.agent || 'claude', why: 'off' });
+        return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
       }
       await this.leadTurn(p, combined + attachmentNote(files), files, undefined, msgs);
     });
@@ -6615,6 +6649,10 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     // A model the AI dropped since the last turn: carry on with its default (fitModel says so in the chat).
     if (req.model) req = { ...req, model: this.fitModel(where) ?? req.model };
     const res = await this.runLimited(where, req);
+    // Its sign-in expired (any turn: a chat, a task, a group thread, a crew question): Settings and the model picker
+    // say so until you sign in again. Never retried here, and never read as a dropped model.
+    if (res.signIn && !req.signal.aborted) this.agents?.signInFailed(agent);
+    if (res.signIn) return res;
     // Refused for its model: the plan or the AI's maker changed it just now. Ask for the list again and, if the model
     // is gone, run the turn once more on the default.
     if (!res.error || !req.model || req.signal.aborted || !modelRefused(res.error) || !this.agents) return res;
@@ -6743,6 +6781,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         }
         if (
           !res.error ||
+          res.signIn ||
           cur.signal.aborted ||
           attempt >= delays.length ||
           planLimit(res.error) ||

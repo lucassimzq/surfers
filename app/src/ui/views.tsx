@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
-import type { AgentId, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
+import type { AgentId, AgentsView, AgentView, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
 import { AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { leadMessages, taskMessages } from './msg-index';
@@ -10,7 +10,7 @@ import type { Ctx } from './App';
 import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
 import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
-import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, useAgents } from './agents';
+import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyText, onMenu, openMenu, toast, type MenuItem } from './menu';
 import { Glide, reduced, useAutoHeight, usePresence } from './motion';
@@ -48,7 +48,7 @@ import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
-import { keys, SHOW_IN_FINDER, MAC, shortHome, homeExample, drag, isMac } from './platform';
+import { keys, SHOW_IN_FINDER, MAC, TERMINAL, shortHome, homeExample, drag, isMac } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
 function inspectOf(ctx: Ctx, m: Message): (() => void) | undefined {
@@ -347,6 +347,19 @@ function Starters({ ctx, project }: { ctx: Ctx; project: Project }) {
 function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project; m: Message; className: string }) {
   const { view } = useAgents();
   const b = m.blocked!;
+  if (b.why === 'signin') {
+    const alt = (view?.agents || []).find((a) => a.ready && !a.expired && a.id !== b.agent);
+    return (
+      <SignInCard
+        ctx={ctx}
+        agent={b.agent}
+        className={className}
+        what="message"
+        onRetry={() => api('POST', `/api/projects/${project.id}/retry`)}
+        alt={alt && { id: alt.id, label: `Run on ${agentLabel(alt.id)} instead`, run: () => switchTo(ctx, project, alt.id) }}
+      />
+    );
+  }
   const name = agentLabel(b.agent);
   const others = (view?.agents || []).filter((a) => a.ready && a.id !== b.agent);
   // Its program is still downloading (Claude Code, Codex): the message goes out by itself when that's done.
@@ -390,6 +403,86 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
         )}
       </div>
     </div>
+  );
+}
+
+/** Where an AI's sign-in is in its sign-in-again: expired, its sign-in open and waiting for you, or back in. */
+export function signInStage(a: AgentView | undefined): 'expired' | 'signing' | 'back' {
+  if (a?.waiting === 'sign-in') return 'signing';
+  if (!a || a.expired || !a.ready) return 'expired';
+  return 'back';
+}
+
+/** Where the AI's own sign-in opens, in words. */
+const signInWhere = (id: AgentId) => (id === 'claude' ? `Claude Code's sign-in is open in ${TERMINAL}` : id === 'grok' ? `Grok Build's sign-in is open in ${TERMINAL}` : 'Its sign-in is open in your browser');
+
+/**
+ * An AI's sign-in expired (or it refused its API key): says so plainly, with Sign in right here, into the AI's own
+ * sign-in. While that waits it says where to finish; once it's back it offers Try again (lead and bot chats) or
+ * Continue (tasks): nothing goes again by itself (the owner's pick, 2026-12-08). The same card on the iPhone.
+ */
+export function SignInCard({ ctx, agent, what, onRetry, alt, className = '', inline }: {
+  ctx: Pick<Ctx, 'run'>;
+  agent: AgentId;
+  /** A waiting message (lead or bot chat) or a stopped task. */
+  what: 'message' | 'task';
+  onRetry: () => Promise<unknown>;
+  alt?: { id: AgentId; label: string; run: () => unknown };
+  className?: string;
+  /** Inside a task's question block: no yellow card of its own. */
+  inline?: boolean;
+}) {
+  const { view, setView } = useAgents();
+  const a = view?.agents.find((x) => x.id === agent);
+  const stage = signInStage(a);
+  const name = agentLabel(agent);
+  const key = agent === 'gemini' || a?.expired === 'key';
+  const [busy, setBusy] = useState(false);
+  const go = (fn: () => Promise<unknown>) => (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    void ctx.run(fn).finally(() => setBusy(false));
+  };
+  const cancel = go(async () => setView(await api<AgentsView>('DELETE', `/api/agents/${agent}/sign-in`)));
+  const title = stage === 'signing' ? `Finish signing in to ${name}` : stage === 'back' ? `You're signed in to ${name} again` : key ? `${name} didn't accept your API key` : `Your ${name} sign-in expired`;
+  const retryWord = what === 'task' ? 'Continue' : 'Try again';
+  const body =
+    stage === 'signing'
+      ? `${signInWhere(agent)}. This updates by itself when you're done.`
+      : stage === 'back'
+      ? what === 'task' ? 'Continue the task from where it stopped?' : 'Send your message again?'
+      : what === 'task'
+      ? `This task stopped partway. ${key ? 'Update the key' : 'Sign in again'}, then continue it from here.`
+      : `${key ? '' : `${name} asks you to sign in again every so often. `}Your message is saved. ${key ? 'Update the key' : 'Sign in'}, then send it again from here.`;
+  const Wrap = inline ? 'span' : 'div';
+  return (
+    <Wrap className={(inline ? 'signin-q' : 'block-card signin-card') + (stage !== 'expired' ? ' ' + stage : '') + className} role="status" data-blocked="signin" data-sign-in-stage={stage}>
+      <b>{stage === 'expired' ? <Icon name="key-round" size={16} className="signin-i" /> : <span className="dot" aria-hidden="true" />}{title}</b>
+      <span className="signin-p">{body}</span>
+      <span className="block-acts">
+        {stage === 'expired' && (
+          <button className="btn small" disabled={busy} aria-busy={busy || undefined} data-sign-in-again={agent} onClick={go(() => signInAgain(agent))}>
+            {signInWord(a, agent)}
+          </button>
+        )}
+        {stage === 'back' && (
+          <button className="btn small" disabled={busy} aria-busy={busy || undefined} data-sign-in-retry onClick={go(onRetry)}>{retryWord}</button>
+        )}
+        {stage === 'signing' && (
+          <>
+            <button className="btn small quiet" disabled={busy} onClick={cancel}>Cancel</button>
+            {/* Signed in, but its program can't tell (Claude Code can still say "signed in" on a stale sign-in). */}
+            <button className="btn small quiet" disabled={busy} data-sign-in-retry onClick={go(onRetry)}>I've signed in · {retryWord}</button>
+          </>
+        )}
+        {stage === 'expired' && alt && (
+          <button className="btn small quiet" onClick={(e) => (e.stopPropagation(), void alt.run())} data-run-instead={alt.id}>
+            <AgentMark id={alt.id} />{alt.label}
+          </button>
+        )}
+      </span>
+    </Wrap>
   );
 }
 
@@ -1234,6 +1327,19 @@ export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; 
       await api('PATCH', `/api/tasks/${task.id}`, { agent: a });
       await api('POST', `/api/tasks/${task.id}/retry`);
     });
+  if (q.kind === 'error' && q.signIn) {
+    const other = (view?.agents || []).find((a) => a.ready && !a.expired && a.id !== currentAgent);
+    return (
+      <SignInCard
+        ctx={ctx}
+        agent={q.signIn}
+        what="task"
+        inline
+        onRetry={() => api('POST', `/api/tasks/${task.id}/answer`, { questionId: q.id, answer: q.options[0] || 'Continue' })}
+        alt={other && { id: other.id, label: `Continue on ${agentLabel(other.id)} instead`, run: () => continueOn(other.id) }}
+      />
+    );
+  }
   if (q.kind === 'form') {
     return (
       <span className="row">
@@ -1915,7 +2021,8 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
   const m = model ? list.find((x) => x.id === model) : defaultModel(list);
   const shownIds = AGENT_IDS.filter((a) => {
     const av = agents.view?.agents.find((x) => x.id === a);
-    return !agents.view || !av || av.ready || (a === agent && !def?.on);
+    // An AI whose sign-in expired stays in the list, with Sign in on its row: it isn't "not connected".
+    return !agents.view || !av || av.ready || !!av.expired || (a === agent && !def?.on);
   });
   const hidden = AGENT_IDS.length - shownIds.length;
   const multi = shownIds.length > 1 || hidden > 0;
@@ -1936,6 +2043,18 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
         const models = menuModels(modelsOf(agents.view, a));
         const here = a === agent && !def?.on;
         const gu = usageOf(a);
+        // Sign-in expired: no models to drill into, just its way back in.
+        if (av?.expired && !av.waiting)
+          return (
+            <div key={a} role="listitem" className={'tm-ai tm-ai-expired' + (here ? ' here' : '')} data-model-ai={a} data-sign-in-expired={a}>
+              <AgentMark id={a} />
+              <span className="tm-ai-t">
+                <b>{agentLabel(a)}</b>
+                <span className="need">{av.expired === 'key' ? 'API key stopped working' : 'Sign-in expired'}</span>
+              </span>
+              <button type="button" className="btn small" onClick={() => void signInAgain(a).catch((e) => toast((e as Error).message))}>{av.expired === 'key' || a === 'gemini' ? 'Update key' : 'Sign in'}</button>
+            </div>
+          );
         const sub = !ready
           ? av?.waiting ? av.line : 'Not connected'
           : here ? (model ? modelName(a, model, modelsOf(agents.view, a)) : defaultEntry(modelsOf(agents.view, a)))
@@ -1980,8 +2099,14 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
         <b>{agentLabel(b)}</b>
         {bu && <span className={'tm-pct' + usageTone(bu.state)} data-model-group-usage={b}>{bu.pct}%</span>}
       </div>
+      {bv?.expired && !bv.waiting && (
+        <div className="tm-expired" role="status" data-sign-in-expired={b}>
+          <span>{bv.expired === 'key' ? `${agentLabel(b)} didn’t accept your API key.` : `Your ${agentLabel(b)} sign-in expired.`}</span>
+          <button type="button" className="btn small" onClick={() => void signInAgain(b).catch((e) => toast((e as Error).message))}>{signInWord(bv, b)}</button>
+        </div>
+      )}
       <div className="tm-models" role="listbox" aria-label={`${agentLabel(b)} models`}>
-        {bReady ? (
+        {bv?.expired && !bv.waiting && !bReady ? null : bReady ? (
           <>
             {bHere && !model && (
               <button role="option" aria-selected className="tm-item on" onClick={onClose}>

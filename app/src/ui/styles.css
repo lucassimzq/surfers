@@ -1878,6 +1878,11 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .tm-ai-t b { font-size: 14px; font-weight: 500; }
 .tm-ai-t span { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tm-ai.here .tm-ai-t span { color: var(--ink2); }
+/* An AI whose sign-in expired: its row holds its Sign in button instead of drilling in. */
+.tm-ai.tm-ai-expired { cursor: default; }
+.tm-ai.tm-ai-expired:hover { background: transparent; }
+.tm-ai-t span.need, .tm-ai.here .tm-ai-t span.need { color: var(--waitink); }
+.tm-expired { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 6px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--sigsoft); color: var(--sigink); font-size: 13px; line-height: 18px; }
 .tm-go { color: var(--ink3); transform: rotate(-90deg); }
 .tm-ring { flex: none; display: block; transform: rotate(-90deg); }
 .tm-ring .tr { stroke: var(--edge); }
@@ -1978,6 +1983,16 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .block-card.getting { background: var(--raised); color: var(--ink); }
 .block-card.getting .dot { background: var(--work); animation: cm-pulse 1.2s ease-in-out infinite; }
 .block-card.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
+/* Sign-in expired (SignInCard): yellow while it needs you, grey while its sign-in is open, then green Try again. */
+.signin-card .signin-p, .signin-q .signin-p { font-size: 14px; line-height: 1.5; }
+.signin-q { display: flex; flex-direction: column; gap: 8px; }
+.signin-q > b { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+.signin-card .signin-i, .signin-q .signin-i { flex: none; }
+/* The 8px dot takes the 16px icon's place, so the title doesn't move between stages. */
+.signin-card > b > .dot, .signin-q > b > .dot { margin: 0 4px; }
+.block-card.signin-card.signing, .block-card.signin-card.back { background: var(--raised); color: var(--ink); }
+.signin-card.signing .dot, .signin-q.signing .dot { background: var(--work); animation: cm-pulse 1.2s ease-in-out infinite; }
+.signin-card.back .dot, .signin-q.back .dot { background: var(--add); }
 .tip-card { max-width: var(--card-w, 560px); display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); animation: msg-in-soft var(--d3) var(--e-out); }
 .tip-card p { margin: 0; font-size: 14px; color: var(--ink2); line-height: 1.5; }
 .tip-card p b { color: var(--ink); font-weight: 600; }

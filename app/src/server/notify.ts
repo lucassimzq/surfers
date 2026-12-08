@@ -2,7 +2,7 @@
  * Notifications, on the Mac and pushed to your iPhone. Fixed rules, no settings (docs/decisions.md, "Notifications"):
  *
  * - Needs you: a task asks to run a command or use a tool, asks a question or opens a form, a lead or bot opens a
- *   form, or any of them ends a reply with a `> [!CHOOSE]` card.
+ *   form, any of them ends a reply with a `> [!CHOOSE]` card, or its AI's sign-in expired.
  * - Ready: a task becomes Ready (and you haven't opened it since), once its turn has ended and its last reply is in.
  * - Resolved: a task is merged or closed, or a lead or bot finished a reply you haven't seen (not one answering a
  *   request a task passed on, unless it ends in a choice card).
@@ -129,6 +129,9 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     const lead = { ...base(p), title: p.name, chat: 'p:' + p.id };
     const open = data.messages.filter((m) => m.role === 'form' && m.projectId === p.id && !m.taskId && m.form?.status === 'open');
     for (const m of open) out.push({ ...lead, key: `needs:form:${m.id}`, kind: 'needs', category: 'NEEDS', askId: m.id, body: 'Needs you: ' + shorten(m.form!.spec.title) });
+    // Its AI's sign-in expired: your message waits for you to sign in again. Once per card, not per message.
+    const signIn = data.messages.find((x) => x.projectId === p.id && !x.taskId && x.blocked?.why === 'signin');
+    if (signIn) out.push({ ...lead, key: `needs:signin:${signIn.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(signIn.text) });
     const m = last.get('p:' + p.id);
     if (p.leadBusy || m?.role !== 'assistant') continue;
     const choose = chooseQuestion(m.text);

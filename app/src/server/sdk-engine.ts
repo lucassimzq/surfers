@@ -9,6 +9,7 @@ import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 import { TurnTiming } from './turn-timing.js';
 import { MAC, isWin, killTree } from './platform.js';
 
@@ -98,6 +99,7 @@ export class SdkEngine implements Engine {
       }
     };
     let sessionId = req.sessionId;
+    let signIn = false;
     const timing = new TurnTiming('sdk', req.role);
     // With images attached, the prompt is one user message with the images first, sent as a stream.
     // The stream stays open until the turn's result, so the run is not cut short when input ends.
@@ -158,8 +160,12 @@ export class SdkEngine implements Engine {
       for await (const m of q as AsyncIterable<SDKMessage>) {
         if ('session_id' in m && m.session_id) sessionId = m.session_id;
         timing.saw(m);
-        forwardMessage(m, req);
+        // A rejected key isn't a reply: the chat says it with its own card (sign-in-errors.ts).
+        const keyRefused = (m.type === 'assistant' && (m as { error?: string }).error === 'authentication_failed') || (m.type === 'result' && m.is_error && isSignInError('result' in m ? String(m.result) : ''));
+        if (keyRefused) signIn = true;
+        else forwardMessage(m, req);
         if (m.type === 'result') endInput();
+        if (m.type === 'result' && signIn) return { sessionId, error: signInLine('Claude', 'key'), signIn: true };
         if (m.type === 'result' && m.subtype !== 'success') {
           if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
           if (lostSession(m)) return { lost: true, error: 'The run stopped: ' + m.subtype.replace(/_/g, ' ') };
@@ -171,6 +177,7 @@ export class SdkEngine implements Engine {
     } catch (e) {
       endInput();
       if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
+      if (signIn || isSignInError((e as Error).message)) return { sessionId, error: signInLine('Claude', 'key'), signIn: true };
       return { sessionId, error: isEnoexec(e) ? friendlySpawnError(e) : (e as Error).message };
     } finally {
       timing.end();
