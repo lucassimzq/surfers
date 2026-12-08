@@ -395,7 +395,7 @@ private struct StepTitle: View {
 
 // MARK: The motto
 
-/// The penguin bobs on a wave; under "Welcome to", "Smart Utility Robots For Everyday Routine Solutions" rises in word
+/// The logo bobs on a wave; under "Welcome to", "Smart Utility Robots For Everyday Routine Solutions" rises in word
 /// by word, folds down to its initials and becomes "Surfers" in Pacifico, in about 2.5 seconds. With Reduce Motion it
 /// starts finished. Screen readers hear the whole motto.
 struct Motto: View {
@@ -468,7 +468,7 @@ struct Motto: View {
     }
 }
 
-/// The little wave under the penguin, rolling sideways.
+/// The little wave under the logo, rolling sideways.
 private struct Wave: View {
     let still: Bool
 

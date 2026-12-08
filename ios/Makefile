@@ -56,9 +56,8 @@ phone: ## Build, install and open the app on your iPhone. Needs TEAM=<id> or a .
 	xcrun devicectl device install app --device $(PHONE_ID) build/Build/Products/Debug-iphoneos/Surfers.app
 	@xcrun devicectl device process launch --device $(PHONE_ID) $(BUNDLE_ID) >/dev/null 2>&1 && echo "Open on your iPhone." || { echo "Installed, but the iPhone would not open it. Unlock it and tap Surfers. If it says the developer is not trusted: Settings > General > VPN & Device Management, trust your developer app."; exit 1; }
 
-icon: ## Redraw the app icon (black and white Surfers cat, light and dark) with the Mac repo's app/scripts/app-icon.ts (needs Playwright)
-	cd ../app && npm ci --silent && npx tsx scripts/app-icon.ts ios $(CURDIR)/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
-	cd ../app && npx tsx scripts/app-icon.ts ios $(CURDIR)/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-dark.png dark
+icon: ## Redraw the app icon (black and white Surfers cat: light, dark and tinted) with app/scripts/app-icon.ts (needs Playwright)
+	cd ../app && npm ci --silent && npx tsx scripts/app-icon.ts ios $(CURDIR)/Sources/Assets.xcassets/AppIcon.appiconset
 
 clean: ## Remove the generated project and build output
 	rm -rf Surfers.xcodeproj Support/Info.plist Support/NotifyExtension-Info.plist Support/ShareExtension-Info.plist Support/WidgetExtension-Info.plist build
