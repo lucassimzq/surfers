@@ -4,8 +4,11 @@ import UIKit
 /// The app's colours, the same tokens as the Mac app (design/tokens.json there). Light first, dark follows the phone.
 /// Yellow only ever means "needs you". Finished work you haven't seen gets a neutral ink badge.
 enum Theme {
-    static let bg = pair(0xFAFAF9, 0x16171A)
+    /// The ground (Messages style, owner's pick 2026-12-08): pure white, and near-black in the dark, so crew bubbles stand out.
+    static let bg = pair(0xFFFFFF, 0x0B0B0D)
     static let raised = pair(0xEFEFEC, 0x212327)
+    /// Crew reply bubbles: Apple Messages' grey on the ground above (the Mac's --crew). Keep the two in step.
+    static let crew = pair(0xE9E9EB, 0x26262B)
     static let hover = pair(0xE2E2DE, 0x2B2E33)
     static let line = pair(0xE6E6E2, 0x26282C)
     /// The 1px edge around a task card; `line` is too faint on the chat ground.

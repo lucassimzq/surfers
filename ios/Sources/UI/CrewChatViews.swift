@@ -101,7 +101,7 @@ struct WorkRows: View {
             }
             .padding(4)
             .frame(maxWidth: 520, alignment: .leading)
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+            .background(Theme.crew, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
             .padding(.trailing, 28)
         }
     }
@@ -195,7 +195,7 @@ struct WorkRow: View {
                         if task.status == "working", !list.isEmpty {
                             GeometryReader { g in
                                 ZStack(alignment: .leading) {
-                                    Capsule().fill(Theme.hover)
+                                    Capsule().fill(Theme.ink.opacity(0.12))
                                     Capsule().fill(Theme.work).frame(width: g.size.width * CGFloat(done) / CGFloat(list.count))
                                 }
                             }
@@ -298,7 +298,7 @@ struct NewsReply: View {
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
-            .background(Theme.raised, in: bubbleShape)
+            .background(Theme.crew, in: bubbleShape)
             .padding(.trailing, 28)
         } else {
         VStack(alignment: .leading, spacing: 6) {
@@ -321,7 +321,7 @@ struct NewsReply: View {
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
-            .background(Theme.raised, in: bubbleShape)
+            .background(Theme.crew, in: bubbleShape)
             .padding(.trailing, 28)
             if !steps.isEmpty, let task {
                 FlowRow(spacing: 8) {
@@ -396,7 +396,7 @@ struct RunMessage: View {
                 .padding(.horizontal, 13)
                 .padding(.vertical, 2)
                 .frame(minHeight: 16 + UIFont.preferredFont(forTextStyle: .callout).lineHeight)
-                .background(Theme.raised, in: bubbleShape)
+                .background(Theme.crew, in: bubbleShape)
             }
             .buttonStyle(.plain)
             .padding(.trailing, 28)
@@ -417,7 +417,7 @@ struct RunMessage: View {
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
-            .background(Theme.raised, in: bubbleShape)
+            .background(Theme.crew, in: bubbleShape)
             .padding(.trailing, 28)
         }
     }
@@ -433,7 +433,7 @@ struct RunMessage: View {
             .padding(.horizontal, 13)
             .padding(.vertical, 2)
             .frame(minHeight: 16 + UIFont.preferredFont(forTextStyle: .callout).lineHeight)
-            .background(Theme.raised, in: bubbleShape)
+            .background(Theme.crew, in: bubbleShape)
             .padding(.trailing, 28)
         } else {
             // Its last words in full (the summary when it left none), as Markdown inside its own bubble.
@@ -448,7 +448,7 @@ struct RunMessage: View {
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
-            .background(Theme.raised, in: bubbleShape)
+            .background(Theme.crew, in: bubbleShape)
             .padding(.trailing, 28)
         }
     }
@@ -476,7 +476,7 @@ struct RunDigest: View {
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
-            .background(Theme.raised, in: bubbleShape)
+            .background(Theme.crew, in: bubbleShape)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(runs) { t in
                     if plain {
@@ -491,7 +491,7 @@ struct RunDigest: View {
             }
             .padding(4)
             .frame(maxWidth: 520, alignment: .leading)
-            .background(Theme.raised, in: bubbleShape)
+            .background(Theme.crew, in: bubbleShape)
         }
         .padding(.trailing, 28)
     }

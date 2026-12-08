@@ -58,7 +58,10 @@
   --divider: #E0E0DB;
   --sb-thumb: color-mix(in srgb, var(--ink3) 28%, transparent); --sb-thumb-on: color-mix(in srgb, var(--ink3) 40%, transparent);
   --ground: #EFEFEC; /* raised */
-  --sheet: #FAFAF9; /* bg: the sheet's ground, for the strip that slides with the side panel */
+  --sheet: #FFFFFF; /* the chat sheet's ground (Messages style, owner's pick 2026-12-08), for the strip that slides with the side panel */
+  /* Crew reply bubbles have their own fill (Messages style, owner's pick 2026-12-08): Apple's grey on a pure sheet, about
+     twice the contrast --raised had on the old sheet. */
+  --crew: #E9E9EB;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -70,20 +73,22 @@
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
     --shadow: 0 0 0 1px var(--edge), 0 18px 44px rgba(0, 0, 0, 0.55);
     --ground: #08080A; /* bg */
-    --sheet: #101012; /* chat sheet, as .main below */
+    --sheet: #0B0B0D; /* chat sheet, as .main below */
+    --crew: #26262B;
     --divider: #1E1E23;
     --sb-thumb: color-mix(in srgb, var(--ink3) 22%, transparent);
   }
 }
 /* Grounds. Whatever sits on a ground keeps one step above it, so each region shifts the surface tokens:
    light, the sheet keeps the tokens and the sidebar and panel step up one (bg is raised, raised is hover, hover is edge);
-   dark, the sidebar and panel sit on obsidian (#08080A) and the sheet sits one step up (#101012) with bubbles,
+   dark, the sidebar and panel sit on obsidian (#08080A) and the sheet sits just above it (#0B0B0D) with bubbles,
    message box, pills and cards at #19191D. Values are tokens from design/tokens.json. */
 @media (prefers-color-scheme: light) {
   .side, .panel { --bg: #EFEFEC; --raised: #E2E2DE; --hover: #D6D6D1; --line: #D6D6D1; }
+  .main, .aw.aw-split, .g-panel { --bg: #FFFFFF; }
 }
 @media (prefers-color-scheme: dark) {
-  .main, .aw.aw-split, .g-panel { --bg: #101012; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
+  .main, .aw.aw-split, .g-panel { --bg: #0B0B0D; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
 }
 /* end style tokens */
 * { box-sizing: border-box; }
@@ -206,6 +211,12 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .srow > .sicon { width: 18px; margin-top: 2px; }
 .srow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink); }
 .srow[aria-current='page'] { background: var(--raised); color: var(--ink); }
+/* The open task's row (owner's pick 2026-12-08, C1): a blue-tinted fill and a 3px rail, so you can tell at a glance you
+   are inside a task and not the crew's chat (whose row lets go of its highlight while a task is open). */
+.srow:not(.app-row)[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); font-weight: 560; }
+.srow:not(.app-row)[aria-current='page']::before { content: ''; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
+/* Folded to faces, the task rows are hidden, so the crew's face keeps its highlight while one of its tasks is open. */
+.side.collapsed .pgroup:has(.srow[aria-current='page']) > .prow { background: var(--raised); }
 .srow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .srow-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1999,7 +2010,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 /* Agent replies as bubbles on the left (reply-format.ts replyBubbles). Your messages stay in the ink bubble on the right. */
 .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .reply + .reply { margin-top: -8px; }
-.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--raised); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
+.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--crew); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
 .reply > .ab:has(+ .ab) { border-bottom-left-radius: 10px; }
 .reply > .ab + .ab { border-top-left-radius: 10px; }
 .reply .ab p, .reply .ab ul, .reply .ab ol, .reply .ab blockquote { margin: 0 0 8px; }
@@ -2016,7 +2027,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .reply .ab.wide pre { margin: 0; border-radius: 10px; }
 .reply .ab.wide .md-table { margin: 0; background: var(--bg); border-radius: 10px; padding: 0 12px; }
 .reply .ab.wide .md-table tr:last-child td { border-bottom: 0; }
-.reply > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--raised)); }
+.reply > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--crew)); }
 .reply .ab.warn .callout { background: none; padding: 0; margin: 0; border-radius: 0; }
 .reply > .next { margin-top: 6px; }
 /* Options the agent offered (> [!CHOOSE]): a card of buttons under the reply. Tapping one sends it. */
@@ -2912,6 +2923,8 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* Equal sides, so the name pill stays on the column's centre even when an artifact squeezes the header: the crew's name on Back is cut first. */
 .task-panel > .g-phead { display: grid; grid-template-columns: minmax(84px, 1fr) minmax(0, max-content) minmax(84px, 1fr); gap: 12px; padding: 4px 14px; }
 .task-panel > .g-phead .g-back { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0; }
+/* The crew's face on Back (owner's pick 2026-12-08), so whose task this is reads without looking at the sidebar. */
+.task-panel > .g-phead .g-back { gap: 6px; }
 .task-panel > .g-phead .head-side > .iconbtn:first-child { margin: 0; }
 .task-pill { position: relative; flex-direction: row; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 92%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); color: var(--ink); cursor: pointer; transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
 .task-pill:hover, .task-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 96%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
@@ -3182,7 +3195,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .dock-pop { position: absolute; left: 0; bottom: calc(100% + 8px); width: 324px; max-width: calc(100vw - 24px); max-height: min(440px, 65vh); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--sheet); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .22); z-index: 22; overflow-y: auto; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 @media (prefers-color-scheme: dark) {
   .dock-pop { box-shadow: 0 0 0 1px var(--edge), 0 20px 48px rgba(0, 0, 0, .55); }
-  .reply > .ab { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 }
 .dock-pop.leaving { animation: shrink-out 100ms var(--e-in) forwards; pointer-events: none; }
 .dock-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px; font-size: 13px; }
@@ -3545,6 +3557,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .reply > .ab.work { width: min(var(--card-w, 560px), 100%); max-width: 100%; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
 .wrow { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; align-items: start; padding: 8px 10px; border-radius: 12px; cursor: pointer; text-align: left; transition: background-color var(--d1) var(--e-out); }
 .wrow:hover, .wrow.open { background: var(--hover); }
+/* Inside a crew bubble --hover is about the bubble's own grey, so rows there shade with ink instead. */
+.ab .wrow:hover, .ab .wrow.open { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.ab .wrow-bar { background: color-mix(in srgb, var(--ink) 12%, transparent); }
 .wrow:focus-visible { outline: 2px solid var(--ink3); outline-offset: -2px; }
 .wrow.needs { background: var(--sigsoft); }
 .wrow-ic { grid-column: 1; grid-row: 1; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; }
@@ -3581,7 +3596,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .run-msg.needs .news-ab { cursor: default; }
 .run-n { all: unset; margin-top: 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink3); cursor: pointer; }
 .run-n:hover { color: var(--ink2); }
-.reply > .ab.run-typing { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 10px; max-width: min(var(--text-w), 100%); background: var(--raised); border-radius: 16px; padding: 9px 13px; font-size: 14px; line-height: 22px; color: var(--ink2); cursor: pointer; }
+.reply > .ab.run-typing { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 10px; max-width: min(var(--text-w), 100%); background: var(--crew); border-radius: 16px; padding: 9px 13px; font-size: 14px; line-height: 22px; color: var(--ink2); cursor: pointer; }
 .run-typing-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: surfers-shimmer 2s ease-in-out infinite; }
 .run-typing-t b { font-weight: 600; color: var(--ink); }
 .typing-in { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; }
