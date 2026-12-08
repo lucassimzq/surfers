@@ -24,6 +24,12 @@ enum ReplyBlock: Equatable {
     case choose(question: String, choices: [ReplyChoice])
 }
 
+/// One `> [!CHOOSE]` card of a reply: its question and options.
+struct ReplyCard: Equatable {
+    var question: String
+    var choices: [ReplyChoice]
+}
+
 /// One option in a `> [!CHOOSE]` block: "key · name: one line (recommended)". Key and line are optional.
 struct ReplyChoice: Equatable {
     var key: String?
@@ -36,6 +42,22 @@ struct ReplyChoice: Equatable {
 }
 
 enum ReplyFormat {
+    /// Between a card's question and its pick, in the one message a reply with several cards sends (as on the Mac).
+    static let pickSeparator = " → "
+
+    /// A tap on an option of one of several cards: holds it as that card's pick, or clears it when it was already held.
+    static func pick(_ picks: [Int: String], card: Int, _ text: String) -> [Int: String] {
+        var next = picks
+        next[card] = picks[card] == text ? nil : text
+        return next
+    }
+
+    /// The one message for a reply with several cards: a line per card you picked, "Open task? → C1 · Sidebar rail",
+    /// in card order; cards with no pick are skipped. Matches picksText in app/src/ui/reply-format.ts.
+    static func picksText(_ questions: [String], _ picks: [Int: String]) -> String {
+        questions.enumerated().compactMap { i, q in picks[i].map { q + pickSeparator + $0 } }.joined(separator: "\n")
+    }
+
     /// Splits a reply into blocks. Inline marks (bold, code, links, :unchecked[...]) stay in the text.
     static func blocks(_ text: String) -> [ReplyBlock] {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
@@ -279,11 +301,12 @@ extension ReplyFormat {
     /// Groups blocks into bubbles. Never cuts inside a block:
     /// a heading starts a new bubble; a table, or code over 12 lines or 60 characters wide, gets its own wide bubble;
     /// a warning gets its own bubble; a horizontal rule ends a bubble; a bubble with 3+ blocks and about 700 characters
-    /// ends before the next paragraph. Next steps and the choice card come back on their own, to sit under the last bubble.
-    static func bubbles(_ blocks: [ReplyBlock]) -> (bubbles: [ReplyBubble], next: [String], choose: (question: String, choices: [ReplyChoice])?) {
+    /// ends before the next paragraph. Next steps and the choice cards (every one, in order) come back on their own, to
+    /// sit under the last bubble.
+    static func bubbles(_ blocks: [ReplyBlock]) -> (bubbles: [ReplyBubble], next: [String], cards: [ReplyCard]) {
         var out: [ReplyBubble] = []
         var next: [String] = []
-        var choose: (question: String, choices: [ReplyChoice])?
+        var cards: [ReplyCard] = []
         var cur: [ReplyBlock] = []
         var size = 0
         func close() {
@@ -297,7 +320,7 @@ extension ReplyFormat {
                 next = steps
                 continue
             case let .choose(question, choices):
-                choose = (question, choices)
+                cards.append(ReplyCard(question: question, choices: choices))
                 continue
             case .warning:
                 close(); out.append(ReplyBubble(kind: .warn, blocks: [block])); continue
@@ -318,7 +341,7 @@ extension ReplyFormat {
             size += length(block)
         }
         close()
-        return (out, next, choose)
+        return (out, next, cards)
     }
 
     private static func wideCode(_ code: String) -> Bool {

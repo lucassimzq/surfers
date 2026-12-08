@@ -25,6 +25,9 @@ struct ReplyText: View {
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, replies read as plain text under the bot's name; warnings and wide blocks keep their box.
     @Environment(\.feed) private var feed
+    /// A reply with several choice cards: the pick on each card so far (by card), until Send sends them together.
+    /// Starts empty; tests pass some to draw picked cards.
+    @State var picks: [Int: String] = [:]
 
     var body: some View {
         Group {
@@ -63,8 +66,15 @@ struct ReplyText: View {
             ForEach(Array(grouped.bubbles.enumerated()), id: \.offset) { index, bubble in
                 bubbleView(bubble, top: index == 0, bottom: index == count - 1)
             }
-            if let choose = grouped.choose {
-                chooseCard(choose.question, choose.choices, onPick: onPick).padding(.top, 6)
+            ForEach(Array(grouped.cards.enumerated()), id: \.offset) { index, card in
+                if grouped.cards.count > 1, let onPick {
+                    pickCard(card, index: index).padding(.top, 6)
+                } else {
+                    chooseCard(card.question, card.choices, onPick: onPick).padding(.top, 6)
+                }
+            }
+            if grouped.cards.count > 1, let onPick, !picks.isEmpty {
+                sendPicks(grouped.cards, onPick: onPick).padding(.top, 4)
             }
             if let onNext, !grouped.next.isEmpty {
                 nextSteps(grouped.next, onNext: onNext).padding(.top, 6)
@@ -106,6 +116,13 @@ struct ReplyText: View {
         .padding(.trailing, bubble.kind == .wide || plain ? 0 : 28)
     }
 
+    /// An option's name, with "Recommended" flowing after it on the same line, so a long name keeps the row's width.
+    private func choiceName(_ c: ReplyChoice) -> Text {
+        let name = Text(inl(c.name)).font(.subheadline.weight(.semibold))
+        guard c.recommended else { return name }
+        return name + Text("  Recommended").font(.caption2.weight(.medium)).foregroundColor(Theme.ink2)
+    }
+
     /// A decision: the question and an option per row. Tappable on the latest reply (onPick); older ones just show it.
     private func chooseCard(_ question: String, _ choices: [ReplyChoice], onPick: ((String) -> Void)?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -115,10 +132,7 @@ struct ReplyText: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize() }
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(inl(c.name)).font(.subheadline.weight(.semibold))
-                                if c.recommended { Text("Recommended").font(.caption2.weight(.medium)).foregroundStyle(Theme.ink2) }
-                            }
+                            choiceName(c)
                             if let line = c.line { Text(inl(line)).font(.footnote).foregroundStyle(Theme.ink2) }
                         }
                         Spacer(minLength: 0)
@@ -137,6 +151,69 @@ struct ReplyText: View {
         // An older card (answered, or the bot said more since) only shows what was offered: quiet, so it doesn't look tappable.
         .opacity(onPick == nil ? 0.55 : 1)
         .padding(.trailing, 28)
+    }
+
+    /// One of several cards on a reply: a tap holds the pick on this card (tap it again to clear it) instead of sending,
+    /// so the other cards keep taking taps. sendPicks sends them all in one message.
+    private func pickCard(_ card: ReplyCard, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(inl(card.question)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+            ForEach(Array(card.choices.enumerated()), id: \.offset) { _, c in
+                let held = picks[index] == c.text
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.easeOut(duration: 0.15)) { picks = ReplyFormat.pick(picks, card: index, c.text) }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(held ? Theme.ink : Theme.ink2).lineLimit(1).fixedSize() }
+                        VStack(alignment: .leading, spacing: 2) {
+                            choiceName(c)
+                            if let line = c.line { Text(inl(line)).font(.footnote).foregroundStyle(Theme.ink2) }
+                        }
+                        Spacer(minLength: 0)
+                        if held { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(Theme.ink) }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        if held { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.ink, lineWidth: 1.5) }
+                        else if c.recommended { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.edge) }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(held ? .isSelected : [])
+                .accessibilityHint(held ? "Tap again to clear" : "Picks this option")
+            }
+        }
+        .padding(.trailing, 28)
+    }
+
+    /// Under the last of several cards, once one has a pick: how many are picked, and Send, which sends every pick
+    /// as one message (ReplyFormat.picksText).
+    private func sendPicks(_ cards: [ReplyCard], onPick: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
+            Text(picks.count == cards.count ? "All \(picks.count) picked" : "\(picks.count) of \(cards.count) picked")
+                .font(.footnote)
+                .foregroundStyle(Theme.ink2)
+            Button {
+                let text = ReplyFormat.picksText(cards.map(\.question), picks)
+                picks = [:]
+                onPick(text)
+            } label: {
+                Text(picks.count == 1 ? "Send answer" : "Send answers")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.onInk)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 36)
+                    .background(Theme.ink, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.trailing, 28)
+        .transition(.opacity)
     }
 
     private func nextSteps(_ steps: [String], onNext: @escaping (String) -> Void) -> some View {

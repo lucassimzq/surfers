@@ -8,7 +8,7 @@ import { chooseQuestion, replyLine, replyText } from '../src/shared/reply-text';
 
 const html = (md: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, replyMarks, replyBubbles] }, md)).replace(/>\n</g, '><');
 const card = (out: string) => {
-  const m = /<nav class="choose" data-question="([^"]*)" data-choices="([^"]*)">/.exec(out);
+  const m = /<nav class="choose" data-question="([^"]*)" data-choices="([^"]*)"[^>]*>/.exec(out);
   if (!m) return null;
   const un = (s: string) => s.replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
   return { question: un(m[1]), choices: JSON.parse(un(m[2])) as { key?: string; name: string; line?: string; recommended?: boolean }[] };
@@ -59,6 +59,12 @@ describe('choice card in the chat', () => {
     expect(out).not.toContain('[!');
     // And the next block after the choice.
     expect(card(html(BLOCK + '\n\n> [!NEXT]\n> - Later'))!.choices).toHaveLength(3);
+  });
+  it('numbers several cards in one reply, each knowing every question', () => {
+    const out = html('> [!CHOOSE] 1 · Open task?\n> - C1 · Rail\n> - C2 · Line\n\n> [!CHOOSE] Empty?\n\n> [!CHOOSE] 2 · Bubbles?\n> - D · Tint\n> - E · White');
+    const navs = [...out.matchAll(/<nav class="choose"[^>]*data-index="(\d)" data-questions="([^"]*)"/g)];
+    expect(navs.map((m) => m[1])).toEqual(['0', '1']);
+    expect(JSON.parse(navs[0][2].replace(/&quot;/g, '"'))).toEqual(['1 · Open task?', '2 · Bubbles?']);
   });
   it('shows a block with no options as a plain quote without the mark', () => {
     const out = html('> [!CHOOSE] Which way?\n>\n> ');

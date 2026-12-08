@@ -1,7 +1,7 @@
 import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
-import { choiceText, matchChoice, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
+import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { D, EASE, Glide, reduced, usePresence } from './motion';
@@ -439,7 +439,9 @@ function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
     let choices: Choice[] = [];
     try { choices = JSON.parse(String(r['data-choices'] || '[]')); } catch { /* not ours */ }
     if (!choices.length) return null;
-    return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} />;
+    let questions: string[] = [];
+    try { questions = JSON.parse(String(r['data-questions'] || '[]')); } catch { /* not ours */ }
+    return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} index={Number(r['data-index'] || 0)} questions={questions} />;
   }
   if (className !== 'next') return <nav className={className}>{rest.children}</nav>;
   let steps: string[] = [];
@@ -572,36 +574,70 @@ export function Text(props: TextProps) {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, breaks, reply, names]);
-  return <TextCtx.Provider value={props}>{body}</TextCtx.Provider>;
+  // A reply with several choice cards: the picks so far, one per card, until you send them together.
+  const [picks, setPicks] = useState<{ text: string; by: (string | undefined)[] }>({ text, by: [] });
+  const by = picks.text === text ? picks.by : [];
+  const picksCtx = useMemo(() => ({ by, set: (i: number, pick: string | undefined) => setPicks((p) => { const next = p.text === text ? [...p.by] : []; next[i] = pick; return { text, by: next }; }) }), [by, text]);
+  return (
+    <TextCtx.Provider value={props}>
+      <PicksCtx.Provider value={picksCtx}>{body}</PicksCtx.Provider>
+    </TextCtx.Provider>
+  );
 }
 
+/** The picks made so far on a reply with several choice cards (by card index), and how to change one. */
+const PicksCtx = createContext<{ by: (string | undefined)[]; set: (index: number, pick: string | undefined) => void }>({ by: [], set: () => {} });
+
 /**
- * Options the agent offered (`> [!CHOOSE]`), as buttons under the reply. Tapping one sends it as your message.
+ * Options the agent offered (`> [!CHOOSE]`), as buttons under the reply.
+ * One card: tapping an option sends it as your message, as if typed.
+ * Several cards: each card takes its own pick (tap again to change it, or tap it twice to clear it), and a Send
+ * button under the last card sends every pick in one message (picksText), so no card locks another.
  * Once you've said anything after the reply, the option you sent keeps a check and the rest dim.
  */
-function ChoiceCard({ question, choices, state, onChoose }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (text: string) => void }) {
+function ChoiceCard({ question, choices, state, onChoose, index, questions }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (text: string) => void; index: number; questions: string[] }) {
+  const { by, set } = useContext(PicksCtx);
   const open = state?.kind === 'open' && !!onChoose;
-  const picked = state?.kind === 'answered' ? matchChoice(choices, state.answer) : -1;
+  const many = questions.length > 1;
+  const sent = state?.kind === 'answered' ? matchChoice(choices, answerFor(questions, index, state.answer)) : -1;
+  const held = open && many ? matchChoice(choices, by[index] || '') : -1;
+  const picked = sent >= 0 ? sent : held;
+  const last = index === questions.length - 1;
+  const count = questions.reduce((n, _, i) => n + (by[i] ? 1 : 0), 0);
+  const tap = (c: Choice, i: number) => {
+    if (!many) return onChoose?.(choiceText(c));
+    set(index, i === held ? undefined : choiceText(c));
+  };
   return (
-    <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
-      <div className="choose-q">{open && <span className="dot" aria-label="Needs you" />}{question}</div>
-      {choices.map((c, i) => {
-        const key = c.key || String.fromCharCode(65 + i);
-        return (
-          <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
-            <span className="choice-key" aria-hidden="true">{key}</span>
-            <span className="choice-body">
-              <span className="choice-top">
-                <span className="choice-name">{c.name}</span>
-                {c.recommended && <span className="choice-rec">Recommended</span>}
-                {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={14} sw={1.9} /></span>}
+    <>
+      <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
+        <div className="choose-q">{open && !(many && held >= 0) && <span className="dot" aria-label="Needs you" />}{question}</div>
+        {choices.map((c, i) => {
+          const key = c.key || String.fromCharCode(65 + i);
+          return (
+            <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} aria-pressed={open && many ? i === held : undefined} onClick={() => tap(c, i)}>
+              <span className="choice-key" aria-hidden="true">{key}</span>
+              <span className="choice-body">
+                <span className="choice-top">
+                  <span className="choice-name">{c.name}</span>
+                  {c.recommended && <span className="choice-rec">Recommended</span>}
+                  {i === picked && <span className="choice-ok" aria-label={sent >= 0 ? 'Sent' : 'Picked'}><Icon name="check" size={14} sw={1.9} /></span>}
+                </span>
+                {c.line && <span className="choice-line">{c.line}</span>}
               </span>
-              {c.line && <span className="choice-line">{c.line}</span>}
-            </span>
+            </button>
+          );
+        })}
+      </nav>
+      {open && many && last && count > 0 && (
+        <div className="choose-send">
+          <span className="choose-count">{count === questions.length ? `All ${count} picked` : `${count} of ${questions.length} picked`}</span>
+          <button type="button" className="choose-go" onClick={() => onChoose?.(picksText(questions, by))}>
+            Send {count === 1 ? 'answer' : 'answers'}
           </button>
-        );
-      })}
-    </nav>
+        </div>
+      )}
+    </>
   );
 }
 

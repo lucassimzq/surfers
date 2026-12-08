@@ -295,6 +295,17 @@ const FAKE_CHOOSE = `There are three ways to close the sheet. This is the fake e
 > - A · Drag only: Only a drag up closes. A tap just bounces the handle.
 > - B · Close at the top: A button in the top right. The handle goes.
 > - B and C · Close at the top and keep the chat: Both together. (recommended)`;
+/** Two cards in one reply: each takes its own pick, sent together. */
+const FAKE_CHOOSE_TWO = `Two things to settle before I build. This is the fake engine, so they are placeholders.
+
+> [!CHOOSE] 1 · Open task?
+> - C1 · Sidebar rail + avatar on Back: The task's row gets a rail, and Back shows the crew's face. (recommended)
+> - C2 · C1 plus a sheet line: A 2px line down the left edge of the task sheet.
+
+> [!CHOOSE] 2 · Crew reply bubbles?
+> - D · Cool tint: A faint blue-grey fill on the warm sheet. (recommended)
+> - E · White bubble on a deeper sheet: The chat steps down and bubbles turn white.
+> - F · Messages style: A pure white sheet with grey bubbles.`;
 const FAKE_CODE = `Run this in the app folder to build and start it:
 
 \`\`\`sh
@@ -496,6 +507,11 @@ export class FakeEngine implements Engine {
       // "show a command": a reply with a fenced code block (the copy button on code blocks).
       if (/\bshow a command\b/i.test(req.prompt) && !work) {
         await say(req, FAKE_CODE);
+        return { sessionId };
+      }
+      // "two questions": a reply with two choice cards, picked one by one and sent together.
+      if (/\btwo questions\b/i.test(req.prompt) && !work) {
+        await say(req, FAKE_CHOOSE_TWO);
         return { sessionId };
       }
       // "which way", "choose": a reply that ends on options the owner taps (> [!CHOOSE]).
