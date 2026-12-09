@@ -28,7 +28,7 @@ block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 # The sidecar's job object, so everything it starts ends with the app (src/win.rs).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
 # Windows' folder picker (src/win.rs). A Mac's is opened by the server with AppleScript.
 rfd = { version = "0.18", default-features = false }
 # Windows notifications with buttons (src/notify_win.rs), the crate Tauri's own notification plugin is built on.
