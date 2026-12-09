@@ -230,13 +230,13 @@ struct ProjectPills: View {
     }
 }
 
-/// One task on the board: optional project tag (on the global Tasks tab), its title (two lines at most),
+/// One task on the board: optional project tag (on the global board), its title (two lines at most),
 /// one short meta line, unread badge or "Here" label, and a quick Resolve button on Ready cards.
 @MainActor
 struct BoardCard: View {
     @Environment(AppStore.self) private var store
     let task: AgentTask
-    /// Shown on the global Tasks tab so you know which workspace a task belongs to.
+    /// Shown on the global board so you know which workspace a task belongs to.
     var project: Project? = nil
     /// Highlighted when opened from this task's own header pill.
     var here = false

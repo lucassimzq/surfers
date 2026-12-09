@@ -381,7 +381,7 @@ extension View {
     }
 
     /// Disables UIKit's status-bar tap-to-scroll-to-top on the enclosing ScrollView, so tapping buttons at the top
-    /// of the screen (back, title pill, ⋯, Mac pill) never accidentally yanks the chat or list to the very top.
+    /// of the screen (back, title pill, ⋯, your face on Home) never accidentally yanks the chat or list to the very top.
     func noScrollToTop() -> some View {
         background(ScrollsToTopOff().allowsHitTesting(false))
     }
