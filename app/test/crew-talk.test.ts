@@ -44,7 +44,7 @@ const settle = async () => {
 
 describe('crew talk', { timeout: 30_000 }, () => {
   it('asks a tagged crew member from a bot chat and shows the talk in both chats', async () => {
-    const aus = await app.orch.createProject({ name: 'Aus Migration', job: 'Plan the move to Australia' });
+    const aus = await app.orch.createProject({ name: 'Trip Planner', job: 'Plan the trip to Japan' });
     const jobs = await app.orch.createProject({ name: 'Job Searcher', job: 'Find jobs and keep the resume' });
     app.orch.sendLead(aus.id, 'Plan my migration, check with @Job Searcher about my work');
     await settle();
@@ -53,7 +53,7 @@ describe('crew talk', { timeout: 30_000 }, () => {
     expect(lead.system).toContain('- Job Searcher: Find jobs and keep the resume');
     expect(lead.tools.some((t) => t.name === 'ask_crew')).toBe(true);
     // The asked bot gets a fresh, read-only turn with only data_read.
-    const asked = engine.reqs.find((r) => r.prompt.startsWith('[question from Aus Migration]'))!;
+    const asked = engine.reqs.find((r) => r.prompt.startsWith('[question from Trip Planner]'))!;
     expect(asked.sessionId).toBeUndefined();
     expect(asked.tools.map((t) => t.name)).toEqual(['data_read']);
     expect(asked.system).toContain('Only answer');
@@ -63,7 +63,7 @@ describe('crew talk', { timeout: 30_000 }, () => {
     const theirs = app.store.data.messages.find((m) => m.projectId === jobs.id && m.role === 'talk')!;
     expect(mine.talk).toMatchObject({ side: 'asker', toName: 'Job Searcher', state: 'answered' });
     expect(mine.talk!.answer).toMatch(/Senior iOS Engineer/);
-    expect(theirs.talk).toMatchObject({ side: 'asked', fromName: 'Aus Migration', state: 'answered', id: mine.talk!.id });
+    expect(theirs.talk).toMatchObject({ side: 'asked', fromName: 'Trip Planner', state: 'answered', id: mine.talk!.id });
     // The asker's reply uses the answer; the asked bot's chat shows it quietly, with no unread.
     expect(app.store.data.messages.filter((m) => m.projectId === aus.id && m.role === 'assistant').at(-1)!.text).toMatch(/^From Job Searcher: .*Senior iOS/);
     expect(leadUnread({ ...app.store.project(jobs.id), seenAt: 0 }, app.store.data.messages)).toBe(0);
@@ -71,7 +71,7 @@ describe('crew talk', { timeout: 30_000 }, () => {
   });
 
   it('refuses unknown names and itself, and stops after the limit', async () => {
-    const a = await app.orch.createProject({ name: 'Aus Migration' });
+    const a = await app.orch.createProject({ name: 'Trip Planner' });
     await app.orch.createProject({ name: 'Job Searcher' });
     const outs: string[] = [];
     engine.script = async (req) => {
@@ -79,7 +79,7 @@ describe('crew talk', { timeout: 30_000 }, () => {
       const ask = req.tools.find((t) => t.name === 'ask_crew')!;
       const say = async (bot: string) => outs.push(String(((await ask.run({ bot, question: 'Anything?' })) as string) || ''));
       await say('Nobody');
-      await say('aus migration');
+      await say('trip planner');
       for (let i = 0; i < 7; i++) await say('job');
       req.onText('ok');
       return { sessionId: 's' };
@@ -93,7 +93,7 @@ describe('crew talk', { timeout: 30_000 }, () => {
   });
 
   it('reports a failed answer instead of hanging', async () => {
-    const a = await app.orch.createProject({ name: 'Aus Migration' });
+    const a = await app.orch.createProject({ name: 'Trip Planner' });
     await app.orch.createProject({ name: 'Job Searcher' });
     let out = '';
     engine.script = async (req) => {
@@ -110,7 +110,7 @@ describe('crew talk', { timeout: 30_000 }, () => {
   });
 
   it('gives tasks outside group threads ask_crew, and leaves group threads to ask_bot', async () => {
-    const a = await app.orch.createProject({ name: 'Aus Migration' });
+    const a = await app.orch.createProject({ name: 'Trip Planner' });
     const b = await app.orch.createProject({ name: 'Job Searcher' });
     const t = await app.orch.startTask(app.store.project(a.id), { title: 'Plan', brief: 'Plan it' });
     await settle();
@@ -120,7 +120,7 @@ describe('crew talk', { timeout: 30_000 }, () => {
     expect(t.id).toBeTruthy();
     const g = app.orch.createGroup({ name: 'Team', members: [a.id, b.id] });
     engine.reqs = [];
-    app.orch.postInGroup(g.id, '@Aus Migration do it');
+    app.orch.postInGroup(g.id, '@Trip Planner do it');
     await settle();
     const inThread = engine.reqs.find((r) => r.role === 'task')!;
     expect(inThread.tools.some((x) => x.name === 'ask_crew')).toBe(false);

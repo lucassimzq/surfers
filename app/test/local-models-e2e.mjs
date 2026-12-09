@@ -89,6 +89,8 @@ try {
 
   // Crew member settings: Images on, Made by.
   await page.locator('.head-pill').click(); // the crew member's settings, in Details, then its Images page
+  // Images sits under Advanced since the Details declutter (#60).
+  if (!(await page.locator('[data-ps-more="images"]').isVisible())) await page.locator('.ps-adv').click();
   await page.locator('[data-ps-more="images"]').click();
   const sw = page.getByRole('checkbox', { name: 'Make images' });
   if (!(await sw.isChecked())) await sw.click({ force: true });

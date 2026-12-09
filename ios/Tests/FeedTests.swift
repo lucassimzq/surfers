@@ -27,9 +27,9 @@ final class FeedTests: XCTestCase {
     func testCrewTalkDecodesAndOnlyTheAskingSideGetsAFace() throws {
         let m = try msgs(#"""
         [{"id":"k1","projectId":"aus","role":"talk","text":"Asked Job Searcher: Role?","at":0,
-          "talk":{"id":"talk_1","side":"asker","fromId":"aus","fromName":"Aus Migration","toId":"job","toName":"Job Searcher","ask":"Role?","answer":"iOS engineer","state":"answered","doneAt":14000}},
-         {"id":"k2","projectId":"job","role":"talk","text":"Aus Migration asked: Role?","at":0,
-          "talk":{"id":"talk_1","side":"asked","fromId":"aus","fromName":"Aus Migration","toId":"job","toName":"Job Searcher","ask":"Role?","state":"asking"}},
+          "talk":{"id":"talk_1","side":"asker","fromId":"aus","fromName":"Trip Planner","toId":"job","toName":"Job Searcher","ask":"Role?","answer":"iOS engineer","state":"answered","doneAt":14000}},
+         {"id":"k2","projectId":"job","role":"talk","text":"Trip Planner asked: Role?","at":0,
+          "talk":{"id":"talk_1","side":"asked","fromId":"aus","fromName":"Trip Planner","toId":"job","toName":"Job Searcher","ask":"Role?","state":"asking"}},
          {"id":"k3","projectId":"job","role":"talk","text":"broken","at":0,"talk":{"side":1}}]
         """#)
         XCTAssertEqual(m[0].talk?.answer, "iOS engineer")

@@ -8,7 +8,7 @@ import { Icon, Text, type Mentionable } from './ui';
 
 /**
  * One bot asked another a question (ask_crew). In the asking chat it reads "Asked Job Searcher"; in the asked bot's
- * chat "Aus Migration asked", quietly. Both open to show the question and the answer.
+ * chat "Trip Planner asked", quietly. Both open to show the question and the answer.
  */
 export function CrewTalkCard({ ctx, m, className = '' }: { ctx: Ctx; m: Message; className?: string }) {
   const t = m.talk!;
