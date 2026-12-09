@@ -319,6 +319,50 @@ npm ci && npm run build
 
 Then open the page it prints.`;
 const ARTIFACT_ASK = /\b(artifact|mock ?up|mock page|html page|web page)\b/i;
+const PDF_ASK = /\b(make|create|generate|export) (a|the) pdf\b/i;
+
+/** A three-page PDF report for the fake engine: a title, a coloured bar per page and some lines of text. */
+export function fakePdf(title: string): Buffer {
+  const esc = (t: string) => t.replace(/[\\()]/g, (c) => '\\' + c).replace(/[^\x20-\x7e]/g, '?');
+  const pages = [1, 2, 3].map((n) => {
+    const lines = ['This is the fake engine, so this report is a placeholder.', `Page ${n} of 3.`, 'Agents can make PDFs and show them right in the chat.'];
+    const colour = ['0.18 0.45 0.9', '0.13 0.65 0.45', '0.92 0.5 0.15'][n - 1];
+    return [
+      `${colour} rg 56 700 500 36 re f`,
+      'BT /F1 22 Tf 1 1 1 rg 68 711 Td (' + esc(title) + ') Tj ET',
+      ...lines.map((l, i) => `BT /F1 13 Tf 0.1 0.1 0.12 rg 56 ${660 - i * 22} Td (${esc(l)}) Tj ET`),
+      `0.9 0.9 0.92 rg 56 ${360} 500 200 re f`,
+      `BT /F1 40 Tf 0.55 0.55 0.6 rg 250 450 Td (${n}) Tj ET`,
+    ].join('\n');
+  });
+  const objs: string[] = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  pages.forEach((c, i) => {
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`);
+    objs.push(`<< /Length ${Buffer.byteLength(c, 'latin1')} >>\nstream\n${c}\nendstream`);
+  });
+  let out = '%PDF-1.4\n';
+  const at: number[] = [];
+  objs.forEach((o, i) => (at.push(Buffer.byteLength(out, 'latin1')), (out += `${i + 1} 0 obj\n${o}\nendobj\n`)));
+  const xref = Buffer.byteLength(out, 'latin1');
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+/** "make a PDF called "X"": writes the report where the agent may (a task's TMPDIR, else its folder) and shows it by path. */
+async function fakePdfTurn(req: TurnRequest, tool: (name: string) => ToolSpec, say: (req: TurnRequest, text: string) => Promise<void>): Promise<boolean> {
+  if (!PDF_ASK.test(req.prompt) || /\btask\b/i.test(req.prompt) && req.role === 'lead' || !req.tools.some((t) => t.name === 'show_artifact')) return false;
+  const title = req.prompt.match(/\bcalled "([^"]+)"/i)?.[1] || 'Quarterly report';
+  const dir = req.env?.TMPDIR || req.cwd;
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '.pdf');
+  fs.writeFileSync(file, fakePdf(title));
+  req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
+  const out = textOf(await tool('show_artifact').run({ title, path: file }).catch((e: Error) => 'Failed: ' + e.message));
+  await say(req, out.startsWith('Failed') ? out : 'Here is the PDF. This is the fake engine, so it is a three-page placeholder.');
+  if (req.role === 'task' && !out.startsWith('Failed')) await tool('finish').run({ summary: 'Made a PDF report.', nothing_to_merge: true });
+  return true;
+}
 
 /** The page the fake engine shows: some layout, a script that runs, a web link and a #link. */
 const FAKE_PAGE = `<!doctype html>
@@ -491,6 +535,7 @@ export class FakeEngine implements Engine {
         await formReply;
         return { sessionId };
       }
+      if (await fakePdfTurn(req, tool, say)) return { sessionId };
       // "make an artifact", "a mock page": the lead shows a page with show_artifact. "in a task" hands it to a task instead.
       if (ARTIFACT_ASK.test(req.prompt) && !/\btask\b/i.test(req.prompt) && req.tools.some((t) => t.name === 'show_artifact')) {
         // "… called "Plan"" names it, so one chat can hold more than one.
@@ -657,6 +702,7 @@ export class FakeEngine implements Engine {
       await say(req, FAKE_CHOOSE);
       return { sessionId };
     }
+    if (await fakePdfTurn(req, tool, say)) return { sessionId };
     if (ARTIFACT_ASK.test(req.prompt) && req.tools.some((t) => t.name === 'show_artifact')) {
       // A task asked for a page: shows it without writing anything into the repo, then finishes. "called "X"" names it,
       // "as an App with 🗓️" keeps it as an App (in a group thread, the group's App).

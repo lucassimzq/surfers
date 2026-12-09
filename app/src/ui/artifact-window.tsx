@@ -14,6 +14,7 @@ import { api, fileUrl } from './api';
 import { useEscape } from './escape';
 import { copyText, openMenu, toast } from './menu';
 import { Picture } from './file-viewer';
+import { PdfView, whatInPdf } from './pdf-view';
 import { Icon, Text } from './ui';
 import { SHOW_IN_FINDER, drag } from './platform';
 
@@ -98,7 +99,7 @@ function useOpen(): OpenArtifact | null {
   return useSyncExternalStore(subscribe, () => open);
 }
 
-const KIND_ICON: Record<string, string> = { html: 'page', image: 'image' };
+const KIND_ICON: Record<string, string> = { html: 'page', image: 'image', pdf: 'file-text' };
 
 /** An App's icon emoji, kept from an earlier version when this one gave none. */
 const appIconOf = (snap: Snapshot | undefined, m: Message) =>
@@ -624,6 +625,7 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
         });
       }
       if (kind === 'markdown' && doc.current) return Promise.resolve({ what: whatInDoc(doc.current, x, y) });
+      if (kind === 'pdf' && doc.current) return Promise.resolve({ what: whatInPdf(doc.current, x, y) });
       return Promise.resolve({ what: '' });
     },
     wheel: (e) => {
@@ -636,7 +638,7 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
 
   if (error) return <div className="fv-none"><b>Couldn't open this</b><p>{error}</p></div>;
   if (kind === 'image') return <div className="aw-scroll"><Picture src={fileUrl(m.projectId, a)} alt={m.text} /></div>;
-  if (kind === 'pdf') return <iframe className="fv-pdf" title={m.text} src={fileUrl(m.projectId, a)} />;
+  if (kind === 'pdf') return <PdfView url={fileUrl(m.projectId, a)} name={a.name} scrollRef={doc} onScroll={onScroll} onOpen={() => void api('POST', `/api/artifacts/${m.id}/open`, { app: 'preview' }).catch((e: Error) => toast(e.message))} />;
   if (kind !== 'html' && kind !== 'markdown') return <div className="fv-none"><b>The app can't show this here</b><p>Open it from ⋯ in the corner.</p></div>;
   if (text === null) return <div className="fv-wait" aria-label="Loading" />;
   if (kind === 'markdown') return <div ref={doc} className="aw-scroll" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}><div className="fv-md reply"><Text text={text} onLink={onLink} /></div></div>;

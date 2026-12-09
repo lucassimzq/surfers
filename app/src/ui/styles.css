@@ -22,6 +22,8 @@
 
 /* Tokens from design/tokens.json. Light first, dark follows macOS. */
 :root {
+  /* A PDF's paper, white in dark mode too. */
+  --page: #FFFFFF;
   --bg: #FAFAF9; --raised: #EFEFEC; --hover: #E2E2DE; --line: #E6E6E2; --card: #FFFFFF; --edge: #D6D6D1;
   --ink: #141518; --ink2: #50545C; --ink3: #666A73; --on-ink: #FFFFFF;
   --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
@@ -1669,7 +1671,23 @@ button.set-li:hover { background: var(--hover); }
 .fv-pic.big { cursor: zoom-out; align-items: flex-start; justify-content: flex-start; }
 .fv-pic.big img { max-width: none; max-height: none; }
 .fv-body.fv-pdf { overflow: hidden; }
-iframe.fv-pdf { display: block; width: 100%; height: 100%; border: 0; background: var(--raised); }
+/* A PDF the app draws itself (pdf-view.tsx): white pages down a scroller, and a pill of controls floating at the bottom. */
+.pdf { position: relative; height: 100%; background: var(--raised); }
+.pdf-scroll { height: 100%; overflow: auto; outline: 0; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 16px 72px; box-sizing: border-box; margin: 0 auto; }
+.pdf-pg { position: relative; flex: none; background: var(--page); box-shadow: 0 0 0 1px var(--edge), 0 2px 8px rgba(0, 0, 0, .08); }
+.pdf-pg canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Centred by a full-width row, not translateX(-50%), which left the icons a hundredth of a pixel off. */
+.pdf-dock { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 3; display: flex; justify-content: center; pointer-events: none; }
+.pdf-bar { pointer-events: auto; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--edge), 0 6px 20px rgba(0, 0, 0, .12); white-space: nowrap; }
+.pdf-b { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; display: grid; place-items: center; cursor: pointer; flex: none; }
+.pdf-b:hover:not(:disabled) { background: var(--hover); }
+.pdf-b:disabled { opacity: .4; cursor: default; }
+.pdf-zoom { min-width: 52px; height: 28px; padding: 0 6px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; cursor: pointer; }
+.pdf-zoom:hover { background: var(--hover); }
+.pdf-page { min-width: 44px; padding: 0 4px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; text-align: center; }
+.pdf-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--line); flex: none; }
+.art-pdf img { object-position: top; background: var(--page); }
 .fv-none { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 32px; text-align: center; color: var(--ink2); cursor: default; }
 .fv-none b { color: var(--ink); font-size: 16px; font-weight: 600; }
 .fv-none p { margin: 0; max-width: 42ch; font-size: 14px; }

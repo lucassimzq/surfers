@@ -8,6 +8,7 @@ import { useEscape } from './escape';
 import { colourFile } from './review-colour';
 import { copyText, openMenu, toast } from './menu';
 import { Icon, Text } from './ui';
+import { PdfView } from './pdf-view';
 import { SHOW_IN_FINDER, MAC } from './platform';
 
 export interface ViewFile {
@@ -210,7 +211,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
           ) : kind === 'image' ? (
             <Picture key={f.path} src={source.raw(f.path)} alt={base(f.path)} />
           ) : kind === 'pdf' ? (
-            <iframe key={f.path} className="fv-pdf" title={base(f.path)} src={source.raw(f.path)} />
+            <PdfView key={f.path} url={source.raw(f.path)} name={base(f.path)} />
           ) : !text ? (
             <div className="fv-wait" aria-label="Loading" />
           ) : (

@@ -489,16 +489,46 @@ struct SVGView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
+/// A PDF with PDFKit: pages down a scroller, fitted to the width, pinch to zoom up to five times. A new file (the next
+/// version of an artifact) replaces the document in place.
 struct PDFPage: UIViewRepresentable {
     let url: URL
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
+
+    func makeUIView(context: Context) -> FitPDFView {
+        let view = FitPDFView()
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.displaysPageBreaks = true
         view.backgroundColor = UIColor(Theme.raised)
+        view.autoScales = true
         view.document = PDFDocument(url: url)
         return view
     }
-    func updateUIView(_ view: PDFView, context: Context) {}
+
+    func updateUIView(_ view: FitPDFView, context: Context) {
+        if view.document?.documentURL != url { view.document = PDFDocument(url: url) }
+    }
+}
+
+/// Keeps the zoom range on the view's real width: fit to width is as small as it goes (a pinch out never leaves the
+/// page floating in grey), and five times that is as big. Before layout the fit scale means nothing, so it waits.
+final class FitPDFView: PDFView {
+    static let maxZoom: CGFloat = 5
+    private var fitWidth: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, document != nil, bounds.width != fitWidth else { return }
+        fitWidth = bounds.width
+        let fit = scaleFactorForSizeToFit
+        guard fit > 0 else { return }
+        minScaleFactor = fit
+        maxScaleFactor = fit * Self.maxZoom
+    }
+
+    override var document: PDFDocument? {
+        didSet { fitWidth = 0; setNeedsLayout() }
+    }
 }
 
 /// A kind the app doesn't show itself. The phone can still preview many of these (Word, Excel, Keynote) with Quick Look.
