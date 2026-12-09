@@ -72,7 +72,7 @@ export class SdkEngine implements Engine {
   private async once(req: TurnRequest): Promise<TurnResult> {
     if (!req.apiKey) return { error: 'Add your Claude API key in Settings first.' };
     const exe = await this.claudePath?.();
-    if (this.claudePath && !exe) return { error: `Claude Code isn’t on this ${MAC} yet. Settings, AI & Usage shows its download.` };
+    if (this.claudePath && !exe) return { error: `Claude Code isn’t on this ${MAC} yet. Settings > AI shows its download.` };
     const { query, createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
     const server = createSdkMcpServer({
       name: TOOLS_SERVER,

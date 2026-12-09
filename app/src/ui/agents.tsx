@@ -242,7 +242,7 @@ export function AgentMark({ id, big }: { id: AgentId; big?: boolean }) {
   );
 }
 
-/** Settings, AI & Usage: one row per agent, its status, how to connect it, and the dot for the default. */
+/** Settings > AI: one row per agent, its status, how to connect it, and the dot for the default. */
 export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   const { view, setView, load, error } = useAgents();
   const [adding, setAdding] = useState(false);

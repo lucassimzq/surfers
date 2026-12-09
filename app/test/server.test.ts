@@ -737,6 +737,25 @@ describe('unread badges', () => {
     s = await api('GET', '/api/state');
     expect(totalUnread(s)).toBe(0);
   });
+
+  it('never takes the last reply for part of a turn that starts in the same millisecond', async () => {
+    const p = await api('POST', '/api/projects', { name: 'KL', folders: [repo(path.join(tmp, 'kl-app'))] });
+    // Every message in one millisecond: a turn told apart by time would take the first answer for part of the second
+    // turn, which only started a task, and hide it as quiet (this test's flaky failure under a busy full run).
+    const at = Date.now() + 5;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+    try {
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'what is this' });
+      await api('POST', `/api/projects/${p.id}/messages`, { text: 'design a feature' });
+      await app.orch.idle();
+    } finally {
+      clock.mockRestore();
+    }
+    const s = await api('GET', '/api/state');
+    const said = s.messages.filter((m: any) => m.projectId === p.id && !m.taskId && m.role === 'assistant' && !m.news);
+    expect(said.map((m: any) => !!m.quiet)).toEqual([false, true]);
+    expect(leadUnread(s.projects[0], s.messages)).toBe(1);
+  });
 });
 
 describe('nothing to review', () => {

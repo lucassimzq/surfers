@@ -1,8 +1,8 @@
 // The background server stops under an open window (force quit of "Surfers Helper", a crash): what the window
-// says. It used to show the browser's own "Load failed" when you sent a message, and Settings → AI & Usage showed
+// says. It used to show the browser's own "Load failed" when you sent a message, and Settings → AI showed
 // its loading foam forever. Now:
 // - sending says the server can't be reached and to try again in a few seconds, never "Load failed";
-// - AI & Usage says the same with a Try again button instead of loading forever;
+// - AI says the same with a Try again button instead of loading forever;
 // - when the server is back (the Mac app starts it again by itself), Try again fills the page and sending works.
 // On the fake engine, in WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome.
 // Run: npm run build && node test/server-down-e2e.mjs   (or make server-down-e2e)
@@ -42,7 +42,7 @@ try {
   const settings = page.getByRole('dialog', { name: 'Settings' });
   const openUsage = async () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI & Usage' }).click();
+    await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI', exact: true }).click();
   };
   await openUsage();
   await page.keyboard.press('Escape');
@@ -62,7 +62,7 @@ try {
   await page.screenshot({ path: path.join(shots, 'send-unreachable.png') });
   for (const t of await page.locator('[data-toast]').all()) await t.click().catch(() => {});
 
-  // 2. AI & Usage says so too, with Try again, instead of loading forever.
+  // 2. AI says so too, with Try again, instead of loading forever.
   await openUsage();
   const err = settings.locator('[data-makers-error]');
   // Reads try again for about 4 seconds before they give up.

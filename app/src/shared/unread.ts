@@ -16,14 +16,16 @@ export function leadUnread(p: Project, messages: Message[]): number {
   let from = Infinity;
   if (p.leadBusy) for (const m of messages) if (m.projectId === p.id && !m.taskId && m.run?.live) from = Math.min(from, m.run.startedAt);
   let n = 0;
-  let prev: Message['role'] | '' = '';
+  // Who spoke last, with the bot's words already seen told apart: a reply that comes after one you saw is new, even
+  // with nothing of yours between them (a plain chat's "On it." you read, then what its work said).
+  let prev: Message['role'] | 'seen' | '' = '';
   for (const m of messages) {
     // The crew's own "done" or "needs you" line (Message.news) is the task's news: its Ready or yellow dot counts it.
     // In a plain chat there is no task to open, so what its work said counts as a reply of the crew.
     if (m.projectId !== p.id || m.taskId || m.role === 'run' || m.role === 'memory' || m.progress || m.quiet || (m.news && !(plain && plainSaid(m)))) continue;
     if (m.role === 'assistant' && m.at >= from) continue;
     if (m.role === 'assistant' && m.at > seen && prev !== 'assistant') n++;
-    prev = m.role;
+    prev = m.role === 'assistant' && m.at <= seen ? 'seen' : m.role;
   }
   return n;
 }
@@ -32,12 +34,28 @@ export function taskUnread(t: Task): boolean {
   return t.status === 'ready' && !!t.readyAt && t.readyAt > (t.seenAt ?? Infinity);
 }
 
+/**
+ * Its finished tasks that count on its row. A bot's work for a group thread counts in the group (its thread's
+ * replies), not on the bot. A plain chat (a crew with no repo) has no task to open: what its work said counts as a
+ * reply (leadUnread), so its tasks never do, or their "1" would stay with nothing that clears it.
+ */
+export function rowTasksUnread(p: Project, tasks: Task[]): number {
+  if (chatShape(p) === 'plain') return 0;
+  return tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t)).length;
+}
+
+/**
+ * The finished tasks that opening this chat sees: in a plain chat the chat is where its work shows, so looking at it
+ * is looking at them (Orchestrator.seenProject marks them seen, which also takes their Ready ping away).
+ */
+export function chatSeesTasks(p: Project, tasks: Task[]): Task[] {
+  if (chatShape(p) !== 'plain') return [];
+  return tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t));
+}
+
 /** Everything new in one project or bot: lead replies plus finished tasks. */
 export function projectUnread(p: Project, snap: Pick<Snapshot, 'messages' | 'tasks'>): number {
-  // A bot's work for a group thread counts in the group (its thread's replies), not on the bot.
-  // A plain chat (a crew with no repo) has no task to open: what its work said counted above, as a reply.
-  if (chatShape(p) === 'plain') return leadUnread(p, snap.messages);
-  return leadUnread(p, snap.messages) + snap.tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t)).length;
+  return leadUnread(p, snap.messages) + rowTasksUnread(p, snap.tasks);
 }
 
 /** The Mac Dock count: everything new across all projects and bots. */

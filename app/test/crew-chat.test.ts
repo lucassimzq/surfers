@@ -8,7 +8,8 @@ import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { botThreads } from '../src/shared/bot-threads';
 import { chatShape, crewChat, crewHeads, digestLine, hushed, lastSaid, plainExtras, plainSaid, plainSteps, plainTask, stillAsks, stripBlocks, withExtras } from '../src/shared/crew-chat';
-import { leadUnread, projectUnread } from '../src/shared/unread';
+import { chatSeesTasks, leadUnread, projectUnread, rowTasksUnread } from '../src/shared/unread';
+import { thingsOf } from '../src/server/notify';
 import type { Message, Project, Task } from '../src/shared/types';
 import { leadSystem, plainTaskRules } from '../src/server/prompts';
 
@@ -139,6 +140,26 @@ describe('one crew, two chat shapes', () => {
     expect(projectUnread(plain, { messages: msgs.slice(0, 1), tasks: ready })).toBe(0);
   });
 
+  it('never leaves a plain chat\'s Ready task as a "1" nothing clears, and counts its words after a reply you read', () => {
+    // Car Guy: no repo, its work finished after you last opened the task, and you have read everything in the chat.
+    const plain = { id: 'p', seenAt: 30, folders: [] } as never as Project;
+    const work = { id: 'p', seenAt: 30, folders: [REPO] } as never as Project;
+    const ready = [task('t', { status: 'ready', readyAt: 20, seenAt: 5, fromMessageId: 'u' }), task('g', { status: 'ready', readyAt: 20, seenAt: 5, threadId: 'th' })];
+    expect(rowTasksUnread(plain, ready)).toBe(0);
+    expect(rowTasksUnread(work, ready)).toBe(1);
+    // Opening the plain chat sees its own task (not a group thread's); a work chat's tasks wait to be opened.
+    expect(chatSeesTasks(plain, ready).map((t) => t.id)).toEqual(['t']);
+    expect(chatSeesTasks(work, ready)).toEqual([]);
+    // Pinhwa V1: you read "On it.", then what the work said came in. That is a new reply, though the bot spoke last.
+    const msgs = [msg('u', 'user', 'go', { at: 10 }), msg('a', 'assistant', 'On it.', { at: 20 }), msg('n', 'assistant', 'The final plan.', { at: 40, news: { kind: 'said' }, fromTask: { id: 't', title: 't' } })];
+    expect(leadUnread(plain, msgs)).toBe(1);
+    expect(projectUnread(plain, { messages: msgs, tasks: ready })).toBe(1);
+    // One reply in several blocks still counts once, seen or not.
+    const blocks = [msg('u', 'user', 'go', { at: 10 }), msg('a', 'assistant', 'one', { at: 35 }), msg('b', 'assistant', 'two', { at: 36 })];
+    expect(leadUnread(plain, blocks)).toBe(1);
+    expect(leadUnread({ ...plain, seenAt: 50 } as never, blocks)).toBe(0);
+  });
+
   it('tells a plain crew to talk, not to point at tasks, and its work that its last reply is what you read', () => {
     const base = { id: 'p', name: 'Movie', job: 'Help with movies', face: 'a', folders: [], pending: [] } as never as Project;
     const plain = leadSystem(base, '');
@@ -211,6 +232,31 @@ describe('crew news on the server', () => {
     expect(news[0].text).toBe(last.text);
     // The crew's own chat counts it as a reply you haven't read; the Ready task itself doesn't count.
     expect(projectUnread({ ...st.projects.find((x: any) => x.id === p.id), seenAt: 0 }, st)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('clears a plain chat\'s finished task when you open the chat, with its Ready ping (no sticky "1")', async () => {
+    const p = await api('POST', '/api/projects', { name: 'Car Guy' });
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'build it' });
+    await app.orch.idle();
+    let st = await api('GET', '/api/state');
+    let t = st.tasks.find((x: any) => x.projectId === p.id);
+    expect(t.status).toBe('ready');
+    // As in the owner's state: the chat was read after the work's reply, but the task's own mark is from before it.
+    app.store.project(p.id).seenAt = Date.now() + 1000;
+    app.store.task(t.id).seenAt = t.readyAt - 1;
+    app.store.changed();
+    st = await api('GET', '/api/state');
+    const proj = st.projects.find((x: any) => x.id === p.id);
+    expect(projectUnread(proj, st)).toBe(0);
+    expect(chatSeesTasks(proj, st.tasks)).toHaveLength(1);
+    expect(thingsOf(st, new Map()).some((x) => x.key.startsWith('ready:' + t.id))).toBe(true);
+    // Opening the chat sees its task: nothing counts it and its Ready ping goes.
+    await api('POST', `/api/projects/${p.id}/seen`);
+    st = await api('GET', '/api/state');
+    t = st.tasks.find((x: any) => x.id === t.id);
+    expect(t.seenAt).toBeGreaterThanOrEqual(t.readyAt);
+    expect(chatSeesTasks(st.projects.find((x: any) => x.id === p.id), st.tasks)).toEqual([]);
+    expect(thingsOf(st, new Map()).some((x) => x.key.startsWith('ready:' + t.id))).toBe(false);
   });
 
   it('falls back to the summary in a plain chat when the turn ends without a word', async () => {

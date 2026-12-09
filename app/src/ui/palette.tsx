@@ -90,7 +90,8 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
       out.push({ id: 'view-memory', group: 'Go to', label: 'Memory', words: 'open view notes remember', icon: <Icon name="memory" size={16} />, run: () => ctx.openMemory() });
     }
     const set = (id: string, label: string, words: string, section: Parameters<Ctx['openSettings']>[0]) => out.push({ id, group: 'Settings', label, words, hint: 'Settings', icon: <Icon name="settings" size={16} />, run: () => ctx.openSettings(section) });
-    set('default-ai', 'AI & Usage', 'agent model claude chatgpt grok gemini usage limits', 'models');
+    set('default-ai', 'AI', 'agent model claude chatgpt grok gemini', 'models');
+    set('usage', 'Usage', 'plan limits tokens cost spend quota reset claude chatgpt antigravity', 'usage');
     out.push({ id: 'connect', group: 'Settings', label: 'Connect an AI', words: 'agent plan api key sign in claude chatgpt grok gemini', hint: 'Settings', icon: <Icon name="plug" size={16} />, run: () => ctx.openSettings('models') });
     set('your-account', 'Account & Devices', 'google sign in sign out account iphone phone github', 'accounts');
     set('mcp', 'Apps', 'mcp servers tools import connectors apps', 'mcp');

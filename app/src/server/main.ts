@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
+import { usageSpend } from '../shared/usage-spend.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
 import { recentRepos } from './setup.js';
 import { SETUP_ITEMS, type SetupItemId, type SetupState } from '../shared/setup.js';
@@ -801,6 +802,8 @@ export async function startApp(opts: AppOptions = {}) {
       },
     ],
     ['GET', /^\/api\/accounts$/, async () => accounts()],
+    // Settings, Usage: tokens of the last few days by AI, crew member and task (shared/usage-spend.ts).
+    ['GET', /^\/api\/usage\/spend$/, async (_m, _b, url) => usageSpend(orch.usageLog.rows(), store.data, Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 7)))],
     // First-run setup (shared/setup.ts): git repos you worked on lately, and where setup stands on this Mac.
     ['GET', /^\/api\/setup\/repos$/, async () => recentRepos(process.env.SURFERS_SETUP_HOME || os.homedir())],
     [
@@ -1023,7 +1026,7 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/agents$/,
       async () => {
         const v = await agents.view();
-        // Settings, AI & Usage is open: fresh plan numbers too (at most once a minute).
+        // Settings > AI is open: fresh plan numbers too (at most once a minute).
         void usage.refreshAll();
         // Connected agents are asked for their models in the background (MainAgents.one); onModels tells the UI.
         return v;
@@ -1327,7 +1330,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['DELETE', /^\/api\/tasks\/([\w-]+)$/, async (m) => orch.deleteTask(m[1])],
     // An image an agent made: once more with the same prompt, show it in Finder, or copy it.
     ['POST', /^\/api\/images\/([\w-]+)\/retry$/, async (m) => orch.retryImage(m[1])],
-    // Image makers: Settings, AI & Usage. GET reports install progress; the page polls while one runs.
+    // Image makers: Settings > AI. GET reports install progress; the page polls while one runs.
     ['GET', /^\/api\/image-makers$/, async () => makers.view()],
     ['PATCH', /^\/api\/image-makers$/, async (_m, b) => (bad(() => makers.setDefault(b.default || null)), makers.view())],
     ['GET', /^\/api\/image-models\/search$/, async (_m, _b, url) => {
@@ -1956,6 +1959,7 @@ export async function startApp(opts: AppOptions = {}) {
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
     store.close();
+    orch.usageLog.save();
     stateDelta.save(cursorFile, store.data, store.seq, stateFile);
     recorder.close();
     try {

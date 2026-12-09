@@ -18,35 +18,11 @@ struct CatAvatarView: View {
         let pal = palette
         let s = size / 86.0
 
-        ZStack {
-            Canvas(opaque: false, rendersAsynchronously: false) { ctx, _ in
-                ctx.scaleBy(x: s, y: s)
-                ctx.translateBy(x: -16, y: -17)
-
-                // Shared gentle -3.2 deg tilt around (60, 66)
-                ctx.translateBy(x: 60, y: 66)
-                ctx.rotate(by: .degrees(-3.2))
-                ctx.translateBy(x: -60, y: -66)
-
-                // Clipped coat + breed markings
-                let head = CatVector.headPath
-                ctx.drawLayer { layer in
-                    layer.clip(to: head)
-                    layer.fill(Path(CGRect(x: 0, y: 0, width: 120, height: 120)), with: .color(pal.coat))
-                    CatVector.drawMarkings(id, in: &layer)
-                }
-
-                // Inner ears
-                ctx.fill(CatVector.innerEarNear, with: .color(pal.ear))
-                ctx.fill(CatVector.innerEarFar, with: .color(pal.ear))
-
-                // Tiny nose
-                ctx.fill(CatVector.nosePath, with: .color(pal.nose))
-            }
-
-            // Animated vertical pill eyes (lightweight layer so blinking never redraws the canvas)
-            CatEyesOverlay(eyeColor: pal.eye, scaleY: eyeScaleY, unit: s)
-        }
+        // One drawing for the whole cat, eyes included. The eyes used to be separate shapes on top, and in the toolbar's
+        // Liquid Glass (the chat header's name pill, iOS 27) the system recoloured those shapes on their own: white eyes
+        // in dark mode, lost on white faces like Tuxedo's, and grey instead of Bombay's yellow in light mode
+        // (Tests/CatShotsTests). CatFace animates the blink by redrawing.
+        CatFace(id: id, palette: pal, unit: s, eyeScaleY: eyeScaleY)
         .frame(width: size, height: size)
         .task(id: "\(id)-\(blink)-\(reduceMotion)") {
             eyeScaleY = 1
@@ -76,31 +52,51 @@ struct CatAvatarView: View {
     }
 }
 
-private struct CatEyesOverlay: View {
-    let eyeColor: Color
-    let scaleY: CGFloat
+/// The cat as one Canvas: coat, markings, ears, nose and eyes. Animatable, so a blink redraws it frame by frame.
+private struct CatFace: View, Animatable {
+    let id: String
+    let palette: CatPalette
     let unit: CGFloat
+    var eyeScaleY: CGFloat
+
+    var animatableData: CGFloat {
+        get { eyeScaleY }
+        set { eyeScaleY = newValue }
+    }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-            // Left (near) vertical pill eye: x=54.2, y=63.0, w=7.2, h=13.8 (in 16..102, 17..103 space)
-            Capsule()
-                .fill(eyeColor)
-                .frame(width: 7.2 * unit, height: 13.8 * unit)
-                .scaleEffect(x: 1, y: scaleY, anchor: UnitPoint(x: 0.5, y: 0.54))
-                .offset(x: (54.2 - 16) * unit, y: (63.0 - 17) * unit)
+        let pal = palette
+        let s = unit
+        let eyeY = eyeScaleY
+        Canvas(opaque: false, rendersAsynchronously: false) { ctx, _ in
+            ctx.scaleBy(x: s, y: s)
+            ctx.translateBy(x: -16, y: -17)
 
-            // Right (far) vertical pill eye: x=76.0, y=63.0, w=6.6, h=13.6
-            Capsule()
-                .fill(eyeColor)
-                .frame(width: 6.6 * unit, height: 13.6 * unit)
-                .scaleEffect(x: 1, y: scaleY, anchor: UnitPoint(x: 0.5, y: 0.54))
-                .offset(x: (76.0 - 16) * unit, y: (63.0 - 17) * unit)
+            // Shared gentle -3.2 deg tilt around (60, 66)
+            ctx.translateBy(x: 60, y: 66)
+            ctx.rotate(by: .degrees(-3.2))
+            ctx.translateBy(x: -60, y: -66)
+
+            // Clipped coat + breed markings
+            let head = CatVector.headPath
+            ctx.drawLayer { layer in
+                layer.clip(to: head)
+                layer.fill(Path(CGRect(x: 0, y: 0, width: 120, height: 120)), with: .color(pal.coat))
+                CatVector.drawMarkings(id, in: &layer)
+            }
+
+            // Inner ears
+            ctx.fill(CatVector.innerEarNear, with: .color(pal.ear))
+            ctx.fill(CatVector.innerEarFar, with: .color(pal.ear))
+
+            // Vertical pill eyes, as cat-svg.tsx: near x=54.2 w=7.2 h=13.8, far x=76.0 w=6.6 h=13.6, both from y=63.0.
+            // A blink squashes each around 54% of its height (the Mac's transform-origin: 50% 54%).
+            ctx.fill(CatVector.eye(x: 54.2, y: 63.0, w: 7.2, h: 13.8, scaleY: eyeY), with: .color(pal.eye))
+            ctx.fill(CatVector.eye(x: 76.0, y: 63.0, w: 6.6, h: 13.6, scaleY: eyeY), with: .color(pal.eye))
+
+            // Tiny nose
+            ctx.fill(CatVector.nosePath, with: .color(pal.nose))
         }
-        .frame(width: 86 * unit, height: 86 * unit)
-        // Match the head group's -3.2 deg tilt around (60, 66) -> normalized anchor ((60-16)/86, (66-17)/86)
-        .rotationEffect(.degrees(-3.2), anchor: UnitPoint(x: 44.0 / 86.0, y: 49.0 / 86.0))
     }
 }
 
@@ -190,6 +186,13 @@ private enum CatVector {
         p.closeSubpath()
         return p
     }()
+
+    /// A vertical pill eye in viewBox units, squashed to `scaleY` of its height around 54% down (a blink).
+    static func eye(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, scaleY: CGFloat) -> Path {
+        let sh = h * scaleY
+        let top = y + h * 0.54 * (1 - scaleY)
+        return Path(roundedRect: CGRect(x: x, y: top, width: w, height: sh), cornerRadius: min(w, sh) / 2, style: .circular)
+    }
 
     private static func ellipse(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> Path {
         Path(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))

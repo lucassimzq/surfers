@@ -169,6 +169,8 @@ struct ProjectView: View {
             // On a new message too: the Mac's seen mark and another reply can land together, unread staying at 1.
             // Only while it is the screen in front: under a task, a reply here stays unread until you come back.
             .onChange(of: store.index.project(id).leadUnread) { if store.onScreen == "p:" + id { store.seen(project: project) } }
+            // A plain chat's task that turns Ready while you look at it: seen with the chat (Unread.chatSeesTasks).
+            .onChange(of: Unread.chatSeesTasks(project, store.index.project(id).ownTasks)) { if store.onScreen == "p:" + id { store.seen(project: project) } }
             .onChange(of: ends?.lastId) { if store.onScreen == "p:" + id { store.seen(project: project) } }
     }
 }

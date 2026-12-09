@@ -85,7 +85,7 @@ struct BlockCard: View {
                     Button("Try again now") { Task { @MainActor in await store.retry(project: project) } }
                         .buttonStyle(InkButton(quiet: true, wide: true))
                 } else if block.why == "off", others.isEmpty {
-                    Text("Connect an AI on your \(Desktop.word), in Settings, AI & Usage.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
+                    Text("Connect an AI on your \(Desktop.word), in Settings > AI.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
                 }
             }
         }

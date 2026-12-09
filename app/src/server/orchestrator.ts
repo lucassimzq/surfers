@@ -40,6 +40,7 @@ import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, 
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
+import { UsageLedger } from './usage-ledger.js';
 import { RunTracker, newRun } from './runs.js';
 import { ownToolName } from './tools-server.js';
 import { Attachments, attachmentNote, type AttachedFile } from './attachments.js';
@@ -58,6 +59,7 @@ import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
 import { chatShape, stripBlocks } from '../shared/crew-chat.js';
+import { chatSeesTasks } from '../shared/unread.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
@@ -196,6 +198,7 @@ export class Orchestrator {
   ) {
     this.files = new Attachments(store.dir);
     this.dataStores = new DataStores(store.dir);
+    this.usageLog = new UsageLedger(store.dir, store.data.messages);
     this.memory = new MemoryLibrary(() => this.store.data, () => this.store.changed());
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
@@ -417,6 +420,8 @@ export class Orchestrator {
 
   /** Per-bot/project lightweight JSON data stores backing live artifacts (window.surfers.data). */
   readonly dataStores: DataStores;
+  /** Tokens by day, AI, chat and task, for Settings, Usage. */
+  readonly usageLog: UsageLedger;
   /** Called whenever a project's live data store changes, so SSE and relay notify open artifacts. */
   onDataChanged?: (projectId: string) => void;
   /** A reply being written (M06): open Mac windows draw it as a live bubble. Passing only: not stored, not relayed. */
@@ -988,7 +993,9 @@ export class Orchestrator {
     this.aborts.set('lead:' + p.id, abort);
     // Its words show live in its own chat (M06). Side turns (a crew member answering another) have no live key.
     this.liveKeyOf.set(abort.signal, 'lead:' + p.id);
-    const turnStart = Date.now();
+    // What was there before the turn, so it alone is looked at when it ends (quietIfOnlyStarted). Not by time: the last
+    // turn's reply can land in the same millisecond as this one starts, and would be taken for part of it.
+    const before = this.turnBaseline(p);
     const run = this.startRun({ projectId: p.id });
     const notes = new TurnNotes();
     let answer = undefined as Message | undefined;
@@ -1048,6 +1055,7 @@ export class Orchestrator {
         const used = turnUse(p.leadSessionTokens, sessionId, total);
         run.run.tokens = addUse(run.run.tokens, used);
         p.leadTokens = addUse(p.leadTokens, used);
+        this.usageLog.add(Date.now(), agent, p.id, undefined, used);
         p.leadSessionTokens = sessionId ? { ...total, sessionId } : undefined;
         this.store.changed();
       },
@@ -1057,7 +1065,7 @@ export class Orchestrator {
     });
     const halted = this.halted.get('lead:' + p.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
-    if (!halted && !res.error) this.quietIfOnlyStarted(p, turnStart);
+    if (!halted && !res.error) this.quietIfOnlyStarted(p, before);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
     if (res.sessionId) {
@@ -1120,14 +1128,23 @@ export class Orchestrator {
     this.store.changed();
   }
 
+  /** The ids of a lead's chat and tasks as a turn starts (quietIfOnlyStarted). */
+  private turnBaseline(p: Project): { messages: Set<string>; tasks: Set<string> } {
+    const messages = new Set<string>();
+    for (const m of this.data.messages) if (m.projectId === p.id && !m.taskId && !m.threadId) messages.add(m.id);
+    const tasks = new Set<string>();
+    for (const t of this.data.tasks) if (t.projectId === p.id) tasks.add(t.id);
+    return { messages, tasks };
+  }
+
   /**
    * A lead turn that only started tasks under your message adds nothing to its chat: the task cards there say it
    * all, so its "Worked for …" row and its "I started a task …" line go quiet (quietTurn).
    */
-  private quietIfOnlyStarted(p: Project, since: number) {
-    const started = this.data.tasks.filter((t) => t.projectId === p.id && t.createdAt >= since);
+  private quietIfOnlyStarted(p: Project, before: { messages: Set<string>; tasks: Set<string> }) {
+    const started = this.data.tasks.filter((t) => t.projectId === p.id && !before.tasks.has(t.id));
     if (!started.length) return;
-    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.at >= since && m.role !== 'user');
+    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.role !== 'user' && !before.messages.has(m.id));
     if (!quietTurn(turn, started)) return;
     for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
@@ -1415,7 +1432,7 @@ export class Orchestrator {
       pick = found;
     }
     const off = choices.find((c) => c.agent === pick.agent)?.off;
-    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings, AI & Usage, or name another model.`);
+    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings > AI, or name another model.`);
     return pick;
   }
 
@@ -1820,6 +1837,7 @@ export class Orchestrator {
         const used = turnUse(t.sessionTokens, sessionId, total);
         run.run.tokens = addUse(run.run.tokens, used);
         t.tokens = addUse(t.tokens, used);
+        this.usageLog.add(Date.now(), agent, t.projectId, t.id, used);
         t.sessionTokens = sessionId ? { ...total, sessionId } : undefined;
         this.store.changed();
       },
@@ -5130,8 +5148,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** You looked at this chat (it was open with the window in front). */
   seenProject(id: string): void {
     const p = this.store.project(id);
-    p.seenAt = Date.now();
+    const now = Date.now();
+    p.seenAt = now;
     delete p.unread;
+    // A plain chat (no repo) is where its tasks' work shows, and they have no page of their own to open: looking at
+    // the chat sees them, so their Ready ping goes and nothing keeps counting them.
+    for (const t of chatSeesTasks(p, this.data.tasks)) t.seenAt = now;
     this.store.changed();
   }
 
@@ -5709,6 +5731,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         onStep: () => undefined,
         onTokens: (_sessionId, total) => {
           p.leadTokens = addUse(p.leadTokens, total);
+          this.usageLog.add(Date.now(), agent, p.id, undefined, total);
           this.store.changed();
         },
         signal: abort.signal,
@@ -6122,6 +6145,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         onTokens: (sessionId, total) => {
           const used = turnUse(this.coordUse.get(th.id), sessionId, total);
           th.coordTokens = addUse(th.coordTokens, used);
+          this.usageLog.add(Date.now(), agent, g.id, undefined, used);
           if (sessionId) this.coordUse.set(th.id, { ...total, sessionId });
           this.store.changed();
         },
