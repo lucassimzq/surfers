@@ -24,17 +24,24 @@ enum Unread {
         var prev = after
         for m in messages where counts(p, m, plain: plain) {
             if m.role == "assistant" && m.at > seen && prev != "assistant" { n += 1 }
-            prev = m.role
+            prev = who(m, seen: seen)
         }
         return n
     }
 
-    /// The role of the last counted message before `index`, "" when there is none.
+    /// Who spoke, with the bot's words already seen told apart: a reply that comes after one you saw is new, even with
+    /// nothing of yours between them (a plain chat's "On it." you read, then what its work said).
+    private static func who(_ m: Message, seen: Double) -> String {
+        m.role == "assistant" && m.at <= seen ? "seen" : m.role
+    }
+
+    /// Who spoke last (see `who`) among the counted messages before `index`, "" when there is none.
     static func speaker(_ p: Project, _ messages: [Message], before index: Int) -> String {
         let plain = CrewChat.chatShape(p) == .plain
+        let seen = p.seenAt ?? .infinity
         var i = min(index, messages.count) - 1
         while i >= 0 {
-            if counts(p, messages[i], plain: plain) { return messages[i].role }
+            if counts(p, messages[i], plain: plain) { return who(messages[i], seen: seen) }
             i -= 1
         }
         return ""
@@ -44,6 +51,12 @@ enum Unread {
     static func task(_ t: AgentTask) -> Bool {
         guard t.status == "ready", let ready = t.readyAt else { return false }
         return ready > (t.seenAt ?? .infinity)
+    }
+
+    /// Finished tasks that opening this chat sees: in a plain chat the chat is where their work shows, and they have
+    /// no page of their own (the Mac's seen mark takes them with the chat, and their Ready ping with them).
+    static func chatSeesTasks(_ p: Project, _ ownTasks: [AgentTask]) -> Bool {
+        CrewChat.chatShape(p) == .plain && ownTasks.contains { $0.projectId == p.id && task($0) }
     }
 
     static func project(_ p: Project, _ snap: Snapshot) -> Int {

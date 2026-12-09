@@ -254,6 +254,30 @@ final class PlainChatTests: XCTestCase {
         XCTAssertEqual(c.projects["w"]?.totalUnread, 1)
     }
 
+    /// The owner's sticky "1" (2026-12-08): in a plain chat, a reply that came after one you read is new, and opening
+    /// the chat sees its Ready task, which has no page of its own to open.
+    func testAPlainChatsWordsAfterAReplyYouReadCountAndOpeningItSeesItsTask() throws {
+        let s = try snap()
+        var p = project(s, "p")
+        // You read "On it." (20); what the work said (40) came in after, with nothing of yours between.
+        p.seenAt = 25
+        let mine = s.messages.filter { $0.id == "u" || $0.id == "a" || $0.id == "said" }
+        XCTAssertEqual(Unread.lead(p, mine), 1)
+        // The index counts it the same way, whole and from a change at the end.
+        var seen = s
+        seen.projects[0] = p
+        XCTAssertEqual(StateIndex.compute(seen).projects["p"]?.leadUnread, 1)
+        XCTAssertEqual(Unread.speaker(p, mine, before: 2), "seen")
+        XCTAssertEqual(Unread.lead(p, mine[2...], after: Unread.speaker(p, mine, before: 2)), 1)
+        // One reply in several blocks still counts once.
+        p.seenAt = 0
+        XCTAssertEqual(Unread.lead(p, mine), 1)
+        // Its Ready task (t1) is seen with the chat; a bot with a repo keeps its task to open.
+        let own = s.ownTasks
+        XCTAssertTrue(Unread.chatSeesTasks(project(s, "p"), own))
+        XCTAssertFalse(Unread.chatSeesTasks(project(s, "w"), own))
+    }
+
     func testItsNewestWordOffersTheNextStepsMinusTheOnesThatNeedATask() throws {
         let s = try snap()
         let own = s.messages.filter { $0.projectId == "p" && $0.taskId == nil }

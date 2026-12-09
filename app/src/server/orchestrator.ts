@@ -58,6 +58,7 @@ import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
 import { chatShape, stripBlocks } from '../shared/crew-chat.js';
+import { chatSeesTasks } from '../shared/unread.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
@@ -988,7 +989,9 @@ export class Orchestrator {
     this.aborts.set('lead:' + p.id, abort);
     // Its words show live in its own chat (M06). Side turns (a crew member answering another) have no live key.
     this.liveKeyOf.set(abort.signal, 'lead:' + p.id);
-    const turnStart = Date.now();
+    // What was there before the turn, so it alone is looked at when it ends (quietIfOnlyStarted). Not by time: the last
+    // turn's reply can land in the same millisecond as this one starts, and would be taken for part of it.
+    const before = this.turnBaseline(p);
     const run = this.startRun({ projectId: p.id });
     const notes = new TurnNotes();
     let answer = undefined as Message | undefined;
@@ -1057,7 +1060,7 @@ export class Orchestrator {
     });
     const halted = this.halted.get('lead:' + p.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
-    if (!halted && !res.error) this.quietIfOnlyStarted(p, turnStart);
+    if (!halted && !res.error) this.quietIfOnlyStarted(p, before);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
     if (res.sessionId) {
@@ -1120,14 +1123,23 @@ export class Orchestrator {
     this.store.changed();
   }
 
+  /** The ids of a lead's chat and tasks as a turn starts (quietIfOnlyStarted). */
+  private turnBaseline(p: Project): { messages: Set<string>; tasks: Set<string> } {
+    const messages = new Set<string>();
+    for (const m of this.data.messages) if (m.projectId === p.id && !m.taskId && !m.threadId) messages.add(m.id);
+    const tasks = new Set<string>();
+    for (const t of this.data.tasks) if (t.projectId === p.id) tasks.add(t.id);
+    return { messages, tasks };
+  }
+
   /**
    * A lead turn that only started tasks under your message adds nothing to its chat: the task cards there say it
    * all, so its "Worked for …" row and its "I started a task …" line go quiet (quietTurn).
    */
-  private quietIfOnlyStarted(p: Project, since: number) {
-    const started = this.data.tasks.filter((t) => t.projectId === p.id && t.createdAt >= since);
+  private quietIfOnlyStarted(p: Project, before: { messages: Set<string>; tasks: Set<string> }) {
+    const started = this.data.tasks.filter((t) => t.projectId === p.id && !before.tasks.has(t.id));
     if (!started.length) return;
-    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.at >= since && m.role !== 'user');
+    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.role !== 'user' && !before.messages.has(m.id));
     if (!quietTurn(turn, started)) return;
     for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
@@ -5130,8 +5142,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** You looked at this chat (it was open with the window in front). */
   seenProject(id: string): void {
     const p = this.store.project(id);
-    p.seenAt = Date.now();
+    const now = Date.now();
+    p.seenAt = now;
     delete p.unread;
+    // A plain chat (no repo) is where its tasks' work shows, and they have no page of their own to open: looking at
+    // the chat sees them, so their Ready ping goes and nothing keeps counting them.
+    for (const t of chatSeesTasks(p, this.data.tasks)) t.seenAt = now;
     this.store.changed();
   }
 
