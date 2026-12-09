@@ -1,7 +1,7 @@
 // The message box with separated model chip and plan usage (Option A):
 // + is pure actions (Attach files, Run later) with no usage ring or plan limits; the inline model chip sits left of
 // Send and opens ModelMenu in one click; plan usage lives solely in the bottom-left dock (plus a quiet limit strip
-// above the box only when limited); Settings splits Connected AIs and Plan usage into sub-tabs.
+// above the box only when limited); the dock's Usage opens Settings on its own Usage tab.
 // Run: npm run build && node test/plus-menu-e2e.mjs   (or make plus-menu-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -146,12 +146,12 @@ async function run(mode) {
     await page.keyboard.press('Escape');
     await models.waitFor({ state: 'detached' });
 
-    // Bottom-left dock Usage → opens Settings directly on the Plan usage sub-tab.
+    // Bottom-left dock Usage → opens Settings straight on the Usage tab.
     await dockUsage.click();
     const dockPop = page.locator('.usage-dock-pop');
     await dockPop.waitFor();
     await dockPop.getByRole('button', { name: /Usage/ }).click();
-    await page.locator('[data-plan-usage="claude"]').waitFor();
+    await page.locator('[data-usage-card="claude"]').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.setwin').waitFor({ state: 'detached' });
 

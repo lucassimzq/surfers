@@ -80,7 +80,7 @@ Not designed yet: dragging files between folders, search inside Memory.
 
 ### 6 Settings
 
-Six sections: General (About is here, including updates), AI & Usage (connected AIs and Add another AI), Apps, Routines, Account (your Surfers account, paired devices and Git accounts), Advanced (sandboxes and storage).
+Seven sections: General (About is here, including updates), AI (connected AIs and Add another AI), Usage (warnings, each AI's plan limits with reset times, and where the last 7 days' tokens went by crew member or task), Apps, Routines, Account (your Surfers account, paired devices and Git accounts), Advanced (sandboxes and storage).
 
 ### 7 New project
 

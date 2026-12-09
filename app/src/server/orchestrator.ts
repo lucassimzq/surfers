@@ -40,6 +40,7 @@ import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, 
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
+import { UsageLedger } from './usage-ledger.js';
 import { RunTracker, newRun } from './runs.js';
 import { ownToolName } from './tools-server.js';
 import { Attachments, attachmentNote, type AttachedFile } from './attachments.js';
@@ -197,6 +198,7 @@ export class Orchestrator {
   ) {
     this.files = new Attachments(store.dir);
     this.dataStores = new DataStores(store.dir);
+    this.usageLog = new UsageLedger(store.dir, store.data.messages);
     this.memory = new MemoryLibrary(() => this.store.data, () => this.store.changed());
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
@@ -418,6 +420,8 @@ export class Orchestrator {
 
   /** Per-bot/project lightweight JSON data stores backing live artifacts (window.surfers.data). */
   readonly dataStores: DataStores;
+  /** Tokens by day, AI, chat and task, for Settings, Usage. */
+  readonly usageLog: UsageLedger;
   /** Called whenever a project's live data store changes, so SSE and relay notify open artifacts. */
   onDataChanged?: (projectId: string) => void;
   /** A reply being written (M06): open Mac windows draw it as a live bubble. Passing only: not stored, not relayed. */
@@ -1051,6 +1055,7 @@ export class Orchestrator {
         const used = turnUse(p.leadSessionTokens, sessionId, total);
         run.run.tokens = addUse(run.run.tokens, used);
         p.leadTokens = addUse(p.leadTokens, used);
+        this.usageLog.add(Date.now(), agent, p.id, undefined, used);
         p.leadSessionTokens = sessionId ? { ...total, sessionId } : undefined;
         this.store.changed();
       },
@@ -1427,7 +1432,7 @@ export class Orchestrator {
       pick = found;
     }
     const off = choices.find((c) => c.agent === pick.agent)?.off;
-    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings, AI & Usage, or name another model.`);
+    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings > AI, or name another model.`);
     return pick;
   }
 
@@ -1832,6 +1837,7 @@ export class Orchestrator {
         const used = turnUse(t.sessionTokens, sessionId, total);
         run.run.tokens = addUse(run.run.tokens, used);
         t.tokens = addUse(t.tokens, used);
+        this.usageLog.add(Date.now(), agent, t.projectId, t.id, used);
         t.sessionTokens = sessionId ? { ...total, sessionId } : undefined;
         this.store.changed();
       },
@@ -5725,6 +5731,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         onStep: () => undefined,
         onTokens: (_sessionId, total) => {
           p.leadTokens = addUse(p.leadTokens, total);
+          this.usageLog.add(Date.now(), agent, p.id, undefined, total);
           this.store.changed();
         },
         signal: abort.signal,
@@ -6138,6 +6145,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         onTokens: (sessionId, total) => {
           const used = turnUse(this.coordUse.get(th.id), sessionId, total);
           th.coordTokens = addUse(th.coordTokens, used);
+          this.usageLog.add(Date.now(), agent, g.id, undefined, used);
           if (sessionId) this.coordUse.set(th.id, { ...total, sessionId });
           this.store.changed();
         },

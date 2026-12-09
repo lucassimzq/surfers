@@ -1,5 +1,5 @@
 /**
- * The main agents in Settings, AI & Usage: is each one's program on this Mac, is it connected
+ * The main agents in Settings > AI: is each one's program on this Mac, is it connected
  * (a plan sign-in inside the program, or an API key in the Keychain), and which models it offers.
  *
  * Sign-ins always happen in the maker's own program: Codex opens OpenAI's page in your browser; Grok's
@@ -858,7 +858,7 @@ export class MainAgents {
    * Gemini has only an API key, so that one is changed in the Connect sheet instead.
    */
   async signInAgain(a: AgentId): Promise<void> {
-    if (a === 'gemini' || this.lost.get(a)?.via === 'key') throw new Error(`${AGENTS[a].label} needs a new API key. Change it in Settings, AI & Usage.`);
+    if (a === 'gemini' || this.lost.get(a)?.via === 'key') throw new Error(`${AGENTS[a].label} needs a new API key. Change it in Settings > AI.`);
     if (a !== 'claude') return this.signIn(a);
     this.authStopped.delete(a);
     this.failStreak.delete(a);
@@ -871,7 +871,7 @@ export class MainAgents {
       }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 1500);
       return;
     }
-    if (!this.d.claudeSignIn) throw new Error('Sign in to Claude Code from Settings, AI & Usage.');
+    if (!this.d.claudeSignIn) throw new Error('Sign in to Claude Code from Settings > AI.');
     await this.d.claudeSignIn();
     this.wait(a, 'sign-in');
     this.d.onChange?.(a);

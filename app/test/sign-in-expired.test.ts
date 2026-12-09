@@ -22,7 +22,7 @@ describe('telling an expired sign-in from other errors', () => {
     'auth_required',
     'API key not valid. Please pass a valid API key.',
     'Invalid API key · Fix external API key',
-    'Antigravity isn’t signed in. In Settings, AI & Usage, sign in with Google or add a Gemini API key.',
+    'Antigravity isn’t signed in. In Settings > AI, sign in with Google or add a Gemini API key.',
   ];
   const notSignIn = [
     'fetch failed',
