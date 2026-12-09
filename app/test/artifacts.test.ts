@@ -110,9 +110,12 @@ describe('PDF artifacts', () => {
     await lead.run({ title: 'Q3 report', path: 'report.pdf' });
     expect(shown[0].name).toBe('report.pdf');
     expect(shown[0].data.equals(tinyPdf())).toBe(true);
-    // Still only from its own folders.
-    await expect(lead.run({ title: 'X', path: '/etc/hosts' })).rejects.toThrow(/outside|can't be shown/);
+    // Still only from its own folders: a real PDF elsewhere is refused.
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-art-pdf-out-'));
+    fs.writeFileSync(path.join(elsewhere, 'private.pdf'), tinyPdf());
+    await expect(lead.run({ title: 'X', path: path.join(elsewhere, 'private.pdf') })).rejects.toThrow(/outside the folders/);
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(elsewhere, { recursive: true, force: true });
   });
 
   it('keeps a PDF a task made in its scratch folder, byte for byte, and serves it for the viewer', async () => {
