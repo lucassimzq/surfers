@@ -1,5 +1,5 @@
 // When the background server doesn't answer at all (force quit, crash, restarting), the window's requests used to
-// fail with the browser's own words, "Load failed", and Settings → AI & Usage showed its loading foam forever.
+// fail with the browser's own words, "Load failed", and Settings → AI showed its loading foam forever.
 // api() now says what happened, tries reads again for a few seconds while the Mac app brings the server back,
 // never sends a write twice, and gives up on a slow request when asked to.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';

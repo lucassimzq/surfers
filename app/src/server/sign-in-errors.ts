@@ -44,7 +44,7 @@ export function isSignInError(text: string | undefined): boolean {
 
 /** The line an engine returns for it. The chat shows its own card; this is what a log or an older phone shows. */
 export function signInLine(label: string, via: 'plan' | 'key' = 'plan'): string {
-  return via === 'key' ? `${label} didn’t accept your API key. Update it in Settings, AI & Usage.` : `Your ${label} sign-in expired. Sign in again to carry on.`;
+  return via === 'key' ? `${label} didn’t accept your API key. Update it in Settings > AI.` : `Your ${label} sign-in expired. Sign in again to carry on.`;
 }
 
 /**
