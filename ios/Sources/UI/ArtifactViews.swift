@@ -1,4 +1,5 @@
 import ImageIO
+import PDFKit
 import SwiftUI
 import UIKit
 import WebKit
@@ -185,6 +186,30 @@ final class ThumbCache {
     /// A file's id never points at other bytes, so the page is the same; only light or dark changes how it draws.
     nonisolated static func snapKey(_ id: String, dark: Bool) -> String { "snap|" + id + (dark ? "|dark" : "|light") }
 
+    /// A PDF's first page as a picture `width` pixels wide, on white paper, for a card. Nil when it isn't a PDF PDFKit can read.
+    nonisolated static func firstPage(_ url: URL, width: CGFloat = 800) -> UIImage? {
+        guard let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
+        let box = page.bounds(for: .mediaBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        // Turned pages draw on their side, so the picture takes the turned size.
+        let turned = page.rotation % 180 != 0
+        let w = turned ? box.height : box.width
+        let h = turned ? box.width : box.height
+        let size = CGSize(width: width, height: (width * h / w).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let cg = ctx.cgContext
+            // PDF space runs bottom up.
+            cg.translateBy(x: 0, y: size.height)
+            cg.scaleBy(x: size.width / w, y: -size.height / h)
+            page.draw(with: .mediaBox, to: cg)
+        }
+    }
+
     /// A picture made small enough for a card, read off the main thread: decoded full size on it, a big photo held
     /// the chat while it scrolled in.
     nonisolated static func downsampled(_ url: URL, maxPixels: CGFloat = 1200) -> UIImage? {
@@ -206,6 +231,7 @@ final class ThumbCache {
         case .html: e = (try? String(contentsOf: url, encoding: .utf8)).map(Entry.page) ?? .failed
         case .image: e = await Task.detached(priority: .userInitiated) { Self.downsampled(url) }.value.map(Entry.image) ?? .failed
         case .markdown: e = (try? String(contentsOf: url, encoding: .utf8)).map(Entry.text) ?? .failed
+        case .pdf: e = await Task.detached(priority: .userInitiated) { Self.firstPage(url) }.value.map(Entry.image) ?? .failed
         default: e = .failed
         }
         entries[file.id] = e
