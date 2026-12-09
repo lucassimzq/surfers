@@ -41,6 +41,78 @@ describe('safe commands', () => {
     expect(safe('echo "unclosed')).toBe(false);
   });
 
+  it('asks for "read-only" programs when a flag makes them run or write something', () => {
+    // -v is not a version check for a shell or python: they run what is piped in.
+    expect(safe("echo 'touch /tmp/x' | sh -v")).toBe(false);
+    expect(safe("echo 'touch /tmp/x' | bash -v")).toBe(false);
+    expect(safe("echo 'touch /tmp/x' | zsh -v")).toBe(false);
+    expect(safe("echo 'import os' | python3 -v")).toBe(false);
+    expect(safe('sh --version')).toBe(false);
+    expect(safe('yarn version')).toBe(false);
+    // uniq's second file is written.
+    expect(safe('uniq in out')).toBe(false);
+    expect(safe('uniq -c -f 2 in ~/.zshrc')).toBe(false);
+    expect(safe('uniq -- in out')).toBe(false);
+    // Every sed script must only print.
+    expect(safe("sed -n -e p -e 'w /tmp/file' in")).toBe(false);
+    expect(safe("sed -n 'w out' -e p")).toBe(false);
+    expect(safe("sed -n '1p;w out' in")).toBe(false);
+    expect(safe("sed -n '1e touch x' in")).toBe(false);
+    expect(safe('sed -n -f script.sed in')).toBe(false);
+    expect(safe("sed -n --in-place '1p' in")).toBe(false);
+    expect(safe("sed -ni '1p' in")).toBe(false);
+    expect(safe("sed '1p' in")).toBe(false);
+    // Searches that start a program.
+    expect(safe('rg --pre sh x script.sh')).toBe(false);
+    expect(safe('rg --pre=sh x script.sh')).toBe(false);
+    expect(safe('rg --hostname-bin ./x foo')).toBe(false);
+    expect(safe("ag --pager 'touch x' foo")).toBe(false);
+    expect(safe("ag --pag='touch x' foo")).toBe(false);
+    expect(safe("git grep -O'touch x;' pat")).toBe(false);
+    expect(safe("git grep --open-files-in-pager='touch x;' pat")).toBe(false);
+    expect(safe("git grep --open-files-in-p='touch x;' pat")).toBe(false);
+    expect(safe("git grep -nO'touch x;' pat")).toBe(false);
+    expect(safe('git grep -O pat')).toBe(false);
+    // Writes and deletes.
+    expect(safe('tree -o /tmp/file')).toBe(false);
+    expect(safe('tree -aR -H . -L 1')).toBe(false);
+    expect(safe('sort --compress-program=./x big.txt')).toBe(false);
+    expect(safe('sort --compress-prog ./x big.txt')).toBe(false);
+    expect(safe('sort --out=x in')).toBe(false);
+    expect(safe('git symbolic-ref -d HEAD')).toBe(false);
+    expect(safe('git symbolic-ref --delete HEAD')).toBe(false);
+    expect(safe('git symbolic-ref -m why HEAD refs/heads/x')).toBe(false);
+    expect(safe('file -C -m magic')).toBe(false);
+    // zsh runs code from a ( stuck to a word, and from a name after <.
+    expect(safe("ls *(e:'touch x':)")).toBe(false);
+    expect(safe('ls *(+fn)')).toBe(false);
+    expect(safe('ls src/*(.e:"touch x":)')).toBe(false);
+    expect(safe('cat =(touch x)')).toBe(false);
+    expect(safe('cat < $(touch x)')).toBe(false);
+    expect(safe("cat < *(e:'touch x':)")).toBe(false);
+    expect(safe('cat < `touch x`')).toBe(false);
+  });
+
+  it('still runs the plain forms of those programs', () => {
+    for (const c of ['node --version', 'node -v', 'npm -v', 'python3 --version', 'python3 -V', 'git --version', 'git version', 'go version']) expect(safe(c), c).toBe(true);
+    expect(safe('sort names.txt | uniq -c | sort -rn | head')).toBe(true);
+    expect(safe('uniq -f 1 names.txt')).toBe(true);
+    expect(safe("sed -n '10,20p' src/a.ts")).toBe(true);
+    expect(safe("sed -n -e 1p -e '$p' a.txt b.txt")).toBe(true);
+    expect(safe("sed -ne '5,$p' a.txt")).toBe(true);
+    expect(safe('cat a.txt | sed -n 3p')).toBe(true);
+    expect(safe("rg -n --no-heading -g '*.ts' 'foo(bar)|baz' src")).toBe(true);
+    expect(safe('ag -i foo src')).toBe(true);
+    expect(safe('tree -L 2 -a -I node_modules')).toBe(true);
+    expect(safe('file src/a.ts')).toBe(true);
+    expect(safe('git grep -n -e foo -- src')).toBe(true);
+    expect(safe('git symbolic-ref --short HEAD')).toBe(true);
+    expect(safe('git symbolic-ref -q HEAD')).toBe(true);
+    expect(safe('find . \\( -name a -o -name b \\) -print')).toBe(true);
+    expect(safe('cat < notes.txt')).toBe(true);
+    expect(safe('echo "(a)" \'(b)\' \\(c\\)')).toBe(true);
+  });
+
   it('runs commands you always allowed, but only those', () => {
     expect(safe('npm test', ['npm test'])).toBe(true);
     expect(safe('npm test -- --watch=false | tail -5', ['npm test'])).toBe(true);

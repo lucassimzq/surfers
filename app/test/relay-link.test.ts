@@ -11,7 +11,7 @@ import { startApp } from '../src/server/main';
 import { RelayLink, encodeAnswer, pairNumber } from '../src/server/relay-link';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { PART_CHARS, Parts, newKeyPair, open, seal, sharedKey, split } from '../src/server/relay-crypto';
+import { FRESH_MS, PART_CHARS, Parts, Replays, newKeyPair, open, seal, sharedKey, split } from '../src/server/relay-crypto';
 
 describe('sealing', () => {
   it('gives both devices the same key, and opens only what was sealed for this sender, receiver and id', () => {
@@ -63,6 +63,30 @@ describe('sealing', () => {
     expect(p.add('b', 'nonsense')).toBeNull();
     expect(new Parts().add('c', split('small')[0])).toBe('small');
   });
+
+  it('runs each request once, and not one sealed more than two minutes ago', () => {
+    const r = new Replays();
+    const now = 1_800_000_000_000;
+    expect(r.check('phone', 'r1', now, now)).toBe('ok');
+    // The relay sends the recorded message again: at once, or later.
+    expect(r.check('phone', 'r1', now, now + 5)).toBe('seen');
+    expect(r.check('phone', 'r1', now, now + FRESH_MS)).toBe('seen');
+    expect(r.check('phone', 'r1', now, now + FRESH_MS + 1)).toBe('stale');
+    expect(r.check('phone', 'r1', now, now + 3_600_000)).toBe('stale');
+    // The same id from another device is another request.
+    expect(r.check('mac2', 'r1', now, now)).toBe('ok');
+    // A clock a little off is fine, either way; far off is not.
+    expect(r.check('phone', 'r2', now - 90_000, now)).toBe('ok');
+    expect(r.check('phone', 'r3', now + 90_000, now)).toBe('ok');
+    expect(r.check('phone', 'r3', now + 90_000, now + 200_000)).toBe('seen');
+    expect(r.check('phone', 'r3', now + 90_000, now + 90_000 + FRESH_MS + 1)).toBe('stale');
+    expect(r.check('phone', 'r4', now - FRESH_MS - 1, now)).toBe('stale');
+    expect(r.check('phone', 'r5', now + FRESH_MS + 1, now)).toBe('stale');
+    // An app from before `ts`: still once, for as long as the id is remembered (10 minutes).
+    expect(r.check('phone', 'old1', undefined, now)).toBe('ok');
+    expect(r.check('phone', 'old1', undefined, now + 9 * 60_000)).toBe('seen');
+    expect(r.check('phone', 'old1', 'yesterday', now + 9 * 60_000)).toBe('seen');
+  });
 });
 
 /**
@@ -78,7 +102,7 @@ function fakeRelay() {
   const pushes: any[] = [];
   const sockets = new Map<string, WebSocket>();
   // Sign-up: email codes, a Mac that waits to be allowed, a phone that asks to join, counts and deleted accounts.
-  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0 };
+  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, phoneKind: 'iphone' as string, counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0 };
   // Ways in on the account (Settings, Ways to sign in).
   let logins: { provider: string; email: string | null }[] = [{ provider: 'email', email: 'lucas@example.com' }];
   const account = () => ({ id: 'acc', email: 'lucas@example.com', name: 'Lucas', methods: [...new Set(logins.map((l) => l.provider))].sort(), logins });
@@ -128,7 +152,7 @@ function fakeRelay() {
         account: account(),
         devices: [
           { id: 'mac1', name: 'MacBook Pro', kind: 'mac', publicKey: macKey, createdAt: 1, lastSeenAt: 1 },
-          ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: 'iphone', publicKey: phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore' }]),
+          ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: o.phoneKind, publicKey: phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore' }]),
         ],
       });
     }
@@ -203,6 +227,12 @@ async function phone(base: string, keys: ReturnType<typeof newKeyPair>, macKey: 
     throw new Error('nothing arrived');
   };
   let n = 0;
+  /** Seals `inside` for the Mac under `id` and sends it, as often as asked: a relay can repeat what it carried. */
+  const sendSealed = (id: string, inside: unknown, times = 1) => {
+    const parts = split(seal(key, inside, 'phone1', 'mac1', id));
+    for (let i = 0; i < times; i++) for (const part of parts) ws.send(JSON.stringify({ t: 'send', to: 'mac1', id, data: part }));
+  };
+  const answers = (id: string) => inbox.filter((m) => m.id === id && m.t === 'res');
   const call = async (method: string, p: string, body?: unknown, headers: Record<string, string> = {}) => {
     const id = 'r' + ++n;
     const b = body === undefined ? null : Buffer.isBuffer(body) ? body.toString('base64') : Buffer.from(JSON.stringify(body)).toString('base64');
@@ -211,7 +241,7 @@ async function phone(base: string, keys: ReturnType<typeof newKeyPair>, macKey: 
     const res = await next((m) => m.id === id && m.t === 'res');
     return { status: res.status as number, headers: res.headers as Record<string, string>, body: Buffer.from(res.body, 'base64') };
   };
-  return { ws, call, next, closed: () => closed };
+  return { ws, call, next, sendSealed, answers, closed: () => closed };
 }
 
 let tmp: string;
@@ -428,6 +458,72 @@ describe('your iPhone through the relay', () => {
     stranger.ws.close();
   });
 
+  it('never answers a remote computer, which only this Mac drives', { timeout: 20_000 }, async () => {
+    // The same device and key, but the relay lists it as a paired server (surfers-node), not a phone.
+    relay.o.phoneKind = 'computer';
+    await signIn();
+    const server = await phone(base, relay.phoneKeys, relay.macKey());
+    await until(async () => (await api('GET', '/api/relay')).connected);
+    server.sendSealed('c1', { t: 'req', method: 'GET', path: '/api/state', headers: {}, body: null, ts: Date.now() });
+    server.sendSealed('c2', { t: 'req', method: 'POST', path: '/api/projects', headers: { 'content-type': 'application/json' }, body: Buffer.from('{"name":"From a server"}').toString('base64'), ts: Date.now() });
+    server.sendSealed('c3', { t: 'sbx_open', sid: 's1', ticket: 'nope' });
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(server.answers('c1')).toEqual([]);
+    expect(server.answers('c2')).toEqual([]);
+    expect((await api('GET', '/api/state')).projects).toEqual([]);
+    server.ws.close();
+  });
+
+  it('runs a request the relay repeats only once, and refuses one sealed long ago', { timeout: 20_000 }, async () => {
+    await signIn();
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    await until(async () => (await api('GET', '/api/relay')).devices.find((d: any) => !d.me).online);
+    const make = (name: string, ts?: number) => ({ t: 'req', method: 'POST', path: '/api/projects', headers: { 'content-type': 'application/json' }, body: Buffer.from(JSON.stringify({ name })).toString('base64'), ...(ts === undefined ? {} : { ts }) });
+    const names = async () => (await api('GET', '/api/state')).projects.map((x: any) => x.name).sort();
+
+    // A new phone puts its clock inside the seal. Sent three times: made once, answered once.
+    p.sendSealed('dup1', make('Once', Date.now()), 3);
+    expect((await p.next((m) => m.id === 'dup1' && m.t === 'res')).status).toBe(200);
+    // A phone from before `ts` sends none: still only once.
+    p.sendSealed('dup2', make('Old phone'), 2);
+    expect((await p.next((m) => m.id === 'dup2' && m.t === 'res')).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(p.answers('dup1')).toEqual([]);
+    expect(p.answers('dup2')).toEqual([]);
+    expect(await names()).toEqual(['Old phone', 'Once']);
+
+    // Recorded an hour ago and sent now: refused, and the phone is told why.
+    p.sendSealed('late1', make('Too late', Date.now() - 3_600_000));
+    const late = await p.next((m) => m.id === 'late1' && m.t === 'res');
+    expect(late.status).toBe(400);
+    expect(JSON.parse(Buffer.from(late.body, 'base64').toString()).error).toMatch(/too old/);
+    expect(await names()).toEqual(['Old phone', 'Once']);
+    p.ws.close();
+  });
+
+  it('refuses a path that climbs out of a sandbox screen, and a webhook without its token', async () => {
+    const link = new RelayLink(path.join(tmp, 'bare'), new FileSecrets(path.join(tmp, 'data')), base);
+    const asked: string[] = [];
+    link.local = async (method, p) => (asked.push(`${method} ${p}`), { status: 200, headers: {}, body: Buffer.from('{}') });
+    for (const climbing of ['/sbx/aaaaaaaaaaaa/../../api/state', '/sbx/aaaaaaaaaaaa/%2e%2e/%2E./api/state', '/api/projects/../state?x=1', '/sbx/aaaaaaaaaaaa\\..\\..\\api\\state']) {
+      expect([climbing, (await link.answer('GET', climbing, {}, null, 'phone1')).status]).toEqual([climbing, 400]);
+    }
+    expect(asked).toEqual([]);
+    // Dots inside a name are a name, not a climb.
+    expect((await link.answer('GET', '/api/projects/p1/files/f_1/notes..final.txt', {}, null, 'phone1')).status).toBe(200);
+    expect((await link.answer('GET', '/api/state?since=..', {}, null, 'phone1')).status).toBe(200);
+    expect(asked).toEqual(['GET /api/projects/p1/files/f_1/notes..final.txt', 'GET /api/state?since=..']);
+
+    // The relay's webhook messages are not sealed: one without the hook's token is dropped here.
+    const hooks: any[] = [];
+    link.onHook = (ev) => void hooks.push(ev);
+    const hear = (m: unknown) => (link as unknown as { onMessage(raw: string): Promise<void> }).onMessage(JSON.stringify(m));
+    await hear({ t: 'hook', routineId: 'rt_1', body: 'run me' });
+    expect(hooks).toEqual([]);
+    await hear({ t: 'hook', routineId: 'rt_1', token: 'hk_0123456789abcdef', body: 'ok' });
+    expect(hooks).toEqual([{ t: 'hook', routineId: 'rt_1', token: 'hk_0123456789abcdef', body: 'ok' }]);
+  });
+
   it('removes your phone at once, and signs out', { timeout: 20_000 }, async () => {
     await signIn();
     const p = await phone(base, relay.phoneKeys, relay.macKey());
@@ -470,6 +566,8 @@ describe('your iPhone through the relay', () => {
       body: expect.stringMatching(/^Ready: /),
       category: 'READY',
       threadId: p.id,
+      // The bot it's from, so the phone shows it as a message with the bot's face.
+      sender: { name: 'KL', avatar: s.projects.find((x: any) => x.id === p.id).avatar },
       surfers: { kind: 'ready', projectId: p.id, taskId: s.tasks[0].id, id: `ready:${s.tasks[0].id}:${s.tasks[0].readyAt}` },
     });
     // Opened on the Mac: the phone is told to take it away.

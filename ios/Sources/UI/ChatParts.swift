@@ -62,8 +62,18 @@ struct MessageList: View {
     /// False on the very first frame of a longer chat so NavigationStack slides in immediately while
     /// layout and reply formatting pre-warm off the main thread in parallel.
     @State private var ready = false
+    /// The chat has been on screen. A notification opens a task on top of its bot's chat, both at once: that chat is
+    /// made under the task without ever showing. It draws once the task has slid in, not in the same frames, and it
+    /// stays at its latest message with no older page going in until you come back to it.
+    @State private var shown = false
 
     var body: some View {
+        content
+            .onShowing { if $0, !shown { shown = true } }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let look = chat.map { store.chatLook($0) } ?? self.look
         if let look, ready || look.rows.count <= 2 {
             chatBody(look)
@@ -77,8 +87,14 @@ struct MessageList: View {
                     .tint(Theme.ink3)
             }
             // Again once the look is in, to read the first page's replies off the main thread before it draws.
-            .task(id: look == nil) {
+            .task(id: [look == nil, shown]) {
                 guard let rows = look?.rows else { return }
+                // Under another screen: after that one has slid in. Drawn with it, the two froze the slide for about
+                // half a second. Coming back sooner starts this again at once.
+                if !shown {
+                    try? await Task.sleep(for: .seconds(ChatWindow.covered))
+                    if Task.isCancelled { return }
+                }
                 let focusId = store.focusMessage
                 let startId: String? = await Task.detached(priority: .userInitiated) {
                     guard !rows.isEmpty else { return nil }
@@ -89,6 +105,7 @@ struct MessageList: View {
                     ReplyCache.shared.prewarm(rows[first..<rows.count])
                     return rows[first].id
                 }.value
+                if Task.isCancelled { return }
                 if firstShown == nil { firstShown = startId }
                 ready = true
             }
@@ -141,6 +158,7 @@ struct MessageList: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 16)
+                .noScrollToTop()
             }
             .modifier(ChatAnchor(
                 atEnd: atEnd,
@@ -203,8 +221,12 @@ struct MessageList: View {
                     Task { @MainActor in proxy.scrollTo("end", anchor: .bottom) }
                 }
             }
-            .task {
+            // From when it is first on screen: made under another screen, it was done opening before you saw it, so
+            // it came up away from its end with an older page going in.
+            .task(id: shown) {
+                guard shown else { return }
                 try? await Task.sleep(for: .seconds(0.4))
+                if Task.isCancelled { return }
                 opening = false
             }
             // Only once your finger is off: keeping your place moves the scroll position, which stopped a glide.
@@ -222,7 +244,8 @@ struct MessageList: View {
 
     private static func first(_ id: String?, in messages: [Message]) -> Int {
         guard !messages.isEmpty else { return 0 }
-        return id.flatMap { id in messages.firstIndex { $0.id == id } } ?? ChatWindow.split(messages)
+        // From the end: the first row drawn is near it, and this is asked every time the chat draws.
+        return id.flatMap { id in messages.lastIndex { $0.id == id } } ?? ChatWindow.split(messages)
     }
 
     /// Adds the next older page above the drawn part, and another while the top is still close.
@@ -248,6 +271,7 @@ struct MessageList: View {
             growingUp = true
             try? await Task.sleep(for: .milliseconds(16))
             firstShown = messages[next].id
+            OlderPages.wentIn()
             try? await Task.sleep(for: .milliseconds(80))
             growingUp = false
         }
@@ -259,8 +283,16 @@ struct MessageList: View {
             Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
         }
         if m.id == rows.lastReply, let aboveLatestReply { aboveLatestReply }
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: rows.threadable.contains(m.id), stamped: rows.stamps.contains(m.id)))
+        // In a bot's own chat, everything the bot says sits in a gutter that holds its face on each burst (CrewChat).
+        let plain = crewPlain
+        let crew = rows.crew.map { CrewRow(m, layout: $0, plain: plain) }
+        // A quiet routine run folded into its day's digest draws nothing of its own.
+        if let layout = rows.crew, layout.folded.contains(m.id), crew?.digest == nil {
+            EmptyView()
+        } else {
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew))
             .equatable()
+            .modifier(CrewGutter(face: crew != nil && m.role != "user" ? crewFace : nil, on: crew != nil && m.role != "user", head: crew?.head == true))
             .background {
                 // Neutral, since yellow means "needs you".
                 if found == m.id {
@@ -268,8 +300,33 @@ struct MessageList: View {
                 }
             }
             .id(m.id)
+        }
         // The Next card goes under the reply and the artifacts it made.
         if m.id == rows.underReply, let belowLatestReply { belowLatestReply }
+    }
+
+    /// In a bot's own chat: the chat is plain (CrewChat.chatShape), so its work is a quiet line and it has no threads.
+    /// Read from the bot's slice alone, which changes only when the bot gets or loses a repo.
+    private var crewPlain: Bool {
+        guard let chat, chat.hasPrefix("p:") else { return false }
+        return store.index.project(String(chat.dropFirst(2))).plain
+    }
+
+    /// The bot whose own chat this is, for its face in the gutter.
+    private var crewFace: BotFace? {
+        guard let chat, chat.hasPrefix("p:") else { return nil }
+        return store.index.project(String(chat.dropFirst(2))).face
+    }
+}
+
+/// The bot's side of its own chat: rows in the gutter, the face on a burst's first row.
+private struct CrewGutter: ViewModifier {
+    let face: BotFace?
+    let on: Bool
+    let head: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.crewSide(face, head: head) } else { content }
     }
 }
 
@@ -295,6 +352,9 @@ enum ChatWindow {
     static let ahead: CGFloat = 1.5
     /// Seconds after opening when new messages are the chat catching up, not someone replying.
     static let settle = 2.0
+    /// Seconds a chat made under another screen waits before it draws, so the screen on top slides in first.
+    /// A var so a test can stretch it.
+    nonisolated(unsafe) static var covered = 0.8
 
     /// The index of the first message of the page that ends just before `end` (the end of the chat by default).
     static func split(_ messages: [Message], end: Int? = nil, chars screenful: Int = screenful) -> Int {
@@ -307,6 +367,41 @@ enum ChatWindow {
             chars += messages[start].text.count
         }
         return start
+    }
+}
+
+/// Tells when the view is really on screen (in a window) and when it leaves. onAppear can't say: SwiftUI makes and
+/// "appears" every screen of a navigation path set in one go, the ones underneath too, and after the one on top. A
+/// notification's task opened on its bot's chat that way, so the chat you never saw counted as the screen in front
+/// and was marked read. UIKit only puts the top screen in the window, and takes a covered one out.
+private struct InWindow: UIViewRepresentable {
+    let change: (Bool) -> Void
+
+    final class Probe: UIView {
+        var change: ((Bool) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            let on = window != nil
+            // Not inside UIKit's own pass: it changes SwiftUI state.
+            DispatchQueue.main.async { [weak self] in self?.change?(on) }
+        }
+    }
+
+    func makeUIView(context: Context) -> Probe {
+        let v = Probe()
+        v.isUserInteractionEnabled = false
+        v.isAccessibilityElement = false
+        v.change = change
+        return v
+    }
+
+    func updateUIView(_ v: Probe, context: Context) { v.change = change }
+}
+
+extension View {
+    /// Calls `change` with true when this is really on screen, and with false when it is covered or closed.
+    func onShowing(_ change: @escaping (Bool) -> Void) -> some View {
+        background { InWindow(change: change) }
     }
 }
 
@@ -526,7 +621,7 @@ struct SameRow: View, Equatable {
     var body: some View { row }
     nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
         MainActor.assumeIsolated {
-            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.stamped == b.row.stamped
+            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew
                 && (a.row.onNext == nil) == (b.row.onNext == nil)
                 && (a.row.onPick == nil) == (b.row.onPick == nil)
                 && (a.row.onContinue == nil) == (b.row.onContinue == nil)
@@ -545,8 +640,8 @@ struct MessageRow: View {
     var quoteKey: String?
     /// Offers Reply in thread or Move to a thread (BotThreads.threadable), worked out by the chat for every row at once.
     var canThread = false
-    /// A time line sits right above this row, so your bubble doesn't say the time a second time.
-    var stamped = false
+    /// In a bot's own chat: its work, news and routine runs around this message (CrewChat). Nil elsewhere.
+    var crew: CrewRow? = nil
     /// In a group: the bots' names, for the orange @mention tags.
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, your messages read from the left as plain text, under your face and name.
@@ -560,6 +655,8 @@ struct MessageRow: View {
             let files = message.attachments ?? []
             let snippets = files.filter(Paste.isSnippet)
             let others = files.filter { !Paste.isSnippet($0) }
+            // One row, so what the chat puts on a row (its id, the found mark) goes on it once.
+            VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: feed ? .leading : .trailing, spacing: 6) {
                 ForEach(snippets, id: \.id) { file in
                     SnippetCard(projectId: message.projectId, file: file)
@@ -575,6 +672,8 @@ struct MessageRow: View {
                         // Same as the Mac's Copy and Quote on your own messages.
                         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                         .contextMenu {
+                            // The exact time, which the chat no longer shows under the bubble.
+                            Text(Stamp.label(Date(timeIntervalSince1970: message.at / 1000)))
                             Button("Copy", systemImage: "doc.on.doc") { store.copy(message.text) }
                             if let quoteKey {
                                 Button("Quote in reply", systemImage: "quote.opening") { store.quote(message.text, into: quoteKey) }
@@ -590,25 +689,42 @@ struct MessageRow: View {
                         .foregroundStyle(Theme.ink2)
                         .lineLimit(1)
                 }
-                HStack(spacing: 5) {
-                    if message.waiting == true { WaitingLine() }
-                    // In a feed the time is in the head over it.
-                    if Stamp.showsUnderBubble(feed: feed, stamped: stamped) {
-                        Text(Stamp.message(message.at))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(Theme.ink3)
-                    }
-                    DeliveryTicks(read: message.waiting != true && message.delivery != "queued")
+                if message.waiting == true {
+                    WaitingLine().padding(.trailing, feed ? 0 : 4)
                 }
-                .padding(.trailing, feed ? 0 : 4)
-                if inBotChat { ThreadsUnder(message: message) }
+                if inBotChat && crew == nil { ThreadsUnder(message: message) }
             }
             .frame(maxWidth: .infinity, alignment: feed ? .leading : .trailing)
             .padding(.leading, feed ? 0 : 44)
+            // Work the bot started without a reply to sit in: a bubble of its own, on its side.
+            if let crew, !crew.loose.isEmpty {
+                WorkRows(ids: crew.loose, asking: crew.asking, host: message.id, plain: crew.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .crewSide(store.index.project(message.projectId).face, head: crew.looseHead)
+            }
+            }
         case "assistant":
-            ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+            if let crew, crew.plain, CrewChat.plainSaid(message) {
+                // A plain chat: what the work said is a reply like any other, with the work's next steps under it.
+                PlainSaid(message: message, latest: crew.latestDone, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
+            } else if let crew, message.news != nil, message.fromTask != nil {
+                NewsReply(message: message, live: crew.askLive, latest: crew.latestDone, plain: crew.plain)
+            } else if let crew, !crew.work.isEmpty {
+                // The reply and the work it started, one row: the face in the gutter goes on it once.
+                VStack(alignment: .leading, spacing: 3) {
+                    ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+                    WorkRows(ids: crew.work, asking: crew.asking, host: crew.host, plain: crew.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+            }
         case "card":
-            if let id = message.cardTaskId, let task = store.task(id) {
+            if let crew, let ids = crew.digest {
+                RunDigest(ids: ids, plain: crew.plain)
+            } else if let crew, crew.run, let id = message.cardTaskId, let task = store.task(id) {
+                RunMessage(task: task, plain: crew.plain)
+            } else if let id = message.cardTaskId, let task = store.task(id) {
                 TaskCard(task: task, sent: message.cardSent)
                 if let tip = tipFor(task, in: store) { TaskTip(id: tip, task: task) }
             }
@@ -1261,26 +1377,6 @@ private struct SnippetCard: View {
     }
 }
 
-/// WhatsApp-style single tick (sent/queued, ink3) vs double tick (read by agent, work blue).
-struct DeliveryTicks: View {
-    let read: Bool
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 10, weight: .semibold))
-            if read {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .offset(x: 4.5)
-            }
-        }
-        .padding(.trailing, read ? 4.5 : 0)
-        .foregroundStyle(read ? Theme.work : Theme.ink3)
-        .accessibilityLabel(read ? "Read by agent" : "Sent, not read yet")
-    }
-}
-
 /// Queued prompts waiting behind a live turn (or paused/scheduled/offline outbox). Hidden when empty.
 @MainActor
 struct QueueTray: View {
@@ -1750,7 +1846,7 @@ struct Composer: View {
                             Task { @MainActor in await onStop?() }
                         } label: {
                             RoundIcon(systemName: "stop.fill", fill: Theme.hover, tint: Theme.ink)
-                                .frame(width: 38)
+                                .frame(width: 32)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Stop")
@@ -1796,29 +1892,67 @@ struct Composer: View {
                     .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy ? "Queue next" : "Send")
                 }
             }
-            .padding(.horizontal, 2)
+            // No padding round the 44pt row: each 28pt circle sits in its 44pt tap square with 8pt clear to the box's
+            // edge on every side, and the box's radius is half its single-line height (22pt), so every round button is
+            // concentric with the rounded end (owner's pick, option A1, 2026-12-05).
         }
         .composerGlass()
     }
 }
 
-/// A round button's face in the message box: a 32pt circle, centred in a 44pt square that all takes the tap,
-/// so a thumb that lands near the circle still hits it. "+" and Send share it, so they are the same size.
+/// A round button's face in the message box: a 28pt circle, centred in a 44pt square that all takes the tap,
+/// so a thumb that lands near the circle still hits it. "+", Send and Stop share it, so they are the same size.
+/// Their icons are drawn as shapes symmetric about the circle's centre, not SF Symbols: a symbol's glyph sits on its
+/// own metrics (the up arrow came out half a pixel left), and the owner wants them exactly centred.
+/// RoundIconCentreTests measures the pixels.
 struct RoundIcon: View {
     let systemName: String
     var fill: Color = Theme.hover
     var tint: Color = Theme.ink
-    static let face: CGFloat = 32
+    static let face: CGFloat = 28
     static let target: CGFloat = 44
 
     var body: some View {
-        Image(systemName: systemName)
-            .font(.system(size: 15, weight: .bold))
+        glyph
             .foregroundStyle(tint)
             .frame(width: Self.face, height: Self.face)
             .background(fill, in: Circle())
             .frame(width: Self.target, height: Self.target)
             .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var glyph: some View {
+        let line = StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+        switch systemName {
+        case "stop.fill":
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous).frame(width: 10, height: 10)
+        case "arrow.up":
+            UpArrow().stroke(style: line).frame(width: 10, height: 12)
+        case "plus":
+            PlusMark().stroke(style: line).frame(width: 12, height: 12)
+        default:
+            Image(systemName: systemName).font(.system(size: 13, weight: .bold))
+        }
+    }
+}
+
+/// Send's arrow: a stem the full height and a head as wide as the frame, symmetric about the frame's middle.
+private struct UpArrow: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.midX, y: r.maxY)); p.addLine(to: CGPoint(x: r.midX, y: r.minY))
+        p.move(to: CGPoint(x: r.minX, y: r.minY + r.width / 2)); p.addLine(to: CGPoint(x: r.midX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + r.width / 2))
+        return p
+    }
+}
+
+private struct PlusMark: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.midX, y: r.minY)); p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        p.move(to: CGPoint(x: r.minX, y: r.midY)); p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+        return p
     }
 }
 
@@ -1827,7 +1961,8 @@ private extension View {
     /// Not interactive glass: that kind lights up and bulges under every touch, so the whole box blinked when you
     /// pressed "+" and it took the touch before the menu could. Earlier iPhones get a thin blur.
     @ViewBuilder func composerGlass() -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
+        // Half the 44pt single-line height: a true oval, and it stays this round as it grows (8pt clear + 14pt circle).
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         if #available(iOS 26, *) {
             glassEffect(.regular, in: shape)
         } else {
@@ -1882,16 +2017,7 @@ enum Stamp {
         return d.formatted(.dateTime.day().month(.abbreviated)) + ", " + time
     }
 
-    /// Whether your bubble says its own time under it. Not in a feed (the head over it has it), and not right under a
-    /// time line, which just said it.
-    static func showsUnderBubble(feed: Bool, stamped: Bool) -> Bool { !feed && !stamped }
-
-    /// The time alone ("8:48 PM"), under a stamp that already gave the day.
-    static func time(_ at: Double) -> String {
-        Date(timeIntervalSince1970: at / 1000).formatted(date: .omitted, time: .shortened)
-    }
-
-    /// Compact timestamp on one message: time only today ("8:41 AM"), date and time when older ("23 Nov, 8:41 PM").
+    /// A reply's time when you tap it: time only today ("8:41 AM"), date and time when older ("23 Nov, 8:41 PM").
     static func message(_ at: Double, now: Date = Date()) -> String {
         let d = Date(timeIntervalSince1970: at / 1000)
         let time = d.formatted(date: .omitted, time: .shortened)
@@ -2010,7 +2136,6 @@ struct SendingRows: View {
                             .padding(.vertical, 7)
                             .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
                     }
-                    DeliveryTicks(read: false).padding(.trailing, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 44)

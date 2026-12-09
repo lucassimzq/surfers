@@ -22,12 +22,16 @@
 
 /* Tokens from design/tokens.json. Light first, dark follows macOS. */
 :root {
+  /* A PDF's paper, white in dark mode too. */
+  --page: #FFFFFF;
   --bg: #FAFAF9; --raised: #EFEFEC; --hover: #E2E2DE; --line: #E6E6E2; --card: #FFFFFF; --edge: #D6D6D1;
   --ink: #141518; --ink2: #50545C; --ink3: #666A73; --on-ink: #FFFFFF;
   --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
   --sea: #2F8FCB; --sea-deep: #7CC3EA; --foam: #FFFFFF;
   --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --backdrop: rgba(214, 214, 210, 0.7);
   --mask: #000; --paper: #fff;
+  /* Settings, Usage: one fixed colour per AI for the split bars (checked for colour-blind separation, light and dark). */
+  --ai-claude: #257DE0; --ai-codex: #F47230; --ai-antigravity: #00B894; --ai-grok: #6A4CE2; --ai-gemini: #EE7FAC;
   --brand-apple: #000; --brand-apple-ink: #fff;
   --brand-google: #fff; --brand-google-ink: #1F1F1F; --brand-google-edge: #747775;
   --brand-google-dark: #131314; --brand-google-ink-dark: #E3E3E3; --brand-google-edge-dark: #8E918F;
@@ -48,13 +52,20 @@
   --focus: var(--work);
   --side-w: 260px; --panel-w: clamp(320px, 28vw, 400px);
   /* The top band: the traffic lights (src-tauri/src/main.rs: red light 16px from the left and 16px from the top, 14px
-     lights, so centred 23px down and spanning x 16-76), the sidebar's buttons, the chat header's pill and the split
-     panes' headers all centre on the same line, 23px down, in a 46px band. */
+     lights, so centred 23px down and spanning x 16-76) and the sidebar's buttons centre on one line, 23px down, in a
+     46px band. Full screen artifact and PR headers run under the lights, so they use it too. */
   --top-h: 46px;
+  /* The right-hand top band (owner's pick, 2026-12-05, "Down 6"): everything right of the sidebar (the chat header's
+     pill, the side panel's close button, task and thread panel titles, split artifact and PR headers) centres on its
+     own line, 29px down in a 58px band, so a 38px pill has 10px of air above it. They all share that line. */
+  --top-r: 58px;
   --divider: #E0E0DB;
   --sb-thumb: color-mix(in srgb, var(--ink3) 28%, transparent); --sb-thumb-on: color-mix(in srgb, var(--ink3) 40%, transparent);
   --ground: #EFEFEC; /* raised */
-  --sheet: #FAFAF9; /* bg: the sheet's ground, for the strip that slides with the side panel */
+  --sheet: #FFFFFF; /* the chat sheet's ground (Messages style, owner's pick 2026-12-08), for the strip that slides with the side panel */
+  /* Crew reply bubbles have their own fill (Messages style, owner's pick 2026-12-08): Apple's grey on a pure sheet, about
+     twice the contrast --raised had on the old sheet. */
+  --crew: #E9E9EB;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -63,23 +74,26 @@
     --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6; --sea-deep: #2A5F8A; --foam: #E8F4FF;
     --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --backdrop: rgba(4, 4, 5, 0.76);
+    --ai-claude: #338CED; --ai-codex: #E76624; --ai-antigravity: #00A888; --ai-grok: #9887EF; --ai-gemini: #E24D8B;
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
     --shadow: 0 0 0 1px var(--edge), 0 18px 44px rgba(0, 0, 0, 0.55);
     --ground: #08080A; /* bg */
-    --sheet: #101012; /* chat sheet, as .main below */
+    --sheet: #0B0B0D; /* chat sheet, as .main below */
+    --crew: #26262B;
     --divider: #1E1E23;
     --sb-thumb: color-mix(in srgb, var(--ink3) 22%, transparent);
   }
 }
 /* Grounds. Whatever sits on a ground keeps one step above it, so each region shifts the surface tokens:
    light, the sheet keeps the tokens and the sidebar and panel step up one (bg is raised, raised is hover, hover is edge);
-   dark, the sidebar and panel sit on obsidian (#08080A) and the sheet sits one step up (#101012) with bubbles,
+   dark, the sidebar and panel sit on obsidian (#08080A) and the sheet sits just above it (#0B0B0D) with bubbles,
    message box, pills and cards at #19191D. Values are tokens from design/tokens.json. */
 @media (prefers-color-scheme: light) {
   .side, .panel { --bg: #EFEFEC; --raised: #E2E2DE; --hover: #D6D6D1; --line: #D6D6D1; }
+  .main, .aw.aw-split, .g-panel { --bg: #FFFFFF; }
 }
 @media (prefers-color-scheme: dark) {
-  .main, .aw.aw-split, .g-panel { --bg: #101012; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
+  .main, .aw.aw-split, .g-panel { --bg: #0B0B0D; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
 }
 /* end style tokens */
 * { box-sizing: border-box; }
@@ -105,8 +119,10 @@ button, input, textarea { font: inherit; color: inherit; }
 .scrolling::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); }
 ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--sb-thumb-on); }
 /* While a dialog is open (Settings, New bot…), scroll bars behind it stay hidden. The Mac app (WebKit) draws a
-   scrolling area's bar on its own layer, over the dialog, whenever the chat behind scrolls (a reply streaming in). */
-.app:has(.backdrop) :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { background-color: transparent; }
+   scrolling area's bar on its own layer, over the dialog, whenever the chat behind scrolls (a reply streaming in).
+   A class set by the backdrop (backdrop.ts), not :has(.backdrop): with :has() the Windows app restyled the whole
+   window on every element added anywhere. */
+html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { background-color: transparent; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .mono { font-family: var(--mono); font-size: 13px; }
 .muted { color: var(--ink2); }
@@ -151,7 +167,6 @@ button, input, textarea { font: inherit; color: inherit; }
 .side.collapsed .usage-dock-pill.quiet .ag-mark:first-child { display: inline-flex; }
 .side.collapsed .side-status { width: 34px; height: 34px; padding: 0; justify-content: center; }
 .side.collapsed .side-status > span:not(.dot) { display: none; }
-.side.collapsed .cc-pop { left: 0; right: auto; max-width: calc(100vw - 24px); }
 .side-top { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px 0 10px; font-weight: 600; font-size: 14px; color: var(--ink2); }
 /* Top of the sidebar: search and new on the right. In the Mac app the window has no title bar, so the traffic lights
    sit on the left of this row and its empty space drags the window. The 34px buttons sit level with the traffic lights
@@ -201,6 +216,12 @@ button, input, textarea { font: inherit; color: inherit; }
 .srow > .sicon { width: 18px; margin-top: 2px; }
 .srow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink); }
 .srow[aria-current='page'] { background: var(--raised); color: var(--ink); }
+/* The open task's row (owner's pick 2026-12-08, C1): a blue-tinted fill and a 3px rail, so you can tell at a glance you
+   are inside a task and not the crew's chat (whose row lets go of its highlight while a task is open). */
+.srow:not(.app-row)[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); font-weight: 560; }
+.srow:not(.app-row)[aria-current='page']::before { content: ''; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
+/* Folded to faces, the task rows are hidden, so the crew's face keeps its highlight while one of its tasks is open. */
+.side.collapsed .pgroup:has(.srow[aria-current='page']) > .prow { background: var(--raised); }
 .srow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .srow-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -220,8 +241,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .main { container: sheet / inline-size; flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--divider); overflow: hidden; position: relative; }
 .col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* Header: the back button on the left, the pill in the middle, empty on the right so the pill stays centred.
-   The 38px pill is centred in the --top-h band, level with the traffic lights. */
-.head { min-height: var(--top-h); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 14px; user-select: none; }
+   The 38px pill is centred in the --top-r band (29px down, 10px of air above it). */
+.head { min-height: var(--top-r); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 14px; user-select: none; }
 .head-side { min-width: 0; display: flex; align-items: center; }
 .head-end { justify-content: flex-end; }
 /* The header is its own layer above everything under it, so its tooltips and menus drop over the
@@ -297,10 +318,10 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .chatcol::after { content: ""; flex: none; height: 44px; margin-top: -12px; pointer-events: none; }
 /* In the sheet's own chat (a crew member's or a group's), the messages glide up behind the frosted header pill
-   and dissolve smoothly over 88px to the very top edge (--fade-s: 0px). Only the scroll area moves up: the header
+   and dissolve smoothly over 100px to the very top edge (--fade-s: 0px). Only the scroll area moves up: the header
    keeps its place (and the window drag), and .chatbody stays below it. The column starts lower so the first message
    opens clear of the pill; scroll-padding keeps jumps (flashMessage, Find) clear of it. */
-.main > .col > .chatbody > .scroll { --head-h: var(--top-h); --fade-s: 0px; --fade-t: 88px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
+.main > .col > .chatbody > .scroll { --head-h: var(--top-r); --fade-s: 0px; --fade-t: 100px; margin-top: calc(-1 * var(--head-h)); scroll-padding-top: var(--head-h); }
 .main > .col > .chatbody > .scroll > .chatcol { padding-top: calc(var(--head-h) + 20px); }
 /* Open task & group thread panels get a matching smooth eased top fade under their header. */
 .g-panel .chatbody > .scroll { --fade-s: 0px; --fade-t: 32px; }
@@ -430,29 +451,32 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .poprow .t span { font-size: 14px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty-pop { padding: 10px 12px; color: var(--ink2); font-size: 14px; }
 
-/* Soft capsule composer: compact 42px single-line pill, smoothly expands upward into stacked multi-line when text wraps. */
-.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 20px; padding: 6px 6px 6px 14px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
+/* Soft capsule composer: a 42px single-line oval (26px round buttons, 8px clear all round, radius 21 = half the height,
+   so every round button is concentric with the rounded end), smoothly expands upward into stacked multi-line when text
+   wraps. The expanded box keeps the same 21px radius (8px clear + the 13px button radius), so the corner buttons stay
+   concentric with its corners too (owner's pick, option A1, 2026-12-05). */
+.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 21px; padding: 8px 8px 8px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
 .composer:focus-within { background: color-mix(in srgb, var(--raised) 92%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 50%, transparent), 0 4px 16px rgba(0, 0, 0, .06); }
-.composer.is-expanded { border-radius: 18px; }
+.composer.is-expanded { border-radius: 21px; }
 @media (prefers-color-scheme: dark) {
   .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); }
   .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 55%, transparent), 0 6px 20px rgba(0, 0, 0, .24); }
 }
-.composer-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 6px; row-gap: 0; min-height: 30px; }
+.composer-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: 26px; }
 .composer-row.no-plus { grid-template-columns: minmax(0, 1fr) auto; }
-.composer-plus { grid-column: 1; grid-row: 1; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
+.composer-plus { grid-column: 1; grid-row: 1; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; }
 .composer-input { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; }
 .composer-row.no-plus .composer-input { grid-column: 1; }
-.composer-send { grid-column: 3; grid-row: 1; height: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.composer-send { grid-column: 3; grid-row: 1; height: 26px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
 .composer-row.no-plus .composer-send { grid-column: 2; }
 /* Expanded: row 1 fills available height (align-items: flex-start) so text stays visible and glides continuously upward with the card top while + / model / Send stay anchored on row 2. */
-.composer.is-expanded .composer-row { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) 30px; align-items: end; row-gap: 0; }
+.composer.is-expanded .composer-row { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) 26px; align-items: end; row-gap: 0; }
 .composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; height: 100%; min-height: 0; align-items: flex-start; }
 .composer.is-expanded .composer-plus { grid-row: 2; }
 .composer.is-expanded .composer-send { grid-row: 2; justify-self: end; }
 .composer.is-expanded .rich-host { padding: 4px 8px 8px; }
 .composer.is-expanded .composer-row.no-plus .rich-host { padding: 4px 8px 8px 0; }
-.composer:has(.attach) { padding-left: 6px; }
+.composer:has(.attach) { padding-left: 8px; }
 /* The + menu: Attach files and Run later, opening upward above the box from its left edge. */
 .plus-wrap { flex: none; display: flex; }
 .plus-btn { position: relative; }
@@ -460,7 +484,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .composer .plus-pop { position: absolute; left: 0; right: auto; top: auto; bottom: calc(100% + 8px); width: min(300px, 100%); max-height: min(560px, 70vh); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); z-index: 10; text-align: left; color: var(--ink); animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 /* Inline model chip beside Send: always visible at a glance, 1-click opens ModelMenu above the right edge. */
 .composer-model { display: flex; align-items: center; min-width: 0; }
-.model-chip { position: relative; height: 30px; max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
+.model-chip { position: relative; height: 26px; max-width: 210px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; white-space: nowrap; transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io); }
 .model-chip:hover:not(:disabled), .model-chip.open { background: var(--hover); color: var(--ink); }
 .model-chip.tone-close { background: color-mix(in srgb, var(--wait) 14%, transparent); color: var(--waitink); }
 .model-chip.tone-close:hover:not(:disabled), .model-chip.tone-close.open { background: color-mix(in srgb, var(--wait) 22%, transparent); }
@@ -493,6 +517,9 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .plus-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px 5px 4px; border: 0; border-radius: 10px; background: transparent; color: var(--ink2); font: inherit; font-size: 13px; font-weight: 600; }
 .plus-back:hover { background: var(--hover); color: var(--ink); }
 .composer .plus-pop.later-page .plus-back { margin: 0 0 4px; }
+.composer .send, .composer .attach { width: 26px; height: 26px; }
+/* One line of text (20px) fills the 26px row exactly, so the box stays 42px. */
+.composer:not(.is-expanded) .rich-host { padding: 3px 0; }
 .composer.dropping { box-shadow: inset 0 0 0 1.5px var(--ink3); }
 .drop-hint { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; border-radius: inherit; background: var(--raised); color: var(--ink2); font-size: 15px; pointer-events: none; animation: fade var(--d1) var(--e-out); }
 /* While files are dragged over the window, frames (previews, screens) let the drag through to the page, which attaches them. */
@@ -622,7 +649,7 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 .run-note-text > :last-child { margin-bottom: 0; }
 /* In the task view the brief stops with the reply text and the question, review and report boxes keep their old
    full-column width (712px), so they don't stretch across a wide window. Never below 100%: a small window is unchanged. */
-.chatcol > .brief { max-width: max(712px, var(--text-w)); }
+.chatcol > .brief, .chatcol > .checklist { max-width: max(712px, var(--text-w)); }
 .chatcol > .qblock { max-width: 712px; }
 .qblock { display: flex; flex-direction: column; gap: 10px; background: var(--raised); border-radius: 16px; padding: 16px 18px; }
 .report-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -845,7 +872,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .welcome { margin: auto; max-width: 420px; text-align: center; display: flex; flex-direction: column; gap: 14px; align-items: center; padding: 24px; }
 .welcome h1 { margin: 0; font-size: 19px; }
 .welcome .mt-head h1, .au-step .mt-head h1 { margin: 0; font-size: 19px; }
-/* The motto: the penguin bobs on a wave, the words rise, fold to their initials and become "Surfers" in Pacifico. */
+/* The motto: the logo bobs on a wave, the words rise, fold to their initials and become "Surfers" in Pacifico. */
 .mt-surf { display: flex; flex-direction: column; align-items: center; }
 .mt-av { animation: mt-bob 3.4s ease-in-out infinite; transform-origin: 50% 90%; display: block; }
 @keyframes mt-bob { 0%, 100% { transform: translateY(0) rotate(0); } 30% { transform: translateY(-4px) rotate(-3deg); } 65% { transform: translateY(-1px) rotate(2deg); } }
@@ -1138,6 +1165,8 @@ input.rename { font: inherit; font-weight: 600; color: var(--ink); background: v
 .cm-head { align-items: center; gap: 10px; padding-bottom: 8px; overflow: visible; }
 .cm-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink3); white-space: nowrap; }
 .cm-screen { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; border-radius: 10px; overflow: hidden; container-type: size; }
+.cm-ego-cap { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 2px 0; font-size: 12.5px; min-width: 0; }
+.cm-ego-cap > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cm-screen.driving { box-shadow: inset 0 0 0 2px var(--work); }
 .cm-row-main { flex-direction: column; align-items: flex-start; gap: 1px; }
 .cm-rename-btn { border: 0; background: transparent; padding: 2px 6px; margin-left: -6px; border-radius: 10px; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; transition: background var(--d1); }
@@ -1512,7 +1541,7 @@ button.set-li:hover { background: var(--hover); }
 .made-by { font-size: 12px; color: var(--ink3); user-select: none; -webkit-user-select: none; }
 @media (prefers-reduced-motion: reduce) { .made-acts { transition: none; } }
 
-/* Settings, Agents and models */
+/* Settings > AI */
 .im-kind { display: flex; flex-direction: column; gap: 16px; }
 .im-kind > h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .im-kind > p { margin: -12px 0 0; font-size: 13px; color: var(--ink3); }
@@ -1593,14 +1622,6 @@ button.set-li:hover { background: var(--hover); }
 .avatar-opt span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .avatar-opt:hover { background: var(--raised); }
 .avatar-opt[aria-checked='true'] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); font-weight: 600; }
-.pn-pick-acc { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
-.pn-pick-lbl { font-size: 12px; font-weight: 600; color: var(--ink3); }
-.acc-strip { display: flex; flex-wrap: wrap; gap: 5px; }
-.acc-opt { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 999px; padding: 3px 9px 3px 4px; background: var(--bg); color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: background var(--d1) var(--e-out), color var(--d1) var(--e-out), transform var(--d1) var(--e-out); }
-.acc-opt.plain { padding: 4px 10px; }
-.acc-opt:hover { background: var(--hover); color: var(--ink); }
-.acc-opt:active { transform: scale(0.97); }
-.acc-opt[aria-checked='true'] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
 .np-look { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 14px; align-items: start; }
 .np-preview { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 8px 12px; border-radius: 16px; background: var(--raised); text-align: center; }
 .np-preview .np-name { font-weight: 600; margin-top: 4px; }
@@ -1653,7 +1674,23 @@ button.set-li:hover { background: var(--hover); }
 .fv-pic.big { cursor: zoom-out; align-items: flex-start; justify-content: flex-start; }
 .fv-pic.big img { max-width: none; max-height: none; }
 .fv-body.fv-pdf { overflow: hidden; }
-iframe.fv-pdf { display: block; width: 100%; height: 100%; border: 0; background: var(--raised); }
+/* A PDF the app draws itself (pdf-view.tsx): white pages down a scroller, and a pill of controls floating at the bottom. */
+.pdf { position: relative; height: 100%; background: var(--raised); }
+.pdf-scroll { height: 100%; overflow: auto; outline: 0; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 16px 72px; box-sizing: border-box; margin: 0 auto; }
+.pdf-pg { position: relative; flex: none; background: var(--page); box-shadow: 0 0 0 1px var(--edge), 0 2px 8px rgba(0, 0, 0, .08); }
+.pdf-pg canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Centred by a full-width row, not translateX(-50%), which left the icons a hundredth of a pixel off. */
+.pdf-dock { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 3; display: flex; justify-content: center; pointer-events: none; }
+.pdf-bar { pointer-events: auto; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--edge), 0 6px 20px rgba(0, 0, 0, .12); white-space: nowrap; }
+.pdf-b { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; display: grid; place-items: center; cursor: pointer; flex: none; }
+.pdf-b:hover:not(:disabled) { background: var(--hover); }
+.pdf-b:disabled { opacity: .4; cursor: default; }
+.pdf-zoom { min-width: 52px; height: 28px; padding: 0 6px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; cursor: pointer; }
+.pdf-zoom:hover { background: var(--hover); }
+.pdf-page { min-width: 44px; padding: 0 4px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; text-align: center; }
+.pdf-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--line); flex: none; }
+.art-pdf img { object-position: top; background: var(--page); }
 .fv-none { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 32px; text-align: center; color: var(--ink2); cursor: default; }
 .fv-none b { color: var(--ink); font-size: 16px; font-weight: 600; }
 .fv-none p { margin: 0; max-width: 42ch; font-size: 14px; }
@@ -1862,6 +1899,11 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .tm-ai-t b { font-size: 14px; font-weight: 500; }
 .tm-ai-t span { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tm-ai.here .tm-ai-t span { color: var(--ink2); }
+/* An AI whose sign-in expired: its row holds its Sign in button instead of drilling in. */
+.tm-ai.tm-ai-expired { cursor: default; }
+.tm-ai.tm-ai-expired:hover { background: transparent; }
+.tm-ai-t span.need, .tm-ai.here .tm-ai-t span.need { color: var(--waitink); }
+.tm-expired { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 6px; padding: 8px 8px 8px 12px; border-radius: 12px; background: var(--sigsoft); color: var(--sigink); font-size: 13px; line-height: 18px; }
 .tm-go { color: var(--ink3); transform: rotate(-90deg); }
 .tm-ring { flex: none; display: block; transform: rotate(-90deg); }
 .tm-ring .tr { stroke: var(--edge); }
@@ -1920,21 +1962,8 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .np-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .side-foot-wrap { margin-top: auto; display: flex; align-items: center; gap: 2px; }
 .side-foot-wrap .side-status { flex: 1; min-width: 0; }
-/* The gear's Claude Code update dot and card (claude-update.tsx). The dot is signal, 8px, with a 2px ring in the sidebar's ground. */
-.gear-wrap { position: relative; flex: none; }
+/* The sidebar gear, and the Claude Code update card's parts (claude-update-card.tsx). */
 .side-gear { position: relative; }
-.side-gear.open { background: var(--raised); color: var(--ink); }
-.gear-dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); box-shadow: 0 0 0 2px var(--ground); animation: nb-in var(--d3) var(--e-spring); pointer-events: none; }
-.side-gear:hover .gear-dot { box-shadow: 0 0 0 2px var(--raised); }
-/* Floating above the gear, on the sheet's own ground. */
-.cc-pop { position: absolute; right: 0; bottom: calc(100% + 10px); width: 300px; max-width: calc(var(--side-w) - 24px); padding: 14px 16px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow);
-  display: flex; flex-direction: column; gap: 10px; z-index: 20; text-align: left; cursor: default; user-select: text; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom right; }
-@media (prefers-color-scheme: dark) { .cc-pop { --bg: var(--sheet); --raised: var(--card); --hover: var(--edge); --line: var(--edge); } }
-.cc-pop.leaving { animation: fade-out var(--d1) var(--e-in) forwards; }
-.cc-pop h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; line-height: 1.35; }
-.cc-pop .sdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); }
-.cc-pop p { margin: 0; font-size: 13px; color: var(--ink2); }
-.cc-pop p.faint { color: var(--ink3); }
 .cc-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 /* A label never breaks inside its button; short of room, a whole button moves to the next line. */
 .cc-actions > * { white-space: nowrap; }
@@ -1945,7 +1974,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .cc-bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 999px; background: var(--work); animation: cc-slide 1.3s var(--e-io) infinite; }
 .cc-bar b { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 999px; background: var(--work); transition: width var(--d2) var(--e-out); }
 @keyframes cc-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-@media (prefers-reduced-motion: reduce) { .cc-bar i { animation: none; width: 100%; opacity: .55; } .gear-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .cc-bar i { animation: none; width: 100%; opacity: .55; } }
 .side-status { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 13px; color: var(--ink3); border: 0; background: transparent; border-radius: 10px; text-align: left; font-family: inherit; }
 /* One line: the place name gives way with … and the count never wraps. */
 .side-status { white-space: nowrap; }
@@ -1975,6 +2004,16 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .block-card.getting { background: var(--raised); color: var(--ink); }
 .block-card.getting .dot { background: var(--work); animation: cm-pulse 1.2s ease-in-out infinite; }
 .block-card.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
+/* Sign-in expired (SignInCard): yellow while it needs you, grey while its sign-in is open, then green Try again. */
+.signin-card .signin-p, .signin-q .signin-p { font-size: 14px; line-height: 1.5; }
+.signin-q { display: flex; flex-direction: column; gap: 8px; }
+.signin-q > b { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+.signin-card .signin-i, .signin-q .signin-i { flex: none; }
+/* The 8px dot takes the 16px icon's place, so the title doesn't move between stages. */
+.signin-card > b > .dot, .signin-q > b > .dot { margin: 0 4px; }
+.block-card.signin-card.signing, .block-card.signin-card.back { background: var(--raised); color: var(--ink); }
+.signin-card.signing .dot, .signin-q.signing .dot { background: var(--work); animation: cm-pulse 1.2s ease-in-out infinite; }
+.signin-card.back .dot, .signin-q.back .dot { background: var(--add); }
 .tip-card { max-width: var(--card-w, 560px); display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); animation: msg-in-soft var(--d3) var(--e-out); }
 .tip-card p { margin: 0; font-size: 14px; color: var(--ink2); line-height: 1.5; }
 .tip-card p b { color: var(--ink); font-weight: 600; }
@@ -2007,7 +2046,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 /* Agent replies as bubbles on the left (reply-format.ts replyBubbles). Your messages stay in the ink bubble on the right. */
 .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .reply + .reply { margin-top: -8px; }
-.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--raised); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
+.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--crew); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
 .reply > .ab:has(+ .ab) { border-bottom-left-radius: 10px; }
 .reply > .ab + .ab { border-top-left-radius: 10px; }
 .reply .ab p, .reply .ab ul, .reply .ab ol, .reply .ab blockquote { margin: 0 0 8px; }
@@ -2024,7 +2063,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .reply .ab.wide pre { margin: 0; border-radius: 10px; }
 .reply .ab.wide .md-table { margin: 0; background: var(--bg); border-radius: 10px; padding: 0 12px; }
 .reply .ab.wide .md-table tr:last-child td { border-bottom: 0; }
-.reply > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--raised)); }
+.reply > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--crew)); }
 .reply .ab.warn .callout { background: none; padding: 0; margin: 0; border-radius: 0; }
 .reply > .next { margin-top: 6px; }
 /* Options the agent offered (> [!CHOOSE]): a card of buttons under the reply. Tapping one sends it. */
@@ -2063,6 +2102,14 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .choose.choose-lite .choice.picked { background: var(--hover); border-color: var(--edge); }
 .choose.choose-lite .choice.picked .choice-key { background: var(--ink); color: var(--on-ink); }
 .choose.choose-lite:not(.open) .choice:not(.picked) { opacity: .42; }
+/* A reply with several cards: picks wait here until you send them together. */
+.choose-send { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 8px; width: min(560px, 100%); box-sizing: border-box; animation: choose-send-in var(--d2) var(--e-out); }
+.choose-count { font-size: 13px; color: var(--ink2); }
+.choose-go { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 14px; border: 0; border-radius: 16px; background: var(--ink); color: var(--on-ink); font: inherit; font-size: 14px; font-weight: 500; line-height: 1; cursor: pointer; transition: background var(--d1) var(--e-out), transform var(--d1) var(--e-out); }
+.choose-go:hover { background: color-mix(in srgb, var(--ink) 88%, var(--bg)); }
+.choose-go:active { transform: scale(.97); transition-duration: 60ms; }
+@keyframes choose-send-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .choose-send { animation: none; } }
 /* The task's Next card: the decision card's look, with the agent's recommendation filled while it takes taps. */
 .choice.rec { background: var(--ink); color: var(--on-ink); }
 .choice.rec .choice-line { color: color-mix(in srgb, var(--on-ink) 72%, transparent); }
@@ -2127,7 +2174,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
   .panel-in { transition: opacity 100ms var(--e-in), visibility 0s 100ms; }
   .panel.in .panel-in { transition: opacity 100ms var(--e-out); }
 }
-.panel-top { flex: none; height: var(--top-h); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-h) / 2 - 15px) 10px 0; }
+.panel-top { flex: none; height: var(--top-r); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-r) / 2 - 15px) 10px 0; }
 .panel-id { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 20px 14px; text-align: center; }
 .panel-id .faint { font-size: 13px; }
 /* The avatar is the look setting: hovering shows a soft "Change", a click opens the faces under it. */
@@ -2333,6 +2380,7 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .prrow-st .faint { font-weight: 400; }
 .pill-fail { color: var(--del); font-weight: 600; }
 .pill-ready { color: var(--add); font-weight: 600; }
+.pill-wait { color: var(--waitink); font-weight: 600; }
 /* Status dot and words (prTone in shared/pr-status.ts): green ready to merge, amber checks running or waiting for review,
    red a failed check or conflicts, purple merged (as on GitHub), grey closed, not opened yet or draft.
    Amber is its own token, never signal: yellow only means needs you. Green, amber and purple are only ever dots, icons and words. */
@@ -2400,6 +2448,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 /* Full screen runs under the traffic lights. They span x 16–76 and are centred 23px down (see --top-h), so the header
    is the --top-h band (centred level with them) and starts 14px after the green light instead of touching it. */
 .aw.aw-full .aw-head { background: var(--ground); padding: 0 14px 0 90px; }
+/* Split, the artifact sits right of the sidebar, so its header shares the right-hand band's line (--top-r). */
+.aw.aw-split .aw-head { height: var(--top-r); }
 /* Windows has its own title bar above the page, with no traffic lights to leave room for. */
 .not-mac .aw.aw-full .aw-head { padding-left: 14px; }
 .aw-head .iconbtn { width: 28px; height: 28px; }
@@ -2410,6 +2460,9 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .aw-name span { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink3); white-space: nowrap; }
 .aw-comment { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; margin-right: 4px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; }
 .aw-comment:hover { background: var(--hover); }
+/* Full screen's way back to the chat, spelled out: same pill as Comment, with room on both sides from the icon buttons. */
+.aw-min { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; margin: 0 4px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; }
+.aw-min:hover { background: var(--hover); }
 .aw-comment.on { background: var(--ink); color: var(--on-ink); }
 .aw-body { flex: 1; min-height: 0; position: relative; background: var(--raised); }
 .aw-body > iframe { display: block; width: 100%; height: 100%; border: 0; }
@@ -2452,16 +2505,12 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .artifact-card.showing { box-shadow: 0 0 0 2px var(--ink3); }
 @media (prefers-reduced-motion: reduce) { .aw, .aw-pin { animation: none; transition: none; } }
 
-/* ---------- prompt control: queue tray, stop button, delivery ticks ---------- */
+/* ---------- prompt control: queue tray, stop button ---------- */
 .send.is-stop { background: var(--ink); color: var(--on-ink); }
 .send.is-stop:hover { opacity: .88; }
 
-.msg-meta { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding-right: 4px; }
-.msg-meta .waiting-line { margin-top: 0; }
-.msg-time { font-size: 11px; color: var(--ink3); font-variant-numeric: tabular-nums; line-height: 1; user-select: none; -webkit-user-select: none; }
+.user-msg > .waiting-line { padding-right: 4px; }
 .mact-time { font-size: 11px; color: var(--ink3); padding: 0 7px 0 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.msg-ticks { display: inline-flex; align-items: center; color: var(--ink3); line-height: 1; }
-.msg-ticks.read { color: var(--work); }
 
 /* Jump-to-bottom button: centred above the dock when scrolled up. */
 .jump-down { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); display: grid; place-items: center; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .24); z-index: 4; animation: jump-in var(--d2) var(--e-out); transition: background var(--d1), transform var(--d1), opacity var(--d1); }
@@ -2747,6 +2796,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .au-fine { font-size: 12px; color: var(--ink3); max-width: 360px; margin: 6px 0 0; line-height: 1.5; }
 .au-fine .linkbtn.inline { color: var(--ink2); }
 .au-err { margin: 0; color: var(--del); font-size: 13px; max-width: 360px; }
+/* Settings > AI: the page couldn't load (server down or slow). Says so, with Try again, instead of endless foam. */
+.set-load-err { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 18px 0; }
 .au-field { height: 42px; width: 100%; border: 0; border-radius: 12px; background: var(--raised); color: var(--ink); padding: 0 14px; font-size: 14px; outline: none; }
 .au-field:focus { box-shadow: inset 0 0 0 2px var(--focus); }
 .au-code { display: flex; gap: 8px; justify-content: center; }
@@ -2899,7 +2950,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-panel.g-promoted { flex: 1; width: auto; min-width: 0; animation: g-promote-in var(--d3) var(--e-out); transition: none; }
 @keyframes g-promote-in { from { opacity: .7; transform: translateX(18px); } }
 @media (prefers-reduced-motion: reduce) { .g-panel.g-promoted { animation: none; } }
-.g-phead { flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 2px; padding: 3px 8px 3px 16px; user-select: none; -webkit-user-select: none; }
+.g-phead { flex: none; min-height: var(--top-r); display: flex; align-items: center; gap: 2px; padding: 3px 8px 3px 16px; user-select: none; -webkit-user-select: none; }
 .g-phead > .iconbtn:first-child { margin-left: -8px; margin-right: 4px; }
 .g-back { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 45%; height: 32px; margin-left: -8px; margin-right: 6px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 600; cursor: pointer; }
 .g-back:hover { background: var(--raised); color: var(--ink); }
@@ -2907,11 +2958,25 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-ptitle { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .g-ptitle b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-pmeta { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; }
-.g-panel .chatcol { --text-w: 100cqw; --card-w: 100cqw; padding: 16px calc(24px - var(--sbw, 0px)) 0 24px; }
-.g-panel.g-promoted .chatcol { --text-w: min(100cqw, 720px); }
+.g-panel:not(.task-panel) .chatcol { --text-w: 100cqw; --card-w: 100cqw; padding: 16px calc(24px - var(--sbw, 0px)) 0 24px; }
+.g-panel.g-promoted:not(.task-panel) .chatcol { --text-w: min(100cqw, 720px); }
+/* An open task takes its crew's chat's place (owner's pick 2026-12-07), so it is laid out as that chat is: the same
+   column and message box (the plain .chatcol and .dock rules), and a header like the chat's, with Back on the left,
+   a centred pill that opens the side panel, and More on the right. Nothing shifts when you go from one to the other. */
+.task-panel .chatcol { padding-top: 20px; }
+/* Equal sides, so the name pill stays on the column's centre even when an artifact squeezes the header: the crew's name on Back is cut first. */
+.task-panel > .g-phead { display: grid; grid-template-columns: minmax(84px, 1fr) minmax(0, max-content) minmax(84px, 1fr); gap: 12px; padding: 4px 14px; }
+.task-panel > .g-phead .g-back { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0; }
+/* The crew's face on Back (owner's pick 2026-12-08), so whose task this is reads without looking at the sidebar. */
+.task-panel > .g-phead .g-back { gap: 6px; }
+.task-panel > .g-phead .head-side > .iconbtn:first-child { margin: 0; }
+.task-pill { position: relative; flex-direction: row; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 92%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); color: var(--ink); cursor: pointer; transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
+.task-pill:hover, .task-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 96%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
+.task-pill b { min-width: 0; font-size: 15px; font-weight: 560; letter-spacing: -0.01em; }
+.task-pill .g-pmeta { flex: none; }
 /* Same bottom inset as the chat's own dock, so the two message boxes side by side share one bottom edge. */
 /* Same 24px sides as the main chat, so two panes side by side read evenly. */
-.g-panel .dock { width: 100%; margin-left: 0; padding: 10px 24px 22px; }
+.g-panel:not(.task-panel) .dock { width: 100%; margin-left: 0; padding: 10px 24px 22px; }
 .g-text { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
 /* Your message in a thread: Copy and Quote on hover, like in a bot's chat. */
 .g-text { position: relative; }
@@ -2976,7 +3041,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-msg:has(+ .g-msg.grouped) .g-reply > .ab:last-of-type { border-bottom-left-radius: 10px; }
 .g-who { flex: none; width: 28px; padding-top: 2px; display: flex; justify-content: center; }
 .g-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
-/* A thread's names, replies and Next cards read as in a task's feed (.feed-head, .feed .reply, .reply .choose). */
+/* A thread's names, replies and Next cards read as in a task's feed (.feed .reply, .reply .choose). */
 .g-name { font-size: 14px; font-weight: 580; }
 .g-name { display: flex; align-items: center; gap: 4px; }
 .g-name .faint { font-size: 12px; font-weight: 400; margin-left: 2px; }
@@ -3040,13 +3105,9 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* Classic Split Bubbles + Right Rail (owner's pick, 2026-12-03): your messages sit on the right in the ink bubble,
    crew replies sit on the left in split raised bubbles, and thread replies dock right-aligned directly under your
    bubble with a quiet 2px right rail. Multi-crew threads keep a 28px cat face in the left gutter on each bot's burst. */
-.feed-head { position: relative; display: flex; align-items: baseline; gap: 8px; min-height: 28px; padding-top: 4px; margin: 6px 0 -8px; font-size: 14px; }
-.feed-head b { font-weight: 580; }
-.feed-head .faint { font-size: 12px; }
-.feed-face { position: absolute; left: -40px; top: 0; display: flex; }
-.chatcol .user-msg:not(.has-thread):has(+ .user-msg) > .bubble { border-bottom-right-radius: 10px; }
-.chatcol .user-msg:not(.has-thread) + .user-msg { margin-top: -6px; }
-.chatcol .user-msg:not(.has-thread) + .user-msg > .bubble { border-top-right-radius: 10px; }
+.chatcol .user-msg:has(+ .user-msg) > .bubble { border-bottom-right-radius: 10px; }
+.chatcol .user-msg + .user-msg { margin-top: -6px; }
+.chatcol .user-msg + .user-msg > .bubble { border-top-right-radius: 10px; }
 /* Your message on its way (pending-send.ts): there at once, a little faint until it is saved. */
 :is(.user-msg.pending > .bubble, .g-post.pending .g-post-text, .g-msg.pending .g-text) { opacity: .6; }
 
@@ -3085,20 +3146,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-stat .chip.ready .sicon i { box-shadow: inset 0 0 0 2px currentColor; }
 .g-post-ask { flex: 1 1 220px; min-width: 0; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-post-stat .cpill { height: 25px; }
-/* A bot chat's thread (views.tsx TaskThread): docked directly under your right-aligned bubble with a quiet 2px right rail. */
-.feed .user-msg > .bthread { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 100%; margin: 5px 4px 2px 0; padding-right: 10px; border-right: 2px solid color-mix(in srgb, var(--edge) 85%, transparent); transition: border-color var(--d1) var(--e-io); }
-.feed .user-msg > .bthread + .bthread { margin-top: 8px; }
-.feed .user-msg > .bthread .g-post-stat { justify-content: flex-end; margin-top: 2px; }
-.feed .user-msg > .bthread .g-replies { align-self: flex-end; margin: 2px 0 0; }
-.feed .user-msg.has-thread { margin-bottom: 6px; }
-.bthread-title { border: 0; padding: 0; background: none; font: inherit; font-size: 13px; font-weight: 580; color: var(--ink); cursor: pointer; margin-top: 2px; text-align: right; }
-.bthread-title:hover { text-decoration: underline; }
-.bthread-live { color: var(--ink2); font-size: 13px; text-align: right; }
-.bthread-ask { display: flex; flex-direction: column; gap: 8px; max-width: 560px; margin-top: 6px; padding: 10px 12px; border-radius: 12px; background: var(--raised); font-size: 14px; text-align: left; }
-.bthread.open { border-right-color: var(--ink3); }
-.bthread.open .g-replies { background: var(--raised); }
-.bthread.done .g-stat .chip { opacity: .8; }
-
 /* The thread/task panel width is kept on this Mac (--pw) and resized by the sibling .split-gutter. */
 .g-panel { width: var(--pw, clamp(360px, 34vw, 480px)); }
 .g-panel.g-promoted { width: auto; }
@@ -3192,7 +3239,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .dock-pop { position: absolute; left: 0; bottom: calc(100% + 8px); width: 324px; max-width: calc(100vw - 24px); max-height: min(440px, 65vh); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--sheet); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .22); z-index: 22; overflow-y: auto; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 @media (prefers-color-scheme: dark) {
   .dock-pop { box-shadow: 0 0 0 1px var(--edge), 0 20px 48px rgba(0, 0, 0, .55); }
-  .reply > .ab { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05); }
 }
 .dock-pop.leaving { animation: shrink-out 100ms var(--e-in) forwards; pointer-events: none; }
 .dock-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px; font-size: 13px; }
@@ -3224,7 +3270,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* Group Details right-hand side panel (#6 Model 1) */
 .g-side-panel .panel-top { justify-content: flex-start; gap: 8px; padding-left: 16px; }
-/* Both are 30px tall like the close button beside them, so they centre on the top band's line (--top-h). */
+/* Both are 30px tall like the close button beside them, so they centre on the right-hand band's line (--top-r). */
 .gp-top-lbl { font-size: 13px; font-weight: 550; line-height: 30px; color: var(--ink2); }
 .gp-back { display: inline-flex; align-items: center; gap: 5px; height: 30px; max-width: 240px; border: 0; border-radius: 10px; padding: 4px 8px 4px 4px; margin-left: -6px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 540; cursor: pointer; }
 .gp-back:hover { background: var(--raised); color: var(--ink); }
@@ -3277,13 +3323,66 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .set-back { display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; border: 0; border-radius: 10px; padding: 4px 10px 4px 6px; margin: -4px 0 -8px -6px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 530; cursor: pointer; }
 .set-back:hover { background: var(--raised); color: var(--ink); }
 
-.plan-usage-sec { display: flex; flex-direction: column; }
-.plan-usage-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.plan-usage-grid.multi { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-.plan-usage-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px; background: var(--raised); }
-.plan-usage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.plan-usage-head b { font-size: 14px; font-weight: 570; }
-.plan-usage-rows { display: flex; flex-direction: column; gap: 10px; }
+/* Settings, Usage (usage-settings.tsx): warnings, a card per connected AI, and where this week's tokens went. */
+.ut-checked { flex: none; font-size: 12px; margin-top: 8px; }
+.ut-alerts { display: flex; flex-direction: column; gap: 8px; }
+.ut-alert { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; font-size: 13px; color: var(--ink); }
+.ut-alert.limit { background: color-mix(in srgb, var(--del) 10%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--del) 24%, transparent); }
+.ut-alert.close { background: color-mix(in srgb, var(--wait) 12%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wait) 30%, transparent); }
+.ut-alert-ico { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: #fff; }
+.ut-alert-ico svg { display: block; }
+.ut-alert.limit .ut-alert-ico { background: var(--del); }
+.ut-alert.close .ut-alert-ico { background: var(--wait); }
+.ut-alert-text { flex: 1; min-width: 0; }
+.ut-alert-text b { font-weight: 600; }
+.ut-alert .ut-cd { flex: none; font-size: 12px; color: var(--ink3); }
+.ut-cd { font-variant-numeric: tabular-nums; }
+.ut-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px; }
+.ut-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--raised); min-width: 0; }
+.ut-card.quiet { background: transparent; box-shadow: inset 0 0 0 1px var(--edge); }
+.ut-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.ut-head b { font-size: 14px; font-weight: 600; }
+.ut-via { font-size: 12px; color: var(--ink3); }
+.ut-pill { margin-left: auto; flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 1; }
+.ut-pill.ok { color: var(--add); background: color-mix(in srgb, var(--add) 13%, transparent); }
+.ut-pill.close { color: var(--waitink); background: color-mix(in srgb, var(--wait) 18%, transparent); }
+.ut-pill.limit { color: var(--del); background: color-mix(in srgb, var(--del) 13%, transparent); }
+.ut-pill.none { color: var(--ink3); background: var(--raised); }
+.ut-meter { display: flex; flex-direction: column; gap: 6px; }
+.ut-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
+.ut-top b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ubar.ut-bar { height: 6px; }
+.ubar.ut-bar.close i { background: var(--wait); }
+.ubar.ut-bar.limit i { background: var(--del); }
+.ut-meter small { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink3); }
+.ut-pace { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--ink2); }
+.ut-quiet { margin: 0; font-size: 12.5px; color: var(--ink2); }
+.ut-seen { display: flex; gap: 20px; }
+.ut-seen div { display: flex; flex-direction: column; }
+.ut-seen b { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.ut-seen span { font-size: 12px; color: var(--ink3); }
+[data-usage-spend] .gcap { align-items: center; }
+.set-seg.ut-by { flex: none; padding: 2px; }
+.set-seg.ut-by button { padding: 3px 10px; font-size: 12px; }
+.ut-rows { display: flex; flex-direction: column; background: var(--raised); border-radius: 12px; overflow: hidden; }
+.ut-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(60px, 1fr) 64px 84px; gap: 12px; align-items: center; padding: 9px 14px; font-size: 13px; color: var(--ink); }
+.ut-row + .ut-row { border-top: 1px solid var(--line); }
+.ut-row.ut-hd { padding: 8px 14px; font-size: 12px; font-weight: 600; color: var(--ink3); }
+.ut-row .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ut-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.ut-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ut-name small { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink3); }
+.ut-split { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+.ut-split i { display: block; flex-basis: 0; min-width: 3px; height: 100%; }
+.ai-claude { background: var(--ai-claude); }
+.ai-codex { background: var(--ai-codex); }
+.ai-antigravity { background: var(--ai-antigravity); }
+.ai-grok { background: var(--ai-grok); }
+.ai-gemini { background: var(--ai-gemini); }
+.ut-keys { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px 0; font-size: 12px; color: var(--ink2); }
+.ut-keys span { display: inline-flex; align-items: center; gap: 6px; }
+.ut-keys i { width: 10px; height: 10px; border-radius: 3px; }
+@media (max-width: 760px) { .ut-row { grid-template-columns: minmax(0, 1fr) 56px 72px; } .ut-splitcell { display: none; } }
 
 .mcp-home-row { border: 0; width: 100%; background: transparent; text-align: left; cursor: pointer; }
 .mcp-home-row:hover { background: var(--hover); }
@@ -3304,8 +3403,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
    full screen (.aw.aw-full). One tab per pull request on top, then the PR's head, a summary strip, sub tabs, and the body.
    Diffs keep the .df-* line styles. Amber (wait) is checks running; red is failing; purple is merged; green is ready. */
 .prw { background: var(--bg); }
-.prw-top { position: relative; flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-.aw.aw-full .prw-top { background: var(--ground); padding-left: 90px; }
+.prw-top { position: relative; flex: none; min-height: var(--top-r); display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
+.aw.aw-full .prw-top { min-height: var(--top-h); background: var(--ground); padding-left: 90px; }
 .not-mac .aw.aw-full .prw-top { padding-left: 14px; }
 .prw-top .iconbtn { width: 28px; height: 28px; flex: none; }
 .prw-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; font-weight: 560; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3371,6 +3470,16 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-chip.fail, .prw-chip.conflicts { background: color-mix(in srgb, var(--del) 12%, transparent); color: var(--del); }
 .prw-chip.run, .prw-chip.blocked { background: color-mix(in srgb, var(--wait) 16%, transparent); }
 .prw-chip.auto { background: color-mix(in srgb, var(--work) 14%, transparent); color: var(--work); }
+/* Autofix (a crew member fixing failing CI): amber while it works, quiet once a fix is out, red when it stopped. */
+.prw-chip.af-wait { gap: 5px; background: color-mix(in srgb, var(--wait) 16%, transparent); color: var(--waitink); }
+.prw-chip.af-quiet { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.prw-chip.af-fail { background: color-mix(in srgb, var(--del) 12%, transparent); color: var(--del); }
+.prw-af-spin { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin 1s linear infinite; }
+/* Fixing checks…: it can't be pressed while autofix works, but stays readable (not the faded disabled look). */
+.btn.prw-fixing:disabled { opacity: 1; }
+.prw-fixing .prw-af-spin { margin-right: 1px; }
+.prw-pop-fixing { color: var(--waitink); }
+@media (prefers-reduced-motion: reduce) { .prw-af-spin { animation: none; } }
 .prw-chip.merged { background: color-mix(in srgb, var(--merge) 14%, transparent); }
 .prw-strip { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 16px 8px; }
 .prw-sp { min-width: 0; max-width: 100%; border: 0; background: var(--raised); border-radius: 10px; padding: 4px 9px; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; color: var(--ink2); cursor: pointer; }
@@ -3440,10 +3549,13 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-file { width: 100%; display: flex; align-items: center; gap: 6px; border: 0; background: none; border-radius: 10px; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--ink); text-align: left; }
 .prw-file:hover { background: color-mix(in srgb, var(--raised) 70%, transparent); }
 .prw-file.on { background: var(--raised); font-weight: 600; }
-.prw-st { flex: none; width: 15px; text-align: center; font-size: 11px; font-weight: 700; border-radius: 10px; background: var(--hover); color: var(--ink2); }
-.prw-st.A { background: color-mix(in srgb, var(--add) 16%, transparent); color: var(--add); }
-.prw-st.M { background: color-mix(in srgb, var(--wait) 18%, transparent); color: var(--waitink); }
-.prw-st.D { background: color-mix(in srgb, var(--del) 14%, transparent); color: var(--del); }
+/* File status: just the coloured letter, like the phone (owner's pick 2026-12-06: no badge background). A fixed 14px
+   column keeps file names lined up; the row's flex centring puts the capital mid-row (measured within 0.25px both
+   ways in WebKit), and text-box trims to the capital where the engine supports it. */
+.prw-st { flex: none; width: 14px; display: flex; justify-content: center; font-size: 11px; font-weight: 700; line-height: 1; text-box: trim-both cap alphabetic; color: var(--ink2); }
+.prw-st.A { color: var(--add); }
+.prw-st.M { color: var(--waitink); }
+.prw-st.D { color: var(--del); }
 .prw-fname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prw-fnotes { flex: none; display: inline-flex; align-items: center; gap: 2px; font-size: 11px; color: var(--waitink); }
 .prw-fstat { flex: none; display: inline-flex; gap: 4px; font-size: 11px; }
@@ -3460,16 +3572,21 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-diff-body.ov-l::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
 .prw-overflow-cue { position: absolute; right: 12px; bottom: 12px; z-index: 3; border: 1px solid var(--edge); background: color-mix(in srgb, var(--raised) 92%, var(--bg)); color: var(--ink2); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 11px; font-weight: 560; box-shadow: var(--shadow); cursor: pointer; }
 .prw-overflow-cue:hover { background: var(--hover); color: var(--ink); }
-.prw-cmt { margin: 4px 12px 8px 66px; max-width: 560px; padding: 8px 11px; border-radius: 10px; background: var(--raised); border-left: 3px solid var(--wait); font-family: var(--font); font-size: 13px; white-space: normal; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.prw-cmt { margin: 4px 12px 8px 66px; max-width: 560px; padding: 8px 11px; border-radius: 10px; background: var(--raised); border-left: 3px solid var(--wait); font-family: var(--font); font-size: 13px; line-height: 1.45; white-space: normal; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .prw-cmt-h { display: flex; gap: 6px; font-size: 12px; }
 .prw-cmt-b { white-space: pre-wrap; overflow-wrap: anywhere; }
-.df-code { padding: 4px 0 16px; font-size: 12px; line-height: 1.55; }
+/* Rows are a whole-pixel 20px; unchanged lines get a faint zebra band on every other line (.z, owner's pick 2026-12-06)
+   so the eye keeps its line, add/remove keep their tint, and the row under the pointer lights up. The hover is a
+   background-image so it layers over the tint and leaves .flash's inset bar alone. */
+.df-code { --df-zebra: color-mix(in srgb, var(--ink) 3%, transparent); --df-hover: color-mix(in srgb, var(--ink) 5%, transparent); padding: 4px 0 16px; font-size: 12px; line-height: 20px; }
 .df-code.wrap { width: 100%; min-width: 0; }
 .df-code.nowrap { width: max-content; min-width: 100%; }
 .df-line { display: flex; padding: 0 12px; white-space: pre; min-width: 100%; }
 .df-code.wrap .df-line { white-space: pre-wrap; min-width: 0; align-items: flex-start; }
 .df-line.add { background: color-mix(in srgb, var(--add) 14%, transparent); }
 .df-line.del { background: color-mix(in srgb, var(--del) 14%, transparent); }
+.df-line.ctx.z { background: var(--df-zebra); }
+.df-line:not(.hunk):hover { background-image: linear-gradient(var(--df-hover), var(--df-hover)); }
 .df-line.hunk { color: var(--ink3); padding-top: 6px; padding-bottom: 4px; }
 .df-line.flash { box-shadow: inset 3px 0 0 var(--wait); }
 .df-ln { width: 38px; flex: none; text-align: right; padding-right: 10px; color: var(--ink3); user-select: none; }
@@ -3513,5 +3630,90 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* A task the lead sent a message to rather than started (Message.cardSent): Reopened or Sent, before its title. */
 .sent-tag { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; font-size: 11px; line-height: 20px; font-weight: 600; color: var(--ink2); background: color-mix(in srgb, var(--ink) 8%, transparent); white-space: nowrap; }
 .sent-tag.reopened { color: var(--work); background: color-mix(in srgb, var(--work) 14%, transparent); }
-.bthread-head { display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; margin-top: 2px; }
-.bthread-head .bthread-title { margin-top: 0; min-width: 0; }
+
+/* My browser (experimental): allowed sites per crew member in Settings → Computers. */
+.mb-sites { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.mb-site { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; }
+.mb-site-x { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 0; border-radius: 50%; background: transparent; color: var(--ink3); cursor: pointer; padding: 0; }
+.mb-site-x:hover { background: var(--edge); color: var(--ink); }
+
+/* A crew's own chat reads like a friend talking (crew-chat.tsx, shared/crew-chat.ts). Everything the crew says sits in
+   a 36px left gutter, with its 28px face on the first message of each burst, centred on that bubble's first line
+   (9px padding + 11px half line = 20px down, so the face's top is 6px down). Your messages, time stamps and the
+   "N new" line take the full width back, so centred lines stay centred on the whole column. */
+.chatcol.crew-chat { --crew-g: 36px; padding-left: calc(24px + var(--crew-g)); }
+.chatcol.crew-chat > :is(.user-msg, .stamp, .newline, .starters) { margin-left: calc(-1 * var(--crew-g)); }
+.crew-chat .crew-head { position: relative; }
+.crew-face { position: absolute; left: calc(-1 * var(--crew-g)); top: 6px; width: 28px; height: 28px; display: grid; place-items: center; pointer-events: none; }
+.crew-face .avatar { width: 28px; height: 28px; }
+/* The crew at work on its own turn: its live face moves into the gutter, the same 28px box as every other face. */
+.chatcol.crew-chat > .run .shimmer-row, .chatcol.crew-chat > .activity { margin-left: calc(-1 * var(--crew-g)); gap: 8px; padding-left: 0; }
+.chatcol.crew-chat > :is(.run, .activity) .shimmer-av { width: 28px; height: 28px; }
+
+/* The work the crew started, as rows inside its reply that change in place. */
+.reply > .ab.work { width: min(var(--card-w, 560px), 100%); max-width: 100%; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.wrow { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; align-items: start; padding: 8px 10px; border-radius: 12px; cursor: pointer; text-align: left; transition: background-color var(--d1) var(--e-out); }
+.wrow:hover, .wrow.open { background: var(--hover); }
+/* Inside a crew bubble --hover is about the bubble's own grey, so rows there shade with ink instead. */
+.ab .wrow:hover, .ab .wrow.open { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.ab .wrow-bar { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.wrow:focus-visible { outline: 2px solid var(--ink3); outline-offset: -2px; }
+.wrow.needs { background: var(--sigsoft); }
+.wrow-ic { grid-column: 1; grid-row: 1; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; }
+.wrow-t { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow-n { grid-column: 3; grid-row: 1; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 20px; color: var(--ink3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wrow-n.fresh { color: var(--work); font-weight: 600; }
+.wrow-n i { width: 6px; height: 6px; border-radius: 50%; background: var(--work); }
+.wrow-ln, .wrow-q, .wrow-bar, .wrow-ov { grid-column: 2 / -1; min-width: 0; }
+.wrow-ln { display: flex; align-items: center; font-size: 13px; line-height: 18px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wrow-ln .bmeta { font-size: 13px; line-height: 18px; color: var(--ink2); }
+.wrow-ln .bmeta.bpr { line-height: 18px; padding: 0 8px; font-size: 12px; }
+.wrow-ln.live { display: block; animation: surfers-shimmer 2s ease-in-out infinite; }
+.wrow-ln.ask { display: block; color: var(--sigink); }
+.wrow-q { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; font-size: 14px; color: var(--sigink); cursor: default; }
+.wrow-bar { height: 3px; margin-top: 6px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.wrow-bar i { display: block; height: 100%; border-radius: inherit; background: var(--work); transition: width var(--d2) var(--e-out); }
+.wrow-ov:empty { display: none; }
+.reply.crew-loose > .ab.work:first-of-type { border-radius: 16px; }
+
+/* The crew's own lines: done and needs you (Message.news), routine runs, and the day's quiet digest. */
+.reply > .ab.news-ab { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.news-eye { all: unset; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; line-height: 16px; color: var(--ink3); cursor: pointer; }
+.news-eye > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.news-eye:hover { color: var(--ink2); }
+.news-eye > svg, .news-eye > .news-dot { flex: none; }
+.reply.news.done .news-eye > svg { color: var(--add); }
+.news-dot { width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; background: var(--signal); }
+.run-eye { cursor: default; }
+.news-q { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.news-acts { margin-top: 6px; }
+.reply > .news-next { margin-top: 2px; }
+.reply.news.ask:not(.live) .news-ab { color: var(--ink2); }
+.run-msg .news-ab { cursor: pointer; }
+.run-msg.needs .news-ab { cursor: default; }
+.run-n { all: unset; margin-top: 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink3); cursor: pointer; }
+.run-n:hover { color: var(--ink2); }
+.reply > .ab.run-typing { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 10px; max-width: min(var(--text-w), 100%); background: var(--crew); border-radius: 16px; padding: 9px 13px; font-size: 14px; line-height: 22px; color: var(--ink2); cursor: pointer; }
+.run-typing-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: surfers-shimmer 2s ease-in-out infinite; }
+.run-typing-t b { font-weight: 600; color: var(--ink); }
+.typing-in { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; }
+.typing-in i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); animation: surfers-dot 1.2s ease-in-out infinite; }
+.typing-in i:nth-child(2) { animation-delay: .15s; }
+.typing-in i:nth-child(3) { animation-delay: .3s; }
+.digest-line { font-size: 15px; line-height: 22px; }
+.reply > .ab.digest-rows .wrow { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .typing-in i, .run-typing-t, .wrow-ln.live, .pline-t.live { animation: none; } }
+.wrow-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A plain chat (a crew with no repo, shared/crew-chat.ts chatShape): a piece of work is one quiet line under the reply,
+   in step with the bubble's text. Nothing opens. */
+.reply > .plines { display: flex; flex-direction: column; gap: 4px; max-width: min(var(--text-w), 100%); min-width: 0; padding: 0 13px; }
+.pline { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.pline-ic { flex: none; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; }
+.pline-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pline-t.live { color: var(--ink2); animation: surfers-shimmer 2s ease-in-out infinite; }
+.pline.needs { color: var(--sigink); }
+.pline.asks { flex-direction: column; align-items: stretch; gap: 8px; margin: 0 -13px; padding: 10px 13px; border-radius: 16px; background: var(--sigsoft); font-size: 14px; }
+.plain-eye, .run-msg.plain .news-ab, .reply.run-msg.plain > .ab.run-typing { cursor: default; }
+.plain-eye:hover { color: var(--ink3); }
+.reply > .ab.digest-rows.plain .wrow { cursor: default; }
+.reply > .ab.digest-rows.plain .wrow:hover { background: none; }

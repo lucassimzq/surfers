@@ -32,10 +32,11 @@ async function signInMac(email: string, over: Over = {}): Promise<Json> {
 }
 
 describe('remote computer pairing', () => {
-  it('mints a 6-digit pairing code and claims it once as a computer device', async () => {
+  it('mints a long pairing code and claims it once as a computer device', async () => {
     const mac = await signInMac('pair1@example.com');
     const minted = (await (await post('/v1/pair', { name: 'Hetzner EU' }, mac.token)).json()) as Json;
-    expect(minted.code).toMatch(/^\d{3}-\d{3}$/);
+    // Long and random like the iPhone's, and never starting with a dash: it is pasted after --pair in a command.
+    expect(minted.code).toMatch(/^[A-Za-z0-9][A-Za-z0-9_-]{31}$/);
     expect(minted.expiresAt).toBeGreaterThan(Date.now());
 
     const pub = key();
@@ -69,7 +70,7 @@ describe('remote computer pairing', () => {
     const minted = (await (await post('/v1/pair', { name: 'Home Server' }, mac.token, over)).json()) as Json;
 
     const pub = key();
-    const res = await post('/v1/pair/claim', { code: minted.code.replace('-', ''), device: { name: 'ignored', kind: 'computer', publicKey: pub } }, undefined, over);
+    const res = await post('/v1/pair/claim', { code: minted.code, device: { name: 'ignored', kind: 'computer', publicKey: pub } }, undefined, over);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Json;
     expect(body.status).toBe('waiting_for_approval');

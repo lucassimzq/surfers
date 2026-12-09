@@ -2,7 +2,7 @@
  * Notifications, on the Mac and pushed to your iPhone. Fixed rules, no settings (docs/decisions.md, "Notifications"):
  *
  * - Needs you: a task asks to run a command or use a tool, asks a question or opens a form, a lead or bot opens a
- *   form, or any of them ends a reply with a `> [!CHOOSE]` card.
+ *   form, any of them ends a reply with a `> [!CHOOSE]` card, or its AI's sign-in expired.
  * - Ready: a task becomes Ready (and you haven't opened it since), once its turn has ended and its last reply is in.
  * - Resolved: a task is merged or closed, or a lead or bot finished a reply you haven't seen (not one answering a
  *   request a task passed on, unless it ends in a choice card).
@@ -19,6 +19,7 @@ import type { Message, Project, Snapshot, Task, TaskStatus } from '../shared/typ
 import { chooseQuestion, replyLines, replyText } from '../shared/reply-text.js';
 import { taskUnread } from '../shared/unread.js';
 import type { PushNote } from './phone-push.js';
+import { avatarOf } from '../shared/avatars.js';
 
 export const GROUP_MS = 2500;
 export const AWAY_CHECK_MS = 60_000;
@@ -79,7 +80,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     if (m.role === 'user' || (m.role === 'assistant' && !m.progress && !m.quiet)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
     if (m.role === 'form') forms.set(m.id, m);
   }
-  const base = (p: Project) => ({ projectId: p.id, projectName: p.name });
+  const base = (p: Project) => ({ projectId: p.id, projectName: p.name, sender: { name: p.name, avatar: avatarOf(p) } });
 
   for (const t of data.tasks) {
     const p = projects.get(t.projectId);
@@ -128,6 +129,9 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     const lead = { ...base(p), title: p.name, chat: 'p:' + p.id };
     const open = data.messages.filter((m) => m.role === 'form' && m.projectId === p.id && !m.taskId && m.form?.status === 'open');
     for (const m of open) out.push({ ...lead, key: `needs:form:${m.id}`, kind: 'needs', category: 'NEEDS', askId: m.id, body: 'Needs you: ' + shorten(m.form!.spec.title) });
+    // Its AI's sign-in expired: your message waits for you to sign in again. Once per card, not per message.
+    const signIn = data.messages.find((x) => x.projectId === p.id && !x.taskId && x.blocked?.why === 'signin');
+    if (signIn) out.push({ ...lead, key: `needs:signin:${signIn.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(signIn.text) });
     const m = last.get('p:' + p.id);
     if (p.leadBusy || m?.role !== 'assistant') continue;
     const choose = chooseQuestion(m.text);
@@ -182,7 +186,11 @@ export class Notifier {
   check(data: Snapshot) {
     const now = Date.now();
     const ids = new Set<string>();
+    // Done while its turn is still ending (a routine run resolves inside finish): its Resolved ping waits for the turn
+    // (thingsOf skips busy tasks), so when it turned Done must be kept until then, not dropped as already over.
+    const held = new Set<string>();
     for (const t of data.tasks) {
+      if (t.status === 'done' && (t.busy || t.appStep)) held.add(t.id);
       const was = this.status.get(t.id);
       if (this.started && was && was !== 'done' && t.status === 'done') this.doneAt.set(t.id, now);
       this.status.set(t.id, t.status);
@@ -195,7 +203,7 @@ export class Notifier {
     this.quiet = (t) => off[t.kind] === false || muted.has(t.projectId);
     const things = thingsOf(data, this.doneAt);
     const keys = new Set(things.map((t) => t.key));
-    for (const id of this.doneAt.keys()) if (!keys.has('done:' + id)) this.doneAt.delete(id);
+    for (const id of this.doneAt.keys()) if (!keys.has('done:' + id) && !held.has(id)) this.doneAt.delete(id);
     const gone = [...this.live.keys()].filter((k) => !keys.has(k));
     const fresh = things.filter((t) => !this.live.has(t.key));
     this.live = new Map(things.map((t) => [t.key, t]));
@@ -254,7 +262,7 @@ export class Notifier {
     } else {
       const kind = things.some((t) => t.kind === 'needs') ? 'needs' : things.some((t) => t.kind === 'ready') ? 'ready' : 'done';
       // Several at once get no buttons: Allow or Merge would be a guess about which one.
-      note = { id: `group:${projectId}:${Date.now().toString(36)}`, kind, category: kind === 'needs' ? 'NEEDS' : 'DONE', projectId, title: things[0].projectName, body: groupBody(things) };
+      note = { id: `group:${projectId}:${Date.now().toString(36)}`, kind, category: kind === 'needs' ? 'NEEDS' : 'DONE', projectId, title: things[0].projectName, body: groupBody(things), ...(things[0].sender ? { sender: things[0].sender } : {}) };
     }
     this.shown.set(note.id, { note, covers: new Set(things.map((t) => t.key)), pushed: false });
     for (const t of things) this.byThing.set(t.key, note.id);

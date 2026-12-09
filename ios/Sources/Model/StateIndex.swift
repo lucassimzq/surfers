@@ -27,7 +27,19 @@ final class StateIndex {
     @MainActor
     @Observable
     final class ChatSlice {
-        var messages: [Message] = []
+        /// Kept as a value that is compared from the end (Held). Setting a watched property compares it with the one
+        /// before; a plain list is compared from the start, so a reply growing at the end of a long chat read every
+        /// message before it on the main thread, on every update.
+        var messages: [Message] {
+            get { held.list }
+            set { held = Held(list: newValue) }
+        }
+        private var held = Held()
+
+        struct Held: Equatable {
+            var list: [Message] = []
+            static func == (a: Held, b: Held) -> Bool { Facts.same(a.list, b.list) }
+        }
         /// Artifact `message.id` -> version number in this chat (avoids O(N) scans per ArtifactCard).
         var artifactVersions: [String: Int] = [:]
         /// A bot's chat: your message id -> the tasks hanging under it as threads (BotThreads). Empty in task chats.
@@ -41,6 +53,12 @@ final class StateIndex {
 
         func take(_ new: ChatLook) {
             if look != new { look = new }
+            if ends != new.ends { ends = new.ends }
+        }
+
+        /// A look already known to differ from the one in place.
+        func set(_ new: ChatLook) {
+            look = new
             if ends != new.ends { ends = new.ends }
         }
 
@@ -63,6 +81,8 @@ final class StateIndex {
         var ownStatuses: [String] = []
         var leadUnread: Int = 0
         var totalUnread: Int = 0
+        /// Its own chat is plain (CrewChat.chatShape: no repo): just replies, with no task to open.
+        var plain: Bool = false
         var busy: Bool = false
         var needs: Bool = false
         var blocked: AgentBlock?
@@ -290,18 +310,278 @@ final class StateIndex {
         var crew: [BotFace] = []
         var board: [TaskSheetLook.Entry] = []
         var searchRev = 0
+        /// What the messages gave, for the next update to start from (Facts.patched).
+        var facts = Facts()
+        /// Whether each look was made with its agent at work, and the looks taken over from the index before unchanged.
+        var lookBusy: [String: Bool] = [:]
+        var looksKept = Set<String>()
+        /// The index those were taken from (its Facts.rev).
+        var keptFrom = 0
     }
 
     /// What Search reads, folded into one number (StateIndex.searchRev). Message texts by length: a reply streams in
     /// longer, and reading every text again on every update would cost as much as searching.
     nonisolated static func searchRev(_ snap: Snapshot, ownTasks: [AgentTask]) -> Int {
+        searchRev(snap, ownTasks: ownTasks, said: Facts.said(snap.messages))
+    }
+
+    /// `said`: what you and the bots said, as one number (Facts.said), kept up from one update to the next.
+    nonisolated static func searchRev(_ snap: Snapshot, ownTasks: [AgentTask], said: Int) -> Int {
         var h = Hasher()
         for p in snap.projects.sorted(by: { $0.lastActivity > $1.lastActivity }) { h.combine(p.id); h.combine(p.name); h.combine(p.job) }
         for t in ownTasks { h.combine(t.id); h.combine(t.title); h.combine(t.projectId) }
-        for m in snap.messages where m.role == "user" || m.role == "assistant" {
-            h.combine(m.id); h.combine(m.text.utf8.count); h.combine(m.progress); h.combine(m.taskId); h.combine(m.projectId)
-        }
+        h.combine(said)
         return h.finalize()
+    }
+
+    /// What one pass over every message gives the index: each chat's and thread's messages, and what is counted or
+    /// looked up from them. Kept with the index (Computed.facts), so the next change is put into these (`patched`)
+    /// instead of reading every message again: with 100,000 messages that pass was most of an update.
+    struct Facts: Sendable {
+        var chatMessages: [String: [Message]] = [:]
+        var chatThreads: [String: [String: [String]]] = [:]
+        var chatSent: [String: [String: String]] = [:]
+        var threadMessages: [String: [Message]] = [:]
+        var chatArtifactVersions: [String: [String: Int]] = [:]
+        var artifactVersionsById: [String: Int] = [:]
+        var openFormProjects = Set<String>()
+        var blockedByProject: [String: AgentBlock] = [:]
+        var appMessagesByProject: [String: [Message]] = [:]
+        /// By task id, for every task a message names (TaskMade.artifacts filled in).
+        var made: [String: TaskMade] = [:]
+        var appMessages: [Message] = []
+        var artifactCount = 0
+        var forms: [String: Message] = [:]
+        /// Every message's Search part added up (Message.searchKey): one that changes moves the sum by its own part.
+        var said = 0
+        /// Your messages that a "sent" card names as the one it answers (Message.cardFrom): a new message of yours
+        /// with one of these ids changes which tasks hang under it.
+        var cardFroms = Set<String>()
+        /// The state these were made from (Snapshot.rev).
+        var rev = 0
+        /// Only after `patched`: for each chat the change touched, the first place in its list that differs from the
+        /// list before. What is laid out or counted from a chat then starts there, not at the chat's first message.
+        var changedFrom: [String: Int] = [:]
+
+        static func said(_ messages: [Message]) -> Int {
+            var sum = 0
+            for m in messages { sum &+= m.searchKey }
+            return sum
+        }
+
+        /// The very same list, not a copy of it.
+        static func sameList(_ a: [Message], _ b: [Message]) -> Bool {
+            a.count == b.count && (a.isEmpty || a.withUnsafeBufferPointer { x in b.withUnsafeBufferPointer { y in x.baseAddress == y.baseAddress } })
+        }
+
+        /// The same list: the very same one, or the same messages. Read from the end, where chats change.
+        static func same(_ a: [Message], _ b: [Message]) -> Bool {
+            guard a.count == b.count else { return false }
+            if a.isEmpty { return true }
+            if a.withUnsafeBufferPointer({ x in b.withUnsafeBufferPointer { y in x.baseAddress == y.baseAddress } }) { return true }
+            var i = a.count - 1
+            while i >= 0 {
+                if a[i] != b[i] { return false }
+                i -= 1
+            }
+            return true
+        }
+
+        /// What decides where a task's messages and cards go: a change to any of these needs the whole pass again.
+        private static func routes(_ t: AgentTask) -> [String?] { [t.projectId, t.threadId, t.fromMessageId, t.routineId, t.handedFrom] }
+
+        /// A message that only its own chat (and its task's counts) reads: no card, artifact, form, note from the app
+        /// or blocked line, and not left out of the chat.
+        private static func plain(_ m: Message) -> Bool {
+            (m.role == "user" || m.role == "assistant" || m.role == "run") && m.quiet != true && m.blocked == nil
+        }
+
+        /// The facts before with the last change put in (Snapshot.change), or nil when only the whole pass is sure to
+        /// be right: the change isn't plain (see `plain`; a removal or a new order), a task moved, or `old` isn't the
+        /// index of the state the change was made to.
+        static func patched(_ old: Computed, _ snap: Snapshot, tasksById: [String: AgentTask]) -> Facts? {
+            guard let change = snap.change, change.plain, change.base == old.facts.rev, change.count == snap.messages.count else { return nil }
+            guard old.tasks.count == tasksById.count else { return nil }
+            // A bot that got or lost its repo: its chat changes shape, and with it what its list holds (CrewChat.chatShape).
+            for p in snap.projects where CrewChat.chatShape(old.projects[p.id]?.project) != CrewChat.chatShape(p) { return nil }
+            var froms = Set<String>()
+            for (id, t) in tasksById {
+                guard let was = old.tasks[id]?.task, routes(was) == routes(t) else { return nil }
+                if let from = t.fromMessageId { froms.insert(from) }
+            }
+            var f = old.facts
+            f.rev = snap.rev
+            f.changedFrom = [:]
+            var tasksTouched = Set<String>()
+            func touched(_ key: String, _ at: Int) { f.changedFrom[key] = min(f.changedFrom[key] ?? at, at) }
+            /// The lists a message is in: its chat's, and its thread's.
+            func places(_ m: Message) -> (chat: String?, thread: String?) {
+                if let tid = m.taskId { return ("t:" + tid, tasksById[tid]?.threadId) }
+                if let th = m.threadId, !th.isEmpty { return (nil, th) }
+                return ("p:" + m.projectId, nil)
+            }
+            func replace(_ list: inout [Message], _ m: Message) -> Int? {
+                guard let i = list.lastIndex(where: { $0.id == m.id }) else { return nil }
+                list[i] = m
+                return i
+            }
+            for (was, now) in change.replaced {
+                guard plain(was), plain(now), was.role == now.role, was.taskId == now.taskId, was.threadId == now.threadId, was.projectId == now.projectId else { return nil }
+                let at = places(now)
+                if let key = at.chat {
+                    guard let i = replace(&f.chatMessages[key, default: []], now) else { return nil }
+                    touched(key, i)
+                }
+                if let th = at.thread { guard replace(&f.threadMessages[th, default: []], now) != nil else { return nil } }
+                f.said = f.said &- was.searchKey &+ now.searchKey
+                if let tid = now.taskId, now.role != "run" {
+                    f.made[tid, default: TaskMade()].chars += now.chars - was.chars
+                    if now.role == "assistant" { f.made[tid, default: TaskMade()].replies += (now.isProgressNote ? 0 : 1) - (was.isProgressNote ? 0 : 1) }
+                    tasksTouched.insert(tid)
+                }
+            }
+            for m in change.added {
+                guard plain(m) else { return nil }
+                let at = places(m)
+                // A new message of yours that a task or a card already names: the tasks under it change.
+                if m.role == "user", at.chat?.hasPrefix("p:") == true, froms.contains(m.id) || f.cardFroms.contains(m.id) { return nil }
+                if let key = at.chat {
+                    touched(key, f.chatMessages[key]?.count ?? 0)
+                    f.chatMessages[key, default: []].append(m)
+                }
+                if let th = at.thread { f.threadMessages[th, default: []].append(m) }
+                f.said = f.said &+ m.searchKey
+                if let tid = m.taskId, m.role != "run" {
+                    f.made[tid, default: TaskMade()].chars += m.chars
+                    if m.role == "assistant", !m.isProgressNote { f.made[tid, default: TaskMade()].replies += 1 }
+                    tasksTouched.insert(tid)
+                }
+            }
+            // Moved to the end (a live run staying last), in the order they now have.
+            for m in change.moved {
+                guard plain(m) else { return nil }
+                let at = places(m)
+                func toEnd(_ list: inout [Message]) -> Int? {
+                    guard let i = list.lastIndex(where: { $0.id == m.id }) else { return nil }
+                    list.remove(at: i)
+                    list.append(m)
+                    return i
+                }
+                if let key = at.chat {
+                    guard let i = toEnd(&f.chatMessages[key, default: []]) else { return nil }
+                    touched(key, i)
+                }
+                if let th = at.thread { guard toEnd(&f.threadMessages[th, default: []]) != nil else { return nil } }
+                if let tid = m.taskId { tasksTouched.insert(tid) }
+            }
+            // When a task's last real reply came: the last one in its chat, as the whole pass leaves it.
+            for tid in tasksTouched {
+                let last = f.chatMessages["t:" + tid]?.last { $0.role == "assistant" && !$0.isProgressNote }
+                f.made[tid, default: TaskMade()].lastReplyAt = last?.at ?? 0
+            }
+            return f
+        }
+
+        /// One pass over every message: lead chats, task chats, thread chats, artifact versions, open forms, blocked
+        /// cards, Apps, and what each task's chat holds.
+        static func scan(_ snap: Snapshot, tasksById: [String: AgentTask], ownTasksByProject: [String: [AgentTask]]) -> Facts {
+            var f = Facts()
+            f.rev = snap.rev
+            var chatArtifactCounts: [String: [String: Int]] = [:]
+            var madeTitles: [String: Set<String>] = [:]
+            var lastTask = "", lastTaskKey = "", lastProject = "", lastProjectKey = ""
+            for m in snap.messages {
+                f.said &+= m.searchKey
+                if m.role == "form" { f.forms[m.id] = m }
+                if m.role == "artifact" {
+                    f.artifactCount += 1
+                    if Apps.isApp(m) { f.appMessages.append(m) }
+                }
+                if m.role == "card", let from = m.cardFrom, !from.isEmpty { f.cardFroms.insert(from) }
+                if let tid = m.taskId {
+                    switch m.role {
+                    case "assistant":
+                        f.made[tid, default: TaskMade()].chars += m.chars
+                        if !m.isProgressNote {
+                            f.made[tid, default: TaskMade()].replies += 1
+                            f.made[tid, default: TaskMade()].lastReplyAt = m.at
+                        }
+                    case "user": f.made[tid, default: TaskMade()].chars += m.chars
+                    case "artifact": madeTitles[tid, default: []].insert(m.text)
+                    case "image": f.made[tid, default: TaskMade()].images += 1
+                    default: break
+                    }
+                }
+                // Partition into lead chat or task chat
+                if let tid = m.taskId {
+                    // The key of the chat before, when it is the same chat: most messages follow one of their own chat.
+                    if tid != lastTask { lastTask = tid; lastTaskKey = "t:" + tid }
+                    let key = lastTaskKey
+                    f.chatMessages[key, default: []].append(m)
+                    if m.role == "artifact" {
+                        let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
+                        chatArtifactCounts[key, default: [:]][m.text] = v
+                        f.chatArtifactVersions[key, default: [:]][m.id] = v
+                        f.artifactVersionsById[m.id] = v
+                    }
+                    if let thId = tasksById[tid]?.threadId {
+                        f.threadMessages[thId, default: []].append(m)
+                    }
+                } else if let thId = m.threadId, !thId.isEmpty {
+                    f.threadMessages[thId, default: []].append(m)
+                } else {
+                    // Lead chat: exclude hidden thread-task cards, and the worked row and notes of a turn that only
+                    // started tasks; its reply stays, with the work's rows in it (CrewChat.hushed).
+                    let hiddenCard = m.role == "card" && m.cardTaskId.flatMap { tasksById[$0] }?.threadId != nil
+                    if !hiddenCard && !CrewChat.hushed(m) {
+                        if m.projectId != lastProject { lastProject = m.projectId; lastProjectKey = "p:" + m.projectId }
+                        let key = lastProjectKey
+                        f.chatMessages[key, default: []].append(m)
+                        if m.role == "artifact" {
+                            let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
+                            chatArtifactCounts[key, default: [:]][m.text] = v
+                            f.chatArtifactVersions[key, default: [:]][m.id] = v
+                            f.artifactVersionsById[m.id] = v
+                        }
+                        if m.role == "form" && m.form?.status == "open" {
+                            f.openFormProjects.insert(m.projectId)
+                        }
+                        if let blk = m.blocked {
+                            f.blockedByProject[m.projectId] = blk
+                        }
+                    }
+                }
+                if Apps.isApp(m) && (m.groupId ?? "").isEmpty && !(m.attachments ?? []).isEmpty {
+                    f.appMessagesByProject[m.projectId, default: []].append(m)
+                }
+            }
+            for (tid, titles) in madeTitles { f.made[tid, default: TaskMade()].artifacts = titles.count }
+
+            // A bot's chat works like a group: work hangs under the message of yours that asked for it, so its card leaves the list.
+            for p in snap.projects {
+                let key = "p:" + p.id
+                guard let msgs = f.chatMessages[key] else { continue }
+                let bt = BotThreads.layout(msgs, tasks: ownTasksByProject[p.id] ?? [])
+                guard !bt.under.isEmpty else { continue }
+                f.chatThreads[key] = bt.under
+                if !bt.sent.isEmpty { f.chatSent[key] = bt.sent }
+                f.chatMessages[key] = msgs.filter { !bt.hidden.contains($0.id) }
+            }
+            // A plain chat (a bot with no repo, CrewChat.chatShape) has no task to open: what its work made (pages,
+            // images, forms) goes in the chat itself, by time, as a group thread shows its tasks' work. Only this
+            // pass puts them in: such a message is never a plain change (`plain`), so `patched` never meets one.
+            for p in snap.projects where CrewChat.chatShape(p) == .plain {
+                let tasks = ownTasksByProject[p.id] ?? []
+                // Tasks that made nothing (most) aren't read: TaskMade says which did. Forms are few and kept by id.
+                let formTasks = Set(f.forms.values.compactMap(\.taskId))
+                let makers = tasks.filter { t in (f.made[t.id].map { $0.artifacts > 0 || $0.images > 0 } ?? false) || formTasks.contains(t.id) }
+                guard !makers.isEmpty else { continue }
+                let extras = CrewChat.plainExtras(makers) { f.chatMessages["t:" + $0] ?? [] }
+                guard !extras.isEmpty else { continue }
+                f.chatMessages["p:" + p.id] = CrewChat.withExtras(f.chatMessages["p:" + p.id] ?? [], extras)
+            }
+            return f
+        }
     }
 
     /// Computes all per-chat, per-project, per-group, and per-thread indexes in a single pass.
@@ -322,7 +602,10 @@ final class StateIndex {
     }
 
     /// `looks`: the threads and chats to work out the screen of (ThreadLook, ChatLook), the ones you have opened.
-    nonisolated static func compute(_ snap: Snapshot, looks: Set<String> = []) -> Computed {
+    /// `old`: the index before this one. A chat or thread whose messages are the same keeps the very list it had, so
+    /// telling that it didn't change (here and on the main thread) is one look, not a read of every message; and an
+    /// open chat is laid out again only from the turn that changed (ChatLook.make(…from:)).
+    nonisolated static func compute(_ snap: Snapshot, looks: Set<String> = [], reusing old: Computed? = nil) -> Computed {
         let projectsById = Dictionary(snap.projects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let groupsById = Dictionary(snap.groups.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let tasksById = Dictionary(snap.tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -339,81 +622,30 @@ final class StateIndex {
             }
         }
 
-        // Single pass over all messages to partition into lead chats, task chats, thread chats,
-        // artifact versions, open forms, blocked cards, and Apps.
-        var chatMessages: [String: [Message]] = [:]
-        var threadMessages: [String: [Message]] = [:]
-        var chatArtifactCounts: [String: [String: Int]] = [:]
-        var chatArtifactVersions: [String: [String: Int]] = [:]
-        var artifactVersionsById: [String: Int] = [:]
-        var openFormProjects = Set<String>()
-        var blockedByProject: [String: AgentBlock] = [:]
-        var appMessagesByProject: [String: [Message]] = [:]
-        var made: [String: TaskMade] = [:]
-        var madeTitles: [String: Set<String>] = [:]
-        var appMessages: [Message] = []
-        var artifactCount = 0
-        var forms: [String: Message] = [:]
-
-        for m in snap.messages {
-            if m.role == "form" { forms[m.id] = m }
-            if m.role == "artifact" {
-                artifactCount += 1
-                if Apps.isApp(m) { appMessages.append(m) }
-            }
-            if let tid = m.taskId {
-                switch m.role {
-                case "assistant":
-                    made[tid, default: TaskMade()].chars += m.text.count
-                    if !m.isProgressNote {
-                        made[tid, default: TaskMade()].replies += 1
-                        made[tid, default: TaskMade()].lastReplyAt = m.at
-                    }
-                case "user": made[tid, default: TaskMade()].chars += m.text.count
-                case "artifact": madeTitles[tid, default: []].insert(m.text)
-                case "image": made[tid, default: TaskMade()].images += 1
-                default: break
-                }
-            }
-            // Partition into lead chat or task chat
-            if let tid = m.taskId {
-                let key = "t:" + tid
-                chatMessages[key, default: []].append(m)
-                if m.role == "artifact" {
-                    let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
-                    chatArtifactCounts[key, default: [:]][m.text] = v
-                    chatArtifactVersions[key, default: [:]][m.id] = v
-                    artifactVersionsById[m.id] = v
-                }
-                if let thId = tasksById[tid]?.threadId {
-                    threadMessages[thId, default: []].append(m)
-                }
-            } else if let thId = m.threadId, !thId.isEmpty {
-                threadMessages[thId, default: []].append(m)
-            } else {
-                // Lead chat: exclude hidden thread-task cards, and a turn that only started tasks (their cards say so).
-                let hiddenCard = m.role == "card" && m.cardTaskId.flatMap { tasksById[$0] }?.threadId != nil
-                if !hiddenCard && m.quiet != true {
-                    let key = "p:" + m.projectId
-                    chatMessages[key, default: []].append(m)
-                    if m.role == "artifact" {
-                        let v = (chatArtifactCounts[key]?[m.text] ?? 0) + 1
-                        chatArtifactCounts[key, default: [:]][m.text] = v
-                        chatArtifactVersions[key, default: [:]][m.id] = v
-                        artifactVersionsById[m.id] = v
-                    }
-                    if m.role == "form" && m.form?.status == "open" {
-                        openFormProjects.insert(m.projectId)
-                    }
-                    if let blk = m.blocked {
-                        blockedByProject[m.projectId] = blk
-                    }
-                }
-            }
-            if Apps.isApp(m) && (m.groupId ?? "").isEmpty && !(m.attachments ?? []).isEmpty {
-                appMessagesByProject[m.projectId, default: []].append(m)
+        // What the messages give (Facts): from the index before with this change put in when the change is a plain one
+        // (a reply growing, a step, a new message), otherwise from one pass over every message.
+        var facts: Facts
+        if let old, let quick = Facts.patched(old, snap, tasksById: tasksById) {
+            facts = quick
+        } else {
+            facts = Facts.scan(snap, tasksById: tasksById, ownTasksByProject: ownTasksByProject)
+            if let old {
+                for (key, msgs) in facts.chatMessages { if let was = old.chatMessages[key], Facts.same(was, msgs) { facts.chatMessages[key] = was } }
             }
         }
+        let chatMessages = facts.chatMessages
+        let threadMessages = facts.threadMessages
+        let chatArtifactVersions = facts.chatArtifactVersions
+        let artifactVersionsById = facts.artifactVersionsById
+        let openFormProjects = facts.openFormProjects
+        let blockedByProject = facts.blockedByProject
+        let appMessagesByProject = facts.appMessagesByProject
+        let made = facts.made
+        let appMessages = facts.appMessages
+        let artifactCount = facts.artifactCount
+        let forms = facts.forms
+        let chatThreads = facts.chatThreads
+        let chatSent = facts.chatSent
 
         // Pull requests by task: its own and the ones it pushed to, open ones first, closed ones left out.
         var prsByTask: [String: [PullRequest]] = [:]
@@ -426,32 +658,43 @@ final class StateIndex {
         }
         var taskData: [String: Computed.TaskData] = [:]
         for t in snap.tasks {
-            var m = made[t.id] ?? TaskMade()
-            m.artifacts = madeTitles[t.id]?.count ?? 0
-            taskData[t.id] = Computed.TaskData(task: t, made: m, prs: sorted(prsByTask[t.id] ?? []))
-        }
-
-        // A bot's chat works like a group: work hangs under the message of yours that asked for it, so its card leaves the list.
-        var chatThreads: [String: [String: [String]]] = [:]
-        var chatSent: [String: [String: String]] = [:]
-        for p in snap.projects {
-            let key = "p:" + p.id
-            guard let msgs = chatMessages[key] else { continue }
-            let bt = BotThreads.layout(msgs, tasks: ownTasksByProject[p.id] ?? [])
-            guard !bt.under.isEmpty else { continue }
-            chatThreads[key] = bt.under
-            if !bt.sent.isEmpty { chatSent[key] = bt.sent }
-            chatMessages[key] = msgs.filter { !bt.hidden.contains($0.id) }
+            taskData[t.id] = Computed.TaskData(task: t, made: made[t.id] ?? TaskMade(), prs: sorted(prsByTask[t.id] ?? []))
         }
 
         // The chats you have opened, laid out as their screens draw them.
         var chatLooks: [String: ChatLook] = [:]
+        var lookBusy: [String: Bool] = [:]
+        var looksKept = Set<String>()
         for key in looks where ChatLook.isChat(key) {
             let id = String(key.dropFirst(2))
             // A chat whose task or bot is gone has no look: its screen says it was removed.
             guard key.hasPrefix("t:") ? tasksById[id] != nil : projectsById[id] != nil else { continue }
             let busy = ChatLook.busy(key, task: tasksById[id], project: projectsById[id])
-            chatLooks[key] = ChatLook.make(chatMessages[key] ?? [], busy: busy, threadsUnder: key.hasPrefix("p:") ? chatThreads[key] ?? [:] : nil)
+            let under = key.hasPrefix("p:") ? chatThreads[key] ?? [:] : nil
+            let msgs = chatMessages[key] ?? []
+            // A bot's own chat lays out its work, news and routine runs from its tasks too (CrewChat).
+            let crewTasks = key.hasPrefix("p:") ? ownTasksByProject[id] ?? [] : nil
+            lookBusy[key] = busy
+            // Nothing it is made from changed: the look before, as it is. Its tasks can change without its messages
+            // (a routine run gone quiet, a question answered), so the bot chat's layout is worked out again.
+            if let old, let look = old.chatLooks[key], old.lookBusy[key] == busy, let was = old.chatMessages[key], Facts.sameList(was, msgs),
+               (key.hasPrefix("p:") ? old.chatThreads[key] ?? [:] : nil) == under {
+                let crew = crewTasks.map { ChatLook.crew(msgs, look: look, tasks: $0, under: under ?? [:], before: ChatLook.Before(raw: msgs, look: look, threadsUnder: under, differs: msgs.count)) }
+                if crew == look.crew {
+                    chatLooks[key] = look
+                    looksKept.insert(key)
+                } else {
+                    var changed = look
+                    changed.crew = crew
+                    chatLooks[key] = changed
+                }
+                continue
+            }
+            var before: ChatLook.Before?
+            if let old, let look = old.chatLooks[key], let raw = old.chatMessages[key] {
+                before = ChatLook.Before(raw: raw, look: look, threadsUnder: key.hasPrefix("p:") ? old.chatThreads[key] ?? [:] : nil, differs: facts.changedFrom[key])
+            }
+            chatLooks[key] = ChatLook.make(msgs, busy: busy, threadsUnder: under, tasks: crewTasks, from: before)
         }
 
         // Unseen notes by project (matches MemorySummary)
@@ -467,8 +710,23 @@ final class StateIndex {
             let pOwnTasks = ownTasksByProject[p.id] ?? []
             let pAllTasks = allTasksByProject[p.id] ?? []
             let leadMsgs = chatMessages["p:" + p.id] ?? []
-            let leadUnread = Unread.lead(p, leadMsgs)
-            let taskUnread = pOwnTasks.filter { Unread.task($0) }.count
+            // Counted again only when the chat or when you last saw it changed.
+            let leadUnread: Int
+            // A chat that changed shape (CrewChat.chatShape) counts what its work said differently: counted afresh.
+            let plainChat = CrewChat.chatShape(p) == .plain
+            let sameShape = old?.projects[p.id].map { (CrewChat.chatShape($0.project) == .plain) == plainChat } ?? false
+            if sameShape, let was = old?.projects[p.id], was.project.seenAt == p.seenAt, let list = old?.chatMessages["p:" + p.id], Facts.sameList(list, leadMsgs) {
+                leadUnread = was.leadUnread
+            } else if sameShape, let was = old?.projects[p.id], was.project.seenAt == p.seenAt, let list = old?.chatMessages["p:" + p.id],
+                      let from = facts.changedFrom["p:" + p.id], from <= list.count, from <= leadMsgs.count {
+                // The same up to `from`: only the ends are counted, the old one taken off and the new one put on.
+                let after = Unread.speaker(p, leadMsgs, before: from)
+                leadUnread = was.leadUnread - Unread.lead(p, list[from...], after: after) + Unread.lead(p, leadMsgs[from...], after: after)
+            } else {
+                leadUnread = Unread.lead(p, leadMsgs)
+            }
+            // A plain chat has no task to open: what its work said counted above, as a reply.
+            let taskUnread = plainChat ? 0 : pOwnTasks.filter { Unread.task($0) }.count
             let busy = p.leadBusy || pAllTasks.contains { $0.busy || $0.status == "working" }
             let blocked = blockedByProject[p.id]
             let needs = pOwnTasks.contains { $0.status == "needs" }
@@ -500,7 +758,8 @@ final class StateIndex {
         var threadData: [String: Computed.ThreadData] = [:]
         for th in snap.threads {
             threadsByGroup[th.groupId, default: []].append(th)
-            let thMsgs = threadMessages[th.id] ?? []
+            var thMsgs = threadMessages[th.id] ?? []
+            if let was = old?.threads[th.id]?.messages, was == thMsgs { thMsgs = was }
             let thTasks = tasksByThread[th.id] ?? []
             let unread = Groups.unread(th, thMsgs)
             var seenPrs = Set<String>()
@@ -541,7 +800,7 @@ final class StateIndex {
         let workingCount = ownTasks.filter { $0.status == "working" }.count + snap.projects.filter(\.leadBusy).count
         let readyCount = ownTasks.filter { $0.status == "ready" }.count
 
-        return Computed(
+        var out = Computed(
             tasks: taskData,
             appMessages: appMessages,
             artifactCount: artifactCount,
@@ -564,8 +823,13 @@ final class StateIndex {
             ownTasks: ownTasks,
             crew: snap.projects.map(BotFace.init),
             board: TaskSheetLook.entries(ownTasks),
-            searchRev: searchRev(snap, ownTasks: ownTasks)
+            searchRev: searchRev(snap, ownTasks: ownTasks, said: facts.said)
         )
+        out.facts = facts
+        out.lookBusy = lookBusy
+        out.looksKept = looksKept
+        out.keptFrom = old?.facts.rev ?? 0
+        return out
     }
 
     /// Which parts of a new index differ from the one before it, found off the main thread (StateIndex.touched), so
@@ -576,6 +840,8 @@ final class StateIndex {
         var base: Int
         var tasks: Set<String> = []
         var chats: Set<String> = []
+        /// The chats whose look differs: the main thread takes those as they are, without comparing every row again.
+        var looks: Set<String> = []
         var projects: Set<String> = []
         var groups: Set<String> = []
         var threads: Set<String> = []
@@ -593,10 +859,14 @@ final class StateIndex {
         var t = Touched(base: base)
         for (id, data) in new.tasks where old.tasks[id] != data { t.tasks.insert(id) }
         for (key, msgs) in new.chatMessages
-        where old.chatMessages[key] != msgs || old.chatArtifactVersions[key] != new.chatArtifactVersions[key] || old.chatThreads[key] != new.chatThreads[key] || old.chatSent[key] != new.chatSent[key] {
+        where !Facts.same(old.chatMessages[key] ?? [], msgs) || old.chatMessages[key] == nil || old.chatArtifactVersions[key] != new.chatArtifactVersions[key] || old.chatThreads[key] != new.chatThreads[key] || old.chatSent[key] != new.chatSent[key] {
             t.chats.insert(key)
         }
-        for (key, look) in new.chatLooks where old.chatLooks[key] != look { t.chats.insert(key) }
+        // A look taken over from `old` as it was is the same without comparing its rows.
+        for (key, look) in new.chatLooks where !(new.looksKept.contains(key) && new.keptFrom == old.facts.rev && old.chatLooks[key] != nil) && old.chatLooks[key] != look {
+            t.chats.insert(key)
+            t.looks.insert(key)
+        }
         for (id, data) in new.projects where old.projects[id] != data { t.projects.insert(id) }
         for (id, data) in new.groups where old.groups[id] != data { t.groups.insert(id) }
         for (id, data) in new.threads where old.threads[id] != data { t.threads.insert(id) }
@@ -614,6 +884,10 @@ final class StateIndex {
     /// With `touched` (and nothing applied since it was worked out), only the parts it names are looked at.
     func apply(_ c: Computed, touched given: Touched? = nil) {
         let only = given.flatMap { $0.base == generation ? $0 : nil }
+        // The index before is let go off the main thread: freeing a long chat's lists here took as long as the chat.
+        // A moment later, so whoever still holds it for this update (AppStore.fetchState) has let go first, and the
+        // last hold, the one that frees it, is this one.
+        if let old = last { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { _ = old } }
         last = c
         generation += 1
         if only?.globals ?? true { applyGlobals(c) }
@@ -637,7 +911,7 @@ final class StateIndex {
         // Update only existing or newly populated chat slices
         for (key, msgs) in c.chatMessages where only?.chats.contains(key) ?? true {
             let slice = chat(key)
-            if slice.messages != msgs { slice.messages = msgs }
+            if !Facts.same(slice.messages, msgs) { slice.messages = msgs }
             let vers = c.chatArtifactVersions[key] ?? [:]
             if slice.artifactVersions != vers { slice.artifactVersions = vers }
             let under = c.chatThreads[key] ?? [:]
@@ -646,7 +920,14 @@ final class StateIndex {
             if slice.threadsSent != sent { slice.threadsSent = sent }
         }
         for (key, look) in c.chatLooks where only?.chats.contains(key) ?? true {
-            chat(key).take(look)
+            // Found to differ off the main thread: taken as it is. Comparing a long chat's rows, notes and marks
+            // here again held the main thread for as long as the chat was (half a second at 100,000 messages).
+            // One that doesn't differ is already in place (unless the chat has none yet).
+            if let only {
+                if only.looks.contains(key) || chat(key).look == nil { chat(key).set(look) }
+            } else {
+                chat(key).take(look)
+            }
         }
         if gone {
             for (key, slice) in chats where c.chatMessages[key] == nil {
@@ -669,6 +950,8 @@ final class StateIndex {
             if slice.ownStatuses != statuses { slice.ownStatuses = statuses }
             if slice.leadUnread != data.leadUnread { slice.leadUnread = data.leadUnread }
             if slice.totalUnread != data.totalUnread { slice.totalUnread = data.totalUnread }
+            let plain = CrewChat.chatShape(data.project) == .plain
+            if slice.plain != plain { slice.plain = plain }
             if slice.busy != data.busy { slice.busy = data.busy }
             if slice.needs != data.needs { slice.needs = data.needs }
             if slice.blocked != data.blocked { slice.blocked = data.blocked }

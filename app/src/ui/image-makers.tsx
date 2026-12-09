@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { HubModel, ImageMakersView, InstallStep, LocalModelView } from '../shared/types';
 import type { Ctx } from './App';
-import { api } from './api';
+import { api, isUnreachable } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
 import { confirmFirst, onMenu, openMenu } from './menu';
 import { MainAgentsSection, connectAgent } from './agents';
-import { PlanUsageGroups } from './usage';
-import type { SettingsSection } from './settings';
 import { Foam } from './surf';
 import { SHOW_IN_FINDER, MAC } from './platform';
 
 /**
- * Settings, Agents and models. Models agents can use, by kind; images is the first kind:
+ * Settings > AI. Models agents can use, by kind; images is the first kind:
  * who draws when an agent calls make_image. OpenAI, models installed on
  * this Mac (with a browser to find them), and your own servers. One is the Default; a project
  * can pick another in its settings.
@@ -37,10 +35,31 @@ export function fits(v: { memoryGB: number | null; bytes: number }, mac: ImageMa
   return { mem, disk, ok: mem !== false && disk };
 }
 
+/** How long the page waits for the server before it says so, instead of showing the loading foam forever. */
+export const MAKERS_TIMEOUT_MS = 15_000;
+/** While it couldn't load, it tries again by itself this often (the server may be starting again). */
+export const MAKERS_RETRY_MS = 5_000;
+
 function useMakers() {
   const [view, setView] = useState<ImageMakersView | null>(null);
-  const load = () => api<ImageMakersView>('GET', '/api/image-makers').then(setView).catch(() => undefined);
+  const [error, setError] = useState<string | null>(null);
+  const load = () =>
+    api<ImageMakersView>('GET', '/api/image-makers', undefined, { timeoutMs: MAKERS_TIMEOUT_MS })
+      .then((v) => (setView(v), setError(null)))
+      .catch((e: Error) =>
+        setError(
+          isUnreachable(e)
+            ? "Can't reach Surfers' background server, so this page couldn't load. It starts again by itself, and this page tries again every few seconds."
+            : e.message || "Couldn't load AI.",
+        ),
+      );
   useEffect(() => void load(), []);
+  // Nothing to show yet and it failed: keep trying quietly, so it fills in as soon as the server answers.
+  useEffect(() => {
+    if (!error || view) return;
+    const t = setTimeout(load, MAKERS_RETRY_MS);
+    return () => clearTimeout(t);
+  }, [error, view]);
   // Installs move on in the background: check every second while one runs.
   const busy = view?.local.some((m) => m.state === 'installing');
   useEffect(() => {
@@ -48,20 +67,16 @@ function useMakers() {
     const t = setInterval(load, 1000);
     return () => clearInterval(t);
   }, [busy]);
-  return { view, setView, load };
+  return { view, setView, load, error };
 }
 
-export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; section?: SettingsSection; onSection?: (s: SettingsSection) => void }) {
-  const { view, setView } = useMakers();
-  const [tab, setTab] = useState<'ai' | 'usage' | 'images'>(section === 'usage' ? 'usage' : 'ai');
+export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
+  const { view, setView, load, error } = useMakers();
+  const [tab, setTab] = useState<'ai' | 'images'>('ai');
   const [page, setPage] = useState<'list' | 'browse'>('list');
   const [install, setInstall] = useState<LocalModelView | null>(null);
   const [addServer, setAddServer] = useState(false);
   const wasBusy = useRef(false);
-  useEffect(() => {
-    if (section === 'usage') setTab('usage');
-    else if (section === 'models') setTab((t) => (t === 'usage' ? 'ai' : t));
-  }, [section]);
   // When an install ends, the rest of the app hears about the new maker.
   useEffect(() => {
     const busy = !!view?.local.some((m) => m.state === 'installing');
@@ -69,49 +84,38 @@ export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; sec
     wasBusy.current = busy;
   }, [view]);
 
-  const selectTab = (next: 'ai' | 'usage' | 'images') => {
-    setTab(next);
-    onSection?.(next === 'usage' ? 'usage' : 'models');
-  };
+  const selectTab = (next: 'ai' | 'images') => setTab(next);
   const subtabs = ctx.acc.images ? (
-    <div className="set-subtabs" role="tablist" aria-label="Connected AIs and plan usage">
+    <div className="set-subtabs" role="tablist" aria-label="Connected AIs and image models">
       <button type="button" role="tab" aria-selected={tab === 'ai'} className={tab === 'ai' ? 'on' : ''} onClick={() => selectTab('ai')} data-settings-tab="ai">
         Connected AIs
       </button>
-      <button type="button" role="tab" aria-selected={tab === 'usage'} className={tab === 'usage' ? 'on' : ''} onClick={() => selectTab('usage')} data-settings-tab="usage">
-        Plan usage
+      <button type="button" role="tab" aria-selected={tab === 'images'} className={tab === 'images' ? 'on' : ''} onClick={() => selectTab('images')} data-settings-tab="images">
+        Image models
       </button>
-      {ctx.acc.images && (
-        <button type="button" role="tab" aria-selected={tab === 'images'} className={tab === 'images' ? 'on' : ''} onClick={() => selectTab('images')} data-settings-tab="images">
-          Image models
-        </button>
-      )}
     </div>
   ) : null;
 
-  if (tab === 'usage') {
+  if (!view) {
     return (
-      <div className="set-detail" data-image-makers>
+      <div className="set-detail">
         <div className="set-narrow">
-          <div className="im-title">
-            <div>
-              <h2 className="set-h">AI &amp; Usage</h2>
-              <p className="set-intro">Connected AIs, default models, and live plan usage limits.</p>
+          <h2 className="set-h">AI</h2>
+          {subtabs}
+          {error ? (
+            <div className="set-load-err" role="alert" data-makers-error>
+              <p className="au-err">{error}</p>
+              <button type="button" className="btn" onClick={() => void load()}>
+                Try again
+              </button>
             </div>
-          </div>
-          {subtabs || (
-            <button type="button" className="set-back" onClick={() => selectTab('ai')}>
-              <Icon name="back" size={14} />
-              Connected AIs
-            </button>
+          ) : (
+            <Foam />
           )}
-          <PlanUsageGroups ctx={ctx} showEmpty />
         </div>
       </div>
     );
   }
-
-  if (!view) return <div className="set-detail"><div className="set-narrow"><h2 className="set-h">AI &amp; Usage</h2>{subtabs}<Foam /></div></div>;
   const act = (fn: () => Promise<ImageMakersView>) => ctx.run(async () => (setView(await fn()), await ctx.refreshAcc()));
   const sheets = (
     <>
@@ -166,8 +170,8 @@ export function ImageMakersSettings({ ctx, section, onSection }: { ctx: Ctx; sec
       <div className="set-narrow">
         <div className="im-title">
           <div>
-            <h2 className="set-h">AI &amp; Usage</h2>
-            <p className="set-intro">Connected AIs, default models, and live plan usage limits.</p>
+            <h2 className="set-h">AI</h2>
+            <p className="set-intro">Connect your AIs and pick their default models. How much each one has used is under Usage.</p>
           </div>
           {ctx.acc.images && tab === 'images' && !view.localUnsupported && (
             <button className="btn small" onClick={() => setPage('browse')} data-browse>Browse models…</button>
@@ -380,7 +384,7 @@ function Browse({ view, onBack, onInstall, onServer }: { view: ImageMakersView; 
   return (
     <div className="set-detail im-browse" data-model-browser>
       <div className="im-head">
-        <button className="btn small quiet" onClick={onBack}><Icon name="back" size={13} /> Agents and models</button>
+        <button className="btn small quiet" onClick={onBack}><Icon name="back" size={13} /> AI</button>
         <h2 className="set-h">Browse models</h2>
         <span className="faint" style={{ fontSize: 13 }}>{view.mac.memoryGB} GB memory · {gb(view.mac.freeBytes)} free</span>
       </div>
@@ -477,7 +481,7 @@ function ModelDetail({ m, mac, via, onInstall }: { m: LocalModelView; mac: Image
         {m.state === 'ready' ? (
           <span className="im-ok" style={{ fontSize: 14 }}><Icon name="check" size={13} sw={2.2} /> Installed</span>
         ) : m.state === 'installing' ? (
-          <span className="faint" style={{ fontSize: 14 }}>Installing. Progress is under Agents and models.</span>
+          <span className="faint" style={{ fontSize: 14 }}>Installing. Progress shows on the Image models page.</span>
         ) : (
           <button className="btn small" disabled={!any} onClick={onInstall} data-install-open>{m.state === 'none' ? 'Install…' : 'Resume…'}</button>
         )}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { backdropRef } from './backdrop';
 import type { AgentId, Group as GroupChat, Message, Project } from '../shared/types';
 import { AGENT_IDS, agentLabel } from '../shared/types';
 import type { Ctx } from './App';
@@ -81,7 +82,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
         computer: { label: 'Computer', words: 'open view tab sandbox browser', icon: 'screen' },
       };
       out.push({ id: 'view-chat', group: 'Go to', label: 'Chat', words: 'open view tab', icon: <Icon name="chat" size={16} />, run: () => onView('chat') });
-      for (const t of panelTabs()) {
+      for (const t of panelTabs(project || undefined)) {
         const g = goTab[t];
         out.push({ id: 'view-' + t, group: 'Go to', label: g.label, words: g.words, icon: <Icon name={g.icon} size={16} />, run: () => onView(t) });
       }
@@ -89,7 +90,8 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
       out.push({ id: 'view-memory', group: 'Go to', label: 'Memory', words: 'open view notes remember', icon: <Icon name="memory" size={16} />, run: () => ctx.openMemory() });
     }
     const set = (id: string, label: string, words: string, section: Parameters<Ctx['openSettings']>[0]) => out.push({ id, group: 'Settings', label, words, hint: 'Settings', icon: <Icon name="settings" size={16} />, run: () => ctx.openSettings(section) });
-    set('default-ai', 'AI & Usage', 'agent model claude chatgpt grok gemini usage limits', 'models');
+    set('default-ai', 'AI', 'agent model claude chatgpt grok gemini', 'models');
+    set('usage', 'Usage', 'plan limits tokens cost spend quota reset claude chatgpt antigravity', 'usage');
     out.push({ id: 'connect', group: 'Settings', label: 'Connect an AI', words: 'agent plan api key sign in claude chatgpt grok gemini', hint: 'Settings', icon: <Icon name="plug" size={16} />, run: () => ctx.openSettings('models') });
     set('your-account', 'Account & Devices', 'google sign in sign out account iphone phone github', 'accounts');
     set('mcp', 'Apps', 'mcp servers tools import connectors apps', 'mcp');
@@ -125,7 +127,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
   };
   let last = '';
   return (
-    <div className="backdrop pal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdropRef} className="backdrop pal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="pal" role="dialog" aria-modal="true" aria-label="Search">
         <div className="pal-in">
           <Icon name="search" size={16} />

@@ -106,7 +106,7 @@ export function proxyUpgrade(req: http.IncomingMessage, socket: Duplex, head: Bu
 }
 
 export function refuse(socket: Duplex, status = 403) {
-  socket.end(`HTTP/1.1 ${status} ${status === 403 ? 'Forbidden' : 'Not Found'}\r\nConnection: close\r\n\r\n`);
+  socket.end(`HTTP/1.1 ${status} ${status === 403 ? 'Forbidden' : status === 400 ? 'Bad Request' : 'Not Found'}\r\nConnection: close\r\n\r\n`);
 }
 
 /** The noVNC page for a ticket, relative to whichever server serves /sbx. */

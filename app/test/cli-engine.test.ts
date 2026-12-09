@@ -54,7 +54,7 @@ describe('cliArgs', () => {
 
   it('adds the pre-check hook only when asked', () => {
     const plain = JSON.parse(cliArgs(request(), {}).at(-1)!);
-    expect(plain).toEqual({ showThinkingSummaries: true });
+    expect(plain).toEqual({ showThinkingSummaries: true, attribution: { commit: '', pr: '' } });
     const a = cliArgs(request({ permissionMode: 'auto' }), {}, { url: 'http://127.0.0.1:1/surfers-tools/x/pre-check', headers: { 'x-surfers-tools': 's' } });
     expect(a[a.indexOf('--permission-mode') + 1]).toBe('auto');
     expect(JSON.parse(a.at(-1)!).hooks.PreToolUse[0].hooks[0]).toMatchObject({ type: 'http', url: 'http://127.0.0.1:1/surfers-tools/x/pre-check' });
@@ -76,7 +76,7 @@ describe('claudeEnv', () => {
 
 describe('friendlyError', () => {
   it('points to sign-in when Claude Code is signed out', () => {
-    expect(friendlyError('Not logged in · Please run /login')).toMatch(/isn't signed in/);
+    expect(friendlyError('Not logged in · Please run /login')).toMatch(/Your Claude sign-in expired/);
     expect(friendlyError('something else broke')).toBe('something else broke');
   });
 });
@@ -111,6 +111,29 @@ describe('CliEngine with a stand-in claude', () => {
     expect(tt.size).toBe(0);
   });
 
+  it("keeps the turn's key and MCP secrets off the command line: in files only you can read, removed after the turn", async () => {
+    const mcpServers = { grafana: { type: 'http', url: 'https://grafana.example/mcp', headers: { Authorization: 'Bearer SECRET-MCP-TOKEN' } } };
+    const req = request({ prompt: 'remember this', mcpServers: mcpServers as any, permissionMode: 'auto', preCheck: async () => undefined });
+    const res = await engine.run(req);
+    expect(res).toEqual({ sessionId: 'fake-session-1' });
+    const seen = JSON.parse(req.texts[0]);
+    // What any account on this Mac could read with ps: no MCP secret, no tools address or key, no settings with the hook's key.
+    const line: string = seen.given.join(' ');
+    expect(line).not.toContain('SECRET-MCP-TOKEN');
+    expect(line).not.toMatch(/x-surfers-tools|surfers-tools\/|mcpServers|PreToolUse/);
+    // Claude Code still got them, from the files.
+    expect(seen.args.join(' ')).toContain('SECRET-MCP-TOKEN');
+    expect(seen.args.join(' ')).toMatch(/x-surfers-tools/);
+    const files = Object.values(seen.files) as { path: string; mode: number; dirMode: number }[];
+    expect(Object.keys(seen.files).sort()).toEqual(['--append-system-prompt-file', '--mcp-config', '--settings']);
+    for (const f of files) {
+      if (!WIN) expect([f.mode, f.dirMode]).toEqual([0o600, 0o700]);
+      // Gone with the turn.
+      expect(fs.existsSync(f.path)).toBe(false);
+      expect(fs.existsSync(path.dirname(f.path))).toBe(false);
+    }
+  });
+
   it('logs where the first seconds of a turn went (M15)', async () => {
     const lines: string[] = [];
     const log = console.log;
@@ -139,7 +162,16 @@ describe('CliEngine with a stand-in claude', () => {
     process.env.FAKE_SIGNED_OUT = '1';
     const res = await engine.run(request());
     delete process.env.FAKE_SIGNED_OUT;
-    expect(res.error).toMatch(/isn't signed in/);
+    expect(res).toMatchObject({ error: expect.stringMatching(/Your Claude sign-in expired/), signIn: true });
+  });
+
+  it('flags an expired sign-in and leaves Claude Code\'s "OAuth token has expired" out of the chat', async () => {
+    process.env.FAKE_OAUTH_EXPIRED = '1';
+    const req = request();
+    const res = await engine.run(req);
+    delete process.env.FAKE_OAUTH_EXPIRED;
+    expect(res).toMatchObject({ error: expect.stringMatching(/Your Claude sign-in expired/), signIn: true });
+    expect(req.texts.join('')).not.toMatch(/OAuth token/);
   });
 
   it("passes on limit events and leaves Claude Code's limit notice out of the chat", async () => {

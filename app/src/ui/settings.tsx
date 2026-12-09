@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { backdropRef } from './backdrop';
 import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, NotifyPrefs, Project } from '../shared/types';
+import { AUTOFIX_TRIES } from '../shared/types';
 import { formatBytes } from '../shared/format';
 import type { Ctx } from './App';
 import { api } from './api';
@@ -7,6 +9,7 @@ import { useEscape } from './escape';
 import { Icon } from './ui';
 import { AccountsSection, ClaudeCodeUpdate } from './dialogs';
 import { ImageMakersSettings } from './image-makers';
+import { UsageSettings } from './usage-settings';
 import { ComputersSettings } from './computers';
 import { RoutinesSettings } from './routines';
 import { AboutSettings, DaemonUpdateNotice } from './app-update';
@@ -21,20 +24,22 @@ import { setTheme, themeMode, type ThemeMode } from './theme';
 
 export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
-type NavTab = 'general' | 'models' | 'mcp' | 'routines' | 'accounts' | 'advanced';
+type NavTab = 'general' | 'models' | 'usage' | 'mcp' | 'routines' | 'accounts' | 'advanced';
 
 const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <Icon name="sliders" size={16} /> },
-  { id: 'models', label: 'AI & Usage', icon: <Icon name="layers" size={16} /> },
+  { id: 'models', label: 'AI', icon: <Icon name="layers" size={16} /> },
+  { id: 'usage', label: 'Usage', icon: <Icon name="chart-column" size={16} /> },
   { id: 'mcp', label: 'Apps', icon: <Icon name="plug" size={16} /> },
   { id: 'routines', label: 'Routines', icon: <Icon name="clock" size={16} /> },
   { id: 'accounts', label: 'Account', icon: <Icon name="person" size={16} /> },
   { id: 'advanced', label: 'Advanced', icon: <Icon name="settings" size={16} /> },
 ];
 
-/** Maps any legacy or deep-linked SettingsSection onto one of the six sections. About lives under General. */
+/** Maps any legacy or deep-linked SettingsSection onto one of the seven sections. About lives under General. */
 function navOf(s: SettingsSection): NavTab {
-  if (s === 'usage' || s === 'models') return 'models';
+  if (s === 'models') return 'models';
+  if (s === 'usage') return 'usage';
   if (s === 'about' || s === 'general') return 'general';
   if (s === 'routines') return 'routines';
   if (s === 'devices' || s === 'accounts') return 'accounts';
@@ -45,12 +50,12 @@ function navOf(s: SettingsSection): NavTab {
 export const USE_BY_LABEL: Record<McpUseBy, string> = { all: 'All', tasks: 'Tasks only', lead: 'Chat only' };
 const RULE_LABEL: Record<McpToolRule, string> = { allow: 'Allow', ask: 'Ask', block: 'Block' };
 
-/** Settings: six sections on the left and a spacious single-column detail view on the right. */
+/** Settings: seven sections on the left and a spacious single-column detail view on the right. */
 export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: Ctx; section: SettingsSection; onSection: (s: SettingsSection) => void; onClose: () => void; closing?: boolean }) {
   useEscape(!closing, onClose);
   const activeTab = navOf(section);
   return (
-    <div className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdropRef} className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog setwin" role="dialog" aria-modal="true" aria-label="Settings">
         <Glide items="button" current="[aria-current]" className="set-nav" role="navigation" aria-label="Settings sections">
           <h1>Settings</h1>
@@ -85,7 +90,8 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
               </div>
             </Page>
           )}
-          {activeTab === 'models' && <ImageMakersSettings ctx={ctx} section={section} onSection={onSection} />}
+          {activeTab === 'models' && <ImageMakersSettings ctx={ctx} />}
+          {activeTab === 'usage' && <UsageSettings ctx={ctx} />}
           {activeTab === 'mcp' && <McpSettings ctx={ctx} />}
           {activeTab === 'routines' && (
             <Page title="Routines" intro="Work that runs on a schedule, without you starting it.">
@@ -187,6 +193,19 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
           ))}
         </div>
         <p className="set-note faint">To quiet one crew member, right-click it in the sidebar and pick Mute notifications.</p>
+      </div>
+      <div>
+        <div className="gcap"><span>Pull requests</span></div>
+        <div className="group">
+          <label className="grow" style={{ cursor: 'pointer' }}>
+            <span className="frow-name">
+              <b>Fix failing CI automatically</b>
+              <span>When a check fails on a crew member's pull request, they read the log, fix it and push. Up to {AUTOFIX_TRIES} tries per pull request.</span>
+            </span>
+            <input type="checkbox" className="cm-switch" aria-label="Fix failing CI automatically" checked={ctx.snap.settings?.prAutofix !== false} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { prAutofix: e.target.checked }))} />
+          </label>
+        </div>
+        <p className="set-note faint">To turn it off for one pull request, open its ⋯ menu in the PR panel.</p>
       </div>
     </>
   );

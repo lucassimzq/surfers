@@ -86,7 +86,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   // A task shows as a card, or as a thread under the message of yours that asked for it.
-  await page.locator('.task-card, .bthread').first().waitFor();
+  await page.locator('.task-card, .wrow').first().waitFor();
   await page.waitForTimeout(600);
   const sc = page.locator('[aria-label="Chat"] .scroll').first();
   const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30)))));
@@ -222,7 +222,7 @@ try {
   await page.waitForTimeout(2500);
   res.gapAfterSend = await gap();
   // The live line on a card stays one line however long it is.
-  res.liveLineHeights = await page.$$eval('.task-card .card-live, .bthread .bthread-live', (els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().height)))]);
+  res.liveLineHeights = await page.$$eval('.task-card .card-live, .wrow .wrow-ln.live', (els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().height)))]);
 } catch (e) { if (process.env.SHOTS) await browser.contexts()[0]?.pages()[0]?.screenshot({ path: path.join(process.env.SHOTS, 'chat-scroll-failed.png') }); throw e; } finally { await browser.close(); server.kill(); }
 console.log(JSON.stringify(res, null, 1));
 assert.ok(res.openGap <= 1, `opens at the end (${res.openGap}px off)`);

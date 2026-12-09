@@ -1,5 +1,5 @@
 /**
- * The main agents in Settings, Agents and models: is each one's program on this Mac, is it connected
+ * The main agents in Settings > AI: is each one's program on this Mac, is it connected
  * (a plan sign-in inside the program, or an API key in the Keychain), and which models it offers.
  *
  * Sign-ins always happen in the maker's own program: Codex opens OpenAI's page in your browser; Grok's
@@ -22,6 +22,7 @@ import type { OpenAIImages } from './openai.js';
 import type { ProgramInstalls } from './program-install.js';
 import type { SecretName, Secrets } from './secrets.js';
 import type { Store } from './store.js';
+import { fakeSignIn } from './sign-in-errors.js';
 
 /** The Keychain entry for each agent's API key. Codex shares OpenAI's with images. */
 /** Codex shares OpenAI's with images; Antigravity uses the same Gemini API key as Gemini. */
@@ -277,6 +278,26 @@ export interface AgentDeps {
   onConnection?(a: AgentId, via: ModelsVia): void;
   /** An agent's background status changed (sign-in finished/failed, or a models check finished with an error). */
   onChange?(a: AgentId): void;
+  /** Opens Claude Code's own sign-in (`claude auth login`, in Terminal). Sign in again from the chat uses it. */
+  claudeSignIn?(): Promise<void>;
+  /** Where sign-ins that stopped working are kept between launches (sign-ins-lost.json). */
+  lostFile?: string;
+}
+
+/** A sign-in that stopped working, and how the agent was connected when it did. */
+interface LostSignIn {
+  via: 'plan' | 'key';
+  at: number;
+}
+
+function readLost(file: string | undefined): Map<AgentId, LostSignIn> {
+  if (!file) return new Map();
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, LostSignIn>;
+    return new Map(Object.entries(raw).filter(([a, l]) => isAgent(a) && (l?.via === 'plan' || l?.via === 'key')) as [AgentId, LostSignIn][]);
+  } catch {
+    return new Map();
+  }
 }
 
 export class MainAgents {
@@ -299,11 +320,27 @@ export class MainAgents {
   private agyError?: string;
   /** Asks in flight, so two looks at once start one program. */
   private asking = new Map<AgentId, Promise<AgentModel[]>>();
+  /** Sign-ins that stopped working (expired, revoked, a refused key), until you sign in again or a turn works. */
+  private lost: Map<AgentId, LostSignIn>;
+  /** A sign-in started here for an agent whose sign-in was lost: once it finishes connected, the loss is over. */
+  private resigning = new Set<AgentId>();
   /** A fresh ask arrived while one was already in flight (e.g. connection changed mid-ask): ask once more after. */
   private askAgain = new Set<AgentId>();
 
   constructor(private d: AgentDeps) {
     this.models = d.fake ? new Map() : readAgentModels(d.modelsFile);
+    this.lost = d.fake ? new Map() : readLost(d.lostFile);
+  }
+
+  private saveLost() {
+    if (!this.d.lostFile || this.d.fake) return;
+    try {
+      fs.mkdirSync(path.dirname(this.d.lostFile), { recursive: true });
+      fs.writeFileSync(this.d.lostFile + '.tmp', JSON.stringify(Object.fromEntries(this.lost)));
+      renameOver(this.d.lostFile + '.tmp', this.d.lostFile);
+    } catch (e) {
+      console.log(`[agents] couldn't save sign-ins: ${(e as Error).message}`);
+    }
   }
 
   private saveModels() {
@@ -322,11 +359,18 @@ export class MainAgents {
    * different plan, moved to an API key, signed out). A connected agent is asked for its list in the background
    * when it has none or it's a few minutes old, so menus show only what your plan or key can use, as of now.
    */
-  private connected(a: AgentId, via: ModelsVia) {
+  private connected(a: AgentId, via: ModelsVia, unsure = false) {
     const prev = this.via.get(a);
     this.via.set(a, via);
     const changed = prev !== undefined && prev !== via;
     const got = this.models.get(a);
+    // A plan sign-in that went away by itself (not Sign out here, which sets via first): it expired or was revoked.
+    // Seen live (plan, then nothing) or across a restart (the saved list was read on the plan). Not while the
+    // program is missing, installing or broken: that says nothing about the sign-in.
+    if (!via && !unsure && (prev ?? got?.via) === 'plan' && !this.lost.has(a)) this.signInFailed(a, 'plan');
+    // Signed in again: seen go from nothing to connected (or, after a restart, a sign-in with no saved list, which
+    // is dropped when it goes). A turn that works clears it too (signInWorked).
+    if (via && this.lost.get(a)?.via === 'plan' && (prev === '' || (prev === undefined && !got))) this.clearLost(a);
     if (changed || (got && got.via !== via)) {
       if (got && got.via !== via) {
         for (const m of got.list) this.seen.set(a + ':' + m.id, m.label);
@@ -414,10 +458,32 @@ export class MainAgents {
     return (await this.view()).default;
   }
 
+  /**
+   * One agent's row. A sign-in that stopped working says so in the row (Sign-in expired) until you sign in again,
+   * while its own program's status says it's still waiting on that; the chat's card reads the same field.
+   */
   async one(a: AgentId, quick = false): Promise<AgentView> {
+    const v = await this.row(a, quick);
+    // Its own program still said "signed in" while turns failed (so nothing changed to see), and a sign-in started
+    // here has now finished connected: that's the new sign-in.
+    if (this.resigning.has(a) && !v.waiting && v.ready && v.plan) {
+      this.resigning.delete(a);
+      this.clearLost(a);
+    }
+    const lost = this.lost.get(a);
+    if (!lost) return v;
+    const out: AgentView = { ...v, expired: lost.via };
+    if (!v.waiting) {
+      out.line = lost.via === 'key' ? 'API key stopped working · update it to carry on' : 'Sign-in expired · sign in again to carry on';
+      out.tone = 'need';
+    }
+    return out;
+  }
+
+  private async row(a: AgentId, quick = false): Promise<AgentView> {
     const key = !!(await this.key(a));
-    const shown = (via: ModelsVia) => {
-      this.connected(a, via);
+    const shown = (via: ModelsVia, unsure = false) => {
+      this.connected(a, via, unsure);
       const models = this.modelsOf(a);
       const err = this.failed.get(a);
       return { id: a, key, models: models.list, modelsFrom: models.from, ...(this.asking.has(a) ? { modelsChecking: true } : {}), ...(err && via ? { modelsError: err } : {}) } as const;
@@ -425,7 +491,10 @@ export class MainAgents {
     const setup = this.d.installs?.state(a);
     if (a === 'claude') {
       const c = await this.d.claude(quick);
-      const out: AgentView = { ...shown(c.ready ? (c.plan ? 'plan' : 'key') : ''), installed: true, plan: c.plan, key: c.key, ready: c.ready, line: c.line, tone: c.tone, canPlan: true, canKey: true, waiting: c.waiting, retry: c.retry, broken: c.broken, error: c.error };
+      const out: AgentView = { ...shown(c.ready ? (c.plan ? 'plan' : 'key') : '', !!(c.broken || c.waiting || c.error)), installed: true, plan: c.plan, key: c.key, ready: c.ready, line: c.line, tone: c.tone, canPlan: true, canKey: true, waiting: c.waiting, retry: c.retry, broken: c.broken, error: c.error };
+      // Sign in again from the chat: Claude Code's sign-in is open in Terminal until it reports signed in again.
+      if (c.ready && !this.lost.has(a)) this.clearWait(a, 'sign-in');
+      if (!c.waiting && this.waitingFor(a) === 'sign-in') Object.assign(out, { waiting: 'sign-in', line: `Finish signing in, in ${TERMINAL}`, tone: 'work' });
       if (c.ready || !setup) return c.waiting === 'install' ? { ...out, progress: { percent: c.progress, since: c.since } } : out;
       return { ...out, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
     }
@@ -433,7 +502,7 @@ export class MainAgents {
       const v = await this.d.openai.view();
       const installed = v.codex.state === 'ready';
       const ready = v.chatgpt || key;
-      const base = shown(v.chatgpt ? 'plan' : key ? 'key' : '');
+      const base = shown(v.chatgpt ? 'plan' : key ? 'key' : '', !installed || v.signIn?.status === 'waiting');
       let line: string, tone: AgentView['tone'];
       if (v.signIn?.status === 'waiting') (line = 'Finish signing in, in your browser'), (tone = 'work');
       else if (v.codex.state === 'installing') (line = `Downloading Codex… ${v.codex.progress ?? 0}%`), (tone = 'work');
@@ -447,7 +516,7 @@ export class MainAgents {
       const plan = this.d.fake ? this.fakeState.grokPlan : await grokPlanSignedIn(bin, quick);
       if (plan) this.clearWait(a, 'sign-in');
       const waiting = this.waitingFor(a);
-      const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
+      const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '', !bin || waiting === 'sign-in');
       const version = bin ? (this.d.fake ? (process.env.SURFERS_FAKE_GROK_LEGACY === '1' && !this.d.installs?.fakeIsUpgraded('grok') ? '1.0.104' : '2.0.0') : grokVersion(bin)) : undefined;
       const legacy = isLegacyGrokVersion(version);
       const upgrade = legacy ? { label: 'Upgrade to Unified', note: `Grok CLI ${version} is on the legacy channel. Upgrade to Unified Grok Build (2.0) for multi-provider models.` } : undefined;
@@ -478,12 +547,12 @@ export class MainAgents {
     return (await this.find('agy')) || this.d.installs?.ownAgy();
   }
 
-  private async antigravityRow(key: boolean, shown: (via: ModelsVia) => Pick<AgentView, 'id' | 'key' | 'models' | 'modelsFrom' | 'modelsChecking' | 'modelsError'>, setup: AgentView['setup']): Promise<AgentView> {
+  private async antigravityRow(key: boolean, shown: (via: ModelsVia, unsure?: boolean) => Pick<AgentView, 'id' | 'key' | 'models' | 'modelsFrom' | 'modelsChecking' | 'modelsError'>, setup: AgentView['setup']): Promise<AgentView> {
     const a: AgentId = 'antigravity';
     const bin = await this.agyBin();
     const plan = this.d.fake ? this.fakeState.agyPlan : await agySignedIn();
     const signingIn = !!this.agySignIn;
-    const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '');
+    const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '', !bin || signingIn);
     const out = { ...base, installed: !!bin, plan, ready: !!bin && (plan || key), canPlan: true, canKey: true };
     if (!bin && setup) return { ...out, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
     if (signingIn) return { ...out, line: 'Finish signing in, in your browser', tone: 'work', waiting: 'sign-in' };
@@ -564,6 +633,7 @@ export class MainAgents {
   async signIn(a: AgentId): Promise<void> {
     // Clearing auth-failure pause lets the next refresh try again once sign-in finishes.
     this.authStopped.delete(a);
+    if (this.lost.has(a) && a !== 'claude') this.resigning.add(a);
     this.failStreak.delete(a);
     // Runs in the background: it may download Codex first. The row shows progress and any error.
     if (a === 'codex') return void this.d.openai.startSignIn().catch(() => undefined);
@@ -604,6 +674,7 @@ export class MainAgents {
   }
 
   async signOut(a: AgentId): Promise<void> {
+    this.signedOut(a);
     if (a === 'codex') return this.d.openai.signOut();
     if (a === 'grok') {
       grokAuthForget();
@@ -737,6 +808,73 @@ export class MainAgents {
   /** Every connected agent's list, asked again when due: run periodically so a Mac waking from sleep catches up too. */
   async checkAll(): Promise<void> {
     await this.view(true).catch(() => undefined);
+  }
+
+  // ---------- sign-ins that stopped working ----------
+
+  /** How the agent's sign-in stopped working ('plan' or 'key'), or nothing while it works. */
+  lostSignIn(a: AgentId): 'plan' | 'key' | undefined {
+    return this.lost.get(a)?.via;
+  }
+
+  /**
+   * A turn (or a status check) says the agent's sign-in no longer works. `via` defaults to how it's connected now.
+   * The row says Sign-in expired until you sign in again; model asks wait for that too.
+   */
+  signInFailed(a: AgentId, via?: 'plan' | 'key') {
+    const was = this.lost.get(a);
+    const how = via || (this.via.get(a) === 'key' ? 'key' : 'plan');
+    if (was?.via === how) return;
+    this.lost.set(a, { via: how, at: Date.now() });
+    this.authStopped.add(a);
+    this.saveLost();
+    this.d.onChange?.(a);
+  }
+
+  /** A turn on the agent worked: whatever was lost, the sign-in it has now is fine. */
+  signInWorked(a: AgentId) {
+    if (this.lost.has(a)) this.clearLost(a);
+  }
+
+  /** Forgets that the sign-in stopped working: you signed in again or changed the key. */
+  clearLost(a: AgentId) {
+    if (!this.lost.delete(a)) return;
+    this.authStopped.delete(a);
+    this.clearWait(a, 'sign-in');
+    this.saveLost();
+    this.d.onChange?.(a);
+    void this.refreshModels(a, true).catch(() => undefined);
+  }
+
+  /** You signed out here (or removed the key): not connected any more, which isn't an expired sign-in. */
+  signedOut(a: AgentId) {
+    this.via.set(a, '');
+    if (this.lost.delete(a)) this.saveLost();
+  }
+
+  /**
+   * Sign in again, from the chat's card, the model picker or Settings: the agent's own sign-in, with nothing in
+   * between (Claude Code's in Terminal, ChatGPT's and Google's in your browser, Grok Build's in Terminal).
+   * Gemini has only an API key, so that one is changed in the Connect sheet instead.
+   */
+  async signInAgain(a: AgentId): Promise<void> {
+    if (a === 'gemini' || this.lost.get(a)?.via === 'key') throw new Error(`${AGENTS[a].label} needs a new API key. Change it in Settings > AI.`);
+    if (a !== 'claude') return this.signIn(a);
+    this.authStopped.delete(a);
+    this.failStreak.delete(a);
+    if (this.d.fake) {
+      this.wait(a, 'sign-in');
+      setTimeout(() => {
+        fakeSignIn.expired.delete(a);
+        this.clearLost(a);
+        this.d.onChange?.(a);
+      }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 1500);
+      return;
+    }
+    if (!this.d.claudeSignIn) throw new Error('Sign in to Claude Code from Settings > AI.');
+    await this.d.claudeSignIn();
+    this.wait(a, 'sign-in');
+    this.d.onChange?.(a);
   }
 
   /** Can this agent take a turn now? Checked before each lead or bot turn, so a message waits instead of failing. */

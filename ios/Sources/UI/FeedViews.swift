@@ -12,39 +12,6 @@ extension EnvironmentValues {
 /// What the feeds call you: the captain of your crew of bots (the Mac's YOU_NAME in threads.tsx).
 let youName = "Captain"
 
-/// You, the captain, in a feed: a gray tabby cat in a captain's cap (the Mac's CaptainAvatar). Not one of the 12 bot cats,
-/// so bots can't pick it.
-struct YouFace: View {
-    var size: CGFloat = 28
-
-    var body: some View {
-        AvatarView(id: "captain", accessory: "sailor-cap", size: size)
-    }
-}
-
-/// A sender's face, name and time over the first of their messages in a row. The face sits in the 36pt gutter the
-/// messages under it leave on their left.
-struct FeedHead<Face: View>: View {
-    let name: String
-    var at: Double?
-    /// In a chat the centred stamp above already says the day, so the head says only the time.
-    var timeOnly = false
-    @ViewBuilder var face: Face
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            face.frame(width: 28, height: 28)
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-            if let at { Text(timeOnly ? Stamp.time(at) : Stamp.message(at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3) }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// How far a sender's messages sit from the left: the face and its gap.
-    static var indent: CGFloat { 36 }
-}
-
 /// Small pills under a task or thread, like reactions in a team chat: a question waiting on you, pull requests,
 /// artifacts, images, progress and a live computer. The card around them opens the work.
 struct CountPills: View {
@@ -150,7 +117,6 @@ struct RepliesLine: View {
                 Text("\(fresh)").font(.caption2.weight(.bold)).foregroundStyle(.white)
                     .padding(.horizontal, 6).frame(minHeight: 17).background(Theme.work, in: Capsule())
             }
-            if lastAt > 0 { Text(Stamp.message(lastAt)).foregroundStyle(Theme.ink3) }
             if !trailing { Spacer(minLength: 0) }
         }
         .font(.footnote)

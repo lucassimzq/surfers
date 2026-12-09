@@ -1,4 +1,5 @@
 import type { SetupState } from './setup.js';
+import type { PrText } from './pr-text.js';
 // Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -166,6 +167,10 @@ export interface Project {
   seenAt?: number;
   /** The sandbox computer its agents use: "local:<id>". Empty means the built-in browser only. */
   computer?: string;
+  /** My browser (experimental): sites the owner let this crew member use with their sign-ins, like "linkedin.com". */
+  browserSites?: string[];
+  /** Ego mode: the ids of the Ego Lite Task Spaces this crew member opened, so its Computer tab shows the right one (ego-watch.ts). */
+  egoSpaces?: number[];
   /** Ids of the MCP servers from Settings that this project's agents get. Missing means none. */
   mcp?: string[];
   /** How tasks run shell commands. Missing means DEFAULT_COMMANDS ('all'). */
@@ -340,6 +345,8 @@ export interface Question {
   computer?: { key: string; name: string; site?: string };
   /** Asked about a workflow step the task couldn't finish: its options include Skip this step. */
   step?: boolean;
+  /** For kind 'error': the task stopped because this AI's sign-in expired (or its key was refused). The card offers Sign in. */
+  signIn?: AgentId;
 }
 
 // ---------- forms ----------
@@ -474,6 +481,8 @@ export interface Task {
   modelWindow?: number;
   question?: Question;
   summary?: string;
+  /** The pull request description its agent wrote (open_pr, merge or finish), used for every pull request it opens. */
+  prText?: PrText;
   /** Old tasks only: every command was allowed for the rest of the task. New tasks use the project's allowCommands. */
   allowShell: boolean;
   /** Tools other than commands you allowed for the rest of this task ("Allow for this task"). */
@@ -691,6 +700,15 @@ export interface Message {
   handoff?: Handoff;
   /** For role 'assistant' in a lead or bot chat: this reply answers a request a task passed on. */
   fromTask?: { id: string; title: string };
+  /**
+   * For role 'assistant' in a crew's own chat: the crew telling you about work it started there (fromTask says which),
+   * written by the app, not the AI. 'done' when the work finished (text is its summary), 'ask' when it waits on you
+   * (ask: the question's id, or 'pick' when it waits on your pick of the options it showed). The chat draws an 'ask'
+   * with the question while it still waits (shared/crew-chat.ts). Never counts as unread: the task's own state does.
+   * 'said': in a plain chat (a crew with no repo, chatShape) there is no task to open, so text is what the task's turn
+   * ended on, in full; there 'said' and 'done' read as the crew's own replies and do count as unread.
+   */
+  news?: CrewNews;
   /** For role 'routine': a compact card in chat confirming a created or updated routine. */
   routine?: RoutineCardInfo;
   /** For role 'data': a write to this bot/project's live data store, with one-tap Undo. */
@@ -835,6 +853,15 @@ export type MessageDelivery = 'queued' | 'read';
 /** How the lead reached a task it didn't start (Message.cardSent): it reopened a Resolved one, or sent an open one a message. */
 export type CardSent = 'reopened' | 'sent';
 
+/**
+ * Message.news: the crew telling you its work is done, or waits on you. 'said': in a plain chat (shared/crew-chat.ts
+ * chatShape), what a task's turn ended on, in full, since there is no task to open.
+ */
+export interface CrewNews {
+  kind: 'done' | 'ask' | 'said';
+  ask?: string;
+}
+
 /** When a queued prompt should run: 'next' after the current turn, 'scheduled' at runAt, 'after_task' when another task finishes, or 'paused' until resumed. */
 export type QueuedPromptKind = 'next' | 'scheduled' | 'after_task' | 'paused';
 
@@ -921,7 +948,8 @@ export interface DataMutation {
  */
 export interface AgentBlock {
   agent: AgentId;
-  why: 'off' | 'limit' | 'error';
+  /** signin: its sign-in expired or its key was refused; the card offers Sign in, then Try again (never sends by itself). */
+  why: 'off' | 'limit' | 'error' | 'signin';
   resetAt?: number;
   /** For why 'error': plain-language error message shown in the recovery card. */
   error?: string;
@@ -1012,6 +1040,26 @@ export interface PrAutoMerge {
   paused?: string;
 }
 
+/** Most autofix tries a pull request gets in a row; the count starts over when its checks pass or you press Fix checks. */
+export const AUTOFIX_TRIES = 3;
+
+/**
+ * Autofix: a check failed on a pull request a task opened, and the task's agent was sent its logs to fix it and push.
+ * fixing: a turn is on it (or queued). pushed: it pushed a fix and checks run again. stopped: it gave up (why says
+ * why): too many tries, or the agent found nothing to fix in the code (a flaky test, a missing secret).
+ */
+export interface PrAutofix {
+  state: 'fixing' | 'pushed' | 'stopped';
+  /** Tries so far in this run, up to AUTOFIX_TRIES. */
+  tries: number;
+  /** The failing commit the last try was for: one try per commit, never two. */
+  sha?: string;
+  /** The checks that failed, by name. */
+  failed?: string[];
+  why?: string;
+  at: number;
+}
+
 /** Linked Surfers GitHub App installation on the Relay for instant E2E-sealed PR webhooks. */
 export interface GitHubAppInstallation {
   installationId: string;
@@ -1053,6 +1101,10 @@ export interface PullRequest {
   mergeable?: 'clean' | 'conflicts' | 'blocked' | 'unknown';
   /** Armed to merge automatically once all checks pass and the pull request is clean. */
   autoMerge?: PrAutoMerge;
+  /** Where autofix stands on it, while a run is on or just stopped. */
+  autofix?: PrAutofix;
+  /** You turned autofix off for this pull request (its ⋯ menu), whatever Settings says. */
+  autofixOff?: boolean;
   updatedAt: number;
   /** The app is asking the host about it right now: its card shows a spinner and "Checking…". */
   checking?: boolean;
@@ -1492,10 +1544,21 @@ export interface AppSettings {
   autoStartDocker?: boolean;
   /** How the Mac app updates itself (app-update.ts). Missing means 'download'. */
   appUpdates?: AppUpdateMode;
+  /** Experimental: My browser, a Chrome on this Mac with your sign-ins that crew can use (mac-browser.ts). */
+  myBrowser?: boolean;
+  /** Which browser My browser uses, by bundle id ("com.brave.Browser"). Missing means the first one found. */
+  myBrowserApp?: string;
+  /**
+   * My browser on Ego Lite: crew drive your everyday Ego Lite (its own sign-ins) with Ego's ego-browser CLI instead of
+   * Surfers' computer_ tools. Only counts while Ego Lite is the picked browser.
+   */
+  myBrowserEgoTools?: boolean;
   /** First-run setup: the one screen and the sidebar's ring (shared/setup.ts). */
   setup?: SetupState;
   /** Which things notify, on this computer and the phone. A missing one is on. */
   notify?: NotifyPrefs;
+  /** Fix failing CI automatically on pull requests crew opened (autofix). Missing means on. */
+  prAutofix?: boolean;
 }
 
 /** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */
@@ -1623,6 +1686,12 @@ export interface AgentView {
   modelsChecking?: boolean;
   /** Why its program couldn't be asked for the list, until an ask works. */
   modelsError?: string;
+  /**
+   * Its sign-in stopped working (expired, revoked, or signed out outside the app), or the AI refused its API key:
+   * 'plan' or 'key'. Kept until you sign in again (or change the key) or a turn on it works. The chat, the model
+   * picker and Settings offer Sign in right there.
+   */
+  expired?: 'plan' | 'key';
 }
 
 export interface AgentsView {
@@ -1789,7 +1858,7 @@ export interface OpenAIView {
   signIn?: { status: 'waiting'; url?: string } | { status: 'error'; error: string };
 }
 
-/** One image maker in Settings, Agents and models: OpenAI, a model on this Mac, or your own server. */
+/** One image maker in Settings > AI: OpenAI, a model on this Mac, or your own server. */
 export interface ImageMakerView {
   /** 'openai', 'local:<model id>' or 'server:<id>'. */
   id: string;
@@ -2162,8 +2231,17 @@ export interface SandboxView {
   name: string;
   image: SandboxImage;
   imageName?: string;
-  /** 'local' (Docker on this Mac) or 'remote' (BYO VPS or Surfers Cloud paired via Relay). */
-  location?: 'local' | 'remote';
+  /** 'local' (Docker on this Mac), 'remote' (BYO VPS or Surfers Cloud paired via Relay), or 'mac' (My browser: Chrome on this Mac). */
+  location?: 'local' | 'remote' | 'mac';
+  /** My browser: which browser it runs, like "Google Chrome", and its bundle id. */
+  browser?: string;
+  browserId?: string;
+  /** My browser: the Chromium browsers on this Mac it can use; tested ones are known to work. */
+  browsers?: { id: string; name: string; version?: string; tested?: boolean }[];
+  /** My browser: its profile exists, so sign-ins may be saved in it. */
+  signedIn?: boolean;
+  /** My browser on Ego Lite with "Use Ego's own tools" on: crew drive your everyday Ego Lite with its ego-browser CLI, not Surfers' screen. */
+  egoTools?: boolean;
   /** Rough region reported by the Relay for a remote server, like "Frankfurt, DE". */
   place?: string;
   /** For remote servers waiting for approval: the 2-digit E2E key verification number. */
@@ -2208,6 +2286,8 @@ export interface ComputersView {
   remote?: SandboxView[];
   /** True when this Mac is signed in to Surfers and can mint pairing codes for remote servers. */
   relaySignedIn?: boolean;
+  /** My browser (experimental), when it is turned on in Settings. */
+  mac?: SandboxView;
 }
 /** A device on your account, as Settings, Devices lists it. */
 export interface RelayDeviceView {
@@ -2276,10 +2356,6 @@ export interface RelayView {
   /** Something to say: a sign-in that didn't finish, or another copy of the app took over. */
   problem?: string;
   devices: RelayDeviceView[];
-}
-export interface SandboxScreenView {
-  /** The noVNC page to show, with the ticket and password in it. */
-  url: string;
 }
 
 /**

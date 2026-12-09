@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e lifecycle-e2e usage-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e server-down-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -158,6 +158,9 @@ local-models-e2e: build ## Image models on this Mac on the fake engine: browse, 
 devices-e2e: build ## Sandboxes end to end: real Docker, screen, agents using it (needs Docker, Playwright)
 	cd $(APP) && node test/computers-e2e.mjs
 
+my-browser-e2e: build ## My browser (experimental): turn it on, give it to crew, open it, live pane (needs Chrome, Playwright; Chrome runs headless)
+	cd $(APP) && node test/my-browser-e2e.mjs
+
 offline-e2e: build ## Sandboxes stay listed as Offline when Docker or OrbStack is closed, with a stand-in docker (needs Playwright, no Docker)
 	cd $(APP) && node test/sandbox-offline-e2e.mjs
 
@@ -197,6 +200,9 @@ chat-jump-e2e: build ## Jumps to old messages in a long chat land on them: ⌘K 
 speed-e2e: build ## How fast a made-up 520-message chat feels: opening it, animations left running, idle frames, typing, typing while changes arrive; loose budgets, SPEED_STRICT=0 only prints; WebKit (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/speed-e2e.mjs
 
+scale-e2e: build ## A made-up chat of 100,000 messages feels like one of 1,000: loading, opening, scrolling up, sending, a reply coming in, and the server's own answers; SIZES=1000,10000,100000, SCALE_STRICT=0 only prints; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/scale-e2e.mjs
+
 chat-scroll-e2e: build ## The chat keeps your place while you read further up and tasks report back, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/chat-scroll-e2e.mjs
 
@@ -209,7 +215,10 @@ choices-e2e: build ## Decision buttons and the Artifacts pill on the fake engine
 code-copy-e2e: build ## The copy button on code blocks in replies: hover, click, Copied, keyboard, light and dark screenshots in $$SHOTS; BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && node test/code-copy-e2e.mjs
 
-artifact-window-e2e: build ## The floating artifact window (move, fold, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
+pdf-artifact-e2e: build ## PDFs a lead and a task make, shown as artifacts: pages draw, first-page card, zoom, page count, Download, centred icons, light and dark shots in $$SHOTS (needs Playwright; BROWSER=chrome for Chrome)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/pdf-artifact-e2e.mjs
+
+artifact-window-e2e: build ## The artifact viewer (opens full screen on press, Minimize to split, PiP, pinned notes, send, new version) on the fake engine, screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/artifact-window-e2e.mjs
 
 pr-workspace-e2e: build ## The PR workspace beside a task (checks and a failed log, files from the copy with review comments, untrack, full screen) on the fake engine; BROWSER=chrome, screenshots in $$SHOTS (needs Playwright)
@@ -224,7 +233,10 @@ thread-artifact-split-e2e: build ## Group and crew task threads promote to the l
 progress-e2e: build ## Progress notes fold away on the fake engine: never a bubble mid-turn, the live line, "Worked for … · 5 updates", lead and task, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/progress-e2e.mjs
 
-lifecycle-e2e: build ## Automatic Done, Fixed and left, the Next card and reopening on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)
+plain-chat-e2e: build ## One crew, two chat shapes on the fake engine: a crew with no repo has a plain chat (one quiet line, the work's reply in the chat, nothing opens, no sidebar task rows or Board tab), a crew with a repo keeps its task rows, and an open task takes the chat's place (same pill and message box position, crew name, Back and Esc go back); in WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/plain-chat-e2e.mjs
+
+lifecycle-e2e: build ## Ready with Fixed and left and the Next card, merging (stays Ready), picking it up again and Mark as resolved on the fake engine, with light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/lifecycle-e2e.mjs
 
 
@@ -240,10 +252,16 @@ upload-e2e: ## Sandbox file uploads into web forms on a real Chromium, no Docker
 drop-e2e: build ## Files dropped anywhere in the window attach to the message box, never open in place of the app; WebKit, BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && node test/drop-e2e.mjs
 
+server-down-e2e: build ## The server stops under an open window: sending and AI & Usage say so clearly (never "Load failed") and recover when it is back, in WebKit; BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/server-down-e2e.mjs
+
 usage-e2e: build ## Usage in Details on the fake engine: no row before a turn, the lead's cost and page, the open task's, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-e2e.mjs
 
-plus-menu-e2e: build ## The one-line message box: usage ring around +, its menu (Attach, Run later, Model, plan limits) in a chat and a task, plain, close and limited plans; Chrome, BROWSER=webkit for WebKit (needs Playwright)
+usage-tab-e2e: build ## Settings, Usage on the fake engine: the Usage tab next to AI, Claude's limits card, a close warning, where the tokens went by crew member and task, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-tab-e2e.mjs
+
+plus-menu-e2e: build ## The one-line message box: + holds only Attach and Run later (no usage ring, no Model row or plan limits), the model chip and its usage ring open the model menu, plan usage in the bottom-left dock, in a chat and a task, plain, close and limited plans; Chrome, BROWSER=webkit for WebKit (needs Playwright)
 	cd $(APP) && node test/plus-menu-e2e.mjs
 
 connect-e2e: build ## The Connect sheet on the fake engine: above Settings and New project, busy the moment Sign in is clicked, waiting, connected (closes by itself), errors with Try again, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
@@ -268,11 +286,11 @@ phone: ## Build, install and open the iPhone app on your iPhone (TEAM=<id> or io
 
 ##@ Other
 
-icons: install ## Redraw the Mac and iPhone app icons (the black and white Surfers cat, app/scripts/app-icon.ts) (needs Playwright)
-	cd $(APP) && npx tsx scripts/app-icon.ts mac src-tauri/icons
-	cd $(APP) && npx tsx scripts/app-icon.ts ios ../ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
-	cd $(APP) && npx tsx scripts/app-icon.ts ios ../ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024-dark.png dark
-	cp ios/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png design/icon/app-icon.png
+icons: install ## Redraw every app icon (Mac, Windows, iPhone light/dark/tinted) from the logo with app/scripts/app-icon.ts (needs Playwright)
+	cd $(APP) && npx tsx scripts/app-icon.ts all
+
+icons-refresh: ## Make this Mac show the current icon: forget every other Surfers copy, clear icon caches, restart the Dock (KEEP=<app> to keep another copy)
+	sh $(APP)/src-tauri/scripts/icon-refresh.sh "$${KEEP:-/Applications/Surfers.app}"
 
 clean: ## Remove build output and installed packages
 	rm -rf $(APP)/dist $(APP)/node_modules $(SIDECAR) $(APP)/src-tauri/target relay/node_modules relay/.wrangler

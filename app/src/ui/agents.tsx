@@ -110,6 +110,23 @@ export function connectAgent(id: AgentId, how?: 'plan' | 'key') {
   window.dispatchEvent(new CustomEvent('surfers-connect', { detail: { id, how } }));
 }
 
+/**
+ * Sign in again, after an AI's sign-in expired: straight into its own sign-in (Claude Code's in Terminal, ChatGPT's
+ * and Google's in the browser, Grok Build's in Terminal), no Connect sheet. A refused API key (and Gemini, which only
+ * takes a key) opens the sheet on the key instead. The rows look again every 2 s while the sign-in waits.
+ */
+export async function signInAgain(id: AgentId): Promise<void> {
+  const a = agentsView?.agents.find((x) => x.id === id);
+  if (id === 'gemini' || a?.expired === 'key') return connectAgent(id, 'key');
+  setAgentsView(await api<AgentsView>('POST', `/api/agents/${id}/sign-in-again`));
+  window.dispatchEvent(new Event('surfers-agents'));
+}
+
+/** "Sign in to Claude", or "Update API key" when what stopped working is a key. */
+export function signInWord(a: Pick<AgentView, 'id' | 'expired'> | undefined, id: AgentId): string {
+  return id === 'gemini' || a?.expired === 'key' ? 'Update API key' : `Sign in to ${agentLabel(id)}`;
+}
+
 /** Shows the Connect sheet when something asks for it. Lives once in the app. */
 export function ConnectHost({ ctx }: { ctx: Ctx }) {
   const { view, setView, load } = useAgents();
@@ -225,7 +242,7 @@ export function AgentMark({ id, big }: { id: AgentId; big?: boolean }) {
   );
 }
 
-/** Settings, Agents and models: one row per agent, its status, how to connect it, and the dot for the default. */
+/** Settings > AI: one row per agent, its status, how to connect it, and the dot for the default. */
 export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   const { view, setView, load, error } = useAgents();
   const [adding, setAdding] = useState(false);
@@ -323,6 +340,13 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
 
   let buttons: JSX.Element;
   if (a.waiting === 'sign-in') buttons = <button className="btn small quiet" onClick={() => void cancel()}>Cancel</button>;
+  // Its sign-in expired: one button back into its own sign-in, the same as the chat's card.
+  else if (a.expired && a.waiting !== 'install')
+    buttons = (
+      <button className="btn small" data-sign-in-again={a.id} onClick={() => void ctx.run(() => signInAgain(a.id))}>
+        {a.expired === 'key' || a.id === 'gemini' ? 'Update API key' : 'Sign in again'}
+      </button>
+    );
   else if (a.waiting === 'install') buttons = <></>;
   else if (a.ready)
     buttons = a.upgrade ? (

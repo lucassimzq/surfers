@@ -61,6 +61,20 @@ final class PushTests: XCTestCase {
 
     private let tap = UNNotificationDefaultActionIdentifier
 
+    /// Ids from a notification go into the Mac's API paths: anything but a plain id does nothing at all.
+    func testIdsThatArentPlainDoNothing() {
+        XCTAssertTrue(Push.safeId("t_708d719932c0"))
+        XCTAssertTrue(Push.safeId("p-1_A"))
+        for bad in ["", "t_1/../../state", "t_1?x=1", "t 1", "t%2F1", "t_1#", "tâ"] { XCTAssertFalse(Push.safeId(bad), bad) }
+        let bad = Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1/../../projects/p_1", askId: "q_1", id: "n")
+        XCTAssertEqual(Push.route(bad, action: Push.Action.allow), .nothing)
+        XCTAssertEqual(Push.route(bad, action: Push.Action.merge), .nothing)
+        XCTAssertEqual(Push.route(bad, action: tap), .nothing)
+        XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1?x", id: "n"), action: tap), .nothing)
+        XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", askId: "q/1", id: "n"), action: Push.Action.deny), .nothing)
+        XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", askId: "q_1", id: "n"), action: Push.Action.allow), .answer(task: "t_1", ask: "q_1", with: "Allow"))
+    }
+
     func testTapsOpenTheRightScreen() {
         XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", id: "n"), action: tap), .open(.chat(project: "p_1")))
         XCTAssertEqual(Push.route(Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", id: "n"), action: tap), .open(.task(project: "p_1", task: "t_1")))
@@ -168,6 +182,7 @@ final class PushTests: XCTestCase {
         XCTAssertEqual(opened.body, "Needs you: npm test")
         XCTAssertEqual(opened.category, "NEEDS_PERMISSION")
         XCTAssertEqual(opened.threadId, "p_1")
+        XCTAssertNil(opened.sender, "older Macs send no sender: the plain notification shows")
         XCTAssertEqual(opened.payload, Push.Payload(kind: "needs", projectId: "p_1", taskId: "t_1", askId: "q_1", id: "needs:t_1:q_1", category: "NEEDS_PERMISSION"))
 
         // Fallback resolution in the app also works if the extension didn't put the opened part in userInfo["surfers"].
@@ -175,6 +190,19 @@ final class PushTests: XCTestCase {
         // Wrong sender or wrong recipient is refused.
         let wrongPeers = Push.Peers(deviceId: "phone_2", peers: peers.peers)
         XCTAssertNil(Push.openAlert(userInfo, key: phoneKey, peers: wrongPeers))
+    }
+
+    func testOpensSenderFromNewerMacs() throws {
+        let (_, phoneKey, shared, peers) = try sealPair()
+        let inside: [String: Any] = [
+            "t": "notify", "title": "Fix login button", "body": "Ready: done", "category": "READY", "threadId": "p_1",
+            "sender": ["name": "Surfers Dev", "avatar": "calico"],
+            "surfers": ["kind": "ready", "projectId": "p_1", "taskId": "t_1", "id": "ready:t_1:1"],
+        ]
+        let sealed = try RelayCrypto.seal(shared, try JSONSerialization.data(withJSONObject: inside), from: "mac_1", to: "phone_1", id: "n_seal2")
+        let userInfo: [AnyHashable: Any] = ["surfers": ["from": "mac_1", "id": "n_seal2", "sealed": sealed]]
+        let opened = try XCTUnwrap(Push.openAlert(userInfo, key: phoneKey, peers: peers))
+        XCTAssertEqual(opened.sender, Push.Sender(name: "Surfers Dev", avatar: "calico"))
     }
 
     func testOpensSealedClearFromRelay() throws {

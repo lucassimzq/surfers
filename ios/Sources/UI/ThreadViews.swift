@@ -182,6 +182,7 @@ struct ThreadScreen: View, Equatable {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 16)
+                .noScrollToTop()
                 }
             }
             .overlay {
@@ -253,6 +254,7 @@ struct ThreadScreen: View, Equatable {
         }
         .environment(\.mentionNames, look.mentionNames)
         .screenBackground()
+        .topFade()
         .navigationTitle(th.title)
         .navigationBarTitleDisplayMode(.inline)
         // As in a task: back is an arrow and the group's faces; the pill in the middle is the thread and its status.
@@ -320,11 +322,15 @@ struct ThreadScreen: View, Equatable {
         }
         .sheet(isPresented: $settings) { GroupSheet(group: group) { _ in } }
         .task(id: look.computers.compactMap(\.computer).joined(separator: ",")) { await loadComputerNames(look.computers) }
-        .onAppear {
-            store.seen(thread: th)
-            store.onScreen = "p:" + group.id
+        .onShowing { on in
+            if on {
+                store.seen(thread: th)
+                store.onScreen = "p:" + group.id
+            } else if store.onScreen == "p:" + group.id {
+                // The group underneath shows again just after and says so itself.
+                store.onScreen = nil
+            }
         }
-        .onDisappear { if store.onScreen == "p:" + group.id { store.onScreen = nil } }
     }
 
     private func loadComputerNames(_ bots: [Project]) async {
@@ -350,7 +356,7 @@ struct WorkingBot: View {
             let b = store.project(t.projectId)
             VStack(alignment: .leading, spacing: 8) {
                 LiveLine(bot: b, group: group, label: "\(b?.name ?? "A crew member"): \(t.appStep.map { $0 + "…" } ?? ReplyWords.line(t.line.isEmpty ? "Working" : t.line))")
-                if let b, let computer = b.computer, !computer.isEmpty, Groups.usingComputer(t) {
+                if let b, b.hasSandbox, let computer = b.computer, Groups.usingComputer(t) {
                     ComputerCard(bot: b, name: computerNames[computer])
                         .padding(.leading, ThreadView.indent)
                 }
@@ -406,7 +412,7 @@ struct ThreadRows: View, Equatable {
             }
             let bit = under[m.id]
             let isGrouped = groupedIds.contains(m.id)
-            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, stamped: stamp != nil, bit: bit, marks: ThreadMarks(bit, version: version, older: older))
+            ThreadRow(message: m, thread: thread, group: group, quoteKey: quoteKey, pickable: Groups.choiceOpen(m, in: msgs), latest: m.botId.map { latestOf[$0] == m.id } ?? false, grouped: isGrouped, bit: bit, marks: ThreadMarks(bit, version: version, older: older))
                 .equatable()
                 .padding(.top, isGrouped ? -14 : 0)
                 .background {
@@ -459,8 +465,6 @@ struct ThreadRow: View, Equatable {
     let pickable: Bool
     let latest: Bool
     var grouped = false
-    /// A time line sits right above it (your bubble then doesn't repeat the time).
-    var stamped = false
     let bit: ThreadPlace.Bit?
     let marks: ThreadMarks
 
@@ -468,7 +472,7 @@ struct ThreadRow: View, Equatable {
         let _ = Redraws.note("ThreadRow")
         let _ = Redraws.note("ThreadRow#" + message.id)
         VStack(alignment: .leading, spacing: 8) {
-            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest, grouped: grouped, stamped: stamped)
+            ThreadItem(message: message, thread: thread, group: group, quoteKey: quoteKey, pickable: pickable, latest: latest, grouped: grouped)
             if let bit, !bit.isEmpty {
                 ThreadBits(bit: bit, thread: thread, marks: marks)
                     .padding(.leading, ThreadView.indent)
@@ -480,7 +484,7 @@ struct ThreadRow: View, Equatable {
     /// where to send a tap, for the group's faces and name, and for the plan on the plan card.
     nonisolated static func == (a: ThreadRow, b: ThreadRow) -> Bool {
         MainActor.assumeIsolated {
-            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest && a.grouped == b.grouped && a.stamped == b.stamped
+            a.message == b.message && a.quoteKey == b.quoteKey && a.pickable == b.pickable && a.latest == b.latest && a.grouped == b.grouped
                 && a.bit == b.bit && a.marks == b.marks && same(a.thread, b.thread) && same(a.group, b.group)
         }
     }
@@ -504,16 +508,15 @@ struct ThreadItem: View {
     var latest = false
     /// Consecutive reply from the same crew member: skips repeated face and name.
     var grouped = false
-    var stamped = false
     @State private var showModel = false
 
     var body: some View {
         let bot = message.botId.flatMap { store.project($0) }
         switch message.role {
         case "assistant":
-            Speaker(bot: bot, group: group, at: message.at, model: bot == nil ? nil : message.by, onModel: { showModel = true }, grouped: grouped) {
+            Speaker(bot: bot, group: group, model: bot == nil ? nil : message.by, onModel: { showModel = true }, grouped: grouped) {
                 // A pick goes to that bot, like a Next step: "@Bot the option".
-                ReplyText(text: message.text, onPick: pickable ? { pick in
+                ReplyText(text: message.text, at: message.at, onPick: pickable ? { pick in
                     Task { @MainActor in await store.reply(in: thread, bot.map { Groups.stepMessage($0.name, pick) } ?? pick) }
                 } : nil, quoteKey: quoteKey, groupedTop: grouped)
             }
@@ -535,7 +538,7 @@ struct ThreadItem: View {
             Text(message.text).font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).frame(maxWidth: .infinity)
         case "user":
             // Your messages sit on the right in the ink bubble, matching 1-on-1 chats and the Mac (owner's pick, 2026-12-03).
-            MessageRow(message: message, quoteKey: quoteKey, stamped: stamped)
+            MessageRow(message: message, quoteKey: quoteKey)
         default:
             MessageRow(message: message, quoteKey: nil)
         }

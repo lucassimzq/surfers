@@ -4,8 +4,10 @@
 # Why not Contents/MacOS/node next to the shell: Node checks in with Launch Services whenever a
 # program sets its process title (npm, next dev, vite and many others do), using the Info.plist of
 # the app it sits in. Inside Surfers.app that made every such dev server or CLI the agents ran a
-# Foreground app, shown in the Dock as a blank "exec" icon. In a helper app marked LSUIElement it
-# checks in as a background helper with no Dock icon, the way Chrome and Electron ship theirs.
+# Foreground app, shown in the Dock as a blank "exec" icon. In a helper app marked LSBackgroundOnly it
+# checks in as a background-only process: no Dock icon, and no row in macOS's Force Quit window.
+# (LSUIElement, used before, still listed "Surfers Helper" there, and force quitting it killed the
+# background server and every agent with it, so sending failed with "Load failed".)
 # Usage: node-helper.sh <Surfers.app> <node binary> [bundle id]. Prints the helper's Node path.
 set -euo pipefail
 APP=$1
@@ -23,7 +25,7 @@ cat > "$HELPER/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>$ID</string>
   <key>CFBundleName</key><string>Surfers Helper</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSUIElement</key><true/>
+  <key>LSBackgroundOnly</key><true/>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
 </dict></plist>
 PLIST

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { formatSchedule, nextRunAfter } from '../src/shared/routines.js';
 import { Store } from '../src/server/store.js';
-import { RoutineManager, CATCH_UP_WINDOW_MS, MAX_CONSECUTIVE_FAILURES } from '../src/server/routines.js';
+import { RoutineManager, CATCH_UP_WINDOW_MS, MAX_CONSECUTIVE_FAILURES, strongWebhookToken } from '../src/server/routines.js';
 import { thingsOf } from '../src/server/notify.js';
 
 const dirs: string[] = [];
@@ -58,6 +58,40 @@ describe('shared/routines schedule math', () => {
     const d = new Date(next);
     expect(d.getUTCMonth()).toBe(1); // Feb
     expect(d.getUTCDate()).toBe(28);
+  });
+});
+
+describe('webhook tokens', () => {
+  it('saves and accepts only tokens too long to guess, and keeps the ones the app makes', () => {
+    const store = makeStore();
+    const mgr = new RoutineManager(store);
+    const make = (token: string) => mgr.create({ projectId: 'p_1', name: 'Hook', prompt: 'Log it', trigger: { kind: 'webhook', token } });
+    const tokenOf = (r: { trigger?: unknown }) => (r.trigger as { token: string }).token;
+
+    // None given: the app makes one, and it is accepted.
+    const own = make('');
+    expect(tokenOf(own)).toMatch(/^hk_[0-9a-f]{36}$/);
+    expect(mgr.findByWebhookToken(tokenOf(own))?.id).toBe(own.id);
+    // Saving the routine again with its token (what the window sends) keeps it.
+    expect(tokenOf(mgr.update(own.id, { trigger: { kind: 'webhook', token: tokenOf(own) } }))).toBe(tokenOf(own));
+    expect(tokenOf(mgr.update(own.id, { trigger: { kind: 'webhook', token: '' } }))).toBe(tokenOf(own));
+
+    // Too short, or with other characters: replaced by one of the app's own.
+    for (const weak of ['a', 'hk_short', 'x'.repeat(23), 'has spaces and is quite long enough', '../../' + 'x'.repeat(30)]) {
+      const r = make(weak);
+      expect(tokenOf(r), weak).toMatch(/^hk_[0-9a-f]{36}$/);
+      expect(mgr.findByWebhookToken(weak), weak).toBeUndefined();
+    }
+    // Long enough: kept as given.
+    const long = 'my-own_token-' + '7'.repeat(20);
+    expect(tokenOf(make(long))).toBe(long);
+    expect(strongWebhookToken(long)).toBe(true);
+
+    // A short one an older version saved no longer opens the routine, and is replaced the next time it is saved.
+    const old = make('');
+    (store.data.routines!.find((x) => x.id === old.id)!.trigger as { token: string }).token = 'a';
+    expect(mgr.findByWebhookToken('a')).toBeUndefined();
+    expect(tokenOf(mgr.update(old.id, { trigger: { kind: 'webhook', token: 'a' } }))).toMatch(/^hk_[0-9a-f]{36}$/);
   });
 });
 

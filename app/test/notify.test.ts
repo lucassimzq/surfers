@@ -115,7 +115,7 @@ describe('notifying', () => {
     h.n.check(asking);
     expect(h.shown).toEqual([]);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(h.shown).toEqual([{ id: 'needs:t1:q1', kind: 'needs', category: 'NEEDS_PERMISSION', projectId: 'p1', taskId: 't1', askId: 'q1', title: 'Task t1', body: 'Needs you: npm publish --tag next' }]);
+    expect(h.shown).toEqual([{ id: 'needs:t1:q1', kind: 'needs', category: 'NEEDS_PERMISSION', projectId: 'p1', taskId: 't1', askId: 'q1', title: 'Task t1', body: 'Needs you: npm publish --tag next', sender: { name: 'Route planner', avatar: 'tuxedo' } }]);
     expect(h.badges).toEqual([1, 2]);
     // Answered (anywhere): it goes from the Mac. The phone never got it, so nothing to clear there.
     h.n.check(snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('old') }), task('t1')] }));
@@ -189,6 +189,37 @@ describe('notifying', () => {
     expect(h.shown).toEqual([expect.objectContaining({ id: 'done:t1', kind: 'done', category: 'DONE', body: 'Resolved: Merged here.' })]);
     h.n.check(snap({ tasks: [task('t1', { status: 'done', busy: false, line: 'Merged here.', seenAt: Date.now() + 1 })] }));
     expect(h.hidden).toEqual([['done:t1']]);
+  });
+
+  it('says Done for a routine run that resolves during its own turn, once the turn ends, by its notify setting', async () => {
+    // A routine run calls finish mid-turn: it turns Done while busy, and the ping waits for the turn to end.
+    const routine = (id: string, notify: 'always' | 'changes' | 'needs_only') => ({ id, projectId: 'p1', name: 'TGV check', enabled: true, notify }) as any;
+    const routines = [routine('r1', 'always'), routine('r2', 'changes'), routine('r3', 'needs_only')];
+    const run = (id: string, routineId: string, o: Partial<Task> = {}) => task(id, { routineId, seenAt: 1, ...o });
+    const h = harness({ away: true });
+    h.n.check(snap({ routines, tasks: [run('a', 'r1'), run('b', 'r2'), run('c', 'r2'), run('d', 'r3')] }));
+    // Mid-turn: all four resolve (c with nothing new, so quiet), still busy.
+    const doneBusy = [
+      run('a', 'r1', { status: 'done', line: 'Tickets not on sale yet.' }),
+      run('b', 'r2', { status: 'done', line: 'Two new replies.' }),
+      run('c', 'r2', { status: 'done', line: 'Nothing new.', quiet: true, seenAt: Date.now() }),
+      run('d', 'r3', { status: 'done', line: 'Checked.' }),
+    ];
+    h.n.check(snap({ routines, tasks: doneBusy }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([]);
+    // The turn ends: always and changes-with-news notify, on the Mac and the phone; quiet and needs-only don't.
+    h.n.check(snap({ routines, tasks: doneBusy.map((t) => ({ ...t, busy: false })) }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.shown).toEqual([expect.objectContaining({ kind: 'done', body: '2 tasks are resolved' })]);
+    expect(h.alerts.map(([n]) => n.id)).toEqual([h.shown[0].id]);
+    // One alone reads as itself.
+    const one = harness();
+    one.n.check(snap({ routines, tasks: [run('a', 'r1')] }));
+    one.n.check(snap({ routines, tasks: [doneBusy[0]] }));
+    one.n.check(snap({ routines, tasks: [{ ...doneBusy[0], busy: false }] }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(one.shown).toEqual([expect.objectContaining({ id: 'done:a', taskId: 'a', body: 'Resolved: Tickets not on sale yet.' })]);
   });
 
   it('pushes to the phone only while you are away, and clears it there once answered', async () => {
@@ -309,6 +340,45 @@ describe('the app', () => {
       // Looking at that task in a focused window, a new one for it isn't shown; the viewing call is local only.
       expect(await api('POST', '/api/viewing', { looking: true, projectId: p.id, taskId: s.tasks[0].id })).toEqual({ ok: true });
       expect(app.notifier.viewing).toEqual({ projectId: p.id, taskId: s.tasks[0].id });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('notifies when a routine run finishes, by its notify setting', { timeout: 20_000 }, async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-notify-'));
+    const shown: PushNote[] = [];
+    // Like a real agent, it goes on writing its last reply for a moment after finish, so the app sees the run Done while its turn is still on.
+    class WritesAfterFinish extends FakeEngine {
+      async run(req: Parameters<FakeEngine['run']>[0]) {
+        const res = await super.run(req);
+        if (req.role === 'task') await new Promise((r) => setTimeout(r, 300));
+        return res;
+      }
+    }
+    const app = await startApp({ dataDir: tmp, port: 0, engine: new WritesAfterFinish(), secrets: new FileSecrets(tmp), token: 'tok', noMcpCheck: true, notify: { show: (n) => shown.push(n), badge: () => {} }, notifyGroupMs: 50, away: async () => false, relayUrl: 'http://127.0.0.1:9' });
+    const api = async (method: string, p: string, body?: unknown) => {
+      const r = await fetch(`http://127.0.0.1:${app.port}${p}`, { method, headers: { 'x-surfers-token': 'tok', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return r.json();
+    };
+    const runOf = async (routineId: string) => {
+      await api('POST', `/api/routines/${routineId}/run`);
+      await app.orch.idle();
+      await new Promise((r) => setTimeout(r, 300));
+      return ((await api('GET', '/api/state')).tasks as Task[]).find((t) => t.routineId === routineId)!;
+    };
+    try {
+      // No repo: a run has nothing to merge, so it resolves inside its own turn, the way the owner's routines do.
+      const p = await api('POST', '/api/projects', { name: 'Movie', folders: [] });
+      const schedule = { kind: 'daily', hour: 8, minute: 0, timezone: 'UTC' };
+      const always = await api('POST', '/api/routines', { projectId: p.id, name: 'TGV check', prompt: 'Check TGV for tickets', schedule, notify: 'always' });
+      const t = await runOf(always.id);
+      expect(t.status).toBe('done');
+      expect(shown).toEqual([expect.objectContaining({ id: 'done:' + t.id, kind: 'done', taskId: t.id })]);
+      // Needs only: a run that just finishes stays quiet.
+      const needsOnly = await api('POST', '/api/routines', { projectId: p.id, name: 'Inbox check', prompt: 'Check the inbox', schedule, notify: 'needs_only' });
+      expect((await runOf(needsOnly.id)).status).toBe('done');
+      expect(shown).toHaveLength(1);
     } finally {
       await app.close();
     }

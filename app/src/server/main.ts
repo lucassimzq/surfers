@@ -9,13 +9,14 @@ import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
-import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport } from '../shared/types.js';
+import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
+import { usageSpend } from '../shared/usage-spend.js';
 import { Store, HttpError, defaultDataDir } from './store.js';
 import { recentRepos } from './setup.js';
 import { SETUP_ITEMS, type SetupItemId, type SetupState } from '../shared/setup.js';
-import { StateDeltaTracker } from './state-delta.js';
+import { StateDeltaTracker, recentState } from './state-delta.js';
 import { dataFolders, moveDataFolder, moveScratchRoot, pickDataDir } from './data-move.js';
 import type { FileInput } from './memory.js';
 import { OpenAIImages } from './openai.js';
@@ -31,6 +32,7 @@ import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
 import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, isUsageAgent, type ClaudeUsageReply } from './plan-usage.js';
+import { fakeSignIn as fakeAiSignIn } from './sign-in-errors.js';
 import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
 import { ClaudeUpdateWatch } from './claude-update.js';
@@ -42,9 +44,12 @@ import { Bitbucket, GitHub } from './hosts.js';
 import { FakeGitHubSignIn, GhSignIn, type GitHubSignIn } from './github-auth.js';
 import { Sandboxes } from './sandboxes.js';
 import { RemoteSandboxes } from './remote-sandboxes.js';
+import { MacBrowser, findBrowser, listBrowsers, openEgoLite } from './mac-browser.js';
+import { EgoWatch, assignSpaces, spaceFor, type EgoSpace } from './ego-watch.js';
+import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { readText, safeColour } from './task-files.js';
-import { asking, logOpen } from './open-log.js';
+import { asking, logOpen, oneLine, wouldRun } from './open-log.js';
 import { rawMime } from '../shared/file-kinds.js';
 import { isOwnServerUrl } from '../shared/links.js';
 import { McpLibrary } from './mcp.js';
@@ -294,6 +299,14 @@ export async function startApp(opts: AppOptions = {}) {
     // Each AI's list: what your plan or key can use, as its own program said. A chat on a model that left the
     // list moves to the AI's default and says so (Orchestrator.fitModels).
     modelsFile: path.join(dataDir, 'agent-models.json'),
+    lostFile: path.join(dataDir, 'sign-ins-lost.json'),
+    claudeSignIn: async () => {
+      const bin = await findClaude();
+      if (!bin) throw new Error(`Claude Code isn't installed on this ${MAC} yet.`);
+      if (process.platform !== 'darwin' && !isWin) throw new Error(`Run "${bin} auth login" in a terminal, then try again.`);
+      ccStatus = null;
+      await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
+    },
     onModels: (a) => {
       tell('agents');
       orch.fitModels(a);
@@ -309,6 +322,8 @@ export async function startApp(opts: AppOptions = {}) {
       const via = store.data.settings?.claudeVia || 'api-key';
       const key = !!(await secrets.get('claude'));
       // The fake engine needs no key, so Claude counts as connected there (SURFERS_FAKE_CLAUDE=off shows the not-connected screens).
+      // SURFERS_FAKE_SIGNIN_EXPIRED=claude: Claude is on a (fake) plan whose sign-in has expired.
+      if (fakeMode && fakeAiSignIn.expired.has('claude')) return { ready: true, plan: true, key, line: 'Connected · your Pro or Max plan through Claude Code', tone: 'ok' };
       if (via === 'api-key' && fakeMode && !key && process.env.SURFERS_FAKE_CLAUDE !== 'off') return { ready: true, plan: false, key, line: 'Connected · fake engine, no key needed', tone: 'ok' };
       if (via === 'api-key' && fakeMode) return { ready: key, plan: false, key, line: key ? 'Connected · Claude API key, billed per use' : 'Not connected · your Claude plan or an API key', tone: key ? 'ok' : '' };
       if (via === 'api-key') return claudeOnKey(key);
@@ -446,6 +461,66 @@ export async function startApp(opts: AppOptions = {}) {
   // Your account and devices: your iPhone reaches this Mac through the relay once you sign in (Settings, Accounts; the list is in Settings, Devices).
   const relayLink = new RelayLink(dataDir, secrets, opts.relayUrl);
   const remoteSandboxes = new RemoteSandboxes(relayLink, dataDir);
+  // Experimental: My browser, a Chrome on this Mac with its own profile that you sign in to (mac-browser.ts).
+  const macBrowser = new MacBrowser(dataDir, () => tell('computers'));
+  macBrowser.prefer = () => store.data.settings?.myBrowserApp;
+  const myBrowserOn = () => !!store.data.settings?.myBrowser;
+  const needMyBrowser = () => {
+    if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Advanced.');
+  };
+  // "Use Ego's own tools": crew drive your everyday Ego Lite with its ego-browser CLI (ego-tools.ts). Only while Ego Lite is the pick.
+  const egoToolsOn = () => myBrowserOn() && !!store.data.settings?.myBrowserEgoTools && findBrowser(store.data.settings?.myBrowserApp)?.id === EGO_LITE_ID;
+  /** Surfers' own screen on My browser: not in Ego mode, where your everyday Ego Lite is the browser and Surfers starts none. */
+  const needOwnScreen = () => {
+    needMyBrowser();
+    if (egoToolsOn()) throw new HttpError(409, "Crew use Ego Lite's own tools, so watch them in Ego Lite. Turn off \"Use Ego's own tools\" in Settings → Advanced to use Surfers' screen.");
+  };
+  orch.egoMode = (p) => p.computer === MY_BROWSER_KEY && egoToolsOn();
+  // Ego mode: Surfers looks at crew's Task Spaces through Ego's own CLI, for the live view and the Working line (ego-watch.ts).
+  const egoWatch = new EgoWatch(dataDir);
+  const egoProject = (id: string) => {
+    const p = store.project(id);
+    if (!orch.egoMode(p)) throw new HttpError(409, "This crew member doesn't use Ego Lite's own tools.");
+    return p;
+  };
+  // While a crew member on Ego works and has a Space open, it counts as using its computer, whatever AI drives it
+  // (some never show Surfers their commands). Every 5 s, and only while such a task is working.
+  // Each look also works out who opened which space (assignSpaces), so several crew on Ego each show their own.
+  const egoCrews = () => store.data.projects.filter((p) => orch.egoMode(p));
+  const egoLook = (spaces: EgoSpace[]) => {
+    const crews = egoCrews();
+    const working = store.data.tasks.filter((t) => t.status === 'working' && crews.some((c) => c.id === t.projectId));
+    const owned = assignSpaces(
+      spaces,
+      crews.map((c) => ({ id: c.id, name: c.name, spaces: c.egoSpaces || [], working: working.some((t) => t.projectId === c.id), egoAt: orch.egoAt(c.id) })),
+    );
+    let changed = false;
+    for (const c of crews) {
+      const ids = owned.get(c.id) || [];
+      if (ids.join() !== (c.egoSpaces || []).join()) {
+        if (ids.length) c.egoSpaces = ids;
+        else delete c.egoSpaces;
+        changed = true;
+      }
+    }
+    for (const t of working) {
+      if (!spaceOf(store.project(t.projectId), spaces)) continue;
+      t.computerAt = Date.now();
+      changed = true;
+    }
+    if (changed) store.changed();
+  };
+  /** A crew member's open space: its own first, never one known to be another's. */
+  const spaceOf = (p: Project, spaces: EgoSpace[]) =>
+    spaceFor(p.name, spaces, p.egoSpaces || [], egoCrews().filter((c) => c.id !== p.id).flatMap((c) => c.egoSpaces || []));
+  const egoTimer = setInterval(() => {
+    if (!egoToolsOn() || !egoWatch.available()) return;
+    const crews = egoCrews();
+    // Only while a crew member on Ego works, or has spaces to let go of once they close.
+    if (!crews.some((c) => c.egoSpaces?.length) && !store.data.tasks.some((t) => t.status === 'working' && crews.some((c) => c.id === t.projectId))) return;
+    void egoWatch.spaces().then(egoLook).catch(() => undefined);
+  }, 4000);
+  egoTimer.unref();
   remoteSandboxes.onChange = () => {
     tell('computers');
   };
@@ -474,7 +549,11 @@ export async function startApp(opts: AppOptions = {}) {
     void orch.refreshPrs().catch(() => undefined);
   };
   relayLink.onHook = (ev) => {
-    void orch.fireWebhook({ routineId: ev.routineId, event: ev.event, body: ev.body }).catch((e) => console.error('[webhook]', e));
+    // The routine's own token must come with it: its id alone starts nothing (fireWebhook checks they belong together).
+    if (!ev.token) return;
+    void orch.fireWebhook({ routineId: ev.routineId, token: ev.token, event: ev.event, body: ev.body }).catch((e) => {
+      if (!(e instanceof HttpError && e.status === 404)) console.error('[webhook]', e);
+    });
   };
   relayLink.onPrNudge = (nudge) => {
     void orch.handlePrNudge(nudge).catch((e) => console.error('[pr-nudge]', e));
@@ -507,6 +586,12 @@ export async function startApp(opts: AppOptions = {}) {
           }
         : null;
     }
+    if (kind === 'mac') {
+      if (!myBrowserOn()) return null;
+      // Ego mode: no Surfers screen and no separate Ego instance, so the CLI can only reach your everyday Ego Lite.
+      if (egoToolsOn()) return { label: 'Ego Lite', key: p.computer, myBrowser: true, egoTools: true, crew: p.name, act: async () => { throw new Error("Use Ego Lite's own ego-browser command line in this mode."); } };
+      return { label: 'My browser', key: p.computer, myBrowser: true, act: (x) => macBrowser.act(x), currentUrl: () => macBrowser.currentUrl() };
+    }
     if (kind === 'remote') {
       const s = remoteSandboxes.list().find((x) => x.id === a);
       if (!s) return null;
@@ -527,7 +612,10 @@ export async function startApp(opts: AppOptions = {}) {
   };
   async function computers(): Promise<ComputersView> {
     const [docker, local] = await Promise.all([sandboxes.docker(), sandboxes.list()]);
-    return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady() };
+    const mac = myBrowserOn() ? await macBrowser.view() : undefined;
+    // Ego mode: the browser is your everyday Ego Lite, ready whenever it's installed; Surfers' own profile isn't used.
+    if (mac && egoToolsOn()) Object.assign(mac, { egoTools: true, state: 'running', signedIn: false });
+    return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady(), ...(mac ? { mac } : {}) };
   }
   const token = opts.token || process.env.SURFERS_TOKEN || crypto.randomBytes(24).toString('hex');
   const uiDir = path.join(here, '..', 'ui');
@@ -704,12 +792,18 @@ export async function startApp(opts: AppOptions = {}) {
       'GET',
       /^\/api\/state\/window$/,
       async (_m, _b, url) => {
+        // A window that just opened asks for a small copy first (each chat's newest messages) and draws that, then
+        // asks for everything: with a long history the whole state takes a second to send and read.
+        const recent = Number(url.searchParams.get('recent'));
+        if (recent > 0 && !url.searchParams.get('since') && store.data.messages.length > recent * 4) return { full: true, cursor: '', partial: true, state: recentState(store.data, recent) };
         const out = windowDelta.response(store.data, store.seq, url.searchParams.get('since'), () => store.takeDirty('window'));
         if (out.full) runChores(3000);
         return out;
       },
     ],
     ['GET', /^\/api\/accounts$/, async () => accounts()],
+    // Settings, Usage: tokens of the last few days by AI, crew member and task (shared/usage-spend.ts).
+    ['GET', /^\/api\/usage\/spend$/, async (_m, _b, url) => usageSpend(orch.usageLog.rows(), store.data, Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 7)))],
     // First-run setup (shared/setup.ts): git repos you worked on lately, and where setup stands on this Mac.
     ['GET', /^\/api\/setup\/repos$/, async () => recentRepos(process.env.SURFERS_SETUP_HOME || os.homedir())],
     [
@@ -738,13 +832,17 @@ export async function startApp(opts: AppOptions = {}) {
         if (b.name === 'claude') {
           if (!/^sk-ant-/.test(value)) throw new HttpError(400, 'That does not look like a Claude API key. It starts with sk-ant-.');
           await secrets.set('claude', value);
+          if (agents.lostSignIn('claude') === 'key') agents.clearLost('claude');
           void agents.one('claude').catch(() => undefined);
         } else if (b.name === 'openai') {
           await openai.saveKey(value).catch((e) => Promise.reject(new HttpError(400, e.message)));
+          if (agents.lostSignIn('codex') === 'key') agents.clearLost('codex');
           void agents.one('codex').catch(() => undefined);
         } else if (b.name === 'xai' || b.name === 'gemini') {
           await checkAgentKey(b.name, value, fakeMode ? undefined : fx);
           await secrets.set(b.name, value);
+          // A new key for an AI that refused its old one: the card turns into Try again.
+          for (const a of b.name === 'xai' ? (['grok'] as const) : (['gemini', 'antigravity'] as const)) if (agents.lostSignIn(a) === 'key') agents.clearLost(a);
           if (b.name === 'xai') void agents.one('grok').catch(() => undefined);
           else {
             void agents.one('gemini').catch(() => undefined);
@@ -802,6 +900,8 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/accounts\/claude\/via$/,
       async (_m, b) => {
         if (b.via !== 'api-key' && b.via !== 'claude-code') throw new HttpError(400, 'Pick API key or Claude Code');
+        // Picking another way to pay isn't a sign-in that expired.
+        if (store.data.settings?.claudeVia !== b.via) agents.signedOut('claude');
         store.data.settings = { ...store.data.settings, claudeVia: b.via };
         store.changed();
         ccStatus = null;
@@ -895,6 +995,7 @@ export async function startApp(opts: AppOptions = {}) {
       async () => {
         if (openai.signingIn) openai.cancelSignIn();
         else {
+          agents.signedOut('codex');
           await openai.signOut();
           void agents.one('codex').catch(() => undefined);
           void usage.refresh('codex', true);
@@ -925,7 +1026,7 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/agents$/,
       async () => {
         const v = await agents.view();
-        // Settings, Agents and models is open: fresh plan numbers too (at most once a minute).
+        // Settings > AI is open: fresh plan numbers too (at most once a minute).
         void usage.refreshAll();
         // Connected agents are asked for their models in the background (MainAgents.one); onModels tells the UI.
         return v;
@@ -952,6 +1053,17 @@ export async function startApp(opts: AppOptions = {}) {
         return agents.view();
       },
     ],
+    // Sign in again, from the chat's card, the model picker, Settings or the phone: straight into the AI's own
+    // sign-in (Claude Code's in Terminal, ChatGPT's and Google's in the browser), no Connect sheet in between.
+    [
+      'POST',
+      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/sign-in-again$/,
+      async (m) => {
+        if (m[1] === 'claude') ccStatus = null;
+        await agents.signInAgain(m[1] as 'claude').catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
+        return agents.view();
+      },
+    ],
     [
       'POST',
       /^\/api\/agents\/(codex|grok|antigravity)\/sign-in$/,
@@ -962,7 +1074,7 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     [
       'DELETE',
-      /^\/api\/agents\/(codex|grok|antigravity)\/sign-in$/,
+      /^\/api\/agents\/(claude|codex|grok|antigravity)\/sign-in$/,
       async (m) => {
         if (m[1] === 'codex' && openai.signingIn) openai.cancelSignIn();
         else if (!agents.cancelSignIn(m[1] as 'grok')) {
@@ -1068,10 +1180,28 @@ export async function startApp(opts: AppOptions = {}) {
     }],
     ['POST', /^\/api\/routines\/([\w-]+)\/run$/, async (m) => orch.runRoutineNow(m[1])],
     ['PATCH', /^\/api\/routine-settings$/, async (_m, b) => orch.routines.updateSettings(b as any)],
+    // The phone's one Settings switch: autofix on or off. Its own route, so the phone can't reach the other toggles.
+    ['PATCH', /^\/api\/settings\/pr-autofix$/, async (_m, b) => {
+      if (typeof b.on !== 'boolean') throw new HttpError(400, 'on must be true or false');
+      store.data.settings = { ...store.data.settings, prAutofix: b.on };
+      store.changed();
+      return { prAutofix: b.on };
+    }],
     // App-wide settings toggles (e.g. auto-start Docker/OrbStack when a crew needs its computer).
     ['PATCH', /^\/api\/settings$/, async (_m, b) => {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
+      if (typeof b.prAutofix === 'boolean') next.prAutofix = b.prAutofix;
+      if (typeof b.myBrowser === 'boolean') next.myBrowser = b.myBrowser;
+      const egoChanged = typeof b.myBrowserEgoTools === 'boolean' && b.myBrowserEgoTools !== !!next.myBrowserEgoTools;
+      if (egoChanged) next.myBrowserEgoTools = b.myBrowserEgoTools as boolean;
+      const switchBrowser = typeof b.myBrowserApp === 'string' && b.myBrowserApp !== next.myBrowserApp;
+      if (switchBrowser) {
+        if (!listBrowsers().some((x) => x.id === b.myBrowserApp)) throw new HttpError(400, 'That browser is not on this Mac');
+        // The old one closes; the new one starts with its own profile next time crew use it.
+        await macBrowser.stop().catch(() => undefined);
+        next.myBrowserApp = b.myBrowserApp as string;
+      }
       if (b.notify && typeof b.notify === 'object') {
         const n = { ...next.notify };
         for (const k of ['needs', 'ready', 'done'] as const) if (typeof b.notify[k] === 'boolean') n[k] = b.notify[k];
@@ -1082,6 +1212,17 @@ export async function startApp(opts: AppOptions = {}) {
       store.data.settings = next;
       store.changed();
       if (modeChanged) appUpdates.modeChanged();
+      // Turning Ego mode on closes Surfers' own Ego Lite, so ego-browser can only reach your everyday one.
+      if (egoChanged && b.myBrowserEgoTools) await macBrowser.stop().catch(() => undefined);
+      if (switchBrowser || egoChanged) tell('computers');
+      if (typeof b.myBrowser === 'boolean') {
+        // Turning it off closes it and takes it away from crew; sign-ins stay in its profile until Forget.
+        if (!b.myBrowser) {
+          await macBrowser.stop().catch(() => undefined);
+          for (const p of store.data.projects) if (p.computer === MY_BROWSER_KEY) await orch.updateProject(p.id, { computer: null });
+        }
+        tell('computers');
+      }
       return next;
     }],
     // 1-step GitHub repo picker & clone from URL.
@@ -1189,7 +1330,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['DELETE', /^\/api\/tasks\/([\w-]+)$/, async (m) => orch.deleteTask(m[1])],
     // An image an agent made: once more with the same prompt, show it in Finder, or copy it.
     ['POST', /^\/api\/images\/([\w-]+)\/retry$/, async (m) => orch.retryImage(m[1])],
-    // Image makers: Settings, Agents and models. GET reports install progress; the page polls while one runs.
+    // Image makers: Settings > AI. GET reports install progress; the page polls while one runs.
     ['GET', /^\/api\/image-makers$/, async () => makers.view()],
     ['PATCH', /^\/api\/image-makers$/, async (_m, b) => (bad(() => makers.setDefault(b.default || null)), makers.view())],
     ['GET', /^\/api\/image-models\/search$/, async (_m, _b, url) => {
@@ -1215,7 +1356,8 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/image-servers$/, async (_m, b) => (bad(() => makers.addServer(b)), makers.view())],
     ['DELETE', /^\/api\/image-servers\/([\w-]+)$/, async (m) => (makers.removeServer(m[1]), makers.view())],
     // An artifact in the chat: open the kept copy in the Mac's own app (a browser, for a page), or show it in Finder.
-    ['POST', /^\/api\/artifacts\/([\w-]+)\/open$/, async (m) => showFolder(orch.artifactFile(m[1]))],
+    // A PDF on a Mac opens in Preview by name (the Open in Preview button), whatever app the Mac has for PDFs.
+    ['POST', /^\/api\/artifacts\/([\w-]+)\/open$/, async (m, b) => (b.app === 'preview' ? openInPreview(orch.artifactFile(m[1])) : showFolder(orch.artifactFile(m[1])))],
     ['POST', /^\/api\/artifacts\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.artifactFile(m[1]))],
     ['POST', /^\/api\/images\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.imageFile(m[1]))],
     ['POST', /^\/api\/images\/([\w-]+)\/copy$/, async (m) => ({ copied: await copyImage(orch.imageFile(m[1])) })],
@@ -1260,6 +1402,9 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/prs\/([\w-]+)\/checks\/(\d+)\/rerun$/, async (m) => orch.prRerun(m[1], Number(m[2]))],
     ['POST', /^\/api\/prs\/([\w-]+)\/auto-merge$/, async (m, b) => orch.enableAutoMerge(m[1], b?.method === 'merge' || b?.method === 'rebase' ? b.method : 'squash')],
     ['DELETE', /^\/api\/prs\/([\w-]+)\/auto-merge$/, async (m) => orch.disableAutoMerge(m[1])],
+    // Autofix (docs/phone-api.md): { off: true|false } turns it off or on for one pull request; /fix is Fix checks, a try now with the logs.
+    ['POST', /^\/api\/prs\/([\w-]+)\/autofix$/, async (m, b) => orch.setPrAutofix(m[1], b?.off === true)],
+    ['POST', /^\/api\/prs\/([\w-]+)\/fix$/, async (m) => orch.fixPrNow(m[1])],
     ['POST', /^\/api\/prs\/([\w-]+)\/untrack$/, async (m) => orch.untrackPr(m[1])],
     ['POST', /^\/api\/tasks\/([\w-]+)\/merge$/, async (m) => orch.merge(m[1])],
     // Merge on a Ready notification: the same as merge_task (pull requests merged on their host, local repos here).
@@ -1394,6 +1539,44 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/computers\/([\w-]+)\/reset$/, async (m) => sandboxes.resetBrowser(m[1])],
     // Remote computers (BYO VPS / Surfers Cloud paired via E2E Relay).
     ['POST', /^\/api\/computers\/pair$/, async (_m, b) => remoteSandboxes.createPair(typeof b.name === 'string' ? b.name : undefined)],
+    // My browser (experimental). Before the general /api/computers/:id routes, which would take "mac" as an id.
+    ['POST', /^\/api\/computers\/mac\/open$/, async () => {
+      needMyBrowser();
+      // Ego mode: your everyday Ego Lite, as you'd open it yourself (no separate profile, no DevTools).
+      if (egoToolsOn()) return (openEgoLite(findBrowser(EGO_LITE_ID)), { ok: true });
+      await macBrowser.start(true);
+      tell('computers');
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/computers\/mac\/front$/, async () => {
+      needMyBrowser();
+      if (egoToolsOn()) return (openEgoLite(findBrowser(EGO_LITE_ID)), { ok: true });
+      await macBrowser.front();
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/computers\/mac\/stop$/, async () => (await macBrowser.stop(), { ok: true })],
+    ['DELETE', /^\/api\/computers\/mac\/profile$/, async () => (await macBrowser.forget(), { ok: true })],
+    ['GET', /^\/api\/computers\/mac\/frame$/, async (_m, _b, u) => (needOwnScreen(), macBrowser.frame(Number(u.searchParams.get('q')) || 55))],
+    // Ego mode: the crew member's open Task Space, and a screenshot of its tab in front, for the Computer tab.
+    ['GET', /^\/api\/projects\/([\w-]+)\/ego$/, async (m) => {
+      const p = egoProject(m[1]);
+      if (!egoWatch.available()) return { available: false };
+      const spaces = await egoWatch.spaces().catch(() => [] as EgoSpace[]);
+      egoLook(spaces);
+      const space = spaceOf(p, spaces);
+      return { available: true, ...(space ? { space: { id: space.id, name: space.name, ownership: space.ownership } } : {}) };
+    }],
+    ['GET', /^\/api\/projects\/([\w-]+)\/ego\/frame$/, async (m) => {
+      const p = egoProject(m[1]);
+      const space = spaceOf(p, await egoWatch.spaces());
+      if (!space) throw new HttpError(404, `${p.name} has no Space open in Ego Lite right now.`);
+      try {
+        return await egoWatch.frame(space);
+      } catch (e) {
+        throw new HttpError(502, (e as Error).message);
+      }
+    }],
+    ['POST', /^\/api\/computers\/mac\/act$/, async (_m, b) => (needOwnScreen(), macBrowser.act(b as never))],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/allow$/, async (m) => (await remoteSandboxes.allow(m[1]), { ok: true })],
     ['POST', /^\/api\/computers\/remote\/([\w-]+)\/deny$/, async (m) => (await remoteSandboxes.deny(m[1]), { ok: true })],
     ['PATCH', /^\/api\/computers\/remote\/([\w-]+)$/, async (m, b) => remoteSandboxes.configure(m[1], {
@@ -1475,6 +1658,8 @@ export async function startApp(opts: AppOptions = {}) {
     }],
     ['POST', /^\/api\/daemon\/restart-now$/, async () => daemon.restartNow()],
     ['POST', /^\/api\/daemon\/shutdown$/, async () => {
+      // Stopped on purpose (`make app-stop`): an open window must not start it again (daemon.rs, start_shell_bridge).
+      emitShell('Shutdown: {}');
       setTimeout(() => void closeApp().then(() => process.exit(0)), 50).unref();
       return { ok: true };
     }],
@@ -1603,7 +1788,7 @@ export async function startApp(opts: AppOptions = {}) {
     const route = routes.find(([m, re]) => m === req.method && re.test(url.pathname));
     if (!route) return send(res, 404, { error: 'Not found' });
     try {
-      const body = req.method === 'GET' ? {} : await readJson(req);
+      const body = req.method === 'GET' ? {} : await readJson(req, res);
       const out = await asking.run(`${req.method} ${url.pathname}`, () => route[2](url.pathname.match(route[1])!, body, url));
       // A key, sign-in or default changed: every window (and the phone) looks at the AIs again.
       if (req.method !== 'GET' && /^\/api\/(accounts|agents)\b/.test(url.pathname)) tell('agents');
@@ -1615,7 +1800,16 @@ export async function startApp(opts: AppOptions = {}) {
     }
   }
 
-  const server = http.createServer(async (req, res) => {
+  // One request must never stop the server. An address that can't be read (`//`, a broken %-code) or anything else
+  // that throws while answering gets a 400, with or without a token.
+  const server = http.createServer((req, res) => {
+    answer(req, res).catch((e) => {
+      console.error('[request] ' + oneLine(String((e as Error)?.message || e)));
+      if (res.headersSent) res.destroy();
+      else send(res, 400, { error: 'Bad request' });
+    });
+  });
+  const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const hostOk = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '');
     if (!hostOk) return send(res, 403, { error: 'Local requests only' });
@@ -1679,10 +1873,16 @@ export async function startApp(opts: AppOptions = {}) {
       return api(req, res, url);
     }
     return serveStatic(uiDir, url.pathname, res);
-  });
+  };
 
   server.on('upgrade', async (req, socket, head) => {
-    const url = new URL(req.url || '/', 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      // The same for a websocket: an address that can't be read is refused, not thrown.
+      return refuse(socket, 400);
+    }
     const sbx = url.pathname.match(SBX_PATH);
     const t = sbx && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '') ? sandboxes.checkTicket(sbx[1]) : null;
     if (!sbx || !t || t.who !== 'local') return refuse(socket);
@@ -1743,6 +1943,7 @@ export async function startApp(opts: AppOptions = {}) {
     notifier.stop();
     clearInterval(heartbeat);
     clearInterval(waitTimer);
+    clearInterval(egoTimer);
     clearInterval(modelsTimer);
     orch.stop();
     usage.stop();
@@ -1758,6 +1959,7 @@ export async function startApp(opts: AppOptions = {}) {
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
     store.close();
+    orch.usageLog.save();
     stateDelta.save(cursorFile, store.data, store.seq, stateFile);
     recorder.close();
     try {
@@ -1816,14 +2018,27 @@ function send(res: http.ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-function readJson(req: http.IncomingMessage): Promise<any> {
+function readJson(req: http.IncomingMessage, res: http.ServerResponse): Promise<any> {
   return new Promise((resolve, reject) => {
     let raw = '';
+    let over = false;
     req.on('data', (c) => {
+      // Past the limit nothing more is kept: what still arrives is dropped, and the connection closes a moment after
+      // the 413 is out. Not at once: closing with the client's bytes still unread resets the connection, and on
+      // Windows the client then loses the answer it hadn't read yet.
+      if (over) return;
       raw += c;
-      if (raw.length > 1e6) reject(new HttpError(413, 'Too large'));
+      if (raw.length <= 1e6) return;
+      over = true;
+      raw = '';
+      res.once('finish', () => setTimeout(() => req.destroy(), 1000).unref());
+      reject(new HttpError(413, 'Too large'));
     });
+    // An upload that stops halfway settles too.
+    req.on('error', () => reject(new HttpError(400, 'The request was cut off')));
+    req.on('close', () => !req.complete && reject(new HttpError(400, 'The request was cut off')));
     req.on('end', () => {
+      if (over) return;
       try {
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
@@ -1833,10 +2048,19 @@ function readJson(req: http.IncomingMessage): Promise<any> {
   });
 }
 
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+// .mjs: pdf.js's worker, which WebKit refuses to start as anything but JavaScript.
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
 function serveStatic(dir: string, pathname: string, res: http.ServerResponse) {
-  const rel = path.normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, '');
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    // A broken %-code in the address (/%E0%A4%A).
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    return res.end('Bad request');
+  }
+  const rel = path.normalize(decoded).replace(/^(\.\.[/\\])+/, '');
   let file = path.join(dir, rel);
   if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dir, 'index.html');
   if (!fs.existsSync(file)) {
@@ -1954,7 +2178,9 @@ const isFolder = (p: string) => {
 /** Makes the data folder the current folder, so nothing the app starts runs inside its own app bundle. */
 export function moveOutOfAppBundle(dir: string): void {
   try {
-    fs.mkdirSync(dir, { recursive: true });
+    // Yours alone (0700), also when an older version made it readable by others. Windows keeps its own permissions.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!isWin) fs.chmodSync(dir, 0o700);
     process.chdir(dir);
   } catch (e) {
     console.error('Could not move into the data folder: ' + (e as Error).message);
@@ -2112,8 +2338,18 @@ export function header(req: Pick<http.IncomingMessage, 'headers'>, name: 'name' 
   return typeof v === 'string' ? v : undefined;
 }
 
-/** Opens the link in the default browser. Best effort: if it fails, the printed link still works. */
+/** Is this a web link (http or https)? Anything else (file:, smb:, another app's own scheme) is never handed to the system to open. */
+export function isWebLink(url: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/** Opens the link in the default browser. Best effort: if it fails, the printed link still works. Only http and https links. */
 function openBrowser(url: string) {
+  if (!isWebLink(url)) return void console.log('Not opened, only web links are: ' + oneLine(url.split(':')[0]).slice(0, 20));
   logOpen('in the browser', url.replace(/([?&#](t|token|code)=)[^&#]*/g, '$1…'));
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
   // explorer.exe answers 1 even when it opened the link, so only the others can say it failed.
@@ -2141,6 +2377,15 @@ if (isMain) {
     console.log('Open: ' + app.url);
     app.tellDock();
     if (process.env.SURFERS_OPEN === '1') openBrowser(app.url);
+    // Started and answering: from here on nothing a request or a background job throws may end the server (and cut
+    // every running agent). It is logged and the server carries on. A failed start above still exits.
+    const carryOn = (what: string) => (e: unknown) => {
+      // Our own output is gone (whatever started us quit): there is nowhere to log to, so stop as before.
+      if ((e as NodeJS.ErrnoException)?.code === 'EPIPE') process.exit(1);
+      console.error(`[${what}]`, e);
+    };
+    process.on('unhandledRejection', carryOn('unhandled rejection'));
+    process.on('uncaughtException', carryOn('uncaught error'));
     const stop = () => app.close().then(() => process.exit(0));
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
@@ -2170,15 +2415,28 @@ if (isMain) {
   });
 }
 
-/** Opens a web link in the owner's own default browser. Only http and https links. */
-/** Opens a folder the app already knows about in Finder (or the system file manager), or a file in its default app. */
+/**
+ * Opens a folder the app already knows about in Finder (or the system file manager), or a file in its default app.
+ * A file that would run when opened (a script, a program, an installer, an .app) is shown in Finder instead, so a
+ * link in a file or a reply can only ever show it.
+ */
 function showFolder(dir: string) {
+  if (wouldRun(dir)) return revealFile(dir);
   logOpen(isFolder(dir) ? 'in Finder' : 'in its app', dir);
   const [cmd, args] = process.platform === 'darwin' ? ['open', [dir]] : process.platform === 'win32' ? ['explorer.exe', [dir]] : ['xdg-open', [dir]];
   execFile(cmd, args, () => undefined);
   return { ok: true };
 }
 
+/** Opens a PDF in Preview on a Mac; anywhere else, in the computer's own app for PDFs. */
+function openInPreview(file: string) {
+  if (process.platform !== 'darwin' || !/\.pdf$/i.test(file)) return showFolder(file);
+  logOpen('in Preview', file);
+  execFile('open', ['-a', 'Preview', file], () => undefined);
+  return { ok: true };
+}
+
+/** Opens a web link in the owner's own default browser. Only http and https links. */
 function openExternal(url: string) {
   let u: URL;
   try {

@@ -7,6 +7,11 @@ struct ProjectView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openRoute) private var openRoute
     let id: String
+    /// Made under another screen: a notification opens a task on top of its bot's chat, both in one go.
+    var covered = false
+    /// The screen has been built. Covered from the start, it waits until the task on top has slid in: built in the
+    /// same frame, the two froze the slide (373 ms against 190 ms for the task alone, in a debug build).
+    @State private var built = false
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
     @State private var showUsage = false
@@ -17,7 +22,19 @@ struct ProjectView: View {
 
     var body: some View {
         if let project = store.index.project(id).project ?? store.project(id) {
-            content(project)
+            Group {
+                if built || !covered {
+                    content(project)
+                } else {
+                    Color.clear.screenBackground().navigationTitle(project.name).navigationBarTitleDisplayMode(.inline)
+                }
+            }
+            // Back before the wait is over: built as it comes on screen.
+            .onShowing { if $0, !built { built = true } }
+            .task {
+                if covered { try? await Task.sleep(for: .seconds(ChatWindow.covered)) }
+                if !built { built = true }
+            }
         } else {
             Gone(what: "This was removed")
         }
@@ -28,6 +45,7 @@ struct ProjectView: View {
         let unseenNotes = store.index.project(id).unseenNotes
         return chat(project)
             .screenBackground()
+            .topFade()
             .navigationTitle(project.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -46,8 +64,11 @@ struct ProjectView: View {
                     Menu {
                         AgentChip(project: project, inMenu: true)
                         UsageMenuButton(agent: project.agent ?? "claude") { showUsage = true }
-                        Button("Board", systemImage: "rectangle.stack") { showBoard = true }
-                        if project.computer?.isEmpty == false {
+                        // A plain chat (a bot with no repo) has no board: its work lives in the chat.
+                        if CrewChat.chatShape(project) == .work {
+                            Button("Board", systemImage: "rectangle.stack") { showBoard = true }
+                        }
+                        if project.hasSandbox {
                             Button("Sandbox", systemImage: "display") { sandbox = true }
                         }
                         if store.busy(project) {
@@ -69,7 +90,7 @@ struct ProjectView: View {
             .sheet(isPresented: $showBoard) {
                 TaskSheet(projectId: id, showLead: false) { taskId in
                     showBoard = false
-                    if let taskId { openRoute(.task(taskId)) }
+                    if let taskId, !store.plainTask(taskId) { openRoute(.task(taskId)) }
                 } close: {
                     showBoard = false
                 }
@@ -136,14 +157,21 @@ struct ProjectView: View {
             }
             .modifier(KeyboardUp(up: $keyboard))
             // Looking at the chat clears its unread count, now and as replies arrive.
-            .onAppear {
-                store.seen(project: project)
-                store.onScreen = "p:" + id
+            // Not onAppear: under a task a notification opened, this chat "appears" without being seen (onShowing).
+            .onShowing { on in
+                if on {
+                    store.seen(project: project)
+                    store.onScreen = "p:" + id
+                } else if store.onScreen == "p:" + id {
+                    store.onScreen = nil
+                }
             }
-            .onDisappear { if store.onScreen == "p:" + id { store.onScreen = nil } }
             // On a new message too: the Mac's seen mark and another reply can land together, unread staying at 1.
-            .onChange(of: store.index.project(id).leadUnread) { store.seen(project: project) }
-            .onChange(of: ends?.lastId) { store.seen(project: project) }
+            // Only while it is the screen in front: under a task, a reply here stays unread until you come back.
+            .onChange(of: store.index.project(id).leadUnread) { if store.onScreen == "p:" + id { store.seen(project: project) } }
+            // A plain chat's task that turns Ready while you look at it: seen with the chat (Unread.chatSeesTasks).
+            .onChange(of: Unread.chatSeesTasks(project, store.index.project(id).ownTasks)) { if store.onScreen == "p:" + id { store.seen(project: project) } }
+            .onChange(of: ends?.lastId) { if store.onScreen == "p:" + id { store.seen(project: project) } }
     }
 }
 
@@ -161,7 +189,8 @@ struct ProjectPills: View {
         let tasks = slice.ownTasks
         let apps = slice.apps
         let counts = TaskSheetLook.counts(tasks)
-        if !tasks.isEmpty || !apps.isEmpty {
+        // A plain chat (a bot with no repo) has no board: its work lives in the chat.
+        if (!tasks.isEmpty && !slice.plain) || !apps.isEmpty {
             HStack(spacing: 8) {
                 if let newest = apps.first {
                     Button { showApps = true } label: {
@@ -177,7 +206,7 @@ struct ProjectPills: View {
                     .accessibilityLabel("Apps: \(newest.title)\(apps.count > 1 ? ", \(apps.count - 1) more" : "")")
                     .sheet(isPresented: $showApps) { AppsSheet(projectId: projectId) }
                 }
-                if !tasks.isEmpty {
+                if !tasks.isEmpty, !slice.plain {
                     Button(action: openBoard) {
                         HStack(spacing: 6) {
                             Image(systemName: "rectangle.split.3x1").foregroundStyle(Theme.ink2).accessibilityHidden(true)
@@ -197,57 +226,6 @@ struct ProjectPills: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
-        }
-    }
-}
-
-/// Every task of a project, grouped by where it stands, as on the Mac: Working, Needs you, Ready, Resolved.
-/// Each card is the title and one short line; Resolved shows the newest ten until you ask for all.
-@MainActor
-struct Board: View {
-    @Environment(AppStore.self) private var store
-    let projectId: String
-    var askInChat: () -> Void = {}
-    @State private var allResolved = false
-
-    var body: some View {
-        let tasks = store.index.project(projectId).ownTasks
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                ForEach(BoardLook.columns, id: \.self) { kind in
-                    let rows = tasks.filter { $0.status == kind.raw }.sorted { $0.updatedAt > $1.updatedAt }
-                    if !rows.isEmpty {
-                        let cut = kind == .resolved && !allResolved && rows.count > BoardLook.resolvedLimit
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                StatusIcon(status: kind.raw).accessibilityHidden(true)
-                                Text(kind.word).font(.subheadline.weight(.semibold))
-                                Text("\(rows.count)").font(.subheadline).foregroundStyle(Theme.ink3)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.horizontal, 4)
-                            ForEach(cut ? Array(rows.prefix(BoardLook.resolvedLimit)) : rows) { task in
-                                NavigationLink(value: Route.task(task.id)) { BoardCard(task: task) }
-                                    .buttonStyle(CardPress(radius: 14))
-                            }
-                            if cut {
-                                Button("Show all \(rows.count)") { withAnimation(.snappy) { allResolved = true } }
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(Theme.ink2)
-                                    .padding(.horizontal, 4)
-                                    .padding(.top, 2)
-                            }
-                        }
-                    }
-                }
-                if tasks.isEmpty, let project = store.project(projectId) {
-                    BoardEmpty(project: project, askInChat: askInChat)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
     }
 }
@@ -391,7 +369,6 @@ struct Memory: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .solidTopEdge()
         .screenBackground()
         .navigationTitle("Memory")
         .navigationBarTitleDisplayMode(.inline)

@@ -3,7 +3,8 @@ import type { CardSent, Message, Task } from './types.js';
 /*
  * A bot's chat works like a group (owner's pick, 2026-11-27): quick answers stay in the chat, and work the bot starts
  * hangs under the owner's message that asked for it, as a thread with its status, pills and a replies line. The task's
- * card message stays stored as it was; the chat just shows it under that message instead. Mirrored on the phone in
+ * card message stays stored as it was; the chat just shows it there instead. Since 2026-12-07 the chat draws that work
+ * as rows inside the crew's reply to the message (shared/crew-chat.ts). Mirrored on the phone in
  * Sources/Model/BotThreads.swift: keep both in step.
  */
 
@@ -107,12 +108,28 @@ function plainLine(text: string): boolean {
   return !SAYS_MORE.test(text) && !/\?(?:\s|$|\*|_|\))/.test(text);
 }
 
+const places = new WeakMap<Message[], Map<string, number>>();
+
+/**
+ * Where a message sits in its chat, or -1. The places are worked out once per list (a chat keeps its list while
+ * nothing in it changes), so a chat asking for each of its rows doesn't read the whole chat every time.
+ */
+export function placeOf(msgs: Message[], id: string): number {
+  let map = places.get(msgs);
+  if (!map) {
+    map = new Map();
+    for (let i = 0; i < msgs.length; i++) map.set(msgs[i].id, i);
+    places.set(msgs, map);
+  }
+  return map.get(id) ?? -1;
+}
+
 /**
  * Your message a bot reply answered: the last message of yours before it. "Move to a thread" on a reply starts the
  * thread on that message.
  */
 export function askedBy(msgs: Message[], id: string): Message | undefined {
-  const at = msgs.findIndex((m) => m.id === id);
+  const at = placeOf(msgs, id);
   if (at < 0) return undefined;
   if (msgs[at].role === 'user') return msgs[at];
   for (let i = at - 1; i >= 0; i--) if (msgs[i].role === 'user') return msgs[i];

@@ -4,8 +4,11 @@ import UIKit
 /// The app's colours, the same tokens as the Mac app (design/tokens.json there). Light first, dark follows the phone.
 /// Yellow only ever means "needs you". Finished work you haven't seen gets a neutral ink badge.
 enum Theme {
-    static let bg = pair(0xFAFAF9, 0x16171A)
+    /// The ground (Messages style, owner's pick 2026-12-08): pure white, and near-black in the dark, so crew bubbles stand out.
+    static let bg = pair(0xFFFFFF, 0x0B0B0D)
     static let raised = pair(0xEFEFEC, 0x212327)
+    /// Crew reply bubbles: Apple Messages' grey on the ground above (the Mac's --crew). Keep the two in step.
+    static let crew = pair(0xE9E9EB, 0x26262B)
     static let hover = pair(0xE2E2DE, 0x2B2E33)
     static let line = pair(0xE6E6E2, 0x26282C)
     /// The 1px edge around a task card; `line` is too faint on the chat ground.
@@ -18,7 +21,7 @@ enum Theme {
     /// Apps: the tag and pill icon colour, and the tag's ground.
     static let app = pair(0x0B6A5D, 0x5ED6BC)
     static let appSoft = pair(0xDDF2EC, 0x173A33)
-    /// The welcome motto's initials and wave: the penguin's beak orange (the Mac's --motto).
+    /// The welcome motto's initials and wave: the brand orange (the Mac's --motto).
     static let motto = pair(0xC2501A, 0xFF8A4F)
     /// Inverted motto orange for @mentions inside your ink bubble (light on dark bubble, dark on light bubble).
     static let mottoOnInk = pair(0xFF8A4F, 0xC2501A)
@@ -90,21 +93,6 @@ enum Theme {
     private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
     }
-}
-
-extension UIColor {
-    convenience init(hex: UInt32) {
-        self.init(
-            red: CGFloat((hex >> 16) & 0xFF) / 255,
-            green: CGFloat((hex >> 8) & 0xFF) / 255,
-            blue: CGFloat(hex & 0xFF) / 255,
-            alpha: 1
-        )
-    }
-}
-
-extension Color {
-    init(hex: UInt32) { self.init(UIColor(hex: hex)) }
 }
 
 // MARK: - Small shared pieces
@@ -392,14 +380,17 @@ extension View {
         background { Theme.bg.ignoresSafeArea() }
     }
 
-    /// Content scrolling under the top bar is hidden behind it, not read through it (iOS 26's soft edge left text
-    /// legible behind the clock and the titles). Earlier iOS draws its own bar background.
-    @ViewBuilder func solidTopEdge() -> some View {
-        if #available(iOS 26, *) {
-            scrollEdgeEffectStyle(.hard, for: .top)
-        } else {
-            self
-        }
+    /// Disables UIKit's status-bar tap-to-scroll-to-top on the enclosing ScrollView, so tapping buttons at the top
+    /// of the screen (back, title pill, ⋯, Mac pill) never accidentally yanks the chat or list to the very top.
+    func noScrollToTop() -> some View {
+        background(ScrollsToTopOff().allowsHitTesting(false))
+    }
+
+    /// No band behind the top buttons: the content blurs and fades out toward the top, under the status bar and the
+    /// floating pills, with no edge. For screens with a top bar over scrolling content: chats, tasks, groups, threads
+    /// and Home.
+    func topFade() -> some View {
+        modifier(TopFade())
     }
 
     /// Behind a chat's dock (pills, queue tray, message box): the page colour down to the bottom edge, fading in a
@@ -439,5 +430,44 @@ private struct ToolbarChip<S: Shape>: ViewModifier {
 extension View {
     func toolbarChip<S: Shape>(_ shape: S, horizontal: CGFloat, vertical: CGFloat) -> some View {
         modifier(ToolbarChip(shape: shape, horizontal: horizontal, vertical: vertical))
+    }
+}
+
+/// See topFade(). Apple's own soft scroll edge effect: a progressive blur that fades out downward. Asked for by
+/// name, because left on automatic, iOS 27 picks the hard style: a blurred band with a line along its bottom.
+private struct TopFade: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
+    }
+}
+
+/// Finds the enclosing UIScrollView and turns off scrollsToTop so taps near the top toolbar never yank to the top.
+private struct ScrollsToTopOff: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.disable() }
+
+    final class Probe: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+        required init?(coder: NSCoder) { nil }
+        override func didMoveToWindow() { super.didMoveToWindow(); disable() }
+        override func layoutSubviews() { super.layoutSubviews(); disable() }
+        func disable() {
+            var cur = superview
+            while let v = cur {
+                if let sv = v as? UIScrollView {
+                    if sv.scrollsToTop { sv.scrollsToTop = false }
+                    return
+                }
+                cur = v.superview
+            }
+        }
     }
 }

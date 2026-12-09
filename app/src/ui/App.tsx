@@ -25,16 +25,18 @@ import { AppIcon } from './artifact';
 import { botApps, type BotApp } from '../shared/apps';
 import { D, EASE, reduced, useExiting, usePresence } from './motion';
 import { LatestList } from './latest-list';
-import { latestFirst } from '../shared/order';
+import { heldOrder, latestFirst, latestTasks } from '../shared/order';
 import { recall, remember } from './storage';
 import { PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
-import { leadUnread, projectUnread, taskUnread } from '../shared/unread';
+import { chatSeesTasks, leadUnread, rowTasksUnread, taskUnread } from '../shared/unread';
+import { chatShape, plainTask } from '../shared/crew-chat';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
 import { leadMessages } from './msg-index';
+import { appMessages, perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
@@ -57,7 +59,8 @@ export interface Ctx {
   acc: AccountsView;
   run: (fn: () => Promise<unknown>) => Promise<boolean>;
   refreshAcc: () => Promise<void>;
-  openTask: (id: string | null, opts?: { computer?: boolean }) => void;
+  /** steps: open a plain chat's task anyway (its right-click 'Show the steps'); otherwise its crew's chat opens. */
+  openTask: (id: string | null, opts?: { computer?: boolean; steps?: boolean }) => void;
   /** Show the project's sandbox in the side panel's Computer tab. An open task stays open. */
   openBrowser: () => void;
   /** Opens a link from a reply in the project's sandbox, or in your own browser. From a task's reply, the task stays open. */
@@ -172,17 +175,21 @@ export function App() {
       let nextCollapsed = wasCollapsed;
       let nextW = sideW;
       setSideDragging(true);
+      // The width goes on the sidebar itself and the side panels (the only things that read it) while you drag, not
+      // on the whole window: every element in the window would be restyled on each move (5 ms a step, against 0.8).
+      const sized = [...appEl.querySelectorAll<HTMLElement>('.side, .panel')];
+      const setW = (px: number) => sized.forEach((el) => el.style.setProperty('--side-w', px + 'px'));
       const onMove = (ev: PointerEvent) => {
         const raw = startW + (ev.clientX - startX);
         const snap = wasCollapsed ? raw < SIDE_SNAP_EXPAND : raw < SIDE_SNAP_COLLAPSE;
         nextCollapsed = snap;
         setSideSnapZone(snap);
         if (snap) {
-          appEl.style.setProperty('--side-w', SIDE_RAIL_W + 'px');
+          setW(SIDE_RAIL_W);
           appEl.querySelector<HTMLElement>('.side')?.classList.add('collapsed');
         } else {
           nextW = clampSideW(raw);
-          appEl.style.setProperty('--side-w', nextW + 'px');
+          setW(nextW);
           appEl.querySelector<HTMLElement>('.side')?.classList.remove('collapsed');
         }
       };
@@ -190,6 +197,8 @@ export function App() {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
+        // The window's own width takes over again, set from the state below before the next paint.
+        sized.forEach((el) => el.style.removeProperty('--side-w'));
         setSideDragging(false);
         setSideSnapZone(false);
         setSideCollapsed(nextCollapsed);
@@ -390,8 +399,11 @@ export function App() {
     setGroupPanelOpen(false);
     setPid(p.id);
     remember('surfers-project', p.id);
-    // The task you had open in this bot opens again on the right, unless a specific task (or null) was requested.
-    setTaskId(atTaskId === undefined ? opened.current[p.id] || null : atTaskId);
+    // A crew's name means its chat: coming from elsewhere lands there, not in the task you last had open (its row in
+    // the sidebar is one click away). Staying in the same crew keeps the open task unless one (or null) was asked for.
+    // A plain chat (a crew with no repo) has no task to open.
+    const here = !gid && pid === p.id ? taskId : null;
+    setTaskId(chatShape(p) === 'plain' ? null : atTaskId === undefined ? here : atTaskId);
     setTaskComputerFor(null);
     setView('chat');
     setBrowser(false);
@@ -408,7 +420,7 @@ export function App() {
   };
   const closeGroupPanel = () => {
     setGroupPanelOpen(false);
-    document.querySelector<HTMLElement>('.head-pill')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.task-pill, .head-pill')?.focus({ preventScroll: true });
   };
   // What's open where, kept as you go (and on this Mac, for the next launch).
   useEffect(() => {
@@ -423,8 +435,7 @@ export function App() {
   // The panel opens at a tab; the same tab again closes it. The sandbox can't show twice, so its tab takes it back from large.
   const showPanel = (tab: PanelTab) => {
     if (tab === 'computer') setBrowser(false);
-    // One panel on the right at a time: the side panel takes the open task's place.
-    setTaskId(null);
+    // The side panel sits beside an open task as it does beside the chat: the task has the chat's place now.
     setTaskComputerFor(null);
     if (artMode === 'split') closeArtifact();
     setPanel({ open: true, tab });
@@ -433,7 +444,7 @@ export function App() {
   const closePanel = () => {
     setPanel((p) => ({ ...p, open: false }));
     // Focus goes back to the pill that opens it.
-    document.querySelector<HTMLElement>('.head-pill')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.task-pill, .head-pill')?.focus({ preventScroll: true });
   };
 
   const [palette, setPalette] = useState(false);
@@ -486,7 +497,7 @@ export function App() {
       if (!modal && group) toggleGroupPanel();
       else if (!modal && project) togglePanel('details');
     } else if (cmd(e) && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
-      const tab = panelTabs()[Number(e.key) - 1];
+      const tab = panelTabs(project)[Number(e.key) - 1];
       if (!tab) return;
       e.preventDefault();
       togglePanel(tab);
@@ -579,15 +590,22 @@ export function App() {
 
   // Unread badges. You are "looking" at the open chat while the window is in front and the chat is on screen.
   const looking = useLooking();
-  // An open task sits next to the chat, unless an artifact promotes the task into the left pane.
-  const focusTask = !browser && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
-  const taskPromoted = !!focusTask && artMode === 'split' && openArt?.chat === 'task:' + focusTask;
+  // An open task takes the chat's place (owner's pick 2026-12-07, after Qoder's task list on the left): one chat,
+  // one header and one message box on screen, never a task in half the window beside its crew's chat. The crew's
+  // name in the sidebar, Back or Esc go back to its chat. An artifact the crew's own chat opened keeps the chat.
   const leadArtOpen = !!project && !group && artMode === 'split' && openArt?.chat === 'lead:' + project.id;
+  const focusTask = !browser && !leadArtOpen && taskId && view === 'chat' && snap?.tasks.some((t) => t.id === taskId) ? taskId : null;
+  // What the task made sits beside it, where the task's own computer view would be.
+  const taskArtOpen = !!focusTask && artMode === 'split' && openArt?.chat === 'task:' + focusTask;
   useEffect(() => {
-    if (taskPromoted) setTaskComputerFor(null);
-  }, [taskPromoted]);
-  const chatShown = view === 'chat' && !browser && !taskPromoted;
-  const leadNew = project && snap ? leadUnread(project, leadMessages(snap.messages, project.id)) : 0;
+    if (taskArtOpen) setTaskComputerFor(null);
+  }, [taskArtOpen]);
+  const chatShown = view === 'chat' && !browser && !focusTask;
+  // The same list seen at the same time gives the same count: worked out once per list, not on every redraw.
+  const unreadOf = (p: Project) => perList(leadMessages(snap!.messages, p.id), `unread:${p.seenAt}:${!!p.leadBusy}`, () => leadUnread(p, leadMessages(snap!.messages, p.id)));
+  const leadNew = project && snap ? unreadOf(project) : 0;
+  // A plain chat's finished tasks: looking at the chat sees them (it is where their work shows).
+  const chatTasksNew = project && snap ? chatSeesTasks(project, snap.tasks).length : 0;
   // The "N new" line marks where unread replies start. It is set when you arrive at a chat, not for replies that come in while you watch.
   const [newSince, setNewSince] = useState<{ pid: string; at: number } | null>(null);
   const arrived = useRef('');
@@ -602,8 +620,8 @@ export function App() {
       // Opening it again clears your own "Mark as unread" (marking the open one keeps its dot until you come back).
       if (project.unread && !leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
     }
-    if (leadNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
-  }, [project, looking, chatShown, leadNew]);
+    if (leadNew || chatTasksNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
+  }, [project, looking, chatShown, leadNew, chatTasksNew]);
   // An open task counts as seen.
   useEffect(() => {
     if (!snap || !looking || !taskId) return;
@@ -647,7 +665,7 @@ export function App() {
       setModal(null);
       setView('chat');
       setBrowser(false);
-      setTaskId(task && snap.tasks.some((t) => t.id === task) ? task : null);
+      setTaskId(task && snap.tasks.some((t) => t.id === task) && chatShape(snap.projects.find((p) => p.id === projectId)) !== 'plain' ? task : null);
     };
     window.addEventListener('surfers-open', open);
     return () => window.removeEventListener('surfers-open', open);
@@ -723,8 +741,13 @@ export function App() {
         setPid(t.projectId);
         remember('surfers-project', t.projectId);
       }
-      // The task opens on the right, where the side panel was.
-      if (id) setPanel((p) => (p.open ? { ...p, open: false } : p));
+      // A plain chat (a crew with no repo) has no task to open: its work shows in the chat, so the chat opens.
+      if (t && !opts?.steps && !opts?.computer && plainTask(t, snap.projects.find((x) => x.id === t.projectId))) {
+        setTaskId(null);
+        return;
+      }
+      // The task takes the chat's place. An artifact the crew's own chat had open beside it goes with the chat.
+      if (id && artMode === 'split' && openArt?.chat.startsWith('lead:')) closeArtifact();
       setTaskId(id);
       setTaskComputerFor(id && opts?.computer ? id : null);
     },
@@ -788,15 +811,17 @@ export function App() {
   // A task waiting on you, or a form the lead or bot asked that you haven't sent.
   const needs = (p: Project) =>
     snap.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) ||
-    leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked));
+    perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
   // A message waiting for an AI says so in the sidebar, in place of the last line.
   const blockedLine = (p: Project) => {
-    const b = leadMessages(snap.messages, p.id).find((m) => m.blocked)?.blocked;
-    return b ? (b.why === 'off' ? 'Connect an AI' : `${agentLabel(b.agent)} hit its usage limit`) : '';
+    const b = perList(leadMessages(snap.messages, p.id), 'blocked', () => leadMessages(snap.messages, p.id).find((m) => m.blocked))?.blocked;
+    return b ? (b.why === 'off' ? 'Connect an AI' : b.why === 'signin' ? `${agentLabel(b.agent)} sign-in expired` : b.why === 'error' ? `${agentLabel(b.agent)} stopped` : `${agentLabel(b.agent)} hit its usage limit`) : '';
   };
   // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
   // A bot's work for a group thread stays hidden: it shows in the thread.
-  const subs = (p: Project) => snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId).sort((a, b) => a.createdAt - b.createdAt);
+  // A plain chat (a crew with no repo) shows no task rows: its work lives in the chat.
+  // Latest active on top (latestTasks); ProjectRow holds the order while you point at the list.
+  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : latestTasks(snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId)));
 
   // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
   const busy = (p: Project) => projectRunning(p, snap.tasks);
@@ -922,13 +947,14 @@ export function App() {
   const row = (p: Project) => {
     const open = !group && project?.id === p.id;
     return (
-      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(snap.messages, p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
+      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(appMessages(snap.messages), p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
         {head(p, open)}
       </ProjectRow>
     );
   };
   // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
-  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : projectUnread(p, { messages: leadMessages(snap.messages, p.id), tasks: snap.tasks }));
+  // A plain chat (no repo) has no task to open, so its tasks never count here (rowTasksUnread).
+  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snap.tasks));
   // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
   const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {
@@ -944,10 +970,10 @@ export function App() {
       <>
         <RowTag
           className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
-          aria-current={open ? 'page' : undefined}
+          aria-current={open && !focusTask ? 'page' : undefined}
           aria-label={sideCollapsed ? p.name : undefined}
           data-tip={tipText}
-          {...(renaming === p.id ? {} : { onClick: () => pick(p), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
+          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
             <ProjectAvatar project={p} size={40} running={busy(p)} />
@@ -1005,7 +1031,7 @@ export function App() {
       for (const x of sideItems) {
         if (x.p) {
           const p = x.p;
-          if (leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked)) spots.push({ key: p.id, go: () => pick(p) });
+          if (perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked))) spots.push({ key: p.id, go: () => pick(p) });
           for (const t of snap.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
         } else if (x.g) {
           const g = x.g;
@@ -1149,7 +1175,7 @@ export function App() {
         </main>
       ) : (
         <>
-          <main className={'main' + (taskPromoted ? ' g-main-away' : '')} aria-hidden={taskPromoted || undefined}>
+          <main className={'main' + (focusTask ? ' g-main-away' : '')} aria-hidden={!!focusTask || undefined}>
             <Head
               ctx={ctx}
               project={project}
@@ -1175,14 +1201,15 @@ export function App() {
               </section>
             )}
           </main>
-          {focusTask && !leadArtOpen && (
+          {focusTask && (
             <TaskPanel
               key={focusTask}
               ctx={ctx}
               stable={taskCtx!}
               taskId={focusTask}
               computer={taskComputerFor === focusTask}
-              promoted={taskPromoted}
+              panelOpen={panel.open}
+              onPill={() => (panel.open ? closePanel() : showPanel('details'))}
               onComputer={(on) => (on && closeArtifact(), setTaskComputerFor(on ? focusTask : null))}
               onLargeComputer={() => (setTaskComputerFor(null), setBrowser(true))}
               onClose={() => (closeArtifact(), setTaskComputerFor(null), setTaskId(null))}
@@ -1372,14 +1399,33 @@ function ProjectRow({ label, kids, subRow, apps, onApp, children }: {
   onApp: (a: BotApp) => void;
   children: React.ReactNode;
 }) {
-  const rows = useExiting(kids, (t) => t.id);
+  // While the pointer is on the task rows (or you tab through them) they keep their places, so a row never moves under a
+  // click; the latest-active order comes back once you leave.
+  const [hover, setHover] = useState(false);
+  const [keys, setKeys] = useState(false);
+  const held = hover || keys;
+  const shownIds = useRef<string[]>([]);
+  const ordered = held ? heldOrder(shownIds.current, kids) : kids;
+  shownIds.current = ordered.map((t) => t.id);
+  const rows = useExiting(ordered, (t) => t.id);
   const [all, setAll] = useState(false);
   const openId = useOpenArtifactId();
   const shown = all ? apps : apps.slice(0, SIDE_APPS);
   return (
     <div className="pgroup">
       {children}
-      {rows.length > 0 && <div className="subs" aria-label={label}>{rows.map((r) => subRow(r.item, r.leaving))}</div>}
+      {rows.length > 0 && (
+        <div
+          className="subs"
+          aria-label={label}
+          onPointerEnter={() => setHover(true)}
+          onPointerLeave={() => setHover(false)}
+          onFocus={(e) => setKeys(e.target.matches(':focus-visible'))}
+          onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setKeys(false)}
+        >
+          {rows.map((r) => subRow(r.item, r.leaving))}
+        </div>
+      )}
       {apps.length > 0 && (
         <div className="subs" aria-label="Apps">
           {shown.map((a) => (

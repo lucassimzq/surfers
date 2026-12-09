@@ -288,7 +288,8 @@ final class AppStore {
                         return (delta.cursor, true, false, baseSnap, nil, nil)
                     }
                     let next = baseSnap.applying(delta)
-                    let computed = StateIndex.compute(next, looks: looks)
+                    // A change is worked out from the index before it: what it leaves alone is kept, not made again.
+                    let computed = StateIndex.compute(next, looks: looks, reusing: delta.full ? nil : before)
                     // What differs from the index in place, found here so the main thread only looks at those parts.
                     let touched = before.map { StateIndex.touched(from: $0, to: computed, base: generation) }
                     return (delta.cursor, false, delta.full, next, computed, touched)
@@ -342,6 +343,9 @@ final class AppStore {
     /// Extracts the nested `"state"` JSON object from a `{ "full": true, "cursor": ..., "state": { ... } }` payload
     /// so `SnapshotCache` keeps the exact same `Snapshot` JSON format on disk.
     private nonisolated static func extractStateJSON(from raw: Data) -> Data? {
+        // Cut out of the answer as bytes. Reading the whole answer into objects and writing the state out again took
+        // seconds and several times the state's size in memory for a long history, on every launch.
+        if let cut = StateJSON.slice("state", of: raw) { return cut }
         guard let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
               let stateObj = obj["state"] else { return nil }
         return try? JSONSerialization.data(withJSONObject: stateObj)
@@ -349,7 +353,7 @@ final class AppStore {
 
     /// For tests and screenshots: show this state as if the Mac had sent it.
     func preview(_ state: Snapshot) {
-        show(state, StateIndex.compute(state, looks: index.watching))
+        show(state, StateIndex.compute(state, looks: index.watching, reusing: index.last))
     }
 
     /// Shows a new state, with its index worked out beforehand (off the main thread, when it came from the Mac).
@@ -360,8 +364,11 @@ final class AppStore {
             let open = PendingAnswers.openQuestions(state)
             if answering.keys.contains(where: { !open.contains($0) }) { answering = answering.filter { open.contains($0.key) } }
         }
+        // The state before is let go off the main thread, like the index before (StateIndex.apply).
+        let before = snap
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) { _ = before }
         snap = state
-        if !sending.isEmpty { dropArrived(state) }
+        if !sending.isEmpty { dropArrived(state, computed) }
         live.take(state)
         index.apply(computed, touched: touched)
         if !loaded { loaded = true }
@@ -384,9 +391,10 @@ final class AppStore {
         let raw = slice.messages
         let busy = ChatLook.busy(key, task: task(id), project: project(id))
         let under = key.hasPrefix("p:") ? slice.threadsUnder : nil
+        let tasks = key.hasPrefix("p:") ? index.project(id).ownTasks : nil
         let generation = index.generation
         Task { @MainActor in
-            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under) }.value
+            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks) }.value
             if index.generation == generation, index.watching.contains(key) { slice.take(look) }
         }
     }
@@ -395,13 +403,6 @@ final class AppStore {
     func loadAgents() async {
         guard let api else { return }
         if let v: AgentsView = try? await api.get("/api/agents") { agents = v }
-    }
-
-    /// The agent new projects and bots start with.
-    func setDefaultAgent(_ id: String) async {
-        var got: AgentsView?
-        await run { api in got = try await api.call("POST", "/api/agents/default", body: ["agent": id]) }
-        if let got { agents = got }
     }
 
     /// Pull to refresh. Quiet on failure: the connection loop notices when the Mac is gone.
@@ -597,10 +598,13 @@ final class AppStore {
         case .open(let target):
             openTarget = target
         case let .answer(task, ask, answer):
+            // Checked again here (Push.route already drops them): the id goes into the path.
+            guard Push.safeId(task), Push.safeId(ask) else { break }
             if let why = await remote({ try await $0.send("POST", "/api/tasks/\(task)/answer", body: ["questionId": ask, "answer": answer]) }) {
                 AppDelegate.tell("Couldn't answer", why, about: payload)
             }
         case .merge(let task):
+            guard Push.safeId(task) else { break }
             if let why = await remote({ try await $0.send("POST", "/api/tasks/\(task)/merge-task", patient: true) }) {
                 AppDelegate.tell("Couldn't merge", why, about: payload)
             }
@@ -921,7 +925,7 @@ final class AppStore {
         let owner = key.hasPrefix("t:") ? task(rest)?.projectId : key.hasPrefix("th:") ? thread(rest)?.groupId : nil
         guard let m = Self.sendingMessage(id: id, text, files: files, in: key, owner: owner) else { return nil }
         var row = Sending(id: id, key: key, message: m)
-        row.after = Self.mine(snap.messages, in: key, words: row.words) + sending.filter { $0.key == key && $0.words == row.words }.count
+        row.after = Self.mine(index.last.map { Self.messages(of: key, in: snap, $0) } ?? snap.messages, in: key, words: row.words) + sending.filter { $0.key == key && $0.words == row.words }.count
         sending.append(row)
         return id
     }
@@ -939,19 +943,41 @@ final class AppStore {
             case "th": here = m.threadId == rest
             default: here = (m.groupId ?? m.projectId) == rest
             }
-            if here, m.text.trimmingCharacters(in: .whitespacesAndNewlines) == words { n += 1 }
+            if here, said(m.text, words) { n += 1 }
         }
         return n
     }
 
+    /// Whether a message's text, trimmed, is these words. Told from the lengths and the ends first: trimming every
+    /// message of yours in a long chat, on each update while one was on its way, held the main thread.
+    nonisolated static func said(_ text: String, _ words: String) -> Bool {
+        let a = text.utf8.count, b = words.utf8.count
+        if a == b { return text == words }
+        guard a > b, let first = text.unicodeScalars.first, let last = text.unicodeScalars.last else { return false }
+        let space = CharacterSet.whitespacesAndNewlines
+        guard space.contains(first) || space.contains(last) else { return false }
+        return text.trimmingCharacters(in: space) == words
+    }
+
+    /// The messages one chat's key can hold ("p:", "t:", "th:"), from the index: far fewer than every message there
+    /// is. A group's key ("g:") has no list of its own, so everything is looked through, as before.
+    nonisolated static func messages(of key: String, in state: Snapshot, _ computed: StateIndex.Computed) -> [Message] {
+        let rest = String(key.drop { $0 != ":" }.dropFirst())
+        switch String(key.prefix { $0 != ":" }) {
+        case "p", "t": return computed.chatMessages[key] ?? []
+        case "th": return computed.threads[rest]?.messages ?? []
+        default: return state.messages
+        }
+    }
+
     /// A state from the Mac holds your message: its "sending" row goes in the same update, so the message never
     /// shows twice. Before, the row waited for the send's own fetch, and every update meanwhile showed both (P08).
-    private func dropArrived(_ state: Snapshot) {
+    private func dropArrived(_ state: Snapshot, _ computed: StateIndex.Computed) {
         var counts: [String: Int] = [:]
         var arrived: Set<String> = []
         for s in sending {
             let k = s.key + "\u{1}" + s.words
-            let n = counts[k] ?? Self.mine(state.messages, in: s.key, words: s.words)
+            let n = counts[k] ?? Self.mine(Self.messages(of: s.key, in: state, computed), in: s.key, words: s.words)
             counts[k] = n
             if n > s.after { arrived.insert(s.id) }
         }
@@ -961,7 +987,7 @@ final class AppStore {
     /// Your message as the chat will draw it once the Mac has it. `owner`: a task's bot, or a thread's group.
     nonisolated static func sendingMessage(id: String, _ text: String, files: [Attachment], in key: String, owner: String?) -> Message? {
         var raw: [String: Any] = ["id": id, "role": "user", "text": text, "at": Date().timeIntervalSince1970 * 1000,
-                                  "delivery": "queued", "attachments": files.map(\.json)]
+                                  "attachments": files.map(\.json)]
         let rest = String(key.drop { $0 != ":" }.dropFirst())
         switch String(key.prefix { $0 != ":" }) {
         case "p": raw["projectId"] = rest
@@ -1161,7 +1187,9 @@ final class AppStore {
     /// From the count the index worked out off the main thread: counting here read every message on the main thread,
     /// as the chat opened and on every new reply.
     func seen(project: Project) {
-        guard index.project(project.id).leadUnread > 0, let api else { return }
+        let slice = index.project(project.id)
+        // A plain chat's finished tasks count as seen with it: they have no page to open, so nothing else would.
+        guard slice.leadUnread > 0 || Unread.chatSeesTasks(project, slice.ownTasks), let api else { return }
         Task { try? await api.send("POST", "/api/projects/\(project.id)/seen") }
     }
 
@@ -1201,6 +1229,18 @@ final class AppStore {
     @discardableResult
     func retry(project: Project) async -> Bool {
         await run { try await $0.send("POST", "/api/projects/\(project.id)/retry") }
+    }
+
+    /// Starts the AI's own sign-in again on the Mac (Terminal or its browser), after its sign-in expired. The card
+    /// follows the Mac's agents list, which the Mac pushes again as the sign-in moves on.
+    @discardableResult
+    func signInAgain(_ agent: String) async -> Bool {
+        let ok = await run { api in
+            let v: AgentsView = try await api.call("POST", "/api/agents/\(agent)/sign-in-again")
+            await MainActor.run { self.agents = v }
+        }
+        if !ok { await loadAgents() }
+        return ok
     }
 
     /// Retries a task (answers an error card or aborts a stalled turn and continues).
@@ -1343,17 +1383,6 @@ final class AppStore {
         return out
     }
 
-    /// Every task copy on the Mac, with sizes, for Settings, Storage.
-    func copies() async -> [CopyView]? {
-        guard let api else { return nil }
-        return try? await api.get("/api/copies?sizes=1")
-    }
-
-    @discardableResult
-    func removeCopies(_ paths: [String]) async -> Bool {
-        await run { try await $0.send("POST", "/api/copies/remove", body: ["paths": paths], patient: true) }
-    }
-
     // MARK: Access
 
     /// Answers a bot's access card: what it asked for ({} for images, {path, canChange}, {mcp}, {computer}), or
@@ -1446,32 +1475,6 @@ final class AppStore {
     func seen(thread: GroupThread) {
         guard index.thread(thread.id).unread > 0, let api else { return }
         Task { try? await api.send("POST", "/api/threads/\(thread.id)/seen") }
-    }
-
-    // MARK: Workflows
-
-    /// Makes a workflow (or a copy of one) and returns its id, to open it.
-    func createWorkflow(copyOf: String? = nil) async -> String? {
-        var made: String?
-        await run { api in
-            var body: [String: Any] = [:]
-            if let copyOf { body["copyOf"] = copyOf }
-            let w: Workflow = try await api.call("POST", "/api/workflows", body: body)
-            made = w.id
-        }
-        return made
-    }
-
-    /// Name, steps or isDefault. The Mac cleans what it gets.
-    @discardableResult
-    func updateWorkflow(_ id: String, _ patch: [String: Any]) async -> Bool {
-        await run { try await $0.send("PATCH", "/api/workflows/\(id)", body: patch) }
-    }
-
-    /// Projects and bots that used it are left with no workflow. Running tasks keep their copy.
-    @discardableResult
-    func deleteWorkflow(_ w: Workflow) async -> Bool {
-        await run { try await $0.send("DELETE", "/api/workflows/\(w.id)") }
     }
 
     @discardableResult
@@ -1580,40 +1583,45 @@ final class AppStore {
 
     // MARK: Order
 
-    /// Your order of projects and bots: the Mac's (or the one kept here for an older Mac).
-    let order = OrderKeeper()
-    /// A new order shown at once, while it saves.
-    private var pendingOrder: [String]?
+    /// Home's rows: bots and groups in one list, pinned first then latest worked on top (matching Mac's latestFirst).
+    var sideRows: [SideRow] { SideOrder.latestFirst(projects: live.projects, groups: live.groups) }
 
-    /// Home's one list of bot and group ids, mixed, in your order: the Mac's, the one kept here for an older Mac, or a
-    /// drag still saving.
-    var sideIds: [String] {
-        let mine = order.apply(ids: SideOrder.ids(projects: live.projects, groups: live.groups, order: live.sideOrder))
-        return pendingOrder.map { SideOrder.byIds(mine, $0) } ?? mine
-    }
-
-    /// Home's rows: bots and groups in one list.
-    var sideRows: [SideRow] { SideRow.rows(sideIds, projects: live.projects, groups: live.groups) }
-
-    /// Bots in your order, for pickers and filters.
+    /// Bots in display order, for pickers and filters (including hidden bots at the end so pickers stay complete).
     var projects: [Project] {
-        let byId = Dictionary(live.projects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return sideIds.compactMap { byId[$0] }
+        let shown = sideRows.compactMap { row -> Project? in
+            if case .bot(let p) = row { return p }
+            return nil
+        }
+        let seen = Set(shown.map(\.id))
+        return shown + live.projects.filter { !seen.contains($0.id) }
     }
 
-    /// The list got a new order by a drag: the whole mixed list of bot and group ids. Shown at once (in the caller's
-    /// transaction); saved on the Mac, or kept here when the Mac is too old for it (it answers 404, and nothing is said).
-    func reorder(_ all: [String]) {
+    /// Pins or unpins a bot or group on the Mac, matching the Mac sidebar's Pin to top / Unpin.
+    func setPinned(_ row: SideRow, _ pinned: Bool) {
         guard let api else { return }
-        pendingOrder = all
         Task {
-            let out = await order.save(all) { method, path, body in try await api.send(method, path, body: body) }
-            switch out {
-            case .saved: await load()
-            case .keptHere: break
-            case .failed(let why): notice = reach == .down ? "Can't reach \(macName)" : why
+            do {
+                switch row {
+                case .bot(let p): try await api.send("PATCH", "/api/projects/\(p.id)", body: ["pinned": pinned])
+                case .group(let g): try await api.send("PATCH", "/api/groups/\(g.id)", body: ["pinned": pinned])
+                }
+                await load()
+            } catch {
+                notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
             }
-            if pendingOrder == all { pendingOrder = nil }
+        }
+    }
+
+    /// Mutes or unmutes notifications for a bot on the Mac.
+    func setMuted(_ project: Project, _ muted: Bool) {
+        guard let api else { return }
+        Task {
+            do {
+                try await api.send("PATCH", "/api/projects/\(project.id)", body: ["muted": muted])
+                await load()
+            } catch {
+                notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            }
         }
     }
 
@@ -1633,11 +1641,6 @@ final class AppStore {
     /// Whether its lead or any of its tasks is running.
     func busy(_ p: Project) -> Bool {
         index.project(p.id).busy
-    }
-
-    /// A task waiting on you, or a form the lead or bot asked that you haven't sent.
-    func needs(_ p: Project) -> Bool {
-        index.project(p.id).needs
     }
 
     /// Why its messages are waiting for an AI, if they are.
@@ -1668,15 +1671,16 @@ final class AppStore {
         let raw = slice.messages
         let busy = ChatLook.busy(key, task: task(id), project: project(id))
         let under = key.hasPrefix("p:") ? slice.threadsUnder : nil
+        let tasks = key.hasPrefix("p:") ? index.project(id).ownTasks : nil
         if raw.count <= 2 {
             // Nothing to wait for: drawn at once, as before.
             Redraws.note("ChatLayoutOnMain")
-            let look = ChatLook.make(raw, busy: busy, threadsUnder: under)
+            let look = ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks)
             Task { @MainActor in if slice.look == nil { slice.take(look) } }
             return look
         }
         Task { @MainActor in
-            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under) }.value
+            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks) }.value
             if slice.look == nil { slice.take(look) }
         }
         return nil
@@ -1684,6 +1688,4 @@ final class AppStore {
 
     /// A form card, by its message id.
     func form(_ id: String) -> Message? { index.forms[id] }
-
-    var phoneName: String { UIDevice.current.name }
 }

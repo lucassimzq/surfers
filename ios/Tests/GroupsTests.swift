@@ -320,7 +320,8 @@ final class GroupsTests: XCTestCase {
     }
 
     func testThreadTasksDontCountOnTheBotsRow() throws {
-        var snap = try decode(#"{"projects":[{"id":"p_a","name":"A","face":"k","leadBusy":false,"lastActivity":1,"lastLine":""}]}"#)
+        // A bot with a repo: its own Ready task counts (in a plain chat, with no repo, what the work said counts instead).
+        var snap = try decode(#"{"projects":[{"id":"p_a","name":"A","face":"k","leadBusy":false,"lastActivity":1,"lastLine":"","folders":[{"path":"/r","name":"r","isGit":true}]}]}"#)
         var hidden = try task("t1", thread: "th", status: "ready")
         hidden.readyAt = 5
         hidden.seenAt = 1

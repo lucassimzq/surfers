@@ -24,6 +24,7 @@ import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { MAC } from './platform.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 
 const CLIENT = { name: 'agent_orchestrator', title: 'Surfers', version: '0.1.0' };
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -116,7 +117,7 @@ export class CodexEngine implements Engine {
   /** Starts Codex's app-server and says hello. The caller stops it. */
   async open(args: string[], cwd: string, o: Partial<ConstructorParameters<typeof RpcProcess>[2]> = {}, extraEnv?: Record<string, string>): Promise<RpcProcess> {
     const bin = this.host.codexPath();
-    if (!bin) throw new Error(`Codex isn’t on this ${MAC} yet. In Settings, Agents and models, sign in to ChatGPT; the app downloads Codex then.`);
+    if (!bin) throw new Error(`Codex isn’t on this ${MAC} yet. In Settings > AI, sign in to ChatGPT; the app downloads Codex then.`);
     const rpc = new RpcProcess(bin, [...args, 'app-server'], { cwd, env: this.env(extraEnv), jsonrpcField: false, procs: this.procs, ...o });
     await rpc.request('initialize', { clientInfo: CLIENT, capabilities: { experimentalApi: false, requestAttestation: false } }, 30_000);
     rpc.notify('initialized');
@@ -201,7 +202,9 @@ export class CodexEngine implements Engine {
       // How it's paid for: your ChatGPT plan when Codex is signed in, else your API key.
       const acct = await rpc.request('account/read', {}, 30_000).catch(() => null);
       if (!acct?.account) {
-        if (!req.agentKey) return { sessionId: req.sessionId, error: 'ChatGPT isn’t connected. In Settings, Agents and models, sign in with ChatGPT or add an OpenAI API key.' };
+        // Codex answered and has no account: the ChatGPT sign-in it had is gone (expired or signed out elsewhere).
+        if (!req.agentKey && acct) return { sessionId: req.sessionId, error: signInLine('ChatGPT'), signIn: true };
+        if (!req.agentKey) return { sessionId: req.sessionId, error: 'ChatGPT isn’t connected. In Settings > AI, sign in with ChatGPT or add an OpenAI API key.' };
         await rpc.request('account/login/start', { type: 'apiKey', apiKey: req.agentKey }, 30_000);
       }
 
@@ -235,12 +238,12 @@ export class CodexEngine implements Engine {
       turnId = t?.turn?.id;
       const end = await finished;
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
-      if (end.status === 'failed') return { sessionId: threadId, error: friendlyCodexError(end.error || failure || 'Codex stopped without saying why.') };
+      if (end.status === 'failed') return codexFailure(threadId, end.error || failure || 'Codex stopped without saying why.', req.agentKey);
       if (end.status === 'interrupted') return { sessionId: threadId, error: 'Stopped' };
       return { sessionId: threadId };
     } catch (e) {
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
-      return { sessionId: threadId, error: friendlyCodexError((e as Error).message) };
+      return codexFailure(threadId, (e as Error).message, req.agentKey);
     } finally {
       req.signal.removeEventListener('abort', stop);
       rpc?.stop();
@@ -310,11 +313,15 @@ export function stepOf(it: any): { text: string; tool: string } | null {
   }
 }
 
+/** A failed Codex turn, flagged when its sign-in (or key) is what failed so the chat offers Sign in. */
+function codexFailure(sessionId: string | undefined, text: string, key?: string): TurnResult {
+  if (isSignInError(text)) return { sessionId, error: signInLine('ChatGPT', key ? 'key' : 'plan'), signIn: true };
+  return { sessionId, error: friendlyCodexError(text) };
+}
+
 /** Codex's sign-in and limit errors in plain words. */
 export function friendlyCodexError(text: string): string {
-  if (/401|unauthori[sz]ed|not logged in|login required|invalid api key|token.*expired|refresh token/i.test(text)) {
-    return 'ChatGPT isn’t signed in any more. In Settings, Agents and models, sign in with ChatGPT again or add an OpenAI API key.';
-  }
+  if (isSignInError(text)) return signInLine('ChatGPT');
   if (/usage limit|rate limit|429|quota/i.test(text)) return 'ChatGPT says you’ve hit your limit for now: ' + text.trim().slice(0, 200);
   return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Codex stopped without saying why.';
 }

@@ -38,6 +38,32 @@ const EXTERNAL = new Set(
     .split(' '),
 );
 
+// Opening one of these with the system's handler (Finder's "open", File Explorer) runs it, installs it or follows it
+// somewhere, instead of showing it: scripts, programs, installers, shortcuts.
+const RUNS = new Set(
+  ('command tool sh bash zsh csh ksh fish app pkg mpkg dmg scpt scptd workflow action terminal prefpane jar jnlp appimage run deb rpm desktop ' +
+    'exe bat cmd com msi msp ps1 psm1 vbs vbe js jse wsf wsh hta lnk scr pif cpl reg url webloc inetloc fileloc py pyw pyc pyz rb pl')
+    .split(' '),
+);
+// Folders macOS treats as one thing that runs or installs when opened.
+const RUNS_AS_FOLDER = new Set('app pkg mpkg workflow action scptd prefpane service bundle plugin kext saver osax'.split(' '));
+
+/**
+ * Would the system's "open" run this instead of showing it? True for a script, program, installer or shortcut by its
+ * name, an .app folder, and a file marked executable whose name isn't a kind of document we know. The Mac and
+ * Windows app shows these in Finder or File Explorer instead of opening them, so a link in a file or a reply can't
+ * start a program. Documents, pictures, PDFs, text and code open as before.
+ */
+export function runsWhenOpened(name: string, is: { executable?: boolean; folder?: boolean } = {}): boolean {
+  // Windows drops dots and spaces at the end of a name: "setup.exe." is setup.exe.
+  const base = name.split(/[\\/]/).filter(Boolean).pop()?.toLowerCase().replace(/[. ]+$/, '') || '';
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot + 1) : '';
+  if (is.folder) return RUNS_AS_FOLDER.has(ext);
+  if (RUNS.has(ext)) return true;
+  return !!is.executable && !(BY_EXT[ext] || CODE.has(ext) || EXTERNAL.has(ext));
+}
+
 export function fileKind(name: string): FileKind {
   const base = name.split('/').pop()!.toLowerCase();
   if (CODE_NAMES.has(base)) return 'code';

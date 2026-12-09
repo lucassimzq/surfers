@@ -519,7 +519,7 @@ export function ProjectRoutinesPage({ ctx, project }: { ctx: Ctx; project: Proje
                   type="button"
                   className="grow ps-row"
                   disabled={!run.taskId}
-                  onClick={() => run.taskId && ctx.openTask(run.taskId)}
+                  onClick={() => run.taskId && ctx.openTask(run.taskId, { steps: true })}
                 >
                   <span className={'rt-dot ' + (run.outcome === 'failed' ? 'del' : run.outcome === 'running' ? 'work' : run.outcome === 'done' || run.outcome === 'ready' ? 'add' : 'ink3')} />
                   <span className="lbl">{when(run.startedAt)}</span>

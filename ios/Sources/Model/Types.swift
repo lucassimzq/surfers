@@ -18,6 +18,8 @@ struct Snapshot: Decodable {
     var workflows: [Workflow] = []
     /// The workflow new projects and bots start with.
     var defaultWorkflow: String?
+    /// Settings, Pull requests: fix failing CI automatically. Missing (nil) means on.
+    var prAutofix: Bool?
     /// Plan limits per AI ("claude", "codex"), as the Mac last heard them from each AI's own program. Missing on older Mac apps.
     var usage: [String: PlanUsage] = [:]
     /// Prompts waiting in a chat's queue tray (queued behind a live turn, paused, scheduled, or after another task). Missing on older Mac apps.
@@ -29,12 +31,41 @@ struct Snapshot: Decodable {
     var threads: [GroupThread] = []
     /// Your order of bots and groups in one mixed list of ids, from your last drag. Missing on older Mac apps.
     var sideOrder: [String]?
+    /// Where each message is, kept from one change to the next (MessageIndex), and this state's stamp on it.
+    var messageIndex: MessageIndex?
+    var messageStamp = 0
+    /// A number of its own for each state read or changed (never the same twice), and what the last change did to the
+    /// messages: the index is then made from the one before by putting that change in (StateIndex.Facts.patched).
+    var rev = Snapshot.nextRev()
+    var change: MessageChange?
+
+    /// What one change from the Mac did to the messages.
+    struct MessageChange: Sendable {
+        /// `rev` of the state it was applied to, and how many messages there are after it.
+        var base: Int
+        var count = 0
+        /// False when something was removed or the whole order was sent: nothing short of reading every message is right then.
+        var plain = true
+        var replaced: [(was: Message, now: Message)] = []
+        var added: [Message] = []
+        /// Moved to the end, in the order they have there.
+        var moved: [Message] = []
+    }
+
+    private static let revs = RevCounter()
+    static func nextRev() -> Int { revs.next() }
+
+    private final class RevCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func next() -> Int { lock.withLock { n += 1; return n } }
+    }
 
     init() {}
 
     enum CodingKeys: String, CodingKey { case projects, tasks, messages, prs, notes, mcpServers, settings, workflows, usage, queued, jobs, groups, threads, sideOrder }
 
-    private struct SettingsPart: Decodable { var tipsSeen: [String]?; var defaultWorkflow: String? }
+    private struct SettingsPart: Decodable { var tipsSeen: [String]?; var defaultWorkflow: String?; @Lenient var prAutofix: Bool? }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,6 +78,7 @@ struct Snapshot: Decodable {
         let settings = try? c.decodeIfPresent(SettingsPart.self, forKey: .settings)
         tipsSeen = settings?.tipsSeen ?? []
         defaultWorkflow = settings?.defaultWorkflow
+        prAutofix = settings?.prAutofix
         workflows = (try? c.decodeIfPresent([Workflow].self, forKey: .workflows)) ?? []
         usage = (try? c.decodeIfPresent([String: PlanUsage].self, forKey: .usage)) ?? [:]
         queued = (try? c.decodeIfPresent([QueuedPrompt].self, forKey: .queued)) ?? []
@@ -206,6 +238,18 @@ struct Project: Decodable, Identifiable, Hashable {
     var workflow: String?
     /// Revision of this bot/project's live JSON store (stored outside state.json).
     var dataRev: Int?
+    /// When this bot was pinned to the top of the list (ms since 1970). Missing means unpinned.
+    @Lenient var pinnedAt: Double? = nil
+    /// Hidden from the sidebar on Mac and Home's Chats list on iPhone.
+    @Lenient var hiddenFromSidebar: Bool? = nil
+    /// Notifications muted for this bot.
+    @Lenient var muted: Bool? = nil
+
+    /// True when this bot uses a remote/local VNC sandbox (not Ego Lite / My browser "mac:browser").
+    var hasSandbox: Bool {
+        guard let computer, !computer.isEmpty else { return false }
+        return computer != "mac:browser"
+    }
 
     // Everything is a bot now. Older Macs still send kind "project" for ones made before the merge: the phone reads
     // both the same and never looks at kind.
@@ -257,6 +301,13 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     var mergeable: Mergeable?
     /// The Mac is asking the host about it right now: a spinner and "Checking…".
     var checking: Bool?
+    /// Where autofix stands on it, while a run is on or just stopped. Missing on older Macs.
+    @Lenient var autofix: PrAutofix? = nil
+    /// You turned autofix off for this pull request (its ⋯ menu), whatever Settings says. Missing on older Macs.
+    @Lenient var autofixOff: Bool? = nil
+
+    /// Autofix is on a failing pull request right now, as the Mac's autofixing (pr-status.ts).
+    var autofixing: Bool { state == "open" && autofix?.state == "fixing" }
 
     /// Whether GitHub would merge it now. Values this app doesn't know read as unknown.
     enum Mergeable: String, Decodable, Hashable {
@@ -327,11 +378,38 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     }
 
     static func pillTone(_ prs: [PullRequest]) -> String? {
-        let tones = prs.map(\.tone).filter { $0 != "quiet" }
+        // A failing one autofix is working on is amber, like checks running: it is being handled.
+        let tones = prs.map { $0.autofixing && $0.tone == "fail" ? "wait" : $0.tone }.filter { $0 != "quiet" }
         if tones.isEmpty { return nil }
         for t in ["fail", "wait", "ready"] where tones.contains(t) { return t }
         return "merged"
     }
+
+    /// What the PRs pill says after its count, as the Mac's prPillNote: "· N failing" in red, else "· N fixing" in
+    /// amber (failing ones autofix is working on), else "· N ready" in green, else nothing. Open ones only.
+    static func pillNote(_ prs: [PullRequest]) -> (text: String, tone: String)? {
+        let live = prs.filter { $0.state == "open" }
+        let failing = live.filter { $0.stage == "fail" }
+        let fails = failing.filter { !$0.autofixing }.count
+        if fails > 0 { return ("· \(fails) failing", "fail") }
+        if !failing.isEmpty { return ("· \(failing.count) fixing", "wait") }
+        let ready = live.filter { $0.stage == "ready" }.count
+        if ready > 0 { return ("· \(ready) ready", "ready") }
+        return nil
+    }
+}
+
+/// Autofix on a pull request (PrAutofix in the Mac's types.ts): a check failed and the task's agent was sent its logs
+/// to fix it and push. state: "fixing" (a turn is on it), "pushed" (checks run again) or "stopped" (why says why).
+struct PrAutofix: Decodable, Hashable {
+    let state: String
+    /// Tries so far in this run, up to PRView.autofixTries.
+    let tries: Int
+    var sha: String?
+    /// The checks that failed, by name.
+    var failed: [String]?
+    var why: String?
+    let at: Double
 }
 
 struct Question: Decodable, Hashable {
@@ -348,6 +426,8 @@ struct Question: Decodable, Hashable {
     var step: Bool?
     /// For kind "computer" (a sign-in handed to you on the sandbox): which sandbox, and the site when known.
     @Lenient var computer: QuestionComputer? = nil
+    /// For kind "error": the task stopped because this AI's sign-in expired. The card offers Sign in (SignIn.swift).
+    @Lenient var signIn: String? = nil
 }
 
 struct QuestionComputer: Decodable, Hashable {
@@ -423,6 +503,8 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     @Lenient var fromMessageId: String? = nil
     @Lenient var routineId: String? = nil
     @Lenient var handedFrom: String? = nil
+    /// A routine run that finished with nothing new: it never speaks up on its own (CrewChat digest). Missing on older Macs.
+    @Lenient var quiet: Bool? = nil
 
     /// No repo, nothing changed, or it only made something to look at: nothing to merge, you check it in its own thread. Same rule as the Mac.
     var reviewsInThread: Bool { (worktrees ?? []).isEmpty || hasChanges == false }
@@ -618,20 +700,6 @@ struct CopySettingsView: Decodable {
     let copyGuess: Bool
 }
 
-/// One task copy on the Mac, for Settings, Storage.
-struct CopyView: Decodable, Identifiable, Hashable {
-    let path: String
-    let folderName: String
-    var branch: String?
-    var projectName: String?
-    var taskId: String?
-    var taskTitle: String?
-    var status: String?
-    let leftover: Bool
-    var mb: Int?
-    var id: String { path }
-}
-
 struct UpdateBaseResult: Decodable {
     let updated: [String]
     let clashes: [String]
@@ -656,7 +724,8 @@ struct ReportFile: Decodable, Hashable {
     var folder: String { path.contains("/") ? String(path[..<path.lastIndex(of: "/")!]) : "" }
 }
 
-struct Message: Decodable, Identifiable, Hashable {
+/// A message's fields, as the Mac sends them. Read through Message, which keeps them in one place.
+struct MessageFields: Decodable, Hashable {
     let id: String
     let projectId: String
     /// Empty for the lead's chat.
@@ -687,8 +756,6 @@ struct Message: Decodable, Identifiable, Hashable {
     var blocked: AgentBlock?
     /// For role "user": kept until an AI can take it. It sends by itself once one can.
     var waiting: Bool?
-    /// For role "user": "queued" (single tick) until the agent starts reading it, then "read" (double tick).
-    @Lenient var delivery: String?
     /// For role "assistant": a progress note, text the agent wrote between tool calls in a turn ("Now the pane UI.").
     /// It folds into the turn's worked row instead of showing as a bubble. Missing on older Macs: a normal message.
     @Lenient var progress: Bool?
@@ -708,7 +775,119 @@ struct Message: Decodable, Identifiable, Hashable {
     @Lenient var by: ModelStamp? = nil
     /// For role "system": a bot moved to another model or AI (shown as from → to with the logos).
     @Lenient var switched: ModelSwitch? = nil
+    /// For role "assistant" in a bot's chat: this reply is about a task (a request it passed on, or its news).
+    @Lenient var fromTask: FromTask? = nil
+    /// For role "assistant" in a bot's own chat: the bot telling you its work is done or waits on you, written by the
+    /// Mac (CrewChat). Unread only in a plain chat (Unread); elsewhere the task's own state counts it. Missing on older Macs.
+    @Lenient var news: CrewNews? = nil
     let at: Double
+}
+
+/// Which task a bot's reply is about (Message.fromTask).
+struct FromTask: Decodable, Hashable {
+    let id: String
+    let title: String
+}
+
+/// Message.news: "done" when the work finished (text is its summary), "ask" when it waits on you (ask: the question's
+/// id, or "pick" when it waits on your pick of options it showed), "said" in a plain chat (CrewChat.chatShape): what a
+/// task's turn ended on, in full, since there is no task to open.
+struct CrewNews: Decodable, Hashable {
+    let kind: String
+    var ask: String?
+}
+
+/// One message. Its fields (over 1 KB of them, most empty) are kept once on the heap and shared by every list that
+/// holds the message: the Mac's state, its chat, the rows a screen draws. A list of messages is then a list of
+/// pointers, so copying a long chat, or comparing it with the one before (every update does both), costs almost
+/// nothing: with the fields inline a 100,000-message chat was 114 MB per copy, and each update made several.
+struct Message: Decodable, Identifiable, Hashable, Sendable {
+    private final class Box: Sendable {
+        let f: MessageFields
+        /// Message.isProgressNote, worked out once: every update asked it of every note.
+        let note: Bool
+        /// What Search reads of it, folded into one number (StateIndex.searchRev).
+        let searchKey: Int
+        /// Letters in it, for a task's size (TaskMade.chars). Only counted for a task's messages.
+        let chars: Int
+
+        init(_ f: MessageFields) {
+            self.f = f
+            note = f.role == "assistant" && f.progress == true && !ProgressNotes.neverFolds(f.text)
+            if f.role == "user" || f.role == "assistant" {
+                var h = Hasher()
+                h.combine(f.id); h.combine(f.text.utf8.count); h.combine(f.progress); h.combine(f.taskId); h.combine(f.projectId)
+                searchKey = h.finalize()
+                chars = f.taskId == nil ? 0 : f.text.count
+            } else {
+                searchKey = 0
+                chars = 0
+            }
+        }
+    }
+
+    private var box: Box
+
+    init(_ fields: MessageFields) { box = Box(fields) }
+    init(from decoder: Decoder) throws { box = Box(try MessageFields(from: decoder)) }
+
+    init(id: String, projectId: String, taskId: String? = nil, role: String, text: String, cardTaskId: String? = nil, run: Run? = nil, attachments: [Attachment]? = nil, at: Double) {
+        box = Box(MessageFields(id: id, projectId: projectId, taskId: taskId, role: role, text: text, cardTaskId: cardTaskId, run: run, attachments: attachments, at: at))
+    }
+
+    /// The same message held twice is equal without reading it; two copies are compared field by field.
+    static func == (a: Message, b: Message) -> Bool { a.box === b.box || a.box.f == b.box.f }
+    func hash(into hasher: inout Hasher) { hasher.combine(box.f.id); hasher.combine(box.f.at) }
+
+    var fields: MessageFields { box.f }
+    var cachedNote: Bool { box.note }
+    var searchKey: Int { box.searchKey }
+    /// Letters in a task's message (0 for messages outside tasks, which nothing counts).
+    var chars: Int { box.chars }
+
+    var id: String { box.f.id }
+    var projectId: String { box.f.projectId }
+    var taskId: String? { box.f.taskId }
+    var role: String { box.f.role }
+    var text: String { box.f.text }
+    var cardTaskId: String? { box.f.cardTaskId }
+    var cardSent: String? { box.f.cardSent }
+    var cardFrom: String? { box.f.cardFrom }
+    var run: Run? { box.f.run }
+    var attachments: [Attachment]? { box.f.attachments }
+    var memory: MemoryChange? { box.f.memory }
+    var dataChange: DataChange? { box.f.dataChange }
+    var artifact: ArtifactInfo? { box.f.artifact }
+    var form: FormState? { box.f.form }
+    var resume: Bool? { box.f.resume }
+    var blocked: AgentBlock? { box.f.blocked }
+    var waiting: Bool? { box.f.waiting }
+    var progress: Bool? {
+        get { box.f.progress }
+        set {
+            var f = box.f
+            f.progress = newValue
+            box = Box(f)
+        }
+    }
+    var quiet: Bool? {
+        get { box.f.quiet }
+        set {
+            var f = box.f
+            f.quiet = newValue
+            box = Box(f)
+        }
+    }
+    var access: AccessAsk? { box.f.access }
+    var talk: CrewTalk? { box.f.talk }
+    var groupId: String? { box.f.groupId }
+    var threadId: String? { box.f.threadId }
+    var botId: String? { box.f.botId }
+    var by: ModelStamp? { box.f.by }
+    var switched: ModelSwitch? { box.f.switched }
+    var fromTask: FromTask? { box.f.fromTask }
+    var news: CrewNews? { box.f.news }
+    var at: Double { box.f.at }
 }
 
 /// Which AI and model wrote a reply. Model "" is the AI's default.
@@ -795,10 +974,12 @@ struct ChatGroup: Decodable, Identifiable, Hashable {
     var seenAt: Double?
     /// The group's live data revision (its Apps' data); bumps on every write so open Apps refresh.
     var dataRev: Int?
+    /// When this group was pinned to the top of the list (ms since 1970). Missing means unpinned.
+    var pinnedAt: Double? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, about, members, createdAt, lastActivity, lastLine, seenAt, dataRev }
+    enum CodingKeys: String, CodingKey { case id, name, about, members, createdAt, lastActivity, lastLine, seenAt, dataRev, pinnedAt }
 
-    init(id: String, name: String, about: String? = nil, members: [String] = [], createdAt: Double = 0, lastActivity: Double = 0, lastLine: String = "", seenAt: Double? = nil) {
+    init(id: String, name: String, about: String? = nil, members: [String] = [], createdAt: Double = 0, lastActivity: Double = 0, lastLine: String = "", seenAt: Double? = nil, pinnedAt: Double? = nil) {
         self.id = id
         self.name = name
         self.about = about
@@ -807,6 +988,7 @@ struct ChatGroup: Decodable, Identifiable, Hashable {
         self.lastActivity = lastActivity
         self.lastLine = lastLine
         self.seenAt = seenAt
+        self.pinnedAt = pinnedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -820,6 +1002,7 @@ struct ChatGroup: Decodable, Identifiable, Hashable {
         lastLine = (try? c.decodeIfPresent(String.self, forKey: .lastLine)) ?? ""
         dataRev = try? c.decodeIfPresent(Int.self, forKey: .dataRev)
         seenAt = try? c.decodeIfPresent(Double.self, forKey: .seenAt)
+        pinnedAt = try? c.decodeIfPresent(Double.self, forKey: .pinnedAt)
     }
 }
 
@@ -966,7 +1149,7 @@ struct DataChange: Decodable, Hashable {
 /// Why a project's messages are waiting for its AI.
 struct AgentBlock: Decodable, Hashable {
     let agent: String
-    /// "off" (not connected), "limit" (hit its usage limit), or "error" (turn failed).
+    /// "off" (not connected), "limit" (hit its usage limit), "error" (turn failed), or "signin" (its sign-in expired).
     let why: String
     /// When the limit should lift, if the AI said (ms since 1970).
     var resetAt: Double?
@@ -989,10 +1172,13 @@ struct RunHealth: Decodable, Hashable {
 extension Array where Element == Message {
     /// Whether the chat's last item is a live run with a phase going, so its spinner already shows what
     /// the agent is doing. When it isn't (no step yet, or the agent wrote a line since its last step),
-    /// the chat shows a working line at the bottom instead. Same rule as the Mac.
-    var runShowsAtEnd: Bool {
-        // Progress notes don't show in the chat, so one written since the last step doesn't count as "after" it.
-        guard let last = last(where: { !$0.isProgressNote }), last.role == "run", let run = last.run, run.live else { return false }
+    /// the chat shows a working line at the bottom instead. Same rule as the Mac (`runShowsAtEnd` in shared/run-at-end.ts).
+    var runShowsAtEnd: Bool { runShowsAtEnd(hidden: []) }
+
+    /// Same check, also skipping any message ids the chat hides in place (like BotThreads.hidden task cards).
+    func runShowsAtEnd(hidden: Set<String>) -> Bool {
+        // Progress notes and hidden cards don't show in place, so ones after the last step don't count as "after" it.
+        guard let last = last(where: { !$0.isProgressNote && !hidden.contains($0.id) }), last.role == "run", let run = last.run, run.live else { return false }
         return run.phases.contains { $0.state == "live" }
     }
 }
@@ -1158,6 +1344,8 @@ struct AgentInfo: Decodable, Hashable, Identifiable {
     @Lenient var modelsChecking: Bool? = nil
     /// Why its program couldn't be asked for the list. Missing on older Macs.
     @Lenient var modelsError: String? = nil
+    /// Its sign-in stopped working: "plan" (expired or revoked) or "key" (the AI refused its API key). Missing on older Macs.
+    @Lenient var expired: String? = nil
 }
 
 struct AgentsView: Decodable {
@@ -1171,16 +1359,6 @@ struct AgentsView: Decodable {
     func models(_ id: String) -> [AgentModel] { info(id)?.models ?? [] }
     /// The models to offer in menus: leaves out `older: true` models, same as the Mac.
     func menuModels(_ id: String) -> [AgentModel] { Words.menuModels(models(id)) }
-}
-
-/// One line of what works differently with an agent.
-struct AgentNote: Hashable {
-    let mark: String
-    let text: String
-    init(_ mark: String, _ text: String) {
-        self.mark = mark
-        self.text = text
-    }
 }
 
 // MARK: - Words
@@ -1204,7 +1382,7 @@ enum Words {
     ]
     static let defaultEffort = "medium"
 
-    // Main agents, the same as AGENTS and AGENT_NOTES on the Mac. No built-in model lists: menus show only what the Mac reports.
+    // Main agents, the same as AGENTS on the Mac. No built-in model lists: menus show only what the Mac reports.
     static let agents = [
         Choice(id: "claude", label: "Claude"),
         Choice(id: "codex", label: "ChatGPT"),
@@ -1216,14 +1394,6 @@ enum Words {
         let key = (id?.isEmpty == false) ? id! : "claude"
         return agents.first { $0.id == key }?.label ?? (key.prefix(1).uppercased() + key.dropFirst())
     }
-    /// What works differently with each agent: "≈" another way, "✕" doesn't, "?" not checked yet.
-    static let agentNotes: [String: [AgentNote]] = [
-        "claude": [AgentNote("✓", "Everything in the app works")],
-        "codex": [AgentNote("≈", "Auto mode uses Codex’s own review"), AgentNote("≈", "Codex’s sandbox decides which commands it asks about"), AgentNote("?", "Developer mode doesn’t record it yet")],
-        "grok": [AgentNote("≈", "Auto mode uses Grok’s own auto mode"), AgentNote("?", "Developer mode doesn’t record it yet")],
-        "gemini": [AgentNote("✕", "No auto mode: commands follow Safe ones"), AgentNote("≈", "Uses your Gemini API key, billed by Google"), AgentNote("?", "Thinking summaries and helpers not checked yet")],
-        "antigravity": [AgentNote("≈", "Auto mode uses Antigravity’s own auto mode"), AgentNote("≈", "Uses your Google AI plan, or your Gemini API key"), AgentNote("?", "Thinking summaries and helpers not checked yet")],
-    ]
 
     /// The models to offer in menus (same as menuModels on the Mac).
     static func menuModels(_ list: [AgentModel]) -> [AgentModel] {

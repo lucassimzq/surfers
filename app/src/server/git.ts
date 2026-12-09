@@ -178,6 +178,54 @@ export async function commitAll(worktree: string, message: string, who?: { name:
 }
 
 /**
+ * Takes AI attribution ("Co-Authored-By: Claude …", "🤖 Generated with …") out of the messages of the branch's commits
+ * that are on no remote and no other local branch yet, right before the app pushes them. Files, authors and dates stay
+ * the same; commits already pushed (or shared with your own branches) are never rewritten. Returns how many changed.
+ */
+export async function cleanUnpushedMessages(worktree: string, branch: string, clean: (msg: string) => string): Promise<number> {
+  const ref = 'refs/heads/' + branch;
+  const head = (await gitIn(worktree, ['rev-parse', '--verify', '--quiet', ref]).catch(() => '')).trim();
+  if (!head) return 0;
+  const SEP = '\x1e';
+  const out = await gitIn(worktree, ['log', '--topo-order', '--reverse', '--date=raw', `--format=%H%x00%P%x00%T%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B${SEP}`, head, '--not', `--exclude=${branch}`, '--branches', '--remotes=origin']).catch(() => '');
+  const commits = out
+    .split(SEP)
+    .map((s) => s.replace(/^\n/, ''))
+    .filter((s) => s.includes('\0'))
+    .map((s) => {
+      const [sha, parents, tree, an, ae, ad, cn, ce, cd, ...body] = s.split('\0');
+      return { sha, parents: parents.split(' ').filter(Boolean), tree, an, ae, ad, cn, ce, cd, msg: body.join('\0') };
+    });
+  if (!commits.some((c) => clean(c.msg).trim() !== c.msg.trim())) return 0;
+  const moved = new Map<string, string>();
+  let changed = 0;
+  for (const c of commits) {
+    const parents = c.parents.map((p) => moved.get(p) || p);
+    const msg = clean(c.msg);
+    if (msg.trim() === c.msg.trim() && parents.every((p, i) => p === c.parents[i])) continue;
+    if (msg.trim() !== c.msg.trim()) changed++;
+    const made = await gitWithInput(worktree, ['commit-tree', c.tree, ...parents.flatMap((p) => ['-p', p])], msg, {
+      GIT_AUTHOR_NAME: c.an, GIT_AUTHOR_EMAIL: c.ae, GIT_AUTHOR_DATE: c.ad, GIT_COMMITTER_NAME: c.cn, GIT_COMMITTER_EMAIL: c.ce, GIT_COMMITTER_DATE: c.cd,
+    });
+    moved.set(c.sha, made.trim());
+  }
+  const top = moved.get(head);
+  if (top) await gitIn(worktree, ['update-ref', '-m', 'surfers: clean commit messages', ref, top, head]);
+  return changed;
+}
+
+/** git with text on its standard input (commit-tree reads the message there). */
+function gitWithInput(cwd: string, args: string[], input: string, env: NodeJS.ProcessEnv = {}): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(gitProgram(), [...GIT_FIRST, ...args], { cwd, maxBuffer: 8 * 1024 * 1024, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(cwd)), ...env } }, (err, stdout, stderr) => {
+      if (err) reject(new Error((stderr || err.message).trim()));
+      else resolve(stdout);
+    });
+    child.stdin?.end(input);
+  });
+}
+
+/**
  * Where the task's own work starts: the point where its branch left the branch it was made from.
  * Usually that is the commit the task started at. It differs when the agent rebased or reset the
  * task branch in its worktree; then diffing against the start commit would show the base
@@ -369,11 +417,6 @@ export async function ensureExcluded(repo: string): Promise<void> {
 
 export async function branchExists(repo: string, name: string): Promise<boolean> {
   return git(repo, ['show-ref', '--verify', '--quiet', 'refs/heads/' + name]).then(() => true, () => false);
-}
-
-/** Deletes a branch only if git says it is merged into your folder's branch (git branch -d). True when it went. */
-export async function deleteMergedBranch(repo: string, name: string): Promise<boolean> {
-  return git(repo, ['branch', '-d', name]).then(() => true, () => false);
 }
 
 /** Files a task changed since it started, committed or not, new files included. */

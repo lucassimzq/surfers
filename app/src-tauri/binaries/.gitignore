@@ -1,5 +1,5 @@
 # Downloaded by scripts/fetch-node.sh, one per target triple
 node-*
-# Downloaded and checksum-checked by scripts/build-windows.mjs
+# Downloaded and checked by scripts/build-windows.mjs
 node.exe
 node.exe.version

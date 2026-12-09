@@ -1,4 +1,5 @@
 import ImageIO
+import PDFKit
 import SwiftUI
 import UIKit
 import WebKit
@@ -185,6 +186,30 @@ final class ThumbCache {
     /// A file's id never points at other bytes, so the page is the same; only light or dark changes how it draws.
     nonisolated static func snapKey(_ id: String, dark: Bool) -> String { "snap|" + id + (dark ? "|dark" : "|light") }
 
+    /// A PDF's first page as a picture `width` pixels wide, on white paper, for a card. Nil when it isn't a PDF PDFKit can read.
+    nonisolated static func firstPage(_ url: URL, width: CGFloat = 800) -> UIImage? {
+        guard let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
+        let box = page.bounds(for: .mediaBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        // Turned pages draw on their side, so the picture takes the turned size.
+        let turned = page.rotation % 180 != 0
+        let w = turned ? box.height : box.width
+        let h = turned ? box.width : box.height
+        let size = CGSize(width: width, height: (width * h / w).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let cg = ctx.cgContext
+            // PDF space runs bottom up.
+            cg.translateBy(x: 0, y: size.height)
+            cg.scaleBy(x: size.width / w, y: -size.height / h)
+            page.draw(with: .mediaBox, to: cg)
+        }
+    }
+
     /// A picture made small enough for a card, read off the main thread: decoded full size on it, a big photo held
     /// the chat while it scrolled in.
     nonisolated static func downsampled(_ url: URL, maxPixels: CGFloat = 1200) -> UIImage? {
@@ -206,6 +231,7 @@ final class ThumbCache {
         case .html: e = (try? String(contentsOf: url, encoding: .utf8)).map(Entry.page) ?? .failed
         case .image: e = await Task.detached(priority: .userInitiated) { Self.downsampled(url) }.value.map(Entry.image) ?? .failed
         case .markdown: e = (try? String(contentsOf: url, encoding: .utf8)).map(Entry.text) ?? .failed
+        case .pdf: e = await Task.detached(priority: .userInitiated) { Self.firstPage(url) }.value.map(Entry.image) ?? .failed
         default: e = .failed
         }
         entries[file.id] = e
@@ -367,7 +393,11 @@ struct ArtifactScreen: View {
     private var kind: FileKind { FileKind(name: file?.name ?? "") }
     private var version: Int {
         if Apps.isApp(message) { return Apps.version(of: message, in: store.index.appMessages) }
-        return ChatTurns.version(of: message, in: store.index.chat(message.taskId.map { "t:" + $0 } ?? "p:" + message.projectId).messages)
+        // From the index's count per card (the same rule as ChatTurns.version), read again when an artifact comes or
+        // goes. Counting through the chat's messages here made the open artifact draw again, and read the whole chat,
+        // on every step of that chat.
+        _ = store.index.artifactCount
+        return store.index.artifactVersion(of: message)
     }
     /// Whose live store the page reads: its group's for a group App, else its bot's.
     private var storeId: String { Apps.owner(message) }
@@ -1122,17 +1152,20 @@ enum PageFrame {
         ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// The page with the policy and script first in its head, after the doctype, so it stays in standards mode.
+    /// The page with the policy and script at its very start, so nothing in the page can come before them. Only a
+    /// doctype the page opens with stays in front (that keeps it in standards mode). The place is never looked for in
+    /// the page: a page that began with "<!--<head>-->" had the policy put inside that comment, where it did nothing.
+    /// Without a doctype, a whole page (it opens with <html> or <head>) is left without one; a fragment gets one.
+    /// The same rule as the Mac's framedPage (app/src/shared/page-frame.ts): keep both in step.
     /// A viewport line is added when the page has none, so a page written for a desktop still fits the phone.
     static func framed(_ html: String) -> String {
         let viewport = html.range(of: "<meta[^>]+name=[\"']?viewport", options: [.regularExpression, .caseInsensitive]) == nil
             ? "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" : ""
         let head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">\(viewport)<script>\(script)</script>"
-        for pattern in ["<head(\\s[^>]*)?>", "<html(\\s[^>]*)?>", "^\\s*<!doctype[^>]*>"] {
-            if let r = html.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
-                return String(html[..<r.upperBound]) + head + String(html[r.upperBound...])
-            }
+        if let r = html.range(of: "^\\s*<!doctype[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+            return String(html[..<r.upperBound]) + head + String(html[r.upperBound...])
         }
+        if html.range(of: "^\\s*<(html|head)[\\s>]", options: [.regularExpression, .caseInsensitive]) != nil { return head + html }
         return "<!doctype html><meta charset=\"utf-8\">" + head + html
     }
 }

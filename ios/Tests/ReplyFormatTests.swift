@@ -151,13 +151,27 @@ final class ChooseRenderTests: XCTestCase {
         XCTAssertEqual(choose("> [!CHOOSE] Which?\n> One: a\n> Two: b")?.choices.map(\.name), ["One", "Two"])
     }
 
+    func testEveryCardOfAReplyComesBackInOrder() {
+        let md = "Two things.\n\n> [!CHOOSE] 1 · Open task?\n> - C1 · Rail\n> - C2 · Line\n\n> [!CHOOSE] 2 · Bubbles?\n> - D · Tint\n> - E · White\n> - F · Messages"
+        let g = ReplyFormat.bubbles(ReplyFormat.blocks(md))
+        XCTAssertEqual(g.cards.map(\.question), ["1 · Open task?", "2 · Bubbles?"])
+        XCTAssertEqual(g.cards.map(\.choices.count), [2, 3])
+        XCTAssertEqual(g.bubbles.count, 1)
+    }
+
+    func testPicksGoInOneMessageLikeTheMac() {
+        let qs = ["1 · Open task?", "2 · Bubbles?"]
+        XCTAssertEqual(ReplyFormat.picksText(qs, [0: "C1 · Rail", 1: "D · Tint"]), "1 · Open task? → C1 · Rail\n2 · Bubbles? → D · Tint")
+        XCTAssertEqual(ReplyFormat.picksText(qs, [1: "E · White"]), "2 · Bubbles? → E · White")
+    }
+
     func testAfterOtherBlocks() {
         let md = "# Plan\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> [!WARNING] Careful\n> Be sure.\n\n> [!NEXT]\n> - Later\n\n" + Self.block
         let blocks = ReplyFormat.blocks(md)
         XCTAssertNotNil(choose(md))
         XCTAssertTrue(blocks.contains(.next(["Later"])))
         let g = ReplyFormat.bubbles(blocks)
-        XCTAssertEqual(g.choose?.choices.count, 3)
+        XCTAssertEqual(g.cards.first?.choices.count, 3)
         XCTAssertEqual(g.next, ["Later"])
         XCTAssertEqual(choose(Self.block + "\n\n> [!NEXT]\n> - Later")?.choices.count, 3)
     }

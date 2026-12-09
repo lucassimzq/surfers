@@ -51,10 +51,18 @@ struct BlockCard: View {
     let block: AgentBlock
 
     var body: some View {
+        if block.why == "signin", let project = store.project(message.projectId) {
+            SignInCard(agent: block.agent, task: false, retry: { await store.retry(project: project) }, instead: { a in await store.move(project, to: a) })
+        } else {
+            limitCard
+        }
+    }
+
+    private var limitCard: some View {
         let name = Words.agent(block.agent)
         let project = store.project(message.projectId)
         let others = store.readyAgents.filter { $0 != block.agent }
-        VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 NeedsDot()
                 Text(block.why == "off" ? "\(name) isn't connected" : block.why == "error" ? "\(name) stopped" : "\(name) hit its usage limit").font(.callout.weight(.semibold))
@@ -77,7 +85,7 @@ struct BlockCard: View {
                     Button("Try again now") { Task { @MainActor in await store.retry(project: project) } }
                         .buttonStyle(InkButton(quiet: true, wide: true))
                 } else if block.why == "off", others.isEmpty {
-                    Text("Connect an AI on your \(Desktop.word), in Settings, Agents and models.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
+                    Text("Connect an AI on your \(Desktop.word), in Settings > AI.").font(.footnote).foregroundStyle(Theme.sigInk.opacity(0.8))
                 }
             }
         }
@@ -99,6 +107,77 @@ struct BlockCard: View {
         let time = date.formatted(date: .omitted, time: .shortened)
         let day = Calendar.current.isDateInToday(date) ? "" : " on " + date.formatted(.dateTime.weekday(.wide))
         return "Your \(name) limit resets at \(time)\(day). Your message is saved and sends then by itself, or run it on another AI now."
+    }
+}
+
+/// An AI's sign-in expired (or it refused its API key), the same as the Mac's card: Sign in starts the AI's own
+/// sign-in on the Mac, the card waits while it's open there, then offers Try again (or Continue on a task).
+@MainActor
+struct SignInCard: View {
+    @Environment(AppStore.self) private var store
+    let agent: String
+    /// A stopped task (Continue) rather than a waiting message (Try again).
+    let task: Bool
+    let retry: () async -> Bool
+    /// Moves the work to another connected AI.
+    var instead: ((String) async -> Bool)?
+    /// Inside a task's question block, which has its own background.
+    var inline = false
+    @State private var busy = false
+
+    private func go(_ work: @escaping () async -> Bool) {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            _ = await work()
+            busy = false
+        }
+    }
+
+    var body: some View {
+        let info = store.agents?.info(agent)
+        let stage = SignIn.stage(info)
+        let retryWord = task ? "Continue" : "Try again"
+        let other = store.agents?.agents.first { $0.ready && $0.expired == nil && $0.id != agent }?.id
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                switch stage {
+                case .expired: Image(systemName: "key.horizontal").font(.subheadline.weight(.semibold))
+                case .signing: Circle().fill(Theme.work).frame(width: 8, height: 8)
+                case .back: Circle().fill(Theme.add).frame(width: 8, height: 8)
+                }
+                Text(SignIn.title(agent, info)).font(.callout.weight(.semibold))
+            }
+            Text(SignIn.detail(agent, info, task: task)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            switch stage {
+            case .expired:
+                if let word = SignIn.button(agent, info) {
+                    Button { go { await store.signInAgain(agent) } } label: {
+                        if busy { ProgressView().tint(Theme.onInk) } else { Text(word) }
+                    }
+                    .buttonStyle(InkButton(wide: true))
+                }
+                if let other, let instead {
+                    Button { go { await instead(other) } } label: {
+                        Label { Text(task ? "Continue on \(Words.agent(other)) instead" : "Run on \(Words.agent(other)) instead") } icon: { AgentMark(id: other, size: 16) }
+                    }
+                    .buttonStyle(InkButton(quiet: true, wide: true))
+                }
+            case .signing:
+                Button("I've signed in · \(retryWord)") { go(retry) }.buttonStyle(InkButton(quiet: true, wide: true))
+            case .back:
+                Button { go(retry) } label: {
+                    if busy { ProgressView().tint(Theme.onInk) } else { Text(retryWord) }
+                }
+                .buttonStyle(InkButton(wide: true))
+            }
+        }
+        .disabled(busy || store.reach == .down)
+        .foregroundStyle(stage == .expired ? Theme.sigInk : Theme.ink)
+        .padding(inline ? 0 : 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(inline ? Color.clear : stage == .expired ? Theme.sigSoft : Theme.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .contain)
     }
 }
 

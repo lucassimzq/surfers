@@ -136,8 +136,9 @@ describe('bot chat threads on the server', () => {
     const mine = st.messages.find((m: any) => m.projectId === p.id && m.role === 'user');
     const t = st.tasks.find((x: any) => x.projectId === p.id);
     expect(t.fromMessageId).toBe(mine.id);
-    // The card under your message says it all: the lead's "I started a task" line stays out of the chat.
-    const said = st.messages.filter((m: any) => m.projectId === p.id && !m.taskId && (m.role === 'assistant' || m.role === 'run'));
+    // The turn is marked quiet (no unread, no ping); the chat still shows its reply with the work inside
+    // (shared/crew-chat.ts). The crew's later "done" line (Message.news) is its own news, not part of the turn.
+    const said = st.messages.filter((m: any) => m.projectId === p.id && !m.taskId && !m.news && (m.role === 'assistant' || m.role === 'run'));
     expect(said.length).toBeGreaterThan(0);
     expect(said.every((m: any) => m.quiet)).toBe(true);
   });

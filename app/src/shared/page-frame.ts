@@ -206,16 +206,17 @@ const PAGE_SCRIPT = `(function(){
   });
 })();`;
 
-/** The page with the policy and the link script put first in its head, without knocking it out of standards mode. */
+/**
+ * The page with the policy and the link script as the very first thing in it, so nothing of the page's own can run
+ * before them. Only a doctype the page opens with stays in front (that keeps it in standards mode). The place is
+ * never found by looking for <head> or <html>: a page can write those inside a comment, or after a script of its own,
+ * and that script would run with no policy. The browser puts what comes first into the head by itself.
+ */
 export function framedPage(html: string): string {
   const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>${PAGE_SCRIPT}</script>`;
-  const at = (re: RegExp) => {
-    const m = re.exec(html);
-    return m ? m.index + m[0].length : -1;
-  };
-  let i = at(/<head(\s[^>]*)?>/i);
-  if (i < 0) i = at(/<html(\s[^>]*)?>/i);
-  if (i < 0) i = at(/^\s*<!doctype[^>]*>/i);
-  if (i < 0) return '<!doctype html><meta charset="utf-8">' + head + html;
-  return html.slice(0, i) + head + html.slice(i);
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0];
+  if (doctype) return doctype + head + html.slice(doctype.length);
+  // No doctype. A whole page (it opens with <html> or <head>) is left without one, as it was written; a fragment gets one.
+  if (/^\s*<(html|head)[\s>]/i.test(html)) return head + html;
+  return '<!doctype html><meta charset="utf-8">' + head + html;
 }

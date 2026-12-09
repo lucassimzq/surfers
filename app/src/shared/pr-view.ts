@@ -1,5 +1,6 @@
-import type { ChangeFile, PrAutoMerge, PrCheck, PrComment, PrReview, PullRequest } from './types.js';
+import type { ChangeFile, PrAutofix, PrAutoMerge, PrCheck, PrComment, PrReview, PullRequest } from './types.js';
 import { prStage } from './pr-status.js';
+import { AUTOFIX_TRIES } from './types.js';
 
 /*
  * The PR workspace's words and shapes, kept free of React so the Mac (pr-workspace.tsx) and tests share them.
@@ -53,6 +54,14 @@ export function autoMergeLabel(am: PrAutoMerge): string {
   return am.mode === 'host' ? `Auto-merge on (${am.method} · GitHub)` : `Auto-merge on (${am.method} · while this computer is awake)`;
 }
 
+/** The autofix chip on a pull request: its words, its colour, and the longer reason for its tooltip. */
+export function autofixLabel(af: PrAutofix): { text: string; tone: 'wait' | 'quiet' | 'fail'; tip?: string } {
+  const of = `try ${af.tries} of ${AUTOFIX_TRIES}`;
+  if (af.state === 'fixing') return { text: `Autofix · ${of}`, tone: 'wait', tip: af.failed?.length ? 'Fixing ' + af.failed.join(', ') : undefined };
+  if (af.state === 'pushed') return { text: `Autofix pushed a fix · ${of}`, tone: 'quiet' };
+  return { text: af.tries >= AUTOFIX_TRIES && /after \d+ tries/.test(af.why || '') ? `Autofix stopped after ${af.tries} tries` : 'Autofix stopped', tone: 'fail', tip: af.why };
+}
+
 export interface ParsedLine {
   kind: 'hunk' | 'add' | 'del' | 'ctx' | 'meta';
   oldNo?: number;
@@ -81,6 +90,12 @@ export function parseUnifiedDiff(raw: string): ParsedLine[] {
     else if (line.startsWith('\\')) out.push({ kind: 'meta', text: line });
   }
   return out;
+}
+
+/** Whether a diff row gets the faint zebra band: unchanged lines at an odd position in the parsed list. The phone's
+ *  PRView.zebra uses the same rule, so both stripe the same lines. */
+export function zebraRow(l: ParsedLine, i: number): boolean {
+  return l.kind === 'ctx' && i % 2 === 1;
 }
 
 /** The review comments that belong under a diff line: on the new side by its new number, on the old side by its old one. */

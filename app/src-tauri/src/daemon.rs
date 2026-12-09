@@ -25,6 +25,37 @@ pub struct DaemonConn {
 /// Shared state holding the active daemon connection (None when running in legacy child-process mode).
 pub struct DaemonState(pub Mutex<Option<DaemonConn>>);
 
+/// What this window needs to start the daemon again on its own when it dies (force quit, crash, a swap whose new
+/// daemon never came up). Without it the window stayed on a dead server and every request said "Load failed".
+#[derive(Clone, Debug)]
+pub struct Launch {
+    pub node: PathBuf,
+    pub server: PathBuf,
+    pub build_id: String,
+    pub version: String,
+    pub path_env: String,
+    pub log_path: String,
+}
+
+/// How long the window waits for the daemon to come back by itself before starting a new one: a swap brings the
+/// new daemon up within a second or two, so it gets longer than a daemon that just vanished.
+pub fn respawn_after(saw_swap: bool) -> Duration {
+    if saw_swap {
+        Duration::from_secs(20)
+    } else {
+        Duration::from_secs(3)
+    }
+}
+
+/// Why the event stream ended, as far as the daemon said before it closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreamEnd {
+    /// The daemon announced a swap to a newer build.
+    pub swap: bool,
+    /// The daemon was asked to shut down on purpose (`make app-stop`): don't start it again.
+    pub shutdown: bool,
+}
+
 /// Data folder matching `app/src/server/data-move.ts` (`pickDataDir`).
 pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("SURFERS_DATA_DIR") {
@@ -154,15 +185,30 @@ pub fn attach_or_start(
     sidecar_dir: &Path,
     path_env: &str,
     log_path: &str,
-) -> Result<(DaemonConn, Url), String> {
+) -> Result<(DaemonConn, Url, Launch), String> {
     let data = data_dir();
     let _ = fs::create_dir_all(&data);
     let my_build_id = read_build_id(sidecar_dir);
     let version = app.package_info().version.to_string();
     let force = consume_force_flag(&data);
     let (staged_node, staged_server) = stage_build(&data, node_path, sidecar_dir, &my_build_id)?;
+    let launch = Launch {
+        node: staged_node.clone(),
+        server: staged_server.clone(),
+        build_id: my_build_id.clone(),
+        version: version.clone(),
+        path_env: path_env.to_string(),
+        log_path: log_path.to_string(),
+    };
+    let (conn, url) = attach_or_spawn(&data, &launch, force)?;
+    Ok((conn, url, launch))
+}
 
-    if let Some(conn) = probe_running(&data) {
+fn attach_or_spawn(data: &Path, launch: &Launch, force: bool) -> Result<(DaemonConn, Url), String> {
+    let (staged_node, staged_server, my_build_id, version) = (&launch.node, &launch.server, &launch.build_id, &launch.version);
+    let (path_env, log_path) = (launch.path_env.as_str(), launch.log_path.as_str());
+
+    if let Some(conn) = probe_running(data) {
         let needs_update = force || conn.build_id.as_deref() != Some(my_build_id.as_str());
         if needs_update {
             let payload = serde_json::json!({
@@ -174,22 +220,22 @@ pub fn attach_or_start(
             });
             let _ = http_request(conn.port, "POST", "/api/daemon/stage", &conn.token, Some(&payload.to_string()));
             // If idle or forced, the daemon swaps right away; wait briefly for the new daemon so the window loads it directly.
-            if let Some(swapped) = wait_for_build(&data, &my_build_id, Duration::from_secs(4)) {
+            if let Some(swapped) = wait_for_build(data, my_build_id, Duration::from_secs(4)) {
                 let url = daemon_url(&swapped)?;
                 return Ok((swapped, url));
             }
         }
         // Either already current or draining active work — attach immediately to the live daemon.
-        let latest = probe_running(&data).unwrap_or(conn);
+        let latest = probe_running(data).unwrap_or(conn);
         let url = daemon_url(&latest)?;
         return Ok((latest, url));
     }
 
     // No daemon running: spawn a new detached daemon and wait until it answers.
-    spawn_detached(&data, &staged_node, &staged_server, &my_build_id, &version, path_env, log_path)?;
+    spawn_detached(data, staged_node, staged_server, my_build_id, version, path_env, log_path)?;
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        if let Some(conn) = probe_running(&data) {
+        if let Some(conn) = probe_running(data) {
             let url = daemon_url(&conn)?;
             return Ok((conn, url));
         }
@@ -287,15 +333,22 @@ pub fn send_command(conn: &DaemonConn, line: &str) {
 }
 
 /// Keeps a background SSE connection to `/api/shell/events` for Dock badges, native notifications, and updates.
-/// Automatically reconnects across daemon swaps and reloads the webview when a new build takes over.
-pub fn start_shell_bridge(app: AppHandle, window: WebviewWindow, initial: DaemonConn) {
+/// Automatically reconnects across daemon swaps and reloads the webview when a new build takes over. When the
+/// daemon dies without a planned shutdown (force quit from macOS's Force Quit window, a crash, a swap whose new
+/// daemon never answered), it starts a new one from `launch` and reloads the window onto it.
+pub fn start_shell_bridge(app: AppHandle, window: WebviewWindow, initial: DaemonConn, launch: Launch) {
     let data = data_dir();
     std::thread::spawn(move || {
         let mut conn = initial;
+        let mut stopped_on_purpose = false;
         loop {
-            let saw_swap = read_sse_loop(&app, &window, &conn);
+            let end = read_sse_loop(&app, &window, &conn);
+            if end.shutdown {
+                stopped_on_purpose = true;
+            }
+            let saw_swap = end.swap;
             // Daemon closed the stream (swap in progress, or manual restart): wait for it to come back.
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + respawn_after(saw_swap);
             let mut next: Option<DaemonConn> = None;
             while Instant::now() < deadline {
                 if let Some(c) = probe_running(&data) {
@@ -309,6 +362,17 @@ pub fn start_shell_bridge(app: AppHandle, window: WebviewWindow, initial: Daemon
             if next.is_none() {
                 next = probe_running(&data);
             }
+            if next.is_none() && !stopped_on_purpose {
+                // Still nothing: it isn't coming back by itself. Start it again, as opening the app would.
+                eprintln!("The background server stopped unexpectedly; starting it again.");
+                match attach_or_spawn(&data, &launch, false) {
+                    Ok((c, _)) => next = Some(c),
+                    Err(e) => eprintln!("Could not start the background server again: {e}"),
+                }
+            }
+            if next.is_some() {
+                stopped_on_purpose = false;
+            }
             match next {
                 Some(c) => {
                     let changed = saw_swap || c.build_id != conn.build_id || c.port != conn.port || c.token != conn.token;
@@ -318,10 +382,13 @@ pub fn start_shell_bridge(app: AppHandle, window: WebviewWindow, initial: Daemon
                         if let Ok(url) = daemon_url(&conn) {
                             let _ = window.navigate(url);
                         }
+                    } else {
+                        // Same daemon, stream refused or cut: don't spin on it.
+                        std::thread::sleep(Duration::from_millis(500));
                     }
                 }
                 None => {
-                    // Daemon stayed down (e.g. explicitly stopped via `make app-stop`): retry gently.
+                    // Daemon stayed down (stopped on purpose by `make app-stop`, or it would not start): retry gently.
                     std::thread::sleep(Duration::from_secs(2));
                 }
             }
@@ -329,10 +396,11 @@ pub fn start_shell_bridge(app: AppHandle, window: WebviewWindow, initial: Daemon
     });
 }
 
-fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> bool {
+fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> StreamEnd {
+    let mut end = StreamEnd::default();
     let addr: SocketAddr = ([127, 0, 0, 1], conn.port).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
-        return false;
+        return end;
     };
     let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
     let req = format!(
@@ -340,7 +408,7 @@ fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> 
         conn.token, conn.port
     );
     if stream.write_all(req.as_bytes()).is_err() {
-        return false;
+        return end;
     }
     let mut reader = BufReader::new(stream);
     // Skip HTTP response headers.
@@ -349,12 +417,12 @@ fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> 
     loop {
         header_line.clear();
         match reader.read_line(&mut header_line) {
-            Ok(0) | Err(_) => return false,
+            Ok(0) | Err(_) => return end,
             Ok(_) => {
                 if !ok && header_line.starts_with("HTTP/1.") {
                     ok = header_line.contains(" 200 ");
                     if !ok {
-                        return false;
+                        return end;
                     }
                 }
                 if header_line == "\r\n" || header_line == "\n" {
@@ -363,7 +431,6 @@ fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> 
             }
         }
     }
-    let mut saw_swap = false;
     let mut line = String::new();
     loop {
         line.clear();
@@ -383,12 +450,14 @@ fn read_sse_loop(app: &AppHandle, window: &WebviewWindow, conn: &DaemonConn) -> 
                 } else if let Some(json) = payload.strip_prefix("Update: ") {
                     crate::update::command(app, json);
                 } else if payload.starts_with("Swap: ") {
-                    saw_swap = true;
+                    end.swap = true;
+                } else if payload.starts_with("Shutdown: ") {
+                    end.shutdown = true;
                 }
             }
         }
     }
-    saw_swap
+    end
 }
 
 fn http_request(port: u16, method: &str, path: &str, token: &str, body: Option<&str>) -> Result<(u16, String), String> {
@@ -443,4 +512,17 @@ pub fn log_file_path(app: &AppHandle) -> String {
     let path = dir.join("sidecar.log");
     let _ = File::options().create(true).append(true).open(&path);
     path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vanished_daemon_is_started_again_within_seconds() {
+        // Force quit or crash: no swap was announced, so the window must not sit on a dead server for long.
+        assert!(respawn_after(false) <= Duration::from_secs(5));
+        // A swap gets time for the new build to come up first.
+        assert!(respawn_after(true) > respawn_after(false));
+    }
 }

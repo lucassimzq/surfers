@@ -146,8 +146,10 @@ struct HairlineNote: View {
         .padding(.vertical, 2)
     }
 
-    /// The Mac's system line when you wrote to a Done task: "Reopened", maybe "Reopened · new branch … from …".
+    /// The Mac's system line when you wrote to a Done task ("Reopened") or a merged one ("Picked up again"),
+    /// maybe followed by " · new branch … from …".
     static func shows(_ message: Message) -> Bool {
-        message.role == "system" && (message.text == "Reopened" || message.text.hasPrefix("Reopened "))
+        guard message.role == "system" else { return false }
+        return ["Reopened", "Picked up again"].contains { message.text == $0 || message.text.hasPrefix($0 + " ") }
     }
 }

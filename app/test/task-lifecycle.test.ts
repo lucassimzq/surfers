@@ -12,6 +12,7 @@ import { checklistCount, nextCardPlace } from '../src/shared/next-steps';
 import { prOfTask } from '../src/shared/pr-status';
 import { botThreads, sentKey } from '../src/shared/bot-threads';
 import type { Message, PullRequest, Task } from '../src/shared/types';
+import { PR_DESC } from './pr-desc';
 
 /* Automatic Done, the Fixed and left list, the agent's next steps, and reopening a Done task by writing to it. */
 
@@ -325,12 +326,12 @@ describe('Settled after a merge, whatever branch the task is on', { timeout: 20_
 
   it('settles as merged when it merges the pull request it opened from its own branch with its merge tool', async () => {
     const p = await project();
-    onBranch(BRANCH, (req) => toolOf(req, 'open_pr').run({}));
+    onBranch(BRANCH, (req) => toolOf(req, 'open_pr').run(PR_DESC));
     const t = await task(p.id);
     expect(t.status).toBe('ready');
     expect(t.worktrees[0].branch).toBe(BRANCH);
     expect(t.branch).not.toBe(BRANCH);
-    expect(await text(toolOf(taskTurns()[0], 'merge').run({}))).toContain('Merged https://github.com/me/app/pull/7.');
+    expect(await text(toolOf(taskTurns()[0], 'merge').run(PR_DESC))).toContain('Merged https://github.com/me/app/pull/7.');
     await settle();
     expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
@@ -344,7 +345,7 @@ describe('Settled after a merge, whatever branch the task is on', { timeout: 20_
     const t = (await state()).tasks[0];
     expect(t.status).toBe('ready');
     const lead = engine.reqs.find((r) => r.role === 'lead')!;
-    expect(await text(toolOf(lead, 'merge_task').run({ task_id: t.id }))).toBe('Merged https://github.com/me/app/pull/7.');
+    expect(await text(toolOf(lead, 'merge_task').run({ ...PR_DESC, task_id: t.id }))).toBe('Merged https://github.com/me/app/pull/7.');
     await settle();
     expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
   });
@@ -369,7 +370,7 @@ describe('Settled after a merge, whatever branch the task is on', { timeout: 20_
 
   it('settles a task an older build left Ready with its pull request already merged', async () => {
     const p = await project();
-    onBranch(BRANCH, (req) => toolOf(req, 'open_pr').run({}));
+    onBranch(BRANCH, (req) => toolOf(req, 'open_pr').run(PR_DESC));
     const t = await task(p.id);
     // What the merge tool used to leave behind: the pull request marked merged, the copy's old branch name, still Ready.
     const now = app.store.task(t.id);
@@ -448,9 +449,9 @@ describe('Settled after a merge, whatever branch the task is on', { timeout: 20_
 
   it('reopens on a new branch after its own branch was merged, and on that branch when it was not', async () => {
     const p = await project();
-    onBranch(BRANCH, (req) => toolOf(req, 'open_pr').run({}));
+    onBranch(BRANCH, (req) => toolOf(req, 'open_pr').run(PR_DESC));
     const t = await task(p.id);
-    await text(toolOf(taskTurns()[0], 'merge').run({}));
+    await text(toolOf(taskTurns()[0], 'merge').run(PR_DESC));
     await settle();
     expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'Also the caret' });
@@ -666,7 +667,7 @@ describe('next steps', { timeout: 20_000 }, () => {
     const req = taskTurns()[0];
     expect(req.system).toContain('next_steps');
     expect(req.system).toContain('update_checklist');
-    const said = await text(toolOf(req, 'merge').run({}));
+    const said = await text(toolOf(req, 'merge').run(PR_DESC));
     expect(said).toContain('Merged https://github.com/me/app/pull/7.');
     await settle();
     expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
@@ -1112,8 +1113,8 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
       return undefined;
     };
     const t = await task(p.id);
-    await text(toolOf(taskTurns()[0], 'open_pr').run({}));
-    await text(toolOf(taskTurns()[0], 'merge').run({}));
+    await text(toolOf(taskTurns()[0], 'open_pr').run(PR_DESC));
+    await text(toolOf(taskTurns()[0], 'merge').run(PR_DESC));
     await settle();
     expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
     await api('POST', `/api/tasks/${t.id}/done`);

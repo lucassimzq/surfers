@@ -1,7 +1,7 @@
 import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
-import { choiceText, matchChoice, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
+import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { D, EASE, Glide, reduced, usePresence } from './motion';
@@ -41,7 +41,8 @@ const PATHS: Record<string, ReactNode> = {
   term: <path d="M3 4.5l3.5 3.5L3 11.5M8.5 12H13" />,
   code: <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" />,
   git: <><circle cx="5" cy="3.8" r="1.6" /><circle cx="5" cy="12.2" r="1.6" /><circle cx="11" cy="6" r="1.6" /><path d="M5 5.4v5.2M11 7.6c0 2.4-6 1.4-6 3" /></>,
-  chev: <path d="M4.5 6.5L8 10l3.5-3.5" />,
+  // Symmetric about the 8,8 centre (y 6.25–9.75), so the chevron sits exactly mid-height wherever it goes.
+  chev: <path d="M4.5 6.25L8 9.75l3.5-3.5" />,
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   expand: <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" />,
   collapse: <path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5" />,
@@ -66,7 +67,6 @@ const PATHS: Record<string, ReactNode> = {
   folder: <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.5 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />,
   stop: <rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" stroke="none" />,
   tick: <path d="M3.5 8.5l3 3 6-6.5" />,
-  ticks: <><path d="M1.2 8.5l2.7 3L9.4 5" /><path d="M5.6 8.5l2.7 3L14.5 5" /></>,
   clip: <path d="M13 7.6 8.1 12.5a3.1 3.1 0 0 1-4.4-4.4l5.1-5.1a2 2 0 0 1 2.9 2.9l-5 5a.9.9 0 0 1-1.3-1.3l4.5-4.5" />,
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2.2 1.3" /></>,
   pip: <><rect x="2" y="2.5" width="12" height="11" rx="2" /><rect x="7.5" y="7" width="4.5" height="4" rx="1" fill="currentColor" stroke="none" /></>,
@@ -330,9 +330,9 @@ export function stampBefore<T extends { at: number }>(msgs: T[], i: number): str
 }
 
 import { boxOpened } from './box-focus';
-import { clockTime, dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
+import { dayMonthOf, isLongPaste, messageTime, sameDay, timeOf, weekdayOf } from '../shared/format';
 import { isMac } from './platform';
-export { clockTime, messageTime };
+export { messageTime };
 
 /**
  * Markdown, GitHub style, so tables, headings, lists and links work.
@@ -439,7 +439,9 @@ function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
     let choices: Choice[] = [];
     try { choices = JSON.parse(String(r['data-choices'] || '[]')); } catch { /* not ours */ }
     if (!choices.length) return null;
-    return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} />;
+    let questions: string[] = [];
+    try { questions = JSON.parse(String(r['data-questions'] || '[]')); } catch { /* not ours */ }
+    return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} index={Number(r['data-index'] || 0)} questions={questions} />;
   }
   if (className !== 'next') return <nav className={className}>{rest.children}</nav>;
   let steps: string[] = [];
@@ -572,36 +574,70 @@ export function Text(props: TextProps) {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, breaks, reply, names]);
-  return <TextCtx.Provider value={props}>{body}</TextCtx.Provider>;
+  // A reply with several choice cards: the picks so far, one per card, until you send them together.
+  const [picks, setPicks] = useState<{ text: string; by: (string | undefined)[] }>({ text, by: [] });
+  const by = picks.text === text ? picks.by : [];
+  const picksCtx = useMemo(() => ({ by, set: (i: number, pick: string | undefined) => setPicks((p) => { const next = p.text === text ? [...p.by] : []; next[i] = pick; return { text, by: next }; }) }), [by, text]);
+  return (
+    <TextCtx.Provider value={props}>
+      <PicksCtx.Provider value={picksCtx}>{body}</PicksCtx.Provider>
+    </TextCtx.Provider>
+  );
 }
 
+/** The picks made so far on a reply with several choice cards (by card index), and how to change one. */
+const PicksCtx = createContext<{ by: (string | undefined)[]; set: (index: number, pick: string | undefined) => void }>({ by: [], set: () => {} });
+
 /**
- * Options the agent offered (`> [!CHOOSE]`), as buttons under the reply. Tapping one sends it as your message.
+ * Options the agent offered (`> [!CHOOSE]`), as buttons under the reply.
+ * One card: tapping an option sends it as your message, as if typed.
+ * Several cards: each card takes its own pick (tap again to change it, or tap it twice to clear it), and a Send
+ * button under the last card sends every pick in one message (picksText), so no card locks another.
  * Once you've said anything after the reply, the option you sent keeps a check and the rest dim.
  */
-function ChoiceCard({ question, choices, state, onChoose }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (text: string) => void }) {
+function ChoiceCard({ question, choices, state, onChoose, index, questions }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (text: string) => void; index: number; questions: string[] }) {
+  const { by, set } = useContext(PicksCtx);
   const open = state?.kind === 'open' && !!onChoose;
-  const picked = state?.kind === 'answered' ? matchChoice(choices, state.answer) : -1;
+  const many = questions.length > 1;
+  const sent = state?.kind === 'answered' ? matchChoice(choices, answerFor(questions, index, state.answer)) : -1;
+  const held = open && many ? matchChoice(choices, by[index] || '') : -1;
+  const picked = sent >= 0 ? sent : held;
+  const last = index === questions.length - 1;
+  const count = questions.reduce((n, _, i) => n + (by[i] ? 1 : 0), 0);
+  const tap = (c: Choice, i: number) => {
+    if (!many) return onChoose?.(choiceText(c));
+    set(index, i === held ? undefined : choiceText(c));
+  };
   return (
-    <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
-      <div className="choose-q">{open && <span className="dot" aria-label="Needs you" />}{question}</div>
-      {choices.map((c, i) => {
-        const key = c.key || String.fromCharCode(65 + i);
-        return (
-          <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onChoose?.(choiceText(c))}>
-            <span className="choice-key" aria-hidden="true">{key}</span>
-            <span className="choice-body">
-              <span className="choice-top">
-                <span className="choice-name">{c.name}</span>
-                {c.recommended && <span className="choice-rec">Recommended</span>}
-                {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={14} sw={1.9} /></span>}
+    <>
+      <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
+        <div className="choose-q">{open && !(many && held >= 0) && <span className="dot" aria-label="Needs you" />}{question}</div>
+        {choices.map((c, i) => {
+          const key = c.key || String.fromCharCode(65 + i);
+          return (
+            <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} aria-pressed={open && many ? i === held : undefined} onClick={() => tap(c, i)}>
+              <span className="choice-key" aria-hidden="true">{key}</span>
+              <span className="choice-body">
+                <span className="choice-top">
+                  <span className="choice-name">{c.name}</span>
+                  {c.recommended && <span className="choice-rec">Recommended</span>}
+                  {i === picked && <span className="choice-ok" aria-label={sent >= 0 ? 'Sent' : 'Picked'}><Icon name="check" size={14} sw={1.9} /></span>}
+                </span>
+                {c.line && <span className="choice-line">{c.line}</span>}
               </span>
-              {c.line && <span className="choice-line">{c.line}</span>}
-            </span>
+            </button>
+          );
+        })}
+      </nav>
+      {open && many && last && count > 0 && (
+        <div className="choose-send">
+          <span className="choose-count">{count === questions.length ? `All ${count} picked` : `${count} of ${questions.length} picked`}</span>
+          <button type="button" className="choose-go" onClick={() => onChoose?.(picksText(questions, by))}>
+            Send {count === 1 ? 'answer' : 'answers'}
           </button>
-        );
-      })}
-    </nav>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -770,8 +806,8 @@ function measureComposerExpand(
   }
   const rowW = rowEl.clientWidth;
   if (rowW <= 0) return currentlyExpanded;
-  const rightW = rightSlotEl ? Math.max(30, rightSlotEl.offsetWidth) : 30;
-  const inlineCap = Math.max(80, rowW - (hasPlus ? 36 : 0) - rightW - 12);
+  const rightW = rightSlotEl ? Math.max(26, rightSlotEl.offsetWidth) : 26;
+  const inlineCap = Math.max(80, rowW - (hasPlus ? 34 : 0) - rightW - 16);
   const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 20;
   if (first.getBoundingClientRect().height > lineH * 1.45) return true;
   // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
@@ -1240,6 +1276,7 @@ export function Composer({
   const showStop = !!busy && !!onStop && !disabled && !uploading && !text.trim() && ready.length === 0;
   const sendButton = showStop ? (
     <button type="button" className="send is-stop" aria-label="Stop" data-tip="Stop" onClick={onStop}>
+      {/* 10px square in the 26px button: rect 4–12 of 16 at size 20 lands on whole pixels, 8px clear on every side. */}
       <Icon name="stop" size={20} />
     </button>
   ) : (

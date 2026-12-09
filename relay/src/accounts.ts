@@ -76,7 +76,9 @@ export function parseDevice(v: unknown): DeviceInput | string {
 
 /**
  * The 2-digit number both screens show while a device waits: the first two bytes of SHA-256 of its raw public key,
- * big-endian, mod 100. The approving device works it out from the key itself, so the relay can't pick it.
+ * big-endian, mod 100. The approving device works it out from the key itself. It helps tell two requests apart and
+ * spot one you didn't make. It does not prove the key is the right one: whoever picks the key (this relay included)
+ * can try about 100 keys until one shows the number they want.
  */
 export async function pairNumber(publicKey: string): Promise<string> {
   const raw = fromB64url(publicKey) ?? new Uint8Array();
@@ -167,11 +169,6 @@ export interface Login {
 export async function loginsOf(env: Env, accountId: string): Promise<Login[]> {
   const rows = await env.DB.prepare('SELECT provider, email FROM identities WHERE account_id = ? ORDER BY created_at').bind(accountId).all<Login>();
   return rows.results.map(r => ({ provider: r.provider, email: r.email ?? null }));
-}
-
-/** The ways this account can sign in, like ["apple", "email"]. */
-export async function methodsOf(env: Env, accountId: string): Promise<string[]> {
-  return [...new Set((await loginsOf(env, accountId)).map(l => l.provider))].sort();
 }
 
 /**

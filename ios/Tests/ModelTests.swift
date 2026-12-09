@@ -117,18 +117,18 @@ final class ModelTests: XCTestCase {
     func testProjectAvatarFallsBackLikeTheMac() {
         var project = Project(id: "p_2ef50f53b05d", kind: nil, name: "P", job: nil, face: "k", leadBusy: false, leadStep: nil, lastActivity: 0, lastLine: "", seenAt: nil, computer: nil)
         XCTAssertEqual(project.avatarId, "bombay")
-        XCTAssertEqual(project.avatarAccessoryId, "goggles")
+        XCTAssertEqual(project.avatarAccessoryId, "none")
         project.avatar = "penguin"
         XCTAssertEqual(project.avatarId, "bombay")
         project.avatar = "tuxedo"
         XCTAssertEqual(project.avatarId, "tuxedo")
-        XCTAssertEqual(project.avatarAccessoryId, "bucket-hat")
+        XCTAssertEqual(project.avatarAccessoryId, "none")
         project.avatarAccessory = "hibiscus"
         XCTAssertEqual(project.avatarAccessoryId, "hibiscus")
         project.avatarAccessory = "none"
         XCTAssertEqual(project.avatarAccessoryId, "none")
         project.avatarAccessory = "unknown"
-        XCTAssertEqual(project.avatarAccessoryId, "bucket-hat")
+        XCTAssertEqual(project.avatarAccessoryId, "none")
         XCTAssertEqual(Avatars.fromId("p_abc"), "orange-tabby")
         XCTAssertEqual(Avatars.fromId("x"), "british-shorthair")
         XCTAssertEqual(project.avatarMood, "idle")
@@ -195,12 +195,14 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Unread.lead(project, messages + [message("user", 15.5), quiet]), 2)
     }
 
-    func testQuietTurnLeavesTheBotChat() throws {
+    /// A turn that only started tasks keeps its reply (the bot answering you, with the work in it, CrewChat), but its
+    /// worked row stays out.
+    func testQuietTurnKeepsItsReplyInTheBotChat() throws {
         let json = #"{"projects":[{"id":"p","name":"P","face":"k","leadBusy":false,"lastActivity":0,"lastLine":""}],"tasks":[],"messages":[{"id":"u","projectId":"p","role":"user","text":"mock it","at":1},{"id":"r","projectId":"p","role":"run","text":"","at":2,"quiet":true},{"id":"a","projectId":"p","role":"assistant","text":"I started a task.","at":3,"quiet":true},{"id":"b","projectId":"p","role":"assistant","text":"Hi","at":4}],"prs":[],"notes":[]}"#
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
         XCTAssertEqual(snap.messages.filter { $0.quiet == true }.map(\.id), ["r", "a"])
         let c = StateIndex.compute(snap, looks: [])
-        XCTAssertEqual(c.chatMessages["p:p"]?.map(\.id), ["u", "b"])
+        XCTAssertEqual(c.chatMessages["p:p"]?.map(\.id), ["u", "a", "b"])
     }
 
     func testDurationWords() {
@@ -505,7 +507,8 @@ final class ModelTests: XCTestCase {
         }
         """
         let snap = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
-        XCTAssertEqual(snap.messages.map(\.delivery), ["read", "queued", nil])
+        // The Mac still sends delivery for older phones; this phone ignores it.
+        XCTAssertEqual(snap.messages.map(\.text), ["Hi", "Next", "Legacy"])
         XCTAssertEqual(snap.queued.count, 1)
         XCTAssertEqual(snap.queued[0].text, "Follow up")
         XCTAssertEqual(snap.queued[0].paused, true)

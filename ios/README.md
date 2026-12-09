@@ -25,20 +25,20 @@ make phone TEAM=<your team id>
 
 That builds, installs and opens the app on the first iPhone it finds (`PHONE_ID=<udid>` picks another). Your team id is in Xcode, Settings, Accounts. Put it alone in a file named `.team` to leave out `TEAM=`; that file is not committed.
 
-Push notifications need a paid Apple Developer Program team (a free team can't sign the Push Notifications capability) and an APNs key added on the Mac (see `docs/phone-api.md` in the Mac repo). Debug builds register with Apple's sandbox push service and release builds with production; the app tells the Mac which. Without a paid team, remove the `CODE_SIGN_ENTITLEMENTS` lines from `project.yml` to build; everything else works, without notifications.
+Push notifications need a paid Apple Developer Program team (a free team can't sign the Push Notifications capability) and an APNs key put on the relay (see "iPhone notifications" in the [root README](../README.md), and [docs/phone-api.md](../docs/phone-api.md)). Debug builds register with Apple's sandbox push service and release builds with production; the app tells the Mac which. Without a paid team, remove the `CODE_SIGN_ENTITLEMENTS` lines from `project.yml` to build; everything else works, without notifications.
 
 Other commands: `make build` (build for the simulator), `make build-tests` (build app and tests without booting a simulator; run on PRs in CI), `make test` (run the tests), `make test-only` (run already-built tests; run on `main` and nightly in CI), `make clean`, `make help`.
 
 ## Link it to your Mac
 
-1. Mac app: Settings, Accounts, **Continue with Google**.
+1. Mac app: Settings, Account, **Continue with Google**.
 2. iPhone app: **Continue with Google** with the same account. It goes straight to your projects; there is no code to scan and nothing to allow.
 
 Or, with the Mac set up first: scan the QR code in its Setup with the iPhone Camera. The relay's page opens `surfers://join?c=<code>`, and the app joins the Mac's account at once (`POST /v1/pair/claim`), with no sign-in and no number to check. The code is read by `Sources/Model/JoinLink.swift`; a link that comes while signed in is ignored.
 
-Both apps keep a connection to the relay, and every call between them is sealed end to end, so the relay can't read it. How it works and what it protects against: `docs/relay-api.md` in the Mac repo. Remove a device under Settings, Devices on the Mac; the phone's Settings (the Mac pill at the top left) has only Notifications and Sign out.
+Both apps keep a connection to the relay, and every call between them is sealed end to end, so the relay can't read it. How it works and what it protects against: [docs/relay-api.md](../docs/relay-api.md). Remove a device under Settings, Account on the Mac; the phone's Settings (the Mac pill at the top left) has only Notifications and Sign out.
 
-To try it against a relay on your Mac (`make relay-dev` in the Mac repo), point the simulator at it: `xcrun simctl spawn booted defaults write com.heysurfers.ios relayURL http://localhost:8787`. Against that relay the button opens its test sign-in (type any email) instead of Google.
+To try it against a relay on your Mac (`make relay-dev` from the repo root), point the simulator at it: `xcrun simctl spawn booted defaults write com.heysurfers.ios relayURL http://localhost:8787`. Against that relay the button opens its test sign-in (type any email) instead of Google.
 
 ## What it does
 
@@ -51,7 +51,7 @@ To try it against a relay on your Mac (`make relay-dev` in the Mac repo), point 
 - **Task report**: a finished task lists the files it wrote. Tap one to view it full screen, as on the Mac: markdown laid out (Source switch), code in Review's colours, CSV as a table, JSON, text, images (pinch to zoom) and PDF. Swipe for the task's other files; links between them work. Other kinds get Quick Look and Share.
 - **Pull requests**: the PRs pill over a task's message box lists each PR's status, link and branch. Status follows the Mac: grey for merged, closed, draft, not opened yet or waiting for review; red for **Needs a fix** or **Has conflicts**; blue for **Checks running**; and a green dot and **Ready to merge** when checks pass (or there are none) and GitHub reports nothing in the way. The pill adds "· N ready" in green, or "· N failing" in red, which wins. There are no fixed buttons above the message box and no Review screen, same as the Mac: ask the agent, tap its next step, or use the task's **…** menu. Merge asks first. Bare PR links in messages show as "repo #12".
 - **Board**: Working, Needs you, Ready and Resolved, each headed by its icon, word and count. A card is the title (two lines at most) and one short line: what it's doing in plain words or when it started, the question shortened, the PR ("#111 ready to merge" in green when it is), or "Merged · yesterday". Resolved shows the newest ten, then **Show all N**.
-- **Memory** (add a note, keep or drop one a task suggests, delete a kept one) and, for bots, **Results** (filter by status, open an item, change its status, remove it, delete a list).
+- **Memory** (add a note, keep or drop one a task suggests, delete a kept one).
 - **Sandbox**: start a stopped sandbox. Its live screen doesn't come through the relay yet; watch it on the Mac.
 
 - **Notifications**, sent by the Mac through Apple's push service. Once, right after this iPhone is in, a short screen says what they bring ("Know when your crew needs you") with **Turn on notifications** and **Not now**. Only Turn on puts iOS's question (alerts, badges and sounds); either way the screen never comes back, and it isn't shown when iOS already asked. When they're on, the app sends this iPhone's push token to your Mac. You get one when a task needs you, when one is ready, and when one is resolved; they group per project. A permission question has **Allow** and **Deny** right on the notification, answered without opening the app; a ready task has **Review** and **Merge** (Merge asks you to unlock first). Tapping one opens its chat, its task, or a ready task's buttons. Answered or seen on the Mac, it disappears here too, and the badge follows. While the app is open you get a banner for anything except the chat you're looking at. Settings (the Mac pill at the top left) has a Notifications row: On, Off in iOS or Not asked yet. Tapping it asks when it never has, registers this iPhone again when it's on, and opens iOS Settings when it was turned off. The token is also sent again every time the app opens while signed in.
@@ -78,9 +78,9 @@ Both read a small file the app keeps in an App Group (`group.com.heysurfers.ios`
 
 ## Avatars
 
-Faces are the 12 Surfers pictures (Penguin, Otter, Shark, Turtle, Parrot, Pelican, Seal, Surf Dog, Orange Bird, Seagull, Yellow Bird, Crab), bundled as `face-<id>` images in `Sources/Assets.xcassets` and drawn round. The list, the guess from a name and the pick for a project without a face match the Mac's `app/src/shared/avatars.ts`. There are no colours to pick. Faces don't move; while a lead works its face gets a soft blue ring (steady with Reduce Motion).
+Faces are the 12 Surfers cat breeds, drawn natively as clean vectors in `Sources/UI/CatAvatar.swift`. The list, the guess from a name and the pick for a project without a face match the Mac's `app/src/shared/avatars.ts`. There are no colours to pick. Faces don't move; while a lead works its face gets a soft blue ring (steady with Reduce Motion).
 
-The app icon is the black and white Surfers cat (solid head, eyes cut out, no hat), the same as the Mac app: black on white, with a white-on-black version for dark mode (iOS 18+). `make icon` redraws both with the Mac repo's `app/scripts/app-icon.ts`.
+The app icon is the black and white Surfers cat (solid head, eyes cut out, no hat), the same as the Mac app: black on white, with a white-on-black version for dark mode (iOS 18+). `make icon` redraws both with `app/scripts/app-icon.ts` in this repo.
 
 ## Not checked
 

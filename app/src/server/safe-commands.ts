@@ -18,11 +18,26 @@ export interface CommandCheck {
 
 /** Read-only with any arguments. */
 const ANY_ARGS = new Set([
-  'ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'ag',
-  'which', 'type', 'file', 'stat', 'du', 'df', 'tree', 'basename', 'dirname', 'realpath', 'readlink',
-  'cut', 'tr', 'uniq', 'diff', 'cmp', 'comm', 'nl', 'true', 'false', 'date', 'whoami', 'uname',
+  'ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'echo', 'printf', 'grep', 'egrep', 'fgrep',
+  'which', 'type', 'stat', 'du', 'df', 'basename', 'dirname', 'realpath', 'readlink',
+  'cut', 'tr', 'diff', 'cmp', 'comm', 'nl', 'true', 'false', 'date', 'whoami', 'uname',
   'jq', 'column', 'cd', 'test', '[', 'md5sum', 'shasum', 'sha256sum', 'hostname', 'id',
 ]);
+
+/**
+ * Programs where `--version` only prints a version and stops. There is no rule for "any program":
+ * `sh -v` and `python3 -v` are not version checks, they run whatever is piped in.
+ */
+const VERSION_LONG = new Set([
+  'node', 'npm', 'pnpm', 'yarn', 'bun', 'deno', 'git', 'python', 'python3', 'pip', 'pip3', 'ruby', 'go', 'cargo', 'rustc',
+  'rustup', 'java', 'swift', 'tsc', 'docker', 'gh', 'make', 'cmake', 'brew', 'curl', 'claude', 'codex', 'gemini',
+]);
+/** The same for the short forms, only where that letter means "version" and nothing else. */
+const VERSION_SHORT: Record<string, Set<string>> = {
+  '-v': new Set(['node', 'npm', 'pnpm', 'yarn', 'bun']),
+  '-V': new Set(['python', 'python3', 'pip', 'pip3', 'cargo', 'rustc', 'rustup', 'curl', 'deno']),
+  version: new Set(['git', 'go', 'docker']),
+};
 
 /** Read-only git subcommands, with any arguments (writes like --output are caught below). */
 const GIT_READ = new Set([
@@ -99,7 +114,9 @@ export function splitCommand(cmd: string): string[][] | null {
     if (c === '(' || c === ')' || c === '{' || c === '}') {
       // Subshells and groups: only when they stand alone as a word; inside a word (like a regex) they're text.
       if (!inWord && (next === undefined || /\s/.test(next))) return null;
-      if (!inWord && c === '(') return null;
+      // A ( outside quotes is never plain text to the shell, at the start of a word or stuck to one:
+      // zsh runs code from it (`*(e:'cmd':)`, `*(+fn)`, `=(cmd)`, `${(e)x}`).
+      if (c === '(') return null;
       word += c;
       inWord = true;
       continue;
@@ -127,6 +144,8 @@ export function splitCommand(cmd: string): string[][] | null {
         // Reading a file: skip the file name.
         const rest = cmd.slice(i + 1).match(/^\s*([^\s|;&<>]+)/);
         if (!rest) return null;
+        // The name is skipped unread, so it must not be able to run anything: no $(…), backticks or zsh (…).
+        if (/[(`]/.test(rest[1])) return null;
         i += rest[0].length;
         continue;
       }
@@ -164,18 +183,33 @@ export function readOnly(words: string[]): boolean {
   const [cmd, ...args] = words;
   if (!cmd || cmd.includes('=') || cmd.startsWith('$')) return false;
   if (ANY_ARGS.has(cmd)) return true;
-  // `node --version` and the like, for commands on your PATH.
-  if (args.length === 1 && ['--version', '-v', '-V', 'version'].includes(args[0]) && !cmd.includes('/')) return true;
+  // `node --version` and the like, for programs we know only print it.
+  if (args.length === 1 && ((args[0] === '--version' && VERSION_LONG.has(cmd)) || VERSION_SHORT[args[0]]?.has(cmd))) return true;
   switch (cmd) {
     case 'git':
       return gitReadOnly(args);
     case 'find':
       return !args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/.test(a));
     case 'sort':
-      return !args.some((a) => a === '-o' || a.startsWith('--output') || /^-[a-zA-Z]*o/.test(a));
+      // Not -o / --output (writes a file) or --compress-program (runs a program). Long flags may be cut short: --o, --co.
+      return !args.some((a) => a === '-o' || /^--(o|co)/.test(a) || /^-[a-zA-Z]*o/.test(a));
     case 'sed':
-      // Only printing lines: sed -n '10,20p' file.
-      return args.includes('-n') && !args.some((a) => /^-[a-zA-Z]*i|^--in-place/.test(a)) && args.filter((a) => !a.startsWith('-')).some((a) => /^[\d,$ ]*p$/.test(a));
+      return sedPrintOnly(args);
+    case 'uniq':
+      // `uniq in out` writes out: at most one file name.
+      return uniqFiles(args) <= 1;
+    case 'tree':
+      // Not -o file, or -R (which adds -o for every folder).
+      return !args.some((a) => a.startsWith('--output') || /^-[a-zA-Z0-9]*[oR]/.test(a));
+    case 'rg':
+      // --pre and --hostname-bin run a program.
+      return !args.some((a) => a.startsWith('--pre') || a.startsWith('--hostname-bin'));
+    case 'ag':
+      // --pager runs a program; ag also takes it cut short (--pag).
+      return !args.some((a) => a.startsWith('--pa'));
+    case 'file':
+      // -C / --compile writes a magic file.
+      return !args.some((a) => a.startsWith('--co') || /^-[a-zA-Z0-9]*C/.test(a));
     case 'npm':
     case 'pnpm':
     case 'yarn':
@@ -183,6 +217,47 @@ export function readOnly(words: string[]): boolean {
     default:
       return false;
   }
+}
+
+/** sed that only prints lines: `sed -n '10,20p' file`, `sed -n -e 1p -e '$p' file`. Every script must be a plain print: no w, e, r, s, -i or -f. */
+function sedPrintOnly(args: string[]): boolean {
+  const print = (s: string | undefined) => s !== undefined && /^[\d,$ ]*p$/.test(s);
+  let quiet = false;
+  let scripts = 0;
+  let words = 0;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith('-') || a === '-') {
+      // With no -e before it, the first plain word is the script. Later ones are files to read.
+      if (!scripts && !words && !print(a)) return false;
+      if (!scripts && !words) scripts++;
+      words++;
+      continue;
+    }
+    // Only -n, -E, -r and -e script, alone or joined (-nE, -ne). Anything else (-i, -f, -s, long flags) asks.
+    if (!/^-[nEr]*e?$/.test(a)) return false;
+    if (a.includes('n')) quiet = true;
+    if (a.endsWith('e')) {
+      if (!print(args[++i])) return false;
+      scripts++;
+    }
+  }
+  return quiet && scripts > 0;
+}
+
+/** How many file names a uniq command has (its second one is written). Flags that take a number skip it. */
+function uniqFiles(args: string[]): number {
+  let files = 0;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') return files + args.length - i - 1;
+    if (a.startsWith('-') && a !== '-') {
+      if (/^-[a-zA-Z]*[fsw]$/.test(a)) i++;
+      continue;
+    }
+    files++;
+  }
+  return files;
 }
 
 function gitReadOnly(args: string[]): boolean {
@@ -196,7 +271,8 @@ function gitReadOnly(args: string[]): boolean {
   const sub = args[i];
   const rest = args.slice(i + 1);
   if (!sub) return false;
-  if (rest.some((a) => a.startsWith('--output') || a === '--ext-diff' || a.startsWith('--textconv') || a === '--open-files-in-pager' || a === '-O')) return false;
+  // -O<cmd> / --open-files-in-pager=<cmd> run a program, also joined to the flag and cut short (--op), or behind other letters in git grep (-nO<cmd>).
+  if (rest.some((a) => a.startsWith('--output') || a === '--ext-diff' || a.startsWith('--textconv') || /^(-O|--op)/.test(a) || (sub === 'grep' && /^-[a-zA-Z0-9]*O/.test(a)))) return false;
   if (GIT_READ.has(sub)) return true;
   const flagsOnly = rest.every((a) => a.startsWith('-'));
   switch (sub) {
@@ -217,7 +293,8 @@ function gitReadOnly(args: string[]): boolean {
     case 'reflog':
       return rest.length === 0 || rest[0] === 'show' || rest[0].startsWith('-');
     case 'symbolic-ref':
-      return rest.filter((a) => !a.startsWith('-')).length <= 1;
+      // Reading where a name points. -d deletes it, -m and a second name set it.
+      return rest.every((a) => !a.startsWith('-') || ['-q', '--quiet', '--short', '--recurse', '--no-recurse'].includes(a)) && rest.filter((a) => !a.startsWith('-')).length <= 1;
     default:
       return false;
   }

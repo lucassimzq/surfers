@@ -59,18 +59,27 @@ export function prTone(r: PullRequest): PrTone {
  * block it), or purple when every one is merged. Undefined (a plain icon) when only grey ones are left.
  */
 export function prPillTone(prs: PullRequest[]): Exclude<PrTone, 'quiet'> | undefined {
-  const tones = prs.map(prTone).filter((t) => t !== 'quiet');
+  // A failing one autofix is working on is amber, like checks running: it is being handled.
+  const tones = prs.map((r) => (autofixing(r) && prTone(r) === 'fail' ? 'wait' : prTone(r))).filter((t) => t !== 'quiet');
   if (!tones.length) return undefined;
   if (tones.includes('fail')) return 'fail';
   if (tones.includes('wait')) return 'wait';
   return tones.includes('ready') ? 'ready' : 'merged';
 }
 
-/** What a PRs pill says after its count: "· N failing" in red, else "· N ready" in green, else nothing. Open PRs only. */
-export function prPillNote(prs: PullRequest[]): { text: string; tone: 'fail' | 'ready' } | undefined {
+/** Autofix is on a failing pull request right now: its crew member has the logs and is fixing it. */
+export const autofixing = (r: PullRequest): boolean => r.state === 'open' && r.autofix?.state === 'fixing';
+
+/**
+ * What a PRs pill says after its count: "· N failing" in red, else "· N fixing" in amber (failing ones autofix is
+ * working on), else "· N ready" in green, else nothing. Open PRs only.
+ */
+export function prPillNote(prs: PullRequest[]): { text: string; tone: 'fail' | 'wait' | 'ready' } | undefined {
   const live = prs.filter((r) => r.state === 'open');
-  const fails = live.filter((r) => prStage(r) === 'fail').length;
+  const failing = live.filter((r) => prStage(r) === 'fail');
+  const fails = failing.filter((r) => !autofixing(r)).length;
   if (fails) return { text: `· ${fails} failing`, tone: 'fail' };
+  if (failing.length) return { text: `· ${failing.length} fixing`, tone: 'wait' };
   const ready = live.filter((r) => prStage(r) === 'ready').length;
   if (ready) return { text: `· ${ready} ready`, tone: 'ready' };
   return undefined;

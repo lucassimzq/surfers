@@ -60,9 +60,6 @@ export const avatarDef = (id: AvatarId): AvatarDef => AVATARS.find((a) => a.id =
 export const avatarName = (id: AvatarId) => avatarDef(id).name;
 export const defaultAccessoryOf = (id: AvatarId): AvatarAccessoryId => avatarDef(id).defaultAccessory;
 
-export const accessoryDef = (id: AvatarAccessoryId): AvatarAccessoryDef => AVATAR_ACCESSORIES.find((a) => a.id === id) || AVATAR_ACCESSORIES[0];
-export const accessoryName = (id: AvatarAccessoryId) => accessoryDef(id).name;
-
 /** The app's own face, for tips and empty screens. */
 export const APP_AVATAR: AvatarId = 'british-shorthair';
 

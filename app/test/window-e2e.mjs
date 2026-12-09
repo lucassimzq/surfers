@@ -37,7 +37,7 @@ const res = {};
   } finally { await stop(); }
 }
 
-// ---------- typing goes to the box of the column you clicked ----------
+// ---------- typing goes to the open task's box ----------
 {
   const T = Date.now() - 3600e3;
   const { page, stop } = await longChat({
@@ -48,16 +48,18 @@ const res = {};
     },
   });
   try {
-    await page.locator('.bthread .g-replies, .task-card .card-title').last().evaluate((el) => el.click());
+    await page.locator('.wrow, .task-card .card-title').last().evaluate((el) => el.click());
     await page.locator('[aria-label="Task"] [role="textbox"]').waitFor();
     await page.waitForTimeout(500);
     res.taskBoxFirst = await page.evaluate(() => !!document.activeElement?.closest('[aria-label="Task"] .composer'));
-    // A click on a reply in the chat, then typing: the letters start a message to the chat, not to the task.
-    await page.locator('[aria-label="Chat"] .feed .reply').last().click();
+    // The task has the chat's place, so there is one message box: a click in the task, then typing,
+    // starts a message to the task and nothing reaches the crew chat's box behind it.
+    await page.locator('[aria-label="Task"] .scroll').first().click({ position: { x: 200, y: 300 } });
     await page.keyboard.type('zz');
     await page.waitForTimeout(300);
-    res.typedInChat = (await page.locator('[aria-label="Chat"] [role="textbox"]').innerText()).includes('zz');
     res.typedInTask = (await page.locator('[aria-label="Task"] [role="textbox"]').innerText()).includes('zz');
+    res.typedInChat = await page.evaluate(() => [...document.querySelectorAll('main [role="textbox"]')].some((b) => (b.textContent || '').includes('zz')));
+    res.chatHidden = (await page.locator('main.main.g-main-away').count()) === 1;
   } finally { await stop(); }
 }
 
@@ -93,7 +95,7 @@ assert.equal(res.newWhileSlow, 1, 'New crew member opens at once while accounts 
 assert.ok(res.retried, 'accounts that failed are asked again');
 assert.ok(res.askedOnEvent, 'the server saying accounts changed asks again');
 assert.ok(res.taskBoxFirst, 'opening a task puts the keyboard in its box');
-assert.ok(res.typedInChat && !res.typedInTask, 'after a click in the chat, typing goes to the chat, not to the task beside it');
+assert.ok(res.chatHidden && res.typedInTask && !res.typedInChat, 'with a task in the chat\'s place, typing goes to the task, not to the chat behind it');
 assert.equal(res.sendingShown, 1, 'your message shows at once');
 assert.ok(res.queuedShown >= 1, 'the queued message shows in the queue');
 assert.equal(res.sendingAfterQueued, 0, 'once queued, it no longer also shows as sending');

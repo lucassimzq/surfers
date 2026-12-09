@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { choiceState, choiceText, matchChoice, parseChoice, plainReply, replyBubbles, replyMarks } from '../src/ui/reply-format';
+import { answerFor, choiceState, choiceText, picksText, matchChoice, parseChoice, plainReply, replyBubbles, replyMarks } from '../src/ui/reply-format';
 
 const html = (md: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, replyMarks] }, md)).replace(/>\n</g, '><');
 
@@ -95,6 +95,30 @@ describe('choices', () => {
     expect(choiceState([...msgs, { id: 'r2', role: 'assistant', text: 'One more thing.' }], 'r1')).toEqual({ kind: 'open' });
     expect(choiceState([...msgs, { id: 'r2', role: 'assistant', text: '> [!choice] Or these?\n> - X\n> - Y' }], 'r1')).toEqual({ kind: 'closed' });
     expect(choiceState(msgs, 'gone')).toEqual({ kind: 'closed' });
+  });
+});
+
+describe('several cards in one reply', () => {
+  const qs = ['1 · Open task?', '2 · Crew reply bubbles?'];
+  it('sends a line per picked card, skipping cards left out', () => {
+    expect(picksText(qs, ['C1 · Sidebar rail', 'D · Cool tint'])).toBe('1 · Open task? → C1 · Sidebar rail\n2 · Crew reply bubbles? → D · Cool tint');
+    expect(picksText(qs, [undefined, 'E · White'])).toBe('2 · Crew reply bubbles? → E · White');
+  });
+  it('reads back each card\'s own pick', () => {
+    const sent = picksText(qs, ['C1 · Sidebar rail', 'D · Cool tint']);
+    expect(answerFor(qs, 0, sent)).toBe('C1 · Sidebar rail');
+    expect(answerFor(qs, 1, sent)).toBe('D · Cool tint');
+    expect(answerFor(qs, 0, picksText(qs, [undefined, 'D']))).toBe('');
+  });
+  it('takes a typed answer as is, and one card as before', () => {
+    expect(answerFor(qs, 1, 'C1 and D please')).toBe('C1 and D please');
+    expect(answerFor(['Which?'], 0, 'B · Close')).toBe('B · Close');
+  });
+  it('tells apart cards with the same question by order', () => {
+    const same = ['Which one?', 'Which one?'];
+    const sent = picksText(same, ['A · One', 'B · Two']);
+    expect(answerFor(same, 0, sent)).toBe('A · One');
+    expect(answerFor(same, 1, sent)).toBe('B · Two');
   });
 });
 

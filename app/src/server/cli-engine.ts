@@ -19,6 +19,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { ClaudeCodeUpdateView, ClaudeCodeView, ClaudeInstall } from '../shared/types.js';
 import { compareVersions } from '../shared/types.js';
+import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
@@ -26,12 +27,13 @@ import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 import { installDirs, isWin, killTree, pathDirs, programFile, realPath, spawnProgram, startLine, MAC, clearTemp, gitBash } from './platform.js';
 
 const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
 const DROP_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_CLIENT_APP'];
-const SIGN_IN_HINT = `Claude Code isn't signed in. In Settings, Accounts, choose Sign in to open ${isWin ? 'a console window' : 'Terminal'}, then follow Claude Code's sign-in.`;
+const SIGN_IN_HINT = signInLine('Claude');
 
 export function claudeEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
@@ -469,7 +471,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
 
 /** Turns Claude Code's sign-in and limit errors into words for the chat. */
 export function friendlyError(text: string): string {
-  if (/not logged in|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|\b401\b/i.test(text)) return SIGN_IN_HINT;
+  if (isSignInError(text)) return SIGN_IN_HINT;
   return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Claude Code stopped without saying why.';
 }
 
@@ -501,7 +503,8 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
   if (req.disallowedTools?.length) args.push('--disallowedTools', req.disallowedTools.join(','));
   // Summarized thinking, shown inside the phases of a run, as with the Agent SDK. In auto mode the app's own rules
   // run first, through an HTTP hook to the turn's endpoint (turn-tools.ts).
-  const settings: Record<string, unknown> = { showThinkingSummaries: true };
+  // No "Co-Authored-By: Claude" or "Generated with Claude Code" in commits and pull requests (NO_ATTRIBUTION).
+  const settings: Record<string, unknown> = { showThinkingSummaries: true, ...NO_ATTRIBUTION };
   if (preCheckHook) settings.hooks = { PreToolUse: [{ matcher: '*', hooks: [{ type: 'http', url: preCheckHook.url, headers: preCheckHook.headers }] }] };
   args.push('--settings', JSON.stringify(settings));
   return args;
@@ -509,8 +512,10 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
 
 /**
  * The same command line with its three long values (the system prompt, the MCP servers and the settings) written
- * to files in `dir` and named by path instead. Windows allows a command line of 32,767 characters and a task's
- * system prompt alone can be longer; a Mac allows far more, so only Windows needs this.
+ * to files in `dir` and named by path instead, each readable by you alone (0600). Two reasons: the MCP servers and
+ * the settings hold secrets (MCP sign-in headers, this turn's key), and on a Mac every account can read every
+ * program's command line (`ps`); and Windows allows a command line of 32,767 characters, less than a task's system
+ * prompt can be.
  */
 export function argsViaFiles(args: string[], dir: string): string[] {
   const out = [...args];
@@ -550,20 +555,20 @@ export class CliEngine implements Engine {
     const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER });
     const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers } } };
     let args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
-    // Windows: the long values go in files of this turn's own, removed when it ends (they hold the turn's token).
+    // The long values go in files of this turn's own, in a folder only you can open (mkdtemp makes it 0700), removed
+    // when the turn ends: they hold the turn's key and MCP secrets, which must not sit on a command line.
     let argDir: string | undefined;
-    if (isWin) {
-      try {
-        argDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-turn-'));
-        args = argsViaFiles(args, argDir);
-      } catch {
-        // No temp folder: try with the plain command line.
-      }
+    try {
+      argDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-turn-'));
+      args = argsViaFiles(args, argDir);
+    } catch {
+      // No temp folder: try with the plain command line.
     }
 
     let sessionId = req.sessionId;
     const timing = new TurnTiming('cli', req.role);
     let errorText = '';
+    let signIn = false;
     let gotResult = false;
     let lost = false;
     const stderr: string[] = [];
@@ -633,22 +638,28 @@ export class CliEngine implements Engine {
         }
         if (typeof m.session_id === 'string' && m.session_id) sessionId = m.session_id;
         timing.saw(m);
-        // "You've hit your limit" isn't a reply: the app says it itself and holds the work (plan-usage.ts).
-        if (!(m.type === 'assistant' && m.error === 'rate_limit')) forwardMessage(m, req);
+        // "You've hit your limit" and "Please run /login" aren't replies: the app says them itself, with a card.
+        if (m.type === 'assistant' && m.error === 'authentication_failed') signIn = true;
+        if (!(m.type === 'assistant' && (m.error === 'rate_limit' || m.error === 'authentication_failed'))) forwardMessage(m, req);
         if (m.type === 'rate_limit_event') req.onRateLimit?.(m.rate_limit_info);
         if (m.type === 'result') {
           gotResult = true;
           child.stdin!.end();
           if (m.subtype !== 'success') errorText = 'The run stopped: ' + String(m.subtype).replace(/_/g, ' ');
           if (m.subtype !== 'success' && lostSession(m)) lost = true;
-          else if (m.is_error) errorText = friendlyError(String(m.result || ''));
+          else if (m.is_error) {
+            if (isSignInError(String(m.result || ''))) signIn = true;
+            errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
+          }
         }
       }
       const code = await exited;
       if (req.signal.aborted) return { sessionId, error: 'Stopped' };
       if (lost) return { lost: true, error: errorText };
+      if (signIn) return { sessionId, error: SIGN_IN_HINT, signIn: true };
       if (errorText) return { sessionId, error: errorText };
-      if (!gotResult) return { sessionId, error: friendlyError(stderr.join('') || `Claude Code exited (code ${code}).`) };
+      const said = stderr.join('') || `Claude Code exited (code ${code}).`;
+      if (!gotResult) return { sessionId, error: friendlyError(said), ...(isSignInError(said) ? { signIn: true } : {}) };
       return { sessionId };
     } finally {
       timing.end();
@@ -656,7 +667,7 @@ export class CliEngine implements Engine {
       req.signal.removeEventListener('abort', stop);
       if (child && child.exitCode === null) killTree(child);
       turn.close();
-      // These files carry the turn's token: cleared even when Windows holds them a moment longer (clearTemp).
+      // These files carry the turn's key: cleared on every system, even when Windows holds them a moment longer (clearTemp).
       if (argDir) clearTemp(argDir);
     }
   }

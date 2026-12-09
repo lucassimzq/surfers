@@ -6,7 +6,15 @@ extension AppStore {
     /// opens the group, then the thread.
     func path(toTask id: String, project: String) -> [Route] {
         if let thId = task(id)?.threadId, let th = thread(thId) { return [.group(th.groupId), .thread(th.id)] }
+        // A plain chat (a bot with no repo) has no task to open: its work shows in the chat, so the chat opens.
+        if plainTask(id) { return [.project(project)] }
         return [.project(project), .task(id)]
+    }
+
+    /// Whether this task's work shows in its bot's own chat only (CrewChat.plainTask).
+    func plainTask(_ id: String) -> Bool {
+        guard let t = task(id) else { return false }
+        return CrewChat.plainTask(t, project(t.projectId))
     }
 }
 
@@ -33,11 +41,11 @@ struct HomeView: View {
     @State private var showMac = false
     @State private var making: Making?
     @State private var searching = false
-    @State private var reordering = false
     /// The project whose task sheet is open, from the counts on its row.
     @State private var tasksOf: TasksOf?
     /// The path was just set by a notification: it opens exactly that screen, not the task last open there.
     @State private var followed = false
+    @State private var router = HomeRouter()
 
     enum HomeTab: String, CaseIterable {
         case chats = "Chats", tasks = "Tasks"
@@ -52,6 +60,7 @@ struct HomeView: View {
 
     var body: some View {
         @Bindable var store = store
+        let _ = router.bind(path: $path, tasksOf: $tasksOf)
         NavigationStack(path: $path) {
             // The system tab bar, so on iOS 26 it is Apple's own Liquid Glass bar: icon over label, and the
             // selected pill swells and flows like water as you hold and slide. It lives inside the stack, so a pushed
@@ -62,7 +71,7 @@ struct HomeView: View {
                     .tabItem { Label(HomeTab.chats.rawValue, systemImage: HomeTab.chats.icon) }
                     .tag(HomeTab.chats)
                 GlobalBoardView(filter: $boardFilter) { task in
-                    path = [.project(task.projectId), .task(task.id)]
+                    path = store.path(toTask: task.id, project: task.projectId)
                 }
                 .screenBackground()
                 .tabItem { Label(HomeTab.tasks.rawValue, systemImage: HomeTab.tasks.icon) }
@@ -71,6 +80,7 @@ struct HomeView: View {
                 .tag(HomeTab.tasks)
             }
             .tint(Theme.ink)
+            .topFade()
             // Same order as the Mac: your Mac on the left, then search before new on the right.
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -100,7 +110,8 @@ struct HomeView: View {
             }
             .navigationDestination(for: Route.self) { route in
                 switch route {
-                case .project(let id): ProjectView(id: id)
+                // Under the screen on top (a notification's task opens on its bot's chat): built after it (ProjectView).
+                case .project(let id): ProjectView(id: id, covered: path.last != route)
                 case .task(let id): TaskView(id: id)
                 case .sandbox(let id): SandboxScreen(projectId: id)
                 case .group(let id): GroupView(id: id)
@@ -127,7 +138,7 @@ struct HomeView: View {
             .sheet(item: $tasksOf) { p in
                 TaskSheet(projectId: p.id) { task in
                     tasksOf = nil
-                    path = task.map { [.project(p.id), .task($0)] } ?? [.project(p.id)]
+                    path = task.map { store.path(toTask: $0, project: p.id) } ?? [.project(p.id)]
                 } close: {
                     tasksOf = nil
                 }
@@ -137,14 +148,11 @@ struct HomeView: View {
         }
         // On the stack itself, not its root: values set inside the stack don't reach pushed screens, so a project's
         // Board sheet couldn't open a task.
-        .environment(\.openTasks) { tasksOf = TasksOf(id: $0) }
-        .environment(\.openRoute) { path.append($0) }
-        .environment(\.replaceTop) { route in
-            guard !path.isEmpty else { return }
-            var now = Transaction()
-            now.disablesAnimations = true
-            withTransaction(now) { path[path.count - 1] = route }
-        }
+        // The same three closures every time Home draws (HomeRouter): made here anew, they read as changed, and every
+        // row of the chat underneath that reads one (MessageRow) drew again on each push and each Back.
+        .environment(\.openTasks, router.openTasks)
+        .environment(\.openRoute, router.openRoute)
+        .environment(\.replaceTop, router.replaceTop)
         // The open artifact floats over everything, full screen or small, so you can chat while it's open.
         .overlay { ArtifactLayer() }
         .overlay(alignment: .bottom) { NoticeBar(text: $store.notice) }
@@ -189,11 +197,10 @@ struct HomeView: View {
                     MacAsleep()
                 }
                 if store.loaded {
-                    // One list, one row per chat: bots and groups mixed, in your own order, the same as the Mac's
-                    // sidebar. Long-press a row and drag to change it.
+                    // One list, one row per chat: pinned first, then latest worked on top, matching the Mac's sidebar.
                     let rows = store.sideRows
                     if !rows.isEmpty {
-                        ReorderRows(rows: rows, spacing: 4, dragging: $reordering)
+                        LatestRows(rows: rows, spacing: 4)
                     }
                     if store.live.projects.isEmpty {
                         HomeEmpty(new: { making = $0 })
@@ -204,9 +211,8 @@ struct HomeView: View {
             // scroll view shrinks to its content and the window's black shows down both sides.
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 12)
+            .noScrollToTop()
         }
-        .scrollDisabled(reordering)
-        .solidTopEdge()
         .surfRefresh { await store.refresh() }
         .animation(.easeOut(duration: 0.25), value: store.loaded)
     }
@@ -215,7 +221,8 @@ struct HomeView: View {
         switch route {
         case .thread(let id): return store.thread(id) != nil
         // Only a task still going: a resolved one is history, and the chat is what you came for.
-        case .task(let id): return store.task(id).map { $0.status != "done" } ?? false
+        // Nor a plain chat's task: it was opened for its steps, once, and the chat is where its work shows.
+        case .task(let id): return store.task(id).map { $0.status != "done" } ?? false && !store.plainTask(id)
         default: return false
         }
     }
@@ -294,76 +301,42 @@ struct HomeView: View {
     }
 }
 
-/// The bots and groups on Home. Long-press one and drag it: the rows it passes slide out of the way (down when you drag
-/// up, up when you drag down), it settles into its slot with a spring, and the order saves once, on drop. A light tap
-/// of haptics on pick-up and drop. With Reduce Motion the rows still move, without the lift and the spring.
+/// The bots and groups on Home, pinned first then latest worked on top (matching the Mac's LatestList).
+/// Rows glide smoothly when their order changes; long-press a row for Pin / Unpin, Mark as read, Board, or Mute.
 @MainActor
-struct ReorderRows: View {
+struct LatestRows: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openTasks) private var openTasks
     @Environment(\.accessibilityReduceMotion) private var calm
     let rows: [SideRow]
     let spacing: CGFloat
-    /// True while a row is held, so Home stops scrolling under the finger.
-    @Binding var dragging: Bool
-    @State private var heights: [String: CGFloat] = [:]
-    @State private var held: Held?
-    @State private var picked = 0
-    @State private var dropped = 0
-    /// The row whose actions are showing: it was held and let go without being dragged.
-    @State private var acting: SideRow?
-
-    struct Held: Equatable {
-        let id: String
-        let from: Int
-        var dy: CGFloat = 0
-        var to: Int
-        var settling = false
-        /// The furthest the finger went from where the hold began.
-        var reach: CGFloat = 0
-    }
 
     var body: some View {
-        let ids = rows.map(\.id)
-        let hs = ids.map { heights[$0] ?? 75 }
-        let tops = hs.indices.map { i in hs[..<i].reduce(0) { $0 + $1 + spacing } }
-        VStack(spacing: spacing) { ForEach(Array(rows.enumerated()), id: \.element.id) { i, p in
-            let isHeld = held?.id == p.id
-            let shift = held.map { h in SidebarOrder.shift(i, from: h.from, to: h.to, step: hs[h.from] + spacing) } ?? 0
-            link(p)
-                // A held row doesn't also open when the finger lifts.
-                .disabled(isHeld)
-                .buttonStyle(RowPress())
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[p.id] = $0 }
-                .background(isHeld ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-                .scaleEffect(isHeld && !calm && held?.settling != true ? 1.02 : 1)
-                .shadow(color: .black.opacity(isHeld && !calm && held?.settling != true ? 0.18 : 0), radius: 20, y: 8)
-                .offset(y: isHeld ? held!.dy : shift)
-                .animation(isHeld ? nil : calm ? .easeInOut(duration: 0.1) : .timingCurve(0.65, 0, 0.35, 1, duration: 0.26), value: shift)
-                .zIndex(isHeld ? 1 : 0)
-                .modifier(HoldToDragRow(
-                    began: { begin(p.id, i) },
-                    moved: { dy in move(p.id, i, dy: dy, tops: tops, heights: hs) },
-                    ended: { drop(p.id, tops: tops, heights: hs) },
-                    cancelled: { slideBack() }
-                ))
-                .accessibilityActions {
-                    if i > 0 { Button("Move up") { move(ids, i, i - 1) } }
-                    if i < ids.count - 1 { Button("Move down") { move(ids, i, i + 1) } }
-                    ForEach(RowActions.of(p, unread: unread(p), hasTasks: hasTasks(p)), id: \.self) { a in
-                        Button(a.rawValue) { run(a, on: p) }
+        VStack(spacing: spacing) {
+            ForEach(rows) { row in
+                link(row)
+                    .buttonStyle(RowPress())
+                    .contextMenu {
+                        let pinned = row.pinnedAt != nil
+                        Button(pinned ? "Unpin" : "Pin to top", systemImage: pinned ? "pin.slash" : "pin") {
+                            store.setPinned(row, !pinned)
+                        }
+                        if unread(row) > 0 {
+                            Button("Mark as read", systemImage: "envelope.open") { markRead(row) }
+                        }
+                        if case .bot(let p) = row {
+                            if hasTasks(row) {
+                                Button("Board", systemImage: "rectangle.stack") { openTasks(p.id) }
+                            }
+                            let muted = p.muted == true
+                            Button(muted ? "Turn notifications on" : "Mute notifications", systemImage: muted ? "bell" : "bell.slash") {
+                                store.setMuted(p, !muted)
+                            }
+                        }
                     }
-                }
-        } }
-        .sensoryFeedback(.impact(weight: .light), trigger: picked)
-        .sensoryFeedback(.impact(weight: .light), trigger: dropped)
-        .onChange(of: held != nil) { _, on in dragging = on }
-        // Held and let go without dragging: what you can do with the row, as a long press does in other chat apps.
-        .confirmationDialog(acting?.name ?? "", isPresented: Binding(get: { acting != nil }, set: { if !$0 { acting = nil } }), titleVisibility: .visible, presenting: acting) { row in
-            ForEach(RowActions.of(row, unread: unread(row), hasTasks: hasTasks(row)), id: \.self) { a in
-                Button(a.rawValue) { run(a, on: row) }
             }
         }
+        .animation(calm ? .easeInOut(duration: 0.1) : .snappy(duration: 0.28), value: rows.map(\.id))
     }
 
     private func unread(_ row: SideRow) -> Int {
@@ -378,65 +351,10 @@ struct ReorderRows: View {
         return false
     }
 
-    private func run(_ action: RowActions.Action, on row: SideRow) {
-        switch (action, row) {
-        case (.read, .bot(let p)): store.markRead(project: p)
-        case (.read, .group(let g)): store.markRead(group: g)
-        case (.board, .bot(let p)): openTasks(p.id)
-        default: break
-        }
-    }
-
-    private func begin(_ id: String, _ i: Int) {
-        guard held == nil else { return }
-        withAnimation(.snappy(duration: 0.18)) { held = Held(id: id, from: i, to: i) }
-        picked += 1
-    }
-
-    private func move(_ id: String, _ i: Int, dy: CGFloat, tops: [CGFloat], heights: [CGFloat]) {
-        if held == nil { begin(id, i) }
-        guard var h = held, h.id == id, !h.settling else { return }
-        let lo = tops[0] - tops[i]
-        let hi = tops[tops.count - 1] + heights[heights.count - 1] - (tops[i] + heights[i])
-        h.dy = min(hi, max(lo, dy))
-        h.reach = max(h.reach, abs(dy))
-        h.to = SidebarOrder.dropIndex(tops: tops, heights: heights, from: i, dy: h.dy)
-        held = h
-    }
-
-    private func drop(_ id: String, tops: [CGFloat], heights: [CGFloat]) {
-        guard var h = held, h.id == id, !h.settling else { return }
-        dropped += 1
-        let ids = rows.map(\.id)
-        h.settling = true
-        let end = SidebarOrder.settle(tops: tops, heights: heights, from: h.from, to: h.to)
-        withAnimation(calm ? .easeOut(duration: 0.1) : .spring(duration: 0.3, bounce: 0.25)) {
-            h.dy = end
-            held = h
-        } completion: {
-            // The rows take their new places and the offsets go in one step, so nothing jumps.
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) {
-                if h.to != h.from { store.reorder(SidebarOrder.move(ids, from: h.from, to: h.to)) }
-                held = nil
-            }
-            if RowActions.wasHoldOnly(from: h.from, to: h.to, reach: h.reach), let row = rows.first(where: { $0.id == id }),
-               !RowActions.of(row, unread: unread(row), hasTasks: hasTasks(row)).isEmpty {
-                acting = row
-            }
-        }
-    }
-
-    private func slideBack() {
-        guard let h = held, !h.settling else { return }
-        withAnimation(.timingCurve(0.65, 0, 0.35, 1, duration: 0.26)) { held = nil }
-    }
-
-    /// VoiceOver's Move up and Move down.
-    private func move(_ ids: [String], _ from: Int, _ to: Int) {
-        withAnimation(calm ? .easeInOut(duration: 0.1) : .timingCurve(0.65, 0, 0.35, 1, duration: 0.26)) {
-            store.reorder(SidebarOrder.move(ids, from: from, to: to))
+    private func markRead(_ row: SideRow) {
+        switch row {
+        case .bot(let p): store.markRead(project: p)
+        case .group(let g): store.markRead(group: g)
         }
     }
 
@@ -446,6 +364,34 @@ struct ReorderRows: View {
         case .bot(let p): NavigationLink(value: Route.project(p.id)) { ProjectRow(project: p) }
         case .group(let g): NavigationLink(value: Route.group(g.id)) { GroupRow(group: g) }
         }
+    }
+}
+
+/// What Home's pushed screens call to move around, as closures that stay the same for as long as Home lives. SwiftUI
+/// tells every reader of an environment value when it changes, and a closure made in body is a new one each time.
+@MainActor
+final class HomeRouter {
+    private var path: Binding<[Route]>?
+    private var tasksOf: Binding<HomeView.TasksOf?>?
+    private(set) var openTasks: (String) -> Void = { _ in }
+    private(set) var openRoute: (Route) -> Void = { _ in }
+    private(set) var replaceTop: (Route) -> Void = { _ in }
+
+    init() {
+        openTasks = { [weak self] id in self?.tasksOf?.wrappedValue = HomeView.TasksOf(id: id) }
+        openRoute = { [weak self] route in self?.path?.wrappedValue.append(route) }
+        replaceTop = { [weak self] route in
+            guard let path = self?.path, !path.wrappedValue.isEmpty else { return }
+            var now = Transaction()
+            now.disablesAnimations = true
+            withTransaction(now) { path.wrappedValue[path.wrappedValue.count - 1] = route }
+        }
+    }
+
+    /// Home's own state, handed over each time it draws (the bindings point at the same state every time).
+    func bind(path: Binding<[Route]>, tasksOf: Binding<HomeView.TasksOf?>) {
+        self.path = path
+        self.tasksOf = tasksOf
     }
 }
 
@@ -583,8 +529,8 @@ struct GlobalBoardView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 12)
+            .noScrollToTop()
         }
-        .solidTopEdge()
         .surfRefresh { await store.refresh() }
         .sensoryFeedback(.success, trigger: resolvedPulse)
         .onChange(of: workspaces.map(\.id)) { _, ids in
@@ -662,8 +608,20 @@ struct ProjectRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 // The counts sit on the name's line, so what it last said keeps the whole width of its own line and
                 // every row is the same height.
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Text(project.name).font(.body.weight(.semibold)).lineLimit(1)
+                    if project.pinnedAt != nil {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.ink3)
+                            .accessibilityLabel("Pinned")
+                    }
+                    if project.muted == true {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.ink3)
+                            .accessibilityLabel("Notifications muted")
+                    }
                     Spacer(minLength: 0)
                     StatusCounts(counts: counts) { openTasks(project.id) }
                     // At the largest text sizes the counts and the time left no room for the name: the time gives way.
@@ -811,11 +769,15 @@ struct QuestionBody: View {
                     .buttonStyle(InkButton(wide: true))
             }
             .sheet(isPresented: $form) { FormSheet(messageId: formId) }
+        } else if let q = task.question, q.kind == "error", let agent = q.signIn {
+            // Its AI's sign-in expired: Sign in, then Continue, the same as the Mac.
+            SignInCard(agent: agent, task: true, retry: { await store.answer(task, q.options.first ?? "Continue") }, instead: { a in await store.continueTask(task, on: a) }, inline: true)
         } else if let q = task.question, q.kind == "form" {
             // The form itself opens from the task, where its questions are.
             VStack(alignment: .leading, spacing: 10) {
                 Text(ReplyWords.line(q.text)).font(.callout)
-                NavigationLink(value: Route.task(task.id)) { Text("Answer") }
+                // In a plain chat the form is in the bot's chat itself.
+                NavigationLink(value: store.plainTask(task.id) ? Route.project(task.projectId) : Route.task(task.id)) { Text("Answer") }
                     .buttonStyle(InkButton(wide: true))
             }
         } else if let q = task.question {

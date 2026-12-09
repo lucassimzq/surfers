@@ -2,41 +2,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, CrewNews, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
 import { DataStores, type MutateOutcome } from './data-store.js';
 import { isAvatarAccessoryId, isAvatarId, suggestAvatar } from '../shared/avatars.js';
 import { answersFrom, cleanDraft, formShape, messageFor, normalizeSpec, questionsOf } from './forms.js';
-import { COMMAND_MODES, DEFAULT_COMMANDS, EFFORTS, STATUS_LABEL, type CommandMode, AGENTS, defaultModel, isAgent, isClaudeId, modelName, pickEffort, pickModel, resetLabel, stillOffered, AGENT_IDS, ALL_EFFORTS, findModel } from '../shared/types.js';
+import { AUTOFIX_TRIES, COMMAND_MODES, DEFAULT_COMMANDS, EFFORTS, STATUS_LABEL, type CommandMode, AGENTS, defaultModel, isAgent, isClaudeId, modelName, pickEffort, pickModel, resetLabel, stillOffered, AGENT_IDS, ALL_EFFORTS, findModel } from '../shared/types.js';
 import { clip } from '../shared/format.js';
 import type { MainAgents } from './agents.js';
 import { type DirtyHint, HttpError, Store, capChanged, newId } from './store.js';
 import type { Engine, Permission, PreCheck, ToolSpec, TurnRequest, TurnResult } from './engine.js';
 import type { Recorder } from './recorder.js';
 import type { PlanUsageWatch } from './plan-usage.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 import { checkCommand, riskOf, scratchOnly, type TaskPaths } from './safe-commands.js';
 import { privacyQuestion, privacyRefusal, toolHit, type PrivacyHit, type PrivacyScope } from './mac-privacy.js';
 import { Scratch } from './scratch.js';
 import { BackgroundJobs } from './bg-jobs.js';
 import { CheckIns, checkInPrompt, isCheckIn, nativeBackground } from './bg-checkins.js';
 import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget } from './computer-tools.js';
+import { siteAllowed, siteOf, MY_BROWSER_KEY } from '../shared/my-browser.js';
+import type { ComputerAction } from './sandboxes.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
 import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
-import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop } from './git.js';
+import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
 import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
-import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
+import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
+import { UsageLedger } from './usage-ledger.js';
 import { RunTracker, newRun } from './runs.js';
 import { ownToolName } from './tools-server.js';
 import { Attachments, attachmentNote, type AttachedFile } from './attachments.js';
@@ -46,6 +50,7 @@ import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from 
 import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask, prStage } from '../shared/pr-status.js';
+import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
 import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
 import type { PrNudge } from './relay-crypto.js';
@@ -53,11 +58,26 @@ import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
+import { chatShape, stripBlocks } from '../shared/crew-chat.js';
+import { chatSeesTasks } from '../shared/unread.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
 import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
+import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
+import { misnamedSpaces, spacePrefix } from './ego-watch.js';
+
+/** The pull request description an agent writes (open_pr, merge, finish's pr, the lead's open_task_pr and merge_task). */
+const PR_SHAPE = {
+  problem: z.string().optional().describe('What was wrong or missing, in plain words for someone who has not seen the task. 1 to 3 sentences.'),
+  solution: z.string().optional().describe('What the change does about it, in plain words, not a list of files. 1 to 3 sentences.'),
+  examples: z.array(z.string()).max(6).optional().describe('2 or 3 concrete cases a person can picture, like "Two tasks ask a question while the app is hidden → the Dock icon shows 2".'),
+  testing: z.array(z.string()).max(6).optional().describe('Optional: how it was checked, like "Added tests for the badge count; all tests pass".'),
+  body: z.string().optional().describe("Only when the owner asked for a different format or wording: the whole description in Markdown, in their format. Leave problem, solution and examples out then."),
+};
+const PR_TEXT_RULE =
+  'Pass the description as problem, solution and examples (testing is optional), written in plain words a person who never saw the task understands; the app turns them into the Problem, Solution and Examples sections. Never mention AI, Claude, Codex, Gemini, Grok or any assistant, and add no "Generated with" line or Co-Authored-By trailer.';
 
 const FACES = ['k', 'r', 's', 'p'] as const;
 const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
@@ -81,6 +101,8 @@ const CREW_ASK_WINDOW = 30 * 60_000;
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS'];
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 const ALLOW_FOR_TASK = 'Allow for this task';
+/** Added to a task's [updates] line when the crew's chat already told the owner (Orchestrator.crewNews). */
+const TOLD = ' The chat already told the owner this in your name, so don\'t repeat it unless they ask.';
 /** Marker resolved into a permission waiter when the owner types a reply instead of clicking Allow/Deny. */
 const OWNER_REPLY_PREFIX = '__ao_owner_reply__:';
 
@@ -100,6 +122,10 @@ export class Orchestrator {
   private privacyAllowed = new Map<string, Set<string>>();
   private aborts = new Map<string, AbortController>();
   private finished = new Set<string>();
+  /** Tasks whose turn already put its reply in a plain crew chat (plainReply): a summary after it would say it twice. */
+  private plainTold = new Set<string>();
+  /** A plain chat's summary or pick that came mid-turn: said when the turn ends, unless the task's own reply is. */
+  private plainWaiting = new Map<string, { kind: CrewNews['kind']; text: string; ask?: string }>();
   /** Tasks whose running turn has already written a choice card (`> [!CHOOSE]`), so finish knows whether the owner has options. */
   private cardShown = new Set<string>();
   /** Task turns queued or running, per task. A task counts as busy from the moment its turn is queued (queueTurn). */
@@ -139,6 +165,13 @@ export class Orchestrator {
   private prForce = false;
   /** The sandbox computer a project picked, if it can be reached. Set by main. */
   computerFor: (p: Project, task?: Task) => Promise<ComputerTarget | null> = async () => null;
+  /** Whether a project's crew drive the owner's everyday Ego Lite with Ego's own ego-browser CLI (ego-tools.ts). Set by main. */
+  egoMode: (p: Project) => boolean = () => false;
+  /** When each crew member last ran ego-browser (as far as Surfers sees), to tell whose new Task Space is whose. */
+  private egoSeen = new Map<string, number>();
+  egoAt(projectId: string): number | undefined {
+    return this.egoSeen.get(projectId);
+  }
   /** The MCP server library from Settings. Set by main; tests may leave it out. */
   mcp?: McpLibrary;
   recorder?: Recorder;
@@ -165,6 +198,7 @@ export class Orchestrator {
   ) {
     this.files = new Attachments(store.dir);
     this.dataStores = new DataStores(store.dir);
+    this.usageLog = new UsageLedger(store.dir, store.data.messages);
     this.memory = new MemoryLibrary(() => this.store.data, () => this.store.changed());
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
@@ -386,6 +420,8 @@ export class Orchestrator {
 
   /** Per-bot/project lightweight JSON data stores backing live artifacts (window.surfers.data). */
   readonly dataStores: DataStores;
+  /** Tokens by day, AI, chat and task, for Settings, Usage. */
+  readonly usageLog: UsageLedger;
   /** Called whenever a project's live data store changes, so SSE and relay notify open artifacts. */
   onDataChanged?: (projectId: string) => void;
   /** A reply being written (M06): open Mac windows draw it as a live bubble. Passing only: not stored, not relayed. */
@@ -591,7 +627,7 @@ export class Orchestrator {
     return next;
   }
 
-  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; browserSites?: string[]; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean }): Promise<Project> {
     const p = this.store.project(id);
     if (patch.pinned !== undefined) {
       if (!patch.pinned) delete p.pinnedAt;
@@ -652,9 +688,15 @@ export class Orchestrator {
     }
     if (patch.computer !== undefined) {
       const c = String(patch.computer || '');
-      if (c && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
+      if (c && c !== MY_BROWSER_KEY && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
+      if (c === MY_BROWSER_KEY && !this.data.settings?.myBrowser) throw new HttpError(400, 'Turn on My browser in Settings → Advanced first');
       if (c) p.computer = c;
       else delete p.computer;
+    }
+    if (patch.browserSites !== undefined) {
+      const sites = [...new Set((Array.isArray(patch.browserSites) ? patch.browserSites : []).map((x) => String(x).trim().toLowerCase()).filter((x) => /^[a-z0-9.-]{1,253}$/.test(x)))];
+      if (sites.length) p.browserSites = sites;
+      else delete p.browserSites;
     }
     if (patch.mcp !== undefined) p.mcp = this.validMcp(patch.mcp);
     if (patch.images !== undefined) {
@@ -789,7 +831,7 @@ export class Orchestrator {
         msg.waiting = true;
         this.store.changed();
         if (await this.canRun(p)) return this.release(p);
-        return this.block(p, { agent: p.agent || 'claude', why: 'off' });
+        return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
       }
       await this.leadTurn(p, text + attachmentNote(files), files, undefined, [msg]);
     });
@@ -824,7 +866,9 @@ export class Orchestrator {
     this.data.messages = this.data.messages.filter((m) => !(m.projectId === p.id && !m.taskId && m.blocked));
     const name = AGENTS[b.agent].label;
     const text =
-      b.why === 'off'
+      b.why === 'signin'
+        ? signInLine(name, this.agents?.lostSignIn(b.agent) === 'key' ? 'key' : 'plan') + ' Your message is saved.'
+        : b.why === 'off'
         ? `${name} isn’t connected, so your message is waiting. It sends once an AI is ready.`
         : b.why === 'error'
         ? b.error || `${name} stopped with an error. Your message is saved — try again or run on another AI.`
@@ -836,6 +880,14 @@ export class Orchestrator {
       t.unref?.();
     }
     this.store.changed();
+  }
+
+  /**
+   * Why the project's AI can't take a message right now: its sign-in expired (it was connected, and its sign-in
+   * stopped working: the card offers Sign in), or it isn't connected at all.
+   */
+  private offWhy(p: Project): 'off' | 'signin' {
+    return this.agents?.lostSignIn(p.agent || 'claude') ? 'signin' : 'off';
   }
 
   /** Sends what is waiting in a project as one turn, and takes the block away. */
@@ -869,7 +921,7 @@ export class Orchestrator {
       const heldOnSame =
         !!b &&
         b.agent === agent &&
-        (b.why === 'error' || (b.why === 'limit' && (reported ? !!this.usage!.limited(agent) : !(b.resetAt && b.resetAt <= Date.now()))));
+        (b.why === 'error' || b.why === 'signin' || (b.why === 'limit' && (reported ? !!this.usage!.limited(agent) : !(b.resetAt && b.resetAt <= Date.now()))));
       if (heldOnSame || !(await this.canRun(p))) continue;
       this.queueLead(p, async () => {
         if (this.waitingIn(p.id).length) await this.release(p);
@@ -888,7 +940,7 @@ export class Orchestrator {
       return;
     }
     this.queueLead(p, async () => {
-      if (!(await this.canRun(p))) return this.block(p, { agent: p.agent || 'claude', why: 'off' });
+      if (!(await this.canRun(p))) return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
       await this.release(p);
     });
   }
@@ -936,12 +988,14 @@ export class Orchestrator {
     this.store.changed();
     const updates = p.pending.splice(0);
     const prompt = updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text;
-    const computer = await this.computerFor(p).catch(() => null);
+    const computer = await this.computerFor(p).then((c) => c && this.browserGate(p, null, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('lead:' + p.id, abort);
     // Its words show live in its own chat (M06). Side turns (a crew member answering another) have no live key.
     this.liveKeyOf.set(abort.signal, 'lead:' + p.id);
-    const turnStart = Date.now();
+    // What was there before the turn, so it alone is looked at when it ends (quietIfOnlyStarted). Not by time: the last
+    // turn's reply can land in the same millisecond as this one starts, and would be taken for part of it.
+    const before = this.turnBaseline(p);
     const run = this.startRun({ projectId: p.id });
     const notes = new TurnNotes();
     let answer = undefined as Message | undefined;
@@ -961,7 +1015,7 @@ export class Orchestrator {
       model: p.model,
       effort: p.effort,
       system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: await this.secrets.get('claude'),
@@ -1001,6 +1055,7 @@ export class Orchestrator {
         const used = turnUse(p.leadSessionTokens, sessionId, total);
         run.run.tokens = addUse(run.run.tokens, used);
         p.leadTokens = addUse(p.leadTokens, used);
+        this.usageLog.add(Date.now(), agent, p.id, undefined, used);
         p.leadSessionTokens = sessionId ? { ...total, sessionId } : undefined;
         this.store.changed();
       },
@@ -1010,7 +1065,7 @@ export class Orchestrator {
     });
     const halted = this.halted.get('lead:' + p.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
-    if (!halted && !res.error) this.quietIfOnlyStarted(p, turnStart);
+    if (!halted && !res.error) this.quietIfOnlyStarted(p, before);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
     if (res.sessionId) {
@@ -1018,10 +1073,18 @@ export class Orchestrator {
       p.leadSessionAgent = agent;
     }
     this.halted.delete('lead:' + p.id);
-    const limit = res.error && !halted ? planLimit(res.error) : null;
+    // Its sign-in expired (or its key was refused): never a limit or a network error, and never retried by itself.
+    const signIn = !!res.error && !halted && (res.signIn || isSignInError(res.error));
+    if (signIn) this.agents?.signInFailed(agent);
+    else if (!res.error && !halted) this.agents?.signInWorked(agent);
+    const limit = res.error && !halted && !signIn ? planLimit(res.error) : null;
     this.handoffs.delete(p.id);
-    if (handoff && !limit) this.handoffDone(p, handoff);
-    if (handoff && limit) {
+    if (handoff && !limit && !signIn) this.handoffDone(p, handoff);
+    if (handoff && signIn) {
+      // The request waits as news for the lead's next turn, once you've signed in again.
+      p.pending.push(text);
+      this.addMessage({ projectId: p.id, role: 'system', text: `${signInLine(AGENTS[agent].label)} The request from "${handoff.task.title}" waits for the next turn.` });
+    } else if (handoff && limit) {
       // Out of plan usage before it could act: the request waits as news for the lead's next turn.
       p.pending.push(text);
       this.addMessage({ projectId: p.id, role: 'system', text: `${AGENTS[agent].label} hit its usage limit, so the request from "${handoff.task.title}" waits for the next turn.` });
@@ -1030,6 +1093,14 @@ export class Orchestrator {
       this.addMessage({ projectId: p.id, role: 'system', text: 'Stopped.' });
     } else if (halted === 'interjected') {
       this.addMessage({ projectId: p.id, role: 'system', text: 'Interjected mid-turn.' });
+    } else if (signIn) {
+      // Sign-in expired: your message waits, and the card offers Sign in, then Try again (never sent by itself).
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
+      if (last) {
+        last.waiting = true;
+        last.delivery = 'queued';
+      }
+      this.block(p, { agent, why: 'signin' });
     } else if (limit) {
       // Out of plan usage: your message waits, and the chat offers your other AIs.
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
@@ -1057,14 +1128,23 @@ export class Orchestrator {
     this.store.changed();
   }
 
+  /** The ids of a lead's chat and tasks as a turn starts (quietIfOnlyStarted). */
+  private turnBaseline(p: Project): { messages: Set<string>; tasks: Set<string> } {
+    const messages = new Set<string>();
+    for (const m of this.data.messages) if (m.projectId === p.id && !m.taskId && !m.threadId) messages.add(m.id);
+    const tasks = new Set<string>();
+    for (const t of this.data.tasks) if (t.projectId === p.id) tasks.add(t.id);
+    return { messages, tasks };
+  }
+
   /**
    * A lead turn that only started tasks under your message adds nothing to its chat: the task cards there say it
    * all, so its "Worked for …" row and its "I started a task …" line go quiet (quietTurn).
    */
-  private quietIfOnlyStarted(p: Project, since: number) {
-    const started = this.data.tasks.filter((t) => t.projectId === p.id && t.createdAt >= since);
+  private quietIfOnlyStarted(p: Project, before: { messages: Set<string>; tasks: Set<string> }) {
+    const started = this.data.tasks.filter((t) => t.projectId === p.id && !before.tasks.has(t.id));
     if (!started.length) return;
-    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.at >= since && m.role !== 'user');
+    const turn = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.role !== 'user' && !before.messages.has(m.id));
     if (!quietTurn(turn, started)) return;
     for (const m of turn) if (m.role === 'run' || m.role === 'assistant') m.quiet = true;
   }
@@ -1149,14 +1229,17 @@ export class Orchestrator {
       ...this.dataTools(p),
       {
         name: 'open_task_pr',
-        description: "Open a pull request for one of this project's tasks: saves its work, pushes its branch and opens a pull request per repo it changed, the same as the Open pull request button on the Review screen. Only when the owner asks. Returns the links.",
-        shape: { task_id: z.string() },
+        description: "Open a pull request for one of this project's tasks: saves its work, pushes its branch and opens a pull request per repo it changed, the same as the Open pull request button on the Review screen. Only when the owner asks. Returns the links. When the task's agent wrote no description, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
+        shape: { task_id: z.string(), ...PR_SHAPE },
         run: async (a) => {
           const t = this.store.task(a.task_id);
           if (t.projectId !== p.id) throw new Error('That task belongs to another project');
           if (!t.worktrees.length) return 'That task has no repo, so there is nothing to open a pull request for.';
+          const text = prTextOf(a);
+          const gap = this.prTextMissing(t, text);
+          if (gap) return gap + ' Write it from the task\'s brief and summary.';
           try {
-            return prWords(await this.prLinks(t.id));
+            return prWords(await this.prLinks(t.id, text));
           } catch (e) {
             return 'Could not open a pull request: ' + (e as Error).message;
           }
@@ -1164,15 +1247,20 @@ export class Orchestrator {
       },
       {
         name: 'merge_task',
-        description: "Merge one of this project's tasks when the owner asks: merges its pull requests on GitHub or Bitbucket (opening them first if it has none yet), and merges repos without a remote into the owner's folder, like the Merge here button. Pass when='checks_pass' to arm auto-merge when CI passes instead of merging immediately. Returns what happened.",
+        description: "Merge one of this project's tasks when the owner asks: merges its pull requests on GitHub or Bitbucket (opening them first if it has none yet), and merges repos without a remote into the owner's folder, like the Merge here button. Pass when='checks_pass' to arm auto-merge when CI passes instead of merging immediately. Returns what happened. When it has to open a pull request and the task's agent wrote no description, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
         shape: {
           task_id: z.string(),
           method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.'),
           when: z.enum(['now', 'checks_pass']).optional().describe('Use checks_pass when the owner asks to merge once CI checks pass (auto-merge).'),
+          ...PR_SHAPE,
         },
         run: async (a) => {
           const t = this.store.task(a.task_id);
           if (t.projectId !== p.id) throw new Error('That task belongs to another project');
+          const text = prTextOf(a);
+          const gap = this.prTextMissing(t, text);
+          if (gap) return gap + ' Write it from the task\'s brief and summary.';
+          if (text) t.prText = text;
           if (a.when === 'checks_pass') return this.armTaskAutoMerge(t, a.method || 'squash');
           return this.mergeTask(t, a.method || 'squash', this.running(t));
         },
@@ -1344,7 +1432,7 @@ export class Orchestrator {
       pick = found;
     }
     const off = choices.find((c) => c.agent === pick.agent)?.off;
-    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings, Agents and models, or name another model.`);
+    if (off) throw new Error(`No task started: ${AGENTS[pick.agent].label} can't take it (${off}). Tell the owner in one line, and that they can connect it in Settings > AI, or name another model.`);
     return pick;
   }
 
@@ -1637,10 +1725,11 @@ export class Orchestrator {
     this.nativeBg.delete(t.id);
     this.store.changed();
     const readOnly = p.folders.filter((f) => t.folders.includes(f.path) && !f.isGit && !f.canChange).map((f) => f.path);
-    const computer = await this.computerFor(p, t).catch(() => null);
+    const computer = await this.computerFor(p, t).then((c) => c && this.browserGate(p, t, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('task:' + t.id, abort);
     this.liveKeyOf.set(abort.signal, 'task:' + t.id);
+    this.plainTold.delete(t.id);
     // The turn's answer so far, for the Ready summary: the last text that isn't a progress note.
     let last = undefined as Message | undefined;
     // The turn's newest reply with a choice card, which may not be its last text.
@@ -1653,6 +1742,9 @@ export class Orchestrator {
     const notices = t.notices?.splice(0) || [];
     if (!t.notices?.length) delete t.notices;
     if (notices.length) prompt = '[from the app]\n' + notices.map((n) => '- ' + n).join('\n') + '\n\n' + prompt;
+    // Ego mode, every turn: some AIs only read the rules when their session starts, and Space names are how the owner
+    // tells crew apart in Ego Lite.
+    if (computer?.egoTools) prompt = `[Ego Lite] Start the name of every new Task Space you open with "${spacePrefix(p.name)}", like "${spacePrefix(p.name)}Apply to Xero".\n\n` + prompt;
     const notes = new TurnNotes();
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
     const agent: AgentId = t.agent || 'claude';
@@ -1674,16 +1766,17 @@ export class Orchestrator {
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
-        ...(t.workflow ? this.workflowTools(t, computer) : []),
+        ...(t.workflow ? this.workflowTools(t, computer?.egoTools ? null : computer) : []),
         ...(t.worktrees.some((w) => !w.inPlace) ? [this.openPrTool(t), this.mergeTool(t)] : []),
         ...this.dataTools(p, t),
         ...this.imageTools(p, { projectId: p.id, taskId: t.id }, [...this.writeRoots(t), ...p.folders.map((f) => f.path)]),
         run.tool(),
-        ...(computer
+        // Ego mode: crew drive Ego Lite with its own CLI through Bash, so no computer_ tools.
+        ...(computer && !computer.egoTools
           ? computerTools(
               computer,
               t.dir,
@@ -1744,6 +1837,7 @@ export class Orchestrator {
         const used = turnUse(t.sessionTokens, sessionId, total);
         run.run.tokens = addUse(run.run.tokens, used);
         t.tokens = addUse(t.tokens, used);
+        this.usageLog.add(Date.now(), agent, t.projectId, t.id, used);
         t.sessionTokens = sessionId ? { ...total, sessionId } : undefined;
         this.store.changed();
       },
@@ -1754,6 +1848,7 @@ export class Orchestrator {
     const halted = this.halted.get(t.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     this.aborts.delete('task:' + t.id);
+    if (!halted && !res.error) this.agents?.signInWorked(agent);
     if (res.sessionId) {
       t.sessionId = res.sessionId;
       t.sessionAgent = agent;
@@ -1764,7 +1859,10 @@ export class Orchestrator {
       }
     }
     this.halted.delete(t.id);
-    if (halted === 'deleted') return;
+    if (halted === 'deleted') {
+      this.plainWaiting.delete(t.id);
+      return;
+    }
     // Drain any non-paused 'next' queued follow-ups before deciding whether the task is idle or ready.
     const drained = !halted && !res.error ? this.drainTaskQueue(t) : false;
     // You wrote while it was ending (or a queued follow-up was just drained): your turn is next, so it stays busy.
@@ -1795,12 +1893,20 @@ export class Orchestrator {
     // notification: the owner sees the reply, then the bot stop, then the ping. Settling can take seconds (git looks).
     // A reply the app sends back for its options stays out of the thread; the one with the options goes there.
     if (t.threadId && !halted) this.threadReply(t, res.error || (lost && nothing) ? undefined : last);
+    // A plain crew chat has no task to open: what the turn ended on goes in the chat in full, the same way.
+    else if (!t.threadId) this.plainReply(t, halted || res.error ? undefined : last, !!halted || (lost && nothing));
     if (halted === 'stopped') {
       this.pauseQueued(t.projectId, t.id);
       this.setQuestion(t, { kind: 'error', text: 'You stopped this task.', options: ['Continue'] });
       p.pending.push(`Task "${t.title}" (${t.id}) was stopped by the owner.`);
     } else if (halted === 'interjected') {
       this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: 'Interjected mid-turn.' });
+    } else if (res.error && (res.signIn || isSignInError(res.error))) {
+      // Sign-in expired: Needs you, with Sign in on the card; Continue picks up on the same session once you're back.
+      this.agents?.signInFailed(agent);
+      const via = this.agents?.lostSignIn(agent) === 'key' ? 'key' : 'plan';
+      this.setQuestion(t, { kind: 'error', signIn: agent, text: signInLine(AGENTS[agent].label, via).replace(/ to carry on\.$/, ', and it carries on from here.'), options: ['Continue'] });
+      p.pending.push(`Task "${t.title}" (${t.id}) stopped: its ${AGENTS[agent].label} sign-in expired.`);
     } else if (res.error) {
       this.setQuestion(t, { kind: 'error', text: res.error, options: ['Retry'] });
       p.pending.push(`Task "${t.title}" (${t.id}) stopped: ${res.error}`);
@@ -1861,6 +1967,7 @@ export class Orchestrator {
     await this.wrapUp(t, () => this.refreshOverlaps(t).catch(() => undefined));
     // The plan moves on now that the status has settled (its reply went up above).
     if (t.threadId && !halted) this.settleThread(t.threadId);
+    this.plainTold.delete(t.id);
     this.store.changed();
   }
 
@@ -1971,7 +2078,8 @@ export class Orchestrator {
     t.line = replyText(what);
     t.updatedAt = Date.now();
     const p = this.store.project(t.projectId);
-    p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${replyText(what)}`);
+    const told = this.crewNews(t, 'ask', what, 'pick');
+    p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${replyText(what)}${told ? TOLD : ''}`);
     this.touch(p, t.title + ': ' + replyText(what), t);
     this.store.changed();
   }
@@ -2000,11 +2108,14 @@ export class Orchestrator {
   private openPrTool(t: Task): ToolSpec {
     return {
       name: 'open_pr',
-      description: 'Save your work, push your branch and open a pull request for each repo you changed, the same as the Open pull request button on the Review screen. Use it when the owner or your brief asks for a pull request, or a step of the owner\'s workflow does. Calling it again pushes your latest work to the pull requests already open.',
-      shape: {},
-      run: async () => {
+      description: "Save your work, push your branch and open a pull request for each repo you changed, the same as the Open pull request button on the Review screen. Use it when the owner or your brief asks for a pull request, or a step of the owner's workflow does. Calling it again pushes your latest work to the pull requests already open; pass the description again only when it should change. " + PR_TEXT_RULE,
+      shape: PR_SHAPE,
+      run: async (a) => {
+        const text = prTextOf(a);
+        const gap = this.prTextMissing(t, text);
+        if (gap) return gap;
         try {
-          return prWords(await this.prLinks(t.id));
+          return prWords(await this.prLinks(t.id, text));
         } catch (e) {
           return 'Could not open a pull request: ' + (e as Error).message;
         }
@@ -2016,12 +2127,19 @@ export class Orchestrator {
   private mergeTool(t: Task): ToolSpec {
     return {
       name: 'merge',
-      description: "Merge your work when the owner or your brief asks: merges your pull requests on GitHub or Bitbucket (opening them first if there are none yet), and merges repos without a remote into the owner's folder once this turn ends, like the Merge here button. Pass when='checks_pass' when the owner asks to merge automatically once all CI checks pass. Saves your work first.",
+      description: "Merge your work when the owner or your brief asks: merges your pull requests on GitHub or Bitbucket (opening them first if there are none yet), and merges repos without a remote into the owner's folder once this turn ends, like the Merge here button. Pass when='checks_pass' when the owner asks to merge automatically once all CI checks pass. Saves your work first. When it has to open the pull request, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
       shape: {
         method: z.enum(MERGE_METHODS).optional().describe('How to merge pull requests: squash (default), merge or rebase. Use what the owner asks for.'),
         when: z.enum(['now', 'checks_pass']).optional().describe('Use checks_pass to arm auto-merge when all CI checks pass instead of merging immediately.'),
+        ...PR_SHAPE,
       },
-      run: async (a) => (a.when === 'checks_pass' ? this.armTaskAutoMerge(t, a.method || 'squash') : this.mergeTask(t, a.method || 'squash', true)),
+      run: async (a) => {
+        const text = prTextOf(a);
+        const gap = this.prTextMissing(t, text);
+        if (gap) return gap;
+        if (text) t.prText = text;
+        return a.when === 'checks_pass' ? this.armTaskAutoMerge(t, a.method || 'squash') : this.mergeTask(t, a.method || 'squash', true);
+      },
     };
   }
 
@@ -2135,9 +2253,21 @@ export class Orchestrator {
     return this.mergeTask(t, 'squash', this.running(t));
   }
 
+  /**
+   * An agent's open_pr, merge, open_task_pr or merge_task would open a new pull request with no description yet:
+   * what to write first. Empty when it has one (now or from finish), or every repo already has an open pull request.
+   */
+  private prTextMissing(t: Task, text: PrText | undefined): string {
+    if (text && !prTextGap(text)) return '';
+    if (!text && t.prText && !prTextGap(t.prText)) return '';
+    const live = t.worktrees.filter((w) => !w.merged && !w.removed && !w.inPlace);
+    if (!live.length || live.every((w) => this.prsOf(t).some((r) => r.state === 'open' && r.folderName === w.folderName))) return text && prTextGap(text) && !text.body ? `The description is missing ${prTextGap(text)}. ${PR_TEXT_RULE}` : '';
+    return `Write the pull request description first: pass ${prTextGap(text)}. ${PR_TEXT_RULE}`;
+  }
+
   /** Opens pull requests for a task and says which links are new and which were already open. */
-  private async prLinks(taskId: string): Promise<PrOutcome> {
-    const r = await this.openPrs(taskId);
+  private async prLinks(taskId: string, text?: PrText): Promise<PrOutcome> {
+    const r = await this.openPrs(taskId, false, text);
     const urls = (list: PullRequest[]) => list.map((x) => x.url);
     return { made: urls(r.made), already: urls(r.already), pushed: urls(r.pushed), errors: r.errors };
   }
@@ -2182,7 +2312,10 @@ export class Orchestrator {
             .describe('Up to three lasting facts worth remembering for future tasks'),
           incomplete: z.string().optional().describe('Only if part of the work failed or is missing: one plain sentence on what'),
           ...(t.worktrees.length
-            ? { nothing_to_merge: z.boolean().optional().describe('True when the owner asked for something to look at (a mock, an artifact, a page, a report), not a change to their repo, and the only files you added to a repo are that. Leave it out when the owner wants your files in their repo.') }
+            ? {
+                nothing_to_merge: z.boolean().optional().describe('True when the owner asked for something to look at (a mock, an artifact, a page, a report), not a change to their repo, and the only files you added to a repo are that. Leave it out when the owner wants your files in their repo.'),
+                pr: z.object(PR_SHAPE).optional().describe('When you changed a repo: the pull request description, used whenever one is opened for this task (even by the owner\'s button). Same fields as open_pr.'),
+              }
             : {}),
           waiting_on_owner: z
             .boolean()
@@ -2231,6 +2364,8 @@ export class Orchestrator {
           if (left.length && !a.incomplete?.trim()) {
             return `Not yet. ${left.length === 1 ? 'One item' : left.length + ' items'} on your list ${left.length === 1 ? 'is' : 'are'} still open: ${left.map((x) => '"' + x.text + '"').join(', ')}. Finish ${left.length === 1 ? 'it' : 'them'} and tick ${left.length === 1 ? 'it' : 'them'} off with update_checklist. If you are blocked, ask the owner with ask_user. If ${left.length === 1 ? 'it' : 'they'} can't be done, call finish with incomplete saying why.`;
           }
+          const prText = a.pr ? prTextOf(a.pr) : undefined;
+          if (prText && !prTextGap(prText)) t.prText = prText;
           this.finished.add(t.id);
           if (!a.resolve && !this.saidDone(t) && (await this.onlyAnswered(t))) {
             this.backToReady(t, this.askedAfterReady.get(t.id));
@@ -2489,6 +2624,7 @@ export class Orchestrator {
     t.nextSteps = open ? this.openSteps(t, steps, made.length > 0) : this.checkSteps(t, steps, left, done || nothingToMerge);
     if (!t.nextSteps.length) delete t.nextSteps;
     const p = this.store.project(t.projectId);
+    const told = this.crewNews(t, 'done', t.summary || incomplete || '');
     for (const n of kept) {
       // Kept by themselves, marked New in Memory, in the file the task named (made if new). The same words twice aren't saved again.
       if (this.memory.same(t.projectId, n.text)) continue;
@@ -2514,7 +2650,7 @@ export class Orchestrator {
     const said = replyText(t.summary);
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
     if (t.routineId) this.routines.recordFinished(t.routineId, t.id, 'ready', said);
-    p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${replyText(t.summary)}`);
+    p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${replyText(t.summary)}${told ? TOLD : ''}`);
     this.touch(p, t.title + ' is ready', t);
     this.store.changed();
     this.checkScheduled();
@@ -2659,6 +2795,51 @@ export class Orchestrator {
     return out;
   }
 
+  /** My browser sites the owner allowed for one task only ("Just this task"), by task id. */
+  private taskSites = new Map<string, Set<string>>();
+
+  /**
+   * My browser carries the owner's sign-ins, so a crew member asks the first time it uses each site:
+   * before an action, the site it would act on (where an open_url goes, or the page it is on) must be
+   * on the crew member's allowed list. The lead can't stop for a card, so it only gets allowed sites.
+   */
+  private browserGate(p: Project, t: Task | null, c: ComputerTarget): ComputerTarget {
+    // Ego mode drives Ego Lite through its own CLI, which Surfers can't see into: no per-site ask (Settings says so).
+    if (!c.myBrowser || c.egoTools) return c;
+    const check = async (site: string) => {
+      if (!site) return;
+      const now = this.store.project(p.id) || p;
+      if (siteAllowed(site, now.browserSites) || (t && this.taskSites.get(t.id)?.has(site))) return;
+      if (!t) throw new Error(`${site} isn't allowed for ${now.name} in My browser yet. Start a task for it: the owner is asked there.`);
+      const allow = `Allow ${site}`;
+      const answer = await this.ask(t, {
+        kind: 'question',
+        text: `Use ${site} in My browser? ${now.name} would use your sign-in there, for: ${t.title}`,
+        options: [allow, 'Just this task', 'No'],
+      });
+      if (answer === allow) {
+        const fresh = this.store.project(p.id);
+        if (fresh) await this.updateProject(fresh.id, { browserSites: [...(fresh.browserSites || []), site] });
+      } else if (answer === 'Just this task') {
+        this.taskSites.set(t.id, new Set([...(this.taskSites.get(t.id) || []), site]));
+      } else {
+        throw new Error(`The owner said no to ${site} in My browser. Don't use that site; tell the owner what you needed it for.`);
+      }
+    };
+    const sitesOf = (a: ComputerAction): string[] =>
+      a.action === 'open_url' ? [siteOf(String(a.url || ''))] : a.action === 'batch' && Array.isArray(a.steps) ? a.steps.flatMap(sitesOf) : [];
+    return {
+      ...c,
+      act: async (a) => {
+        // Where it is now (unless it's about to go somewhere else first), then everywhere it would open.
+        const opens = sitesOf(a);
+        if (!(a.action === 'open_url' || (a.action === 'batch' && a.steps?.[0]?.action === 'open_url'))) await check(siteOf((await c.currentUrl?.().catch(() => '')) || ''));
+        for (const site of opens) await check(site);
+        return c.act(a);
+      },
+    };
+  }
+
   private ask(t: Task, q: Omit<Question, 'id'>): Promise<string> {
     const question = this.setQuestion(t, q);
     const p = this.store.project(t.projectId);
@@ -2675,6 +2856,8 @@ export class Orchestrator {
     if (q.kind === 'error' && t.routineId && !this.halted.has(t.id) && !q.text.startsWith('You stopped')) {
       this.routines.recordFinished(t.routineId, t.id, 'failed', undefined, replyText(q.text));
     }
+    // A question for you in words, a form or a sign-in: the crew says so in its chat. Command checks and errors stay on the task's row.
+    if (q.kind === 'question' || q.kind === 'form' || q.kind === 'computer') this.crewNews(t, 'ask', q.text, question.id);
     this.store.changed();
     return question;
   }
@@ -2693,15 +2876,29 @@ export class Orchestrator {
     }
     // Going into a folder macOS guards, or changing or running something outside the given folders, asks the owner
     // in every mode, so macOS never pops up unasked and the owner sees where and why.
+    const p = this.store.project(t.projectId);
+    // Ego Lite's own tools: its everyday calls run without a card in Ego mode, and never while the mode is off
+    // (Ego's skill tells agents to prefer it over everything else, so crew reach for it on their own).
+    if (egoSkill(name, input)) return this.egoMode(p) ? { decision: 'allow' } : { decision: 'deny', message: EGO_OFF };
+    const ego = name === 'Bash' ? egoCalls(String(input.command || '')) : undefined;
+    if (ego?.uses && !this.egoMode(p)) return { decision: 'deny', message: EGO_OFF };
+    if (ego?.uses) {
+      // A new Task Space carries the crew member's name, so the owner sees whose it is (in Ego Lite and in Surfers).
+      const bad = misnamedSpaces(String(input.command || ''), p.name)[0];
+      if (bad) return { decision: 'deny', message: `Name the Task Space "${bad.want}" instead of "${bad.name}": every Task Space you open starts with "${spacePrefix(p.name)}", so the owner can tell it's yours. To continue a Space you already have, use its numeric id.` };
+      // Driving Ego Lite counts as using its computer: the screen shows Working and "Using Ego Lite".
+      t.computerAt = Date.now();
+      this.egoSeen.set(p.id, Date.now());
+    }
     if (this.privacyHit(t, name, input)) return { decision: 'ask' };
     if (READ_TOOLS.includes(name)) return { decision: 'allow' };
-    const p = this.store.project(t.projectId);
     if (name === 'Bash') {
       const command = String(input.command || '');
       const yours = this.touchesYourFolder(t, command);
       if (yours) return { decision: 'deny', message: `That command names the owner's own folder ${yours}. Work only in your copy (${t.worktrees.map((w) => w.path).join(', ')}); the owner merges when ready.` };
       const bad = branchesMadeBy(command).find((b) => !validBranch(b));
       if (bad) return { decision: 'deny', message: branchRuleMessage(bad, t.branch || 'your branch') };
+      if (ego?.only && !t.readOnly) return { decision: 'allow' };
       // Its own temporary files: never asks, in any mode.
       if (scratchOnly(command, this.taskPaths(t))) return { decision: 'allow' };
       // Can't be undone: asks in every mode, even after Allow for this task.
@@ -3435,6 +3632,150 @@ export class Orchestrator {
     return { ok: true };
   }
 
+  /*
+   * Autofix: when a check fails on a pull request a task opened, that task's agent gets a turn with the failing
+   * checks and their logs, fixes the cause in its copy and pushes (open_pr). On unless Settings or the PR's ⋯ menu
+   * turns it off. One try per failing commit, at most AUTOFIX_TRIES in a row; the count starts over when checks pass
+   * or you press Fix checks. It waits for every check to finish, and for a task that is working or waiting on you.
+   */
+  private autofixLooking = new Set<string>();
+
+  /** Autofix is on for this pull request: Settings (on unless turned off) and its own ⋯ menu. */
+  private autofixOn(pr: PullRequest): boolean {
+    return this.data.settings?.prAutofix !== false && !pr.autofixOff;
+  }
+
+  /** The task (and its copy) that can fix a pull request: the one that opened it, else one that pushed to it. */
+  private autofixTask(pr: PullRequest): Task | undefined {
+    for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
+      const t = this.data.tasks.find((x) => x.id === id);
+      if (t && t.status !== 'done' && t.worktrees.some((w) => w.folderName === pr.folderName && !w.merged && !w.removed && !w.inPlace)) return t;
+    }
+    return undefined;
+  }
+
+  /** After each look at a pull request: starts, follows or ends autofix on it. force: Fix checks, from you. */
+  private async considerAutofix(pr: PullRequest, force = false): Promise<boolean> {
+    if (pr.state !== 'open') return false;
+    const af = pr.autofix;
+    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+    if (pr.checks === 'pass') {
+      if (!af) return false;
+      const t = this.autofixTask(pr);
+      if (t && af.state !== 'stopped') {
+        const line = `${label}: checks pass after ${af.tries === 1 ? 'one autofix try' : af.tries + ' autofix tries'}.`;
+        this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: line });
+        // CI is green again: that is when you hear about it (the fix itself didn't ping).
+        if (t.status === 'ready' && !this.running(t)) {
+          t.line = line;
+          t.readyAt = Date.now();
+        }
+      }
+      delete pr.autofix;
+      this.store.changed();
+      return false;
+    }
+    if (pr.checks !== 'fail' || !pr.number || !pr.headSha || (pr.draft && !force)) return false;
+    if (!force) {
+      if (!this.autofixOn(pr)) return false;
+      if (af?.state === 'stopped' || af?.state === 'fixing' || af?.sha === pr.headSha) return false;
+    }
+    if (this.autofixLooking.has(pr.id)) return false;
+    const t = this.autofixTask(pr);
+    if (!t) return false;
+    // Busy, or waiting on your answer: it is tried again on the next look.
+    if (!force && (this.running(t) || t.status === 'needs' || t.question)) return false;
+    const tries = force ? 0 : af?.tries || 0;
+    if (tries >= AUTOFIX_TRIES) {
+      this.stopAutofix(pr, t, `Checks still fail after ${AUTOFIX_TRIES} tries.`);
+      return false;
+    }
+    this.autofixLooking.add(pr.id);
+    try {
+      const { folder, api } = await this.prHost(pr);
+      if (!api) return false;
+      const checks = api.checksOnly ? (await api.checksOnly(folder, pr.number, pr.headSha)).checks : api.details ? (await api.details(folder, pr.number)).checks : [];
+      // Every check has its say first, so one turn sees every failure.
+      if (!force && checks.some((c) => c.state === 'running' || c.state === 'queued')) return false;
+      const failing = checks.filter((c) => c.state === 'fail');
+      if (!failing.length && !force) return false;
+      const logs = await Promise.all(failing.slice(0, 3).map((c) => (c.job && api.jobLog ? api.jobLog(folder, c.job).catch(() => '') : Promise.resolve(''))));
+      const sha = pr.headSha;
+      const names = failing.map((c) => c.name);
+      pr.autofix = { state: 'fixing', tries: tries + 1, sha, failed: names, at: Date.now() };
+      pr.updatedAt = Date.now();
+      const said = `Autofix try ${tries + 1} of ${AUTOFIX_TRIES}: ${names.length ? names.join(', ') + ' failed' : 'checks failed'} on ${label}. Fixing it.`;
+      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: said });
+      t.status = 'working';
+      t.line = 'Fixing CI on ' + label + '.';
+      t.updatedAt = Date.now();
+      this.store.changed();
+      const prompt = autofixPrompt(pr, failing, logs, tries + 1);
+      this.queueTurn(t, async () => {
+        await this.taskTurn(t, prompt);
+        const cur = this.data.prs.find((r) => r.id === pr.id);
+        if (cur?.autofix?.state === 'fixing' && cur.autofix.sha === sha) {
+          const why = replyText(t.summary || t.line || '').trim();
+          this.stopAutofix(cur, t, why ? 'No fix pushed: ' + why : 'No fix was pushed.');
+        } else if (cur?.autofix?.state === 'pushed' && t.readyAt && t.seenAt !== undefined) {
+          // The fix is out, CI runs again: no Ready ping yet. You hear when checks pass, or when autofix stops.
+          t.seenAt = Math.max(t.seenAt, t.readyAt);
+        }
+      });
+      return true;
+    } catch (e) {
+      console.error('[autofix]', pr.id, e);
+      return false;
+    } finally {
+      this.autofixLooking.delete(pr.id);
+    }
+  }
+
+  /** Autofix gave up: the pull request says why, and the task needs you. */
+  private stopAutofix(pr: PullRequest, t: Task | undefined, why: string) {
+    pr.autofix = { ...(pr.autofix || { tries: AUTOFIX_TRIES }), state: 'stopped', why, at: Date.now() };
+    pr.updatedAt = Date.now();
+    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+    if (t) {
+      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Autofix stopped on ${label}. ${why}` });
+      if (!this.running(t) && t.status !== 'done') this.waitOnOwner(t, `Autofix stopped on ${label}: ${why}`);
+    }
+    this.store.changed();
+  }
+
+  /** A push reached a pull request autofix was working on: CI runs again on the fix. */
+  private autofixPushed(pr: PullRequest) {
+    if (pr.autofix?.state !== 'fixing') return;
+    pr.autofix = { ...pr.autofix, state: 'pushed', at: Date.now() };
+    pr.updatedAt = Date.now();
+  }
+
+  /** POST /api/prs/:id/autofix { off }: turns autofix off or on for one pull request. */
+  setPrAutofix(prId: string, off: boolean): { note: string } {
+    const pr = this.prById(prId);
+    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+    if (off) pr.autofixOff = true;
+    else {
+      delete pr.autofixOff;
+      if (pr.autofix?.state === 'stopped') delete pr.autofix;
+    }
+    pr.updatedAt = Date.now();
+    this.store.changed();
+    if (!off) void this.considerAutofix(pr).catch(() => undefined);
+    const global = this.data.settings?.prAutofix === false;
+    return { note: off ? `Autofix is off for ${label}` : global ? `Autofix is on for ${label}, though it is off in Settings` : `Autofix is on for ${label}` };
+  }
+
+  /**
+   * POST /api/prs/:id/fix, the Fix checks button: a try right now with the failing logs, the count started over.
+   * started false: no copy of its branch is left on this Mac, so the caller asks the crew in words instead.
+   */
+  async fixPrNow(prId: string): Promise<{ started: boolean }> {
+    const pr = this.prById(prId);
+    if (pr.autofix?.state === 'fixing') return { started: true };
+    return { started: await this.considerAutofix(pr, true) };
+  }
+
   /**
    * POST /api/prs/:id/untrack: Surfers stops following a pull request. It stays on the host as it is; linkPrs won't
    * pick it up again (prIgnore), until a task opens a pull request from that branch again.
@@ -3688,13 +4029,24 @@ export class Orchestrator {
    * Review button, the task's open_pr and the lead's open_task_pr. A repo that already has one open
    * gets its latest work pushed to it instead, and comes back under already.
    */
-  async openPrs(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
+  async openPrs(taskId: string, quietLocal = false, text?: PrText): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
     const t = this.store.task(taskId);
-    return this.appStep(t, this.prsOf(t).some((r) => r.state === 'open') ? 'Pushing to the pull request' : 'Opening a pull request', () => this.openPrsInner(taskId, quietLocal));
+    return this.appStep(t, this.prsOf(t).some((r) => r.state === 'open') ? 'Pushing to the pull request' : 'Opening a pull request', () => this.openPrsInner(taskId, quietLocal, text));
   }
 
-  private async openPrsInner(taskId: string, quietLocal = false): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
+  /**
+   * The description of a task's pull request: what its agent wrote (Problem, Solution, Examples), else one made from
+   * your request and its summary. Never an AI attribution line (stripAttribution), whichever agent wrote it.
+   */
+  private async prBodyOf(t: Task, w: Worktree): Promise<string> {
+    if (t.prText && !prTextGap(t.prText)) return prBody(t.prText);
+    const files = (await changedFiles(w).catch(() => [] as ReviewFile[])).map((f) => f.path);
+    return fallbackPrBody({ brief: t.brief, summary: t.summary, files });
+  }
+
+  private async openPrsInner(taskId: string, quietLocal = false, text?: PrText): Promise<{ made: PullRequest[]; already: PullRequest[]; pushed: PullRequest[]; errors: string[] }> {
     const t = this.store.task(taskId);
+    if (text) t.prText = text;
     const p = this.store.project(t.projectId);
     const made: PullRequest[] = [];
     const already: PullRequest[] = [];
@@ -3715,14 +4067,22 @@ export class Orchestrator {
         continue;
       }
       // One pull request per branch: a copy that moved to a new branch gets a new one, an older one stays tracked.
+      // No "Co-Authored-By: Claude" or "Generated with …" in what goes out, whichever agent made the commits.
+      await cleanUnpushedMessages(w.path, branch, cleanCommitMessage).catch((e) => console.error('[clean commits]', w.folderName, e));
       const tracked = this.trackedPr(t, w.folderName, branch);
       if (tracked) {
         already.push(tracked);
         try {
           await git(w.path, ['push', 'origin', branch]);
           pushed.push(tracked);
+          this.autofixPushed(tracked);
         } catch (e) {
           errors.push('Could not push ' + w.folderName + ': ' + this.notePushRefusal(p, (e as Error).message, await this.whoOf(p.id)));
+        }
+        // A new description from the agent goes on the open pull request too.
+        if (text && tracked.number && tracked.state === 'open') {
+          const api = await this.host(folder).catch(() => undefined);
+          if (api?.updatePr) await api.updatePr(folder, tracked.number, await this.prBodyOf(t, w)).catch((e) => errors.push(`Pushed ${w.folderName}, but its description could not be updated: ${(e as Error).message}`));
         }
         continue;
       }
@@ -3735,11 +4095,12 @@ export class Orchestrator {
       // Opening one again from an untracked branch follows it again.
       if (this.data.prIgnore) this.data.prIgnore = this.data.prIgnore.filter((k) => k !== `${p.id}:${w.folderName}@${branch}`);
       const api = await this.host(folder);
-      const body = (t.summary || '') + '\n\nOpened from Surfers.';
-      const pr: PullRequest = { id: newId('pr'), projectId: p.id, taskId: t.id, folderName: w.folderName, host: folder.host, url: compareUrl(folder, branch, w.baseBranch), title: t.title, state: 'untracked', checks: 'none', branch, base: w.baseBranch, updatedAt: Date.now() };
+      const body = await this.prBodyOf(t, w);
+      const title = stripAttribution(t.title) || t.title;
+      const pr: PullRequest = { id: newId('pr'), projectId: p.id, taskId: t.id, folderName: w.folderName, host: folder.host, url: compareUrl(folder, branch, w.baseBranch), title, state: 'untracked', checks: 'none', branch, base: w.baseBranch, updatedAt: Date.now() };
       if (api) {
         try {
-          const r = await api.openPr(folder, branch, w.baseBranch, t.title, body);
+          const r = await api.openPr(folder, branch, w.baseBranch, title, body);
           Object.assign(pr, { number: r.number, url: r.url, headSha: r.headSha, state: 'open' });
         } catch (e) {
           errors.push('Pushed ' + w.folderName + ', but the host said: ' + (e as Error).message);
@@ -4338,6 +4699,8 @@ export class Orchestrator {
         amChanged = true;
       }
     }
+    // A new commit on a pull request autofix is working on: its fix is out (pushed some other way than open_pr).
+    if (fields.headSha && pr.autofix?.state === 'fixing' && pr.autofix.sha && fields.headSha !== pr.autofix.sha) this.autofixPushed(pr);
     if (fields.state === pr.state && fields.checks === pr.checks) {
       const quiet = { base: fields.base || pr.base, draft: fields.draft ?? pr.draft, headSha: fields.headSha || pr.headSha, mergeable: fields.mergeable ?? pr.mergeable };
       if (amChanged || quiet.base !== pr.base || quiet.draft !== pr.draft || quiet.headSha !== pr.headSha || quiet.mergeable !== pr.mergeable) {
@@ -4345,6 +4708,7 @@ export class Orchestrator {
         this.store.changed();
       }
       await this.evaluateAutoMerge(pr);
+      await this.considerAutofix(pr);
       return;
     }
     const prevChecks = pr.checks;
@@ -4375,6 +4739,7 @@ export class Orchestrator {
     }
     this.store.changed();
     if (pr.state === 'open') await this.evaluateAutoMerge(pr);
+    await this.considerAutofix(pr);
   }
 
   /**
@@ -4783,8 +5148,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** You looked at this chat (it was open with the window in front). */
   seenProject(id: string): void {
     const p = this.store.project(id);
-    p.seenAt = Date.now();
+    const now = Date.now();
+    p.seenAt = now;
     delete p.unread;
+    // A plain chat (no repo) is where its tasks' work shows, and they have no page of their own to open: looking at
+    // the chat sees them, so their Ready ping goes and nothing keeps counting them.
+    for (const t of chatSeesTasks(p, this.data.tasks)) t.seenAt = now;
     this.store.changed();
   }
 
@@ -4819,7 +5188,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const q: QueuedPrompt = { ...item, id: newId('qp'), createdAt: Date.now() };
     (this.data.queued ||= []).push(q);
     this.store.changed();
-    this.store.saveNow();
+    this.store.keepNow('queued', q);
     return q;
   }
 
@@ -4866,7 +5235,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         for (const m of msgs) m.waiting = true;
         this.store.changed();
         if (await this.canRun(p)) return this.release(p);
-        return this.block(p, { agent: p.agent || 'claude', why: 'off' });
+        return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
       }
       await this.leadTurn(p, combined + attachmentNote(files), files, undefined, msgs);
     });
@@ -5131,9 +5500,13 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     }
   }
 
-  /** Fires a webhook-triggered routine by token (local endpoint) or routineId (from Relay). */
+  /**
+   * Fires a webhook-triggered routine by its secret token (the local endpoint and the Relay both send it).
+   * A routine id alone starts nothing; when the Relay names one, it must be the routine the token belongs to.
+   */
   async fireWebhook(opts: { token?: string; routineId?: string; event?: string; body?: string }): Promise<{ routineId: string; taskId?: string; skipped?: boolean }> {
-    const r = opts.token ? this.routines.findByWebhookToken(opts.token) : opts.routineId ? this.routines.list().find((x) => x.id === opts.routineId && x.enabled) : undefined;
+    const byToken = opts.token ? this.routines.findByWebhookToken(opts.token) : undefined;
+    const r = byToken && (!opts.routineId || byToken.id === opts.routineId) ? byToken : undefined;
     if (!r) throw new HttpError(404, 'No matching enabled webhook routine');
     if (r.lastTaskId && this.isTaskOpen(r.lastTaskId)) return { routineId: r.id, skipped: true };
     const snippet = opts.body ? `\nPayload:\n${opts.body.slice(0, 8000)}` : '';
@@ -5358,6 +5731,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         onStep: () => undefined,
         onTokens: (_sessionId, total) => {
           p.leadTokens = addUse(p.leadTokens, total);
+          this.usageLog.add(Date.now(), agent, p.id, undefined, total);
           this.store.changed();
         },
         signal: abort.signal,
@@ -5771,6 +6145,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         onTokens: (sessionId, total) => {
           const used = turnUse(this.coordUse.get(th.id), sessionId, total);
           th.coordTokens = addUse(th.coordTokens, used);
+          this.usageLog.add(Date.now(), agent, g.id, undefined, used);
           if (sessionId) this.coordUse.set(th.id, { ...total, sessionId });
           this.store.changed();
         },
@@ -6142,6 +6517,60 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return fs.existsSync(d) ? [d] : [];
   }
 
+  /** Whether a task hangs under a message of yours in its crew's own chat (not a routine run, not group work). */
+  private inCrewChat(t: Task): boolean {
+    if (t.threadId || !t.fromMessageId) return false;
+    const from = this.data.messages.find((m) => m.id === t.fromMessageId);
+    return !!from && from.role === 'user' && !from.taskId && !from.threadId && from.projectId === t.projectId;
+  }
+
+  /**
+   * Work started from the crew's own chat tells you there, as the crew, when it is done or waits on you (Message.news,
+   * shared/crew-chat.ts). Only work that hangs under a message of yours: routine runs speak through their own card,
+   * and group work through its thread. Returns whether it said something (or will, when the turn ends).
+   */
+  private crewNews(t: Task, kind: CrewNews['kind'], text: string, ask?: string): boolean {
+    if (!this.inCrewChat(t)) return false;
+    // A question reads as one plain line; a summary keeps its own words, minus any choice or next-step block.
+    const said = kind === 'ask' ? replyText(text).trim() : stripBlocks(text).trim();
+    if (!said) return false;
+    // A plain chat gets what the task itself said, in full, when its turn ends (plainReply): the summary, or the
+    // pick it waits on, would only say it twice. They wait as the fallback for a turn that ends without a word.
+    if ((kind === 'done' || ask === 'pick') && chatShape(this.store.project(t.projectId)) === 'plain') {
+      if (this.plainTold.has(t.id)) return true;
+      if (this.aborts.has('task:' + t.id)) {
+        this.plainWaiting.set(t.id, { kind, text: said, ...(ask ? { ask } : {}) });
+        return true;
+      }
+    }
+    this.addMessage({ projectId: t.projectId, role: 'assistant', text: said, fromTask: { id: t.id, title: t.title }, news: { kind, ...(ask ? { ask } : {}) } });
+    return true;
+  }
+
+  /**
+   * A task's turn ended in a plain crew chat (chatShape: a crew with no repo): its reply goes in the chat in full,
+   * as the crew, like a thread task's reply goes in its thread. With no reply, the summary or pick that waited goes
+   * instead. drop: the turn was stopped or sent back for its options, so nothing is said.
+   */
+  private plainReply(t: Task, reply: Message | undefined, drop: boolean) {
+    const waiting = this.plainWaiting.get(t.id);
+    this.plainWaiting.delete(t.id);
+    if (drop || !this.inCrewChat(t)) return;
+    const p = this.store.project(t.projectId);
+    const fromTask = { id: t.id, title: t.title };
+    // The crew got a repo mid-turn: its chat has rows to open again, so only a summary that waited is said.
+    if (chatShape(p) === 'plain' && reply && !reply.progress && reply.text.trim()) {
+      this.addMessage({ projectId: t.projectId, role: 'assistant', text: reply.text, fromTask, news: { kind: 'said' }, ...(reply.by ? { by: reply.by } : {}) });
+      this.plainTold.add(t.id);
+      const line = replyText(reply.text);
+      // The sidebar row reads what the crew just said, as after any reply of its own.
+      this.touch(p, line, t);
+      p.pending.push(`Task "${t.title}" (${t.id}) said this to the owner in the chat, in your name: ${line.length > 600 ? line.slice(0, 600) + '…' : line} The owner answers in this chat: pass an answer on to the task.`);
+    } else if (waiting) {
+      this.addMessage({ projectId: t.projectId, role: 'assistant', text: waiting.text, fromTask, news: { kind: waiting.kind, ...(waiting.ask ? { ask: waiting.ask } : {}) } });
+    }
+  }
+
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
     const msg = { ...m, id: newId('m'), at: Date.now() };
     if (m.role === 'user' && !m.groupId) {
@@ -6164,14 +6593,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         const [live] = this.data.messages.splice(i, 1);
         this.data.messages.push(msg, live);
         this.store.changed();
-        this.store.saveNow();
+        this.store.keepNow('messages', msg);
         return msg;
       }
     }
     this.data.messages.push(msg);
     this.store.changed();
     // What you typed is on disk before the answer goes back, so a crash right after never loses it.
-    if (m.role === 'user') this.store.saveNow();
+    if (m.role === 'user') this.store.keepNow('messages', msg);
     return msg;
   }
 
@@ -6244,6 +6673,10 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     // A model the AI dropped since the last turn: carry on with its default (fitModel says so in the chat).
     if (req.model) req = { ...req, model: this.fitModel(where) ?? req.model };
     const res = await this.runLimited(where, req);
+    // Its sign-in expired (any turn: a chat, a task, a group thread, a crew question): Settings and the model picker
+    // say so until you sign in again. Never retried here, and never read as a dropped model.
+    if (res.signIn && !req.signal.aborted) this.agents?.signInFailed(agent);
+    if (res.signIn) return res;
     // Refused for its model: the plan or the AI's maker changed it just now. Ask for the list again and, if the model
     // is gone, run the turn once more on the default.
     if (!res.error || !req.model || req.signal.aborted || !modelRefused(res.error) || !this.agents) return res;
@@ -6372,6 +6805,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         }
         if (
           !res.error ||
+          res.signIn ||
           cur.signal.aborted ||
           attempt >= delays.length ||
           planLimit(res.error) ||
@@ -6746,6 +7180,29 @@ function day() {
 
 function prLines(list: PullRequest[]): string {
   return list.map((r) => `${r.folderName} ${r.number ? '#' + r.number : ''} · ${r.title} · ${r.state} · checks ${r.checks}${r.mergeable ? ' · mergeable ' + r.mergeable : ''} · ${r.url}`).join('\n') || 'No pull requests yet.';
+}
+
+/** What an autofix turn tells the task's agent: the failing checks, their logs, and how to fix and push. */
+export function autofixPrompt(pr: PullRequest, failing: PrCheck[], logs: string[], attempt: number): string {
+  const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
+  const checks = failing.length
+    ? failing
+        .map((c, i) => {
+          const log = (logs[i] || '').trim();
+          const head = `- ${c.name}${c.summary ? ': ' + c.summary : ''}${c.url ? ` (${c.url})` : ''}`;
+          return log ? `${head}\n  Log around the first error:\n\`\`\`\n${log.length > 6000 ? log.slice(-6000) : log}\n\`\`\`` : head;
+        })
+        .join('\n')
+    : '- The host did not say which check failed. Open the pull request to see.';
+  return [
+    `[Autofix · try ${attempt} of ${AUTOFIX_TRIES}] CI failed on your pull request ${label}${pr.url ? ` (${pr.url})` : ''}, branch ${pr.branch || '?'}, commit ${(pr.headSha || '').slice(0, 7)}.`,
+    '',
+    'Failing checks:',
+    checks,
+    '',
+    `Find what makes these checks fail and fix it in your copy of ${pr.folderName}. Run the failing check locally when you can. Then call open_pr to push the fix to the same pull request, and call finish with one plain sentence on what you fixed.`,
+    "If the failure isn't caused by the code (a flaky test, a CI outage, a missing secret or permission), change nothing: say why in one plain line and call finish. Never skip, disable or loosen tests or checks just to make them pass.",
+  ].join('\n');
 }
 
 function prNews(pr: PullRequest, state: PullRequest['state'], checks: PullRequest['checks']): string {

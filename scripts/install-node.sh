@@ -25,7 +25,7 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 if [ -z "$PAIR" ]; then
-  echo "Pass --pair <6-digit code from Surfers Settings -> Computers>" >&2
+  echo "Pass --pair <the code from Surfers Settings -> Computers>" >&2
   exit 1
 fi
 

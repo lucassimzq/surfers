@@ -2,12 +2,14 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 // The Agent SDK is loaded on the first turn that needs it, not at start (about 70 ms of the server's start-up).
 import type { SDKMessage, SDKUserMessage, HookCallback, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import { friendlySpawnError, isEnoexec, spawnBin } from './cli-engine.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
+import { isSignInError, signInLine } from './sign-in-errors.js';
 import { TurnTiming } from './turn-timing.js';
 import { MAC, isWin, killTree } from './platform.js';
 
@@ -70,7 +72,7 @@ export class SdkEngine implements Engine {
   private async once(req: TurnRequest): Promise<TurnResult> {
     if (!req.apiKey) return { error: 'Add your Claude API key in Settings first.' };
     const exe = await this.claudePath?.();
-    if (this.claudePath && !exe) return { error: `Claude Code isn’t on this ${MAC} yet. Settings, Agents and models shows its download.` };
+    if (this.claudePath && !exe) return { error: `Claude Code isn’t on this ${MAC} yet. Settings > AI shows its download.` };
     const { query, createSdkMcpServer, tool } = await import('@anthropic-ai/claude-agent-sdk');
     const server = createSdkMcpServer({
       name: TOOLS_SERVER,
@@ -97,6 +99,7 @@ export class SdkEngine implements Engine {
       }
     };
     let sessionId = req.sessionId;
+    let signIn = false;
     const timing = new TurnTiming('sdk', req.role);
     // With images attached, the prompt is one user message with the images first, sent as a stream.
     // The stream stays open until the turn's result, so the run is not cut short when input ends.
@@ -133,6 +136,8 @@ export class SdkEngine implements Engine {
           // Only the repos' own CLAUDE.md and settings, not the user's global ones,
           // so global allow rules cannot skip the permission checks below.
           settingSources: ['project'],
+          // No "Co-Authored-By: Claude" or "Generated with Claude Code" in commits and pull requests.
+          settings: NO_ATTRIBUTION,
           systemPrompt: { type: 'preset', preset: 'claude_code', append: req.system },
           tools: req.role === 'lead' ? LEAD_TOOLS : { type: 'preset', preset: 'claude_code' },
           // Only the app's own server and the ones you switched on in Settings: never a repo's .mcp.json or ~/.claude.
@@ -155,8 +160,12 @@ export class SdkEngine implements Engine {
       for await (const m of q as AsyncIterable<SDKMessage>) {
         if ('session_id' in m && m.session_id) sessionId = m.session_id;
         timing.saw(m);
-        forwardMessage(m, req);
+        // A rejected key isn't a reply: the chat says it with its own card (sign-in-errors.ts).
+        const keyRefused = (m.type === 'assistant' && (m as { error?: string }).error === 'authentication_failed') || (m.type === 'result' && m.is_error && isSignInError('result' in m ? String(m.result) : ''));
+        if (keyRefused) signIn = true;
+        else forwardMessage(m, req);
         if (m.type === 'result') endInput();
+        if (m.type === 'result' && signIn) return { sessionId, error: signInLine('Claude', 'key'), signIn: true };
         if (m.type === 'result' && m.subtype !== 'success') {
           if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
           if (lostSession(m)) return { lost: true, error: 'The run stopped: ' + m.subtype.replace(/_/g, ' ') };
@@ -168,6 +177,7 @@ export class SdkEngine implements Engine {
     } catch (e) {
       endInput();
       if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
+      if (signIn || isSignInError((e as Error).message)) return { sessionId, error: signInLine('Claude', 'key'), signIn: true };
       return { sessionId, error: isEnoexec(e) ? friendlySpawnError(e) : (e as Error).message };
     } finally {
       timing.end();

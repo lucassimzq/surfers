@@ -135,6 +135,8 @@ export interface LiveActivityItem {
 export function liveActivityItems(
   snap: Pick<Snapshot, 'projects' | 'groups' | 'threads' | 'tasks' | 'messages'>,
   now = Date.now(),
+  /** A crew member's open form in its own chat. The window passes one that doesn't read every message per member. */
+  openForm: (projectId: string) => Message | undefined = (id) => snap.messages.find((m) => m.projectId === id && !m.taskId && !m.threadId && m.role === 'form' && m.form?.status === 'open'),
 ): LiveActivityItem[] {
   const out: LiveActivityItem[] = [];
   const byProj = new Map(snap.projects.map((p) => [p.id, p]));
@@ -225,7 +227,7 @@ export function liveActivityItems(
         canStop: true,
       });
     } else {
-      const form = snap.messages.find((m) => m.projectId === p.id && !m.taskId && !m.threadId && m.role === 'form' && m.form?.status === 'open');
+      const form = openForm(p.id);
       if (form) {
         out.push({
           id: 'lead-form:' + p.id,

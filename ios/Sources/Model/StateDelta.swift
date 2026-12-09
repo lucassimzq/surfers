@@ -44,6 +44,7 @@ struct StateDeltaCollections: Decodable {
 struct SnapshotSettingsDelta: Decodable {
     var tipsSeen: [String]?
     var defaultWorkflow: String?
+    @Lenient var prAutofix: Bool?
 }
 
 /// Answer from `GET /api/state/delta?since=<cursor>`.
@@ -89,36 +90,143 @@ struct StateDeltaResponse: Decodable {
     }
 }
 
+/// Where each message is in Snapshot.messages, by id, handed from one state to the next. Without it every change from
+/// the Mac read every message's id again to find the one that changed (92 ms for 100,000 messages in a debug build).
+/// Only the newest state of a line may use it: `take` hands the places out once, and the state made from them puts
+/// them back under its own stamp, so an older state finds nothing and makes its own.
+final class MessageIndex: @unchecked Sendable {
+    private let lock = NSLock()
+    private var places: [String: Int]?
+    private var stamp = 0
+
+    func take(_ stamp: Int) -> [String: Int]? {
+        lock.withLock {
+            guard self.stamp == stamp, let got = places else { return nil }
+            places = nil
+            return got
+        }
+    }
+
+    func put(_ places: [String: Int]) -> Int {
+        lock.withLock {
+            self.places = places
+            stamp += 1
+            return stamp
+        }
+    }
+}
+
 extension Snapshot {
     /// Applies one `StateDeltaResponse` to this snapshot. Pure value-type operation; safe to run off the main thread.
     func applying(_ delta: StateDeltaResponse) -> Snapshot {
         if delta.full, let state = delta.state { return state }
         if delta.unchanged == true { return self }
         var next = self
+        next.apply(delta)
+        return next
+    }
+
+    /// The same, in place: a state nothing else holds takes a change without copying its lists.
+    mutating func apply(_ delta: StateDeltaResponse) {
+        if delta.full, let state = delta.state { self = state; return }
+        if delta.unchanged == true { return }
+        var changed = MessageChange(base: rev)
+        rev = Self.nextRev()
+        defer {
+            changed.count = messages.count
+            change = changed
+        }
         if let cols = delta.collections {
-            if let d = cols.projects { next.projects = Self.apply(d, to: next.projects) }
-            if let d = cols.tasks { next.tasks = Self.apply(d, to: next.tasks) }
-            if let d = cols.messages { next.messages = Self.apply(d, to: next.messages) }
-            if let d = cols.prs { next.prs = Self.apply(d, to: next.prs) }
-            if let d = cols.notes { next.notes = Self.apply(d, to: next.notes) }
-            if let d = cols.mcpServers { next.mcpServers = Self.apply(d, to: next.mcpServers) }
-            if let d = cols.workflows { next.workflows = Self.apply(d, to: next.workflows) }
-            if let d = cols.queued { next.queued = Self.apply(d, to: next.queued) }
-            if let d = cols.jobs { next.jobs = Self.apply(d, to: next.jobs) }
-            if let d = cols.groups { next.groups = Self.apply(d, to: next.groups) }
-            if let d = cols.threads { next.threads = Self.apply(d, to: next.threads) }
+            if let d = cols.projects { projects = Self.apply(d, to: projects) }
+            if let d = cols.tasks { tasks = Self.apply(d, to: tasks) }
+            if let d = cols.messages { applyMessages(d, &changed) }
+            if let d = cols.prs { prs = Self.apply(d, to: prs) }
+            if let d = cols.notes { notes = Self.apply(d, to: notes) }
+            if let d = cols.mcpServers { mcpServers = Self.apply(d, to: mcpServers) }
+            if let d = cols.workflows { workflows = Self.apply(d, to: workflows) }
+            if let d = cols.queued { queued = Self.apply(d, to: queued) }
+            if let d = cols.jobs { jobs = Self.apply(d, to: jobs) }
+            if let d = cols.groups { groups = Self.apply(d, to: groups) }
+            if let d = cols.threads { threads = Self.apply(d, to: threads) }
         }
         if delta.hasSettings {
-            next.tipsSeen = delta.settings?.tipsSeen ?? []
-            next.defaultWorkflow = delta.settings?.defaultWorkflow
+            tipsSeen = delta.settings?.tipsSeen ?? []
+            defaultWorkflow = delta.settings?.defaultWorkflow
+            prAutofix = delta.settings?.prAutofix
         }
         if delta.hasUsage {
-            next.usage = delta.usage ?? [:]
+            usage = delta.usage ?? [:]
         }
         if delta.hasSideOrder {
-            next.sideOrder = delta.sideOrder
+            sideOrder = delta.sideOrder
         }
-        return next
+    }
+
+    /// The same rules as `apply` below, for messages: the work is as long as the change, not as the chat. The places
+    /// come from the state before (MessageIndex); a message replaced or added costs one lookup, and a live run moved to
+    /// the end shifts only the few messages after it.
+    private mutating func applyMessages(_ delta: CollectionDelta<Message>, _ changed: inout MessageChange) {
+        var places: [String: Int]
+        if let got = messageIndex?.take(messageStamp), got.count == messages.count {
+            places = got
+        } else {
+            places = Dictionary(minimumCapacity: messages.count)
+            for (i, m) in messages.enumerated() { places[m.id] = i }
+        }
+        func renumber(from start: Int) {
+            for j in start..<messages.count { places[messages[j].id] = j }
+        }
+        if let remove = delta.remove, !remove.isEmpty {
+            changed.plain = false
+            let rm = Set(remove)
+            if let first = remove.compactMap({ places[$0] }).min() {
+                for id in rm { places[id] = nil }
+                var kept = Array(messages[..<first])
+                kept.reserveCapacity(messages.count)
+                for m in messages[first...] where !rm.contains(m.id) { kept.append(m) }
+                messages = kept
+                renumber(from: first)
+            }
+        }
+        if let upsert = delta.upsert, !upsert.isEmpty {
+            for item in upsert {
+                if let i = places[item.id] {
+                    changed.replaced.append((messages[i], item))
+                    messages[i] = item
+                } else {
+                    places[item.id] = messages.count
+                    messages.append(item)
+                    changed.added.append(item)
+                }
+            }
+        }
+        if let move = delta.moveToEnd, !move.isEmpty {
+            let spots = Set(move).compactMap { places[$0] }.sorted()
+            if let first = spots.first {
+                var moved: [String: Message] = [:]
+                for i in spots.reversed() {
+                    let m = messages.remove(at: i)
+                    moved[m.id] = m
+                }
+                for id in move {
+                    if let m = moved.removeValue(forKey: id) {
+                        messages.append(m)
+                        changed.moved.append(m)
+                    }
+                }
+                renumber(from: first)
+            }
+        }
+        if let order = delta.order {
+            changed.plain = false
+            let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+            messages = order.compactMap { byId[$0] }
+            places = Dictionary(minimumCapacity: messages.count)
+            for (i, m) in messages.enumerated() { places[m.id] = i }
+        }
+        let index = messageIndex ?? MessageIndex()
+        messageStamp = index.put(places)
+        messageIndex = index
     }
 
     private static func apply<T: Identifiable>(_ delta: CollectionDelta<T>, to existing: [T]) -> [T] where T.ID == String {

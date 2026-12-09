@@ -14,11 +14,11 @@ final class ReplyCache: @unchecked Sendable {
     final class BubblesBox: NSObject {
         let bubbles: [ReplyBubble]
         let next: [String]
-        let choose: (question: String, choices: [ReplyChoice])?
-        init(_ bubbles: [ReplyBubble], _ next: [String], _ choose: (question: String, choices: [ReplyChoice])?) {
+        let cards: [ReplyCard]
+        init(_ bubbles: [ReplyBubble], _ next: [String], _ cards: [ReplyCard]) {
             self.bubbles = bubbles
             self.next = next
-            self.choose = choose
+            self.cards = cards
         }
     }
 
@@ -53,13 +53,13 @@ final class ReplyCache: @unchecked Sendable {
         return parsed
     }
 
-    func bubbles(_ text: String) -> (bubbles: [ReplyBubble], next: [String], choose: (question: String, choices: [ReplyChoice])?) {
+    func bubbles(_ text: String) -> (bubbles: [ReplyBubble], next: [String], cards: [ReplyCard]) {
         let key = text as NSString
         if let hit = bubblesCache.object(forKey: key) {
-            return (hit.bubbles, hit.next, hit.choose)
+            return (hit.bubbles, hit.next, hit.cards)
         }
         let grouped = ReplyFormat.bubbles(blocks(text))
-        bubblesCache.setObject(BubblesBox(grouped.bubbles, grouped.next, grouped.choose), forKey: key)
+        bubblesCache.setObject(BubblesBox(grouped.bubbles, grouped.next, grouped.cards), forKey: key)
         return grouped
     }
 
@@ -95,7 +95,7 @@ final class ReplyCache: @unchecked Sendable {
                     prewarmBlock(block, mentionNames: mentionNames)
                 }
             }
-            if let choose = grouped.choose {
+            for choose in grouped.cards {
                 _ = inline(choose.question, mentionNames: mentionNames)
                 for c in choose.choices {
                     _ = inline(c.name, mentionNames: mentionNames)

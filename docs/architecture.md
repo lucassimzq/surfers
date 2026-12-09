@@ -6,13 +6,11 @@ Part of this is decided, part is a proposal nobody has tested. Each section says
 
 | Topic | Decision |
 |---|---|
-| Platform | Mac app |
+| Platform | Mac app, plus a Windows build of the same app, and an iPhone app that reaches it through the relay |
 | Shell | Tauri, with a TypeScript sidecar process |
-| Agent engine | Claude Agent SDK for the first version, running in the sidecar |
-| Where it runs | This Mac only |
+| Agent engine | In the sidecar: the Claude Agent SDK (`sdk-engine.ts`), your own Claude Code (`cli-engine.ts`), ChatGPT through Codex (`codex-engine.ts`), and Grok, Gemini and Antigravity through ACP (`acp-engine.ts`), all in `app/src/server/` |
+| Where it runs | The computer running the app (sandboxes can also be on a paired remote computer) |
 | Isolation | One git worktree per task |
-| Mac asleep | Captured ideas queue and start when it wakes |
-| Bot | In app capture only for v1 |
 | Git hosts | Host neutral. GitHub, GitLab, Bitbucket, any git URL, plain folder |
 | Theme | Light and dark, following macOS |
 
@@ -79,7 +77,7 @@ Everything else is plain git, which is why the host barely matters.
 
 ### State
 
-The app needs to remember projects, tasks, their status, ideas and pending notes. A local SQLite file is the obvious choice. Not decided.
+Decided: projects, tasks, their status, messages and pending notes live in one JSON state file (`state.json` in the data folder), read and written by `app/src/server/store.ts`.
 
 ## Known risks
 
@@ -87,11 +85,6 @@ The app needs to remember projects, tasks, their status, ideas and pending notes
 2. **Machine limits.** Several agents plus builds on one laptop. Needs a cap on how many tasks work at once.
 3. **Memory quality.** Keep or Drop helps, but nobody has run this for months.
 4. **Sleep.** A lid close stops everything. Tasks must resume cleanly.
-
-## Not verified
-
-- Whether a Claude subscription can power the Agent SDK in an app like this, or whether it needs API keys. Check before building.
-- The Tauri shell on a real Mac. It compiles and starts the sidecar on Linux (WebKitGTK), but `make app` has not been run on macOS yet.
 
 ## Reference
 

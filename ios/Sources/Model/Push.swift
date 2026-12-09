@@ -77,12 +77,20 @@ enum Push {
         let peers: [String: String]
     }
 
+    /// Who a notification is from: the crew member's name and cat id (Avatars.swift).
+    struct Sender: Equatable {
+        let name: String
+        let avatar: String
+    }
+
     /// What a sealed alert opens to (docs/phone-api.md, "What the phone opens").
     struct OpenedAlert {
         let title: String
         let body: String
         let category: String
         let threadId: String
+        /// The crew member it's from (sealed notify.sender, newer Macs): shown as a message from them, with their face.
+        var sender: Sender? = nil
         /// The inner "surfers" (or "ao") dictionary, placed into userInfo["surfers"] by the extension so taps and
         /// buttons read it.
         let inner: [String: Any]
@@ -111,7 +119,11 @@ enum Push {
               let inner = part(j) else { return nil }
         let category = j["category"] as? String ?? ""
         let threadId = j["threadId"] as? String ?? ""
-        return OpenedAlert(title: title, body: body, category: category, threadId: threadId, inner: inner)
+        var sender: Sender?
+        if let s = j["sender"] as? [String: Any], let name = s["name"] as? String, !name.isEmpty {
+            sender = Sender(name: name, avatar: s["avatar"] as? String ?? "")
+        }
+        return OpenedAlert(title: title, body: body, category: category, threadId: threadId, sender: sender, inner: inner)
     }
 
     /// Reads a clear push: either already plain (tests / legacy) or sealed from the relay (t == "clear").
@@ -131,6 +143,14 @@ enum Push {
         if let plain = Payload(userInfo) { return plain }
         guard let key, let peers else { return nil }
         return openAlert(userInfo, key: key, peers: peers)?.payload
+    }
+
+    /// The same, asking for the key and peers only when the notification is still sealed. The extension has nearly
+    /// always opened it already, and reading the two Keychain items held the main thread on every tap and banner.
+    static func resolvePayload(_ userInfo: [AnyHashable: Any], secrets: () -> (key: Curve25519.KeyAgreement.PrivateKey, peers: Peers)?) -> Payload? {
+        if let plain = Payload(userInfo) { return plain }
+        guard let creds = secrets() else { return nil }
+        return openAlert(userInfo, key: creds.key, peers: creds.peers)?.payload
     }
 
     /// One notification: the "surfers" (or "ao") part, plus the category from "aps".
@@ -203,6 +223,12 @@ enum Push {
         case nothing
     }
 
+    /// An id as the Mac makes them: letters, digits, "_" and "-" only. Anything else ("../", "?", "%2F") could turn a
+    /// path like /api/tasks/<id>/answer into another one.
+    static func safeId(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { c in (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c) || c == 95 || c == 45 }
+    }
+
     /// Plain taps on a notification open its screen.
     static func target(_ p: Payload) -> Target {
         guard let task = p.taskId else { return .chat(project: p.projectId) }
@@ -211,6 +237,8 @@ enum Push {
 
     /// `action` is the button id, or UNNotificationDefaultActionIdentifier / UNNotificationDismissActionIdentifier.
     static func route(_ p: Payload, action: String) -> Outcome {
+        // Its ids go into the Mac's API paths and the screens' routes: one that isn't a plain id does nothing.
+        guard safeId(p.projectId), p.taskId.map(safeId) ?? true, p.askId.map(safeId) ?? true else { return .nothing }
         switch action {
         case Action.allow, Action.deny:
             guard let task = p.taskId, let ask = p.askId else { return .open(target(p)) }

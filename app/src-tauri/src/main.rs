@@ -136,12 +136,12 @@ fn main() {
                         let log_path = daemon::log_file_path(&handle);
                         daemon::attach_or_start(&handle, &node, &dir, &path_env(&node), &log_path)
                     }) {
-                        Ok((conn, url)) => {
+                        Ok((conn, url, launch)) => {
                             if let Some(port) = url.port_or_known_default() {
                                 sidecar_port.store(port, Ordering::Relaxed);
                             }
                             *handle.state::<daemon::DaemonState>().0.lock().unwrap() = Some(conn.clone());
-                            daemon::start_shell_bridge(handle.clone(), window.clone(), conn);
+                            daemon::start_shell_bridge(handle.clone(), window.clone(), conn, launch);
                             let _ = window.navigate(url);
                         }
                         Err(message) => show_error(&window, loading_url.as_ref(), None, &message),
@@ -365,10 +365,12 @@ fn start_sidecar(app: &AppHandle, loading_url: Option<Url>) -> Result<(Child, Ur
     let link = loop {
         match lines.next() {
             Some(Ok(line)) => {
-                log_line(&log, &line);
                 if let Some(link) = line.strip_prefix("Open: ") {
+                    // The link carries this launch's token: the log gets it with the token left out.
+                    log_line(&log, &format!("Open: {}", link.split("?t=").next().unwrap_or("").trim()));
                     break link.trim().to_string();
                 }
+                log_line(&log, &line);
             }
             _ => {
                 let _ = child.wait();

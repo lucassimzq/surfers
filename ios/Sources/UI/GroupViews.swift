@@ -67,8 +67,14 @@ struct GroupRow: View {
                 // With the Mac out of reach nothing is known to be running, as on a crew member's row.
                 .overlay(alignment: .bottomTrailing) { if working, store.reach != .down { RunningDot(size: 57) } }
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(group.name).font(.body.weight(.semibold)).lineLimit(1)
+                    if group.pinnedAt != nil {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.ink3)
+                            .accessibilityLabel("Pinned")
+                    }
                     Spacer(minLength: 8)
                     Text(Words.when(group.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink3)
                 }
@@ -149,7 +155,7 @@ struct GroupView: View {
                                 .foregroundStyle(Theme.ink3)
                                 .frame(maxWidth: .infinity)
                         }
-                        NavigationLink(value: Route.thread(th.id)) { GroupPost(threadId: th.id, group: group, stamped: stamped) }
+                        NavigationLink(value: Route.thread(th.id)) { GroupPost(threadId: th.id, group: group) }
                             .buttonStyle(CardPress(radius: 14))
                             .background {
                                 // Neutral, since yellow means "needs you".
@@ -171,6 +177,7 @@ struct GroupView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .noScrollToTop()
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
@@ -191,6 +198,7 @@ struct GroupView: View {
         }
         .environment(\.mentionNames, names.keep(Groups.tagNames(members.map(\.name))))
         .screenBackground()
+        .topFade()
         .navigationTitle(group.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -231,11 +239,15 @@ struct GroupView: View {
         } message: {
             Text("Its threads are deleted. The crew stays, with the tasks they ran.")
         }
-        .onAppear {
-            store.seen(group: group)
-            store.onScreen = "p:" + id
+        // Not onAppear: under a thread a notification opened, the group "appears" without being seen (onShowing).
+        .onShowing { on in
+            if on {
+                store.seen(group: group)
+                store.onScreen = "p:" + id
+            } else if store.onScreen == "p:" + id {
+                store.onScreen = nil
+            }
         }
-        .onDisappear { if store.onScreen == "p:" + id { store.onScreen = nil } }
         .onChange(of: unread) { store.seen(group: group) }
     }
 }
@@ -248,8 +260,6 @@ struct GroupPost: View {
     @Environment(\.mentionNames) private var mentionNames
     let threadId: String
     let group: ChatGroup
-    /// The day and time stand just above it: the head then shows no time of its own, so a post shows one time.
-    var stamped = false
 
     var body: some View {
         // Its own thread's part of the state: a post redraws only when its thread changed.
@@ -314,7 +324,7 @@ struct GroupPost: View {
     private func counts(_ tasks: [AgentTask], _ slice: StateIndex.ThreadSlice) -> WorkCounts {
         var c = WorkCounts.of(tasks: tasks, messages: slice.messages, prs: slice.prs)
         // Only while a bot is really on its computer, not just at work with one.
-        if let w = tasks.first(where: { Groups.usingComputer($0) }), let b = store.project(w.projectId), b.computer?.isEmpty == false { c.computer = "Computer" }
+        if let w = tasks.first(where: { Groups.usingComputer($0) }), let b = store.project(w.projectId), b.hasSandbox { c.computer = "Computer" }
         return c
     }
 }
@@ -436,7 +446,6 @@ struct Speaker<Content: View>: View {
     let bot: Project?
     let group: ChatGroup
     var note: String? = nil
-    var at: Double? = nil
     /// The AI that wrote this reply: its logo goes by the name, and a tap shows the model.
     var model: ModelStamp? = nil
     var onModel: (() -> Void)? = nil
@@ -470,7 +479,6 @@ struct Speaker<Content: View>: View {
                             .accessibilityLabel("Written with \(Words.agent(model.agent)). Model details")
                         }
                         if let note { Text(note).font(.footnote).foregroundStyle(Theme.ink3) }
-                        if let at { Text(Stamp.message(at)).font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink3) }
                     }
                     .lineLimit(1)
                 }

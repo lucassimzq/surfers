@@ -19,7 +19,12 @@ export const MAX_MESSAGE = 512 * 1024;
 
 interface Tag {
   deviceId: string;
+  /** mac, iphone or computer, as the worker read it from the device's row. */
+  kind?: string;
 }
+
+/** The socket tag every Mac's connection carries, so webhook deliveries find the Macs. Device ids hold no colon. */
+const MAC_TAG = 'kind:mac';
 
 export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -75,13 +80,14 @@ export class Room extends DurableObject<Env> {
       const payload = (await req.json().catch(() => null)) as Record<string, unknown> | null;
       if (!payload) return new Response('bad request', { status: 400 });
       const msg = { t: 'hook', ...payload };
-      const open = this.ctx.getWebSockets().filter((ws) => this.isOpen(ws));
+      // Only a Mac runs routines. A phone or a remote computer would drop the delivery, so it never counts as one.
+      const open = this.ctx.getWebSockets(MAC_TAG).filter((ws) => this.isOpen(ws));
       if (open.length) {
         const out = JSON.stringify(msg);
         for (const ws of open) ws.send(out);
         return new Response(null, { status: 204, headers: { 'x-delivered': '1' } });
       }
-      // Mac is asleep/offline: queue up to 25 recent webhook deliveries in DO storage until a device connects.
+      // Mac is asleep/offline: queue up to 25 recent webhook deliveries in DO storage until a Mac connects.
       const prev = ((await this.ctx.storage.get<unknown[]>('pending_hooks')) || []).slice(-24);
       prev.push(msg);
       await this.ctx.storage.put('pending_hooks', prev);
@@ -94,14 +100,15 @@ export class Room extends DurableObject<Env> {
     const deviceId = req.headers.get('x-device-id');
     if (req.headers.get('upgrade') !== 'websocket' || !deviceId) return new Response('expected a websocket', { status: 426 });
     for (const old of this.ctx.getWebSockets(deviceId)) old.close(4002, 'replaced');
+    const kind = req.headers.get('x-device-kind') || undefined;
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
-    this.ctx.acceptWebSocket(server, [deviceId]);
-    server.serializeAttachment({ deviceId } satisfies Tag);
+    this.ctx.acceptWebSocket(server, kind === 'mac' ? [deviceId, MAC_TAG] : [deviceId]);
+    server.serializeAttachment({ deviceId, kind } satisfies Tag);
     const online = this.online();
     server.send(JSON.stringify({ t: 'hello', you: deviceId, online }));
     this.broadcast({ t: 'presence', online }, server);
-    // Flush any webhook deliveries queued while all devices were offline.
-    const queued = await this.ctx.storage.get<unknown[]>('pending_hooks');
+    // Flush any webhook deliveries queued while no Mac was connected. Other devices leave them for the Mac.
+    const queued = kind === 'mac' ? await this.ctx.storage.get<unknown[]>('pending_hooks') : undefined;
     if (queued?.length) {
       await this.ctx.storage.delete('pending_hooks');
       for (const q of queued) server.send(JSON.stringify(q));

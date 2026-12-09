@@ -17,6 +17,8 @@ export interface CollectionDelta {
 export interface StateDelta {
   full: boolean;
   cursor: string;
+  /** A first, small copy (each chat's newest messages): shown at once, then everything is asked for. */
+  partial?: boolean;
   unchanged?: boolean;
   state?: Snapshot;
   collections?: Record<string, CollectionDelta | undefined>;

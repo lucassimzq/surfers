@@ -1,5 +1,5 @@
 // Image models on this Mac, end to end on the fake engine (installs are pretend): open Settings,
-// Agents and models, browse and search, install MiniMax H3-Image, pick it for a project, ask for an image.
+// AI, browse and search, install MiniMax H3-Image, pick it for a project, ask for an image.
 // Run: npm run build && node test/local-models-e2e.mjs   (screenshots go to $SHOTS or ./e2e-shots/local-models)
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -31,11 +31,11 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   await page.getByRole('button', { name: /Mochi app/ }).first().click();
 
-  // Settings, Agents and models: nothing on this Mac yet.
+  // Settings > AI: nothing on this Mac yet.
   await page.keyboard.press('Meta+,'); // Settings ("This Mac" in the sidebar is a label now, and the gear may offer a Claude Code update first)
   const dlg = page.getByRole('dialog', { name: 'Settings' });
-  // Settings' AI & Usage tab, Image models (the 5-tab Settings of the redesign).
-  await dlg.getByRole('navigation').getByRole('button', { name: 'AI & Usage' }).click();
+  // Settings' AI tab, Image models (the 5-tab Settings of the redesign).
+  await dlg.getByRole('navigation').getByRole('button', { name: 'AI', exact: true }).click();
   await dlg.locator('[data-image-makers]').waitFor();
   await dlg.getByRole('tab', { name: 'Image models' }).click();
   await shot('1-image-makers-empty');

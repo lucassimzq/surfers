@@ -51,14 +51,24 @@ final class ScreenRelay: NSObject, WKURLSchemeHandler, WKScriptMessageHandler {
 
     // MARK: The page's files
 
+    /// Whether a page may ask the Mac for this path (still percent-encoded): /sbx/<ticket>/ and plain file names under
+    /// it. Nothing that steps out ("..") and no encoded slash or backslash, whatever their case.
+    nonisolated static func allowed(_ path: String) -> Bool {
+        let low = path.lowercased()
+        guard !low.contains(".."), !low.contains("%2f"), !low.contains("%5c") else { return false }
+        return path.range(of: "^/sbx/[A-Za-z0-9_-]{10,}(/[A-Za-z0-9_.~-]+)*/?$", options: .regularExpression) != nil
+    }
+
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, url.path.hasPrefix("/sbx/") else {
+        // The address as written, not decoded: url.path turns %2F into "/", so "/sbx/x%2F..%2F..%2Fapi%2Fstate" passed a
+        // check of the decoded path and reached the Mac's own API.
+        guard let url = task.request.url, let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath, Self.allowed(asked) else {
             task.didFailWithError(URLError(.badURL))
             return
         }
-        let path = url.path + (url.query.map { "?" + $0 } ?? "")
+        let path = asked + (url.query.map { "?" + $0 } ?? "")
         // The part after the ticket: the same file for every ticket.
-        let rest = url.path.split(separator: "/", maxSplits: 2).dropFirst(2).first.map(String.init) ?? ""
+        let rest = asked.split(separator: "/", maxSplits: 2).dropFirst(2).first.map(String.init) ?? ""
         let id = ObjectIdentifier(task)
         running.insert(id)
         Task { @MainActor in

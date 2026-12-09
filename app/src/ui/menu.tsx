@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { backdropRef } from './backdrop';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -331,7 +332,7 @@ function ConfirmDialog({ c }: { c: Confirm }) {
     return () => window.removeEventListener('keydown', key, true);
   }, []);
   return (
-    <div className={'backdrop' + (leaving ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && !busy && close(true)}>
+    <div ref={backdropRef} className={'backdrop' + (leaving ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && !busy && close(true)}>
       <div className="dialog confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
         <h1 id="confirm-title">{c.title}</h1>
         <p className="muted" id="confirm-body">{c.body}</p>

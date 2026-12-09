@@ -8,6 +8,7 @@
  * restart, with no nagging; Settings, Accounts signs in any time. The app never signs you out by itself.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { backdropRef } from './backdrop';
 import type { RelayDeviceView, RelayMethod, RelayView } from '../shared/types';
 import { api } from './api';
 import { AppAvatar } from './avatar';
@@ -77,7 +78,7 @@ export function CountsList() {
 const WORDS = ['Smart', 'Utility', 'Robots', 'For', 'Everyday', 'Routine', 'Solutions'];
 
 /**
- * The penguin bobs on a wave; under "Welcome to", the motto rises in word by word, folds down to its initials and
+ * The logo bobs on a wave; under "Welcome to", the motto rises in word by word, folds down to its initials and
  * becomes "Surfers" in Pacifico. Plays once each time the welcome opens; with Reduce Motion it starts finished.
  * Screen readers hear the whole motto.
  */
@@ -403,7 +404,7 @@ export function SignInSheet({ v, setV, onClose }: { v: RelayView; setV: Set; onC
     }
   }, [v.signedIn, onClose]);
   return (
-    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdropRef} className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog au-sheet" role="dialog" aria-modal="true" aria-label="Sign in to Surfers">
         <SignInSteps v={v} setV={setV} sheet />
         <button className="iconbtn set-close" aria-label="Close" onClick={onClose}>
@@ -475,7 +476,7 @@ export function ApproveHost({ v, setV }: { v: RelayView | null; setV: Set }) {
     }
   };
   return (
-    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}>
+    <div ref={backdropRef} className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}>
       <div className="dialog confirm au-approve" role="alertdialog" aria-modal="true" aria-label={`Allow a new ${kind}?`}>
         <h1>Allow a new {kind}?</h1>
         <p className="muted">Someone just signed in to your Surfers account. Only allow it if it's you.</p>

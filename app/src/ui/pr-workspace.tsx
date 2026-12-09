@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { createPortal } from 'react-dom';
 import type { ChangeFile, DiffText, HostFile, PrCheck, PrComment, PrDetails, PrReview, PullRequest, RepoChanges, Task, TaskChanges } from '../shared/types';
 import { prCopy, prOfTask, prStage, prStatus } from '../shared/pr-status';
-import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took } from '../shared/pr-view';
+import { autofixLabel, autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took, zebraRow } from '../shared/pr-view';
 import { api } from './api';
 import type { Ctx } from './App';
 import { PR_VIEW, closeArtifact, openNow, openPrView, setArtifactMode, useOpenArtifact } from './artifact-window';
@@ -98,7 +98,7 @@ function DiffCode({ path, diff, comments, onAsk, flash, wrap = true }: { path: s
           );
         return (
           <div key={i}>
-            <div className={'df-line ' + l.kind + (flash !== undefined && l.newNo === flash ? ' flash' : '')} data-new={l.newNo}>
+            <div className={'df-line ' + l.kind + (zebraRow(l, i) ? ' z' : '') + (flash !== undefined && l.newNo === flash ? ' flash' : '')} data-new={l.newNo}>
               <span className="df-ln">{l.oldNo ?? ''}</span>
               <span className="df-ln">{l.newNo ?? ''}</span>
               <span className="df-sg">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
@@ -450,6 +450,7 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
                                 <span className="mono">{prLabel(r)}</span>
                                 <span>· {prStatus(r)}</span>
                                 {r.autoMerge && !r.autoMerge.paused && <span>· Auto-merge</span>}
+                                {r.state === 'open' && r.autofix?.state === 'fixing' && <span className="prw-pop-fixing">· Autofixing</span>}
                               </span>
                             </span>
                           </button>
@@ -566,6 +567,10 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const local = opened || pr.state === 'untracked' ? prCopy(ctx.snap, pr) : undefined;
   const am = pr.autoMerge;
   const amArmed = !!am && !am.paused;
+  const af = pr.state === 'open' ? pr.autofix : undefined;
+  const afLook = af && autofixLabel(af);
+  const fixing = af?.state === 'fixing';
+  const autofixOff = ctx.snap.settings?.prAutofix === false || !!pr.autofixOff;
 
   const armAutoMerge = async () => {
     setAmBusy(true);
@@ -590,6 +595,15 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
     }
   };
 
+  // Fix checks: a try now with the failing logs (autofix's count starts over). No copy left on this Mac: ask in words.
+  const fixNow = () =>
+    void ctx.run(async () => {
+      const r = await api<{ started: boolean }>('POST', `/api/prs/${pr.id}/fix`);
+      if (r.started) toast(`Fixing checks on ${label}`);
+      else askFix();
+    });
+  const setAutofix = (off: boolean) => void ctx.run(() => api<{ note: string }>('POST', `/api/prs/${pr.id}/autofix`, { off }).then((r) => toast(r.note)));
+
   const more = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const items: MenuItem[] = [
@@ -604,6 +618,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
             ...(stage === 'run' || stage === 'blocked' ? [{ label: 'Ask crew: merge now', run: () => send(`Merge ${label} (${pr.url}).`) }] : []),
           ]
         : []),
+      ...(opened && pr.number ? [pr.autofixOff ? { label: 'Turn on autofix for this PR', run: () => setAutofix(false) } : { label: 'Turn off autofix for this PR', run: () => setAutofix(true) }] : []),
       ...(local
         ? ['-' as const, { label: 'Open in VS Code', run: () => void ctx.run(() => openCopyInEditor(local.taskId, local.copy)) }, { label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${local.taskId}/copy/show`, { folder: local.copy.folderName })) }]
         : []),
@@ -641,11 +656,16 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
                 <Icon name="merged" size={14} /> Merge
               </button>
             ) : null}
-            {opened && stage === 'fail' && (
-              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to fix failing checks" onClick={() => askFix()}>
-                <Icon name="reload" size={13} /> Fix checks
-              </button>
-            )}
+            {opened && stage === 'fail' &&
+              (fixing ? (
+                <button type="button" className="btn small prw-crew prw-fixing" disabled data-tip="Autofix is on it: the crew has the failing logs">
+                  <span className="prw-af-spin" aria-hidden /> Fixing checks…
+                </button>
+              ) : (
+                <button type="button" className="btn small prw-crew" data-tip={autofixOff ? 'Sends the crew the failing logs to fix and push' : 'Sends the crew the failing logs again, and starts autofix’s count over'} onClick={fixNow}>
+                  <Icon name="reload" size={13} /> Fix checks
+                </button>
+              ))}
             {opened && stage === 'conflicts' && (
               <button type="button" className="btn small prw-crew" data-tip={`Asks the crew to fix conflicts with ${base}`} onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`)}>
                 <Icon name="git" size={13} /> Fix conflicts
@@ -673,6 +693,12 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
         <div className="prw-meta">
           <span className={'prw-chip ' + stage}><PrWords pr={pr} /></span>
           {am && <span className={'prw-chip ' + (am.paused ? 'fail' : 'auto')}>{autoMergeLabel(am)}</span>}
+          {afLook && (
+            <span className={'prw-chip af-' + afLook.tone} data-tip={afLook.tip}>
+              {fixing && <span className="prw-af-spin" aria-hidden />}
+              {afLook.text}
+            </span>
+          )}
           {pr.branch && <BranchPill branch={pr.branch} base={base} />}
           {d?.commits !== undefined && <span>{d.commits} commit{d.commits === 1 ? '' : 's'}</span>}
           {d?.createdAt && <span>· {ago(d.createdAt)}{d.author ? ` by ${d.author}` : ''}</span>}

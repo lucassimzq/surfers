@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { backdropRef } from './backdrop';
 import type { RecordedCall } from '../shared/types';
 import { addUsage, viewCalls, type CallView, type Part, type Usage } from '../shared/recording';
 import { api } from './api';
@@ -45,7 +46,7 @@ export function Inspector({ projectId, rec, closing, onClose }: { projectId: str
   const total = addUsage(views.map((x) => x.usage));
 
   return (
-    <div className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={backdropRef} className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog setwin insp" role="dialog" aria-modal="true" aria-label="Requests">
         <Glide items="button" current="[aria-current]" className="set-nav insp-calls" role="navigation" aria-label="Calls">
           <h1>Requests</h1>
