@@ -44,6 +44,8 @@ try {
   const bar = page.locator('.findbar');
   await bar.waitFor();
   const input = bar.getByRole('textbox', { name: 'Find on this page' });
+  // The bar focuses its box on the next frame (find.tsx open), so wait a moment for it.
+  await input.evaluate((el) => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   assert.ok(await input.evaluate((el) => el === document.activeElement), 'find box has focus');
   const count = bar.locator('.findbar-n');
 

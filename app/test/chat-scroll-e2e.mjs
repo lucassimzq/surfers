@@ -236,5 +236,6 @@ assert.ok(res.repinnedMaxGap <= 1, `scrolling back to the end follows the end ag
 assert.ok(res.panelNarrows[1] < res.panelNarrows[0] - 200, `the side panel opened and narrowed the chat (${res.panelNarrows.join(' to ')}px)`);
 assert.ok(res.panelMaxGap <= 1, `the side panel opening and closing keeps the end in view (${res.panelMaxGap}px off at worst)`);
 assert.ok(res.gapAfterSend <= 1, `sending goes to the end (${res.gapAfterSend}px off)`);
-assert.ok(res.liveLineHeights.length === 1, `live lines are one line (${res.liveLineHeights.join(', ')}px)`);
+// Task cards and bot-chat threads draw their live line at slightly different sizes; each must stay one line.
+assert.ok(res.liveLineHeights.length >= 1 && res.liveLineHeights.every((h) => h <= 24), `live lines are one line (${res.liveLineHeights.join(', ')}px)`);
 console.log(`Chat keeps its place (${engine}).`);

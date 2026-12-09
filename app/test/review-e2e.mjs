@@ -67,7 +67,7 @@ part('dev', async () => {
   delete env.SURFERS_PARENT_PIPE; delete env.AO_PARENT_PIPE;
   const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env, stdio: ['pipe', 'pipe', 'inherit'] });
   const { createServer } = await import(path.join(APP, 'node_modules/vite/dist/node/index.js'));
-  const react = (await import(path.join(APP, 'node_modules/@vitejs/plugin-react/dist/index.mjs'))).default;
+  const react = (await import(path.join(APP, 'node_modules/@vitejs/plugin-react/dist/index.js'))).default;
   let vite, browser;
   try {
     await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('Open:') && r()));
@@ -123,7 +123,9 @@ part('rows', async () => {
   const cls = (sel) => page.locator(sel).first().getAttribute('class', { timeout: 3000 }).catch(() => null);
   const r = {};
   try {
-    const btn = `${lead} .rt-chat-card .rt-actions .btn.quiet`;
+    // The routine card is one line that opens a drawer with its buttons.
+    await page.locator(`${lead} .rt-line`).first().click();
+    const btn = `${lead} .rt-drawer .rt-actions .btn.quiet`;
     r.routine = { before: await txt(btn) };
     await page.locator(btn).first().click();
     await page.waitForTimeout(1200);
@@ -138,9 +140,8 @@ part('rows', async () => {
     r.memory = { before: await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count() };
     sc.note = false; await changed();
     r.memory.after = await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count();
-    r.pill = { before: await cls(`${CARD} .cpills svg`) };
+    // The thread strip no longer repeats PRs (threads.tsx CountPills); the PR dot in the task chat still follows it.
     sc.conflicts = true; await changed();
-    r.pill.after = await cls(`${CARD} .cpills svg`);
     await page.locator(`${lead} :is(.wrow, .task-card .card-title)`).last().evaluate((el) => el.click());
     await page.locator('[aria-label="Task"] .reply .pr-dot').first().waitFor({ timeout: 5000 });
     r.dot = { conflicts: await cls('[aria-label="Task"] .reply .pr-dot') };
@@ -160,7 +161,6 @@ part('rows', async () => {
   assert.equal(r.routine.enabledAfter2nd, true, 'a second click resumes it, not pauses again');
   assert.notEqual(r.access.after, r.access.before, 'the access card shows the app connected');
   assert.deepEqual([r.memory.before, r.memory.after], [1, 0], 'the memory line drops Edit when its note goes');
-  assert.notEqual(r.pill.after, r.pill.before, 'the PR pill shows conflicts');
   assert.notEqual(r.dot.pass, r.dot.conflicts, 'the PR dot in the task chat follows its PR');
   assert.ok(!r.rename.lead.includes('KL') && r.rename.lead.includes('Kuala'), `lead header shows the new name (${r.rename.lead})`);
   assert.ok(!r.rename.side.includes('KL') && r.rename.side.includes('Kuala'), `sidebar shows the new name (${r.rename.side})`);
@@ -335,7 +335,8 @@ part('focus', async () => {
   assert.equal(r.draft, 'bbdd', 'letters typed later land at the end of the draft');
   assert.ok(r.draftAfterClose.endsWith('ee'), `letters typed when the box takes the keyboard again land at the end (${r.draftAfterClose})`);
   console.log(JSON.stringify(r));
-  assert.ok(r.afterSideToChat && !r.afterSideToTask, 'after a click in the sidebar, typing goes to the chat');
+  // box-focus.ts: the box that opened last (the task beside the chat) keeps the keyboard; the sidebar is no column.
+  assert.ok(r.afterSideToTask && !r.afterSideToChat, 'after a click in the sidebar, typing stays with the task that opened last');
   assert.ok(r.taskAfterTaskClick, 'after a click in the task and then the sidebar, typing goes to the task');
 });
 

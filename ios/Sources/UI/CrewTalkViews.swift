@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One bot asked another a question (ask_crew), as the Mac's CrewTalkCard. In the asking chat it reads "Asked Job
-/// Searcher" on a card; in the asked bot's chat "Aus Migration asked a question", quietly in the middle. A tap opens
+/// Searcher" on a card; in the asked bot's chat "Trip Planner asked a question", quietly in the middle. A tap opens
 /// the question and the answer.
 @MainActor
 struct CrewTalkCard: View {

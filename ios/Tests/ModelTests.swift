@@ -243,7 +243,7 @@ final class ModelTests: XCTestCase {
 
         let sent = try XCTUnwrap(forms.first)
         let q = { (id: String) in sent.spec.questions.first { $0.id == id }! }
-        XCTAssertEqual(Forms.text(q("name"), sent.answers?["name"]), "Sim Zhen Quan, preferred name Lucas (kept your guess)")
+        XCTAssertEqual(Forms.text(q("name"), sent.answers?["name"]), "Tan Wei Ming, preferred name Alex (kept your guess)")
         XCTAssertEqual(Forms.text(q("nzd"), sent.answers?["nzd"]), "NZD 150K to 190K per year")
         XCTAssertEqual(Forms.text(q("notice"), sent.answers?["notice"]), "2 months")
         XCTAssertEqual(Forms.text(q("current"), sent.answers?["current"]), "prefer not to say")

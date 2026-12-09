@@ -120,7 +120,8 @@ try {
     const ws = page.locator('.aw.prw.aw-split');
     await ws.waitFor();
     assert.equal(await page.locator('.fv-dim').count(), 0, 'no sheet over the window');
-    // Beside the chat: the task panel moves left, the workspace on its right.
+    // Beside the chat: the task panel moves left, the workspace on its right (measured once the slide settles).
+    await page.waitForTimeout(500);
     const panelBox = await page.locator('.g-panel.g-promoted').boundingBox();
     const wsBox = await ws.boundingBox();
     assert.ok(wsBox.x >= panelBox.x + panelBox.width - 1, 'workspace sits right of the chat');

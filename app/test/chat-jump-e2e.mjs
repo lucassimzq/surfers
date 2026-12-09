@@ -26,7 +26,7 @@ try {
     res.jumps[`${n + 1}: ${word} (q${i})`] = { soon, later };
   }
   // ⌘F finds words in old messages too, and shows them.
-  await page.locator(sc).click({ position: { x: 40, y: 40 } });
+  await page.locator(sc).click({ position: { x: 40, y: 200 } }) /* the header floats over the chat's top */;
   await page.keyboard.press('Meta+f');
   await page.locator('.findbar input').fill(NEEDLES[150]);
   await page.waitForTimeout(800);

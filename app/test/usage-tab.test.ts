@@ -75,7 +75,7 @@ describe('warnings', () => {
 
 describe('where it went', () => {
   const tok = (n: number, cost?: number) => ({ input: n, cacheWrite: 0, cacheRead: 0, output: 0, ...(cost ? { cost } : {}) });
-  const projects = [{ id: 'p1', name: 'Surfers Dev' }, { id: 'p2', name: 'Kioskuno' }] as Project[];
+  const projects = [{ id: 'p1', name: 'Surfers Dev' }, { id: 'p2', name: 'Acme Shop' }] as Project[];
   const tasks = [{ id: 't1', projectId: 'p1', title: 'Usage tab' }] as Task[];
   const dirs: string[] = [];
   const tmp = () => {
@@ -98,7 +98,7 @@ describe('where it went', () => {
     expect(s.total.cost).toBe(1.5);
     expect(s.byAgent.claude?.input).toBe(4000);
     expect(s.byAgent.codex?.input).toBe(2500);
-    expect(s.crew.map((r) => [r.name, r.tokens.input])).toEqual([['Surfers Dev', 4000], ['Kioskuno', 2500]]);
+    expect(s.crew.map((r) => [r.name, r.tokens.input])).toEqual([['Surfers Dev', 4000], ['Acme Shop', 2500]]);
     expect(s.crew[1].byAgent).toEqual({ codex: 2500 });
     expect(s.tasks).toEqual([expect.objectContaining({ id: 't1', name: 'Usage tab', crew: 'Surfers Dev' })]);
   });

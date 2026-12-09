@@ -13,7 +13,7 @@ describe('form answers', () => {
 
   it('starts from the guesses, and skips what you leave empty', () => {
     const a = answersFrom(spec, {});
-    expect(a.name).toEqual({ status: 'answered', value: 'Sim Zhen Quan, preferred name Lucas', keptGuess: true });
+    expect(a.name).toEqual({ status: 'answered', value: 'Tan Wei Ming, preferred name Alex', keptGuess: true });
     expect(a.address).toEqual({ status: 'answered', value: { street: '', city: 'Kuala Lumpur', state: '', postcode: '' }, keptGuess: true });
     expect(a.phone).toEqual({ status: 'unanswered' });
   });
@@ -47,7 +47,7 @@ describe('form answers', () => {
     const text = messageFor(spec, first);
     expect(text).toMatch(/^The owner answered your form "A few details before I fill the forms"/);
     expect(text).toContain('3. Phone number: +60 12-345 6789');
-    expect(text).toContain('1. Name on forms: Sim Zhen Quan, preferred name Lucas (kept your guess)');
+    expect(text).toContain('1. Name on forms: Tan Wei Ming, preferred name Alex (kept your guess)');
     expect(text).toContain('"phone":{"status":"answered","value":"+60 12-345 6789"}');
     const second = answersFrom(spec, { phone: { value: '+60 11' } });
     const changed = messageFor(spec, second, first);
