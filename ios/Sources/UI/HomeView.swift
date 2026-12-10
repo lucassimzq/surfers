@@ -52,6 +52,8 @@ struct HomeView: View {
     /// The path was just set by a notification: it opens exactly that screen, not the task last open there.
     @State private var followed = false
     @State private var router = HomeRouter()
+    /// The placeholder rows have shown for a few seconds with no state: a load that failed is said now (HomeLoadFailed).
+    @State private var waited = false
 
     struct TasksOf: Identifiable { let id: String }
 
@@ -61,7 +63,6 @@ struct HomeView: View {
     }
 
     var body: some View {
-        @Bindable var store = store
         let _ = router.bind(path: $path, tasksOf: $tasksOf)
         NavigationStack(path: $path) {
             home
@@ -72,16 +73,19 @@ struct HomeView: View {
                     // Our own glass circle, the same size as +'s: the toolbar's own glass hugged the face as a wide capsule.
                     ToolbarItem(placement: .topBarLeading) { youMenu }.ownBackground()
                     ToolbarItem(placement: .topBarTrailing) {
+                        // Always opens: out of reach, or with nobody to group yet, its rows say why they wait. Greyed
+                        // out with no word, it looked broken.
                         Menu {
-                            Button("New crew member", systemImage: "face.smiling") { making = .bot }
-                            Button("New group", systemImage: "person.3") { making = .group }
-                                .disabled(store.live.projects.isEmpty)
+                            if store.reach == .live {
+                                newRows(live: true)
+                            } else {
+                                Section(HomeWords.needsDesktop(store.macName, connecting: store.reach == .connecting)) { newRows(live: false) }
+                            }
                         } label: {
                             Image(systemName: "plus").fontWeight(.semibold)
                         }
                         .tint(Theme.ink)
                         .accessibilityLabel("New")
-                        .disabled(store.reach != .live)
                     }
                 }
             .navigationDestination(for: Route.self) { route in
@@ -104,6 +108,7 @@ struct HomeView: View {
             .sheet(isPresented: $showMac) { SettingsSheet() }
             .sheet(isPresented: Binding(get: { searching && !HomeSearch.inline }, set: { searching = $0 })) {
                 SearchSheet { go($0) }
+                    .notices()
             }
             .sheet(item: $making) { kind in
                 switch kind {
@@ -135,7 +140,9 @@ struct HomeView: View {
         .environment(\.replaceTop, router.replaceTop)
         // The open artifact floats over everything, full screen or small, so you can chat while it's open.
         .overlay { ArtifactLayer() }
-        .overlay(alignment: .bottom) { NoticeBar(text: $store.notice) }
+        // Signing out from the menu takes a call or two: said, and nothing else takes a tap meanwhile.
+        .overlay { if store.leaving { Leaving() } }
+        .overlay(alignment: .bottom) { NoticeBar() }
         // Notifications: registers when they're on. The asking is the primer's, before Home (NotifyPrimerView).
         .task { await AppDelegate.start() }
         // What you shared to Surfers from other apps since it was last open.
@@ -160,6 +167,17 @@ struct HomeView: View {
         }
         .onChange(of: store.openTarget) { follow() }
         .onChange(of: store.loaded) { follow() }
+    }
+
+    /// The + menu's rows. Out of reach they wait, under a line that says why (the section's title).
+    @ViewBuilder private func newRows(live: Bool) -> some View {
+        Button("New crew member", systemImage: "face.smiling") { making = .bot }
+            .disabled(!live)
+        Button { making = .group } label: {
+            Label("New group", systemImage: "person.3")
+            if live, store.live.projects.isEmpty { Text(HomeWords.groupNeedsCrew) }
+        }
+        .disabled(!live || store.live.projects.isEmpty)
     }
 
     /// Home's list, or Search's results over it while you search (iOS 26: the field is at the bottom of Home itself).
@@ -222,8 +240,18 @@ struct HomeView: View {
                 if store.loaded || store.reach != .down { hero }
                 if !store.needsYou.isEmpty { NeedsYouCards(open: { path = store.path(toTask: $0.id, project: $0.projectId) }) }
                 if !store.loaded && store.reach != .down {
-                    FoamRows()
-                        .transition(.opacity)
+                    if HomeWords.showsLoadFailure(failed: store.loadFailed, waited: waited) {
+                        HomeLoadFailed(why: store.loadFailed ?? "")
+                            .transition(.opacity)
+                    } else {
+                        FoamRows()
+                            .transition(.opacity)
+                            // A few seconds of rows first: a first try that failed is often followed by one that works.
+                            .task {
+                                try? await Task.sleep(for: .seconds(HomeWords.loadPatience))
+                                if !Task.isCancelled { waited = true }
+                            }
+                    }
                 }
                 if !store.loaded && store.reach == .down {
                     MacAsleep()
@@ -247,6 +275,8 @@ struct HomeView: View {
         }
         .surfRefresh { await store.refresh() }
         .animation(.easeOut(duration: 0.25), value: store.loaded)
+        .animation(.easeOut(duration: 0.25), value: HomeWords.showsLoadFailure(failed: store.loadFailed, waited: waited))
+        .onChange(of: store.loaded) { if store.loaded { waited = false } }
     }
 
     private func stillThere(_ route: Route?) -> Bool {
@@ -1018,39 +1048,59 @@ struct HomeSearch: ViewModifier {
     }
 }
 
-/// A short line at the bottom when something failed. Goes away on its own.
+/// The short line at the bottom: what just happened, or why something failed (a warning mark before the words).
+/// Goes away on its own. With Undo, it carries the button.
+@MainActor
 struct NoticeBar: View {
-    @Binding var text: String?
+    @Environment(AppStore.self) private var store
 
     var body: some View {
-        if let text {
-            Text(text)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.onInk)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .multilineTextAlignment(.center)
-                .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
-                .padding(.horizontal, 16)
-                // Over the floating tab bar and a chat's message box, not on top of them.
-                .padding(.bottom, Self.lift)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .task(id: text) {
-                    try? await Task.sleep(for: .seconds(Self.seconds(text)))
-                    withAnimation { self.text = nil }
+        if let notice = store.shown {
+            HStack(spacing: 10) {
+                if let symbol = notice.symbol {
+                    Image(systemName: symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.onInk)
+                        .accessibilityHidden(true)
                 }
-                .onTapGesture { withAnimation { self.text = nil } }
-                .accessibilityHint("Tap to dismiss")
+                Text(notice.text)
+                    .font(.subheadline.weight(.medium))
+                    .multilineTextAlignment(notice.symbol == nil && notice.undo == nil ? .center : .leading)
+                if let undo = notice.undo {
+                    Button("Undo") {
+                        undo()
+                        withAnimation { store.notice = nil }
+                    }
+                    .font(.subheadline.weight(.bold))
+                    .frame(minHeight: Theme.hit)
+                    .contentShape(Rectangle())
+                    .padding(.vertical, -11)
+                }
+            }
+            .foregroundStyle(Theme.onInk)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+            .padding(.horizontal, 16)
+            // Over the floating tab bar and a chat's message box, not on top of them.
+            .padding(.bottom, Self.lift)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .task(id: notice.id) {
+                try? await Task.sleep(for: .seconds(Notice.seconds(notice.text, undo: notice.undo != nil)))
+                // Only this line: a newer one has its own time.
+                if !Task.isCancelled, store.shown?.id == notice.id { withAnimation { store.notice = nil } }
+            }
+            .onTapGesture { withAnimation { store.notice = nil } }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(notice.kind == .error ? "Error: \(notice.text)" : notice.text)
+            .accessibilityHint("Tap to dismiss")
         }
     }
 
     /// Room for the tab bar (or a chat's message box) under it.
     static let lift: CGFloat = 76
 
-    /// Long enough to read: 4 seconds, and a second more for each 15 characters past 40, up to 10.
-    static func seconds(_ text: String) -> Double {
-        min(10, 4 + Double(max(0, text.count - 40)) / 15)
-    }
+    nonisolated static func seconds(_ text: String) -> Double { Notice.seconds(text) }
 }
 
 
@@ -1058,9 +1108,6 @@ struct NoticeBar: View {
 @MainActor
 struct MacAsleep: View {
     @Environment(AppStore.self) private var store
-    @State private var trying = false
-    /// What the last Try again found.
-    @State private var result: String?
     /// "MacBook Pro is asleep", or "Your Mac is asleep" when its name isn't known (sentence case, not "your Mac").
     static func headline(_ name: String?) -> String {
         guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "Your \(Desktop.word) is asleep" }
@@ -1070,6 +1117,11 @@ struct MacAsleep: View {
     /// How long Try again waits for the Mac before saying it didn't answer.
     static let patience: TimeInterval = 8
 
+    /// Whether Try again's wait is over: the Mac answered, or the patience ran out.
+    static func waitOver(reach: AppStore.Reach, waited: TimeInterval) -> Bool {
+        reach == .live || waited >= patience
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "moon.zzz").font(.system(size: 34)).foregroundStyle(Theme.ink3)
@@ -1078,8 +1130,30 @@ struct MacAsleep: View {
                 .font(.callout)
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
+            MacRetry()
+                .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 32)
+        .padding(.top, 40)
+    }
+}
+
+/// Try again for a Mac that can't be reached, on Home and in Settings: a spinner while it really checks (up to
+/// MacAsleep.patience), then what it found. One view, so both places behave the same.
+@MainActor
+struct MacRetry: View {
+    @Environment(AppStore.self) private var store
+    var wide = false
+    @State private var trying = false
+    /// What the last Try again found.
+    @State private var result: String?
+
+    var body: some View {
+        VStack(spacing: 10) {
             if let result {
                 Text(result).font(.footnote).foregroundStyle(Theme.ink3).multilineTextAlignment(.center)
+                    .frame(maxWidth: wide ? .infinity : nil)
             }
             Button {
                 trying = true
@@ -1088,7 +1162,7 @@ struct MacAsleep: View {
                 Task { @MainActor in
                     // Until the Mac answers or it is clear it won't: the spinner follows the real check.
                     let start = Date()
-                    while store.reach != .live, Date().timeIntervalSince(start) < Self.patience {
+                    while !MacAsleep.waitOver(reach: store.reach, waited: Date().timeIntervalSince(start)) {
                         try? await Task.sleep(for: .milliseconds(250))
                     }
                     trying = false
@@ -1097,13 +1171,83 @@ struct MacAsleep: View {
             } label: {
                 if trying { ProgressView().tint(Theme.onInk) } else { Text("Try again") }
             }
+            .buttonStyle(InkButton(wide: wide))
+            .disabled(trying)
+        }
+    }
+}
+
+/// Home when the Mac is there but its state didn't load (the call failed, or it answered in a way this app can't
+/// read): why, and Try again. The placeholder rows used to go on forever with no word.
+@MainActor
+struct HomeLoadFailed: View {
+    @Environment(AppStore.self) private var store
+    let why: String
+    @State private var trying = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 30)).foregroundStyle(Theme.ink3)
+            Text(HomeWords.loadFailed(store.macName)).font(.headline).multilineTextAlignment(.center)
+            if !why.isEmpty {
+                Text(why).font(.callout).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
+            }
+            Button {
+                trying = true
+                Task { @MainActor in
+                    await store.refresh()
+                    trying = false
+                }
+            } label: {
+                if trying { ProgressView().tint(Theme.onInk) } else { Text("Try again") }
+            }
             .buttonStyle(InkButton())
+            .disabled(trying)
             .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 32)
         .padding(.top, 40)
     }
+}
+
+/// Over Home while you are being signed out: nothing takes a tap, and it says what is happening.
+struct Leaving: View {
+    var body: some View {
+        ZStack {
+            Theme.bg.opacity(0.6).ignoresSafeArea()
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Signing out…").font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(Theme.raised, in: Capsule())
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Home's words and rules that have no view of their own, so they can be tested.
+enum HomeWords {
+    /// How long the placeholder rows show before a failed load is said.
+    static let loadPatience: TimeInterval = 4
+
+    /// Whether Home says its state didn't load: a try failed, and the rows have had their few seconds.
+    static func showsLoadFailure(failed: String?, waited: Bool) -> Bool {
+        failed != nil && waited
+    }
+
+    /// "Couldn't load from MacBook Pro", or "from your Mac" when its name isn't known.
+    static func loadFailed(_ macName: String) -> String { "Couldn't load from \(macName)" }
+
+    /// Over the + menu's rows while the Mac is out of reach, or not reached yet.
+    static func needsDesktop(_ macName: String, connecting: Bool = false) -> String {
+        connecting ? "Connecting to \(macName)…" : "Needs \(macName) awake"
+    }
+
+    /// Under New group with no crew member to put in one.
+    static let groupNeedsCrew = "Add a crew member first"
 }
 
 /// Home with nothing on it yet: what a bot is, and a button to make one.

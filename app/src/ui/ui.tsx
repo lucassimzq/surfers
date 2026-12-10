@@ -5,7 +5,7 @@ import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { D, EASE, Glide, reduced, usePresence } from './motion';
-import { copyText, onMenu, quoteInReply } from './menu';
+import { confirmFirst, copyText, copyToast, onMenu, quoteInReply } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
@@ -421,8 +421,8 @@ function MdDiv({ node: _n, className, children, ...rest }: Tag<'div'>) {
         const el = e.currentTarget;
         const part = el.innerText.trim();
         onMenu(() => [
-          { label: 'Copy this part', run: () => void copyText(part) },
-          { label: 'Copy whole reply', run: () => void copyText(plainReply(text)) },
+          { label: 'Copy this part', run: () => void copyToast(part) },
+          { label: 'Copy whole reply', run: () => void copyToast(plainReply(text), 'Reply copied') },
           '-',
           { label: 'Quote in reply', run: () => quoteInReply(part, el) },
         ])(e);
@@ -480,7 +480,7 @@ function MdLink({ href, children }: Tag<'a'>) {
           { label: 'Open in another app', run: () => onFile(href, 'open') },
           { label: SHOW_IN_FINDER, run: () => onFile(href, 'reveal') },
           '-',
-          { label: 'Copy path', run: () => void copyText(href) },
+          { label: 'Copy path', run: () => void copyToast(href, 'Path copied') },
         ])}
       >
         {children}
@@ -506,7 +506,7 @@ function MdPre({ children }: Tag<'pre'>) {
       ref={ref}
       onContextMenu={(e) => {
         const code = codeOf(e.currentTarget);
-        onMenu(() => [{ label: 'Copy code', run: () => void copyText(code) }])(e);
+        onMenu(() => [{ label: 'Copy code', run: () => void copyToast(code, 'Code copied') }])(e);
       }}
     >
       {children}
@@ -629,6 +629,10 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions }: { 
             </button>
           );
         })}
+        {/* A card that can't be answered any more says why, so greyed options don't look broken. */}
+        {state && state.kind !== 'open' && sent < 0 && (
+          <div className="choose-note">{state.kind === 'answered' ? 'You replied instead' : 'Passed over: a newer question took its place'}</div>
+        )}
       </nav>
       {open && many && last && count > 0 && (
         <div className="choose-send">
@@ -686,7 +690,7 @@ export function LinkMenu({ href, onLink, children }: { href: string; onLink: (ur
           { label: 'Open in the sandbox', run: () => onLink(href, 'here') },
           { label: 'Open in your browser', run: () => onLink(href, 'external') },
           '-',
-          { label: 'Copy link', run: () => void copyText(href) },
+          { label: 'Copy link', run: () => void copyToast(href, 'Link copied') },
         ])}
       >
         {children}
@@ -1059,8 +1063,25 @@ export function Composer({
   const uploading = files.some((f) => f.state === 'uploading');
   const ready = files.filter((f) => f.state === 'ready');
   const canSend = !disabled && !uploading && (!!text.trim() || ready.length > 0);
-  const send = async () => {
+  const send = async (withoutFailed = false) => {
     if (!canSend) return;
+    // A file that didn't attach would be left out without a word: ask first.
+    const failed = files.filter((f) => f.state === 'failed');
+    if (failed.length && !withoutFailed) {
+      const one = failed.length === 1;
+      return confirmFirst({
+        title: one ? '1 file didn’t attach' : `${failed.length} files didn’t attach`,
+        body: (
+          <>
+            {failed.map((f) => <span key={f.key} style={{ display: 'block' }}><b>{f.name}</b>: {f.error || 'Could not attach'}</span>)}
+            <span style={{ display: 'block', marginTop: 8 }}>Send the message without {one ? 'it' : 'them'}, or cancel and attach {one ? 'it' : 'them'} again.</span>
+          </>
+        ),
+        action: one ? 'Send without it' : 'Send without them',
+        calm: true,
+        run: async () => void send(true),
+      });
+    }
     const before = getDraft(draftKey);
     const t = text.trim();
     if (t) rememberSent(draftKey, t);
@@ -1283,9 +1304,17 @@ export function Composer({
       <Icon name="stop" size={20} />
     </button>
   ) : (
-    <button className="send" aria-label={busy ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && canSend ? 'Queue for next turn' : undefined} onClick={() => void send()}>
-      <Icon name="up" size={16} sw={1.9} />
-    </button>
+    <>
+      {/* Still running while you type: Stop stays in reach, quieter, beside Send (as on the iPhone). */}
+      {!!busy && !!onStop && !disabled && (
+        <button type="button" className="send is-stop quiet" aria-label="Stop" data-tip="Stop" onClick={onStop}>
+          <Icon name="stop" size={20} />
+        </button>
+      )}
+      <button className="send" aria-label={busy ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => void send()}>
+        <Icon name="up" size={16} sw={1.9} />
+      </button>
+    </>
   );
   // Clicking anywhere on the composer card (padding, empty toolbar gap, around the field) focuses the editor.
   // Clicks directly inside .rich keep ProseMirror's own caret/selection handling; buttons and popups stay interactive.
@@ -1377,7 +1406,7 @@ export function MessageActions({ text, at, onInspect, thread }: { text: string; 
         <Icon name={copied ? 'check' : 'copy'} size={16} sw={copied ? 1.8 : 1.5} />
       </button>
       <span className="sep" aria-hidden="true" />
-      <button type="button" tabIndex={-1} aria-label="Quote" data-tip="Quote" onClick={(e) => quoteInReply(plainReply(text), e.currentTarget)}>
+      <button type="button" tabIndex={-1} aria-label="Quote in reply" data-tip="Quote in reply" onClick={(e) => quoteInReply(plainReply(text), e.currentTarget)}>
         <Icon name="quote" size={16} />
       </button>
       {thread && <span className="sep" aria-hidden="true" />}

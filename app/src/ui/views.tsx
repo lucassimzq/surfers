@@ -12,7 +12,7 @@ import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
-import { confirmFirst, copyText, onMenu, openMenu, toast, type MenuItem } from './menu';
+import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
 import { Glide, reduced, useAutoHeight, usePresence } from './motion';
 import { RunBlock, runShowsAtEnd } from './runs';
 import { leadUnread } from '../shared/unread';
@@ -281,7 +281,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           busy={project.leadBusy}
           onSendNow={(id) => void ctx.run(() => api('POST', `/api/queued/${id}/send-now`))}
           onEdit={async (id, text) => { await ctx.run(() => api('PATCH', `/api/queued/${id}`, { text })); }}
-          onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then(() => toast('Removed from queue'))}
+          onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then((ok) => ok && toast('Removed from queue'))}
           onResume={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/queue/resume`))}
         />
         <Composer
@@ -1643,7 +1643,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (stepInRun ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined)) : undefined} notes={prog.notes.get(m.id)} /> : null
+                m.run ? <RunBlock key={m.id} run={m.run} project={project} waiting={!!t.question} liveNote={m.run.live ? (t.question ? 'Waiting for your answer' : stepInRun ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined)) : undefined} notes={prog.notes.get(m.id)} /> : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1698,7 +1698,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             busy={t.busy || t.status === 'working'}
             onSendNow={(id) => void ctx.run(() => api('POST', `/api/queued/${id}/send-now`))}
             onEdit={async (id, text) => { await ctx.run(() => api('PATCH', `/api/queued/${id}`, { text })); }}
-            onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then(() => toast('Removed from queue'))}
+            onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then((ok) => ok && toast('Removed from queue'))}
             onResume={() => void ctx.run(() => api('POST', `/api/tasks/${t.id}/queue/resume`))}
           />
           <Composer
@@ -2316,7 +2316,7 @@ export function taskMenu(ctx: Ctx, t: Task, plain = false): MenuItem[] {
     // A plain chat has no task to open; its steps are still there for the curious.
     { label: plain ? 'Show the steps' : 'Open', run: () => ctx.openTask(t.id, plain ? { steps: true } : undefined) },
     '-',
-    ...(t.worktrees.length ? [{ label: 'Copy branch name', run: () => void copyText(live?.branch || t.worktrees.find((w) => !w.inPlace)?.branch || t.branch) }] : []),
+    ...(t.worktrees.length ? [{ label: 'Copy branch name', run: () => void copyToast(live?.branch || t.worktrees.find((w) => !w.inPlace)?.branch || t.branch, 'Branch name copied') }] : []),
     ...(hasFolder ? [{ label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
     // Was under the branch chip in the task header, which now shows the task's pull requests.
     ...(live ? [{ label: 'Open in VS Code', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/editor`, { folder: live.folderName })) }] : []),

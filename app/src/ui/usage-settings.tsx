@@ -5,6 +5,7 @@ import type { SpendRow, UsageSpend } from '../shared/usage-spend';
 import type { Ctx } from './App';
 import { api } from './api';
 import { AgentMark, useAgents } from './agents';
+import { LoadFailed, useLoaded } from './load-failed';
 import { Icon } from './ui';
 import { useNow } from './usage';
 import { CLOSE_PCT, HOUR, cardState, hasPlan, metersOf, runsOutAt, usageAlerts, type Meter } from '../shared/usage-view';
@@ -123,7 +124,7 @@ function Split({ by }: { by: SpendRow['byAgent'] }) {
 
 const TOP = 6;
 
-function WhereItWent({ spend }: { spend: UsageSpend | null }) {
+function WhereItWent({ spend, failed, loading, onRetry }: { spend: UsageSpend | null; failed?: string; loading?: boolean; onRetry: () => void }) {
   const [by, setBy] = useState<'crew' | 'task'>('crew');
   const rows = spend ? (by === 'crew' ? spend.crew : spend.tasks) : [];
   const shown = rows.slice(0, TOP);
@@ -145,7 +146,9 @@ function WhereItWent({ spend }: { spend: UsageSpend | null }) {
           ))}
         </span>
       </div>
-      {!spend ? (
+      {!spend && failed ? (
+        <LoadFailed what="where your tokens went" error={failed} loading={loading} onRetry={onRetry} />
+      ) : !spend ? (
         <div className="group"><div className="grow"><span className="frow-name"><span>Adding it up…</span></span></div></div>
       ) : !rows.length ? (
         <div className="group">
@@ -199,17 +202,11 @@ export function UsageSettings({ ctx }: { ctx: Ctx }) {
   const now = useNow();
   // Loading the AIs also asks each one for fresh plan numbers (at most once a minute, GET /api/agents).
   const { view } = useAgents();
-  const [spend, setSpend] = useState<UsageSpend | null>(null);
+  const { data: spend, error: spendError, loading: spendLoading, reload: loadSpend } = useLoaded(() => api<UsageSpend>('GET', '/api/usage/spend?days=7'));
   useEffect(() => {
-    let live = true;
-    const load = () => api<UsageSpend>('GET', '/api/usage/spend?days=7').then((s) => live && setSpend(s)).catch(() => undefined);
-    void load();
-    const t = setInterval(load, 60_000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, []);
+    const t = setInterval(() => void loadSpend(), 60_000);
+    return () => clearInterval(t);
+  }, [loadSpend]);
   const usage = ctx.snap.usage || {};
   const views = new Map((view?.agents || []).map((a) => [a.id, a]));
   const connected = (Object.keys(AGENTS) as AgentId[]).filter((a) => (view ? views.get(a)?.ready || views.get(a)?.plan || views.get(a)?.key : hasPlan(usage[a])));
@@ -257,7 +254,7 @@ export function UsageSettings({ ctx }: { ctx: Ctx }) {
                 {quiet.map((a) => <QuietCard key={a} agent={a} view={views.get(a)} spend={spend || undefined} />)}
               </div>
             </div>
-            <WhereItWent spend={spend} />
+            <WhereItWent spend={spend} failed={spend ? undefined : spendError} loading={spendLoading} onRetry={() => void loadSpend()} />
           </>
         )}
       </div>

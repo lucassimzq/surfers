@@ -109,6 +109,17 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     key('back', 'Back to the chat', keys('⌘['), 'close task thread', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', [cmdKey]: true, bubbles: true }))));
     key('side', 'Fold or open the sidebar', keys('⌘\\'), 'collapse hide show narrow faces', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', [cmdKey]: true, bubbles: true }))));
     key('settings', 'Settings', keys('⌘,'), 'preferences', () => ctx.openSettings());
+    // Sent to the page, not the window: ⌘I is caught on the way down and must not also be heard on the way back up.
+    const press = (k: string, code: string, to: EventTarget = window) => afterClose(() => to.dispatchEvent(new KeyboardEvent('keydown', { key: k, code, [cmdKey]: true, bubbles: true })));
+    key('details', 'Open or close Details', keys('⌘I'), 'side panel crew member group settings info', () => press('i', 'KeyI', document.body));
+    if (project) {
+      const n = panelTabs(project).length;
+      key('tabs', 'Side panel tabs, in order', `${keys('⌘1')} – ${keys('⌘' + n)}`, 'details board computer panel switch', () => press('1', 'Digit1'));
+    }
+    key('attach', 'Attach files', keys('⌘U'), 'upload file image paperclip', () => press('u', 'KeyU'));
+    key('again', 'Open Find, then step to the next or previous match', `${keys('⌘G')} · ${keys('⇧⌘G')}`, 'search step result', () => press('f', 'KeyF'));
+    key('undo', 'Undo the last removal', keys('⌘Z'), 'take back restore', () => press('z', 'KeyZ'));
+    key('delete', 'Delete the sidebar row you have selected (shown here as a reminder)', keys('⌘⌫'), 'remove confirm', () => undefined);
     return out;
   }, [project, view]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);

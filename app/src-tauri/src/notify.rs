@@ -18,9 +18,10 @@ use objc2_foundation::{NSArray, NSDictionary, NSError, NSSet, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction, UNNotificationActionOptions,
     UNNotificationCategory, UNNotificationCategoryOptions, UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
-    UNNotificationRequest, UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNAuthorizationStatus, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use serde_json::Value;
+use std::ptr::NonNull;
 
 /// Where a pressed button goes: the "Action: …" line for the sidecar, and whether the window should come forward.
 type OnAction = Box<dyn Fn(String, bool) + Send + Sync>;
@@ -89,6 +90,30 @@ pub fn setup(on_action: OnAction) {
     // The center only keeps a weak reference; the delegate lives as long as the app.
     std::mem::forget(delegate);
     READY.store(true, Ordering::SeqCst);
+    report_status();
+}
+
+/// Tells the sidecar whether macOS lets Surfers notify, as "Notifications: {"status":"granted|denied|unset"}",
+/// so Settings can say when its switches are on but nothing can arrive. Asked at start, after the permission
+/// question is answered, and whenever the window comes forward (you may have just changed it in System Settings).
+pub fn report_status() {
+    if !READY.load(Ordering::SeqCst) {
+        return;
+    }
+    let done = RcBlock::new(|settings: NonNull<UNNotificationSettings>| {
+        let status = unsafe { settings.as_ref() }.authorizationStatus();
+        let word = if status == UNAuthorizationStatus::Denied {
+            "denied"
+        } else if status == UNAuthorizationStatus::NotDetermined {
+            "unset"
+        } else {
+            "granted"
+        };
+        if let Some(f) = ON_ACTION.get() {
+            f(format!("Notifications: {{\"status\":\"{word}\"}}\n"), false);
+        }
+    });
+    UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&done);
 }
 
 /// "Notify: {json}" from the sidecar. The first one asks macOS for permission, then shows.
@@ -112,6 +137,7 @@ pub fn show(json: &str) {
                 add(&note, &first);
             }
         }
+        report_status();
     });
     UNUserNotificationCenter::currentNotificationCenter()
         .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge, &answered);

@@ -26,6 +26,9 @@ struct PendingFile: Identifiable {
     /// Raw text when this chip came from a long paste, so "Inline" can put it back in the box.
     var snippet: String? = nil
     var state: State = .uploading
+    /// The file itself, kept only while its upload failed, so Retry can send it again. Nil for one over a limit:
+    /// trying again wouldn't change that.
+    var source: PickedFile? = nil
 
     var isVideo: Bool { mime.hasPrefix("video/") }
     var attachment: Attachment? { if case .ready(let a) = state { return a } else { return nil } }
@@ -97,6 +100,10 @@ extension AppStore {
             draftFiles[key, default: []].append(p)
             if p.uploading { upload(f, as: p.id, to: key, project: project) }
         }
+        // One buzz for a pick with files over a limit, which fail before any upload.
+        if draftFiles[key]?.suffix(picked.count).contains(where: { $0.error != nil }) == true {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
     }
 
     /// Adds a chip at once for each thing still being read, so a paste or a pick shows right away, then reads them
@@ -123,6 +130,7 @@ extension AppStore {
                 guard draftFiles[key]?.contains(where: { $0.id == id }) == true else { return }
                 guard let (f, preview) = read else {
                     update(key, id) { $0.reading = false; $0.name = $0.name.isEmpty ? "File" : $0.name; $0.state = .failed("Couldn't read it. Try picking it again.") }
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
                     return
                 }
                 update(key, id) {
@@ -134,16 +142,19 @@ extension AppStore {
                     $0.snippet = f.snippet
                     if f.size > AttachLimits.maxFile { $0.state = .failed("Bigger than \(AttachLimits.maxFile / 1024 / 1024) MB.") }
                 }
+                if f.size > AttachLimits.maxFile { UINotificationFeedbackGenerator().notificationOccurred(.error) }
                 if f.size <= AttachLimits.maxFile { upload(f, as: id, to: key, project: project) }
             })
         }
         return tasks
     }
 
-    /// Sends one file of the draft to your computer, with how far it is on its chip.
+    /// Sends one file of the draft to your computer, with how far it is on its chip. A failure says why in words that
+    /// say what to fix (MacAPI.why), buzzes, and keeps the file so Retry can send it again.
     private func upload(_ f: PickedFile, as id: UUID, to key: String, project: String) {
         guard let api else {
-            update(key, id) { $0.state = .failed("Can't reach your \(Desktop.word)") }
+            update(key, id) { $0.state = .failed("Can't reach your \(Desktop.word)"); $0.source = f }
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
         Task { @MainActor in
@@ -151,11 +162,24 @@ extension AppStore {
                 let att = try await api.upload(project: project, name: f.name, mime: f.mime, data: f.data) { [weak self] part in
                     self?.update(key, id) { if $0.uploading { $0.sent = part } }
                 }
-                update(key, id) { $0.state = .ready(att) }
+                update(key, id) { $0.state = .ready(att); $0.source = nil }
             } catch {
-                update(key, id) { $0.state = .failed(error.localizedDescription) }
+                update(key, id) { $0.state = .failed(why(error)); $0.source = f }
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
         }
+    }
+
+    /// Retry on a file that didn't attach: uploads it again, in place.
+    func retryFile(_ id: UUID, in key: String, project: String) {
+        guard let f = draftFiles[key]?.first(where: { $0.id == id }), f.error != nil, let source = f.source else { return }
+        update(key, id) { $0.state = .uploading; $0.sent = nil }
+        upload(source, as: id, to: key, project: project)
+    }
+
+    /// Retry on Send's question: every file in the box that didn't attach and can be tried again.
+    func retryFiles(in key: String, project: String) {
+        for f in draftFiles[key] ?? [] where f.error != nil && f.source != nil { retryFile(f.id, in: key, project: project) }
     }
 
     /// The x on a file in the message box.
@@ -466,6 +490,8 @@ struct UploadRing: View {
 struct PendingFilesRow: View {
     @Environment(AppStore.self) private var store
     let draftKey: String
+    /// Where the files go, for Retry on one that didn't attach.
+    var projectId: String? = nil
 
     var body: some View {
         let files = store.draftFiles[draftKey] ?? []
@@ -476,6 +502,7 @@ struct PendingFilesRow: View {
                     ForEach(files) { f in
                         PendingChip(
                             file: f,
+                            retry: f.error != nil && f.source != nil ? projectId.map { p in { store.retryFile(f.id, in: draftKey, project: p) } } : nil,
                             onInline: f.snippet != nil ? { withAnimation(.snappy) { store.inlineSnippet(f.id, from: draftKey) } } : nil,
                             remove: { withAnimation(.snappy) { store.dropFile(f.id, from: draftKey) } }
                         )
@@ -495,6 +522,8 @@ struct PendingFilesRow: View {
 @MainActor
 private struct PendingChip: View {
     let file: PendingFile
+    /// Uploads it again. Nil when it attached, or when trying again can't help (over a limit).
+    var retry: (() -> Void)? = nil
     var onInline: (() -> Void)? = nil
     let remove: () -> Void
     @State private var why = false
@@ -534,6 +563,7 @@ private struct PendingChip: View {
             }
             .onTapGesture { if file.error != nil { why = true } }
             .alert("Couldn't attach \(file.name)", isPresented: $why) {
+                if let retry { Button("Retry", action: retry) }
                 Button("Remove", role: .destructive, action: remove)
                 Button("Keep", role: .cancel) {}
             } message: {
@@ -556,7 +586,15 @@ private struct PendingChip: View {
                 .frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                 .overlay {
-                    if file.isVideo {
+                    if file.error != nil {
+                        // A picture has no line of words under it: a red mark in its middle says it didn't attach.
+                        Image(systemName: "exclamationmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Theme.bg)
+                            .frame(width: 24, height: 24)
+                            .background(Theme.del, in: Circle())
+                            .overlay { Circle().stroke(Theme.bg, lineWidth: 2) }
+                    } else if file.isVideo {
                         Image(systemName: "play.fill")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
@@ -564,7 +602,8 @@ private struct PendingChip: View {
                             .background(.black.opacity(0.55), in: Circle())
                     }
                 }
-                .accessibilityLabel(file.name)
+                .accessibilityLabel(file.error != nil ? "\(file.name), couldn't attach" : file.name)
+                .accessibilityHint(file.error != nil ? "Tap for why" : "")
         } else {
             HStack(spacing: 10) {
                 Image(systemName: file.isVideo ? "video" : "doc")

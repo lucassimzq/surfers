@@ -16,7 +16,7 @@ import { BackButton, BoardList, resolveTask } from './views';
 import { PanelId, ProjectSettings } from './details';
 import { ComputerPane } from './pane';
 import { LiveChip } from './threads';
-import { drag } from './platform';
+import { drag, keys } from './platform';
 
 /*
  * The window's frame (decisions.md, "Cleaner Mac layout"): the header with the name pill in the middle of the sheet,
@@ -210,7 +210,7 @@ export function SidePanel(props: {
           <>
             <PanelId ctx={ctx} project={project} line={line} />
             <Glide items="button" className="panel-tabs" role="tablist" aria-label="Panel sections">
-              {tabs.map((t) => {
+              {tabs.map((t, i) => {
                 const fresh = t !== tab && unseenIn(ctx, project, t);
                 return (
                   <button
@@ -221,6 +221,7 @@ export function SidePanel(props: {
                     aria-controls="pn-body"
                     className={fresh ? 'has-new' : undefined}
                     data-computer-button={t === 'computer' ? '' : undefined}
+                    data-tip={`${TAB_LABEL[t]}  ${keys('⌘' + (i + 1))}`}
                     onClick={() => props.onTab(t)}
                   >
                     {TAB_LABEL[t]}

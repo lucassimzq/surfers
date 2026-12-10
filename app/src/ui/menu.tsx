@@ -69,6 +69,16 @@ export function setToaster(t: Toaster) {
 export function toast(text: string) {
   toaster.show(text);
 }
+/** A failure: red, stays until closed, and its words can be selected and copied. */
+export function toastError(text: string) {
+  toaster.show(text, { error: true });
+}
+/** Copies and says so, so no copy is silent. Says it failed when the clipboard refuses. */
+export async function copyToast(text: string, said = 'Copied') {
+  const ok = await copyText(text);
+  ok ? toast(said) : toastError('Couldn’t copy');
+  return ok;
+}
 
 let lastUndo: { id: number; undo: () => void } | null = null;
 
@@ -164,6 +174,20 @@ export function MenuHost() {
     return () => document.removeEventListener('contextmenu', onCtx);
   }, []);
 
+  // The Menu key, or Shift+F10, opens the focused row's menu from the keyboard, at the row's middle.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return;
+      const el = document.activeElement;
+      if (!(el instanceof HTMLElement) || el === document.body || el.closest('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   // ⌘Z takes back the last small removal while its toast still shows. Text boxes keep their own undo.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -198,7 +222,11 @@ export function MenuHost() {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        return closeMenu();
+        // Escape hands the keyboard back to the row the menu was opened on, not to nothing.
+        const from = open?.target;
+        closeMenu();
+        if (from?.isConnected) from.focus({ preventScroll: true });
+        return;
       }
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();

@@ -53,7 +53,7 @@ struct UsageGroupRows: View {
                 }
             }
         }
-        .sheet(item: Binding(get: { open.map(OpenAgent.init) }, set: { open = $0?.id })) { UsageSheet(agent: $0.id) }
+        .sheet(item: Binding(get: { open.map(OpenAgent.init) }, set: { open = $0?.id })) { UsageSheet(agent: $0.id).notices() }
     }
 
     private func row(_ agent: String, _ u: PlanUsage, _ now: Date) -> some View {

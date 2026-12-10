@@ -772,6 +772,7 @@ export async function startApp(opts: AppOptions = {}) {
       canPickFolder: process.platform === 'darwin' || (isWin && process.env.SURFERS_PARENT_PIPE === '1'),
       engine: engine.kind,
       inApp: hasShell(),
+      systemNotifications,
       setup: engine.kind !== 'fake' || process.env.SURFERS_SETUP === '1',
       devTools: recorder.built,
       images: imagesOn(),
@@ -1677,6 +1678,10 @@ export async function startApp(opts: AppOptions = {}) {
         answerShell(typeof b.data === 'string' ? b.data : JSON.stringify(b.data));
         return { ok: true };
       }
+      if (kind === 'notifications') {
+        shellNotifications(b.data);
+        return { ok: true };
+      }
       throw new HttpError(400, 'Unknown shell command');
     }],
   ];
@@ -2126,6 +2131,13 @@ function askShell(kind: 'Pick', body: Record<string, unknown>): Promise<any> {
   });
 }
 
+/** Whether the system lets the app notify, as its shell last said (notify.rs report_status). Unknown until it says. */
+let systemNotifications: 'granted' | 'denied' | 'unset' | undefined;
+function shellNotifications(data: unknown) {
+  const status = (data as { status?: unknown } | null)?.status;
+  if (status === 'granted' || status === 'denied' || status === 'unset') systemNotifications = status;
+}
+
 function answerShell(json: string) {
   try {
     const answer = JSON.parse(json);
@@ -2404,6 +2416,14 @@ if (isMain) {
           return;
         }
         if (line.startsWith('Picked: ')) return answerShell(line.slice(8));
+        if (line.startsWith('Notifications: ')) {
+          try {
+            shellNotifications(JSON.parse(line.slice(15)));
+          } catch {
+            /* not ours */
+          }
+          return;
+        }
         if (!line.startsWith('Action: ')) return;
         try {
           void app.notifyAction(JSON.parse(line.slice(8)));

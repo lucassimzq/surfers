@@ -8,7 +8,7 @@ import { AppAvatar } from './avatar';
 import type { Ctx } from './App';
 import { api } from './api';
 import { Composer, Icon } from './ui';
-import { confirmFirst, copyText, onMenu, openMenu, toast, withUndo, type MenuItem } from './menu';
+import { confirmFirst, onMenu, openMenu, toast, withUndo, toastError, copyToast, type MenuItem } from './menu';
 import { reduced } from './motion';
 import { editNext, useScrollbarWidth } from './views';
 
@@ -26,7 +26,7 @@ type Deleted = { file: MemoryFile; notes: Note[] };
 
 /** Undo for a deleted file or folder: puts the files and their notes back. */
 function undoable(text: string, gone: Deleted[]) {
-  withUndo(text, { undo: () => api('POST', '/api/memory/restore', { files: gone }).catch((e) => toast((e as Error).message)) });
+  withUndo(text, { undo: () => api('POST', '/api/memory/restore', { files: gone }).catch((e) => toastError((e as Error).message)) });
 }
 
 function deleteNote(n: Note, where: string) {
@@ -125,7 +125,8 @@ function InlineEdit({ value, placeholder, className, label, onSave }: { value: s
   const save = () => {
     const v = draft.trim();
     if (v === value) return done();
-    void onSave(v).then(done, done);
+    // A save that failed (ctx.run answers false, and has said why) keeps the field open with what you typed.
+    void onSave(v).then((ok) => ok !== false && done(), () => undefined);
   };
   return (
     <input
@@ -309,6 +310,13 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
     if (ok && made) setSel((made as MemoryFile).id);
     return ok;
   };
+  const [exporting, setExporting] = useState(false);
+  const exportMd = async () => {
+    if (exporting) return;
+    setExporting(true);
+    await ctx.run(async () => (await api('POST', `/api/projects/${project.id}/memory/export`), toast('Saved to Downloads as Markdown')));
+    setExporting(false);
+  };
   const renameFile = (f: MemoryFileView, path: string) => ctx.run(() => api('PATCH', `/api/memory/files/${f.id}`, { path }));
   const moveFile = (f: MemoryFileView) => ctx.run(() => api('PATCH', `/api/memory/files/${f.id}`, { shared: !f.shared, projectId: project.id }));
   const renameFolder = (shared: boolean, folder: string, to: string) => ctx.run(() => api('POST', `/api/projects/${project.id}/memory/folders/move`, { shared, folder, to }));
@@ -317,7 +325,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
     { label: 'Open', run: () => setSel(f.id) },
     { label: 'Rename…', run: () => setRenaming({ id: f.id, shared: f.shared }) },
     { label: f.shared ? 'Move to this crew member' : 'Move to shared library', run: () => void moveFile(f) },
-    { label: 'Copy as Markdown', run: () => void copyText(`## ${f.title}\n\n${f.summary}\n\n${lib.notesOf(f.id).map((n) => '- ' + n.text).join('\n')}\n`) },
+    { label: 'Copy as Markdown', run: () => void copyToast(`## ${f.title}\n\n${f.summary}\n\n${lib.notesOf(f.id).map((n) => '- ' + n.text).join('\n')}\n`) },
     '-',
     { label: 'Delete…', danger: true, run: () => deleteFile(f, f.notes, () => setSel('')) },
   ];
@@ -402,7 +410,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
           </>
         )}
         <div className="mem-tree-foot">
-          <button className="linkbtn" onClick={() => void ctx.run(async () => (await api('POST', `/api/projects/${project.id}/memory/export`), toast('Saved to Downloads as Markdown')))}>Export</button>
+          <button className="linkbtn" disabled={exporting} aria-busy={exporting || undefined} onClick={() => void exportMd()}>{exporting ? 'Exporting…' : 'Export'}</button>
         </div>
       </nav>
       <div className="chatbody mem-main">
@@ -411,7 +419,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
             {/* Shown when the sheet narrows under 480px and .mem-tree hides, so + New, Export and file actions stay reachable. */}
             <div className="mem-narrow-bar">
               <button className="linkbtn" onClick={() => setAdding({ shared: false, folder: '' })}>+ New</button>
-              <button className="linkbtn" onClick={() => void ctx.run(async () => (await api('POST', `/api/projects/${project.id}/memory/export`), toast('Saved to Downloads as Markdown')))}>Export</button>
+              <button className="linkbtn" disabled={exporting} aria-busy={exporting || undefined} onClick={() => void exportMd()}>{exporting ? 'Exporting…' : 'Export'}</button>
               <span className="mem-narrow-sp" />
               {open && (
                 <button
@@ -475,7 +483,7 @@ function NoteCard({ n, isNew, where, onEdit }: { n: Note; isNew: boolean; where:
       className="note"
       onContextMenu={onMenu(() => [
         { label: 'Edit', run: onEdit },
-        { label: 'Copy', run: () => void copyText(n.text) },
+        { label: 'Copy', run: () => void copyToast(n.text) },
         '-',
         { label: 'Delete…', danger: true, run: () => deleteNote(n, where) },
       ])}
@@ -582,7 +590,20 @@ function SortReview({ ctx, project, notes, files }: { ctx: Ctx; project: Project
       <p className="mem-sum">Change any name or summary, or move a note, then use these files. Nothing changes until you do.</p>
       <div className="mem-meta">
         <button className="btn" disabled={bad || !placed.size} onClick={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/memory/sort/accept`, { files: draft }))}>Use these files</button>
-        <button className="btn quiet" onClick={() => void ctx.run(() => api('DELETE', `/api/projects/${project.id}/memory/sort`))}>Discard</button>
+        <button
+          className="btn quiet"
+          onClick={() =>
+            confirmFirst({
+              title: 'Discard the sorted files?',
+              body: <>The files the AI proposed, and any names you changed here, are thrown away. <b>Your notes stay</b>, unsorted. Sorting them again is another turn for the AI.</>,
+              action: 'Discard',
+              done: 'Discarded the sorted files',
+              run: () => api('DELETE', `/api/projects/${project.id}/memory/sort`),
+            })
+          }
+        >
+          Discard
+        </button>
       </div>
       <div className="mem-sort">
         {draft.map((f, i) =>
@@ -592,7 +613,7 @@ function SortReview({ ctx, project, notes, files }: { ctx: Ctx; project: Project
                 <input className="mem-sort-path" aria-label="Path" value={f.path} onChange={(e) => set(i, { path: e.target.value })} />
                 <select aria-label="Library" value={f.shared ? 'shared' : 'project'} onChange={(e) => set(i, { shared: e.target.value === 'shared' })}>
                   <option value="project">This crew member</option>
-                  <option value="shared">Shared by all projects</option>
+                  <option value="shared">Shared by all crew members</option>
                 </select>
               </div>
               <input className="mem-sort-sum" aria-label="Summary" value={f.summary} placeholder="One line on what it holds" onChange={(e) => set(i, { summary: e.target.value })} />

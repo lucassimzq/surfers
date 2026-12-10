@@ -19,6 +19,7 @@ import { AgentMark, connectAgent, modelsOf, useAgents } from './agents';
 import { PLAN_RISK, planRiskSeenKey } from './connect-stage';
 import { openMenu, toast } from './menu';
 import { openSignIn } from './sign-in';
+import { resumeSteps } from './resume-steps';
 import { Foam } from './surf';
 import { Icon } from './ui';
 import { MAC, shortHome, drag } from './platform';
@@ -57,6 +58,9 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
   const [first, setFirst] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // What Start has done so far, so pressing it again after a failure never adds a second crew member.
+  const steps = useRef(new Set<string>());
+  const made = useRef<Project | null>(null);
 
   useEffect(() => {
     void api('PUT', '/api/setup', { shown: true }).catch(() => undefined);
@@ -128,28 +132,39 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
     setBusy(true);
     setError('');
     try {
-      // Claude Code was found signed in, but Claude still ran on an API key: Start switches it to your plan.
-      if (chosen.via === 'claude-code') {
-        await api('POST', '/api/accounts/claude/via', { via: 'claude-code' });
-        await ctx.refreshAcc();
-      }
-      if (risk) localStorage.setItem(planRiskSeenKey(chosen.agent), '1');
-      if (view && view.default !== chosen.agent) await api('POST', '/api/agents/default', { agent: chosen.agent }).catch(() => undefined);
       const m = defaultModel(modelsOf(view, chosen.agent));
       const path = where?.kind === 'repo' ? where.repo.path : where?.kind === 'folder' ? where.folder.path : undefined;
-      const made = await api<Project>('POST', '/api/projects', {
-        name: crew.trim(),
-        kind: 'bot',
-        job: does.trim() || undefined,
-        folders: path ? [path] : [],
-        agent: chosen.agent,
-        model: m?.id || '',
-        effort: pickEffort(m, DEFAULT_EFFORT),
-        avatar,
-      });
-      if (firstJob.trim()) await api('POST', `/api/projects/${made.id}/messages`, { text: firstJob.trim() });
-      await api('PUT', '/api/setup', { done: true });
-      onStarted(made);
+      if (risk) localStorage.setItem(planRiskSeenKey(chosen.agent), '1');
+      // Until the crew member exists everything can safely run again (you may have picked another AI since).
+      if (!made.current) steps.current.clear();
+      await resumeSteps(steps.current, [
+        // Claude Code was found signed in, but Claude still ran on an API key: Start switches it to your plan.
+        ['via', async () => {
+          if (chosen.via !== 'claude-code') return;
+          await api('POST', '/api/accounts/claude/via', { via: 'claude-code' });
+          await ctx.refreshAcc();
+        }],
+        ['default', async () => {
+          if (view && view.default !== chosen.agent) await api('POST', '/api/agents/default', { agent: chosen.agent });
+        }],
+        ['crew', async () => {
+          made.current = await api<Project>('POST', '/api/projects', {
+            name: crew.trim(),
+            kind: 'bot',
+            job: does.trim() || undefined,
+            folders: path ? [path] : [],
+            agent: chosen.agent,
+            model: m?.id || '',
+            effort: pickEffort(m, DEFAULT_EFFORT),
+            avatar,
+          });
+        }],
+        ['job', async () => {
+          if (firstJob.trim()) await api('POST', `/api/projects/${made.current!.id}/messages`, { text: firstJob.trim() });
+        }],
+        ['done', () => api('PUT', '/api/setup', { done: true })],
+      ]);
+      onStarted(made.current!);
     } catch (e) {
       setError((e as Error).message || "Couldn't start. Try again.");
     } finally {
@@ -245,7 +260,7 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
           </div>
 
           <button className="au-btn ink su-start" disabled={!chosen || busy || !crew.trim()} onClick={() => void start()} data-setup-start>
-            {busy ? 'Starting…' : 'Start'}
+            {busy ? 'Starting…' : error && made.current ? 'Try again' : 'Start'}
           </button>
           {error && <p className="au-err" role="alert">{error}</p>}
           {risk && !riskSeen && <p className="au-fine su-risk">{risk.text}</p>}

@@ -30,14 +30,46 @@ final class AppStore {
     }
     /// False until the first state arrives, so screens can tell "empty" from "not loaded yet".
     private(set) var loaded = false
+    /// Why the last try at the Mac's state didn't work, while there is none to show. Home says so with Try again
+    /// instead of its placeholder rows going on forever. Nil once a state is in, or before any try failed.
+    private(set) var loadFailed: String?
+    /// Signing out or deleting the account is on its way: Home and Settings show it and take no more taps.
+    private(set) var leaving = false
     private(set) var reach: Reach = .connecting
     /// Set while what's shown is the copy kept on the phone (ms since 1970, when the Mac sent it), until a fresh one comes.
     private(set) var keptAt: Double?
     @ObservationIgnored let kept = AppStore.makeKept()
     /// The Mac's main agents: who can do the work, and each one's models. Nil until first read.
     private(set) var agents: AgentsView?
-    /// A short line shown at the bottom when something failed.
-    var notice: String?
+    /// The short line shown at the bottom: what just happened, or why something failed (Notice).
+    private(set) var shown: Notice?
+    /// The line's words. Setting them says something plain; a failure goes through `fail`, which marks it as one.
+    var notice: String? {
+        get { shown?.text }
+        set { say(newValue.map { Notice(text: $0) }) }
+    }
+
+    /// Says why something failed: a warning mark on the line, the error haptic, and VoiceOver reads it.
+    func fail(_ why: String) {
+        say(Notice(text: why, kind: .error))
+    }
+
+    /// Says something that can be taken back: the line carries Undo.
+    func say(_ text: String, undo: @escaping @MainActor () -> Void) {
+        say(Notice(text: text, undo: undo))
+    }
+
+    private func say(_ notice: Notice?) {
+        shown = notice
+        guard let notice else { return }
+        if notice.kind == .error { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+        UIAccessibility.post(notification: .announcement, argument: notice.text)
+    }
+
+    /// Why the Mac couldn't be asked, or what it said: the words every failed call shows.
+    func why(_ error: Error) -> String {
+        reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+    }
     /// Answers you tapped that the Mac's state hasn't caught up with yet, by question id. See sendingAnswer.
     private var answering: [String: (answer: String, at: Date)] = [:]
     /// What you typed but haven't sent, per chat, so it is still there when you come back, even after iOS closed the
@@ -218,6 +250,7 @@ final class AppStore {
         supportsDelta = true
         agents = nil
         loaded = false
+        loadFailed = nil
         loadedFrom = nil
         keptAt = nil
         reach = .connecting
@@ -315,11 +348,12 @@ final class AppStore {
                     let touched = before.map { StateIndex.touched(from: $0, to: computed, base: generation) }
                     return (delta.cursor, false, delta.full, next, computed, touched)
                 }.value
-                guard let parsed else { return }
+                guard let parsed else { return noState(Self.unreadable) }
                 deltaCursor = parsed.cursor
                 cursorMac = mac
                 if parsed.unchanged {
                     if !loaded { loaded = true }
+                    if loadFailed != nil { loadFailed = nil }
                     if keptAt != nil { keptAt = nil }
                     freshState()
                     return
@@ -345,21 +379,35 @@ final class AppStore {
                 supportsDelta = false
                 deltaCursor = nil
             } catch {
-                return
+                return noState(MacAPI.why(error))
             }
         }
-        guard let data = try? await api.data("/api/state") else { return }
+        let data: Data
+        do {
+            data = try await api.data("/api/state")
+        } catch {
+            return noState(MacAPI.why(error))
+        }
         let looks = index.watching
         let decoded: (snap: Snapshot, computed: StateIndex.Computed)? = await Task.detached(priority: .userInitiated) {
             guard let state = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
             return (state, StateIndex.compute(state, looks: looks))
         }.value
-        guard let decoded else { return }
+        guard let decoded else { return noState(Self.unreadable) }
         show(decoded.snap, decoded.computed)
         if keptAt != nil { keptAt = nil }
         freshState()
         kept.saveAsync(data, mac: mac)
     }
+
+    /// A try at the state failed. Only kept while there is no state to show: with one on screen, the next change
+    /// from the Mac tries again and nothing needs saying.
+    private func noState(_ why: String) {
+        if !loaded, loadFailed != why { loadFailed = why }
+    }
+
+    /// The Mac answered with a state this app can't read.
+    static var unreadable: String { MacAPI.why(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: ""))) }
 
     /// Extracts the nested `"state"` JSON object from a `{ "full": true, "cursor": ..., "state": { ... } }` payload
     /// so `SnapshotCache` keeps the exact same `Snapshot` JSON format on disk.
@@ -393,6 +441,7 @@ final class AppStore {
         live.take(state)
         index.apply(computed, touched: touched)
         if !loaded { loaded = true }
+        if loadFailed != nil { loadFailed = nil }
         // Not against a test's fake Mac: its made-up crew has no place on the widget.
         #if DEBUG
         if MacAPI.fake == nil { saveGlance() }
@@ -433,6 +482,9 @@ final class AppStore {
     }
 
     func signOut() async {
+        guard !leaving else { return }
+        leaving = true
+        defer { leaving = false }
         await dropPushToken()
         await relay.signOut()
         AppDelegate.clearAll()
@@ -440,6 +492,9 @@ final class AppStore {
 
     /// Deletes the Surfers account everywhere. Throws with words to show.
     func deleteAccount() async throws {
+        guard !leaving else { return }
+        leaving = true
+        defer { leaving = false }
         try await relay.deleteAccount()
         AppDelegate.clearAll()
     }
@@ -507,6 +562,7 @@ final class AppStore {
         modelTaps = [:]
         outbox = []
         sending = []
+        picks = PickLock()
         sendKeys = [:]
         defaults.removeObject(forKey: Self.inFlightKey)
         routines = [:]
@@ -549,6 +605,7 @@ final class AppStore {
         supportsDelta = true
         agents = nil
         loaded = false
+        loadFailed = nil
         loadedFrom = nil
         reach = .connecting
         pushSentTo = nil
@@ -564,22 +621,35 @@ final class AppStore {
         Task { await sendPushToken() }
     }
 
-    /// Registers this iPhone's APNs token with the relay (PUT /v1/push). Quiet on failure: the next connection tries again.
-    func sendPushToken() async {
-        guard let token = pushToken, relay.signedIn, let me = relay.deviceId else { return }
+    /// Registers this iPhone's APNs token with the relay (PUT /v1/push). Quiet on failure: the next connection tries
+    /// again. Says how it went, for Settings.
+    @discardableResult
+    func sendPushToken() async -> Push.Registered {
+        guard let token = pushToken else { return .noToken }
+        guard relay.signedIn, let me = relay.deviceId else { return .failed("This iPhone isn't signed in.") }
         let env = Push.environment
         let key = "\(me)|\(token)|\(env)"
-        guard pushSentTo != key else { return }
+        guard pushSentTo != key else { return .registered }
         do {
             try await relay.registerPush(token: token, environment: env)
             pushSentTo = key
-        } catch {}
+            return .registered
+        } catch {
+            return .failed(MacAPI.why(error))
+        }
     }
 
-    /// Registers again even if this token was already sent (Settings, Notifications).
-    func resendPushToken() async {
+    /// How long Settings waits for iOS to hand over a token it was just asked for.
+    nonisolated static let tokenWait: TimeInterval = 3
+
+    /// Registers again even if this token was already sent (Settings, Notifications), and says how it really went:
+    /// the row used to say "registered" whatever happened.
+    func resendPushToken() async -> Push.Registered {
         pushSentTo = nil
-        await sendPushToken()
+        // iOS hands the token over a moment after it is asked (never in the simulator).
+        let start = Date()
+        while pushToken == nil, Date().timeIntervalSince(start) < Self.tokenWait { try? await Task.sleep(for: .milliseconds(200)) }
+        return await sendPushToken()
     }
 
     /// Before signing out: tell the relay to stop sending notifications here.
@@ -661,7 +731,7 @@ final class AppStore {
             try await work(api)
             return true
         } catch {
-            notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            fail(why(error))
             return false
         }
     }
@@ -688,7 +758,7 @@ final class AppStore {
             // The first tap already got there: that's what you wanted, so it isn't a failure.
             if PendingAnswers.alreadyAnswered(error) { return true }
             answering[q.id] = nil
-            notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            fail(why(error))
             return false
         }
         // In case the question somehow never leaves the state, give the buttons back after a while.
@@ -772,14 +842,14 @@ final class AppStore {
     @discardableResult
     func message(about m: Message, _ text: String) async -> Bool {
         if let id = m.taskId, !id.isEmpty {
-            guard let task = snap.tasks.first(where: { $0.id == id }) else { notice = "That task is gone."; return false }
+            guard let task = snap.tasks.first(where: { $0.id == id }) else { fail("That task is gone."); return false }
             // A bot's part of a group thread is hidden: say it in the thread, to that bot.
             if let thId = task.threadId, let th = thread(thId) {
                 return await reply(in: th, Groups.stepMessage(project(task.projectId)?.name ?? "", text))
             }
             return await message(task: task, text)
         }
-        guard let project = snap.projects.first(where: { $0.id == m.projectId }) else { notice = "That chat is gone."; return false }
+        guard let project = snap.projects.first(where: { $0.id == m.projectId }) else { fail("That chat is gone."); return false }
         return await message(project: project, text)
     }
 
@@ -911,7 +981,7 @@ final class AppStore {
             await loadRoutines(of: r.projectId)
             return task.id
         } catch {
-            notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            fail(why(error))
             return nil
         }
     }
@@ -1030,6 +1100,40 @@ final class AppStore {
         sending.removeAll { $0.id == id }
     }
 
+    // MARK: Picks on their way
+
+    /// The choice or Next chip you tapped in each chat, until the chat shows it went (PickLock).
+    private var picks = PickLock()
+
+    /// The pick on its way in a chat ("p:", "t:" or "th:" key): its row shows a spinner and its card takes no more taps.
+    func picking(in key: String) -> String? { picks.pick(in: key) }
+
+    /// A tapped choice, Next chip or Continue: sent like a typed message. It shows in the chat at once as on its way
+    /// (beginSending), and its card is locked until the chat has it, so a second tap can't send it again. A send that
+    /// failed gives the card back at once (the notice says why). `shown`: the words the chat shows, when they differ
+    /// from the option's own (in a thread: "@Name the option").
+    func pick(_ text: String, in key: String, shown: String? = nil, send: @escaping @MainActor () async -> Bool) {
+        guard picks.begin(text, in: key) else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let row = beginSending(shown ?? text, files: [], in: key)
+        Task { @MainActor in
+            let ok = await send()
+            if ok {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if let row {
+                    await sent(row)
+                } else {
+                    // Waiting in the outbox (the Mac is out of reach): the chat won't show it yet, so the card stays
+                    // locked for a while, as an answered question does.
+                    try? await Task.sleep(for: .seconds(PendingAnswers.staleAfter))
+                }
+            } else if let row {
+                notSent(row)
+            }
+            picks.end(in: key)
+        }
+    }
+
     // MARK: A send the app might not live through
 
     /// A message the box let go of before the Mac had it, kept on disk until the send ends: if iOS kills the app
@@ -1138,6 +1242,31 @@ final class AppStore {
     func cancelOutbox(_ id: String) {
         outbox.removeAll { $0.id == id }
         saveOutbox()
+    }
+
+    /// Undo on a message taken out of the outbox: back where it was, to go when the Mac wakes.
+    func restoreOutbox(_ item: OfflineOutboxItem, at index: Int?) {
+        guard !outbox.contains(where: { $0.id == item.id }) else { return }
+        outbox.insert(item, at: min(index ?? outbox.count, outbox.count))
+        saveOutbox()
+        Task { await flushOutbox() }
+    }
+
+    /// Undo on a message taken out of the Mac's queue: queued again as it was. One that waited for a time, a task or
+    /// Resume is scheduled again; one that waited behind the running turn goes as a message, which queues the same way.
+    @discardableResult
+    func requeue(_ q: QueuedPrompt) async -> Bool {
+        let files = q.attachments ?? []
+        let kind = q.paused == true ? "paused" : q.kind
+        if ["scheduled", "after_task", "paused"].contains(kind) {
+            return await schedulePrompt(projectId: q.projectId, taskId: q.taskId, text: q.text, files: files, kind: kind, runAt: q.runAt, afterTaskId: q.afterTaskId)
+        }
+        if let id = q.taskId {
+            guard let t = task(id) else { fail("That task is gone."); return false }
+            return await message(task: t, q.text, files: files)
+        }
+        guard let p = project(q.projectId) else { fail("That chat is gone."); return false }
+        return await message(project: p, q.text, files: files)
     }
 
     /// Sends any messages composed while offline, in order, using each item's UUID as idempotencyKey.
@@ -1322,7 +1451,7 @@ final class AppStore {
         } catch let e as APIError where e.code == "folder_in_use" && !e.inUse.isEmpty {
             return e.inUse
         } catch {
-            notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+            fail(why(error))
             return []
         }
     }
@@ -1349,10 +1478,18 @@ final class AppStore {
     /// 2026-11-22; older ones refuse it with "Stop it first", which shows as the error).
     @discardableResult
     func resolve(task: AgentTask) async -> Bool {
+        // The Mac may stop the task first, which takes a while: its board card waits meanwhile (BoardCard), and a
+        // second tap is dropped.
+        guard !resolving.contains(task.id) else { return false }
+        resolving.insert(task.id)
+        defer { resolving.remove(task.id) }
         let ok = await run { try await $0.send("POST", "/api/tasks/\(task.id)/done", patient: true) }
         if ok { await load() }
         return ok
     }
+
+    /// Tasks being marked as resolved right now.
+    private(set) var resolving: Set<String> = []
 
     @discardableResult
     func delete(task: AgentTask) async -> Bool {
@@ -1438,11 +1575,23 @@ final class AppStore {
     /// Reply in thread / Move to a thread in a bot's chat: the task working on that message of yours, new or already
     /// there. Returns its id, to open it.
     func threadFrom(messageId: String) async -> String? {
+        // One at a time for a message, and said at once: the menu closes and nothing else shows until the Mac answers.
+        guard !threading.contains(messageId) else { return nil }
+        threading.insert(messageId)
+        defer { threading.remove(messageId) }
+        notice = Self.startingThread
         var made: AgentTask?
         await run { made = try await $0.call("POST", "/api/messages/\(messageId)/thread") }
-        if made != nil { await load() }
+        if made != nil {
+            await load()
+            if notice == Self.startingThread { notice = nil }
+        }
         return made?.id
     }
+
+    static let startingThread = "Starting a thread…"
+    /// Messages a thread is being started from.
+    @ObservationIgnored private var threading: Set<String> = []
 
     /// Posts in a group: every message starts a thread. Returns the new thread's id, to open it.
     func post(in group: ChatGroup, _ text: String, files: [Attachment] = [], models: [String: ModelPick] = [:]) async -> String? {
@@ -1478,7 +1627,7 @@ final class AppStore {
         await run { try await $0.send("POST", "/api/threads/\(thread.id)/stop") }
     }
 
-    /// Mark done: closes every bot's part of the thread.
+    /// Mark as resolved: closes every bot's part of the thread.
     @discardableResult
     func resolve(thread: GroupThread) async -> Bool {
         let ok = await run { try await $0.send("POST", "/api/threads/\(thread.id)/resolve") }
@@ -1628,7 +1777,7 @@ final class AppStore {
                 }
                 await load()
             } catch {
-                notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+                fail(why(error))
             }
         }
     }
@@ -1641,7 +1790,7 @@ final class AppStore {
                 try await api.send("PATCH", "/api/projects/\(project.id)", body: ["muted": muted])
                 await load()
             } catch {
-                notice = reach == .down ? "Can't reach \(macName)" : MacAPI.why(error)
+                fail(why(error))
             }
         }
     }

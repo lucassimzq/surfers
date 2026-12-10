@@ -9,7 +9,7 @@ extension AppStore {
     /// Sends a request to the crew member that works on a task: in its chat, or as a thread reply to its bot.
     @discardableResult
     func askCrew(taskId: String, _ text: String) async -> Bool {
-        guard let task = snap.tasks.first(where: { $0.id == taskId }) else { notice = "That task is gone."; return false }
+        guard let task = snap.tasks.first(where: { $0.id == taskId }) else { fail("That task is gone."); return false }
         let ok: Bool
         if let thId = task.threadId, let th = thread(thId) {
             ok = await reply(in: th, Groups.stepMessage(project(task.projectId)?.name ?? "", text))
@@ -52,6 +52,33 @@ struct PRDetailView: View {
     @State private var untracking = false
     /// Fix checks was tapped and the Mac hasn't answered yet.
     @State private var fixing = false
+    /// The request to the crew that is on its way ("merge", "update", or the words themselves for a comment's
+    /// answer): its button says "Sending…" and no other takes a tap, so nothing is asked twice.
+    @State private var asking: String?
+    /// Untrack and Close ask first: one stops following the pull request, the other has the crew close it.
+    @State private var confirmUntrack = false
+    @State private var confirmClose = false
+
+    /// Asks the crew once: a second tap while it goes is dropped.
+    private func ask(_ id: String, _ text: String) {
+        guard asking == nil else { return }
+        asking = id
+        Task { @MainActor in
+            await store.askCrew(taskId: pr.taskId, text)
+            asking = nil
+        }
+    }
+
+    private func untrack() {
+        Task { @MainActor in
+            untracking = true
+            if await store.run({ try await $0.send("POST", "/api/prs/\(pr.id)/untrack") }) {
+                store.notice = "Stopped following \(pr.label)"
+                dismiss()
+            }
+            untracking = false
+        }
+    }
 
     init(pr: PullRequest) { start = pr }
 
@@ -89,6 +116,16 @@ struct PRDetailView: View {
         .navigationTitle(pr.label)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .primaryAction) { menu } }
+        .confirmationDialog("Stop following \(pr.label)?", isPresented: $confirmUntrack, titleVisibility: .visible) {
+            Button("Untrack", role: .destructive) { untrack() }
+        } message: {
+            Text("It leaves Surfers and stays on the host as it is. It comes back only if a task opens one from this branch again.")
+        }
+        .confirmationDialog("Ask the crew to close \(pr.label)?", isPresented: $confirmClose, titleVisibility: .visible) {
+            Button("Ask crew to close it", role: .destructive) { ask("close", PRView.Ask.close(pr)) }
+        } message: {
+            Text("The crew member gets the request in its chat and closes the pull request without merging it.")
+        }
         .task(id: "\(pr.id):\(pr.checks ?? ""):\(pr.state)") { await load(fresh: false) }
         .task(id: checks.contains(where: \.isRunning)) {
             // While checks run, ask again every 20 seconds.
@@ -223,10 +260,12 @@ struct PRDetailView: View {
     }
 
     private func askButton(_ title: String, _ text: @escaping () -> String) -> some View {
-        Button(title) { Task { await store.askCrew(taskId: pr.taskId, text()) } }
+        let words = text()
+        return Button(asking == words ? "Sending…" : title) { ask(words, words) }
             .font(.caption.weight(.semibold))
             .foregroundStyle(Theme.work)
             .buttonStyle(.plain)
+            .disabled(asking != nil)
     }
 
     // MARK: Bottom bar and menu
@@ -235,8 +274,8 @@ struct PRDetailView: View {
         let stage = pr.stage
         return HStack(spacing: 8) {
             if pr.state == "open" {
-                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.merge(pr)) } } label: {
-                    Label("Merge", systemImage: "arrow.triangle.merge").frame(maxWidth: .infinity)
+                Button { ask("merge", PRView.Ask.merge(pr)) } label: {
+                    Label(asking == "merge" ? "Sending…" : "Merge", systemImage: "arrow.triangle.merge").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.add)
@@ -264,16 +303,18 @@ struct PRDetailView: View {
                 .buttonStyle(.bordered).tint(Theme.work)
                 .disabled(fixing)
             } else if stage == "conflicts" {
-                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.conflicts(pr, base: base)) } } label: { Text("Ask crew: fix conflicts").frame(maxWidth: .infinity) }
+                Button { ask("conflicts", PRView.Ask.conflicts(pr, base: base)) } label: { Text(asking == "conflicts" ? "Sending…" : "Ask crew: fix conflicts").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).tint(Theme.work)
             } else if let behind = details.data?.behindBy ?? changes.data?.behind, behind > 0 {
-                Button { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.update(pr, base: base)) } } label: { Text("Ask crew: update").frame(maxWidth: .infinity) }
+                Button { ask("update", PRView.Ask.update(pr, base: base)) } label: { Text(asking == "update" ? "Sending…" : "Ask crew: update").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).tint(Theme.work)
             } else if pr.state == "untracked" {
-                Button { Task { await store.askCrew(taskId: pr.taskId, "Open the pull request for \(pr.branch ?? pr.label).") } } label: { Text("Ask crew: open it").frame(maxWidth: .infinity) }
+                Button { ask("open", "Open the pull request for \(pr.branch ?? pr.label).") } label: { Text(asking == "open" ? "Sending…" : "Ask crew: open it").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).tint(Theme.work)
             }
         }
+        // One request to the crew at a time: a second tap used to send it again.
+        .disabled(asking != nil)
         .controlSize(.large)
         .font(.subheadline.weight(.semibold))
         .lineLimit(1)
@@ -289,7 +330,7 @@ struct PRDetailView: View {
         fixing = true
         defer { fixing = false }
         struct Started: Decodable { let started: Bool }
-        guard let api = store.api else { store.notice = "Can't reach \(store.macName)"; return }
+        guard let api = store.api else { store.fail("Can't reach \(store.macName)"); return }
         let started: Bool
         do {
             let r: Started = try await api.call("POST", "/api/prs/\(pr.id)/fix")
@@ -303,12 +344,12 @@ struct PRDetailView: View {
     /// The ⋯ menu's autofix item: off or back on for this pull request only.
     private func setAutofix(off: Bool) async {
         struct Note: Decodable { let note: String }
-        guard let api = store.api else { store.notice = "Can't reach \(store.macName)"; return }
+        guard let api = store.api else { store.fail("Can't reach \(store.macName)"); return }
         do {
             let r: Note = try await api.call("POST", "/api/prs/\(pr.id)/autofix", body: ["off": off])
             store.notice = r.note
         } catch {
-            store.notice = MacAPI.why(error)
+            store.fail(MacAPI.why(error))
         }
     }
 
@@ -321,27 +362,18 @@ struct PRDetailView: View {
             }
             if let b = pr.branch { Button("Copy branch name", systemImage: "doc.on.doc") { store.copy(b, said: "Branch name copied") } }
             Divider()
-            Button("Untrack", systemImage: "eye.slash") {
-                Task {
-                    untracking = true
-                    if await store.run({ try await $0.send("POST", "/api/prs/\(pr.id)/untrack") }) {
-                        store.notice = "Stopped following \(pr.label)"
-                        dismiss()
-                    }
-                    untracking = false
-                }
-            }
+            Button("Untrack…", systemImage: "eye.slash") { confirmUntrack = true }
             if pr.state == "open" && pr.number != nil {
                 let off = pr.autofixOff == true
                 Button(PRView.autofixMenuTitle(pr), systemImage: off ? "wand.and.stars" : "wand.and.stars.inverse") { Task { await setAutofix(off: !off) } }
             }
             if pr.state == "open" {
-                Button("Ask crew to close it", systemImage: "xmark.circle") { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.close(pr)) } }
+                Button("Ask crew to close it…", systemImage: "xmark.circle") { confirmClose = true }
             }
         } label: {
             Image(systemName: "ellipsis.circle").accessibilityLabel("More")
         }
-        .disabled(untracking)
+        .disabled(untracking || asking != nil)
     }
 }
 
@@ -355,6 +387,8 @@ struct CheckRowView: View {
     @State private var open = false
     @State private var log: String?
     @State private var busy = false
+    /// Ask crew: fix it is on its way.
+    @State private var asking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -378,7 +412,15 @@ struct CheckRowView: View {
                 HStack(spacing: 12) {
                     if let u = check.url, let url = URL(string: u), url.scheme == "https" { Button("Full log") { openURL(url) }.font(.caption.weight(.semibold)).buttonStyle(.plain) }
                     if pr.state == "open" {
-                        Button("Ask crew: fix it") { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.fix(pr, check, failing: [])) } }.font(.caption.weight(.semibold)).foregroundStyle(Theme.work).buttonStyle(.plain)
+                        Button(asking ? "Sending…" : "Ask crew: fix it") {
+                            guard !asking else { return }
+                            asking = true
+                            Task { @MainActor in
+                                await store.askCrew(taskId: pr.taskId, PRView.Ask.fix(pr, check, failing: []))
+                                asking = false
+                            }
+                        }
+                        .font(.caption.weight(.semibold)).foregroundStyle(Theme.work).buttonStyle(.plain).disabled(asking)
                     }
                 }
             }

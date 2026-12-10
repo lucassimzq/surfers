@@ -62,7 +62,7 @@ final class RoundIconCentreTests: XCTestCase {
                 w.frame = CGRect(x: 0, y: 0, width: 393, height: 140)
                 w.overrideUserInterfaceStyle = style
                 let box = Composer(placeholder: "Message Surfers Dev", draftKey: "shot", projectId: "p", busy: busy,
-                                   onStop: busy ? {} : nil, send: { _, _ in true })
+                                   onStop: busy ? { true } : nil, send: { _, _ in true })
                 w.rootViewController = UIHostingController(rootView: VStack { Spacer(); box }.screenBackground().environment(store))
                 w.makeKeyAndVisible()
                 try await Task.sleep(for: .seconds(1))

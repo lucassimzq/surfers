@@ -178,6 +178,26 @@ struct FoamRows: View {
     }
 }
 
+/// A block that is still loading (an artifact card's preview): the placeholder grey with the same swell washing
+/// across it as FoamRows. Still, with Reduce Motion on.
+struct FoamBlock: View {
+    /// Out of sight: drawn still, so cards further up a chat don't keep animating.
+    var paused = false
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    var body: some View {
+        let still = calm || paused
+        TimelineView(.animation(paused: still)) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            Theme.hover.opacity(0.6)
+                .overlay { FoamSwell(at: still ? -1 : t.truncatingRemainder(dividingBy: 1.8) / 1.8) }
+                .clipped()
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Loading preview")
+    }
+}
+
 /// A soft blue glow that crosses its frame as `at` goes from 0 to 1.
 private struct FoamSwell: View {
     var at: Double

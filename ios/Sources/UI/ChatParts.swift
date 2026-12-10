@@ -20,8 +20,9 @@ struct MessageList: View {
     /// Live health of the running turn (retrying, slow, stalled).
     var health: RunHealth? = nil
     var agentId: String = "claude"
-    var onRetryStalled: (() -> Void)? = nil
-    var onSwitchStalled: ((String) -> Void)? = nil
+    /// Retry, or carry on with another AI, on a stalled turn. Each says whether the Mac took it.
+    var onRetryStalled: (() async -> Bool)? = nil
+    var onSwitchStalled: ((String) async -> Bool)? = nil
     /// The agent is at work: the newest progress note of the running turn shows as the working line.
     var busy = false
     /// Continue on a "the app was closed" note, when it is the last thing in the chat.
@@ -692,10 +693,7 @@ struct MessageRow: View {
                         }
                 }
                 ForEach(others, id: \.id) { file in
-                    Label(file.name, systemImage: file.mime?.hasPrefix("video/") == true ? "video" : "paperclip")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
+                    SentFile(projectId: message.projectId, file: file)
                 }
                 if message.waiting == true {
                     WaitingLine().padding(.trailing, feed ? 0 : 4)
@@ -756,15 +754,39 @@ struct MessageRow: View {
             } else if HairlineNote.shows(message) {
                 HairlineNote(text: message.text)
             } else if let onContinue {
-                HStack(spacing: 12) {
-                    Text(message.text).font(.footnote).foregroundStyle(Theme.ink2)
-                    Button("Continue", action: onContinue)
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                }
+                ContinueLine(text: message.text, chat: quoteKey, action: onContinue)
             } else {
                 Text(message.text).font(.footnote).foregroundStyle(Theme.ink2)
             }
+        }
+    }
+}
+
+/// "The app was closed" at the end of a chat, with Continue. The tap sends like a typed message (AppStore.pick):
+/// until the chat has it, the button carries a spinner and takes no second tap.
+@MainActor
+struct ContinueLine: View {
+    /// What Continue sends.
+    static let words = "Continue where you left off."
+    @Environment(AppStore.self) private var store
+    let text: String
+    /// The chat's key, to see the send on its way.
+    var chat: String?
+    let action: () -> Void
+
+    var body: some View {
+        let going = chat.flatMap { store.picking(in: $0) } == Self.words
+        HStack(spacing: 12) {
+            Text(text).font(.footnote).foregroundStyle(Theme.ink2)
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    if going { ProgressView().controlSize(.mini) }
+                    Text(going ? "Continuing…" : "Continue")
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(going)
         }
     }
 }
@@ -1153,8 +1175,22 @@ struct WorkingLine: View {
     let label: String
     var health: RunHealth? = nil
     var agentId: String = "claude"
-    var onRetry: (() -> Void)? = nil
-    var onSwitch: ((String) -> Void)? = nil
+    var onRetry: (() async -> Bool)? = nil
+    var onSwitch: ((String) async -> Bool)? = nil
+    /// "retry", or the AI being switched to, from the tap until the turn's health changes or the call fails: the
+    /// buttons used to look the same until the Mac reacted.
+    @State private var acting: String?
+
+    private func act(_ what: String, _ work: @escaping () async -> Bool) {
+        guard acting == nil else { return }
+        acting = what
+        Task { @MainActor in
+            if !(await work()) { acting = nil; return }
+            // The Mac's next state says how it went (onChange below). If it somehow never does, the buttons come back.
+            try? await Task.sleep(for: .seconds(PendingAnswers.staleAfter))
+            if acting == what { acting = nil }
+        }
+    }
 
     private func healthText(now: Date) -> String {
         guard let h = health, h.phase != "active" else { return label }
@@ -1197,27 +1233,39 @@ struct WorkingLine: View {
                     let alt = store.readyAgents.first { $0 != agentId }
                     HStack(spacing: 8) {
                         if let onRetry {
-                            Button("Retry", action: onRetry)
+                            Button { act("retry") { await onRetry() } } label: {
+                                HStack(spacing: 6) {
+                                    if acting == "retry" { ProgressView().controlSize(.mini) }
+                                    Text(acting == "retry" ? "Retrying…" : "Retry")
+                                }
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(Theme.ink)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background(Theme.raised, in: Capsule())
+                            }
                         }
                         if let alt, let onSwitch {
-                            Button("Switch to \(Words.agent(alt))") { onSwitch(alt) }
+                            Button { act(alt) { await onSwitch(alt) } } label: {
+                                HStack(spacing: 6) {
+                                    if acting == alt { ProgressView().controlSize(.mini) }
+                                    Text(acting == alt ? "Switching to \(Words.agent(alt))…" : "Switch to \(Words.agent(alt))")
+                                }
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(Theme.ink2)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background(Theme.raised, in: Capsule())
+                            }
                         }
                     }
+                    .disabled(acting != nil)
                 }
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(shown)
         }
+        .onChange(of: health?.phase) { acting = nil }
     }
 }
 
@@ -1406,6 +1454,46 @@ struct QueueTray: View {
     @State private var editing: QueuedPrompt?
     @State private var editingOutbox: OfflineOutboxItem?
     @State private var editDraft = ""
+    /// Queued messages with a call on its way (Send now, Run now, Remove), and "resume" for Resume queue: their
+    /// buttons wait, so a second tap can't send one twice.
+    @State private var working: Set<String> = []
+
+    /// This chat's message box, where a removed message's words go back.
+    private var boxKey: String { taskId.map { "t:" + $0 } ?? "p:" + projectId }
+
+    private func run(_ id: String, _ work: @escaping () async -> Bool) {
+        guard !working.contains(id) else { return }
+        working.insert(id)
+        Task { @MainActor in
+            _ = await work()
+            working.remove(id)
+        }
+    }
+
+    /// Takes a message that waits for the Mac out of the outbox. It was typed, so it isn't thrown away: its words go
+    /// back in the message box when that is empty, else the line at the bottom offers Undo.
+    private func remove(_ item: OfflineOutboxItem) {
+        let at = store.outbox.firstIndex { $0.id == item.id }
+        store.cancelOutbox(item.id)
+        if QueueRemove.backInBox(draft: store.drafts[boxKey], files: 0) {
+            store.drafts[boxKey] = item.text
+        } else {
+            store.say("Removed. It won't be sent.") { store.restoreOutbox(item, at: at) }
+        }
+    }
+
+    /// The same for a message queued on the Mac, once the Mac has taken it out.
+    private func remove(_ q: QueuedPrompt) {
+        run(q.id) {
+            guard await store.cancelQueued(q.id) else { return false }
+            if QueueRemove.backInBox(draft: store.drafts[boxKey], files: q.attachments?.count ?? 0) {
+                store.drafts[boxKey] = q.text
+            } else {
+                store.say("Removed from the queue") { Task { @MainActor in await store.requeue(q) } }
+            }
+            return true
+        }
+    }
 
     private func tagOf(_ q: QueuedPrompt) -> String? {
         if q.kind == "scheduled", let at = q.runAt {
@@ -1452,7 +1540,7 @@ struct QueueTray: View {
                             .buttonStyle(.plain)
                             .accessibilityHint("Edits the message")
                             Button {
-                                store.cancelOutbox(item.id)
+                                remove(item)
                             } label: { TrayRemove() }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove offline message")
@@ -1472,11 +1560,17 @@ struct QueueTray: View {
                             .foregroundStyle(Theme.ink2)
                         Spacer(minLength: 8)
                         if paused {
-                            Button("Resume queue") {
-                                Task { @MainActor in await store.resumeQueue(projectId: projectId, taskId: taskId) }
+                            Button {
+                                run("resume") { await store.resumeQueue(projectId: projectId, taskId: taskId) }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if working.contains("resume") { ProgressView().controlSize(.mini) }
+                                    Text(working.contains("resume") ? "Resuming…" : "Resume queue")
+                                }
                             }
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.ink)
+                            .disabled(working.contains("resume"))
                         }
                     }
                     if !collapsed { ForEach(items) { q in
@@ -1506,19 +1600,28 @@ struct QueueTray: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Edits the queued message")
-                            Button(q.kind == "scheduled" || q.kind == "after_task" ? "Run now" : "Send now") {
-                                Task { @MainActor in await store.sendQueuedNow(q.id) }
-                            }
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Theme.ink)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Theme.hover, in: Capsule())
+                            let going = working.contains(q.id)
                             Button {
-                                Task { @MainActor in await store.cancelQueued(q.id) }
+                                run(q.id) { await store.sendQueuedNow(q.id) }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if going { ProgressView().controlSize(.mini) }
+                                    Text(q.kind == "scheduled" || q.kind == "after_task" ? "Run now" : "Send now")
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Theme.ink)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Theme.hover, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityValue(going ? "Sending" : "")
+                            Button {
+                                remove(q)
                             } label: { TrayRemove() }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove queued message")
+                            .disabled(going)
                         }
                     } }
                 }
@@ -1551,6 +1654,7 @@ struct QueueTray: View {
                         }
                     }
                 }
+                .notices()
                 .presentationDetents([.medium])
                 .presentationBackground(Theme.bg)
             }
@@ -1573,6 +1677,7 @@ struct QueueTray: View {
                         }
                     }
                 }
+                .notices()
                 .presentationDetents([.medium])
                 .presentationBackground(Theme.bg)
             }
@@ -1666,6 +1771,7 @@ private struct RunLaterSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
         }
+        .notices()
         .presentationDetents([.medium, .large])
         // Solid: at half height iOS 26 makes the sheet glass, and the chat showed through the rows.
         .presentationBackground(Theme.bg)
@@ -1721,7 +1827,8 @@ struct Composer: View {
     var projectId: String? = nil
     /// Agent is running: empty box shows Stop; typed text queues next (long-press Send offers Send now / Run later).
     var busy = false
-    var onStop: (() async -> Void)? = nil
+    /// Says whether the Mac took the stop.
+    var onStop: (() async -> Bool)? = nil
     var onSendNow: ((String, [Attachment]) async -> Bool)? = nil
     var onSchedule: ((String, [Attachment], String, Double?, String?) async -> Bool)? = nil
     /// Run later can wait for one of this bot's open tasks. Read only in the Run later sheet: read by the chat, every
@@ -1742,10 +1849,56 @@ struct Composer: View {
     @State private var sent = 0
     @State private var caret = 0
     @State private var moveCaret: Int?
+    /// Stop was tapped: the button waits with a spinner until the agent has stopped (busy clears) or the call failed.
+    @State private var stopping = false
+    /// Counts taps on Stop, for their haptic, and tells one tap's wait from the next.
+    @State private var stops = 0
+    /// Send was tapped with a file in the box that didn't attach: asked first, since it would go without it.
+    @State private var askingFailed = false
+    /// Whether that Send was Send now (interrupt).
+    @State private var askedInterrupt = false
+
+    /// How long Stop waits for the agent to stop before the button comes back by itself.
+    static let stopPatience: TimeInterval = 20
+
+    private func stop() {
+        guard !stopping, let onStop else { return }
+        stopping = true
+        stops += 1
+        let mine = stops
+        Task { @MainActor in
+            // It failed: the notice says why, and Stop is there to try again.
+            if !(await onStop()) { stopping = false; return }
+            // The Mac's next state says it stopped (onChange of busy). If that never comes, the button comes back.
+            try? await Task.sleep(for: .seconds(Self.stopPatience))
+            if stops == mine { stopping = false }
+        }
+    }
+
+    /// Send or Send now. With a file in the box that didn't attach it asks first (AttachGate); `anyway` is the
+    /// answer "Send without it", which takes those files out of the box.
+    private func go(interrupt: Bool, anyway: Bool = false) {
+        var files = store.draftFiles[draftKey] ?? []
+        if AttachGate.failed(files) > 0 {
+            guard anyway else {
+                askedInterrupt = interrupt
+                askingFailed = true
+                return
+            }
+            files.removeAll { $0.error != nil }
+            store.draftFiles[draftKey] = files.isEmpty ? nil : files
+        }
+        let out = (store.drafts[draftKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let attached = files.compactMap(\.attachment)
+        guard !out.isEmpty || !attached.isEmpty, !files.contains(where: \.uploading), !sending else { return }
+        fire(out, attached, files, interrupt: interrupt)
+    }
 
     /// Sends what's in the box. It leaves the box at once and shows in the chat as on its way (AppStore.beginSending);
     /// if it doesn't go, the words and files come back into the box.
     private func fire(_ out: String, _ attached: [Attachment], _ files: [PendingFile], interrupt: Bool) {
+        // The light tap as it leaves: Send, and Send now from either menu.
+        self.sent += 1
         let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
         let taken = files.filter { sent.contains($0.id) }
         let shown = store.beginSending(out, files: attached, in: draftKey)
@@ -1780,6 +1933,7 @@ struct Composer: View {
         let typed = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = (typed || !attached.isEmpty) && !uploading && !sending
         let showStop = busy && onStop != nil && !typed && attached.isEmpty && !uploading && !sending
+        let failed = AttachGate.failed(files)
         VStack(spacing: 6) {
             if !mentions.isEmpty && !mentionModels.isEmpty {
                 ModelTagsRow(text: text.wrappedValue, bots: mentions, defaults: mentionModels, draftKey: draftKey)
@@ -1789,6 +1943,15 @@ struct Composer: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .sensoryFeedback(.impact(weight: .medium), trigger: stops)
+        .onChange(of: busy) { if !busy { stopping = false } }
+        .confirmationDialog(AttachGate.question(max(failed, 1)), isPresented: $askingFailed, titleVisibility: .visible) {
+            if let projectId, AttachGate.canRetry(files) {
+                Button("Retry") { store.retryFiles(in: draftKey, project: projectId) }
+            }
+            Button(AttachGate.without(max(failed, 1))) { go(interrupt: askedInterrupt, anyway: true) }
+            Button("Cancel", role: .cancel) {}
+        }
         .overlay(alignment: .topLeading) {
             if !mentions.isEmpty, let q = Groups.mentionQuery(text.wrappedValue, caret: caret) {
                 let hits = Groups.suggest(q.query, bots: mentions)
@@ -1812,20 +1975,18 @@ struct Composer: View {
 
     private func composerBox(text: Binding<String>, files: [PendingFile], attached: [Attachment], uploading: Bool, ready: Bool, showStop: Bool) -> some View {
         VStack(spacing: 0) {
-            PendingFilesRow(draftKey: draftKey)
+            PendingFilesRow(draftKey: draftKey, projectId: projectId)
             HStack(alignment: .bottom, spacing: 0) {
                 if let projectId {
                     AttachButton(
                         draftKey: draftKey,
                         projectId: projectId,
-                        onSendNow: busy && ready && onSendNow != nil ? {
-                            fire(text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines), attached, files, interrupt: true)
-                        } : nil,
+                        onSendNow: busy && ready && onSendNow != nil ? { go(interrupt: true) } : nil,
                         onRunLater: ready && onSchedule != nil && store.reach == .live ? { showRunLater = true } : nil
                     )
                 }
                 ComposerText(
-                    placeholder: placeholder,
+                    placeholder: stopping ? "Stopping…" : placeholder,
                     text: text,
                     onFiles: projectId.map { project in
                         { picked in store.attach(reading: picked, to: draftKey, project: project) }
@@ -1839,7 +2000,7 @@ struct Composer: View {
                 )
                 .overlay(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
-                        Text(placeholder)
+                        Text(stopping ? "Stopping…" : placeholder)
                             .foregroundStyle(Color(uiColor: .placeholderText))
                             .lineLimit(1)
                             .padding(.top, ComposerText.inset)
@@ -1849,29 +2010,25 @@ struct Composer: View {
                 }
                 .padding(.leading, projectId == nil ? 16 : 2)
                 if showStop {
-                    Button {
-                        Task { @MainActor in await onStop?() }
-                    } label: {
-                        RoundIcon(systemName: "stop.fill", fill: Theme.ink, tint: Theme.onInk)
+                    Button(action: stop) {
+                        RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.ink, tint: Theme.onInk)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Stop")
+                    .disabled(stopping)
+                    .accessibilityLabel(stopping ? "Stopping" : "Stop")
                 } else {
                     // Still running while you type: Stop stays in reach, quieter, beside Send.
                     if busy, onStop != nil {
-                        Button {
-                            Task { @MainActor in await onStop?() }
-                        } label: {
-                            RoundIcon(systemName: "stop.fill", fill: Theme.hover, tint: Theme.ink)
+                        Button(action: stop) {
+                            RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.hover, tint: Theme.ink)
                                 .frame(width: 32)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Stop")
+                        .disabled(stopping)
+                        .accessibilityLabel(stopping ? "Stopping" : "Stop")
                     }
                     Button {
-                        let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        fire(out, attached, files, interrupt: false)
-                        sent += 1
+                        go(interrupt: false)
                     } label: {
                         RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
                     }
@@ -1879,10 +2036,7 @@ struct Composer: View {
                     .disabled(!ready)
                     .contextMenu {
                         if busy, ready, onSendNow != nil {
-                            Button("Send now (interrupt)", systemImage: "bolt.fill") {
-                                let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                fire(out, attached, files, interrupt: true)
-                            }
+                            Button("Send now (interrupt)", systemImage: "bolt.fill") { go(interrupt: true) }
                         }
                         if ready, onSchedule != nil, store.reach == .live {
                             Button("Run later…", systemImage: "clock") {
@@ -1947,6 +2101,9 @@ struct RoundIcon: View {
             UpArrow().stroke(style: line).frame(width: 10, height: 12)
         case "plus":
             PlusMark().stroke(style: line).frame(width: 12, height: 12)
+        case "progress":
+            // A call on its way (Stopping…): the system's spinner, which sits on its frame's centre.
+            ProgressView().controlSize(.small).tint(tint)
         default:
             Image(systemName: systemName).font(.system(size: 13, weight: .bold))
         }

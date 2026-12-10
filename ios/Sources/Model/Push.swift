@@ -293,3 +293,24 @@ enum PushSecrets {
         return (priv, peers)
     }
 }
+
+extension Push {
+    /// How registering this iPhone for notifications went, for the row in Settings.
+    enum Registered: Equatable {
+        case registered
+        /// The relay didn't take it, and why.
+        case failed(String)
+        /// iOS hasn't handed this iPhone a token (always so in the simulator, or just after turning them on).
+        case noToken
+
+        var ok: Bool { self == .registered }
+
+        var words: String {
+            switch self {
+            case .registered: "This iPhone is registered for notifications."
+            case .failed(let why): "Couldn't register this iPhone: \(why)"
+            case .noToken: "iOS hasn't given this iPhone a notification token yet. Try again in a moment."
+            }
+        }
+    }
+}

@@ -73,6 +73,8 @@ struct ProjectView: View {
                         }
                         if store.busy(project) {
                             Button("Stop everything running", systemImage: "stop.circle") {
+                                // Said at once: the menu closes, and nothing else shows until the Mac has stopped them.
+                                store.notice = "Stopping…"
                                 Task { @MainActor in await store.stop(project: project) }
                             }
                         }
@@ -83,7 +85,7 @@ struct ProjectView: View {
                 }
             }
             .navigationDestination(isPresented: $sandbox) { SandboxScreen(projectId: id) }
-            .sheet(isPresented: $showUsage) { UsageSheet(agent: project.agent ?? "claude") }
+            .sheet(isPresented: $showUsage) { UsageSheet(agent: project.agent ?? "claude").notices() }
             .sheet(isPresented: $showSettings) {
                 ProjectSettings(project: project) { dismiss() }
             }
@@ -106,7 +108,7 @@ struct ProjectView: View {
         let working = project.leadBusy && !(ends?.runAtEnd ?? false) ? (project.leadStep?.isEmpty == false ? project.leadStep! : "Thinking") : nil
         var resume: (() -> Void)?
         if !project.leadBusy {
-            resume = { Task { @MainActor in await store.message(project: project, "Continue where you left off.") } }
+            resume = { store.pick(ContinueLine.words, in: "p:" + project.id) { await store.message(project: project, ContinueLine.words) } }
         }
         return MessageList(
             look: nil,
@@ -115,12 +117,12 @@ struct ProjectView: View {
             working: working,
             health: project.leadHealth,
             agentId: project.agent ?? "claude",
-            onRetryStalled: { Task { @MainActor in await store.retry(project: project) } },
-            onSwitchStalled: { a in Task { @MainActor in await store.move(project, to: a) } },
+            onRetryStalled: { await store.retry(project: project) },
+            onSwitchStalled: { a in await store.move(project, to: a) },
             busy: project.leadBusy,
             onContinue: resume,
             onNext: { step in
-                Task { @MainActor in await store.message(project: project, step) }
+                store.pick(step, in: "p:" + project.id) { await store.message(project: project, step) }
             },
             speaker: BotFace(project)
         )
@@ -144,7 +146,7 @@ struct ProjectView: View {
                         draftKey: "p:" + id,
                         projectId: project.id,
                         busy: project.leadBusy,
-                        onStop: { _ = await store.stop(project: project) },
+                        onStop: { await store.stop(project: project) },
                         onSendNow: { text, files in await store.message(project: project, text, files: files, mode: "interrupt") },
                         onSchedule: { text, files, kind, runAt, afterId in
                             await store.schedulePrompt(projectId: project.id, text: text, files: files, kind: kind, runAt: runAt, afterTaskId: afterId)
@@ -204,7 +206,7 @@ struct ProjectPills: View {
                     }
                     .buttonStyle(GlassPillPress())
                     .accessibilityLabel("Apps: \(newest.title)\(apps.count > 1 ? ", \(apps.count - 1) more" : "")")
-                    .sheet(isPresented: $showApps) { AppsSheet(projectId: projectId) }
+                    .sheet(isPresented: $showApps) { AppsSheet(projectId: projectId).notices() }
                 }
                 if !tasks.isEmpty, !slice.plain {
                     Button(action: openBoard) {
@@ -246,6 +248,8 @@ struct BoardCard: View {
     var body: some View {
         let meta = BoardLook.meta(task, prs: store.prs(of: task.id))
         let resolved = task.status == "done"
+        // Being marked as resolved: the card dims and its chip turns into a spinner until the Mac has done it.
+        let resolving = store.resolving.contains(task.id)
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
@@ -281,7 +285,13 @@ struct BoardCard: View {
             if here {
                 Text("Here").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
             } else {
-                if let onResolve {
+                if resolving {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(minWidth: Theme.hit, minHeight: Theme.hit)
+                        .padding(.vertical, -9)
+                        .accessibilityLabel("Resolving")
+                } else if let onResolve {
                     Button(action: onResolve) {
                         HStack(spacing: 3) {
                             Image(systemName: "checkmark").font(.caption2.weight(.bold))
@@ -309,6 +319,8 @@ struct BoardCard: View {
         .background(here ? Theme.hover : resolved ? Color.clear : Theme.raised, in: shape)
         .overlay { if resolved && !here { shape.strokeBorder(Theme.line) } }
         .contentShape(shape)
+        .opacity(resolving ? 0.55 : 1)
+        .animation(.snappy(duration: 0.2), value: resolving)
     }
 }
 
@@ -422,6 +434,7 @@ struct NoteEditSheet: View {
     let note: Note
     var onDelete: (() -> Void)?
     @State private var text = ""
+    @State private var saving = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -453,15 +466,23 @@ struct NoteEditSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button {
                         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard t != note.text else { return dismiss() }
-                        Task { @MainActor in if await store.edit(note: note, t) { dismiss() } }
+                        saving = true
+                        Task { @MainActor in
+                            if await store.edit(note: note, t) { dismiss() }
+                            saving = false
+                        }
+                    } label: {
+                        if saving { ProgressView() } else { Text("Save") }
                     }
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
+        // Over the sheet: a Save the Mac refused said why on Home, underneath it, and looked like nothing happened.
+        .notices()
         .presentationDetents([.medium, .large])
         .presentationBackground(Theme.bg)
         .presentationDragIndicator(.visible)

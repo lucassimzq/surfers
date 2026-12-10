@@ -87,7 +87,7 @@ This is done by shifting the surface tokens inside a region (`.side, .panel` in 
 
 **Settings (6 sections).** General (appearance, notifications, and About, where app updates and a Claude Code update show up), AI & Usage (connected AIs only, plus Add another AI; plan usage opens from there), Apps (six popular apps, then Browse all; search still finds the rest), Routines, Account, and Advanced (sandboxes, storage, and Developer in dev builds).
 
-**Side panel.** Full height on the right, flush to the window's edge, on the sidebar's ground, with the 1px divider down its left. Closed, it has no width; open, `--panel-w` (320 to 400px, 28% of the window), and the sheet narrows to make room. Opening animates the width over `--d3` with `--e-out`, closing over `--d2` with `--e-in`; with reduced motion only the content fades. From the top: a close button (top right, Esc), the avatar at 72px, the name in 18px 600, a quiet `ink3` line ("Project · 2 folders" or "Bot"), then the tabs as words (14px 500 `ink2`, the open one on `raised` in 600, an `ink` dot for something new): Details, Board, Computer. Open or closed and the last tab are kept for the window, not per chat. ⌘1 to ⌘3 open the tabs in that order (the same tab again closes the panel).
+**Side panel.** Full height on the right, flush to the window's edge, on the sidebar's ground, with the 1px divider down its left. Closed, it has no width; open, `--panel-w` (320 to 400px, 28% of the window), and the sheet narrows to make room. Opening animates the width over `--d3` with `--e-out`, closing over `--d2` with `--e-in`; with reduced motion only the content fades. From the top: a close button (top right, Esc), the avatar at 72px, the name in 18px 600, a quiet `ink3` line ("Crew member · 2 folders · in 1 group"), then the tabs as words (14px 500 `ink2`, the open one on `raised` in 600, an `ink` dot for something new, the shortcut in each one's hover tip): Details, Board, Computer. Open or closed and the last tab are kept for the window, not per chat. ⌘1 to ⌘3 open the tabs in that order (the same tab again closes the panel).
 
 - **Details.** The project's or bot's settings (`app/src/ui/details.tsx`). The avatar and name on top are the look and name settings: hovering the avatar shows a soft "Change", a click opens the faces under it (the New dialog's grid, in a `raised` box), and a pick saves at once with the wobble; the name looks like text, gets a `raised` ground on hover and turns into a field on click (Enter or leaving saves, Esc undoes, an empty name goes back). Five rows: What it does, Agent ("Opus 5.5 · Medium"), Folders as `raised` chips with "+ Add", Memory, and Usage. Everything else (Commands, Sandbox, Skills, Repos & PRs, Apps, where tasks work, commits as) is under Advanced, closed until you open it. Delete is a quiet `del` text link at the bottom and still asks first. Rows inside a box are split by the ground showing through (a 1px inset in the panel's `bg`), never a hairline. Stop all work lives in the project's right-click menu. There is no workflow screen (removed 2026-11-21; existing workflows keep running).
 - **Board.** A short list grouped Working, Needs you, Ready, Resolved (newest first), each group headed like a full board column: title in 600 (up to 2 lines) and the card's meta line, Resolved titles in `ink2`. A click opens the task. "Open full board" shows today's Board in the chat's place.
@@ -234,6 +234,20 @@ One pattern everywhere (`menu.tsx`). The mock is [Ask before deleting](https://c
 5. **Keys**: Cancel starts focused, so a stray Return is safe. Esc or a click outside cancels. ⌘⌫ again confirms. Tab stays on the two buttons.
 6. **Small removals that lose nothing don't ask.** An always-allowed command, a folder taken out of a project, a suggested note you Drop: they go at once with `withUndo`, a toast with Undo for 6 seconds (paused while hovered) and ⌘Z. A dropped note only reaches the server when the toast leaves.
 7. **No confirm** for Stop, Cancel install, or a file chip in the message box. No “Don't ask again”.
+
+## Saying what happened
+
+Every tap gets an answer, and a failure never looks like a success.
+
+1. **Failures use `toastError`** (or `ctx.run`, which does it for you): red, a warning icon, `role="alert"`, and it stays until closed, with words you can select and copy. Plain `toast` is for things that worked and leaves after 6 seconds. Only say it worked when it did: `ctx.run(...).then((ok) => ok && toast(...))`.
+2. **Toasts sit above the message box**, never on it.
+3. **A lost connection always shows** as the amber "Reconnecting…" row over the dock (`side-dock.tsx`), whatever else the dock says. A start that never gets its state says so on the start screen with Try again.
+4. **A button that asks the crew for something shows it asked** ("Asked the crew…", "Stopping…", "Sending…") and can't be pressed twice meanwhile. A disabled button's tooltip says why.
+5. **A message never leaves without a file you attached.** If a file failed, Send asks first, and the chip says why it failed.
+6. **Stop stays in reach.** While the crew works and you type, a quiet Stop sits beside Send.
+7. **Every copy says so** with `copyToast`.
+8. **Draft text survives a restart** (`draft-keep.ts`); files don't.
+9. **A card you can no longer answer says why** ("You replied instead"), and a task waiting on you says "Waiting for your answer", not what it was doing before.
 
 ## Agent replies
 
