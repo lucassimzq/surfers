@@ -205,6 +205,27 @@ final class AppStore {
         }
     }
 
+    /// Home's avatar menu: talk to this computer from now on. What the last one showed goes; this one's copy kept on
+    /// the phone (if any) shows until it answers. Its kept copy stays on disk, keyed by its id (SnapshotCache).
+    func use(mac id: String) {
+        guard id != relay.mac?.id else { return }
+        relay.pick(mac: id)
+        snap = Snapshot()
+        live.take(snap)
+        index.clear()
+        deltaCursor = nil
+        cursorMac = nil
+        supportsDelta = true
+        agents = nil
+        loaded = false
+        loadedFrom = nil
+        keptAt = nil
+        reach = .connecting
+        onScreen = nil
+        startFromKept(mac: id)
+        relayChanged()
+    }
+
     /// The relay connected or dropped, or your Mac came online or went away.
     private func relayChanged() {
         guard relay.signedIn else {

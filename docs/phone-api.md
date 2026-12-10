@@ -197,7 +197,7 @@ Show the same as the Mac, from `GET /api/state` alone:
 
 `Snapshot.usage` is `PlanUsage` per AI id (`app/src/shared/types.ts`, filled by `app/src/server/plan-usage.ts`), only for AIs whose program reports limits: `session` and `week` windows (`pct` 0 to 100, `resetsAt` ms), `models` (per-model or per-group windows with `name` and `window: 'session' | 'week'`), `warnUntil`, `limitedUntil` (the whole AI waits), `limits` (one model group reached, `{ name, until }`, only a warning) and `checkedAt`. A window whose `resetsAt` has passed counts as 0%.
 
-The phone shows it in two places, never in the message box or on the Mac pill: a Plan usage group in Settings (behind the Mac pill, one row per AI with session and week bars) and a "Plan usage · 67%" item in each chat's ⋯ menu for that chat's AI. Both open the same sheet with every limit (`Sources/UI/UsageViews.swift` in the iPhone repo).
+The phone shows it in two places, never in the message box or on Home: a Plan usage group in Settings (behind your face at the top left of Home, one row per AI with session and week bars) and a "Plan usage · 67%" item in each chat's ⋯ menu for that chat's AI. Both open the same sheet with every limit (`Sources/UI/UsageViews.swift` in the iPhone repo).
 
 ## Tokens used
 

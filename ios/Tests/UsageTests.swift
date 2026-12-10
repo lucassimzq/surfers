@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import Surfers
 
-/// Plan usage on the phone: in Settings behind the Mac pill and in each chat's ⋯ menu, never in the message box.
+/// Plan usage on the phone: in Settings behind your face on Home and in each chat's ⋯ menu, never in the message box.
 @MainActor
 final class UsageTests: XCTestCase {
     private let now = Date()

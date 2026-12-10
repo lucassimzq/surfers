@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Plan usage lives in two places, never in the message box (it took half of it, Lucas 2026-11-22) or on the Mac
-/// pill (too busy): a "Plan usage" group in Settings, behind the Mac pill, and a "Plan usage" item in each chat's ⋯ menu
+/// pill (too busy): a "Plan usage" group in Settings, behind your face on Home, and a "Plan usage" item in each chat's ⋯ menu
 /// for the AI that chat runs on. Both open UsageSheet. Same numbers as the Mac's usage.tsx.
 
 /// The ⋯ menu item: "Plan usage · 67%". Hidden when the Mac has no numbers for this AI.

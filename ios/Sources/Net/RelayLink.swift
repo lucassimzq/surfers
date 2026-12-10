@@ -110,9 +110,27 @@ final class RelayLink {
     /// A relay on your Mac while developing: its test sign-in stands in for Apple and Google.
     static var local: Bool { base.hasPrefix("http://localhost") || base.hasPrefix("http://127.0.0.1") }
 
-    /// The Mac this phone talks to: a connected one first, else the one seen last.
-    var mac: RelayDevice? {
-        let macs = peers.filter { $0.kind == "mac" }
+    /// Every computer on the account this phone may talk to, by name (Home's avatar menu).
+    var macs: [RelayDevice] {
+        peers.filter { $0.kind == "mac" }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The computer picked in Home's avatar menu, kept across launches. Nil until one is picked.
+    private(set) var pickedMac: String? = UserDefaults.standard.string(forKey: RelayLink.pickedKey)
+    nonisolated static let pickedKey = "pickedMac"
+
+    /// Talk to this computer from now on, until another is picked (AppStore.use(mac:)).
+    func pick(mac id: String?) {
+        pickedMac = id
+        UserDefaults.standard.set(id, forKey: Self.pickedKey)
+    }
+
+    /// The Mac this phone talks to: the one picked in Home's avatar menu while it's still on the account, else a
+    /// connected one, else the one seen last.
+    var mac: RelayDevice? { Self.choose(macs, picked: pickedMac, online: online) }
+
+    nonisolated static func choose(_ macs: [RelayDevice], picked: String?, online: Set<String>) -> RelayDevice? {
+        if let picked, let m = macs.first(where: { $0.id == picked }) { return m }
         return macs.first { online.contains($0.id) } ?? macs.max { ($0.lastSeenAt ?? 0) < ($1.lastSeenAt ?? 0) }
     }
 
@@ -448,6 +466,7 @@ final class RelayLink {
 
     private func forget() {
         hangUp()
+        pick(mac: nil)
         watching?.cancel()
         watching = nil
         standing = .approved
