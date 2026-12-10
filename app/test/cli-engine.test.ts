@@ -71,6 +71,8 @@ describe('claudeEnv', () => {
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
     expect(Number(env.MCP_TOOL_TIMEOUT)).toBeGreaterThan(60 * 60 * 1000);
+    // Claude Code drops a tool call that is silent for 300 seconds unless this is 0: a question must be able to wait.
+    expect(env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT).toBe('0');
   });
 });
 

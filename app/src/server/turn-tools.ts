@@ -8,6 +8,14 @@
  * app's "before auto mode" rules, which Claude Code calls through an HTTP hook.
  *
  * A turn key is 32 random bytes and dies with its turn; every request also needs the per-launch secret.
+ *
+ * A call can wait on you for hours (a question, an OK for a command). A CLI gives up on a call it hears nothing
+ * from: Claude Code after 300 seconds ("sent no response or progress for 300s; aborting"), whatever
+ * MCP_TOOL_TIMEOUT says. So each reply is a stream that opens at once, and while a tool works on its answer the
+ * call gets an MCP progress notification every few seconds (measured against Claude Code 2.1.332: a call held for
+ * 335 seconds comes back with them, and is dropped at 300 without). cli-engine.ts also turns that limit off for
+ * this server. If the connection closes anyway before a tool has answered, the turn hears about it (dropped), so
+ * nothing keeps waiting for an answer nobody takes.
  */
 import crypto from 'node:crypto';
 import type http from 'node:http';
@@ -24,13 +32,20 @@ export interface TurnTools {
   preCheck?(name: string, input: Record<string, unknown>): PreCheck;
   /** The name the app's server has in this turn's MCP config, so its own tools skip the checks. */
   server: string;
+  /** The connection closed while this tool was still working on its answer (it waited on you, say). */
+  dropped?(name: string): void;
 }
+
+/** How often a waiting call says it is still there. Well under the five minutes a CLI waits in silence. */
+export const KEEP_ALIVE_MS = 15_000;
 
 export class TurnToolServer {
   readonly secret = crypto.randomBytes(24).toString('hex');
   /** Set once the app's HTTP server is listening. */
   base = '';
   private turns = new Map<string, TurnTools>();
+  /** Tests shorten it. */
+  keepAliveMs = KEEP_ALIVE_MS;
 
   /** Registers a turn's tools. Call the returned function when the turn ends. */
   open(t: TurnTools): { url: string; preCheckUrl: string; headers: Record<string, string>; close(): void } {
@@ -93,9 +108,28 @@ export class TurnToolServer {
   private async mcp(req: http.IncomingMessage, res: http.ServerResponse, t: TurnTools) {
     const [{ McpServer }, { StreamableHTTPServerTransport }] = await Promise.all([import('@modelcontextprotocol/sdk/server/mcp.js'), import('@modelcontextprotocol/sdk/server/streamableHttp.js')]);
     const server = new McpServer({ name: t.server, version: '0.1.0' });
+    // The tools this request is still working on, so a connection that closes early can say which were cut off.
+    const pending = new Set<string>();
+    const tracked = async <T>(name: string, extra: any, work: () => Promise<T>): Promise<T> => {
+      pending.add(name);
+      // "Still here", in the protocol's own words, for a client that asked to hear of progress.
+      const token = extra?._meta?.progressToken;
+      let n = 0;
+      const still =
+        token === undefined
+          ? undefined
+          : setInterval(() => void extra.sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: ++n, message: 'Waiting' } }).catch(() => undefined), this.keepAliveMs);
+      still?.unref?.();
+      try {
+        return await work();
+      } finally {
+        if (still) clearInterval(still);
+        pending.delete(name);
+      }
+    };
     for (const spec of t.tools) {
-      server.registerTool(spec.name, { description: spec.description, inputSchema: spec.shape }, async (args: any) => {
-        const out = await spec.run(args);
+      server.registerTool(spec.name, { description: spec.description, inputSchema: spec.shape }, async (args: any, extra: any) => {
+        const out = await tracked(spec.name, extra, async () => spec.run(args));
         if (typeof out === 'string') return { content: [{ type: 'text' as const, text: out }] };
         return { content: [{ type: 'text' as const, text: out.text }, ...(out.image ? [{ type: 'image' as const, data: out.image, mimeType: 'image/jpeg' }] : [])] };
       });
@@ -107,15 +141,23 @@ export class TurnToolServer {
         description: 'Asks the person using Surfers whether a tool call may run. Called by Claude Code, not by the model.',
         inputSchema: { tool_name: z.string(), input: z.record(z.string(), z.unknown()).optional(), tool_use_id: z.string().optional() },
       },
-      async (args: { tool_name: string; input?: Record<string, unknown> }) => {
+      async (args: { tool_name: string; input?: Record<string, unknown> }, extra: any) => {
         const input = args.input || {};
-        const p = args.tool_name.startsWith(`mcp__${t.server}__`) ? ({ allow: true } as const) : await t.canUseTool(args.tool_name, input);
+        const p = args.tool_name.startsWith(`mcp__${t.server}__`) ? ({ allow: true } as const) : await tracked(APPROVE_TOOL, extra, () => t.canUseTool(args.tool_name, input));
         const reply = p.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: p.message };
         return { content: [{ type: 'text' as const, text: JSON.stringify(reply) }] };
       },
     );
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    // A stream, not one JSON body: its headers go out at once and the result follows when the tool has it.
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    // A comment line in the stream as well: MCP clients skip it, and the connection itself counts as alive.
+    const beat = setInterval(() => {
+      if (pending.size && res.headersSent && !res.writableEnded && !res.destroyed) res.write(': waiting\n\n');
+    }, this.keepAliveMs);
+    beat.unref?.();
     res.on('close', () => {
+      clearInterval(beat);
+      for (const name of pending) t.dropped?.(name);
       void transport.close();
       void server.close();
     });

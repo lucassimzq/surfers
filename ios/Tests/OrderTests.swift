@@ -50,7 +50,12 @@ final class OrderTests: XCTestCase {
         ]
         """
         let msgs = try JSONDecoder().decode([Message].self, from: Data(json.utf8))
-        XCTAssertFalse(msgs.runShowsAtEnd)
+        // A card is nobody speaking (RunAtEnd.quietRoles): hidden or drawn, the run still ends the chat.
+        XCTAssertTrue(msgs.runShowsAtEnd)
         XCTAssertTrue(msgs.runShowsAtEnd(hidden: ["m2"]))
+        // Hidden messages are skipped whatever their role.
+        let said = try JSONDecoder().decode([Message].self, from: Data(json.replacingOccurrences(of: #""role":"card""#, with: #""role":"assistant""#).utf8))
+        XCTAssertFalse(said.runShowsAtEnd)
+        XCTAssertTrue(said.runShowsAtEnd(hidden: ["m2"]))
     }
 }

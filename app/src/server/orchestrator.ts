@@ -20,7 +20,8 @@ import { isSignInError, signInLine } from './sign-in-errors.js';
 import { checkCommand, riskOf, scratchOnly, type TaskPaths } from './safe-commands.js';
 import { privacyQuestion, privacyRefusal, toolHit, type PrivacyHit, type PrivacyScope } from './mac-privacy.js';
 import { Scratch } from './scratch.js';
-import { BackgroundJobs } from './bg-jobs.js';
+import { QUIET_ROLES } from '../shared/run-at-end.js';
+import { BackgroundJobs, JOB_QUIET_MS } from './bg-jobs.js';
 import { CheckIns, checkInPrompt, isCheckIn, nativeBackground } from './bg-checkins.js';
 import { computerRules, computerTools, LEAD_COMPUTER_TOOLS, type ComputerTarget } from './computer-tools.js';
 import { siteAllowed, siteOf, MY_BROWSER_KEY } from '../shared/my-browser.js';
@@ -105,6 +106,8 @@ const ALLOW_FOR_TASK = 'Allow for this task';
 const TOLD = ' The chat already told the owner this in your name, so don\'t repeat it unless they ask.';
 /** Marker resolved into a permission waiter when the owner types a reply instead of clicking Allow/Deny. */
 const OWNER_REPLY_PREFIX = '__ao_owner_reply__:';
+/** What a question's call gets back when nobody takes its answer any more (dropWaiter). Not Allow, so an OK reads as no. */
+const NO_ANSWER = 'No answer came.';
 
 type Waiter = { questionId: string; resolve: (answer: string) => void };
 /** A lead turn for a request a task passed on (hand_to_lead): the task, and what the lead did so far. */
@@ -138,6 +141,12 @@ export class Orchestrator {
   private askedAfterReady = new Map<string, AskedAfter>();
   /** QUIET_RESOLVE_MS; tests shorten it. */
   quietResolveMs = QUIET_RESOLVE_MS;
+  /** A job that printed nothing for this long has its task woken once (checkJobs). Tests shorten it. */
+  jobQuietMs = JOB_QUIET_MS;
+  /** How long a task may say Working with nothing running before the app says so (checkIdle). Tests shorten it. */
+  idleWorkingMs = 90_000;
+  /** Since when each task has said Working with nothing behind it. */
+  private idleSince = new Map<string, number>();
   /** For those tasks, during their turn: how things looked when the turn started. */
   private lookBefore = new Map<string, string>();
   /** Tasks or leads you stopped, deleted, or interjected mid-turn, so their turn ends cleanly. */
@@ -186,6 +195,10 @@ export class Orchestrator {
   gh?: GhRun;
   watchdogSlowMs = 45_000;
   watchdogStallMs = 180_000;
+  /** Silence while a tool call is open is the tool at work (a long command), not the AI: only this much of it counts as stalled. */
+  watchdogToolMs = 30 * 60_000;
+  /** Stalled this long, you get a notification (RunHealth.long). */
+  watchdogNotifyMs = 10 * 60_000;
   retryDelays = [3_000, 10_000, 30_000];
   /** How long an asked bot gets to answer another bot (ask_crew). Overridable in tests. */
   crewAnswerMs = 180_000;
@@ -463,6 +476,8 @@ export class Orchestrator {
       this.scheduleTimer = setInterval(() => {
         this.checkScheduled();
         this.resolveQuiet();
+        this.checkIdle();
+        this.checkJobs();
       }, 5_000);
       this.scheduleTimer.unref?.();
     }
@@ -1505,6 +1520,18 @@ export class Orchestrator {
     // A group thread's task stays hidden: its work shows in the thread, not in the bot's own chat.
     if (!spec.threadId) this.addMessage({ projectId: p.id, role: 'card', text: '', cardTaskId: t.id });
     fs.mkdirSync(t.dir, { recursive: true });
+    // Its copy is being made: working, with no turn yet (checkIdle leaves it alone).
+    this.starting.add(t.id);
+    try {
+      return await this.startCopies(t, p, repos, inPlace, branch);
+    } finally {
+      this.starting.delete(t.id);
+    }
+  }
+
+  private starting = new Set<string>();
+
+  private async startCopies(t: Task, p: Project, repos: Project['folders'], inPlace: boolean, branch: string): Promise<Task> {
     try {
       for (const f of repos) {
         if (inPlace) {
@@ -1702,6 +1729,7 @@ export class Orchestrator {
       this.askedAfterReady.delete(t.id);
       this.endRunsOf({ projectId: t.projectId, taskId: t.id }, 'failed');
       this.aborts.delete('task:' + t.id);
+      this.dropWaiter(t, true);
       t.busy = this.turnQueued(t);
       if (this.data.tasks.includes(t) && t.status !== 'done') this.setQuestion(t, { kind: 'error', text: 'The task stopped: ' + (e as Error).message, options: ['Retry'] });
       this.store.changed();
@@ -1843,11 +1871,14 @@ export class Orchestrator {
       },
       onContext: (n) => (t.context = n),
       onWindow: (n) => (t.modelWindow = n),
+      // The CLI gave up on a call to the app while it waited on you: your answer has nowhere to go in this turn.
+      onToolDropped: () => this.dropWaiter(t),
       signal: abort.signal,
     });
     const halted = this.halted.get(t.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     this.aborts.delete('task:' + t.id);
+    this.dropWaiter(t, true);
     if (!halted && !res.error) this.agents?.signInWorked(agent);
     if (res.sessionId) {
       t.sessionId = res.sessionId;
@@ -2430,6 +2461,7 @@ export class Orchestrator {
           command: z.string().describe('The shell command to run'),
           label: z.string().optional().describe('Short label shown in the UI pill, e.g. "iOS test suite"'),
           cwd: z.string().optional().describe('Subfolder relative to your working folder. Empty uses your working folder.'),
+          max_minutes: z.number().optional().describe('How long it may run before you are asked whether it should go on. Default 120. Give more for a job meant to run long.'),
         },
         run: async (a) => {
           const command = String(a.command || '').trim();
@@ -2448,6 +2480,7 @@ export class Orchestrator {
             cwd: dir,
             env: this.scratch.env(t.id),
             logDir: this.scratch.dir(t.id),
+            maxMinutes: typeof a.max_minutes === 'number' ? a.max_minutes : undefined,
           });
           return `Started background job "${job.label}" (${job.id}). You can end your turn now — when it exits, the app will wake you up with its exit code and output tail. Full log: ${job.logPath}`;
         },
@@ -2516,6 +2549,34 @@ export class Orchestrator {
       t.status = 'working';
       this.store.changed();
       this.queueTurn(t, () => this.taskTurn(t, prompt));
+    }
+  }
+
+  /**
+   * Running jobs that printed nothing for a long time, or ran past their limit: the task is woken once to look, so
+   * a hung job doesn't keep it "Waiting on…" for hours. Nothing is stopped here: the agent (or you) decides.
+   */
+  checkJobs(now = Date.now()) {
+    for (const { job, why } of this.jobs.overdue(now, this.jobQuietMs)) {
+      const t = this.data.tasks.find((x) => x.id === job.taskId);
+      if (!t || t.status !== 'working') continue;
+      const mins = (ms: number) => {
+        const m = Math.max(1, Math.round(ms / 60_000));
+        return m < 60 ? `${m} minutes` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
+      };
+      const said = why === 'late' ? `has run for ${mins(now - job.startedAt)}` : `has printed nothing for ${mins(now - (job.lastOutputAt || job.startedAt))}`;
+      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Background job "${job.label}" ${said}. Asked the task to look at it.` });
+      let tail = job.tail || '';
+      try {
+        tail = this.jobs.readLog(job.id, 40).text;
+      } catch {}
+      const prompt =
+        `[Background job "${job.label}" (${job.id}) is still running and ${said}. Full log: ${job.logPath || '(none)'}]\n\n` +
+        `Last lines of output:\n\`\`\`\n${tail || '(no output)'}\n\`\`\`\n\n` +
+        `Look at what it is waiting on. If it hangs or can never finish (it waits on something only the owner can do, say), stop it with stop_job and tell the owner what is needed. ` +
+        `If it is fine, say in one short line what it waits on and end your turn: the app wakes you when it exits, and does not ask about this job again.`;
+      if (this.running(t) || this.turnsLeft.has(t.id)) this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: prompt, kind: 'next' });
+      else this.queueTurn(t, () => this.taskTurn(t, prompt));
     }
   }
 
@@ -2847,6 +2908,27 @@ export class Orchestrator {
     return new Promise((resolve) => this.waiters.set(t.id, { questionId: question.id, resolve }));
   }
 
+  /**
+   * Nobody takes the answer any more: the turn that asked is over, or its call to the app dropped (a CLI gives up on
+   * a tool call it hears nothing from). Left registered, the waiter would swallow your next message as the answer
+   * and leave the task "Working" with nothing running. A question in words stays open: answering it starts a turn.
+   * An OK for a command goes with the call that wanted it.
+   */
+  private dropWaiter(t: Task, turnOver = false) {
+    const w = this.waiters.get(t.id);
+    if (w) {
+      this.waiters.delete(t.id);
+      if (t.question?.id === w.questionId && t.question.kind !== 'question') {
+        t.question = undefined;
+        if (t.status === 'needs') t.status = 'working';
+      }
+      w.resolve(NO_ANSWER);
+      this.store.changed();
+    }
+    // It asked, heard nothing, and finished anyway: the question is over with the turn.
+    if (turnOver && t.question?.kind === 'question' && t.status !== 'needs') t.question = undefined;
+  }
+
   private setQuestion(t: Task, q: Omit<Question, 'id'>): Question {
     const question = { ...q, id: newId('q') };
     t.question = question;
@@ -2989,11 +3071,17 @@ export class Orchestrator {
       return;
     }
     if (q.kind === 'error') {
+      // What you sent it while it worked was held when the app closed. Continue means carry on, so those go next:
+      // left paused, they sat unsent on the task long after, and you never heard back.
+      if (/^The app was closed/.test(q.text)) {
+        for (const x of this.data.queued || []) if (x.kind === 'next' && x.paused && x.projectId === t.projectId && x.taskId === t.id) x.paused = false;
+      }
       const prompt = /^The app was closed/.test(q.text) ? 'The app was closed partway through your last turn, so it stopped. Continue where you stopped.' : q.text.startsWith(NO_OPTIONS_CARD) ? NO_OPTIONS_PROMPT : 'Continue where you stopped.';
       this.queueTurn(t, () => this.taskTurn(t, prompt, [], msg ? [msg] : []));
     } else if (q.kind === 'question') {
-      // Nobody is waiting for this answer (the app was closed after the task asked): it starts a new turn instead.
-      this.queueTurn(t, () => this.taskTurn(t, `Earlier you asked the owner: "${q.text}". The app was closed before the answer came, so your turn stopped. Their answer: ${answer}${attachmentNote(files)}\nCarry on from there.`, files, msg ? [msg] : []));
+      // Nobody is waiting for this answer (the app was closed after the task asked, or the call that asked dropped):
+      // it starts a new turn instead.
+      this.queueTurn(t, () => this.taskTurn(t, `Earlier you asked the owner: "${q.text}". That turn ended before the answer came. Their answer: ${answer}${attachmentNote(files)}\nCarry on from there.`, files, msg ? [msg] : []));
     }
   }
 
@@ -4388,6 +4476,30 @@ export class Orchestrator {
       t.autoResolved = true;
       this.markDone(t, how || 'Resolved', true);
     }
+  }
+
+  /**
+   * The safety net for "Working" with nothing behind it. A task is working because a turn runs or waits its go, a
+   * background job runs, a check-in is due, the app itself is doing a step for it, its copy is being made, or it
+   * waits for another task to leave your folder. When none of that holds for
+   * a while, something lost track of it: you get a card that says so and offers Continue, instead of dots for hours.
+   */
+  checkIdle(now = Date.now()) {
+    for (const t of this.data.tasks) {
+      const idle =
+        t.status === 'working' && !t.question && !t.appStep && !t.waitingFor && !this.starting.has(t.id) && !(t.setup || []).some((s) => s.running) && !this.running(t) && !this.turnsLeft.has(t.id) && !this.jobs.runningFor(t.id).length && !this.checkIns.active(t.id);
+      if (!idle) {
+        this.idleSince.delete(t.id);
+        continue;
+      }
+      const since = this.idleSince.get(t.id) ?? now;
+      this.idleSince.set(t.id, since);
+      if (now - since < this.idleWorkingMs) continue;
+      this.idleSince.delete(t.id);
+      console.log(`Idle: task ${t.id} said Working with nothing running; asked the owner to continue.`);
+      this.setQuestion(t, { kind: 'error', text: 'Nothing is running on this task, though it still said Working. Continue picks it up where it stopped.', options: ['Continue'] });
+    }
+    for (const id of [...this.idleSince.keys()]) if (!this.data.tasks.some((t) => t.id === id)) this.idleSince.delete(id);
   }
 
   /** finished: it became Done by finishing (nothing to merge), so its next steps stay. Merged or closed, they're moot. */
@@ -6597,6 +6709,19 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         return msg;
       }
     }
+    // A card or line made while the agent works (a question to another crew member, a memory line, an artifact, a
+    // form) goes above its live run, so the run stays the chat's last item. After the run, it turned on the chat's
+    // second working line under the run's own, often with the same words, until the agent's next step.
+    if (QUIET_ROLES.has(m.role) && !m.groupId && !m.threadId) {
+      const i = this.data.messages.findIndex((x) => x.role === 'run' && x.run?.live && x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '') && !x.groupId && !x.threadId);
+      const later = i >= 0 && this.data.messages.slice(i + 1).some((x) => x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '') && (x.role === 'user' || x.role === 'assistant'));
+      // Words written after the run stay before what follows them: only a run that is still last is kept last.
+      if (i >= 0 && !later) {
+        this.data.messages.splice(i, 0, msg);
+        this.store.changed();
+        return msg;
+      }
+    }
     this.data.messages.push(msg);
     this.store.changed();
     // What you typed is on disk before the answer goes back, so a crash right after never loses it.
@@ -6715,8 +6840,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       for (let attempt = 0; ; attempt++) {
         let lastEventAt = Date.now();
         let phase: RunHealth['phase'] = 'active';
+        // A tool call is open from its step until the next thing the AI says or does.
+        let toolOpen = false;
+        let long = false;
         const beat = (detail?: string) => {
           lastEventAt = Date.now();
+          long = false;
           if (phase !== 'active') {
             phase = 'active';
             this.setHealth(where, { phase: 'active', since: lastEventAt, lastEventAt });
@@ -6738,7 +6867,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           }
           if (phase === 'retrying') return;
           const silent = Date.now() - lastEventAt;
-          if (silent >= stallMs && phase !== 'stalled') {
+          // A command that runs for minutes says nothing meanwhile: that isn't "waiting on the AI".
+          if (toolOpen && silent < this.watchdogToolMs) return;
+          if (phase === 'stalled' && !long && silent >= Math.max(stallMs, this.watchdogNotifyMs)) {
+            long = true;
+            this.setHealth(where, { phase: 'stalled', since: lastEventAt, lastEventAt, long: true });
+          } else if (silent >= stallMs && phase !== 'stalled') {
             phase = 'stalled';
             this.setHealth(where, { phase: 'stalled', since: lastEventAt, lastEventAt });
           } else if (silent >= slowMs && phase === 'active') {
@@ -6757,11 +6891,13 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           res = await this.runRecorded(where, {
             ...cur,
             onTextDelta: (chunk) => {
+              toolOpen = false;
               beat();
               live.delta(chunk);
               cur.onTextDelta?.(chunk);
             },
             onText: (s) => {
+              toolOpen = false;
               beat();
               const n = this.data.messages.length;
               cur.onText(s);
@@ -6770,11 +6906,13 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
               else live.clear();
             },
             onStep: (s, tool) => {
+              toolOpen = !!tool;
               beat();
               live.clear();
               cur.onStep(s, tool);
             },
             onThinking: (s) => {
+              toolOpen = false;
               beat();
               cur.onThinking?.(s);
             },

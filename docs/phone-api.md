@@ -95,6 +95,7 @@ The Mac decides when (`app/src/server/notify.ts`), seals what to say for each ph
 **When.** Fixed, no settings. Only while the owner is away from the Mac: no keyboard or mouse for 5 minutes, or the screen locked. A notification that came up while the owner was at the Mac is pushed once they've been away 5 minutes, if it's still open. Never for the chat open in the Mac's focused window.
 
 - Needs you: a task asks to run a command or use a tool (permission prompt), asks a question (`ask_user`) or opens a form (`ask_form`), a lead or bot opens a form, or any of them ends a reply with a `> [!CHOOSE]` card.
+- Needs you: a turn whose AI said nothing for 10 minutes with no command running ("no response for 10 minutes. Retry it or stop it."), and a background job still running past its limit ("Still running after 2h: <label>", until the task is opened).
 - Ready: a task became Ready and hasn't been opened since.
 - Ready: a task with nothing to merge that the Mac keeps Ready (files it made, or changes still coming) uses category `NEEDS` (Open only), not `READY`'s Review and Merge.
 - Done: a task became Done (merged, finished with nothing to merge, closed, or marked as resolved), or a lead or bot finished a reply that hasn't been seen.
@@ -190,6 +191,10 @@ Show the same as the Mac, from `GET /api/state` alone:
 
 - A task or lead is at work while `task.busy` or `project.leadBusy` is true.
 - While it is, the chat's last message is a live run (`role: "run"`, `run.live`) with a phase whose `state` is `live`, or the chat shows a working line at the bottom ("Thinking", or `project.leadStep` for a lead). The Mac keeps the live run last in its chat while steps arrive.
+- One working indicator per chat. Messages that aren't somebody speaking (`card`, `image`, `form`, `artifact`, `memory`, `routine`, `data`, `access`, `talk`) don't end the live run's place: with only those after it, the run still counts as the chat's last item and no working line shows under it. The Mac also puts such a message above the live run when it is made mid-turn. While the run is last, a progress note or `task.appStep` is the label of the run's live row, not a second line.
+- `task.liveHealth` / `project.leadHealth` (`phase`: `active`, `slow` after 45 s, `stalled` after 3 min, `retrying`) count silence from the AI only: while a tool call is open (a long command), the turn stays `active` for up to 30 minutes. `long: true` on a stalled turn means 10 minutes of silence, and a Needs you notification went out.
+- A task that reads `working` with nothing behind it (no turn, no background job, no check-in, no app step) for 90 seconds becomes Needs you with a Continue card ("Nothing is running on this task…").
+- Background jobs (`Snapshot.jobs`): `lastOutputAt` is when the job last printed anything. A running job that has printed nothing for 10 minutes shows "quiet 12m" (`now - lastOutputAt`). After 30 quiet minutes, and again past `maxMinutes` (default 120), the Mac wakes the task once to look at it (`quietToldAt`, `lateToldAt`); past the limit you also get a Needs you notification until the task is opened.
 - A run with `run.cut` (`closed`, `stopped`, `failed`) did not finish on its own: its fold reads "Stopped after …" instead of "Worked for …".
 - A `system` message with `resume: true` means the Mac app closed mid-turn. When it is the last message in a lead or bot chat and nothing is running, offer Continue, which sends "Continue where you left off." as a normal message. A task cut off this way is simply Needs you with a Continue option.
 

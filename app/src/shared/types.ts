@@ -969,6 +969,8 @@ export interface RunHealth {
   retryAt?: number;
   /** Short plain reason, e.g. "Claude is overloaded". */
   reason?: string;
+  /** Stalled for so long (10 minutes) that you get a notification: nothing may be coming any more. */
+  long?: boolean;
 }
 
 /** A file attached to a chat message. Kept in the app's data folder, per project. */
@@ -1391,6 +1393,13 @@ export interface BackgroundJob {
   tail?: string;
   /** Full log file inside the task's scratch folder. */
   logPath?: string;
+  /** When it last printed anything (its start, before the first line). The pill says "quiet 12m" from 10 minutes on. */
+  lastOutputAt?: number;
+  /** How long it may run before its task is asked whether it should go on, in minutes (run_background max_minutes). */
+  maxMinutes?: number;
+  /** When the task was woken about it: quiet for a long time, or past its limit. Once each. */
+  quietToldAt?: number;
+  lateToldAt?: number;
 }
 
 /** The background Claude Code update check and the update the app runs, as the gear's card and Settings show them. */

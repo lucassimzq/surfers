@@ -58,6 +58,8 @@ struct TaskView: View {
             quoteKey: "t:" + id,
             // The Mac's own step (saving, checking its pull request) shows even after the turn ended.
             working: task.appStep.map { $0 + "…" } ?? (task.busy && task.question == nil && !(ends?.runAtEnd ?? false) ? "Thinking" : nil),
+            // While the live run ends the chat, the step is that run's live row instead (RunAtEnd.shown).
+            appStep: task.appStep,
             health: task.question == nil ? task.liveHealth : nil,
             agentId: task.agent ?? "claude",
             onRetryStalled: { Task { @MainActor in await store.retry(task: task) } },
@@ -604,8 +606,10 @@ struct JobsPill: View {
                                 let end = first.status == "done" ? ("checkmark.circle", "Passed", Theme.add) : first.status == "stopped" ? ("stop.circle", "Stopped", Theme.ink3) : ("xmark.circle", "Failed", Theme.del)
                                 Image(systemName: end.0).foregroundStyle(end.2).accessibilityLabel(end.1)
                             } else {
-                                Text(elapsed(first, now: ctx.date))
-                                    .foregroundStyle(Theme.ink3)
+                                // The longest silence among the running ones, once it is worth saying.
+                                let quiet = running.map { $0.quietMs(now: ctx.date.timeIntervalSince1970 * 1000) }.max() ?? 0
+                                Text(quiet > 0 ? "quiet \(BackgroundJob.quietWords(quiet))" : elapsed(first, now: ctx.date))
+                                    .foregroundStyle(quiet > 0 ? Theme.wait : Theme.ink3)
                                     .monospacedDigit()
                             }
                         }

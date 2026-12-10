@@ -284,6 +284,29 @@ final class ModelTests: XCTestCase {
         XCTAssertFalse(m.runShowsAtEnd)
     }
 
+    /// Only somebody speaking after the live run takes its place at the end of the chat. Same list as the Mac's
+    /// QUIET_ROLES (app/src/shared/run-at-end.ts).
+    func testQuietMessagesAfterALiveRunLeaveItAtTheEnd() throws {
+        func msgs(_ json: String) throws -> [Message] { try JSONDecoder().decode([Message].self, from: Data(json.utf8)) }
+        func run(live: Bool) -> String {
+            #"{"id":"r","projectId":"p","role":"run","text":"","at":1,"run":{"live":\#(live),"startedAt":1,"phases":[{"title":"Looked around","state":"\#(live ? "live" : "done")","steps":["Read a"]}]}}"#
+        }
+        func after(_ role: String, id: String = "x") -> String { #"{"id":"\#(id)","projectId":"p","role":"\#(role)","text":"x","at":2}"# }
+        XCTAssertEqual(RunAtEnd.quietRoles, ["card", "image", "form", "artifact", "memory", "routine", "data", "access", "talk"])
+        for role in RunAtEnd.quietRoles.sorted() {
+            XCTAssertTrue(try msgs("[\(run(live: true)),\(after(role))]").runShowsAtEnd, "\(role) after a live run")
+            XCTAssertFalse(try msgs("[\(run(live: false)),\(after(role))]").runShowsAtEnd, "\(role) after an ended run")
+        }
+        // Several of them in a row, as a working agent makes them.
+        XCTAssertTrue(try msgs("[\(run(live: true)),\(after("talk", id: "a")),\(after("memory", id: "b")),\(after("artifact", id: "c")),\(after("card", id: "d"))]").runShowsAtEnd)
+        for role in ["assistant", "user", "system"] {
+            XCTAssertFalse(try msgs("[\(run(live: true)),\(after(role))]").runShowsAtEnd, "\(role) after a live run")
+            XCTAssertFalse(try msgs("[\(run(live: true)),\(after(role, id: "a")),\(after("memory", id: "b"))]").runShowsAtEnd, "\(role), then a quiet line")
+        }
+        XCTAssertFalse(try msgs("[\(run(live: false))]").runShowsAtEnd, "an ended run")
+        XCTAssertFalse(try msgs("[\(after("memory"))]").runShowsAtEnd, "no run at all")
+    }
+
     /// A real answer from the Mac app's `GET /api/agents` (fake engine, ChatGPT on an API key and set as the default).
     func testReadsMainAgents() throws {
         let url = try XCTUnwrap(Bundle(for: ModelTests.self).url(forResource: "agents", withExtension: "json"))
@@ -602,5 +625,21 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(snap.jobs.count, 1)
         XCTAssertEqual(snap.jobs[0].label, "Test suite")
         XCTAssertEqual(snap.jobs[0].tail, "3 passed")
+    }
+
+    /// A running job that printed nothing for ten minutes says so on its pill; a finished one never does.
+    func testARunningJobSaysHowLongItHasBeenQuiet() throws {
+        func job(_ extra: String) throws -> BackgroundJob {
+            try JSONDecoder().decode(BackgroundJob.self, from: Data("{\"id\":\"j\",\"projectId\":\"p\",\"taskId\":\"t\",\"label\":\"Wait for CI\",\"command\":\"x\",\"startedAt\":0\(extra)}".utf8))
+        }
+        let min: Double = 60_000
+        let running = try job(",\"status\":\"running\",\"lastOutputAt\":\(5 * min)")
+        XCTAssertEqual(running.quietMs(now: 14 * min), 0)
+        XCTAssertEqual(running.quietMs(now: 15 * min), 10 * min)
+        XCTAssertEqual(BackgroundJob.quietWords(running.quietMs(now: 17 * min)), "12m")
+        XCTAssertEqual(BackgroundJob.quietWords(75 * min), "1h 15m")
+        // An older Mac sends no lastOutputAt: counted from its start.
+        XCTAssertEqual(try job(",\"status\":\"running\"").quietMs(now: 11 * min), 11 * min)
+        XCTAssertEqual(try job(",\"status\":\"done\",\"endedAt\":\(min)").quietMs(now: 60 * min), 0)
     }
 }

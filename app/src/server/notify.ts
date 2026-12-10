@@ -2,7 +2,8 @@
  * Notifications, on the Mac and pushed to your iPhone. Fixed rules, no settings (docs/decisions.md, "Notifications"):
  *
  * - Needs you: a task asks to run a command or use a tool, asks a question or opens a form, a lead or bot opens a
- *   form, any of them ends a reply with a `> [!CHOOSE]` card, or its AI's sign-in expired.
+ *   form, any of them ends a reply with a `> [!CHOOSE]` card, or its AI's sign-in expired. Also when a turn's AI has
+ *   said nothing for ten minutes with no command running, and when a background job is still running past its limit.
  * - Ready: a task becomes Ready (and you haven't opened it since), once its turn has ended and its last reply is in.
  * - Resolved: a task is merged or closed, or a lead or bot finished a reply you haven't seen (not one answering a
  *   request a task passed on, unless it ends in a choice card).
@@ -64,6 +65,12 @@ export function shorten(s: string, n = 140): string {
   return one.length > n ? one.slice(0, n - 1).trimEnd() + '…' : one;
 }
 
+/** "2h", "2h 30m" or "45m". */
+function hours(ms: number): string {
+  const m = Math.max(1, Math.round(ms / 60_000));
+  return m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
+}
+
 /** A reply as words, for the notification body. */
 const firstLine = (text: string) => replyLines(text)[0] || 'Replied.';
 
@@ -96,6 +103,14 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
       if (m && choose) out.push({ ...task, key: `needs:choose:${m.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(choose) });
       // It waits on a question asked in words (finish with waiting_on_owner): that needs you just as much.
       else if (t.line) out.push({ ...task, key: `needs:wait:${t.id}:${m?.id || ''}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(replyText(t.line)) });
+    }
+    // Its AI has said nothing for ten minutes and no command is running: it may never answer. Retry or stop it.
+    if (t.liveHealth?.long && !q) out.push({ ...task, key: `stalled:${t.id}:${t.liveHealth.since}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: no response for 10 minutes. Retry it or stop it.' });
+    // A background job ran past its limit: the task was asked to look, and you hear of it once, until you open the task.
+    for (const j of data.jobs || []) {
+      if (j.taskId === t.id && j.status === 'running' && j.lateToldAt && (t.seenAt ?? 0) < j.lateToldAt) {
+        out.push({ ...task, key: `job:${j.id}:late`, kind: 'needs', category: 'NEEDS', body: 'Still running after ' + hours(j.lateToldAt - j.startedAt) + ': ' + shorten(j.label, 80) });
+      }
     }
     const routine = t.routineId ? routines.get(t.routineId) : undefined;
     const quietRoutine = t.quiet === true || routine?.notify === 'needs_only';
@@ -132,6 +147,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     // Its AI's sign-in expired: your message waits for you to sign in again. Once per card, not per message.
     const signIn = data.messages.find((x) => x.projectId === p.id && !x.taskId && x.blocked?.why === 'signin');
     if (signIn) out.push({ ...lead, key: `needs:signin:${signIn.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(signIn.text) });
+    if (p.leadHealth?.long) out.push({ ...lead, key: `stalled:${p.id}:${p.leadHealth.since}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: no response for 10 minutes. Retry it or stop it.' });
     const m = last.get('p:' + p.id);
     if (p.leadBusy || m?.role !== 'assistant') continue;
     const choose = chooseQuestion(m.text);
