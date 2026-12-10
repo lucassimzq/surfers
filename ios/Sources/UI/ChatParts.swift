@@ -14,6 +14,9 @@ struct MessageList: View {
     var quoteKey: String?
     /// The agent is at work and nothing at the bottom of the chat shows it yet: what it is doing, like "Thinking".
     var working: String?
+    /// What the Mac itself is doing for a task now (Task.appStep, like "Wrapping up"). While the live run ends the
+    /// chat it is that run's live row; otherwise it comes in `working`, as the working line.
+    var appStep: String? = nil
     /// Live health of the running turn (retrying, slow, stalled).
     var health: RunHealth? = nil
     var agentId: String = "claude"
@@ -117,7 +120,10 @@ struct MessageList: View {
         // Artifacts sit after their turn's last reply, drawn once per title (ChatTurns). Stored order is unchanged.
         // Progress notes don't draw as bubbles: they fold into their turn's worked row (ProgressNotes).
         let messages = look.rows
-        let live = look.live
+        // One working indicator a chat (RunAtEnd.shown): the working line, or the live run with what it would say.
+        let indicator = RunAtEnd.shown(runAtEnd: look.runAtEnd, special: health != nil && health?.phase != "active", live: look.live, working: working, appStep: appStep)
+        // From the end: the live run is the last run drawn. Only its row gets the label, so only it draws again with it.
+        let liveRun = indicator.runLabel == nil ? nil : messages.last { $0.role == "run" }.flatMap { $0.run?.live == true ? $0.id : nil }
         let lastReply = look.lastReply
         let first = Self.first(firstShown, in: messages)
         ScrollViewReader { proxy in
@@ -136,10 +142,10 @@ struct MessageList: View {
                         } action: { nearTop = $0 }
                     if first > 0 { OlderDots() } else if let header { header }
                     if lastReply == nil, let aboveLatestReply { aboveLatestReply }
-                    ForEach(messages[first...], id: \.id) { m in row(look, m) }
+                    ForEach(messages[first...], id: \.id) { m in row(look, m, runLabel: m.id == liveRun ? indicator.runLabel : nil) }
                     if lastReply == nil, let belowLatestReply { belowLatestReply }
                     if let chat { SendingRows(key: chat, style: .chat) }
-                    if let label = live ?? working ?? (health != nil && health?.phase != "active" ? "Working" : nil) {
+                    if let label = indicator.line {
                         WorkingLine(label: label, health: health, agentId: agentId, onRetry: onRetryStalled, onSwitch: onSwitchStalled)
                     }
                     if let footer { footer }
@@ -278,7 +284,7 @@ struct MessageList: View {
     }
 
     @ViewBuilder
-    private func row(_ rows: ChatLook, _ m: Message) -> some View {
+    private func row(_ rows: ChatLook, _ m: Message, runLabel: String? = nil) -> some View {
         if rows.stamps.contains(m.id) {
             Text(Stamp.label(Date(timeIntervalSince1970: m.at / 1000))).font(.caption).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
         }
@@ -290,7 +296,7 @@ struct MessageList: View {
         if let layout = rows.crew, layout.folded.contains(m.id), crew?.digest == nil {
             EmptyView()
         } else {
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew))
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
             .equatable()
             .modifier(CrewGutter(face: crew != nil && m.role != "user" ? crewFace : nil, on: crew != nil && m.role != "user", head: crew?.head == true))
             .background {
@@ -621,7 +627,7 @@ struct SameRow: View, Equatable {
     var body: some View { row }
     nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
         MainActor.assumeIsolated {
-            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew
+            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew && a.row.runLabel == b.row.runLabel
                 && (a.row.onNext == nil) == (b.row.onNext == nil)
                 && (a.row.onPick == nil) == (b.row.onPick == nil)
                 && (a.row.onContinue == nil) == (b.row.onContinue == nil)
@@ -642,6 +648,8 @@ struct MessageRow: View {
     var canThread = false
     /// In a bot's own chat: its work, news and routine runs around this message (CrewChat). Nil elsewhere.
     var crew: CrewRow? = nil
+    /// For the live run that ends the chat: what its live row says (RunAtEnd.shown), in place of a working line under it.
+    var runLabel: String? = nil
     /// In a group: the bots' names, for the orange @mention tags.
     @Environment(\.mentionNames) private var mentionNames
     /// In a feed, your messages read from the left as plain text, under your face and name.
@@ -729,7 +737,7 @@ struct MessageRow: View {
                 if let tip = tipFor(task, in: store) { TaskTip(id: tip, task: task) }
             }
         case "run":
-            if let run = message.run { RunBlock(run: run, notes: notes) }
+            if let run = message.run { RunBlock(run: run, notes: notes, liveLabel: runLabel) }
         case "memory":
             if message.memory != nil { MemoryLine(message: message) }
         case "data":
@@ -940,6 +948,9 @@ struct RunBlock: View {
     let run: Run
     /// The turn's progress notes, oldest first.
     var notes: [Message] = []
+    /// While the run is live and ends the chat: what its live phase says (the newest progress note, or the Mac's own
+    /// step), since no working line shows under it then. Nil: the phase's own title.
+    var liveLabel: String? = nil
     @State private var open: Set<Int> = []
     @State private var unfolded = false
 
@@ -981,7 +992,8 @@ struct RunBlock: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint(unfolded ? "Hides what it did" : "Shows what it did")
                 }
-                // While the turn runs, its notes stay out: the newest is the working line at the end of the chat.
+                // While the turn runs, its notes stay out: the newest is the live phase's label (liveLabel), or the
+                // working line at the end of the chat when the run isn't the last thing there.
                 if run.live || unfolded {
                     if run.live || notes.isEmpty {
                         phases
@@ -1011,7 +1023,9 @@ struct RunBlock: View {
     }
 
     private func phaseRow(_ i: Int) -> some View {
-        PhaseRow(phase: run.phases[i], open: open.contains(i)) {
+        // The first live phase, as the Mac picks it (liveRunTitle in app/src/ui/runs.tsx).
+        let label = run.live && liveLabel != nil && i == run.phases.firstIndex(where: { $0.state == "live" }) ? liveLabel : nil
+        return PhaseRow(phase: run.phases[i], label: label, open: open.contains(i)) {
             withAnimation(.snappy) {
                 if open.contains(i) { open.remove(i) } else { open.insert(i) }
             }
@@ -1041,6 +1055,8 @@ private struct NoteLine: View {
 @MainActor
 private struct PhaseRow: View {
     let phase: RunPhase
+    /// Said in place of the title while this is the live phase of the run that ends the chat (RunBlock.liveLabel).
+    var label: String? = nil
     let open: Bool
     let toggle: () -> Void
 
@@ -1048,6 +1064,7 @@ private struct PhaseRow: View {
 
     /// Groups the app makes are named in the past tense; while live they read as now.
     private var title: String {
+        if let label, phase.state == "live" { return label }
         guard phase.auto == true, phase.state == "live" else { return phase.title }
         switch phase.title {
         case "Looked around": return "Looking around"

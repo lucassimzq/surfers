@@ -6,6 +6,10 @@ import { HttpError, newId } from './store.js';
 import { isWin, killTree as killWinTree, spawnShell } from './platform.js';
 
 const MAX_MEM_LINES = 150;
+/** A job with no limit of its own may run this long before its task is asked whether it should go on. */
+export const JOB_MAX_MINUTES = 120;
+/** A job that printed nothing for this long has its task woken once to look at it. */
+export const JOB_QUIET_MS = 30 * 60_000;
 const SNAPSHOT_TAIL_LINES = 40;
 
 interface LiveJob {
@@ -56,6 +60,7 @@ export class BackgroundJobs {
     cwd: string;
     env?: Record<string, string>;
     logDir: string;
+    maxMinutes?: number;
   }): BackgroundJob {
     const id = newId('job');
     fs.mkdirSync(opts.logDir, { recursive: true, mode: 0o700 });
@@ -72,6 +77,8 @@ export class BackgroundJobs {
       startedAt: Date.now(),
       tail: '',
       logPath,
+      lastOutputAt: Date.now(),
+      maxMinutes: opts.maxMinutes && opts.maxMinutes > 0 ? Math.min(Math.round(opts.maxMinutes), 24 * 60) : JOB_MAX_MINUTES,
     };
     const entry: LiveJob = { job, stream, lines: [], partial: '', manuallyStopped: false };
     this.entries.set(id, entry);
@@ -97,6 +104,7 @@ export class BackgroundJobs {
       if (entry.lines.length > MAX_MEM_LINES) entry.lines.splice(0, entry.lines.length - MAX_MEM_LINES);
       const preview = [...entry.lines, ...(entry.partial ? [entry.partial] : [])].slice(-SNAPSHOT_TAIL_LINES).join('\n');
       entry.job.tail = preview.slice(-4000);
+      entry.job.lastOutputAt = Date.now();
       this.scheduleNotify();
     };
 
@@ -136,6 +144,28 @@ export class BackgroundJobs {
 
     this.flushNotify();
     return { ...job };
+  }
+
+  /**
+   * Running jobs that need a look, each said once: `quiet` printed nothing for quietMs, `late` ran past its limit.
+   * A job has no time limit that stops it: a wait for CI or a dev server may be meant to run long. But one that
+   * hangs would keep its task "Waiting on…" for hours with nobody told, so the task is woken to decide.
+   */
+  overdue(now = Date.now(), quietMs = JOB_QUIET_MS): { job: BackgroundJob; why: 'quiet' | 'late' }[] {
+    const out: { job: BackgroundJob; why: 'quiet' | 'late' }[] = [];
+    for (const e of this.entries.values()) {
+      const j = e.job;
+      if (j.status !== 'running') continue;
+      if (!j.lateToldAt && now - j.startedAt >= (j.maxMinutes || JOB_MAX_MINUTES) * 60_000) {
+        j.lateToldAt = now;
+        out.push({ job: { ...j }, why: 'late' });
+      } else if (!j.quietToldAt && !j.lateToldAt && now - (j.lastOutputAt || j.startedAt) >= quietMs) {
+        j.quietToldAt = now;
+        out.push({ job: { ...j }, why: 'quiet' });
+      }
+    }
+    if (out.length) this.flushNotify();
+    return out;
   }
 
   readLog(id: string, tailLines = 120): { job: BackgroundJob; text: string } {

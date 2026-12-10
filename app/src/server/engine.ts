@@ -80,6 +80,8 @@ export interface TurnRequest {
   onStep(summary: string, tool?: string): void;
   /** Every top-level tool call with its input, before it runs (bg-checkins.ts looks for background work). */
   onToolUse?(name: string, input: Record<string, unknown>): void;
+  /** A call to one of the app's own tools ended without its result: the CLI closed the connection while it waited. */
+  onToolDropped?(name: string): void;
   /** Claude's summarized thinking, as it arrives. */
   onThinking?(text: string): void;
   /** Claude Code's result: the session's token totals so far (token-use.ts turns them into this turn's use). */

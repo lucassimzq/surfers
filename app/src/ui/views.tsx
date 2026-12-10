@@ -29,7 +29,7 @@ import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { nextCardPlace } from '../shared/next-steps';
-import { shimmerTitle, taskMeta } from '../shared/task-meta';
+import { jobQuietMs, shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
@@ -1417,13 +1417,15 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
   const first = running[0] || jobs[jobs.length - 1];
   const label = running.length === 1 ? first.label : running.length > 1 ? `${running.length} jobs running` : jobs.length === 1 ? first.label : `${jobs.length} jobs`;
   const elapsed = waitDuration((first.endedAt || now) - first.startedAt);
+  // The longest silence among the running ones: a job that hangs and one that waits look the same, so it is said.
+  const quiet = Math.max(0, ...running.map((j) => jobQuietMs(j, now)));
   const ended = first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
       <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${running.length > 0 ? elapsed : ended}`}>
         {running.length > 0 ? <WorkDots /> : <Icon name="terminal" size={14} />}
         <span className="pill-job-label">{label}</span>
-        {running.length > 0 ? <span className="pill-job-t">{elapsed}</span> : <Icon name={JOB_END_ICON[first.status] || 'circle-x'} size={14} className={'pill-job-end ' + first.status} label={ended} />}
+        {running.length > 0 ? <span className={'pill-job-t' + (quiet ? ' quiet' : '')}>{quiet ? `quiet ${waitDuration(quiet)}` : elapsed}</span> : <Icon name={JOB_END_ICON[first.status] || 'circle-x'} size={14} className={'pill-job-end ' + first.status} label={ended} />}
       </button>
       {open && (
         <div className="pop jobs-pop" role="group" aria-label="Background jobs">
@@ -1436,7 +1438,7 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
                     {j.status === 'running' ? <WorkDots /> : <Icon name={j.status === 'done' ? 'check' : 'close'} size={13} />}
                     <b>{j.label}</b>
                   </span>
-                  <span className="job-meta">{j.status === 'running' ? dur : `${j.status} · ${dur}`}</span>
+                  <span className="job-meta">{j.status === 'running' ? (jobQuietMs(j, now) ? `${dur} · no output for ${waitDuration(jobQuietMs(j, now))}` : dur) : `${j.status} · ${dur}`}</span>
                   {j.status === 'running' && (
                     <button type="button" className="qtray-act strong" onClick={() => void ctx.run(() => api('POST', `/api/jobs/${j.id}/stop`))}>
                       Stop job
@@ -1612,14 +1614,18 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? writingNote : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? writingNote : '', m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
     item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>,
   ];
   const taskHealthAlert = !!t.liveHealth && t.liveHealth.phase !== 'active';
-  const live = t.busy && !t.question && (!runShowsAtEnd(msgs) || taskHealthAlert || !!t.appStep) && project;
+  // One working line: while the live run ends the chat, the app's own step ("Wrapping up") shows as that run's
+  // line, not as a second line under it.
+  const runAtEnd = runShowsAtEnd(msgs);
+  const stepInRun = runAtEnd && t.appStep ? t.appStep + '…' : undefined;
+  const live = t.busy && !t.question && (!runAtEnd || taskHealthAlert) && project;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
@@ -1637,7 +1643,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined) : undefined} notes={prog.notes.get(m.id)} /> : null
+                m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (stepInRun ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined)) : undefined} notes={prog.notes.get(m.id)} /> : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
