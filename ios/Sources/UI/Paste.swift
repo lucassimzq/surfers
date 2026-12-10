@@ -37,30 +37,42 @@ enum Paste {
             ?? uts.first { $0.conforms(to: .data) && !$0.conforms(to: .text) }
     }
 
-    /// Reads the copied files. Only called from a Paste the person chose, so iOS doesn't ask to allow it.
+    /// The copied files as chips to show at once and a way to read each (AppStore.attach(reading:)), or nil when
+    /// nothing copied is a file. Only the types are looked at here. The bytes are read from the pasteboard on the
+    /// main thread a moment later, once the chips are on screen; converting (HEIC to JPEG) and shrinking then happen
+    /// off it. Only called from a Paste the person chose, so iOS doesn't ask to allow it.
     @MainActor
-    static func files(_ board: UIPasteboard = .general) -> [PickedFile] {
+    static func reading(_ board: UIPasteboard = .general) -> ReadingFiles? {
         let sets = board.types(forItemSet: nil) ?? []
         Pick.resetSeq()
-        var out: [PickedFile] = []
-        for (i, types) in sets.enumerated() where isFile(types) {
-            guard let type = bestType(types),
-                  let data = board.data(forPasteboardType: type.identifier, inItemSet: IndexSet(integer: i))?.first
-            else { continue }
-            if type.conforms(to: .image) {
-                if let f = Pick.image(data, type: type) { out.append(f) }
-            } else if type.conforms(to: .movie) || type.conforms(to: .audiovisualContent) {
-                let ext = type.preferredFilenameExtension ?? "mov"
-                out.append(PickedFile(data: data, name: Pick.stampName(prefix: "Video", ext: ext), mime: type.preferredMIMEType ?? "video/quicktime"))
-            } else {
-                let ext = type.preferredFilenameExtension.map { "." + $0 } ?? ""
-                out.append(PickedFile(data: data, name: "Pasted file" + ext, mime: type.preferredMIMEType ?? "application/octet-stream"))
+        let items: [(Int, UTType)] = sets.enumerated().compactMap { i, types in isFile(types) ? bestType(types).map { (i, $0) } : nil }
+        if !items.isEmpty {
+            let hints = items.map { ReadingFiles.Hint(mime: $0.1.conforms(to: .image) ? "image/jpeg" : $0.1.conforms(to: .movie) || $0.1.conforms(to: .audiovisualContent) ? "video/quicktime" : $0.1.preferredMIMEType ?? "application/octet-stream") }
+            return ReadingFiles(hints: hints) { n in
+                let (i, type) = items[n]
+                // Let the chips draw before the pasteboard hands over a big picture.
+                try? await Task.sleep(for: .milliseconds(40))
+                guard let data = await MainActor.run(body: { board.data(forPasteboardType: type.identifier, inItemSet: IndexSet(integer: i))?.first }) else { return nil }
+                return picked(data, type: type)
             }
         }
         // A file copied in the Files app can come only as a link to it.
-        if out.isEmpty, board.hasURLs { out = (board.urls ?? []).filter(\.isFileURL).compactMap(Pick.file) }
-        return out
+        let urls = board.hasURLs ? (board.urls ?? []).filter(\.isFileURL) : []
+        if urls.isEmpty { return nil }
+        let hints = urls.map { ReadingFiles.Hint(name: $0.lastPathComponent, mime: UTType(filenameExtension: $0.pathExtension)?.preferredMIMEType ?? "application/octet-stream") }
+        return ReadingFiles(hints: hints) { i in Pick.file(urls[i]) }
     }
+
+    /// One copied thing's bytes as a file to attach.
+    static func picked(_ data: Data, type: UTType) -> PickedFile? {
+        if type.conforms(to: .image) { return Pick.image(data, type: type) }
+        if type.conforms(to: .movie) || type.conforms(to: .audiovisualContent) {
+            return PickedFile(data: data, name: Pick.stampName(prefix: "Video", ext: type.preferredFilenameExtension ?? "mov"), mime: type.preferredMIMEType ?? "video/quicktime")
+        }
+        let ext = type.preferredFilenameExtension.map { "." + $0 } ?? ""
+        return PickedFile(data: data, name: "Pasted file" + ext, mime: type.preferredMIMEType ?? "application/octet-stream")
+    }
+
     /// Pasting text at or above either threshold auto-converts to a .txt snippet attachment.
     static let longPasteChars = 800
     static let longPasteLines = 15
@@ -83,7 +95,7 @@ enum Paste {
 /// Pasting long text (crash logs, stack traces, big outputs) turns into a .txt snippet chip instead of flooding the box.
 final class PasteTextView: UITextView {
     /// Set when this chat takes files. Without it, Paste is plain text pasting.
-    var onFiles: (([PickedFile]) -> Void)?
+    var onFiles: ((ReadingFiles) -> Void)?
     /// Set when this chat takes files: called when pasted text exceeds the long-paste threshold.
     var onLongText: ((String) -> Void)?
 
@@ -100,12 +112,10 @@ final class PasteTextView: UITextView {
     }
 
     override func paste(_ sender: Any?) {
-        if let onFiles, Paste.hasFiles() {
-            let files = Paste.files()
-            if !files.isEmpty {
-                onFiles(files)
-                return
-            }
+        if let onFiles, Paste.hasFiles(), let files = Paste.reading() {
+            // Their chips show now; the pictures are read after (a big one took a visible moment with nothing shown).
+            onFiles(files)
+            return
         }
         if let onLongText, let s = UIPasteboard.general.string, Paste.isLongPaste(s) {
             onLongText(s)
@@ -120,7 +130,7 @@ struct ComposerText: UIViewRepresentable {
     let placeholder: String
     @Binding var text: String
     /// Where pasted files go. Nil: this box takes text only.
-    var onFiles: (([PickedFile]) -> Void)?
+    var onFiles: ((ReadingFiles) -> Void)?
     /// Where long pasted text goes as a .txt snippet. Nil: paste inline as usual.
     var onLongText: ((String) -> Void)?
     /// Where the caret is, in UTF-16 offsets, for @ suggestions. Nil: not followed.
