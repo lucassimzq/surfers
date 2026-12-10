@@ -51,6 +51,7 @@ struct ModelTagsRow: View {
                 taps[b.id] = pick
                 store.modelTaps[draftKey] = taps.isEmpty ? nil : taps
             }
+            .notices()
         }
     }
 

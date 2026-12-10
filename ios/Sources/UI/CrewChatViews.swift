@@ -305,7 +305,7 @@ struct NewsReply: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let id = about?.id {
                     NavigationLink(value: Route.task(id)) {
-                        Eyebrow(icon: ask ? nil : "checkmark", dot: ask, text: "\(ask ? (live ? "Needs you" : "Asked") : "Done") · \(title)")
+                        Eyebrow(icon: ask ? nil : "checkmark", dot: ask, text: "\(ask ? (live ? "Needs you" : "Asked") : "Ready") · \(title)")
                     }
                     .buttonStyle(.plain)
                 }
@@ -359,12 +359,22 @@ struct PlainSaid: View {
             ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
             if !steps.isEmpty, let onNext {
                 FlowRow(spacing: 8) {
+                    // One on its way (AppStore.pick): it carries a spinner and none takes another tap.
+                    let going = quoteKey.flatMap { store.picking(in: $0) }
                     ForEach(steps, id: \.label) { s in
                         Button { onNext(s.label) } label: {
-                            Text(s.label).font(.subheadline).padding(.horizontal, 13).padding(.vertical, 7)
-                                .background(Theme.raised, in: Capsule())
+                            HStack(spacing: 8) {
+                                Text(s.label)
+                                if going == s.label { ProgressView().controlSize(.small).tint(Theme.ink) }
+                            }
+                            .font(.subheadline).padding(.horizontal, 13).padding(.vertical, 7)
+                            .background(Theme.raised, in: Capsule())
+                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(CardPress(radius: 18))
+                        .disabled(going != nil)
+                        .opacity(going == nil || going == s.label ? 1 : 0.45)
+                        .accessibilityValue(going == s.label ? "Sending" : "")
                     }
                 }
             }

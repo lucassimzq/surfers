@@ -69,7 +69,7 @@ struct ArtifactCard: View {
 }
 
 /// The top of an artifact, small: a page rendered in the viewer's locked-down web view (no touches, scaled to half),
-/// a picture as it is, a document's first lines, or the kind's icon while it loads or when it can't. Fixed height, so
+/// a picture as it is, a document's first lines, a swell while it loads, or the kind's icon and "Preview unavailable" when it can't. Fixed height, so
 /// nothing moves when it arrives. Fetched only once the card comes into view.
 @MainActor
 struct ArtifactThumb: View {
@@ -115,11 +115,18 @@ struct ArtifactThumb: View {
                     .scaleEffect(0.7, anchor: .topLeading)
                     .padding(14)
                     .allowsHitTesting(false)
-            case .failed, nil:
-                Image(systemName: ArtifactWords.icon(kind))
-                    .font(.system(size: 30))
-                    .foregroundStyle(Theme.ink3)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed:
+                // It couldn't be fetched or read: said, so it doesn't look like it is still coming. The card still opens.
+                VStack(spacing: 6) {
+                    Image(systemName: ArtifactWords.icon(kind))
+                        .font(.system(size: 30))
+                    Text("Preview unavailable").font(.caption)
+                }
+                .foregroundStyle(Theme.ink3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case nil:
+                // Still loading: the swell, as on Home's rows.
+                FoamBlock(paused: !shown)
             }
         }
         .accessibilityHidden(true)

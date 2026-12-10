@@ -325,6 +325,7 @@ struct ProjectSettings: View {
             }
             .sheet(isPresented: $addingFolder) {
                 FolderPicker(taken: Set(draft.folders.map(\.path))) { draft.folders.append($0) }
+                    .notices()
             }
         }
         .tint(Theme.ink)
@@ -755,11 +756,8 @@ struct FolderPicker: View {
 /// Shows the store's failure line on a sheet. Sheets cover the one on Home, so each needs its own.
 @MainActor
 struct Notices: ViewModifier {
-    @Environment(AppStore.self) private var store
-
     func body(content: Content) -> some View {
-        @Bindable var store = store
-        content.overlay(alignment: .bottom) { NoticeBar(text: $store.notice) }
+        content.overlay(alignment: .bottom) { NoticeBar() }
     }
 }
 

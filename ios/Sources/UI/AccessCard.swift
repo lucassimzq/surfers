@@ -66,6 +66,7 @@ struct AccessCard: View {
                 // A repo goes as it is (each task gets its own copy); a plain folder asks how much it may do.
                 if f.isGit { send("folder", ["path": f.path]) } else { folder = f }
             }
+            .notices()
         }
     }
 

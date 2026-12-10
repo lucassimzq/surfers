@@ -129,7 +129,7 @@ struct FileViewerScreen: View {
                 let url = try await api.download(task: taskId, path: f.path, size: f.size, version: f.mtime ?? store.task(taskId)?.updatedAt)
                 sharing = SharedFile(url: url)
             } catch {
-                store.notice = MacAPI.why(error)
+                store.fail(MacAPI.why(error))
             }
         }
     }
@@ -572,7 +572,7 @@ struct ExternalPage: View {
                 let url = try await api.download(task: taskId, path: file.path, size: file.size, version: file.mtime ?? store.task(taskId)?.updatedAt)
                 then(url)
             } catch {
-                store.notice = MacAPI.why(error)
+                store.fail(MacAPI.why(error))
             }
         }
     }

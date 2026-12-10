@@ -8,7 +8,8 @@ import { Avatar, AvatarGrid } from './avatar';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
-import { confirmFirst, toast } from './menu';
+import { elapsed } from './install-bar';
+import { confirmFirst, toast, toastError } from './menu';
 import { Icon } from './ui';
 import { AgentMark, AgentModelFields, modelsOf, useAgents } from './agents';
 import { DevicesSettings, YourAccount } from './devices-settings';
@@ -90,6 +91,16 @@ export function Dialog({ label, onClose, children, width, closing }: { label: st
   );
 }
 
+/** "Cloning… 40 s": a big repo takes a while, so the button shows the clone is still going. */
+function Cloning({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <>{now - since < 3000 ? 'Cloning…' : `Cloning… ${elapsed(now - since)}`}</>;
+}
+
 /** 1-step repo clone (from GitHub CLI list or any git URL) and local folder picker. */
 export function RepoAttachPicker({
   ctx,
@@ -106,6 +117,7 @@ export function RepoAttachPicker({
   const [url, setUrl] = useState('');
   const [dest, setDest] = useState(homeExample('code'));
   const [cloning, setCloning] = useState<string | null>(null);
+  const [cloneAt, setCloneAt] = useState(0);
 
   useEffect(() => {
     if (mode !== 'github' || repos !== null) return;
@@ -121,13 +133,14 @@ export function RepoAttachPicker({
   const cloneAndAdd = async (repoUrl: string, label?: string) => {
     if (!repoUrl.trim() || cloning) return;
     setCloning(label || repoUrl);
+    setCloneAt(Date.now());
     try {
       const f = await api<Folder>('POST', '/api/folders/clone', { url: repoUrl.trim(), dest: dest.trim() || undefined });
       if (!folders.some((x) => x.path === f.path)) await onChange([...folders, f]);
       toast(`Attached ${f.name}`);
       setUrl('');
     } catch (e) {
-      toast((e as Error).message);
+      toastError((e as Error).message);
     } finally {
       setCloning(null);
     }
@@ -162,7 +175,7 @@ export function RepoAttachPicker({
             <span className="faint" style={{ fontSize: 13 }}>Clone into</span>
             <input className="mono" style={{ maxWidth: 160, textAlign: 'right' }} value={dest} onChange={(e) => setDest(e.target.value)} aria-label="Clone destination" />
             <button type="button" className="btn small" disabled={!url.trim() || !!cloning} onClick={() => void cloneAndAdd(url)}>
-              {cloning ? 'Cloning…' : 'Clone & add'}
+              {cloning ? <Cloning since={cloneAt} /> : 'Clone & add'}
             </button>
           </div>
         </div>
@@ -196,7 +209,7 @@ export function RepoAttachPicker({
                       disabled={already || !!cloning}
                       onClick={() => void cloneAndAdd(r.url, r.fullName)}
                     >
-                      {already ? 'Added' : cloning === r.fullName ? 'Cloning…' : 'Clone'}
+                      {already ? 'Added' : cloning === r.fullName ? <Cloning since={cloneAt} /> : 'Clone'}
                     </button>
                   </div>
                 );
@@ -314,7 +327,10 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
       )}
       <div className="actions">
         <button className="btn quiet" onClick={onClose}>Cancel</button>
-        <button className="btn" disabled={!name.trim() || busy} onClick={() => void create()}>Add to crew</button>
+        {/* Greyed out until it has a name: the tip says so, since nothing else on the form does. */}
+        <span className="tip-wrap" data-tip={!name.trim() ? 'Give it a name first' : undefined}>
+          <button className="btn" disabled={!name.trim() || busy} onClick={() => void create()}>Add to crew</button>
+        </span>
       </div>
     </Dialog>
   );
@@ -674,13 +690,13 @@ function Account({ ctx, k, name, state }: { ctx: Ctx; k: AccountKey; name: strin
   };
   const remove = () =>
     confirmFirst({
-      title: k === 'openai' ? 'Remove the OpenAI API key?' : `Sign out of ${name}?`,
+      title: k === 'openai' ? 'Delete the OpenAI API key?' : `Sign out of ${name}?`,
       body:
         k === 'openai'
           ? `The key is deleted from this ${MAC}. Images then need your ChatGPT sign-in, or a key pasted again.`
           : `The saved ${name} token is deleted from this ${MAC}. To use ${name} again, you paste a token again.`,
-      action: k === 'openai' ? 'Remove' : 'Sign out',
-      done: k === 'openai' ? 'Removed the OpenAI API key' : `Signed out of ${name}`,
+      action: k === 'openai' ? 'Delete' : 'Sign out',
+      done: k === 'openai' ? 'Deleted the OpenAI API key' : `Signed out of ${name}`,
       run: async () => {
         await api('DELETE', '/api/accounts/' + k);
         await ctx.refreshAcc();
@@ -695,7 +711,7 @@ function Account({ ctx, k, name, state }: { ctx: Ctx; k: AccountKey; name: strin
           k === 'claude' ? (
             <button className="btn small quiet" onClick={() => setEditing(true)}>Change</button>
           ) : (
-            <button className="btn small quiet" onClick={remove}>{k === 'openai' ? 'Remove…' : 'Sign out…'}</button>
+            <button className="btn small quiet" onClick={remove}>{k === 'openai' ? 'Delete…' : 'Sign out…'}</button>
           )
         ) : (
           <button className={'btn small' + (k === 'openai' ? ' quiet' : '')} onClick={() => setEditing(true)}>{isKey ? 'Add' : 'Sign in'}</button>
@@ -776,7 +792,7 @@ function GitHubInstantRow({ ctx }: { ctx: Ctx }) {
       await api<{ url: string }>('POST', '/api/github/app/install');
       toast('Finish installing the Surfers app on GitHub, then return here');
     } catch (e) {
-      toast((e as Error).message);
+      toastError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -790,7 +806,7 @@ function GitHubInstantRow({ ctx }: { ctx: Ctx }) {
       if (last) setSt(last);
       toast('Instant PR updates turned off · using smart polling');
     } catch (e) {
-      toast((e as Error).message);
+      toastError((e as Error).message);
     } finally {
       setBusy(false);
     }

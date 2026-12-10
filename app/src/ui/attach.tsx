@@ -5,6 +5,7 @@ import { clip, formatBytes, isPastedSnippet, snippetLines } from '../shared/form
 import { api, fileUrl, uploadFile } from './api';
 import { useEscape } from './escape';
 import { copyText } from './menu';
+import { keepDraft, keptDrafts } from './draft-keep';
 import { Icon } from './ui';
 import { SHOW_IN_FINDER, MAC } from './platform';
 
@@ -34,9 +35,16 @@ export interface Draft {
 
 /**
  * What you typed and attached but did not send, kept per chat (a project, a bot or a task),
- * so switching chats never carries a draft over. In memory only: a reload starts clean.
+ * so switching chats never carries a draft over. The text also survives a restart or an update (draft-keep.ts);
+ * files don't.
  */
-const drafts = new Map<string, Draft>();
+const drafts = new Map<string, Draft>(keptDrafts().map(([k, text]) => [k, { text, files: [] }]));
+// Typing changes the draft on every key: what is kept is written a moment after the last one.
+const keepTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function keepSoon(key: string): void {
+  clearTimeout(keepTimers.get(key));
+  keepTimers.set(key, setTimeout(() => (keepTimers.delete(key), keepDraft(key, getDraft(key).text)), 400));
+}
 const subs = new Set<() => void>();
 const EMPTY: Draft = { text: '', files: [] };
 
@@ -45,9 +53,11 @@ export function getDraft(key: string): Draft {
 }
 
 export function setDraft(key: string, f: (d: Draft) => Draft): void {
-  const next = f(getDraft(key));
+  const before = getDraft(key);
+  const next = f(before);
   if (!next.text && !next.files.length) drafts.delete(key);
   else drafts.set(key, next);
+  if (next.text !== before.text) next.text ? keepSoon(key) : (clearTimeout(keepTimers.get(key)), keepTimers.delete(key), keepDraft(key, ''));
   subs.forEach((s) => s());
 }
 
@@ -292,7 +302,7 @@ export function PendingFiles({ draftKey, files, onInline }: { draftKey: string; 
             <span className="pend-ico"><Icon name={/^video\//.test(f.mime) ? 'video' : 'file'} size={16} /></span>
             <span className="pend-txt">
               <span className="pend-name">{f.snippet ? `Pasted text · ${snippetLines(f.snippet)} lines` : f.name}</span>
-              <span className="pend-meta">{f.state === 'failed' ? 'Could not attach' : kindLabel(f.name, f.mime) + ' · ' + formatBytes(f.size)}</span>
+              <span className="pend-meta">{f.state === 'failed' ? f.error || 'Could not attach' : kindLabel(f.name, f.mime) + ' · ' + formatBytes(f.size)}</span>
             </span>
           </>
         );
@@ -306,6 +316,7 @@ export function PendingFiles({ draftKey, files, onInline }: { draftKey: string; 
             {f.preview ? (
               <button type="button" className="pend-open" aria-label={'Open ' + f.name} onClick={() => setBig(f)}>
                 <img src={f.preview} alt={f.name} />
+                {f.state === 'failed' && <span className="pend-bad" aria-hidden="true">!</span>}
               </button>
             ) : f.video ? (
               <button type="button" className="pend-open is-file" aria-label={'Play ' + f.name} onClick={() => setBig(f)}>

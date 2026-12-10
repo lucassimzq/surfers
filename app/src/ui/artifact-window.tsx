@@ -12,7 +12,7 @@ import { replyLine } from '../shared/reply-text';
 import { EDGES, MIN_H, MIN_W, fitPlace, fitSplitWidth, resizePlace, type Edge, type Place } from './artifact-place';
 import { api, fileUrl } from './api';
 import { useEscape } from './escape';
-import { copyText, openMenu, toast } from './menu';
+import { copyToast, openMenu, toastError } from './menu';
 import { Picture } from './file-viewer';
 import { PdfView, whatInPdf } from './pdf-view';
 import { Icon, Text } from './ui';
@@ -332,13 +332,13 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
     el.addEventListener('pointercancel', up);
   };
 
-  const run = (fn: () => Promise<unknown>) => void fn().catch((e: Error) => toast(e.message));
+  const run = (fn: () => Promise<unknown>) => void fn().catch((e: Error) => toastError(e.message));
   const more = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     openMenu(r.right - 220, r.bottom + 6, [
       { label: kind === 'html' ? 'Open in browser' : 'Open in another app', run: () => run(() => api('POST', `/api/artifacts/${m.id}/open`)) },
       { label: SHOW_IN_FINDER, run: () => run(() => api('POST', `/api/artifacts/${m.id}/reveal`)) },
-      ...(text !== null ? ['-' as const, { label: kind === 'html' ? 'Copy source' : 'Copy text', run: () => void copyText(text) }] : []),
+      ...(text !== null ? ['-' as const, { label: kind === 'html' ? 'Copy source' : 'Copy text', run: () => void copyToast(text) }] : []),
     ], e.currentTarget);
   };
 
@@ -638,7 +638,7 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
 
   if (error) return <div className="fv-none"><b>Couldn't open this</b><p>{error}</p></div>;
   if (kind === 'image') return <div className="aw-scroll"><Picture src={fileUrl(m.projectId, a)} alt={m.text} /></div>;
-  if (kind === 'pdf') return <PdfView url={fileUrl(m.projectId, a)} name={a.name} scrollRef={doc} onScroll={onScroll} onOpen={() => void api('POST', `/api/artifacts/${m.id}/open`, { app: 'preview' }).catch((e: Error) => toast(e.message))} />;
+  if (kind === 'pdf') return <PdfView url={fileUrl(m.projectId, a)} name={a.name} scrollRef={doc} onScroll={onScroll} onOpen={() => void api('POST', `/api/artifacts/${m.id}/open`, { app: 'preview' }).catch((e: Error) => toastError(e.message))} />;
   if (kind !== 'html' && kind !== 'markdown') return <div className="fv-none"><b>The app can't show this here</b><p>Open it from ⋯ in the corner.</p></div>;
   if (text === null) return <div className="fv-wait" aria-label="Loading" />;
   if (kind === 'markdown') return <div ref={doc} className="aw-scroll" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}><div className="fv-md reply"><Text text={text} onLink={onLink} /></div></div>;

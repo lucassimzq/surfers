@@ -15,7 +15,9 @@ import { RoutinesSettings } from './routines';
 import { AboutSettings, DaemonUpdateNotice } from './app-update';
 import { CopiesStorage } from './copy-ui';
 import { Glide } from './motion';
-import { confirmFirst, copyText, onMenu, toast } from './menu';
+import { confirmFirst, copyText, onMenu, toast, copyToast } from './menu';
+import { LoadFailed, useLoaded } from './load-failed';
+import { SavedMark, useSaved } from './saved-mark';
 import { AgentMark } from './agents';
 import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useCatalog, type AddKind } from './mcp-gallery';
 import { Foam } from './surf';
@@ -155,6 +157,30 @@ const NOTIFY: { id: keyof NotifyPrefs; label: string; note: string }[] = [
   { id: 'done', label: 'Replies and Resolved', note: 'A crew member replied, or a task was resolved' },
 ];
 
+/**
+ * A switch for a setting kept on the server: it moves the moment you press it, and goes back if the save failed
+ * (ctx.run has said why). Your press shows until the app's state has the same answer.
+ */
+function SavedSwitch({ on, label, onSet }: { on: boolean; label: string; onSet: (v: boolean) => Promise<boolean> }) {
+  const [want, setWant] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (want === on) setWant(null);
+  }, [on, want]);
+  return (
+    <input
+      type="checkbox"
+      className="cm-switch"
+      aria-label={label}
+      checked={want ?? on}
+      onChange={(e) => {
+        const v = e.target.checked;
+        setWant(v);
+        void onSet(v).then((ok) => !ok && setWant(null));
+      }}
+    />
+  );
+}
+
 /** Appearance (kept on this computer) and which things notify (kept with the app's settings, so the phone follows). */
 function GeneralSettings({ ctx }: { ctx: Ctx }) {
   const [mode, setMode] = useState<ThemeMode>(themeMode());
@@ -181,6 +207,13 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
       </div>
       <div>
         <div className="gcap"><span>Notifications</span><span>On this computer and your iPhone</span></div>
+        {/* The switches can be on while the system keeps every notification back: say so, and where to fix it. */}
+        {ctx.acc.systemNotifications === 'denied' && (
+          <p className="notify-off" role="status" data-notify-off>
+            <Icon name="warn" size={16} />
+            <span>Notifications for Surfers are off in System Settings, so nothing shows on this {MAC}. Turn them on under Notifications, Surfers.</span>
+          </p>
+        )}
         <div className="group">
           {NOTIFY.map((n) => (
             <label key={n.id} className="grow" style={{ cursor: 'pointer' }}>
@@ -188,7 +221,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
                 <b>{n.label}</b>
                 <span>{n.note}</span>
               </span>
-              <input type="checkbox" className="cm-switch" aria-label={n.label} checked={prefs[n.id] !== false} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { notify: { [n.id]: e.target.checked } }))} />
+              <SavedSwitch label={n.label} on={prefs[n.id] !== false} onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { notify: { [n.id]: v } }))} />
             </label>
           ))}
         </div>
@@ -202,7 +235,7 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
               <b>Fix failing CI automatically</b>
               <span>When a check fails on a crew member's pull request, they read the log, fix it and push. Up to {AUTOFIX_TRIES} tries per pull request.</span>
             </span>
-            <input type="checkbox" className="cm-switch" aria-label="Fix failing CI automatically" checked={ctx.snap.settings?.prAutofix !== false} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { prAutofix: e.target.checked }))} />
+            <SavedSwitch label="Fix failing CI automatically" on={ctx.snap.settings?.prAutofix !== false} onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { prAutofix: v }))} />
           </label>
         </div>
         <p className="set-note faint">To turn it off for one pull request, open its ⋯ menu in the PR panel.</p>
@@ -477,32 +510,32 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
 
 /** Local CLI & MCP bridge card: lets terminal Claude Code, Codex, or Cursor query Surfers crew, memory, and Apps. */
 function CliBridgeCard() {
-  const [info, setInfo] = useState<{ cliPath: string; mcpPath: string } | null>(null);
-  useEffect(() => {
-    let alive = true;
-    api<{ cliPath: string; mcpPath: string }>('GET', '/api/cli-bridge')
-      .then((d) => alive && setInfo(d))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
-  if (!info) return null;
+  const { data: info, error, loading, reload } = useLoaded(() => api<{ cliPath: string; mcpPath: string }>('GET', '/api/cli-bridge'));
+  const cap = (
+    <div className="gcap">
+      <span>{isMac ? 'Terminal' : 'Command line'} &amp; external agents</span>
+      <span>Local bridge</span>
+    </div>
+  );
+  if (!info)
+    return error ? (
+      <div style={{ marginTop: 18 }}>
+        {cap}
+        <LoadFailed what="the CLI and MCP commands" error={error} loading={loading} onRetry={() => void reload()} />
+      </div>
+    ) : null;
   const cliCmd = `node "${info.cliPath}" status`;
   const mcpCmd = `claude mcp add surfers -- node "${info.mcpPath}"`;
   return (
     <div style={{ marginTop: 18 }}>
-      <div className="gcap">
-        <span>{isMac ? 'Terminal' : 'Command line'} &amp; external agents</span>
-        <span>Local bridge</span>
-      </div>
+      {cap}
       <div className="group">
         <div className="grow">
           <span className="frow-name set-stack">
             <b>Surfers CLI</b>
             <span className="mono" style={{ fontSize: 12 }}>{cliCmd}</span>
           </span>
-          <button type="button" className="btn small quiet" onClick={() => void copyText(cliCmd).then((ok) => ok && toast('CLI command copied'))}>
+          <button type="button" className="btn small quiet" onClick={() => void copyToast(cliCmd, 'CLI command copied')}>
             Copy
           </button>
         </div>
@@ -511,7 +544,7 @@ function CliBridgeCard() {
             <b>Connect Claude Code / Codex / Cursor (MCP)</b>
             <span className="mono" style={{ fontSize: 12 }}>{mcpCmd}</span>
           </span>
-          <button type="button" className="btn small quiet" onClick={() => void copyText(mcpCmd).then((ok) => ok && toast('MCP command copied'))}>
+          <button type="button" className="btn small quiet" onClick={() => void copyToast(mcpCmd, 'MCP command copied')}>
             Copy
           </button>
         </div>
@@ -604,6 +637,11 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
   const patch = (b: object) => ctx.run(() => api('PATCH', `/api/mcp/${s.id}`, b));
   const [url, setUrl] = useState(s.url || '');
   const [cmd, setCmd] = useState(commandLine(s));
+  // The URL and the command save when you leave them, and say whether they did.
+  const urlSaved = useSaved();
+  const cmdSaved = useSaved();
+  const saveUrl = () => url !== s.url && void urlSaved.save(() => patch({ url }));
+  const saveCmd = () => cmd !== commandLine(s) && void cmdSaved.save(() => patch({ commandLine: cmd }));
   const [q, setQ] = useState('');
   const [all, setAll] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
@@ -697,7 +735,8 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
               <>
                 <div className="grow">
                   <label className="lbl" htmlFor="mcp-url">URL</label>
-                  <input id="mcp-url" value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => url !== s.url && void patch({ url })} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                  <input id="mcp-url" value={url} aria-invalid={urlSaved.state === 'failed' || undefined} onChange={(e) => setUrl(e.target.value)} onBlur={saveUrl} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                  <SavedMark state={urlSaved.state} onRetry={saveUrl} />
                 </div>
                 <SecretRow label="Token" placeholder="Token" saved={saved.includes('Authorization')} onSave={(token) => patch({ token })} onRemove={() => removeSecret(s, 'Token', () => api('PATCH', `/api/mcp/${s.id}`, { token: '' }))} />
                 {s.status === 'needs-auth' && !saved.includes('Authorization') && (
@@ -711,7 +750,8 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
             ) : (
               <div className="grow">
                 <label className="lbl" htmlFor="mcp-cmd">Command</label>
-                <input id="mcp-cmd" className="mono" value={cmd} onChange={(e) => setCmd(e.target.value)} onBlur={() => cmd !== commandLine(s) && void patch({ commandLine: cmd })} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                <input id="mcp-cmd" className="mono" value={cmd} aria-invalid={cmdSaved.state === 'failed' || undefined} onChange={(e) => setCmd(e.target.value)} onBlur={saveCmd} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                <SavedMark state={cmdSaved.state} onRetry={saveCmd} />
               </div>
             )}
             {!s.auth && extraSecrets.map((k) => (
@@ -1081,7 +1121,13 @@ function DeveloperSettings({ ctx }: { ctx: Ctx }) {
 /** Settings, Storage: take everything with you, or remove it all from this Mac. */
 function YourData({ ctx }: { ctx: Ctx }) {
   const n = ctx.snap.projects.length;
-  const exportAll = () => void ctx.run(async () => (await api('POST', '/api/export'), toast('Saved to Downloads')));
+  const [exporting, setExporting] = useState(false);
+  const exportAll = async () => {
+    if (exporting) return;
+    setExporting(true);
+    await ctx.run(async () => (await api('POST', '/api/export'), toast('Saved to Downloads')));
+    setExporting(false);
+  };
   const deleteAll = () =>
     confirmFirst({
       title: 'Delete everything?',
@@ -1100,7 +1146,7 @@ function YourData({ ctx }: { ctx: Ctx }) {
       <div className="group">
         <div className="grow">
           <span className="frow-name"><b>Export everything</b><span>Chats, memory, tasks and App data as one JSON file. It works whichever AI you move to.</span></span>
-          <button className="btn small" onClick={exportAll}>Export</button>
+          <button className="btn small" disabled={exporting} aria-busy={exporting || undefined} onClick={() => void exportAll()}>{exporting ? 'Exporting…' : 'Export'}</button>
         </div>
         <div className="grow">
           <span className="frow-name"><b>Delete everything</b><span>Removes your whole crew from this {MAC}. Your folders and branches stay.</span></span>

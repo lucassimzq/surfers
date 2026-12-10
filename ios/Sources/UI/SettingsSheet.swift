@@ -20,6 +20,8 @@ struct SettingsSheet: View {
     @State private var linkProblem: (provider: String, message: String)?
     /// The autofix switch as just flipped, until the Mac's state says the same.
     @State private var autofixWant: Bool?
+    /// "out" or "delete" while that is on its way, for the spinner on its row.
+    @State private var leavingBy: String?
 
     var body: some View {
         let relay = store.relay
@@ -109,8 +111,8 @@ struct SettingsSheet: View {
                         .padding(14)
                     }
                     if store.reach == .down {
-                        Button("Try again") { store.connect() }
-                            .buttonStyle(InkButton(wide: true))
+                        // The same button as Home's: a spinner while it really checks, then what it found.
+                        MacRetry(wide: true)
                     }
 
                     waysToSignIn
@@ -136,6 +138,13 @@ struct SettingsSheet: View {
                         .disabled(store.reach != .live)
                         .onChange(of: store.live.prAutofix) { autofixWant = nil }
                     }
+                    if store.reach != .live {
+                        // Why the switch is grey.
+                        Label("Change this when \(store.macName) is awake.", systemImage: "moon.zzz")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.ink2)
+                            .padding(.horizontal, 14)
+                    }
                     Text("To turn it off for one pull request, open its ⋯ menu.")
                         .font(.footnote)
                         .foregroundStyle(Theme.ink3)
@@ -160,18 +169,24 @@ struct SettingsSheet: View {
                     }
 
                     group {
-                        Button("Sign out") { signingOut = true }
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Theme.ink)
-                            .frame(maxWidth: .infinity)
-                            .padding(14)
+                        // Signing out and deleting take a call or two: the row says so, and neither takes another tap.
+                        Button { signingOut = true } label: {
+                            leaveLabel("Sign out", going: leavingBy == "out", "Signing out…")
+                        }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(14)
                         Divider()
-                        Button("Delete account", role: .destructive) { deleting = true }
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Theme.del)
-                            .frame(maxWidth: .infinity)
-                            .padding(14)
+                        Button(role: .destructive) { deleting = true } label: {
+                            leaveLabel("Delete account", going: leavingBy == "delete", "Deleting account…")
+                        }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.del)
+                        .frame(maxWidth: .infinity)
+                        .padding(14)
                     }
+                    .disabled(store.leaving)
                     .padding(.top, 14)
                     Text("AIs, workflows, task copies and devices are set up on your \(Desktop.word).")
                         .font(.footnote)
@@ -211,7 +226,9 @@ struct SettingsSheet: View {
         .confirmationDialog("Sign out of this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 Task { @MainActor in
+                    leavingBy = "out"
                     await store.signOut()
+                    leavingBy = nil
                     dismiss()
                 }
             }
@@ -221,11 +238,13 @@ struct SettingsSheet: View {
         .confirmationDialog("Delete your Surfers account?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete account", role: .destructive) {
                 Task { @MainActor in
+                    leavingBy = "delete"
+                    defer { leavingBy = nil }
                     do {
                         try await store.deleteAccount()
                         dismiss()
                     } catch {
-                        store.notice = MacAPI.why(error)
+                        store.fail(MacAPI.why(error))
                     }
                 }
             }
@@ -411,12 +430,20 @@ struct SettingsSheet: View {
             await AppDelegate.start(ask: true)
         case .on:
             UIApplication.shared.registerForRemoteNotifications()
-            await store.resendPushToken()
-            store.notice = "This iPhone is registered for notifications."
+            let went = await store.resendPushToken()
+            if went.ok { store.notice = went.words } else { store.fail(went.words) }
         case .off:
             if let url = URL(string: UIApplication.openNotificationSettingsURLString) { await UIApplication.shared.open(url) }
         }
         standing = await AppDelegate.standing()
+    }
+
+    /// Sign out or Delete account: its words, or a spinner and what it is doing while it is on its way.
+    private func leaveLabel(_ title: String, going: Bool, _ doing: String) -> some View {
+        HStack(spacing: 8) {
+            if going { ProgressView() }
+            Text(going ? doing : title)
+        }
     }
 
     private func label(_ t: String) -> some View {

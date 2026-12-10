@@ -287,7 +287,7 @@ struct ProjectCommitSection: View {
             Text("Commits as")
         } footer: {
             if let view {
-                Text("Every commit in this project uses \(view.current.name) <\(view.current.email)>: the agents' and the \(Desktop.word)'s own. You can also ask the agent in chat to change it." + (view.hint.map { "\n\n" + $0 } ?? ""))
+                Text("Every commit by this crew member uses \(view.current.name) <\(view.current.email)>: its own and the \(Desktop.word)'s. You can also ask it in chat to change it." + (view.hint.map { "\n\n" + $0 } ?? ""))
             }
         }
         .listRowBackground(Theme.raised)

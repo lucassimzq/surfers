@@ -38,6 +38,7 @@ mod notify {
     pub fn setup(_: Box<dyn Fn(String, bool) + Send + Sync>) {}
     pub fn show(_: &str) {}
     pub fn hide(_: &str) {}
+    pub fn report_status() {}
 }
 
 /// The running sidecar, so it can be stopped when the app quits.
@@ -165,6 +166,10 @@ fn main() {
         .expect("could not build the app");
 
     app.run(|handle, event| {
+        // Coming back to the window: macOS's notification permission may have changed in System Settings.
+        if let RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(true), .. } = event {
+            notify::report_status();
+        }
         if let RunEvent::Exit = event {
             stop_sidecar(handle);
             // A downloaded update goes in now, with the server stopped, so the next launch is the new version.

@@ -15,7 +15,7 @@ struct TaskView: View {
     @State private var answering = false
     /// Its branches, for Open pull request, Merge here and Update from main in the … menu.
     @State private var review: ReviewView?
-    /// "pr", "merge" or "update" while that call is on its way.
+    /// "pr", "merge", "update", "resolve" or "delete" while that call is on its way.
     @State private var repoBusy: String?
     @State private var askingMerge = false
     @State private var askingResolve = false
@@ -62,15 +62,16 @@ struct TaskView: View {
             appStep: task.appStep,
             health: task.question == nil ? task.liveHealth : nil,
             agentId: task.agent ?? "claude",
-            onRetryStalled: { Task { @MainActor in await store.retry(task: task) } },
-            onSwitchStalled: { a in Task { @MainActor in await store.continueTask(task, on: a) } },
+            onRetryStalled: { await store.retry(task: task) },
+            onSwitchStalled: { a in await store.continueTask(task, on: a) },
             busy: task.busy && task.question == nil,
+            // Shown at once and locked until the chat has it, like a typed message (AppStore.pick).
             onNext: !steps.isEmpty ? nil : { step in
-                Task { @MainActor in await store.message(task: task, step) }
+                store.pick(step, in: "t:" + task.id) { await store.message(task: task, step) }
             },
             // An unanswered choice card always takes taps, with or without a Next card.
             onPick: { pick in
-                Task { @MainActor in await store.message(task: task, pick) }
+                store.pick(pick, in: "t:" + task.id) { await store.message(task: task, pick) }
             },
             footer: showReport ? AnyView(report(task)) : nil,
             header: AnyView(VStack(alignment: .leading, spacing: 14) {
@@ -99,9 +100,10 @@ struct TaskView: View {
             .navigationDestination(item: $shots) { o in
                 FileViewerScreen(taskId: task.id, files: o.shots.map { ReportFile(path: $0, size: 0) }, index: o.index)
             }
-            .sheet(isPresented: $showUsage) { UsageSheet(agent: task.agent ?? "claude") }
+            .sheet(isPresented: $showUsage) { UsageSheet(agent: task.agent ?? "claude").notices() }
             .sheet(isPresented: $showCopy) {
                 CopySheet(task: task)
+                    .notices()
                     .presentationDetents([.medium, .large])
                     .presentationBackground(Theme.bg)
                     .presentationDragIndicator(.visible)
@@ -155,7 +157,7 @@ struct TaskView: View {
                         draftKey: "t:" + id,
                         projectId: task.projectId,
                         busy: task.busy || task.status == "working",
-                        onStop: { _ = await store.stop(task: task) },
+                        onStop: { await store.stop(task: task) },
                         onSendNow: { text, files in await store.message(task: task, text, files: files, mode: "interrupt") },
                         onSchedule: { text, files, kind, runAt, afterId in
                             await store.schedulePrompt(projectId: task.projectId, taskId: task.id, text: text, files: files, kind: kind, runAt: runAt, afterTaskId: afterId)
@@ -204,11 +206,7 @@ struct TaskView: View {
                 .presentationBackground(Theme.bg)
             }
             .confirmationDialog("Delete \u{201C}\(task.title)\u{201D}?", isPresented: $asking, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    Task { @MainActor in
-                        if await store.delete(task: task) { dismiss() }
-                    }
-                }
+                Button("Delete", role: .destructive) { delete(task) }
             } message: {
                 Text("Its chat and working folder are deleted. The branch stays, so you can still find the work in git.")
             }
@@ -300,7 +298,8 @@ struct TaskView: View {
                 Button("Copy branch name", systemImage: "doc.on.doc") { store.copy(task.branch, said: "Branch name copied") }
             }
             if task.busy || task.status == "working" {
-                Button("Stop task", systemImage: "stop.circle") { Task { @MainActor in await store.stop(task: task) } }
+                Button("Stop task", systemImage: "stop.circle") { stop(task) }
+                    .disabled(repoBusy != nil)
             }
             // No fixed Ready buttons: the branch actions wait here, and the agent offers the fitting one as a next step.
             let p = plan(task)
@@ -322,16 +321,52 @@ struct TaskView: View {
                 Button("Mark as resolved", systemImage: "checkmark.circle") {
                     if ResolveRule.asksFirst(task) { askingResolve = true } else { resolve(task) }
                 }
+                .disabled(repoBusy != nil)
             }
             Button("Delete task", systemImage: "trash", role: .destructive) { asking = true }
+                .disabled(repoBusy != nil)
         } label: {
             Image(systemName: "ellipsis.circle")
         }
         .accessibilityLabel("More")
     }
 
+    /// Resolving can take a while (the Mac stops the task first): the line over the message box says so, then how
+    /// it went. It used to show nothing until it was done.
     private func resolve(_ task: AgentTask) {
-        Task { @MainActor in if await store.resolve(task: task) { repoDone += 1 } }
+        guard repoBusy == nil else { return }
+        repoBusy = "resolve"
+        withAnimation(.snappy) { repoLine = "Resolving…" }
+        Task { @MainActor in
+            let ok = await store.resolve(task: task)
+            if ok { repoDone += 1 }
+            repoBusy = nil
+            await showOutcome(ok ? "Resolved" : nil)
+        }
+    }
+
+    /// Stop from the ⋯ menu: the line says "Stopping…" until the Mac has taken it.
+    private func stop(_ task: AgentTask) {
+        guard repoBusy == nil else { return }
+        repoBusy = "stop"
+        withAnimation(.snappy) { repoLine = "Stopping…" }
+        Task { @MainActor in
+            let ok = await store.stop(task: task)
+            repoBusy = nil
+            await showOutcome(ok ? "Stopped" : nil)
+        }
+    }
+
+    /// The same for Delete: "Deleting…" until the Mac has removed it, then back to the chat.
+    private func delete(_ task: AgentTask) {
+        guard repoBusy == nil else { return }
+        repoBusy = "delete"
+        withAnimation(.snappy) { repoLine = "Deleting…" }
+        Task { @MainActor in
+            let ok = await store.delete(task: task)
+            repoBusy = nil
+            if ok { dismiss() } else { withAnimation(.snappy) { repoLine = nil } }
+        }
     }
 
     private func plan(_ task: AgentTask) -> RepoPlan { RepoPlan(review: review, prs: store.prs(of: task.id)) }
@@ -576,6 +611,8 @@ struct JobsPill: View {
     @Environment(AppStore.self) private var store
     let taskId: String
     @State private var open = false
+    /// Jobs whose Stop is on its way.
+    @State private var stoppingJobs: Set<String> = []
 
     private func elapsed(_ job: BackgroundJob, now: Date) -> String {
         let end = job.endedAt ?? (now.timeIntervalSince1970 * 1000)
@@ -629,11 +666,17 @@ struct JobsPill: View {
                                 Spacer()
                                 Text(job.status.capitalized).font(.caption).foregroundStyle(Theme.ink3)
                                 if job.status == "running" {
-                                    Button("Stop") {
-                                        Task { @MainActor in await store.stopJob(job.id) }
+                                    Button(stoppingJobs.contains(job.id) ? "Stopping…" : "Stop") {
+                                        guard !stoppingJobs.contains(job.id) else { return }
+                                        stoppingJobs.insert(job.id)
+                                        Task { @MainActor in
+                                            // Given back only when it failed: stopped, the row loses its button.
+                                            if !(await store.stopJob(job.id)) { stoppingJobs.remove(job.id) }
+                                        }
                                     }
                                     .font(.caption.weight(.semibold))
                                     .buttonStyle(.bordered)
+                                    .disabled(stoppingJobs.contains(job.id))
                                 }
                             }
                             Text(job.command)
@@ -656,6 +699,8 @@ struct JobsPill: View {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } }
                     }
                 }
+                // Over the sheet: a Stop that failed said so on Home, underneath it.
+                .notices()
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Theme.bg)
             }

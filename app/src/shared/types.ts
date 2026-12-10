@@ -1992,6 +1992,8 @@ export interface AccountsView {
   engine: 'sdk' | 'fake';
   /** True when the Mac app started the server, false in a browser. */
   inApp: boolean;
+  /** Whether the system lets the app show notifications, once its shell has said: 'denied' means the switches in Settings are on but nothing arrives. */
+  systemNotifications?: 'granted' | 'denied' | 'unset';
   /** First-run setup shows on an empty Mac (shared/setup.ts). Off on the fake engine unless SURFERS_SETUP=1, so e2e scripts keep working. */
   setup?: boolean;
   /** Developer mode is in this build (builds from source only). */

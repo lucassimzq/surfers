@@ -31,12 +31,17 @@ export function FormCard({ ctx, m, closed }: { ctx: Ctx; m: Message; closed?: bo
   return <div ref={ref}><OpenForm ctx={ctx} m={m} onSent={() => setEditing(false)} onCancel={form.status === 'sent' || form.status === 'dismissed' ? () => setEditing(false) : undefined} /></div>;
 }
 
+/** Draft saves that must fail in a row before the form says "Not saved": one miss is usually a blip. */
+const DRAFT_FAILS = 2;
+
 function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: () => void; onCancel?: () => void }) {
   const form = m.form!;
   const { spec } = form;
   const [draft, setDraft] = useState<Draft>(() => form.draft || {});
   const [step, setStep] = useState(() => Math.min(form.step || 0, spec.sections.length - 1));
   const [sending, setSending] = useState(false);
+  // Saves of the draft that failed in a row: after DRAFT_FAILS the form says its answers aren't saved yet.
+  const [draftFails, setDraftFails] = useState(0);
   const edited = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const latest = useRef({ draft, step });
@@ -52,7 +57,14 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
 
   const save = (d: Draft, s: number) => {
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => void api('POST', `/api/forms/${m.id}/draft`, { draft: d, step: s }).catch(() => undefined), 500);
+    timer.current = setTimeout(
+      () =>
+        void api('POST', `/api/forms/${m.id}/draft`, { draft: d, step: s }).then(
+          () => setDraftFails(0),
+          () => setDraftFails((n) => n + 1),
+        ),
+      500,
+    );
   };
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -133,6 +145,11 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
           ) : (
             <span className="fm-meta">{done} of {qs.length} filled{guesses ? ` · ${guesses} ${guesses === 1 ? 'guess' : 'guesses'}` : ''}</span>
           )}
+          {draftFails >= DRAFT_FAILS && !sending && (
+            <span className="fm-unsaved" role="status" data-tip="Your answers so far are only in this window. They save when the app can reach its server again, or when you send them" data-draft-unsaved>
+              Not saved
+            </span>
+          )}
         </div>
         {onCancel && <button className="btn quiet" onClick={onCancel}>Cancel</button>}
         {steps && step > 0 && <button className="btn quiet" onClick={() => go(step - 1)}>Back</button>}
@@ -140,7 +157,7 @@ function OpenForm({ ctx, m, onSent, onCancel }: { ctx: Ctx; m: Message; onSent: 
           <button className="btn" onClick={() => go(step + 1)}>Next</button>
         ) : (
           <button className="btn" disabled={sending} onClick={() => void send()} title={left ? `${left} empty ${left === 1 ? 'question goes' : 'questions go'} back as not answered` : undefined}>
-            {onCancel ? 'Send changes' : 'Send answers'}
+            {sending ? 'Sending…' : onCancel ? 'Send changes' : 'Send answers'}
           </button>
         )}
       </div>

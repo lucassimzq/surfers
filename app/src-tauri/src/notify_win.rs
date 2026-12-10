@@ -59,3 +59,6 @@ pub fn show(json: &str) {
 /// "Unnotify: [ids]". Windows toasts leave the screen by themselves after a few seconds; the ones kept in the
 /// notification centre stay until you clear them. Taking them back is not done yet.
 pub fn hide(_json: &str) {}
+
+/// Windows has no per-app permission to report.
+pub fn report_status() {}

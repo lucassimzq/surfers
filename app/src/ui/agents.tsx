@@ -4,7 +4,7 @@ import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, menuModels, p
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
-import { confirmFirst, copyText, openMenu, toast } from './menu';
+import { confirmFirst, copyText, openMenu, toast, toastError } from './menu';
 import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
 import { InstallBar, InstallWait } from './install-bar';
 import { EffortSlider, Icon, effortLabel } from './ui';
@@ -170,7 +170,7 @@ export const modelsOf = (view: AgentsView | null, a: AgentId): AgentModel[] => v
 export function refreshModels(a: AgentId): Promise<void> {
   return api('POST', `/api/agents/${a}/models`)
     .then(() => undefined)
-    .catch((e) => toast((e as Error).message))
+    .catch((e) => toastError((e as Error).message))
     .finally(() => window.dispatchEvent(new Event('surfers-agents')));
 }
 
@@ -311,13 +311,13 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
     if (a.id === 'claude' && claudeVia === 'api-key' && a.key) items.push({ label: 'Change API key…', run: () => onConnect('key') });
     if ((a.plan && a.id !== 'claude') || a.key) items.push('-');
     if (a.plan && a.id !== 'claude') items.push({ label: 'Sign out…', danger: true, run: signOut });
-    if (a.key) items.push({ label: 'Remove API key…', danger: true, run: removeKey });
+    if (a.key) items.push({ label: 'Delete API key…', danger: true, run: removeKey });
     openMenu(x, y, items, el);
   };
   const signOut = () =>
     confirmFirst({
       title: `Sign out of ${name}?`,
-      body: <>Projects on {name} stop until you sign in again or add an API key.{a.id === 'codex' && ctx.acc.images ? ' Images through ChatGPT stop too.' : ''}</>,
+      body: <>Crew members on {name} stop until you sign in again or add an API key.{a.id === 'codex' && ctx.acc.images ? ' Images through ChatGPT stop too.' : ''}</>,
       action: 'Sign out',
       run: () => act(() => api('DELETE', `/api/agents/${a.id}/sign-in`)),
       done: `Signed out of ${name}`,
@@ -326,15 +326,15 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
     const k = KEY_NAME[a.id];
     const sharedGemini = a.id === 'gemini' || a.id === 'antigravity';
     confirmFirst({
-      title: `Remove the ${KEY_HELP[a.id].maker} API key?`,
-      body: <>It's deleted from {vault('your Keychain')}.{sharedGemini ? ' Gemini and Antigravity share this key, so removing it affects both.' : ''}{a.id === 'codex' && ctx.acc.images ? ' Images that use the OpenAI key stop too.' : ''}{a.plan ? '' : ` Messages to projects on ${name} wait until you connect it again or switch them.`}</>,
-      action: 'Remove',
+      title: `Delete the ${KEY_HELP[a.id].maker} API key?`,
+      body: <>It's deleted from {vault('your Keychain')}.{sharedGemini ? ' Gemini and Antigravity share this key, so deleting it affects both.' : ''}{a.id === 'codex' && ctx.acc.images ? ' Images that use the OpenAI key stop too.' : ''}{a.plan ? '' : ` Messages to crew members on ${name} wait until you connect it again or switch them.`}</>,
+      action: 'Delete',
       run: async () => {
         await api('DELETE', `/api/accounts/${k}`);
         await ctx.refreshAcc();
         return act(() => api('GET', '/api/agents'));
       },
-      done: `Removed the ${KEY_HELP[a.id].maker} API key`,
+      done: `Deleted the ${KEY_HELP[a.id].maker} API key`,
     });
   };
 
@@ -563,7 +563,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
     else void go(() => api('DELETE', `/api/agents/${a.id}/sign-in`));
   };
   const keyName = help.keyName || help.maker + ' API key';
-  const planText = claude && cc?.signedIn ? `Claude Code on this ${MAC} is already signed in. Projects on Claude use your plan from now on.` : PLAN[a.id]?.text;
+  const planText = claude && cc?.signedIn ? `Claude Code on this ${MAC} is already signed in. Crew members on Claude use your plan from now on.` : PLAN[a.id]?.text;
   const onPlan = pick === 'plan';
   const risk = PLAN_RISK[a.id];
   const [riskSeen] = useState(() => !!risk && localStorage.getItem(planRiskSeenKey(a.id)) === '1');

@@ -236,7 +236,7 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
   function removeServer(id: string, name: string) {
     confirmFirst({
       title: `Remove ${name}?`,
-      body: 'Projects that use it go back to your Default. The server itself is not touched.',
+      body: 'Crew members that use it go back to your Default. The server itself is not touched.',
       action: 'Remove',
       run: async () => (setView(await api('DELETE', `/api/image-servers/${id}`)), await ctx.refreshAcc()),
       done: `${name} removed`,
@@ -251,14 +251,14 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
   const variant = m.variants.find((v) => v.id === m.variant);
   const remove = () =>
     confirmFirst({
-      title: `Remove ${m.name}?`,
-      body: <>Deletes its model files{m.used ? <> (<b>{gb(m.used)}</b>)</> : null} and its Python from this {MAC}. Projects that use it go back to your Default.</>,
-      action: 'Remove',
+      title: `Delete ${m.name}?`,
+      body: <>Deletes its model files{m.used ? <> (<b>{gb(m.used)}</b>)</> : null} and its Python from this {MAC}. Crew members that use it go back to your Default.</>,
+      action: 'Delete',
       run: () => act(() => api('DELETE', `/api/image-models/${m.id}`)),
-      done: `${m.name} removed`,
+      done: `${m.name} deleted`,
     });
   const menu = (x: number, y: number, el: HTMLElement | null) =>
-    openMenu(x, y, [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Remove…', danger: true, run: remove }], el);
+    openMenu(x, y, [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Delete…', danger: true, run: remove }], el);
 
   if (m.state === 'installing') {
     const at = STEPS.findIndex((s) => s.id === m.step);
