@@ -137,11 +137,12 @@ describe.skipIf(process.platform !== 'darwin')('KeychainSecrets', () => {
 
   it('lets go of a remembered secret when its time is up, read again or not (review)', async () => {
     const fresh = new KeychainSecrets(file);
-    fresh.cacheMs = 50;
+    // Long enough that slow CI Macs, where each Keychain call can take a few hundred ms, still find it cached.
+    fresh.cacheMs = 1500;
     await fresh.set('gemini', 'g');
     expect(await fresh.get('gemini')).toBe('g');
     expect((fresh as any).cache.size).toBe(1);
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 2000));
     expect((fresh as any).cache.size).toBe(0);
     await fresh.remove('gemini');
   });
