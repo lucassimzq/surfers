@@ -1989,7 +1989,7 @@ struct Composer: View {
                     placeholder: stopping ? "Stopping…" : placeholder,
                     text: text,
                     onFiles: projectId.map { project in
-                        { picked in store.attach(picked, to: draftKey, project: project) }
+                        { picked in store.attach(reading: picked, to: draftKey, project: project) }
                     },
                     onLongText: projectId.map { project in
                         { pasted in store.attach([Pick.pastedText(pasted)], to: draftKey, project: project) }

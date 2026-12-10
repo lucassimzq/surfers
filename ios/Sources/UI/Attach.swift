@@ -14,9 +14,13 @@ struct PendingFile: Identifiable {
     }
 
     let id = UUID()
-    let name: String
-    let size: Int
-    let mime: String
+    var name: String
+    var size: Int
+    var mime: String
+    /// Still being read from Photos, Files or the clipboard: the chip is there at once, its picture and name follow.
+    var reading = false
+    /// How much of it has gone to your computer, 0 to 1, while it uploads. Nil before the first part is out.
+    var sent: Double? = nil
     /// A small picture for images and video frames.
     var preview: UIImage?
     /// Raw text when this chip came from a long paste, so "Inline" can put it back in the box.
@@ -44,6 +48,19 @@ struct PickedFile {
     var snippet: String? = nil
 
     var size: Int { byteCount ?? data.count }
+}
+
+/// Things picked or pasted that still have to be read. The chips show at once from `hints`; `load` reads one, off the
+/// main thread where it can (a big photo takes a moment to fetch from iCloud, convert from HEIC and shrink).
+struct ReadingFiles: Sendable {
+    struct Hint: Sendable {
+        /// Known for a file from Files; a photo gets its name once read.
+        var name = ""
+        var mime: String
+    }
+
+    let hints: [Hint]
+    let load: @Sendable (Int) async -> PickedFile?
 }
 
 /// A video exported from the Photos library into a temporary file so we can check its size and generate a frame thumbnail.
@@ -78,7 +95,7 @@ extension AppStore {
             } else if f.size > AttachLimits.maxFile {
                 p.state = .failed("Bigger than \(AttachLimits.maxFile / 1024 / 1024) MB.")
             } else if p.preview == nil, f.mime.hasPrefix("image/") {
-                p.preview = UIImage(data: f.data)?.preparingThumbnail(of: CGSize(width: 168, height: 168))
+                p.preview = Pick.thumbnail(f.data)
             }
             draftFiles[key, default: []].append(p)
             if p.uploading { upload(f, as: p.id, to: key, project: project) }
@@ -89,17 +106,62 @@ extension AppStore {
         }
     }
 
-    /// Uploads one file of a draft. A failure says why in words that say what to fix (MacAPI.why), buzzes, and keeps
-    /// the file so Retry can send it again.
+    /// Adds a chip at once for each thing still being read, so a paste or a pick shows right away, then reads them
+    /// side by side, fills each chip in (its picture, its name) and uploads it. Before, nothing showed until every
+    /// one had been read, converted and shrunk, one after another: bigger pictures meant a longer blank wait.
+    @discardableResult
+    func attach(reading files: ReadingFiles, to key: String, project: String) -> [Task<Void, Never>] {
+        let room = AttachLimits.maxFiles - (draftFiles[key]?.count ?? 0)
+        var tasks: [Task<Void, Never>] = []
+        for (i, hint) in files.hints.enumerated() {
+            var p = PendingFile(name: hint.name, size: 0, mime: hint.mime, reading: true)
+            if i >= room { p.state = .failed("Attach up to \(AttachLimits.maxFiles) files at a time.") }
+            draftFiles[key, default: []].append(p)
+            guard p.uploading else { continue }
+            let id = p.id
+            let load = files.load
+            tasks.append(Task { @MainActor in
+                // Read, converted and shrunk away from the main thread: the chat keeps moving meanwhile.
+                let read = await Task.detached(priority: .userInitiated) { () -> (PickedFile, UIImage?)? in
+                    guard let f = await load(i) else { return nil }
+                    return (f, f.preview ?? (f.mime.hasPrefix("image/") && f.size <= AttachLimits.maxFile ? Pick.thumbnail(f.data) : nil))
+                }.value
+                // Taken out with its x meanwhile: nothing to fill in or send.
+                guard draftFiles[key]?.contains(where: { $0.id == id }) == true else { return }
+                guard let (f, preview) = read else {
+                    update(key, id) { $0.reading = false; $0.name = $0.name.isEmpty ? "File" : $0.name; $0.state = .failed("Couldn't read it. Try picking it again.") }
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                    return
+                }
+                update(key, id) {
+                    $0.reading = false
+                    $0.name = f.name
+                    $0.size = f.size
+                    $0.mime = f.mime
+                    $0.preview = preview
+                    $0.snippet = f.snippet
+                    if f.size > AttachLimits.maxFile { $0.state = .failed("Bigger than \(AttachLimits.maxFile / 1024 / 1024) MB.") }
+                }
+                if f.size > AttachLimits.maxFile { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+                if f.size <= AttachLimits.maxFile { upload(f, as: id, to: key, project: project) }
+            })
+        }
+        return tasks
+    }
+
+    /// Sends one file of the draft to your computer, with how far it is on its chip. A failure says why in words that
+    /// say what to fix (MacAPI.why), buzzes, and keeps the file so Retry can send it again.
     private func upload(_ f: PickedFile, as id: UUID, to key: String, project: String) {
         guard let api else {
-            update(key, id) { $0.state = .failed("Can't reach \(macName)"); $0.source = f }
+            update(key, id) { $0.state = .failed("Can't reach your \(Desktop.word)"); $0.source = f }
             UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
         Task { @MainActor in
             do {
-                let att = try await api.upload(project: project, name: f.name, mime: f.mime, data: f.data)
+                let att = try await api.upload(project: project, name: f.name, mime: f.mime, data: f.data) { [weak self] part in
+                    self?.update(key, id) { if $0.uploading { $0.sent = part } }
+                }
                 update(key, id) { $0.state = .ready(att); $0.source = nil }
             } catch {
                 update(key, id) { $0.state = .failed(why(error)); $0.source = f }
@@ -111,7 +173,7 @@ extension AppStore {
     /// Retry on a file that didn't attach: uploads it again, in place.
     func retryFile(_ id: UUID, in key: String, project: String) {
         guard let f = draftFiles[key]?.first(where: { $0.id == id }), f.error != nil, let source = f.source else { return }
-        update(key, id) { $0.state = .uploading }
+        update(key, id) { $0.state = .uploading; $0.sent = nil }
         upload(source, as: id, to: key, project: project)
     }
 
@@ -185,6 +247,15 @@ enum Pick {
         return UIImage(cgImage: cg)
     }
 
+    /// A small picture of an image for its chip, made from the file's own bytes without opening it at full size
+    /// (a 12-megapixel photo is 48 MB once open). Safe off the main thread.
+    static func thumbnail(_ data: Data, side: CGFloat = 168) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: side]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     /// A picture's bytes, kept if the agent can look at them, else turned into a JPEG. Photos and pastes share it.
     static func image(_ data: Data, type: UTType?) -> PickedFile? {
         let keep: [UTType] = [.png, .jpeg, .gif, .webP]
@@ -215,17 +286,22 @@ enum Pick {
     }
 
     private static var seq = 0
+    /// Names are made while several files are read side by side.
+    private static let seqLock = NSLock()
 
     /// "Photo 2026-11-20 at 12.44.03.jpg" or "Video 2026-11-20 at 12.44.03.mov". Several picked in the same second get " 2", " 3" so they stay apart.
     static func stampName(prefix: String = "Photo", ext: String, now: Date = Date()) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        seq += 1
-        return "\(prefix) \(f.string(from: now))\(seq > 1 ? " \(seq)" : "").\(ext)"
+        let n = seqLock.withLock { () -> Int in
+            seq += 1
+            return seq
+        }
+        return "\(prefix) \(f.string(from: now))\(n > 1 ? " \(n)" : "").\(ext)"
     }
 
-    static func resetSeq() { seq = 0 }
+    static func resetSeq() { seqLock.withLock { seq = 0 } }
 }
 
 /// "PDF · 1.2 MB", as the Mac shows under a file's name.
@@ -298,15 +374,19 @@ struct AttachButton: View {
                 .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: max(room, 1), matching: .any(of: [.images, .videos]))
                 .fileImporter(isPresented: $files, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                     guard case .success(let urls) = result else { return }
-                    let out = urls.compactMap(Pick.file)
-                    if out.count < urls.count { store.fail("Couldn't read \(urls.count - out.count == 1 ? "a file" : "some files")") }
-                    store.attach(out, to: draftKey, project: projectId)
+                    // Named chips at once; each file is read off the main thread.
+                    let hints = urls.map { ReadingFiles.Hint(name: $0.lastPathComponent, mime: UTType(filenameExtension: $0.pathExtension)?.preferredMIMEType ?? "application/octet-stream") }
+                    store.attach(reading: ReadingFiles(hints: hints) { i in Pick.file(urls[i]) }, to: draftKey, project: projectId)
                 }
                 .fullScreenCover(isPresented: $camera) {
                     CameraPicker { image in
-                        guard let image, let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
+                        guard let image else { return }
                         Pick.resetSeq()
-                        store.attach([PickedFile(data: jpeg, name: Pick.stampName(ext: "jpg"), mime: "image/jpeg")], to: draftKey, project: projectId)
+                        // Turning a full camera picture into a JPEG takes a moment: its chip is there first.
+                        let shot = UncheckedImage(image: image)
+                        store.attach(reading: ReadingFiles(hints: [.init(mime: "image/jpeg")]) { _ in
+                            shot.image.jpegData(compressionQuality: 0.85).map { PickedFile(data: $0, name: Pick.stampName(ext: "jpg"), mime: "image/jpeg") }
+                        }, to: draftKey, project: projectId)
                     }
                     .ignoresSafeArea()
                 }
@@ -319,15 +399,12 @@ struct AttachButton: View {
             let items = picked
             guard !items.isEmpty else { return }
             picked = []
-            Task { @MainActor in
-                Pick.resetSeq()
-                var out: [PickedFile] = []
-                for item in items {
-                    if let f = await Pick.media(item) { out.append(f) }
-                }
-                if out.count < items.count { store.fail("Couldn't read \(items.count - out.count == 1 ? "an item" : "some items")") }
-                store.attach(out, to: draftKey, project: projectId)
+            Pick.resetSeq()
+            // A chip each right away, then all of them read side by side (a photo may first come down from iCloud).
+            let hints = items.map { item in
+                ReadingFiles.Hint(mime: item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .audiovisualContent) } ? "video/quicktime" : "image/jpeg")
             }
+            store.attach(reading: ReadingFiles(hints: hints) { i in await Pick.media(items[i]) }, to: draftKey, project: projectId)
         }
     }
 
@@ -335,12 +412,11 @@ struct AttachButton: View {
 
     /// The menu's Paste: attaches the copied pictures and files, the same as pasting into the text.
     private func paste() {
-        let files = Paste.files()
-        if files.isEmpty {
+        if let files = Paste.reading() {
+            store.attach(reading: files, to: draftKey, project: projectId)
+        } else {
             store.notice = "Nothing to paste. Copy a photo or file first."
             canPaste = false
-        } else {
-            store.attach(files, to: draftKey, project: projectId)
         }
     }
 
@@ -386,6 +462,26 @@ struct CameraPicker: UIViewControllerRepresentable {
             parent.done(nil)
             parent.dismiss()
         }
+    }
+}
+
+/// A camera picture handed to a background read. UIImage is safe to read from any thread; it just doesn't say so.
+struct UncheckedImage: @unchecked Sendable {
+    let image: UIImage
+}
+
+/// How much of a file has gone out, as a small ring on its chip.
+struct UploadRing: View {
+    let part: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Theme.ink.opacity(0.18), lineWidth: 2.5)
+            Circle().trim(from: 0, to: max(0.04, min(1, part))).stroke(Theme.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+        }
+        .frame(width: 18, height: 18)
+        .animation(.linear(duration: 0.2), value: part)
+        .accessibilityLabel("Uploading, \(Int(part * 100)) percent")
     }
 }
 
@@ -435,7 +531,16 @@ private struct PendingChip: View {
     var body: some View {
         content
             .opacity(file.uploading ? 0.45 : 1)
-            .overlay { if file.uploading { ProgressView().controlSize(.small) } }
+            .overlay {
+                if file.uploading {
+                    // A ring that fills as the file goes out; a spinner while it is read and before the first part.
+                    if let sent = file.sent, !file.reading {
+                        UploadRing(part: sent)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
             .overlay {
                 RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                     .strokeBorder(file.error != nil ? Theme.del : Theme.line, lineWidth: 1)
@@ -468,7 +573,13 @@ private struct PendingChip: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let preview = file.preview {
+        if file.reading, file.preview == nil, file.name.isEmpty {
+            // A picture or video still being read: its place is held at the size its thumbnail will have.
+            RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                .fill(Theme.hover)
+                .frame(width: 56, height: 56)
+                .accessibilityLabel(file.isVideo ? "Reading a video" : "Reading a photo")
+        } else if let preview = file.preview {
             Image(uiImage: preview)
                 .resizable()
                 .scaledToFill()

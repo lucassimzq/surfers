@@ -233,18 +233,33 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
   };
 }
 
-/** Sends one file to the project's attachments folder. The body is the file itself. */
-export async function uploadFile(projectId: string, file: File, name = file.name): Promise<Attachment> {
-  const r = await fetch(`/api/projects/${projectId}/uploads`, {
-    method: 'POST',
-    headers: { 'x-surfers-token': token, 'x-surfers-name': encodeURIComponent(name), 'Content-Type': file.type || 'application/octet-stream' },
-    body: file,
-  }).catch(() => {
-    throw apiError(UNREACHABLE, 0, { unreachable: true });
+/**
+ * Sends one file to the project's attachments folder. The body is the file itself.
+ * onSent: how much of it has gone, 0 to 1, for the ring on its chip (fetch can't say, so this is XMLHttpRequest).
+ */
+export function uploadFile(projectId: string, file: File, name = file.name, onSent?: (part: number) => void): Promise<Attachment> {
+  return new Promise<Attachment>((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `/api/projects/${projectId}/uploads`);
+    x.setRequestHeader('x-surfers-token', token);
+    x.setRequestHeader('x-surfers-name', encodeURIComponent(name));
+    x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    x.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onSent?.(e.loaded / e.total);
+    };
+    x.onerror = () => reject(apiError(UNREACHABLE, 0, { unreachable: true }));
+    x.onload = () => {
+      let j: { error?: string } = {};
+      try {
+        j = JSON.parse(x.responseText || '{}');
+      } catch {
+        // Not JSON: the status decides.
+      }
+      if (x.status >= 200 && x.status < 300) resolve(j as Attachment);
+      else reject(new Error(j.error || 'Could not attach ' + name));
+    };
+    x.send(file);
   });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || 'Could not attach ' + name);
-  return j as Attachment;
 }
 
 /** Where the chat shows an attached file from. */
