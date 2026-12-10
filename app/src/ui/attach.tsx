@@ -1,8 +1,10 @@
+import type React from 'react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { Attachment, Message } from '../shared/types';
 import { clip, formatBytes, isPastedSnippet, snippetLines } from '../shared/format';
 import { api, fileUrl, uploadFile } from './api';
+import { isKept, localPreview } from './sent-previews';
 import { useEscape } from './escape';
 import { copyText } from './menu';
 import { Icon } from './ui';
@@ -23,6 +25,8 @@ export interface PendingFile {
   /** Raw text when this chip came from a long paste, so "Paste inline" can restore it. */
   snippet?: string;
   state: 'uploading' | 'ready' | 'failed';
+  /** How much of it has gone to the server, 0 to 1, while it uploads. */
+  sent?: number;
   error?: string;
   att?: Attachment;
 }
@@ -79,7 +83,7 @@ export function attachFiles(key: string, projectId: string, list: File[]): void 
     setDraft(key, (d) => ({ ...d, files: [...d.files, pending] }));
     if (pending.state !== 'uploading') continue;
     const patch = (p: Partial<PendingFile>) => setDraft(key, (d) => ({ ...d, files: d.files.map((x) => (x.key === k ? { ...x, ...p } : x)) }));
-    uploadFile(projectId, file, name).then(
+    uploadFile(projectId, file, name, (sent) => patch({ sent })).then(
       (att) => patch({ state: 'ready', att }),
       (e: Error) => patch({ state: 'failed', error: e.message }),
     );
@@ -88,7 +92,8 @@ export function attachFiles(key: string, projectId: string, list: File[]): void 
 
 /** Frees a waiting file's local picture or video once it is sent or removed. */
 export function releaseFile(f: PendingFile): void {
-  if (f.preview) URL.revokeObjectURL(f.preview);
+  // A picture that was sent stays for its bubble (sent-previews.ts), which frees it later.
+  if (f.preview && !isKept(f.preview)) URL.revokeObjectURL(f.preview);
   if (f.video) URL.revokeObjectURL(f.video);
 }
 
@@ -301,8 +306,10 @@ export function PendingFiles({ draftKey, files, onInline }: { draftKey: string; 
             key={f.key}
             role="listitem"
             className={'pend-item' + (f.preview ? ' is-img' : '') + (f.snippet ? ' is-snip' : '') + (f.state === 'failed' ? ' failed' : '') + (f.state === 'uploading' ? ' loading' : '')}
-            data-tip={f.state === 'failed' ? f.error || 'Could not attach' : f.state === 'uploading' ? 'Attaching…' : f.name}
+            data-tip={f.state === 'failed' ? f.error || 'Could not attach' : f.state === 'uploading' ? (f.sent !== undefined ? `Attaching… ${Math.round(f.sent * 100)}%` : 'Attaching…') : f.name}
           >
+            {/* A ring that fills as the file goes out, on a dark dot so it reads over any picture. */}
+            {f.state === 'uploading' && <span className="pend-ring" role="progressbar" aria-label={'Attaching ' + f.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((f.sent || 0) * 100)} style={{ '--sent': f.sent ?? 0 } as React.CSSProperties} data-sent={f.sent === undefined ? undefined : ''} />}
             {f.preview ? (
               <button type="button" className="pend-open" aria-label={'Open ' + f.name} onClick={() => setBig(f)}>
                 <img src={f.preview} alt={f.name} />
@@ -423,7 +430,8 @@ export function SentFiles({ projectId, files }: { projectId: string; files: Atta
         <div className={'sent-row' + (imgs.length > 1 ? ' many' : '')}>
           {imgs.map((a) => (
             <button key={a.id} type="button" className="sent-img" aria-label={'Open ' + a.name} onClick={() => setBig(a)}>
-              <img src={fileUrl(projectId, a)} alt={a.name} loading="lazy" />
+              {/* A picture you just sent draws from its local copy: no empty bubble while the server's comes back. */}
+              <img src={localPreview(a.id) || fileUrl(projectId, a)} alt={a.name} loading="lazy" />
             </button>
           ))}
         </div>

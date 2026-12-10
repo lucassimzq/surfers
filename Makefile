@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e server-down-e2e plus-menu-e2e drop-e2e connect-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e relay-dev relay-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -248,6 +248,9 @@ highlight-e2e: build ## The selected row's highlight sits exactly on its row rig
 
 upload-e2e: ## Sandbox file uploads into web forms on a real Chromium, no Docker (Linux; needs Xvfb, openbox, xdotool, scrot, Playwright)
 	cd $(APP) && npx tsx test/upload-e2e.ts
+
+attach-e2e: build ## A pasted picture has its chip and ring within a frame, before its upload has gone anywhere, and the sent bubble draws it from the local copy at once; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/attach-e2e.mjs
 
 drop-e2e: build ## Files dropped anywhere in the window attach to the message box, never open in place of the app; WebKit, BROWSER=chrome for Chrome (needs Playwright)
 	cd $(APP) && node test/drop-e2e.mjs

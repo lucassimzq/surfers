@@ -103,11 +103,25 @@ export function split(sealed: string): string[] {
   return Array.from({ length: n }, (_, i) => `${i + 1}/${n}/${sealed.slice(i * PART_CHARS, (i + 1) * PART_CHARS)}`);
 }
 
+/**
+ * The biggest sealed request the Mac puts back together. A file from the phone is base64 inside the request's JSON,
+ * and the sealed request is base64 again: 30 MB of file is about 53.4 million characters. The limit was 40 million,
+ * so a file over about 22 MB was dropped without an answer and the phone's chip spun for two minutes before
+ * "didn't answer in time", though the app says 30 MB. Now the largest file allowed fits, with room for its headers.
+ */
+export const MAX_SEALED_CHARS = 64 * 1024 * 1024;
+
+/** How many characters a body of this many bytes takes once it is base64 in the request and the request is sealed. */
+export function sealedChars(bytes: number): number {
+  const b64 = (n: number) => Math.ceil(n / 3) * 4;
+  return b64(b64(bytes));
+}
+
 /** Puts parts back together, in the order they arrive. The room keeps order on one connection. */
 export class Parts {
   private open = new Map<string, { chunks: string[]; n: number; at: number }>();
   /** The whole sealed text once the last part is in, else null. Drops anything malformed. */
-  add(key: string, data: string, maxChars = 40 * 1024 * 1024): string | null {
+  add(key: string, data: string, maxChars = MAX_SEALED_CHARS): string | null {
     const m = /^(\d{1,5})\/(\d{1,5})\/(.*)$/s.exec(data);
     if (!m) return null;
     const i = Number(m[1]);

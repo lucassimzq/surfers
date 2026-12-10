@@ -750,7 +750,8 @@ final class RelayLink {
     }
 
     /// One call to the Mac, sealed: the same method, path, headers and body it would take over HTTP.
-    func request(to mac: String, _ method: String, _ path: String, headers: [String: String] = [:], body: Data? = nil, timeout: Double = 20) async throws -> (Int, [String: String], Data) {
+    /// sent: called as the parts of a big body go out, with how much has gone, 0 to 1.
+    func request(to mac: String, _ method: String, _ path: String, headers: [String: String] = [:], body: Data? = nil, timeout: Double = 20, sent: (@MainActor @Sendable (Double) -> Void)? = nil) async throws -> (Int, [String: String], Data) {
         guard let ws = socket, connected, let me = deviceId else { throw RelayError(message: "Not connected yet. Trying again.") }
         guard online.contains(mac) else { throw RelayError.macOffline }
         guard let key = sharedKey(mac) else { throw RelayError(message: "This iPhone doesn't know your \(Desktop.word)'s key yet. Try again in a moment.") }
@@ -766,8 +767,9 @@ final class RelayLink {
             pending[id] = done
             Task { [weak self] in
                 do {
-                    for msg in msgs {
+                    for (n, msg) in msgs.enumerated() {
                         try await ws.send(.string(msg))
+                        if let sent, msgs.count > 1 { await sent(Double(n + 1) / Double(msgs.count)) }
                     }
                 } catch {
                     self?.pending.removeValue(forKey: id)?.resume(throwing: RelayError(message: "Couldn't send that. Check your internet connection."))

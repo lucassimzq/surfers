@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { D, EASE, Glide, reduced, usePresence } from './motion';
 import { copyText, onMenu, quoteInReply } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
+import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
 import { mentionMarks } from './mention-marks';
 import { lastSent, rememberSent } from './last-sent';
@@ -1064,6 +1065,8 @@ export function Composer({
     const t = text.trim();
     if (t) rememberSent(draftKey, t);
     setDraft(draftKey, () => ({ text: '', files: [] }));
+    // The bubble of what you send draws your pictures from their local copies, there from its first frame.
+    for (const f of ready) if (f.preview && f.att) keepPreview(f.att.id, f.preview);
     try {
       if ((await onSend(t, ready.map((f) => f.att!))) === false) return setDraft(draftKey, (d) => (d.text || d.files.length ? d : before));
       for (const f of before.files) releaseFile(f);
