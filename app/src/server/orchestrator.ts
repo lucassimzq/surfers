@@ -96,11 +96,11 @@ const MARK_DONE = (files: boolean): NextStep => ({ label: 'Mark it done', line: 
 /** The owner's message says the task is done: the Mark it done step, or the same in a few words. */
 export const saysDone = (s: string) => /^(mark (it|this|the task) (as )?(done|resolved)|mark (as )?(done|resolved)|close (it|this|the task)|resolve (it|this))[.!]*$/i.test(s.replace(/\s+/g, ' ').trim());
 /** What an asked bot may use while it answers another bot (ask_crew): reading only. */
-const CREW_READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS'];
+const CREW_READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'ToolSearch'];
 /** How many questions one chat or task may put to the crew in CREW_ASK_WINDOW, so bots don't go round in circles. */
 const CREW_ASK_LIMIT = 6;
 const CREW_ASK_WINDOW = 30 * 60_000;
-const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS'];
+const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS', 'ToolSearch'];
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 const ALLOW_FOR_TASK = 'Allow for this task';
 /** Added to a task's [updates] line when the crew's chat already told the owner (Orchestrator.crewNews). */

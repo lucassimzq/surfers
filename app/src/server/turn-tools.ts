@@ -36,6 +36,29 @@ export interface TurnTools {
   dropped?(name: string): void;
 }
 
+export interface TurnEndpoint {
+  url: string;
+  preCheckUrl: string;
+  headers: Record<string, string>;
+  /** The next turn's tools and checks, at the same address. Their names and inputs must be the same (warmKey). */
+  rebind(t: TurnTools): void;
+  /** Between turns: the same tools are listed, but calls do nothing and every check says no. */
+  idle(): void;
+  close(): void;
+}
+
+const ENDED = 'This turn has ended. Nothing was done.';
+
+/** A turn's tools after it ended: listed the same, so a kept program's tool list doesn't change, but inert. */
+function ended(t: TurnTools): TurnTools {
+  return {
+    server: t.server,
+    tools: t.tools.map((s) => ({ ...s, run: async () => ENDED })),
+    canUseTool: async () => ({ allow: false, message: ENDED }),
+    preCheck: () => ({ decision: 'deny', message: ENDED }),
+  };
+}
+
 /** How often a waiting call says it is still there. Well under the five minutes a CLI waits in silence. */
 export const KEEP_ALIVE_MS = 15_000;
 
@@ -47,8 +70,11 @@ export class TurnToolServer {
   /** Tests shorten it. */
   keepAliveMs = KEEP_ALIVE_MS;
 
-  /** Registers a turn's tools. Call the returned function when the turn ends. */
-  open(t: TurnTools): { url: string; preCheckUrl: string; headers: Record<string, string>; close(): void } {
+  /**
+   * Registers a turn's tools. Call close() when the turn ends. A program kept for the session's next turn
+   * (warm-pool.ts) keeps the same address: idle() between turns, rebind() with the next turn's tools.
+   */
+  open(t: TurnTools): TurnEndpoint {
     if (!this.base) throw new Error('The app server is not listening yet');
     const key = crypto.randomBytes(32).toString('hex');
     this.turns.set(key, t);
@@ -56,6 +82,11 @@ export class TurnToolServer {
       url: `${this.base}/surfers-tools/${key}`,
       preCheckUrl: `${this.base}/surfers-tools/${key}/pre-check`,
       headers: { 'x-surfers-tools': this.secret },
+      rebind: (next) => void (this.turns.has(key) && this.turns.set(key, next)),
+      idle: () => {
+        const cur = this.turns.get(key);
+        if (cur) this.turns.set(key, ended(cur));
+      },
       close: () => void this.turns.delete(key),
     };
   }

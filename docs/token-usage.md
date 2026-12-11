@@ -116,7 +116,7 @@ Exact token counts from the probes.
 Notes on the table:
 
 - **Tasks fetch the app's tools on demand.** Claude Code only lists their names and the task loads the ones it uses with ToolSearch, usually 7 to 9 of 27 (about 2 to 3k tokens, and one extra round trip). All 16 app tools would be 5,384 tokens, the 11 sandbox tools 1,931.
-- **Leads and bots load every app tool up front,** because they run with five built-in tools and no ToolSearch. `ask_form` alone is about 1,440 tokens.
+- **Leads and bots load every app tool up front,** because they run with five built-in tools and no ToolSearch. `ask_form` alone is about 1,440 tokens. (Since then they get ToolSearch too, so new lead and bot sessions fetch the app's tools on demand like tasks. A session that already ran without it keeps loading them up front until it is summarised or cleared: that is Claude Code's own rule.)
 - **Inside the task rules,** the artifact rule is 270 tokens and the memory rule 291.
 - **The older notes are the biggest piece of the app's prompt:** 4,849 of 8,262 tokens. Each note's id costs about ten tokens.
 - **Real leads carry less than this table** (11.8k on their first call) because they started before memory had notes, and a session keeps its first prompt. See "The prompt is frozen" below.

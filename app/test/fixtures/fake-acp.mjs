@@ -15,6 +15,7 @@ const waiting = new Map();
 const ask = (method, params) => new Promise((r) => { const id = next++; waiting.set(id, r); send({ id, method, params }); });
 const update = (sessionId, u) => send({ method: 'session/update', params: { sessionId, update: u } });
 let servers = [];
+let prompts = 0;
 
 async function prompt(p) {
   const s = p.sessionId;
@@ -72,7 +73,10 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     case 'session/set_config_option': return reply({ configOptions: [] });
     case 'session/set_mode': return reply({});
     case 'logout': return reply({});
-    case 'session/prompt': return reply(await prompt(m.params));
+    // FAKE_ACP_DIE_AT_PROMPT=n: the program crashes when given its nth prompt.
+    case 'session/prompt':
+      if (String(++prompts) === process.env.FAKE_ACP_DIE_AT_PROMPT) process.exit(3);
+      return reply(await prompt(m.params));
     case 'session/cancel': return;
     default: return send({ id: m.id, error: { code: -32601, message: 'unknown ' + m.method } });
   }

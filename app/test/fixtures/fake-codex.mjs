@@ -19,8 +19,10 @@ const ask = (method, params) => new Promise((r) => { const id = next++; waiting.
 let account = process.env.FAKE_CODEX_ACCOUNT === 'none' ? null : { type: 'chatgpt', email: null, planType: 'plus', workspaceName: null };
 let threadId = 'thr_1';
 
-async function turn(params) {
-  const turnId = 'turn_1';
+// Each turn gets its own id, as in Codex. FAKE_CODEX_DIE_AT_TURN=n: the app-server crashes when asked for its nth turn.
+let turns = 0;
+
+async function turn(params, turnId) {
   const n = (method, p) => send({ method, params: { threadId, turnId, ...p } });
   n('turn/started', { turn: { id: turnId, status: 'inProgress', items: [] } });
   // The app's own tool, over MCP.
@@ -69,7 +71,12 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     ], nextCursor: null });
     case 'thread/resume': if (m.params.threadId === 'gone') return send({ id: m.id, error: { code: -32000, message: 'no such thread' } }); threadId = m.params.threadId; return reply({ thread: { id: threadId } });
     case 'thread/start': threadId = 'thr_1'; return reply({ thread: { id: threadId } });
-    case 'turn/start': reply({ turn: { id: 'turn_1', status: 'inProgress', items: [] } }); return turn(m.params);
+    case 'turn/start': {
+      const id = 'turn_' + ++turns;
+      if (String(turns) === process.env.FAKE_CODEX_DIE_AT_TURN) process.exit(3);
+      reply({ turn: { id, status: 'inProgress', items: [] } });
+      return turn(m.params, id);
+    }
     case 'turn/interrupt': return reply({});
     default: return send({ id: m.id, error: { code: -32601, message: 'unknown ' + m.method } });
   }

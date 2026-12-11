@@ -59,6 +59,13 @@ describe('cliArgs', () => {
     expect(a[a.indexOf('--permission-mode') + 1]).toBe('auto');
     expect(JSON.parse(a.at(-1)!).hooks.PreToolUse[0].hooks[0]).toMatchObject({ type: 'http', url: 'http://127.0.0.1:1/surfers-tools/x/pre-check' });
   });
+
+  it("gives the lead read-only tools and ToolSearch, so the app's tools load when used", () => {
+    const a = cliArgs(request({ role: 'lead' }), {});
+    expect(a[a.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,WebSearch,WebFetch,ToolSearch');
+    const t = cliArgs(request(), {});
+    expect(t[t.indexOf('--tools') + 1]).toBe('default');
+  });
 });
 
 describe('claudeEnv', () => {

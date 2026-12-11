@@ -34,6 +34,8 @@ import { TOOLS_SERVER } from './tools-server.js';
 import { clearTemp, MAC } from './platform.js';
 import { acpContext, acpTurnUsage, rulesBlock, rulesUpdate } from './same-brain.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
+import { TurnTiming } from './turn-timing.js';
+import { relayOptions, requestKey, TurnRelay, WarmRpc, type RpcTurn, type WarmPool } from './warm-pool.js';
 
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -171,12 +173,18 @@ export function acpStep(tc: any, own: string[] = [], servers: string[] = []): { 
   return { text: s && !/^(Read|Edited) $/.test(s) ? s : title.slice(0, 80) || 'Used a tool', tool: p.name };
 }
 
+/** A session's program kept for its next turn, with the capabilities it said it has. */
+type AcpWarm = WarmRpc<{ caps: any }>;
+const COLD = Symbol('cold');
+
 export class AcpEngine implements Engine {
   kind = 'sdk' as const;
   constructor(
     private setup: AcpSetup,
     private tools: TurnToolServer,
     private procs?: AgentProcesses,
+    /** Where a session's program waits for its next turn. Without one every turn starts a new one. */
+    private pool?: WarmPool,
   ) {}
 
   get label() {
@@ -287,7 +295,27 @@ export class AcpEngine implements Engine {
   }
 
   async run(req: TurnRequest): Promise<TurnResult> {
-    const turnTools = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) });
+    // The session's program from its last turn, when it was kept and nothing it was started with changed (warm-pool.ts).
+    const key = this.pool ? requestKey(req, { agent: this.setup.agent, bin: await this.setup.find(), plan: !!(await this.setup.signedIn?.()) }) : '';
+    const warm = key && req.sessionId ? this.pool!.take<AcpWarm>(`${this.setup.agent}:${req.sessionId}`, key) : undefined;
+    if (warm) {
+      const r = await this.turn(req, key, warm);
+      if (r !== COLD) return r;
+    }
+    return (await this.turn(req, key)) as TurnResult;
+  }
+
+  /** One turn, in a new program or the kept `warm` one. COLD: the kept one failed before the turn began. */
+  private async turn(req: TurnRequest, key: string, warm?: AcpWarm): Promise<TurnResult | typeof COLD> {
+    const own = { tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER, dropped: (name: string) => req.onToolDropped?.(name) };
+    const turnTools = warm ? warm.tools : this.tools.open(own);
+    if (warm) turnTools.rebind(own);
+    const relay = warm ? warm.relay : new TurnRelay<RpcTurn>();
+    const timing = new TurnTiming(warm ? 'acp_warm' : 'acp', req.role);
+    let entry: AcpWarm | undefined = warm;
+    let caps: any = warm?.state?.caps || {};
+    let began = false;
+    let keep = false;
     let sessionId = req.sessionId;
     let loading = false;
     let text = '';
@@ -306,14 +334,14 @@ export class AcpEngine implements Engine {
         req.onActivity?.(detail);
       }
     };
-    let rpc: RpcProcess | undefined;
+    let rpc: RpcProcess | undefined = warm?.rpc;
     const stop = () => {
       if (rpc && sessionId) rpc.notify('session/cancel', { sessionId });
       setTimeout(() => rpc?.stop(), 1500);
     };
     req.signal.addEventListener('abort', stop, { once: true });
     try {
-      const opened = await this.open(req, req.cwd, {
+      relay.cur = {
         onNotification: (method, p) => {
           if (method !== 'session/update' || (sessionId && p?.sessionId && p.sessionId !== sessionId)) return;
           const u = p?.update || {};
@@ -325,6 +353,8 @@ export class AcpEngine implements Engine {
             return;
           }
           if (loading) return;
+          began = true;
+          timing.replied();
           if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
             text += u.content.text || '';
             // Words as they are written, for the live bubble (M06); flush() still sends the whole block.
@@ -340,44 +370,51 @@ export class AcpEngine implements Engine {
             if (s) req.onStep(s.text, s.tool);
           }
         },
-        onRequest: (method, p) => this.answer(method, p, req),
-      });
-      rpc = opened.rpc;
-      const caps = opened.init?.agentCapabilities || {};
-      const mcpServers = acpMcpServers(turnTools, req.mcpServers, caps.mcpCapabilities);
-      const auto = req.role === 'task' && req.permissionMode === 'auto';
-      let fresh = true;
-      let newSession: any;
-      if (sessionId && caps.loadSession) {
-        loading = true;
-        // Its answer may carry the session's options (model, effort), the same as a new session's.
-        const ok = await rpc.request('session/load', { sessionId, cwd: req.cwd, mcpServers }, 120_000).then((r) => ((newSession = r), true), () => false);
-        loading = false;
-        fresh = !ok;
+        onRequest: (method, p) => ((began = true), this.answer(method, p, req)),
+      };
+      // A kept program already has the session open with this turn's settings: straight to the prompt.
+      let fresh = !warm;
+      if (!rpc) {
+        const opened = await this.open(req, req.cwd, relayOptions(relay));
+        rpc = opened.rpc;
+        timing.spawned();
+        entry = new WarmRpc(rpc, turnTools, relay, (method, p) => method === 'session/update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(p?.update?.sessionUpdate));
+        caps = opened.init?.agentCapabilities || {};
+        const mcpServers = acpMcpServers(turnTools, req.mcpServers, caps.mcpCapabilities);
+        const auto = req.role === 'task' && req.permissionMode === 'auto';
+        let newSession: any;
+        if (sessionId && caps.loadSession) {
+          loading = true;
+          // Its answer may carry the session's options (model, effort), the same as a new session's.
+          const ok = await rpc.request('session/load', { sessionId, cwd: req.cwd, mcpServers }, 120_000).then((r) => ((newSession = r), true), () => false);
+          loading = false;
+          fresh = !ok;
+        }
+        if (fresh) {
+          const meta = this.setup.agent === 'grok' ? { _meta: { rules: req.system, ...(auto ? { autoMode: true } : {}) } } : {};
+          const s = (newSession = await rpc.request('session/new', { cwd: req.cwd, mcpServers, ...meta }, 120_000));
+          sessionId = String(s?.sessionId || '');
+          if (!sessionId) return { error: `${this.label} didn’t start a conversation.` };
+        }
+        if (this.setup.agent === 'grok') {
+          const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
+          const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
+          if (req.model) await rpc.request('session/set_config_option', { sessionId, configId: optId('model', 'model') || 'model', value: req.model }, 15_000).catch(() => undefined);
+          if (EFFORT_IDS.has(req.effort)) await rpc.request('session/set_config_option', { sessionId, configId: optId('thought_level', 'reasoning_effort') || 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
+        }
+        if (this.setup.agent === 'antigravity') {
+          // agy takes its model, effort and auto mode per session.
+          const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
+          const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
+          const set = (configId: string | undefined, value: string) => (configId ? rpc!.request('session/set_config_option', { sessionId, configId, value }, 15_000).catch(() => undefined) : undefined);
+          if (req.model) await set(optId('model', 'model') || 'model', req.model);
+          if (EFFORT_IDS.has(req.effort)) await set(optId('thought_level', 'reasoning_effort'), req.effort);
+          if (auto) await rpc.request('session/set_mode', { sessionId, modeId: 'auto' }, 15_000).catch(() => undefined);
+        }
       }
-      if (fresh) {
-        const meta = this.setup.agent === 'grok' ? { _meta: { rules: req.system, ...(auto ? { autoMode: true } : {}) } } : {};
-        const s = (newSession = await rpc.request('session/new', { cwd: req.cwd, mcpServers, ...meta }, 120_000));
-        sessionId = String(s?.sessionId || '');
-        if (!sessionId) return { error: `${this.label} didn’t start a conversation.` };
-      }
-      if (this.setup.agent === 'grok') {
-        const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
-        const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
-        if (req.model) await rpc.request('session/set_config_option', { sessionId, configId: optId('model', 'model') || 'model', value: req.model }, 15_000).catch(() => undefined);
-        if (EFFORT_IDS.has(req.effort)) await rpc.request('session/set_config_option', { sessionId, configId: optId('thought_level', 'reasoning_effort') || 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
-      }
-      if (this.setup.agent === 'antigravity') {
-        // agy takes its model, effort and auto mode per session.
-        const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
-        const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
-        const set = (configId: string | undefined, value: string) => (configId ? rpc!.request('session/set_config_option', { sessionId, configId, value }, 15_000).catch(() => undefined) : undefined);
-        if (req.model) await set(optId('model', 'model') || 'model', req.model);
-        if (EFFORT_IDS.has(req.effort)) await set(optId('thought_level', 'reasoning_effort'), req.effort);
-        if (auto) await rpc.request('session/set_mode', { sessionId, modeId: 'auto' }, 15_000).catch(() => undefined);
-      }
+      timing.ready();
       // Gemini and Antigravity have no place for the app's instructions but the conversation itself, so a new one starts
-      // with them. A resumed session (Grok's too) gets them again only when they changed since it last did.
+      // with them. A resumed or kept session (Grok's too) gets them again only when they changed since it last did.
       const lead = !fresh ? rulesUpdate(req) : this.setup.agent !== 'grok' ? rulesBlock(req.system) : '';
       // It couldn't open the earlier session (no session/load, or the load failed): the new one starts from the app's recap.
       const recap = fresh && req.sessionId ? req.fallback || '' : '';
@@ -401,10 +438,13 @@ export class AcpEngine implements Engine {
       if (req.signal.aborted || done?.stopReason === 'cancelled') return { sessionId, error: 'Stopped' };
       if (done?.stopReason === 'refusal') return { sessionId, error: `${this.label} declined to go on with this.` };
       if (done?.stopReason === 'max_tokens' || done?.stopReason === 'max_turn_requests') return { sessionId, error: `${this.label} stopped: it reached its length limit. Ask it to continue.` };
+      keep = !!this.pool && !!key && done?.stopReason === 'end_turn';
       return { sessionId };
     } catch (e) {
       flush();
       if (req.signal.aborted) return { sessionId, error: 'Stopped' };
+      // The kept program stopped before it said anything for this turn: a new one takes the turn, as if none was kept.
+      if (warm && !began && !warm.alive()) return COLD;
       // ACP's auth_required is error -32000; the agents also pass on their API's 401s and "API key not valid".
       if ((e as { code?: number }).code === -32000 || isSignInError((e as Error).message)) {
         return { sessionId, error: signInLine(this.label, this.setup.agent === 'gemini' || req.agentKey ? 'key' : 'plan'), signIn: true };
@@ -412,8 +452,16 @@ export class AcpEngine implements Engine {
       return { sessionId, error: this.friendly((e as Error).message) };
     } finally {
       req.signal.removeEventListener('abort', stop);
-      rpc?.stop();
-      turnTools.close();
+      timing.end();
+      if (keep && entry && sessionId && entry.alive()) {
+        entry.state = { caps };
+        entry.park();
+        this.pool!.keep(`${this.setup.agent}:${sessionId}`, key, entry);
+      } else if (entry) entry.dispose();
+      else {
+        rpc?.stop();
+        turnTools.close();
+      }
     }
   }
 
