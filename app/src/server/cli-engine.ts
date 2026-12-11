@@ -32,7 +32,11 @@ import { TurnTiming } from './turn-timing.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
 import { installDirs, isWin, killTree, pathDirs, programFile, realPath, spawnProgram, startLine, MAC, clearTemp, gitBash } from './platform.js';
 
-const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
+/**
+ * The lead's built-in tools: read-only, and ToolSearch, so the app's tools load when used (names only up front, about
+ * 5k tokens less on every call, docs/token-usage.md) the way they already do for tasks.
+ */
+export const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'ToolSearch'];
 /** Environment that would make Claude Code bill an API key or another endpoint instead of your plan. */
 const DROP_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_CLIENT_APP'];
 const SIGN_IN_HINT = signInLine('Claude');

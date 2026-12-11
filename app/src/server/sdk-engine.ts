@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import type { SDKMessage, SDKUserMessage, HookCallback, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
-import { friendlySpawnError, isEnoexec, spawnBin } from './cli-engine.js';
+import { friendlySpawnError, isEnoexec, LEAD_TOOLS, spawnBin } from './cli-engine.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
 import type { AgentProcesses } from './agent-processes.js';
@@ -30,10 +30,12 @@ function preCheckHook(check: NonNullable<TurnRequest['preCheck']>): HookCallback
   };
 }
 
-const LEAD_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'];
-
 /**
  * The real engine: one Claude Agent SDK query per turn, resuming the session by id.
+ *
+ * Not kept warm between turns (warm-pool.ts), unlike your Claude Code: this engine hasn't run against the real
+ * service yet, and its tool server, permission callback and hooks are all bound inside one query() call. Keeping
+ * it open would need the same per-turn relay as cli-engine.ts, best added once this path is in real use.
  * Type-checked against @anthropic-ai/claude-agent-sdk 0.3.322. Not run yet: it needs an API key.
  */
 export class SdkEngine implements Engine {
