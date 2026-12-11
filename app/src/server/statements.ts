@@ -414,7 +414,8 @@ export const pdfjsText: PdfText = async (file) => {
   return pages;
 };
 
-const AMOUNT_AT_END = /(\(?[-−]?\s?[$€£¥]?\s?\d{1,3}(?:[,.' ]\d{3})*[.,]\d{2}\)?(?:\s?(?:CR|DR|-))?)$/i;
+/** An amount ending the line, after a space: 4.50, (1,200.00), -£3.10, 2,500.00 CR. */
+const AMOUNT_AT_END = /(?:^|\s)(\(?[-−]?\s?[$€£¥]?\s?\d{1,3}(?:[,.']\d{3})*[.,]\d{2}\)?(?:\s?(?:CR|DR|-))?)$/i;
 
 /** Rows found in a statement's text lines: a date first, an amount last (and a balance after it, when there is one). */
 export function rowsFromLines(lines: string[], opts: { dayFirst?: boolean; flipSign?: boolean } = {}): StatementRow[] {
