@@ -86,15 +86,41 @@ const PATHS: Record<string, ReactNode> = {
 export function Icon({ name, size = 18, sw = 1.5, className, label }: { name: keyof typeof PATHS | string; size?: number; sw?: number; className?: string; label?: string }) {
   const a11y = label ? { role: 'img', 'aria-label': label, 'data-tip': label } : { 'aria-hidden': true as const };
   const lucide = LUCIDE[name];
+  const grid = lucide !== undefined ? 24 : 16;
+  const ref = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => centreIcon(ref.current, name, grid), [name, grid]);
+  const viewBox = CENTRED.get(name) || `0 0 ${grid} ${grid}`;
   if (lucide !== undefined) {
     // The same stroke on a 24 grid looks 1.5x thinner, so scale it up to match the hand-drawn set.
-    return <svg {...a11y} className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw * 1.4} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }} dangerouslySetInnerHTML={{ __html: lucide }} />;
+    return <svg ref={ref} {...a11y} className={className} width={size} height={size} viewBox={viewBox} fill="none" stroke="currentColor" strokeWidth={sw * 1.4} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }} dangerouslySetInnerHTML={{ __html: lucide }} />;
   }
   return (
-    <svg {...a11y} className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
+    <svg ref={ref} {...a11y} className={className} width={size} height={size} viewBox={viewBox} fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
       {PATHS[name]}
     </svg>
   );
+}
+
+/**
+ * Each icon's viewBox, moved so its drawing sits exactly in the middle of its square. Many glyphs aren't drawn about
+ * the middle of their grid (Lucide's refresh arrows, chevrons, the search lens), which left them up to a pixel off in
+ * round buttons. The drawing's own box (getBBox, without the stroke, which adds the same on every side) is measured the
+ * first time an icon shows and kept for every later one, so new icons are centred too. test/icon-centre-e2e.mjs
+ * checks the painted pixels of every icon on the main screens.
+ */
+const CENTRED = new Map<string, string>();
+function centreIcon(svg: SVGSVGElement | null, name: string, grid: number) {
+  if (!svg || typeof svg.getBBox !== 'function') return;
+  let box = CENTRED.get(name);
+  if (!box) {
+    let b: DOMRect;
+    try { b = svg.getBBox(); } catch { return; }
+    if (!b.width && !b.height) return; // not laid out yet (display: none): try again next time it shows
+    const r = (v: number) => Math.round(v * 1000) / 1000;
+    box = `${r(b.x + b.width / 2 - grid / 2)} ${r(b.y + b.height / 2 - grid / 2)} ${grid} ${grid}`;
+    CENTRED.set(name, box);
+  }
+  if (svg.getAttribute('viewBox') !== box) svg.setAttribute('viewBox', box);
 }
 
 /** A status pill. When the status changes, the pill resizes smoothly and the new word slides in. */

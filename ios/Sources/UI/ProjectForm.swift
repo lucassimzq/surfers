@@ -407,7 +407,7 @@ struct ProjectSettings: View {
                         Text(canChange ? "can change" : "read only").font(.caption).foregroundStyle(Theme.ink3)
                     }
                     Button { draft.folders.removeAll { $0.path == folder.path } } label: {
-                        Image(systemName: "xmark").font(.caption2.weight(.bold)).foregroundStyle(Theme.ink3)
+                        CentredSymbol("xmark", size: 11, weight: .bold).foregroundStyle(Theme.ink3)
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Remove \(folder.name)")

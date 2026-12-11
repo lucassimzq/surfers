@@ -414,7 +414,7 @@ struct ArtifactScreen: View {
     private var header: some View {
         HStack(spacing: 8) {
             Button { store.openArtifact = nil } label: {
-                Image(systemName: "xmark").font(.body.weight(.semibold)).barCircle()
+                CentredSymbol("xmark", size: 17, weight: .semibold).barCircle()
             }
             .accessibilityLabel("Close")
             HStack(spacing: 8) {
@@ -429,7 +429,7 @@ struct ArtifactScreen: View {
             }
             .frame(maxWidth: .infinity)
             Button { shrink() } label: {
-                Image(systemName: "pip.enter").font(.body.weight(.semibold)).barCircle()
+                CentredSymbol("pip.enter", size: 17, weight: .semibold).barCircle()
             }
             .accessibilityLabel("Picture in picture")
             .accessibilityHint("Keeps it small over the chat")
@@ -452,11 +452,11 @@ struct ArtifactScreen: View {
                     HStack(spacing: 6) {
                         ForEach(notes) { p in
                             HStack(spacing: 5) {
-                                Text("\(p.n)").font(.caption2.weight(.bold)).foregroundStyle(Theme.onInk)
+                                InkCentre("note|\(p.n)") { Text("\(p.n)").font(.caption2.weight(.bold)) }.foregroundStyle(Theme.onInk)
                                     .frame(width: 17, height: 17).background(Theme.ink, in: Circle())
                                 Text(p.note).font(.footnote).foregroundStyle(Theme.ink).lineLimit(1)
                                 Button { pins.removeAll { $0.n == p.n } } label: {
-                                    Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3)
+                                    CentredSymbol("xmark", size: 11, weight: .semibold).foregroundStyle(Theme.ink3)
                                         .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
@@ -482,12 +482,11 @@ struct ArtifactScreen: View {
                         Button("Share", systemImage: "square.and.arrow.up") { sharing = SharedFile(url: local) }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.body.weight(.semibold)).barCircle()
+                    CentredSymbol("ellipsis", size: 17, weight: .semibold).barCircle()
                 }
                 .accessibilityLabel("More")
                 Button { setCommenting(!commenting) } label: {
-                    Image(systemName: commenting ? "mappin.and.ellipse" : "mappin")
-                        .font(.body.weight(.semibold))
+                    CentredSymbol(commenting ? "mappin.and.ellipse" : "mappin", size: 17, weight: .semibold) // symbols: mappin, mappin.and.ellipse
                         .foregroundStyle(commenting ? Theme.onInk : Theme.ink)
                         .frame(width: 38, height: 38)
                         .background(commenting ? Theme.ink : Theme.raised, in: Circle())
@@ -504,8 +503,7 @@ struct ArtifactScreen: View {
                         .onSubmit { pending != nil ? saveNote() : send() }
                         .padding(.leading, 14).padding(.vertical, 9)
                     Button { pending != nil ? saveNote() : send() } label: {
-                        Image(systemName: pending != nil ? "checkmark" : "arrow.up")
-                            .font(.subheadline.weight(.bold))
+                        CentredSymbol(pending != nil ? "checkmark" : "arrow.up", size: 15, weight: .bold) // symbols: checkmark, arrow.up
                             .foregroundStyle(Theme.onInk)
                             .frame(width: 30, height: 30)
                             .background(canSend ? Theme.ink : Theme.ink3, in: Circle())

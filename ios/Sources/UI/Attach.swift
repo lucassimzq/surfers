@@ -411,8 +411,7 @@ private struct PendingChip: View {
             }
             .overlay(alignment: .topTrailing) {
                 Button(action: remove) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                    CentredSymbol("xmark", size: 9, weight: .bold)
                         .foregroundStyle(Theme.onInk)
                         .frame(width: 20, height: 20)
                         .background(Theme.ink, in: Circle())
@@ -444,8 +443,7 @@ private struct PendingChip: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                 .overlay {
                     if file.isVideo {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .bold))
+                        CentredSymbol("play.fill", size: 11, weight: .bold)
                             .foregroundStyle(.white)
                             .frame(width: 24, height: 24)
                             .background(.black.opacity(0.55), in: Circle())

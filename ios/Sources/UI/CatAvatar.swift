@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Native vector renderer for the 12 Surfers cat breeds (plus the Captain gray tabby), matching app/src/ui/cat-svg.tsx
-/// in exact geometry: 86x86 tight viewBox (16..102, 17..103), fixed 3/4-right round mochi cat head, vertical pill eyes +
+/// in exact geometry: 86x86 viewBox centred on the drawn head (16.67..102.67, 20.71..106.71), fixed 3/4-right round mochi cat head, vertical pill eyes +
 /// tiny nose, clean floating flat look (no background, border, or accessories), and organic staggered eye blink.
 struct CatAvatarView: View {
     let id: String
@@ -70,7 +70,8 @@ private struct CatFace: View, Animatable {
         let eyeY = eyeScaleY
         Canvas(opaque: false, rendersAsynchronously: false) { ctx, _ in
             ctx.scaleBy(x: s, y: s)
-            ctx.translateBy(x: -16, y: -17)
+            // Centred on the tilted head's drawn box (x 23.43–95.91, y 31.35–96.07), as the Mac's CAT_VIEWBOX.
+            ctx.translateBy(x: -16.67, y: -20.71)
 
             // Shared gentle -3.2 deg tilt around (60, 66)
             ctx.translateBy(x: 60, y: 66)

@@ -89,7 +89,7 @@ struct HomeView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { searching = true } label: {
-                        Image(systemName: "magnifyingglass").fontWeight(.semibold)
+                        CentredSymbol("magnifyingglass", size: 17, weight: .semibold)
                     }
                     .tint(Theme.ink)
                     .accessibilityLabel("Search")
@@ -101,7 +101,7 @@ struct HomeView: View {
                         Button("New group", systemImage: "person.3") { making = .group }
                             .disabled(store.live.projects.isEmpty)
                     } label: {
-                        Image(systemName: "plus").fontWeight(.semibold)
+                        CentredSymbol("plus", size: 17, weight: .semibold)
                     }
                     .tint(Theme.ink)
                     .accessibilityLabel("New")

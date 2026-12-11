@@ -339,7 +339,7 @@ struct PRDetailView: View {
                 Button("Ask crew to close it", systemImage: "xmark.circle") { Task { await store.askCrew(taskId: pr.taskId, PRView.Ask.close(pr)) } }
             }
         } label: {
-            Image(systemName: "ellipsis.circle").accessibilityLabel("More")
+            CentredSymbol("ellipsis.circle", size: 17).accessibilityLabel("More")
         }
         .disabled(untracking)
     }

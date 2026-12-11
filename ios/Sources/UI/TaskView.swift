@@ -323,7 +323,7 @@ struct TaskView: View {
             }
             Button("Delete task", systemImage: "trash", role: .destructive) { asking = true }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            CentredSymbol("ellipsis.circle", size: 17)
         }
         .accessibilityLabel("More")
     }

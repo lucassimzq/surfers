@@ -425,8 +425,7 @@ struct JumpDownButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 15, weight: .semibold))
+            CentredSymbol("arrow.down", size: 15, weight: .semibold)
                 .foregroundStyle(Theme.ink)
                 .frame(width: 38, height: 38)
                 .jumpGlass()
@@ -1931,7 +1930,7 @@ struct RoundIcon: View {
         case "plus":
             PlusMark().stroke(style: line).frame(width: 12, height: 12)
         default:
-            Image(systemName: systemName).font(.system(size: 13, weight: .bold))
+            CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic
         }
     }
 }
