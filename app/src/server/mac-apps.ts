@@ -366,7 +366,7 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
   if ((opts.platform ?? process.platform) !== 'darwin') return [];
   const osa = opts.osa ?? osascript;
   const now = opts.now ?? (() => new Date());
-  const call = async <T>(app: AppKey, script: string, arg: Record<string, unknown>): Promise<T> => JSON.parse((await osa(script, json(arg), WAIT_MS)).trim() || 'null') as T;
+  const call = async <T>(script: string, arg: Record<string, unknown>): Promise<T> => JSON.parse((await osa(script, json(arg), WAIT_MS)).trim() || 'null') as T;
   /** Runs a tool's body; osascript trouble comes back as plain words. */
   const guard = (app: AppKey, f: (a: any) => Promise<string>) => async (a: any) => {
     try {
@@ -416,7 +416,7 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
           const when = allDay ? spoken(start.ms, true) + (end > addDays(start.ms, 1) ? ' to ' + spoken(addDays(end, -1), true) : '') : `${spoken(start.ms)} to ${new Date(end).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
           const go = await ok('mac_calendar:add', `Add “${title}” to your Calendar${a.calendar ? ` (${clip(a.calendar, 80)})` : ''}, ${when}?`, lines([['Calendar', a.calendar], ['Where', a.location], ['Notes', a.notes]]));
           if (go !== true) return go;
-          const r = await call<{ calendar: string }>('calendar', CAL_ADD, { title, start: start.ms, end, allDay, calendar: clip(a.calendar, 200), location: clip(a.location, 300), notes: clip(a.notes, 4000) });
+          const r = await call<{ calendar: string }>(CAL_ADD, { title, start: start.ms, end, allDay, calendar: clip(a.calendar, 200), location: clip(a.location, 300), notes: clip(a.notes, 4000) });
           return `Added “${title}” to ${r.calendar}, ${when}.`;
         }
         const today = startOfDay(now()).getTime();
@@ -426,7 +426,7 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
         const to = toW ? (toW.dateOnly ? addDays(toW.ms, 1) : toW.ms) : addDays(from, 7);
         if (to <= from) return '`to` has to come after `from`.';
         const limit = Math.min(MAX_EVENTS, Math.max(1, Number(a.limit) || 50));
-        const raw = await call<{ calendar: string; title: string; start: number; end: number; allDay: boolean; location: string; recurrence: string; excluded: number[] }[]>('calendar', CAL_LIST, { from, to, calendar: clip(a.calendar, 200) });
+        const raw = await call<{ calendar: string; title: string; start: number; end: number; allDay: boolean; location: string; recurrence: string; excluded: number[] }[]>(CAL_LIST, { from, to, calendar: clip(a.calendar, 200) });
         const events: { calendar: string; title: string; start: number; end: number; allDay: boolean; location: string; repeats?: string }[] = [];
         for (const e of raw || []) {
           const dur = Math.max(0, e.end - e.start);
@@ -469,12 +469,12 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
       },
       run: guard('reminders', async (a) => {
         if (a.action === 'lists') {
-          const r = await call<{ name: string; open: number }[]>('reminders', REM_LISTS, {});
+          const r = await call<{ name: string; open: number }[]>(REM_LISTS, {});
           return r?.length ? json(r) : 'There are no reminder lists.';
         }
         if (a.action === 'items') {
           const limit = Math.min(MAX_REMINDERS, Math.max(1, Number(a.limit) || 50));
-          const r = (await call<{ id: string; title: string; list: string; due: number | null; notes: string; priority: number }[]>('reminders', REM_ITEMS, { list: clip(a.list, 200), done: !!a.done })) || [];
+          const r = (await call<{ id: string; title: string; list: string; due: number | null; notes: string; priority: number }[]>(REM_ITEMS, { list: clip(a.list, 200), done: !!a.done })) || [];
           if (!r.length) return a.done ? 'No completed reminders.' : 'No open reminders.';
           // Due ones first, soonest first; then the rest as Reminders lists them.
           r.sort((x, y) => (x.due ?? Infinity) - (y.due ?? Infinity));
@@ -489,19 +489,19 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
           const when = due ? ', due ' + spoken(due.ms, due.dateOnly) : '';
           const go = await ok('mac_reminders:change', `Add the reminder “${title}”${a.list ? ` to ${clip(a.list, 80)}` : ''}${when}?`, lines([['List', a.list], ['Notes', a.notes]]));
           if (go !== true) return go;
-          const r = await call<{ list: string; id: string }>('reminders', REM_ADD, { title, list: clip(a.list, 200), notes: clip(a.notes, 4000), due: due?.ms ?? null, dueAllDay: !!due?.dateOnly });
+          const r = await call<{ list: string; id: string }>(REM_ADD, { title, list: clip(a.list, 200), notes: clip(a.notes, 4000), due: due?.ms ?? null, dueAllDay: !!due?.dateOnly });
           return `Added “${title}” to ${r.list}${when}.${r.id ? ` Its id: ${r.id}` : ''}`;
         }
         if (a.action === 'complete') {
           if (!a.id && !a.title) return 'Give the id of the reminder (from items), or its exact title.';
-          const found = (await call<{ id: string; title: string; list: string; completed: boolean }[]>('reminders', REM_FIND, { id: clip(a.id, 300), title: clip(a.title, 300) })) || [];
+          const found = (await call<{ id: string; title: string; list: string; completed: boolean }[]>(REM_FIND, { id: clip(a.id, 300), title: clip(a.title, 300) })) || [];
           if (!found.length) return 'No open reminder matches that. Use items to see them with their ids.';
           if (found.length > 1) return `Several open reminders are called that: ${json(found)}. Call again with one id.`;
           const r = found[0];
           if (r.completed) return `“${r.title}” is already done.`;
           const go = await ok('mac_reminders:change', `Mark “${r.title}” done in Reminders (${r.list})?`, '');
           if (go !== true) return go;
-          await call('reminders', REM_DONE, { id: r.id });
+          await call(REM_DONE, { id: r.id });
           return `Ticked off “${r.title}”.`;
         }
         return 'Unknown action.';
@@ -523,14 +523,14 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
         if (a.action === 'search') {
           const limit = Math.min(MAX_NOTES, Math.max(1, Number(a.limit) || 10));
           const q = clip(a.query, 200);
-          const r = await call<{ total: number; notes: { id: string; title: string; folder: string; modified: number; text: string }[] }>('notes', NOTES_SEARCH, { query: q, limit });
+          const r = await call<{ total: number; notes: { id: string; title: string; folder: string; modified: number; text: string }[] }>(NOTES_SEARCH, { query: q, limit });
           if (!r?.notes.length) return q ? `No notes with “${q}”.` : 'There are no notes.';
           const notes = r.notes.map((n) => ({ id: n.id, title: n.title, folder: n.folder, modified: localIso(n.modified), snippet: snippet(n.text, q) }));
           return json({ notes, ...(r.total > notes.length ? { more: r.total - notes.length } : {}) });
         }
         if (a.action === 'read') {
           if (!a.id && !a.title) return 'Give the id of the note (from search), or its exact title.';
-          const n = await call<{ id: string; title: string; folder: string; modified: number; text: string } | null>('notes', NOTES_READ, { id: clip(a.id, 300), title: clip(a.title, 200) });
+          const n = await call<{ id: string; title: string; folder: string; modified: number; text: string } | null>(NOTES_READ, { id: clip(a.id, 300), title: clip(a.title, 200) });
           if (!n) return 'No note matches that. Use search to find it.';
           const cut = n.text.length > MAX_NOTE_TEXT;
           return json({ id: n.id, title: n.title, folder: n.folder, modified: localIso(n.modified), text: n.text.slice(0, MAX_NOTE_TEXT), ...(cut ? { cut: `Only the first ${MAX_NOTE_TEXT} of ${n.text.length} characters.` } : {}) });
@@ -541,7 +541,7 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
           const body = typeof a.body === 'string' ? a.body.slice(0, 20000) : '';
           const go = await ok('mac_notes:add', `Add the note “${title}” to Notes${a.folder ? ` (${clip(a.folder, 80)})` : ''}?`, body.slice(0, 600));
           if (go !== true) return go;
-          const r = await call<{ folder: string; id: string }>('notes', NOTES_ADD, { html: noteHtml(title, body), folder: clip(a.folder, 200) });
+          const r = await call<{ folder: string; id: string }>(NOTES_ADD, { html: noteHtml(title, body), folder: clip(a.folder, 200) });
           return `Added the note “${title}” to ${r.folder}.${r.id ? ` Its id: ${r.id}` : ''}`;
         }
         return 'Unknown action.';
@@ -558,7 +558,7 @@ export function macAppTools(opts: MacAppsOptions = {}): ToolSpec[] {
         const query = clip(a.query, 200);
         if (!query) return 'Give a name, email or phone number.';
         const limit = Math.min(MAX_CONTACTS, Math.max(1, Number(a.limit) || 10));
-        const r = await call<{ total: number; people: { name: string; organization: string; emails: string[]; phones: string[]; birthday: number | null }[] }>('contacts', CONTACTS_FIND, { query, limit });
+        const r = await call<{ total: number; people: { name: string; organization: string; emails: string[]; phones: string[]; birthday: number | null }[] }>(CONTACTS_FIND, { query, limit });
         if (!r?.people.length) return `Nobody in Contacts matches “${query}”.`;
         const people = r.people.map((p) => ({
           name: p.name,
