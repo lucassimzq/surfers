@@ -711,6 +711,24 @@ struct TaskReport: Decodable, Hashable {
     var incomplete: String?
     /// It only made something to look at but saved it in a repo: how many files it added there. They're copied into its folder (in files) and stay on its branch; nothing to merge.
     var addedToRepo: Int?
+    /// The check it ran since it last finished (tests, typecheck, build, lint), for the quiet "Checked:" line. Missing on older Macs.
+    @Lenient var checked: TaskCheck? = nil
+}
+
+/// A check a task ran, as the Mac's shared/proof.ts keeps it.
+struct TaskCheck: Decodable, Hashable {
+    let what: String
+    /// True passed, false failed, missing when the Mac saw it run but not how it ended.
+    var ok: Bool?
+
+    /// "Checked: npm test passed", "Checked: npm test failed" or "Checked: ran npm test", the same as the Mac.
+    var line: String {
+        switch ok {
+        case true?: return "Checked: \(what) passed"
+        case false?: return "Checked: \(what) failed"
+        case nil: return "Checked: ran \(what)"
+        }
+    }
 }
 
 struct ReportFile: Decodable, Hashable {

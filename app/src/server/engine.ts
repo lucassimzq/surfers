@@ -79,7 +79,9 @@ export interface TurnRequest {
   /** A tool step in plain words, and the tool's name. */
   onStep(summary: string, tool?: string): void;
   /** Every top-level tool call with its input, before it runs (bg-checkins.ts looks for background work). */
-  onToolUse?(name: string, input: Record<string, unknown>): void;
+  onToolUse?(name: string, input: Record<string, unknown>, id?: string): void;
+  /** A tool call (by the id onToolUse gave) came back, failed or not: from engines that say (proof.ts reads checks). */
+  onToolResult?(id: string, failed: boolean): void;
   /** A call to one of the app's own tools ended without its result: the CLI closed the connection while it waited. */
   onToolDropped?(name: string): void;
   /** Claude's summarized thinking, as it arrives. */
@@ -157,6 +159,13 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (!m.parent_tool_use_id && ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') req.onTextDelta?.(ev.delta.text);
     return;
   }
+  // A tool's result: whether it failed (a shell command that exited non-zero comes back as an error).
+  if (m?.type === 'user' && !m.parent_tool_use_id && req.onToolResult && Array.isArray(m.message?.content)) {
+    for (const block of m.message.content as any[]) {
+      if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string') req.onToolResult(block.tool_use_id, block.is_error === true);
+    }
+    return;
+  }
   if (m?.type !== 'assistant' || m.parent_tool_use_id) return;
   const context = contextOf(m.message?.usage);
   if (context) req.onContext?.(context);
@@ -164,7 +173,7 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) req.onText(block.text);
     if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) req.onThinking?.(block.thinking);
     if (block.type === 'tool_use') {
-      req.onToolUse?.(block.name, block.input || {});
+      req.onToolUse?.(block.name, block.input || {}, typeof block.id === 'string' ? block.id : undefined);
       const s = stepFor(block.name, block.input || {});
       if (s) req.onStep(s, block.name);
     }
@@ -516,6 +525,8 @@ export class FakeEngine implements Engine {
   private async turn(req: TurnRequest): Promise<TurnResult> {
     // A reopened task's note from the app goes first; the fake reads the owner's words after it.
     req = { ...req, prompt: req.prompt.replace(/^\[The owner reopened this task[\s\S]*?call finish again when it is all done\.\]\n\n/, '') };
+    // The app's one-time note on a repeated request (shared/repeats.ts) isn't the owner's words: the fake reads past it.
+    req = { ...req, prompt: req.prompt.replace(/\n\n\[from the app\] The owner asked for this kind of thing[\s\S]*$/, '') };
     const sessionId = req.sessionId || crypto.randomUUID();
     const tool = (n: string) => req.tools.find((t) => t.name === n)!;
     await tick();
@@ -897,6 +908,10 @@ export class FakeEngine implements Engine {
     if (plan) await plan.run({ phases, current: 2 });
     if (/\bshell\b/i.test(req.prompt)) {
       const ok = await req.canUseTool('Bash', { command: 'npm test' });
+      if (ok.allow) {
+        req.onToolUse?.('Bash', { command: 'npm test' }, 'fake-npm-test');
+        req.onToolResult?.('fake-npm-test', false);
+      }
       req.onStep(ok.allow ? 'Ran npm test, 3 pass' : 'Did not run npm test', 'Bash');
     }
     if (req.signal.aborted) return { sessionId, error: 'Stopped' };

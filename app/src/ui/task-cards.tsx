@@ -28,9 +28,12 @@ export function ChecklistCard({ task }: { task: Task }) {
  * "Next": the agent's suggested steps under its final reply, in the decision card's style. The recommended one is
  * filled. A tap sends the step as your message; once you write anything, the card goes quiet like an answered choice.
  */
-export function NextCard({ steps, place, onPick, quiet }: { steps: NextStep[]; place: NextCardPlace; onPick: (label: string) => void; quiet?: boolean }) {
+export function NextCard({ steps, place, onPick, quiet, checked }: { steps: NextStep[]; place: NextCardPlace; onPick: (label: string) => void; quiet?: boolean; checked?: string }) {
   const { open, picked } = place;
   return (
+    <>
+    {/* What it ran to check its work (shared/proof.ts), one quiet line above its next steps. */}
+    {checked && <p className="next-checked"><Icon name="check" size={13} sw={1.8} />{checked}</p>}
     <nav className={'choose next-card' + (open ? ' open' : '')} aria-label="Next">
       <div className="choose-q next-q"><Icon name="corner-down-right" size={13} sw={1.7} />Next</div>
       {steps.map((s, i) => (
@@ -43,5 +46,6 @@ export function NextCard({ steps, place, onPick, quiet }: { steps: NextStep[]; p
         </button>
       ))}
     </nav>
+    </>
   );
 }

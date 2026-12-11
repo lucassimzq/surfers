@@ -180,11 +180,13 @@ export class CodexEngine implements Engine {
           }
           if (method === 'item/started') {
             if (p.item?.id) items.set(p.item.id, p.item);
+            if (p.item?.type === 'commandExecution' && typeof p.item.command === 'string') req.onToolUse?.('Bash', { command: p.item.command }, p.item.id);
             const s = stepOf(p.item);
             if (s) req.onStep(s.text, s.tool);
           } else if (method === 'item/completed') {
             const it = p.item;
             if (it?.id) items.set(it.id, it);
+            if (it?.type === 'commandExecution' && it.id && typeof it.exitCode === 'number') req.onToolResult?.(it.id, it.exitCode !== 0);
             if (it?.type === 'agentMessage' && typeof it.text === 'string' && it.text.trim()) req.onText(it.text);
             if (it?.type === 'reasoning' && Array.isArray(it.summary)) {
               const t = it.summary.filter((x: unknown) => typeof x === 'string' && x.trim()).join('\n\n');
