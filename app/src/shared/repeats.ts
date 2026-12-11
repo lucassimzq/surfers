@@ -23,7 +23,7 @@ const STOP = new Set(
     "just let me might more most must my no not now of off on once only or our out over please same she should so some such than thank thanks that the " +
     'their them then there these they this those to too up us very was we were what when where which while who why will with would yes you your yours ' +
     'again also all any another each every few like make sure new next one other really still today tonight tomorrow yesterday want need hey hi hello ' +
-    'ok okay sorry kindly quick quickly whatever thing things stuff something anything time times last first'
+    'ok okay sorry kindly quick quickly whatever thing things stuff something anything time times last first see'
   ).split(/\s+/),
 );
 

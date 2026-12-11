@@ -62,7 +62,8 @@ export function verifyCommand(command: string): string | undefined {
     for (let i = 0; i < 4; i++) s = s.replace(/^(?:\w+=(?:"[^"]*"|'[^']*'|\S*)\s+|(?:time|env|nice|caffeinate(?:\s+-\w+)*|timeout\s+\S+|sudo)\s+)/, '');
     s = s.replace(/^\(\s*/, '').trim();
     if (!s || /^cd\b/.test(s)) continue;
-    if (/\s--?(?:help|version)\b|\s-h\b/.test(s)) continue;
+    // "npm ci" installs; "npm run ci" is the project's own check.
+    if (/\s--?(?:help|version)\b|\s-h\b/.test(s) || /^(?:npm|pnpm|yarn|bun)\s+ci\b/.test(s)) continue;
     if (CHECKS.some((re) => re.test(s))) return shortCommand(s);
   }
   return undefined;
