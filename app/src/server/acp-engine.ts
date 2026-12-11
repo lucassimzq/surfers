@@ -13,6 +13,8 @@
  *   own browser flow and keeps the sign-in itself, or uses a Gemini API key. Like Gemini, the app's instructions
  *   start the first message; auto mode is its own `auto` mode.
  *
+ * A resumed session of any of them gets the instructions again when they changed since (same-brain.ts).
+ *
  * Written against ACP schema 0.16 (the version Gemini CLI uses) and both programs' docs and code (Nov 2026).
  * Not run against either service yet.
  */
@@ -30,6 +32,7 @@ import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { clearTemp, MAC } from './platform.js';
+import { acpContext, acpTurnUsage, rulesBlock, rulesUpdate } from './same-brain.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
 
 const PROTOCOL_VERSION = 1;
@@ -312,8 +315,16 @@ export class AcpEngine implements Engine {
     try {
       const opened = await this.open(req, req.cwd, {
         onNotification: (method, p) => {
-          if (method !== 'session/update' || loading || (sessionId && p?.sessionId && p.sessionId !== sessionId)) return;
+          if (method !== 'session/update' || (sessionId && p?.sessionId && p.sessionId !== sessionId)) return;
           const u = p?.update || {};
+          // How full the session is, also while an earlier one loads (same-brain.ts).
+          if (u.sessionUpdate === 'usage_update') {
+            const c = acpContext(u);
+            if (c.window) req.onWindow?.(c.window);
+            if (c.context) req.onContext?.(c.context);
+            return;
+          }
+          if (loading) return;
           if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
             text += u.content.text || '';
             // Words as they are written, for the live bubble (M06); flush() still sends the whole block.
@@ -365,8 +376,9 @@ export class AcpEngine implements Engine {
         if (EFFORT_IDS.has(req.effort)) await set(optId('thought_level', 'reasoning_effort'), req.effort);
         if (auto) await rpc.request('session/set_mode', { sessionId, modeId: 'auto' }, 15_000).catch(() => undefined);
       }
-      // Gemini and Antigravity have no place for the app's instructions but the conversation itself, so a new one starts with them.
-      const lead = fresh && this.setup.agent !== 'grok' ? `<instructions from Surfers>\n${req.system}\n</instructions from Surfers>\n\n` : '';
+      // Gemini and Antigravity have no place for the app's instructions but the conversation itself, so a new one starts
+      // with them. A resumed session (Grok's too) gets them again only when they changed since it last did.
+      const lead = !fresh ? rulesUpdate(req) : this.setup.agent !== 'grok' ? rulesBlock(req.system) : '';
       // It couldn't open the earlier session (no session/load, or the load failed): the new one starts from the app's recap.
       const recap = fresh && req.sessionId ? req.fallback || '' : '';
       const prompt: any[] = [{ type: 'text', text: lead + recap + req.prompt }];
@@ -377,6 +389,9 @@ export class AcpEngine implements Engine {
         rpc.request('session/prompt', { sessionId, prompt }),
         rpc.exited.then(() => Promise.reject(new Error(rpc!.lastWords() || `${this.label} stopped.`))),
       ]);
+      // The turn's tokens, when the agent reports them: one turn's use, so no session id (it counts in full).
+      const used = acpTurnUsage(done);
+      if (used) req.onTokens?.(undefined, used);
       // Antigravity says it ran out of quota as a plain reply ("⚠ Individual quota reached…") and ends the turn as
       // usual. That is an error, not the task's answer.
       const limit = limitNotice(text);

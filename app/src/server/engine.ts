@@ -50,6 +50,11 @@ export interface TurnRequest {
   model: string;
   effort: Effort;
   system: string;
+  /**
+   * The hash of the rules sessionId last got (same-brain.ts rulesHash). Engines whose agents read the rules only when a
+   * session starts send them again on a resumed session when they changed. Claude gets them every turn anyway.
+   */
+  rulesSent?: string;
   tools: ToolSpec[];
   /** Built-in tools to turn off. */
   disallowedTools?: string[];
@@ -84,11 +89,14 @@ export interface TurnRequest {
   onToolDropped?(name: string): void;
   /** Claude's summarized thinking, as it arrives. */
   onThinking?(text: string): void;
-  /** Claude Code's result: the session's token totals so far (token-use.ts turns them into this turn's use). */
+  /**
+   * The session's token totals so far (token-use.ts turns them into this turn's use): Claude Code's result, Codex's
+   * thread totals. An agent that reports only one turn's use (ACP) passes no session id, so it counts in full.
+   */
   onTokens?(sessionId: string | undefined, total: TokenUse): void;
-  /** How many tokens the session carries now, after each call and after Claude Code summarised it. */
+  /** How many tokens the session carries now, after each call and after it was summarised: from every agent that says. */
   onContext?(tokens: number): void;
-  /** The context window of the session's model, as Claude Code reports it with each result. */
+  /** The context window of the session's model, when its agent reports it (Claude Code, Codex, ACP usage_update). */
   onWindow?(tokens: number): void;
   /** Claude Code's rate_limit_event: your Claude plan's limit status changed (plan-usage.ts). */
   onRateLimit?(info: any): void;

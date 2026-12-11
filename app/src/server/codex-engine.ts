@@ -18,8 +18,9 @@ import { ALL_EFFORTS } from '../shared/types.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
-import { stepFor } from './engine.js';
+import { COMPACTED, stepFor } from './engine.js';
 import { RpcProcess } from './jsonrpc.js';
+import { codexUsage, rulesUpdate } from './same-brain.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
@@ -156,6 +157,7 @@ export class CodexEngine implements Engine {
     let threadId = req.sessionId;
     let turnId: string | undefined;
     let failure = '';
+    let compacted = false;
     let done!: (r: { status: string; error?: string }) => void;
     const finished = new Promise<{ status: string; error?: string }>((r) => (done = r));
     let rpc: RpcProcess | undefined;
@@ -173,6 +175,23 @@ export class CodexEngine implements Engine {
           if (method === 'account/rateLimits/updated') return req.onCodexLimits?.(p);
           if (p?.threadId && threadId && p.threadId !== threadId) return; // a helper's thread
           req.onActivity?.();
+          // The thread's tokens so far and how full it is (same-brain.ts), after each call.
+          if (method === 'thread/tokenUsage/updated') {
+            const u = codexUsage(p?.tokenUsage);
+            if (u.total) req.onTokens?.(p?.threadId || threadId, u.total);
+            if (u.window) req.onWindow?.(u.window);
+            if (u.context) req.onContext?.(u.context);
+            return;
+          }
+          // Codex summarised the thread's older part itself: the same step as Claude's. Newer Codex says so as an item,
+          // older as thread/compacted; one step for both.
+          const compacting = method === 'thread/compacted' || (method === 'item/started' && p?.item?.type === 'contextCompaction');
+          if (compacting) {
+            if (!compacted) req.onStep(COMPACTED, 'Compact');
+            compacted = true;
+            return;
+          }
+          if (method === 'item/started') compacted = false;
           // Words of a reply as they are written, for the live bubble (M06); item/completed still has the whole text.
           if (method === 'item/agentMessage/delta') {
             if (typeof p?.delta === 'string') req.onTextDelta?.(p.delta);
@@ -228,9 +247,11 @@ export class CodexEngine implements Engine {
       if (!threadId) return { error: 'Codex didn’t start a conversation.' };
 
       const images = (req.attachments || []).filter(inlineImage).map((f) => ({ type: 'localImage', path: path.resolve(f.path) }));
+      // A resumed thread keeps the developer instructions it started with: changed rules go in again (same-brain.ts).
+      const first = lost ? req.fallback || '' : req.sessionId ? rulesUpdate(req) : '';
       const t = await rpc.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text: (lost ? req.fallback || '' : '') + req.prompt, text_elements: [] }, ...images],
+        input: [{ type: 'text', text: first + req.prompt, text_elements: [] }, ...images],
         model: req.model,
         ...(EFFORT_IDS.has(req.effort) ? { effort: req.effort } : {}),
         summary: 'auto',

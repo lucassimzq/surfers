@@ -37,6 +37,14 @@ async function turn(params) {
   n('item/started', { item: { type: 'fileChange', id: 'i3', changes: [{ path: '/etc/hosts', kind: 'update', diff: '' }], status: 'inProgress' } });
   const edit = await ask('item/fileChange/requestApproval', { threadId, turnId, itemId: 'i3', startedAtMs: 0 });
   n('item/completed', { item: { type: 'reasoning', id: 'i4', summary: ['Looking at the build folder'], content: [] } });
+  // Its token count after a call, twice (Codex sends it again with rate limits), then a summary when asked to.
+  const usage = { total: { totalTokens: 1600, inputTokens: 1500, cachedInputTokens: 1000, outputTokens: 100, reasoningOutputTokens: 40 }, last: { totalTokens: 1250, inputTokens: 1200, cachedInputTokens: 1000, outputTokens: 50, reasoningOutputTokens: 20 }, modelContextWindow: 272000 };
+  n('thread/tokenUsage/updated', { tokenUsage: usage });
+  n('thread/tokenUsage/updated', { tokenUsage: usage });
+  if (process.env.FAKE_CODEX_COMPACT) {
+    n('item/started', { item: { type: 'contextCompaction', id: 'i6' } });
+    n('thread/compacted', {});
+  }
   n('item/completed', { item: { type: 'agentMessage', id: 'i5', text: JSON.stringify({ saved: saved.content[0].text, cmd: cmd.decision, edit: edit.decision, prompt: params.input[0].text, images: params.input.filter((x) => x.type === 'localImage').length }) } });
   if (process.env.FAKE_CODEX_FAIL) {
     n('turn/completed', { turn: { id: turnId, status: 'failed', error: { message: process.env.FAKE_CODEX_FAIL }, items: [] } });

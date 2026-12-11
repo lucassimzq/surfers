@@ -265,6 +265,12 @@ Cost: on the API key the 1M window has no long-context premium (except Haiku 5.5
 
 Codex and Antigravity get no window from the app: they summarise at their own limit (Codex at about 90% of the model's window), so they never compacted at 200k.
 
+**Same brain on every AI (`app/src/server/same-brain.ts`).** The other AIs read the app's rules only when a session starts, and the app can't set when they summarise. So:
+
+- Rules: the app keeps a short hash of the rules each saved session last got (`Task.sessionRules`, `Project.leadSessionRules`, `Thread.coordSessionRules`). A resumed Codex, Grok, Gemini or Antigravity session whose rules changed since gets the whole block again before the prompt. Unchanged rules send nothing extra. The data store's revision and row counts don't count as a change.
+- Size: before a turn, a session of another AI that holds 80% of its window (the same 150k / 500k as Claude, or the model's own when smaller) isn't resumed. A new session starts from the app's handover (brief, last summary, Fixed and left list, changed files, recent messages; the recent chat for a lead), and the run shows the step "Started a new session from a recap to keep it small". Only when the AI reported how full its session is.
+- Meter: Codex reports the thread's token totals, how full it is and the model's window (`thread/tokenUsage/updated`), and its own summaries show as the same step as Claude's. ACP agents fill the meter when they send ACP's `usage_update` (how full, window) and a turn's `usage` in their prompt answer (a draft in ACP, read as that turn's use). An agent that sends none shows none.
+
 It was tried on a real session first, on Haiku 5.5 with a 100,000 window, run the way the app runs Claude Code (`claude -p`, then `--resume`):
 
 - Claude Code summarised at 78,227 tokens, down to 17,116, in 9.7 seconds. On the resumed turn it summarised again at 67,917, down to 4,743. So it acts at about 70 to 80% of the window: roughly 105k to 120k for a lead and 140k to 160k for a task.

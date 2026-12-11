@@ -147,6 +147,8 @@ export interface Project {
   leadSessionId?: string;
   /** The agent the lead's saved session belongs to, so a switch starts a new session with a recap. */
   leadSessionAgent?: AgentId;
+  /** A hash of the rules the lead's saved session last got, so changed rules reach it on its next turn (server same-brain.ts). */
+  leadSessionRules?: string;
   /** Tokens every turn of the lead (or bot) used so far, its session's totals, and what the session carries now: as on Task. */
   leadTokens?: TokenUse;
   leadSessionTokens?: SessionTokens;
@@ -475,6 +477,8 @@ export interface Task {
   sessionId?: string;
   /** The agent the saved session belongs to, so a switch starts a new session with a recap. */
   sessionAgent?: AgentId;
+  /** A hash of the rules its saved session last got, so changed rules reach it on its next turn (server same-brain.ts). */
+  sessionRules?: string;
   /** After a move to another AI: 'full' hands the new AI the whole conversation instead of the short handover. Cleared once it ran. */
   handover?: 'full';
   /** Tokens every turn of this task used so far. */
@@ -841,6 +845,8 @@ export interface Thread {
   stepLimit: number;
   /** The coordinator's session for this thread, and its tokens. */
   coordSessionId?: string;
+  /** A hash of the rules the coordinator's session last got (server same-brain.ts). */
+  coordSessionRules?: string;
   coordTokens?: TokenUse;
   coordBusy?: boolean;
   /** The group stopped to ask you something (only: keep going after the step limit). */

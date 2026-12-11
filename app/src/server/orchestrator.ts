@@ -41,6 +41,7 @@ import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, 
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
+import { needsTrim, rulesAfter, TRIMMED } from './same-brain.js';
 import { UsageLedger } from './usage-ledger.js';
 import { RunTracker, newRun } from './runs.js';
 import { ownToolName } from './tools-server.js';
@@ -295,9 +296,10 @@ export class Orchestrator {
 
   /**
    * When a lead or task moves to another agent, the new agent can't open the old one's session. Its first turn
-   * starts with the conversation so far, so it can carry on.
+   * starts with the conversation so far, so it can carry on. 'trim': the same agent's session grew too long and starts
+   * over (same-brain.ts).
    */
-  private recap(projectId: string, taskId: string | undefined, to: AgentId): string {
+  private recap(projectId: string, taskId: string | undefined, to: AgentId, why: 'switch' | 'trim' = 'switch'): string {
     const msgs = this.data.messages.filter((m) => m.projectId === projectId && (m.taskId || undefined) === taskId && (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
@@ -309,7 +311,8 @@ export class Orchestrator {
       size += line.length;
     }
     if (!lines.length) return '';
-    return `[You are taking over this conversation from another agent; you are now ${AGENTS[to].label}. The conversation so far, oldest first:]\n${lines.join('\n')}\n[End of the conversation so far. Continue from here.]\n\n`;
+    const start = why === 'trim' ? `[Your earlier session grew long, so this is a new one.` : `[You are taking over this conversation from another agent; you are now ${AGENTS[to].label}.`;
+    return `${start} The conversation so far, oldest first:]\n${lines.join('\n')}\n[End of the conversation so far. Continue from here.]\n\n`;
   }
 
   /** Which AI and model run a turn, for the replies it writes. */
@@ -321,9 +324,10 @@ export class Orchestrator {
    * What a task's first turn on another AI starts with: the new AI can't open the old one's session. The short
    * handover is the brief, the last summary, the Fixed and left list, the files it changed and the recent messages;
    * 'full' (t.handover) is the whole conversation instead of the recent part, which costs more on every later turn.
+   * 'trim': the same agent's session grew too long, so it starts over from the short handover (same-brain.ts).
    */
-  private async handover(t: Task, to: AgentId): Promise<string> {
-    const full = t.handover === 'full';
+  private async handover(t: Task, to: AgentId, why: 'switch' | 'trim' = 'switch'): Promise<string> {
+    const full = why === 'switch' && t.handover === 'full';
     const msgs = this.data.messages.filter((m) => m.taskId === t.id && (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
@@ -342,7 +346,9 @@ export class Orchestrator {
     }
     const list = (t.checklist || []).map((x) => `- [${x.done ? 'x' : ' '}] ${x.text}`).join('\n');
     return (
-      `[You are taking over this task from another agent; you are now ${AGENTS[to].label}. Its earlier session can't be opened, so this is the handover:]\n` +
+      (why === 'trim'
+        ? `[Your earlier session on this task grew long, so this is a new one. This is the handover from it:]\n`
+        : `[You are taking over this task from another agent; you are now ${AGENTS[to].label}. Its earlier session can't be opened, so this is the handover:]\n`) +
       `Brief: ${t.brief.replace(/\s+/g, ' ').slice(0, 3000)}\n` +
       (t.summary ? `Last summary: ${t.summary}\n` : '') +
       (list ? `Fixed and left list:\n${list}\n` : '') +
@@ -1086,20 +1092,25 @@ export class Orchestrator {
     let answer = undefined as Message | undefined;
     const agent: AgentId = p.agent || 'claude';
     const switched = !!p.leadSessionId && (p.leadSessionAgent || 'claude') !== agent;
+    // Its session nears the size it is kept under and its AI doesn't summarise for the app: a new one from a recap.
+    const trim = !switched && !!p.leadSessionId && needsTrim(agent, 'lead', p.leadContext, p.leadModelWindow);
+    if (trim) delete p.leadContext;
     const by = this.stampOf(agent, p.model, p.effort);
     const choices = await this.taskChoices();
-    const res = await this.runEngine({ projectId: p.id }, {
+    const system = leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects);
+    const req: TurnRequest = {
       role: 'lead',
       agent,
       agentKey: await this.agents?.key(agent),
-      prompt: switched ? this.recap(p.id, undefined, agent) + prompt : prompt,
+      prompt: switched || trim ? this.recap(p.id, undefined, agent, trim ? 'trim' : 'switch') + prompt : prompt,
       attachments: files,
-      sessionId: switched ? undefined : p.leadSessionId,
+      sessionId: switched || trim ? undefined : p.leadSessionId,
+      rulesSent: p.leadSessionRules,
       cwd: this.leadHome(p),
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
+      system,
       tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
@@ -1147,12 +1158,15 @@ export class Orchestrator {
       onContext: (n) => (p.leadContext = n),
       onWindow: (n) => (p.leadModelWindow = n),
       signal: abort.signal,
-    });
+    };
+    if (trim) req.onStep(TRIMMED, 'Compact');
+    const res = await this.runEngine({ projectId: p.id }, req);
     const halted = this.halted.get('lead:' + p.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     if (!halted && !res.error) this.quietIfOnlyStarted(p, before);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
+    p.leadSessionRules = rulesAfter(res, { sessionId: p.leadSessionId, rules: p.leadSessionRules }, system);
     if (res.sessionId) {
       p.leadSessionId = res.sessionId;
       p.leadSessionAgent = agent;
@@ -1865,24 +1879,29 @@ export class Orchestrator {
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
     const agent: AgentId = t.agent || 'claude';
     const switched = !!t.sessionId && (t.sessionAgent || 'claude') !== agent;
+    // Its session nears the size it is kept under and its AI doesn't summarise for the app: a new one from a handover.
+    const trim = !switched && !!t.sessionId && needsTrim(agent, 'task', t.context, t.modelWindow);
+    if (trim) delete t.context;
     const by = this.stampOf(agent, t.model, t.effort);
-    const handover = switched ? await this.handover(t, agent) : '';
-    const res = await this.runEngine({ projectId: t.projectId, taskId: t.id }, {
+    const handover = switched || trim ? await this.handover(t, agent, trim ? 'trim' : 'switch') : '';
+    const system = taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects));
+    const req: TurnRequest = {
       role: 'task',
       agent,
       agentKey: await this.agents?.key(agent),
       writeRoots: this.writeRoots(t),
       prompt: handover + prompt,
       // If its program can't open the earlier session any more, the new one starts from a short recap and the list.
-      ...(!switched && t.sessionId ? { fallback: this.resumeRecap(t) } : {}),
+      ...(!switched && !trim && t.sessionId ? { fallback: this.resumeRecap(t) } : {}),
       attachments: files,
-      sessionId: switched ? undefined : t.sessionId,
+      sessionId: switched || trim ? undefined : t.sessionId,
+      rulesSent: t.sessionRules,
       cwd: t.dir,
       env: this.scratch.env(t.id),
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system,
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
@@ -1962,12 +1981,15 @@ export class Orchestrator {
       // The CLI gave up on a call to the app while it waited on you: your answer has nowhere to go in this turn.
       onToolDropped: () => this.dropWaiter(t),
       signal: abort.signal,
-    });
+    };
+    if (trim) req.onStep(TRIMMED, 'Compact');
+    const res = await this.runEngine({ projectId: t.projectId, taskId: t.id }, req);
     const halted = this.halted.get(t.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     this.aborts.delete('task:' + t.id);
     this.dropWaiter(t, true);
     if (!halted && !res.error) this.agents?.signInWorked(agent);
+    t.sessionRules = rulesAfter(res, { sessionId: t.sessionId, rules: t.sessionRules }, system);
     if (res.sessionId) {
       t.sessionId = res.sessionId;
       t.sessionAgent = agent;
@@ -6322,6 +6344,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       fs.mkdirSync(dir, { recursive: true });
       const abort = new AbortController();
       this.aborts.set(key, abort);
+      const system = coordSystem(g, members);
       const res = await this.runEngine({ projectId: g.id }, {
         role: 'lead',
         agent,
@@ -6329,11 +6352,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         prompt,
         attachments: [],
         sessionId: th.coordSessionId,
+        rulesSent: th.coordSessionRules,
         cwd: dir,
         extraDirs: [],
         model: pick.model,
         effort: pick.effort,
-        system: coordSystem(g, members),
+        system,
         tools: this.coordTools(g, th, routed),
         disallowedTools: [],
         mcpServers: {},
@@ -6351,6 +6375,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         },
         signal: abort.signal,
       });
+      th.coordSessionRules = rulesAfter(res, { sessionId: th.coordSessionId, rules: th.coordSessionRules }, system);
       if (res.sessionId) th.coordSessionId = res.sessionId;
       const halted = this.halted.get(key);
       this.halted.delete(key);

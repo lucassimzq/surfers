@@ -35,6 +35,11 @@ async function prompt(p) {
   const body = JSON.stringify({ saved: saved.content[0].text, own: own.outcome.optionId, cmd: cmd.outcome.optionId, edit: edit.outcome.optionId, text, images: p.prompt.filter((c) => c.type === 'image').length });
   update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: body.slice(0, 10) } });
   update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: body.slice(10) } });
+  // FAKE_ACP_USAGE: how full the session is (usage_update) and the turn's tokens, as ACP's usage drafts say.
+  if (process.env.FAKE_ACP_USAGE) {
+    update(s, { sessionUpdate: 'usage_update', used: 53000, size: 200000 });
+    return { stopReason: 'end_turn', usage: { totalTokens: 3300, inputTokens: 3000, outputTokens: 300, cachedReadTokens: 2000 } };
+  }
   return { stopReason: process.env.FAKE_ACP_STOP || 'end_turn' };
 }
 
