@@ -1,4 +1,4 @@
-import type { Routine, RoutineGithubEvent, RoutineMissedPolicy, RoutineSchedule } from './types.js';
+import type { Routine, RoutineGithubEvent, RoutineLifeTrigger, RoutineLifeTriggerKind, RoutineMissedPolicy, RoutineSchedule, RoutineTrigger } from './types.js';
 
 export const GITHUB_EVENT_LABELS: Record<RoutineGithubEvent, string> = {
   ci_failed: 'CI check fails on PR',
@@ -14,7 +14,79 @@ export function formatTrigger(r: Pick<Routine, 'schedule' | 'trigger'>): string 
     return r.trigger.repo ? `On ${label} · ${r.trigger.repo}` : `On ${label}`;
   }
   if (r.trigger?.kind === 'webhook') return 'On webhook event';
+  if (r.trigger && isLifeTrigger(r.trigger)) return formatLifeTrigger(r.trigger);
   return formatSchedule(r.schedule);
+}
+
+export const LIFE_TRIGGER_KINDS: RoutineLifeTriggerKind[] = ['folder', 'page', 'email', 'calendar'];
+
+export function isLifeTrigger(t: RoutineTrigger | undefined): t is RoutineLifeTrigger {
+  return !!t && (LIFE_TRIGGER_KINDS as string[]).includes(t.kind);
+}
+
+/** The last part of a folder path: "Downloads" for /Users/me/Downloads, "your home folder" for ~ itself. */
+export function folderName(p: string): string {
+  const clean = String(p || '').replace(/[\\/]+$/, '');
+  if (!clean || clean === '~' || /^\/Users\/[^/]+$/.test(clean) || /^[A-Za-z]:\\Users\\[^\\]+$/.test(clean)) return 'your home folder';
+  return clean.split(/[\\/]/).pop() || clean;
+}
+
+/** "example.com" or "example.com/careers" (short), from a URL; the text itself when it isn't one. */
+export function pageName(url: string, withPath = false): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, '');
+    if (!withPath) return host;
+    const path = u.pathname.replace(/\/+$/, '');
+    const full = host + path;
+    return full.length > 40 ? full.slice(0, 39) + '…' : full;
+  } catch {
+    return String(url || '').slice(0, 40);
+  }
+}
+
+/** A number as people write it: 300, 1,299.5. */
+export function formatAmount(n: number): string {
+  return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(n);
+}
+
+/**
+ * A life trigger in plain words: "When a file lands in Downloads", "When the price on example.com drops below 300",
+ * "When an email from my bank arrives", "When an event starts in 15 minutes".
+ */
+export function formatLifeTrigger(t: RoutineLifeTrigger): string {
+  if (t.kind === 'folder') {
+    const where = folderName(t.path);
+    return t.match?.trim() ? `When a file matching "${t.match.trim()}" lands in ${where}` : `When a file lands in ${where}`;
+  }
+  if (t.kind === 'page') {
+    const host = pageName(t.url);
+    const hasBelow = typeof t.below === 'number' && Number.isFinite(t.below);
+    const hasAbove = typeof t.above === 'number' && Number.isFinite(t.above);
+    if (hasBelow && hasAbove) return `When the price on ${host} drops below ${formatAmount(t.below!)} or rises above ${formatAmount(t.above!)}`;
+    if (hasBelow) return `When the price on ${host} drops below ${formatAmount(t.below!)}`;
+    if (hasAbove) return `When the price on ${host} rises above ${formatAmount(t.above!)}`;
+    return t.find?.trim() ? `When "${shortText(t.find.trim())}" changes on ${host}` : `When ${pageName(t.url, true)} changes`;
+  }
+  if (t.kind === 'email') {
+    const from = t.from?.trim();
+    const subject = t.subject?.trim();
+    const contains = t.contains?.trim();
+    let s = 'When an email';
+    if (from) s += ` from ${from}`;
+    if (subject) s += ` about "${shortText(subject)}"`;
+    if (contains) s += ` mentioning "${shortText(contains)}"`;
+    if (!from && !subject && !contains) s = 'When a new email';
+    return s + ' arrives';
+  }
+  const mins = Math.max(1, Math.round(t.minutesBefore || 15));
+  const inWhen = mins % 60 === 0 ? (mins === 60 ? 'an hour' : `${mins / 60} hours`) : mins === 1 ? '1 minute' : `${mins} minutes`;
+  const what = t.match?.trim() ? `"${shortText(t.match.trim())}"` : t.calendar?.trim() ? `${/^[aeiou]/i.test(t.calendar.trim()) ? 'an' : 'a'} ${t.calendar.trim()} event` : 'an event';
+  return `When ${what} starts in ${inWhen}`;
+}
+
+function shortText(s: string, max = 40): string {
+  return s.length > max ? s.slice(0, max - 1) + '…' : s;
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

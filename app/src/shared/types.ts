@@ -1353,7 +1353,26 @@ export type RoutineGithubEvent = 'ci_failed' | 'review_requested' | 'changes_req
 export type RoutineTrigger =
   | { kind: 'schedule' }
   | { kind: 'github'; event: RoutineGithubEvent; repo?: string }
-  | { kind: 'webhook'; token: string };
+  | { kind: 'webhook'; token: string }
+  | RoutineLifeTrigger;
+
+/**
+ * Triggers for things that happen in the owner's life rather than on a clock (server/life-triggers.ts watches them).
+ * - folder: a new file lands in a folder the owner named (top level only). `match` keeps files whose name contains
+ *   it, or fits a simple pattern like "*.pdf".
+ * - page: a web page changes, or a number on it drops below / rises above a line. `find` is text next to the part to
+ *   watch, or a /regex/ whose first group is the number. Checked every `everyMinutes` (15 to 1440, default 30).
+ * - email: a new email in Apple Mail's inbox whose sender, subject or text contains the words given. Checked every
+ *   `everyMinutes` (5 to 1440, default 5).
+ * - calendar: an event in Apple Calendar starts within `minutesBefore` minutes (1 to 1440). `calendar` names one
+ *   calendar; `match` keeps events whose title contains it.
+ */
+export type RoutineLifeTrigger =
+  | { kind: 'folder'; path: string; match?: string }
+  | { kind: 'page'; url: string; find?: string; below?: number; above?: number; everyMinutes?: number }
+  | { kind: 'email'; from?: string; subject?: string; contains?: string; everyMinutes?: number }
+  | { kind: 'calendar'; minutesBefore: number; calendar?: string; match?: string };
+export type RoutineLifeTriggerKind = RoutineLifeTrigger['kind'];
 
 export interface Routine {
   id: string;
@@ -1362,7 +1381,10 @@ export interface Routine {
   /** What the routine does each run, passed as the task's brief. */
   prompt: string;
   schedule: RoutineSchedule;
-  /** Optional trigger: missing means time-based schedule; 'github' listens to PR/CI changes; 'webhook' listens via Relay hook URL. */
+  /**
+   * Optional trigger: missing means time-based schedule; 'github' listens to PR/CI changes; 'webhook' listens via Relay
+   * hook URL; 'folder', 'page', 'email' and 'calendar' watch for things happening (RoutineLifeTrigger).
+   */
   trigger?: RoutineTrigger;
   enabled: boolean;
   /** When to notify the owner: 'changes' (default, respects finish quiet:true), 'always', or 'needs_only'. */

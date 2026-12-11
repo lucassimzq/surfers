@@ -96,4 +96,30 @@ final class RoutinesTests: XCTestCase {
         XCTAssertTrue(store.routines.isEmpty)
         XCTAssertTrue(AppStore.loadRoutines(defaults).isEmpty)
     }
+
+    // Routines that start when something happens (app/src/shared/routines.ts formatTrigger): their trigger reads,
+    // whatever fields it has, and shows in the same words as the Mac.
+    func testLifeTriggersReadAndShowInWords() throws {
+        let json = #"""
+        [
+          {"id":"a","name":"Statements","trigger":{"kind":"folder","path":"/Users/me/Downloads","match":"*.pdf"}},
+          {"id":"b","name":"Price","trigger":{"kind":"page","url":"https://www.shop.example.com/item/1","below":300,"everyMinutes":30}},
+          {"id":"c","name":"Bank","trigger":{"kind":"email","from":"my bank","everyMinutes":5}},
+          {"id":"d","name":"Prep","trigger":{"kind":"calendar","minutesBefore":15}},
+          {"id":"e","name":"New kind","trigger":{"kind":"tide","height":2}},
+          {"id":"f","name":"Odd","trigger":{"kind":"page","url":"https://example.com/news/","below":"cheap"}}
+        ]
+        """#
+        let list = try JSONDecoder().decode(Lossy<Routine>.self, from: Data(json.utf8)).items
+        XCTAssertEqual(list.map(\.id), ["a", "b", "c", "d", "e", "f"])
+        XCTAssertEqual(RoutineWords.starts(list[0]), "When a file matching \"*.pdf\" lands in Downloads")
+        XCTAssertEqual(RoutineWords.starts(list[1]), "When the price on shop.example.com drops below 300")
+        XCTAssertEqual(RoutineWords.starts(list[2]), "When an email from my bank arrives")
+        XCTAssertEqual(RoutineWords.starts(list[3]), "When an event starts in 15 minutes")
+        XCTAssertEqual(RoutineWords.starts(list[4]), "When something happens")
+        XCTAssertEqual(RoutineWords.starts(list[5]), "When example.com/news changes", "a bad number is left out")
+        XCTAssertEqual(RoutineWords.line(list[0]), "When a file matching \"*.pdf\" lands in Downloads · listening")
+        XCTAssertEqual(RoutineWords.trigger(RoutineTrigger(kind: "calendar", minutesBefore: 60, calendar: "Work")), "When a Work event starts in an hour")
+        XCTAssertEqual(RoutineWords.trigger(RoutineTrigger(kind: "github", event: "ci_failed", repo: "surfers")), "On CI check fails on PR · surfers")
+    }
 }
