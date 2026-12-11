@@ -30,6 +30,7 @@ const KNOWN: [string, string][] = [
   ['POST', '/api/groups/x/seen'],
   ['POST', '/api/jobs/x/stop'],
   ['POST', '/api/access/x'],
+  ['POST', '/api/talk/x'],
   ['POST', '/api/messages/x/undo-data'],
   ['POST', '/api/messages/x/undo-memory'],
   ['POST', '/api/messages/x/thread'],

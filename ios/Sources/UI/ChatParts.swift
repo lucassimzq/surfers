@@ -747,7 +747,7 @@ struct MessageRow: View {
         case "access":
             AccessCard(message: message)
         case "talk":
-            if let talk = message.talk { CrewTalkCard(talk: talk, at: message.at) }
+            if let talk = message.talk { CrewTalkCard(message: message, talk: talk) }
         default:
             if let block = message.blocked {
                 BlockCard(message: message, block: block)

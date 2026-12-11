@@ -1319,6 +1319,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/tasks\/([\w-]+)\/copy\/editor$/, async (m, b) => openInVSCode(orch.copyFolder(m[1], String(b.folder || '')))],
     ['POST', /^\/api\/tasks\/([\w-]+)\/copy\/show$/, async (m, b) => showFolder(orch.copyFolder(m[1], String(b.folder || '')))],
     // A bot asked for a folder, an app, a computer or images: you give it (or say not now) on the card.
+    ['POST', /^\/api\/talk\/([\w-]+)$/, async (m, b) => orch.answerHand(m[1], b.send !== false)],
     ['POST', /^\/api\/access\/([\w-]+)$/, async (m, b) => orch.answerAccess(m[1], { give: b.give !== false, path: b.path ? String(b.path) : undefined, canChange: b.canChange === true, mcp: b.mcp ? String(b.mcp) : undefined, computer: b.computer ? String(b.computer) : undefined })],
     // Groups: a chat with several bots. Every message you post there starts a thread.
     ['POST', /^\/api\/groups$/, async (_m, b) => orch.createGroup(b)],

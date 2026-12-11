@@ -1558,6 +1558,14 @@ final class AppStore {
         return ok
     }
 
+    /// Send it or Not now on a bot's card that hands work to another bot (hand_to_crew).
+    @discardableResult
+    func answerHand(_ m: Message, send: Bool) async -> Bool {
+        let ok = await run { try await $0.send("POST", "/api/talk/\(m.id)", body: ["send": send], patient: true) }
+        if ok { await load() }
+        return ok
+    }
+
     // MARK: Groups
 
     /// Makes a group, or changes one. Returns it once the state has it.

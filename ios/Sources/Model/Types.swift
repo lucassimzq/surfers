@@ -910,8 +910,8 @@ struct ModelSwitch: Decodable, Hashable {
     let to: ModelStamp
 }
 
-/// One bot asking another (ask_crew), as the Mac's CrewTalk. "asker" in the chat or task that asked, "asked" as a
-/// quiet line in the other bot's chat, which never counts as unread.
+/// One bot asking another (ask_crew), or handing it work (hand_to_crew), as the Mac's CrewTalk. "asker" in the chat
+/// or task that asked, "asked" as a quiet line in the other bot's chat, which never counts as unread.
 struct CrewTalk: Decodable, Hashable {
     let id: String
     let side: String
@@ -920,10 +920,20 @@ struct CrewTalk: Decodable, Hashable {
     let toId: String
     let toName: String
     let ask: String
+    /// The answer; for a hand-off, the result once it is done.
     var answer: String?
-    /// "asking", "answered" or "failed".
+    /// "asking", "answered" or "failed" for a question. A hand-off: "waiting" (for your OK) → "sent" → "working" →
+    /// "done", or "declined" (you said not now), or "failed".
     let state: String
     var doneAt: Double?
+    /// "hand" when the bot handed real work over; missing for a question and on older Macs.
+    @Lenient var kind: String? = nil
+    /// For a hand-off: the tasks the other bot works on it in.
+    @Lenient var taskIds: [String]? = nil
+
+    var isHand: Bool { kind == "hand" }
+    /// A hand-off in a bot chat waiting for your Send it or Not now (in a task, the task's question asks).
+    var waitsForYou: Bool { isHand && side == "asker" && state == "waiting" }
 }
 
 /// What a bot asked for in its chat: "folder", "app", "computer" or "images".
