@@ -98,12 +98,23 @@ final class IconCentreTests: XCTestCase {
         let uses = try Self.uses()
         XCTAssertGreaterThan(uses.count, 10, "found the app's CentredSymbol uses")
         var results: [(String, Double, Double)] = []
+        var plain: [String] = []
         for u in uses {
             XCTAssertNotNil(UIImage(systemName: u.name), "\(u.name) (\(u.source)) isn't a symbol iOS has")
-            let o = try offset(CentredSymbol(u.name, size: u.size, weight: u.weight).foregroundStyle(.black).frame(width: 44, height: 44),
-                               name: "\(u.name)-\(Int(u.size))")
-            results.append(("\(u.name) \(u.size)pt (\(u.source))", o.dx, o.dy))
+            // The app's icon frames come in several sizes, and a symbol can round onto different pixels in each.
+            var o = (dx: 0.0, dy: 0.0)
+            for side in [44.0, 38, 30] where side >= u.size + 4 {
+                let m = try offset(CentredSymbol(u.name, size: u.size, weight: u.weight).foregroundStyle(.black).frame(width: side, height: side),
+                                   name: "\(u.name)-\(Int(u.size))-in-\(Int(side))")
+                results.append(("\(u.name) \(u.size)pt in \(Int(side))pt (\(u.source))", m.dx, m.dy))
+                if side == 44 { o = m }
+            }
+            // The same symbol as a plain Image, for the before/after numbers in the log (not checked).
+            let p = try offset(Image(systemName: u.name).font(.system(size: u.size, weight: u.weight)).foregroundStyle(.black).frame(width: 44, height: 44),
+                               name: "plain-\(u.name)-\(Int(u.size))")
+            plain.append("\(u.name)|\(u.size)|\(p.dx)|\(p.dy)|\(o.dx)|\(o.dy)")
         }
+        print("PLAIN " + plain.joined(separator: " ; "))
         check(results, label: "SYMBOLS")
     }
 
