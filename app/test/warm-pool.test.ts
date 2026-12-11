@@ -12,6 +12,7 @@ import { AcpEngine } from '../src/server/acp-engine';
 import { CliEngine } from '../src/server/cli-engine';
 import { TurnToolServer } from '../src/server/turn-tools';
 import type { TurnRequest } from '../src/server/engine';
+import { rulesHash } from '../src/server/same-brain';
 
 const WIN = process.platform === 'win32';
 const CODEX = path.join(__dirname, 'fixtures', 'fake-codex.mjs');
@@ -151,6 +152,8 @@ function request(over: Partial<TurnRequest> = {}) {
     signal: new AbortController().signal,
     ...over,
   };
+  // The orchestrator records which rules a session already has (same-brain.ts): these sessions have them.
+  if (!('rulesSent' in over)) req.rulesSent = rulesHash(req.system);
   return { req, texts, saved };
 }
 

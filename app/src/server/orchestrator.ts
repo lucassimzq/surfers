@@ -2879,6 +2879,8 @@ export class Orchestrator {
   private async proofNudge(t: Task): Promise<boolean> {
     if (t.workflow || t.readOnly || !t.worktrees.length || this.proofAsked.has(t.id) || this.saidDone(t)) return false;
     if (t.checked && t.checked.at > (t.readyAt ?? 0)) return false;
+    // Fixing failed CI (autofix): CI running again on the push is the proof.
+    if (this.prsOf(t).some((r) => r.autofix)) return false;
     if (!(await this.changedCode(t))) return false;
     this.proofAsked.add(t.id);
     this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: PROOF_ASKED });
