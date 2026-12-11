@@ -183,6 +183,121 @@ describe('hand_to_lead', { timeout: 20_000 }, () => {
   });
 });
 
+/*
+ * The lead's AI is out of usage while a task on another AI passes a request on. It used to sit as quiet news until
+ * the owner happened to write to the lead; now it waits with a card in both chats and goes by itself.
+ */
+describe('hand_to_lead while the lead is out of usage', { timeout: 20_000 }, () => {
+  const H = 3600_000;
+  /** A project on Claude, out of usage for an hour, and a task on Codex that passes the Mac ask on. */
+  async function limited() {
+    const p = app.store.project((await app.orch.createProject({ name: 'AO', folders: [repo('mac'), repo('iphone')] } as never)).id);
+    let said = '';
+    engine.task = async (req) => {
+      if (!/Mac repo/.test(req.prompt)) return undefined;
+      said = await text(toolOf(req, 'hand_to_lead').run({ request: 'Fix the Open PR card on the Mac' }));
+      req.onText('Passed it to the lead.');
+      return { sessionId: 's-task' };
+    };
+    engine.lead = async (req) => {
+      if (!req.prompt.includes('[from task')) return undefined;
+      await toolOf(req, 'start_task').run({ title: 'Fix the Mac card', brief: 'Fix it', folders: ['mac'] });
+      req.onText('Started a task for it.');
+      return { sessionId: 's-lead' };
+    };
+    const t = await app.orch.startTask(p, { title: 'Install on the phone', brief: 'Install it', folders: ['iphone'], agent: 'codex' });
+    await app.orch.idle();
+    const resetAt = Date.now() + H;
+    app.store.data.usage = { claude: { limitedUntil: resetAt } } as never;
+    app.orch.sendTask(t.id, 'Also fix the Open PR card in the Mac repo');
+    await app.orch.idle();
+    const handoffTurns = () => engine.reqs.filter((r) => r.role === 'lead' && r.prompt.includes('[from task'));
+    const card = () => leadMsgs(p.id).find((m) => m.blocked);
+    const passed = () => app.store.data.messages.find((m) => m.taskId === t.id && m.handoff?.kind === 'passed')!;
+    return { p, t, resetAt, said: () => said, handoffTurns, card, passed };
+  }
+
+  it('waits with a card in the lead and in the task, tells the task why, and goes by itself at the reset', async () => {
+    const { p, t, resetAt, said, handoffTurns, card, passed } = await limited();
+    expect(handoffTurns()).toHaveLength(0);
+    expect(said()).toMatch(/^Passed to AO, but Claude, the AI AO runs on, is out of usage until .+, so the request waits and goes by itself then\./);
+    expect(card()?.blocked).toEqual({ agent: 'claude', why: 'limit', resetAt, requests: [{ taskId: t.id, title: 'Install on the phone' }] });
+    expect(card()?.text).toMatch(/^Claude hit its usage limit\. The request from "Install on the phone" is saved and sends at .+ by itself/);
+    expect(passed().handoff).toEqual({ kind: 'passed', wait: { agent: 'claude', why: 'limit', resetAt } });
+    expect(app.store.project(p.id).heldHandoffs).toHaveLength(1);
+    // Not quiet news any more: the lead's next turn won't get it as an [updates] line.
+    expect(app.store.project(p.id).pending.some((x) => x.includes('[from task'))).toBe(false);
+
+    // The limit resets: it goes by itself, as its own turn, and the task hears what the lead did.
+    app.store.data.usage = { claude: {} } as never;
+    await app.orch.checkWaiting();
+    await app.orch.idle();
+    expect(handoffTurns()).toHaveLength(1);
+    expect(handoffTurns()[0].agent).toBe('claude');
+    expect(card()).toBeUndefined();
+    expect(passed().handoff).toEqual({ kind: 'passed' });
+    expect(app.store.project(p.id).heldHandoffs).toBeUndefined();
+    expect(taskLines(t).at(-1)?.text).toBe('AO started "Fix the Mac card"');
+  });
+
+  it('goes right away when the owner runs the lead on another AI', async () => {
+    const { p, handoffTurns, card, passed } = await limited();
+    // Codex is connected too (on the fake engine only Claude counts as set up).
+    const agents = (app.orch as unknown as { agents?: { ready: (a: string) => Promise<boolean> } }).agents;
+    if (agents) agents.ready = async () => true;
+    await app.orch.updateProject(p.id, { agent: 'codex' });
+    await app.orch.checkWaiting();
+    await app.orch.idle();
+    expect(handoffTurns()).toHaveLength(1);
+    expect(handoffTurns()[0].agent).toBe('codex');
+    expect(card()).toBeUndefined();
+    expect(passed().handoff?.wait).toBeUndefined();
+  });
+
+  it('a second request waits behind the first, and both go in order', async () => {
+    const { p, t, handoffTurns, card } = await limited();
+    app.orch.sendTask(t.id, 'And the Mac repo README too');
+    await app.orch.idle();
+    expect(app.store.project(p.id).heldHandoffs).toHaveLength(2);
+    expect(card()?.text).toMatch(/2 requests from tasks are saved/);
+    app.store.data.usage = { claude: {} } as never;
+    await app.orch.checkWaiting();
+    await app.orch.idle();
+    expect(handoffTurns()).toHaveLength(2);
+  });
+
+  it('a limit hit during the hand-off turn keeps the request, and Try again sends it', async () => {
+    const p = app.store.project((await app.orch.createProject({ name: 'AO', folders: [repo('mac'), repo('iphone')] } as never)).id);
+    engine.task = async (req) => {
+      if (!/Mac repo/.test(req.prompt)) return undefined;
+      await toolOf(req, 'hand_to_lead').run({ request: 'Fix the Open PR card on the Mac' });
+      return { sessionId: 's-task' };
+    };
+    let out = true;
+    engine.lead = async (req) => {
+      if (!req.prompt.includes('[from task')) return undefined;
+      if (out) return { error: "You've hit your usage limit · resets 3pm" };
+      req.onText('Done.');
+      return { sessionId: 's-lead' };
+    };
+    const t = await app.orch.startTask(p, { title: 'Install on the phone', brief: 'Install it', folders: ['iphone'], agent: 'codex' });
+    await app.orch.idle();
+    app.orch.sendTask(t.id, 'Also fix the Open PR card in the Mac repo');
+    await app.orch.idle();
+    const card = leadMsgs(p.id).find((m) => m.blocked)!;
+    expect(card.blocked).toMatchObject({ agent: 'claude', why: 'limit', requests: [{ taskId: t.id }] });
+    expect(card.blocked!.resetAt).toBeGreaterThan(Date.now());
+    const line = app.store.data.messages.find((m) => m.taskId === t.id && m.handoff?.kind === 'passed')!;
+    expect(line.handoff?.wait).toMatchObject({ agent: 'claude', why: 'limit' });
+    out = false;
+    app.orch.retryWaiting(p.id);
+    await app.orch.idle();
+    expect(engine.reqs.filter((r) => r.role === 'lead' && r.prompt.includes('[from task'))).toHaveLength(2);
+    expect(line.handoff).toEqual({ kind: 'passed' });
+    expect(taskLines(t).at(-1)?.text).toBe('AO replied');
+  });
+});
+
 describe('the fake engine', { timeout: 20_000 }, () => {
   it('hands "the other repo" asks to the lead, which starts a task', async () => {
     const p = app.store.project((await app.orch.createProject({ name: 'AO', folders: [repo('mac')] } as never)).id);

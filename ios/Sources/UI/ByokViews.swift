@@ -61,7 +61,10 @@ struct BlockCard: View {
     private var limitCard: some View {
         let name = Words.agent(block.agent)
         let project = store.project(message.projectId)
-        let others = store.readyAgents.filter { $0 != block.agent }
+        // Requests tasks passed on wait with it: their AI goes first, since it's clearly working.
+        let prefer = (block.requests?.first).flatMap { store.task($0.taskId)?.agent }
+        let ready = store.readyAgents.filter { $0 != block.agent }
+        let others = prefer.map { p in ready.filter { $0 == p } + ready.filter { $0 != p } } ?? ready
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 NeedsDot()
@@ -95,18 +98,70 @@ struct BlockCard: View {
         .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
+    /// "Your message is saved", or the requests tasks passed on when only those wait.
+    private var saved: (what: String, it: String) {
+        let reqs = block.requests ?? []
+        let waitingMine = store.index.chat("p:" + message.projectId).messages.contains { $0.role == "user" && $0.waiting == true }
+        if reqs.isEmpty || waitingMine { return ("Your message is saved", "it") }
+        return reqs.count == 1 ? ("The request from \u{201C}\(reqs[0].title)\u{201D} is saved", "it") : ("\(reqs.count) requests from tasks are saved", "them")
+    }
+
     private func detail(_ name: String, _ project: Project?) -> String {
+        let (what, it) = saved
         if block.why == "off" {
-            return "This crew member runs on \(name), which isn't set up on your \(Desktop.word). Your message is saved and sends as soon as an AI is ready."
+            return "This crew member runs on \(name), which isn't set up on your \(Desktop.word). \(what) and sends as soon as an AI is ready."
         }
         if block.why == "error" {
-            return "\(block.error ?? "Something went wrong.") Your message is saved — try again or run it on another AI."
+            return "\(block.error ?? "Something went wrong.") \(what) — try again or run \(it) on another AI."
         }
-        guard let at = block.resetAt else { return "Your message is saved. Try again, or run it on another AI now." }
+        guard let at = block.resetAt else { return "\(what). Try again, or run \(it) on another AI now." }
         let date = Date(timeIntervalSince1970: at / 1000)
         let time = date.formatted(date: .omitted, time: .shortened)
         let day = Calendar.current.isDateInToday(date) ? "" : " on " + date.formatted(.dateTime.weekday(.wide))
-        return "Your \(name) limit resets at \(time)\(day). Your message is saved and sends then by itself, or run it on another AI now."
+        return "Your \(name) limit resets at \(time)\(day). \(what) and sends then by itself, or run \(it) on another AI now."
+    }
+}
+
+/// A request this task passed to its bot waits: the bot's AI is out of usage (or signed out, or not connected). Says
+/// until when and offers to run the bot on another AI now (the task's own first); otherwise it goes by itself. The
+/// Mac's HandoffWait in views.tsx; the words are HandoffWait.copy.
+struct HandoffWaitCard: View {
+    @Environment(AppStore.self) private var store
+    let message: Message
+    let block: AgentBlock
+    @State private var busy = false
+
+    var body: some View {
+        let project = store.project(message.projectId)
+        let lead = project?.name ?? "Your crew member"
+        let alts = HandoffWait.alts(blocked: block.agent, ready: store.readyAgents, usage: store.live.usage, prefer: message.taskId.flatMap { store.task($0)?.agent })
+        let words = HandoffWait.copy(lead: lead, block: block, alt: alts.first)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                NeedsDot()
+                Text(words.title).font(.callout.weight(.semibold))
+            }
+            Text(words.body).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            if let project, let alt = alts.first {
+                Button {
+                    guard !busy else { return }
+                    busy = true
+                    Task { @MainActor in
+                        await store.move(project, to: alt)
+                        busy = false
+                    }
+                } label: {
+                    Label { Text("Run \(lead) on \(Words.agent(alt))") } icon: { AgentMark(id: alt, size: 16) }
+                }
+                .buttonStyle(InkButton(wide: true))
+                .disabled(busy)
+            }
+        }
+        .foregroundStyle(Theme.sigInk)
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.sigSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .contain)
     }
 }
 

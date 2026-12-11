@@ -160,6 +160,11 @@ export interface Project {
   leadHealth?: RunHealth;
   /** Task and PR news the lead has not been told yet. Sent with your next message. */
   pending: string[];
+  /**
+   * Requests tasks passed on (hand_to_lead) while the lead's AI couldn't take a turn (out of usage, signed out, not
+   * connected). Each goes to the lead as its own turn once its AI can, or you run the lead on another AI.
+   */
+  heldHandoffs?: HeldHandoff[];
   createdAt: number;
   lastActivity: number;
   lastLine: string;
@@ -888,6 +893,19 @@ export interface QueuedPrompt {
 export interface Handoff {
   kind: 'passed' | 'started' | 'replied';
   taskId?: string;
+  /** On 'passed': the lead's AI can't take it yet (why, and when its limit resets). Gone once the request goes through. */
+  wait?: AgentBlock;
+}
+
+/** A request a task passed to the lead, kept until the lead's AI can take a turn (Project.heldHandoffs). */
+export interface HeldHandoff {
+  taskId: string;
+  title: string;
+  /** The lead's prompt for it (handoffMessage). */
+  text: string;
+  /** The task's 'Passed to …' line, which shows the wait. */
+  messageId: string;
+  at: number;
 }
 
 /** An artifact in the chat. The window and the phone open a new one by themselves. */
@@ -953,6 +971,8 @@ export interface AgentBlock {
   resetAt?: number;
   /** For why 'error': plain-language error message shown in the recovery card. */
   error?: string;
+  /** Requests tasks passed on that wait with it (Project.heldHandoffs), so the card can say so. */
+  requests?: { taskId: string; title: string }[];
 }
 
 /** Live health of a running turn across all engines: active, retrying a transient error, slow (45s+), or stalled (3m+). */

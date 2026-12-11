@@ -766,6 +766,9 @@ struct MessageFields: Decodable, Hashable {
     @Lenient var access: AccessAsk? = nil
     /// For role "talk": one bot asked another bot a question (ask_crew), and its answer. Shows in both bots' chats.
     @Lenient var talk: CrewTalk? = nil
+    /// For role "system" in a task's chat: a line about a request the task passed to its bot ("passed", "started",
+    /// "replied"). A "passed" one with wait shows the waiting card (HandoffWaitCard). Missing on older Macs.
+    @Lenient var handoff: Handoff? = nil
     /// Group messages: projectId is the group's id (not a bot's), groupId says so, threadId is the thread.
     /// botId is the bot that wrote it; missing on your messages and the group's own. Missing on older Macs.
     @Lenient var groupId: String? = nil
@@ -880,6 +883,7 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     }
     var access: AccessAsk? { box.f.access }
     var talk: CrewTalk? { box.f.talk }
+    var handoff: Handoff? { box.f.handoff }
     var groupId: String? { box.f.groupId }
     var threadId: String? { box.f.threadId }
     var botId: String? { box.f.botId }
@@ -1175,6 +1179,21 @@ struct AgentBlock: Decodable, Hashable {
     var resetAt: Double?
     /// Plain error message when why == "error".
     @Lenient var error: String?
+    /// Requests tasks passed on that wait with it, so the card can say so. Missing on older Macs.
+    @Lenient var requests: [BlockRequest]?
+}
+
+/// A request a task passed on that waits with a bot's block card (AgentBlock.requests).
+struct BlockRequest: Decodable, Hashable {
+    let taskId: String
+    let title: String
+}
+
+/// Message.handoff: a task's line about a request it passed to its bot. wait: the bot's AI can't take it yet.
+struct Handoff: Decodable, Hashable {
+    let kind: String
+    var taskId: String?
+    @Lenient var wait: AgentBlock?
 }
 
 /// Live health of a running turn: active, retrying a transient error, slow (45s+), or stalled (3m+).
