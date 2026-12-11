@@ -28,6 +28,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSAppleEventsUsageDescription</key><string>Your crew uses this to read or add things in Calendar, Reminders, Notes, Contacts and Mail when you ask.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Your crew uses this to see and add calendar events when you ask.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Your crew uses this to see and add reminders when you ask.</string>
+  <key>NSContactsUsageDescription</key><string>Your crew uses this to look up people in your contacts when you ask.</string>
 </dict></plist>
 PLIST
 # What ships inside: Node and the built server with its production packages.

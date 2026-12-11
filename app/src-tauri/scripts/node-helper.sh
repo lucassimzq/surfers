@@ -27,6 +27,10 @@ cat > "$HELPER/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSBackgroundOnly</key><true/>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSAppleEventsUsageDescription</key><string>Your crew uses this to read or add things in Calendar, Reminders, Notes, Contacts and Mail when you ask.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Your crew uses this to see and add calendar events when you ask.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Your crew uses this to see and add reminders when you ask.</string>
+  <key>NSContactsUsageDescription</key><string>Your crew uses this to look up people in your contacts when you ask.</string>
 </dict></plist>
 PLIST
 cp -f "$NODE" "$HELPER/Contents/MacOS/node"
