@@ -1,5 +1,6 @@
 import type { SetupState } from './setup.js';
 import type { PrText } from './pr-text.js';
+import type { TaskCheck } from './proof.js';
 // Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -167,6 +168,11 @@ export interface Project {
    * connected). Each goes to the lead as its own turn once its AI can, or you run the lead on another AI.
    */
   heldHandoffs?: HeldHandoff[];
+  /**
+   * Repeated requests the app already pointed out to the lead as worth a skill (shared/repeats.ts): each the content
+   * words of one request, so the same kind of request isn't pointed out again. Newest last, at most 20.
+   */
+  skillOffers?: string[];
   createdAt: number;
   lastActivity: number;
   lastLine: string;
@@ -558,6 +564,8 @@ export interface Task {
    * repo the owner removed from the crew member (Remove anyway).
    */
   notices?: string[];
+  /** The latest check it ran (tests, typecheck, build, lint), seen in its shell or background jobs (shared/proof.ts). */
+  checked?: TaskCheck;
 }
 
 /** One line of a task's Fixed and left list. */
@@ -649,6 +657,8 @@ export interface TaskReport {
   incomplete?: string;
   /** It only made something to look at, but saved it in a repo: how many files it added there. They're copied into its folder (listed in files) and stay on its branch; there's nothing to merge. */
   addedToRepo?: number;
+  /** The check it ran since it last finished, for the Ready card's quiet "Checked: npm test passed" line. */
+  checked?: TaskCheck;
 }
 
 export interface Message {

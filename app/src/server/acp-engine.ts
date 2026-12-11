@@ -367,11 +367,14 @@ export class AcpEngine implements Engine {
             flush();
             req.onActivity?.();
             const s = acpStep(u, req.tools.map((t) => t.name), Object.keys(req.mcpServers || {}));
-            if (s) req.onStep(s.text, s.tool, typeof u.toolCallId === 'string' ? u.toolCallId : undefined);
-            // Some agents report a call only once it is over.
-            if (s && typeof u.toolCallId === 'string' && (u.status === 'completed' || u.status === 'failed')) req.onToolResult?.(u.toolCallId, u.status === 'failed');
+            const callId = typeof u.toolCallId === 'string' ? u.toolCallId : undefined;
+            if (s) req.onStep(s.text, s.tool, callId);
+            if (u.kind === 'execute') req.onToolUse?.('Bash', permissionFor(u, req.cwd).inputs[0] || {}, callId);
+            // Some agents report a call only once it is over. Only a failure is certain: some call a command that exited
+            // non-zero "completed".
+            if (s && callId && (u.status === 'completed' || u.status === 'failed')) req.onToolResult?.(callId, u.status === 'failed', u.status === 'failed');
           } else if (u.sessionUpdate === 'tool_call_update' && typeof u.toolCallId === 'string' && (u.status === 'completed' || u.status === 'failed')) {
-            req.onToolResult?.(u.toolCallId, u.status === 'failed');
+            req.onToolResult?.(u.toolCallId, u.status === 'failed', u.status === 'failed');
           }
         },
         onRequest: (method, p) => ((began = true), this.answer(method, p, req)),

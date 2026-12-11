@@ -72,6 +72,8 @@ import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 import { misnamedSpaces, spacePrefix } from './ego-watch.js';
+import { PROOF_ASKED, PROOF_NUDGE, isCodePath, verifyCommand } from '../shared/proof.js';
+import { repeatNote, repeatOf, rememberOffer } from '../shared/repeats.js';
 
 /** The pull request description an agent writes (open_pr, merge, finish's pr, the lead's open_task_pr and merge_task). */
 const PR_SHAPE = {
@@ -144,6 +146,12 @@ export class Orchestrator {
   private plainWaiting = new Map<string, { kind: CrewNews['kind']; text: string; ask?: string }>();
   /** Tasks whose running turn has already written a choice card (`> [!CHOOSE]`), so finish knows whether the owner has options. */
   private cardShown = new Set<string>();
+  /** Tasks finish already asked to run the project's checks since they last finished (proofNudge): never twice. */
+  private proofAsked = new Set<string>();
+  /** Check commands still running in a turn, by the tool call's id: the task, so their result can say passed or failed. */
+  private checkCalls = new Map<string, string>();
+  /** A one-time note for the lead's next turn: the owner's request repeats earlier ones (shared/repeats.ts). */
+  private repeatNotes = new Map<string, string>();
   /** Task turns queued or running, per task. A task counts as busy from the moment its turn is queued (queueTurn). */
   private turnsLeft = new Map<string, number>();
   /** Lead turns queued or running, per project. */
@@ -868,6 +876,7 @@ export class Orchestrator {
     const files = this.files.resolve(p.id, attachments);
     if (!text.trim() && !files.length) throw new HttpError(400, 'Type a message first');
     if (this.seenIdempotencyKey(opts?.idempotencyKey)) return;
+    this.noticeRepeat(p, text);
     // Direct messages always surface the crew member in the active-chats sidebar.
     if (p.hiddenFromSidebar) delete p.hiddenFromSidebar;
     if (this.leadRunning(p)) {
@@ -896,6 +905,22 @@ export class Orchestrator {
       }
       await this.leadTurn(p, text + attachmentNote(files), files, undefined, [msg]);
     });
+  }
+
+  /**
+   * Learns from repeats: the owner's request is like two or more earlier ones to this crew member in the last 30 days
+   * and no skill covers it, so the lead's next turn gets a one-time note to offer saving the way of working as a
+   * skill. Each kind of request is pointed out once (Project.skillOffers).
+   */
+  private noticeRepeat(p: Project, text: string) {
+    if (!text.trim()) return;
+    const earlier = this.data.messages.filter((m) => m.projectId === p.id && m.role === 'user' && !m.taskId && !m.threadId).map((m) => ({ text: m.text, at: m.at }));
+    const { crew, shared } = this.skills.tree(p.id);
+    const r = repeatOf(text, earlier, [...crew, ...shared], p.skillOffers);
+    if (!r) return;
+    p.skillOffers = rememberOffer(p.skillOffers, r.words);
+    this.repeatNotes.set(p.id, repeatNote(r));
+    this.store.changed();
   }
 
   // ---------- messages waiting for an AI ----------
@@ -1133,7 +1158,10 @@ export class Orchestrator {
     p.leadStep = '';
     this.store.changed();
     const updates = p.pending.splice(0);
-    const prompt = updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text;
+    // The owner's request repeats earlier ones (noticeRepeat): told once, after their words.
+    const repeat = this.repeatNotes.get(p.id);
+    this.repeatNotes.delete(p.id);
+    const prompt = (updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text) + (repeat ? '\n\n' + repeat : '');
     const computer = await this.computerFor(p).then((c) => c && this.browserGate(p, null, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('lead:' + p.id, abort);
@@ -2024,14 +2052,18 @@ export class Orchestrator {
         this.keepRunLast(run);
         this.hinted(run, { projectId: t.projectId, taskId: t.id }, marked, () => run.step(s, tool, id));
       },
-      onToolResult: (id, failed) => this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.toolResult(id, failed)),
+      onToolResult: (id, failed, sure) => {
+        this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.toolResult(id, failed));
+        if (failed || sure !== false) this.checkEnded(id, !failed);
+      },
       onThinking: (s) => {
         this.keepRunLast(run);
         this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.thinking(s));
       },
-      onToolUse: (name, input) => {
+      onToolUse: (name, input, id) => {
         // An agent opening Finder, an app or a file from its shell: logged, so it can be told apart from the app's own.
         if (name === 'Bash') for (const o of shellOpens(String(input.command || ''))) logOpen('from an agent\'s shell', o, `task ${t.id} (${t.title})`);
+        if (name === 'Bash') this.sawCheck(t, String(input.command || ''), id);
         const bg = nativeBackground(name, input);
         if (bg) this.nativeBg.set(t.id, [...(this.nativeBg.get(t.id) || []), bg]);
       },
@@ -2054,6 +2086,8 @@ export class Orchestrator {
     const halted = this.halted.get(t.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     this.aborts.delete('task:' + t.id);
+    // Shell checks whose result never came (engines that only say when one fails): they stay "ran".
+    for (const [id, key] of this.checkCalls) if (!id.startsWith('job:') && key.startsWith(t.id + '\n')) this.checkCalls.delete(id);
     this.dropWaiter(t, true);
     if (!halted && !res.error) this.agents?.signInWorked(agent);
     t.sessionRules = rulesAfter(res, { sessionId: t.sessionId, rules: t.sessionRules }, system);
@@ -2574,11 +2608,14 @@ export class Orchestrator {
           }
           const prText = a.pr ? prTextOf(a.pr) : undefined;
           if (prText && !prTextGap(prText)) t.prText = prText;
-          this.finished.add(t.id);
           if (!a.resolve && !this.saidDone(t) && (await this.onlyAnswered(t))) {
+            this.finished.add(t.id);
             this.backToReady(t, this.askedAfterReady.get(t.id));
             return 'Nothing changed since the last time you finished, so the task stays as it was. Stop here.';
           }
+          // Changed code with no check seen: asked once to run the project's checks. The next finish goes through.
+          if (!a.nothing_to_merge && !a.resolve && !a.incomplete?.trim() && (await this.proofNudge(t))) return PROOF_NUDGE;
+          this.finished.add(t.id);
           await this.markReady(t, a.summary, a.notes || [], a.incomplete, a.nothing_to_merge === true, a.next_steps, a.quiet === true, a.resolve === true);
           if (t.status === 'done') return 'Resolved: there is nothing to merge, so the task is closed. Stop here.';
           return t.hasChanges === false && !t.report?.incomplete
@@ -2659,6 +2696,7 @@ export class Orchestrator {
             logDir: this.scratch.dir(t.id),
             maxMinutes: typeof a.max_minutes === 'number' ? a.max_minutes : undefined,
           });
+          this.sawCheck(t, command, 'job:' + job.id);
           return `Started background job "${job.label}" (${job.id}). You can end your turn now — when it exits, the app will wake you up with its exit code and output tail. Full log: ${job.logPath}`;
         },
       },
@@ -2700,6 +2738,9 @@ export class Orchestrator {
   /** Called when an app-managed background job exits: posts a system line and wakes the task up with the result. */
   private onJobExit(job: BackgroundJob) {
     const t = this.data.tasks.find((x) => x.id === job.taskId);
+    // A check run as a background job passed with exit code 0. A stopped one says nothing.
+    if (job.status === 'stopped') this.checkCalls.delete('job:' + job.id);
+    else this.checkEnded('job:' + job.id, job.status === 'done');
     if (!t) return;
     const sec = Math.max(1, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 1000));
     const dur = sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
@@ -2808,9 +2849,62 @@ export class Orchestrator {
     return t.worktrees.some((w) => !w.inPlace && !w.removed && !w.merged) ? this.appStep(t, 'Wrapping up', work) : work();
   }
 
+  /** A shell command or background job the task ran: kept as its latest check when it tests, typechecks, builds or lints. */
+  private sawCheck(t: Task, command: string, id?: string) {
+    const what = verifyCommand(command);
+    if (!what) return;
+    t.checked = { what, at: Date.now() };
+    if (id) this.checkCalls.set(id, t.id + '\n' + t.checked.at);
+    this.store.changed();
+  }
+
+  /** A check's command ended: its task's latest check says passed or failed, unless another check started since. */
+  private checkEnded(id: string, ok: boolean) {
+    const key = this.checkCalls.get(id);
+    if (!key) return;
+    this.checkCalls.delete(id);
+    const [taskId, at] = key.split('\n');
+    const t = this.data.tasks.find((x) => x.id === taskId);
+    if (!t?.checked || String(t.checked.at) !== at) return;
+    t.checked = { ...t.checked, ok };
+    // It finished while the check still ran (a background job): the Ready card's line follows.
+    if (t.report?.checked?.at === t.checked.at) t.report.checked = { ...t.checked };
+    this.store.changed();
+  }
+
+  /**
+   * Proof before done, by default: a task with no workflow that changed code in a repo, and ran no check since it last
+   * finished, is asked once to run the project's checks. True when finish should say so instead of marking it Ready.
+   */
+  private async proofNudge(t: Task): Promise<boolean> {
+    if (t.workflow || t.readOnly || !t.worktrees.length || this.proofAsked.has(t.id) || this.saidDone(t)) return false;
+    if (t.checked && t.checked.at > (t.readyAt ?? 0)) return false;
+    if (!(await this.changedCode(t))) return false;
+    this.proofAsked.add(t.id);
+    this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: PROOF_ASKED });
+    return true;
+  }
+
+  /** The task changed code (not only docs or pictures) in one of its repos, committed or not. */
+  private async changedCode(t: Task): Promise<boolean> {
+    for (const w of t.worktrees) {
+      if (w.removed || w.merged) continue;
+      try {
+        const base = w.inPlace ? w.baseCommit : await forkPoint(w.path, w.baseBranch, w.baseCommit);
+        if ((await workingChanges(w.path, base)).some((f) => isCodePath(f.path))) return true;
+      } catch {
+        // A copy git can't read says nothing either way: no nudge for it.
+      }
+    }
+    return false;
+  }
+
   private async markReady(t: Task, summary: string, notes: (string | { text?: string; path?: string })[], incomplete?: string, nothingToMerge = false, steps?: unknown, quiet = false, resolve = false) {
     // When it finished before: the owner's messages since then are change notes on that work.
     const before = t.readyAt;
+    // A new round of work may be asked to check again; the check run in this one goes on the Ready card.
+    this.proofAsked.delete(t.id);
+    const checked = t.checked && t.checked.at > (before ?? 0) && t.worktrees.length ? t.checked : undefined;
     let files = 0;
     const changed: { w: Worktree; files: ReviewFile[] }[] = [];
     // Each part of settling shows as the task's live line, so you see what the app does before it says Ready.
@@ -2858,7 +2952,7 @@ export class Orchestrator {
     t.question = undefined;
     t.updatedAt = Date.now();
     const kept = notes.map((x) => (typeof x === 'string' ? { text: x } : { text: String(x?.text || ''), path: x?.path })).filter((x) => x.text.trim());
-    t.report = { files: made, notes: kept.length, ...(incomplete?.trim() ? { incomplete: incomplete.trim() } : {}), ...(copied ? { addedToRepo: copied } : {}) };
+    t.report = { files: made, notes: kept.length, ...(incomplete?.trim() ? { incomplete: incomplete.trim() } : {}), ...(copied ? { addedToRepo: copied } : {}), ...(checked && t.hasChanges ? { checked: { ...checked } } : {}) };
     t.nextSteps = open ? this.openSteps(t, steps, made.length > 0) : this.checkSteps(t, steps, left, done || nothingToMerge);
     if (!t.nextSteps.length) delete t.nextSteps;
     const p = this.store.project(t.projectId);

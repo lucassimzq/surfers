@@ -10,6 +10,8 @@ import SwiftUI
 struct NextStepsCard: View {
     let steps: [NextStep]
     let answered: Bool
+    /// What it ran to check its work, like "Checked: npm test passed": one quiet line above the steps. Empty shows none.
+    var checked: String = ""
     /// Returns whether the message went out.
     let send: (String) async -> Bool
     @State private var sending: String?
@@ -17,6 +19,12 @@ struct NextStepsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !checked.isEmpty {
+                Label(checked, systemImage: "checkmark")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink3)
+                    .labelStyle(.titleAndIcon)
+            }
             ForEach(steps, id: \.label) { step in
                 let filled = step.recommended == true && !answered
                 Button {

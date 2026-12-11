@@ -230,6 +230,7 @@ export class CodexEngine implements Engine {
           }
           if (method === 'item/started') {
             if (p.item?.id) items.set(p.item.id, p.item);
+            if (p.item?.type === 'commandExecution' && typeof p.item.command === 'string') req.onToolUse?.('Bash', { command: p.item.command }, p.item.id);
             const s = stepOf(p.item);
             if (s) req.onStep(s.text, s.tool, typeof p.item?.id === 'string' ? p.item.id : undefined);
           } else if (method === 'item/completed') {

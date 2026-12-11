@@ -3307,6 +3307,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .next-q { display: flex; align-items: center; gap: 5px; }
 .next-card .choice-name { display: inline-flex; align-items: center; gap: 7px; }
 .next-card .next-ic { opacity: .8; }
+.next-checked { display: flex; align-items: center; gap: 5px; margin: 0 0 6px; font-size: 12px; color: var(--ink3); }
 .usage-dock-more.side-logos { background: none; padding: 0; opacity: .7; }
 .usage-dock-pill:hover .usage-dock-more, .usage-dock-pill.open .usage-dock-more { background: var(--hover); }
 
