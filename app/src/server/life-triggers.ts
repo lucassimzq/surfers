@@ -39,7 +39,7 @@ const FOLDER_RESCAN_MS = 60_000;
 /** A new file must be this old (unchanged) before it fires, so a file still being written waits. */
 const FOLDER_SETTLE_MS = 3_000;
 const PARTIAL = /\.(crdownload|download|part|partial|tmp|opdownload|aria2|filepart)$/i;
-const MAX_SEEN = 1000;
+const MAX_SEEN = 3000;
 const MAX_BACKOFF_MS = 6 * 60 * 60_000;
 const DAY = 24 * 60 * 60_000;
 
@@ -268,7 +268,7 @@ function run(argv) {
   var lc = function (s) { return String(s || '').toLowerCase(); };
   var msgs = Mail.inbox.messages.whose({ dateReceived: { _greaterThan: since } });
   var ids = msgs.messageId();
-  if (a.baseline) return JSON.stringify({ checked: ids.slice(0, 1000), messages: [] });
+  if (a.baseline) return JSON.stringify({ checked: ids.slice(0, 3000), messages: [] });
   var froms = msgs.sender();
   var subjects = msgs.subject();
   var dates = msgs.dateReceived();
