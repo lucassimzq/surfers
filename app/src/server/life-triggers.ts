@@ -674,7 +674,7 @@ export class LifeTriggers {
     const seen = new Set((st.seen || []).filter((k) => Number(k.slice(k.lastIndexOf('@') + 1)) > now - DAY));
     const events: PendingEvent[] = [];
     for (const e of res.events || []) {
-      if (!(e.start >= now - 60_000)) continue;
+      if (!(e.start >= now - 60_000 && e.start <= now + t.minutesBefore * 60_000 + 60_000)) continue;
       if (t.calendar && e.calendar.toLowerCase() !== t.calendar.toLowerCase()) continue;
       if (t.match && !e.title.toLowerCase().includes(t.match.toLowerCase())) continue;
       const key = `${e.id}@${Math.round(e.start)}`;
