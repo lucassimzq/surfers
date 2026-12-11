@@ -641,7 +641,7 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
   if (kind === 'pdf') return <PdfView url={fileUrl(m.projectId, a)} name={a.name} scrollRef={doc} onScroll={onScroll} onOpen={() => void api('POST', `/api/artifacts/${m.id}/open`, { app: 'preview' }).catch((e: Error) => toastError(e.message))} />;
   if (kind !== 'html' && kind !== 'markdown') return <div className="fv-none"><b>The app can't show this here</b><p>Open it from ⋯ in the corner.</p></div>;
   if (text === null) return <div className="fv-wait" aria-label="Loading" />;
-  if (kind === 'markdown') return <div ref={doc} className="aw-scroll" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}><div className="fv-md reply"><Text text={text} onLink={onLink} /></div></div>;
+  if (kind === 'markdown') return <div ref={doc} className="aw-scroll" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}><div className="fv-md md-doc"><Text doc text={text} onLink={onLink} /></div></div>;
   return <iframe ref={frame} className="fv-page" title={m.text} sandbox="allow-scripts allow-forms" srcDoc={page} onLoad={() => { const pins = anchors(); if (pins.length) frame.current?.contentWindow?.postMessage({ aoPage: 'anchors', pins }, '*'); }} />;
 }
 

@@ -219,7 +219,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
               {kind === 'html' && !showSource ? (
                 <HtmlPage key={f.path} html={text.text} title={name} onLink={onLink} onClose={onClose} />
               ) : kind === 'markdown' && !showSource ? (
-                <div className="fv-md reply"><Text text={text.text} onLink={onLink} onRelative={openRelative} /></div>
+                <div className="fv-md md-doc"><Text doc text={text.text} onLink={onLink} onRelative={openRelative} /></div>
               ) : kind === 'csv' && !showSource ? (
                 <Table text={text.text} tabs={/\.tsv$/i.test(f.path)} />
               ) : (

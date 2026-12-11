@@ -342,13 +342,16 @@ extension AppStore {
 /// It copies the code as written, without the fence or language, and shows a check with "Copied" for a moment.
 struct CodeBlock: View {
     let code: String
+    /// The fence's language ("ts", "python"): coloured in the Mac's syntax colours when the phone knows it (CodeColour).
+    var lang = ""
+    var ground: Color = Theme.bg
     @State private var copied = false
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            Text(code).font(.system(.footnote, design: .monospaced)).padding(12).padding(.trailing, 34)
+            Text(Self.coloured(code, lang: lang)).font(.system(.footnote, design: .monospaced)).padding(12).padding(.trailing, 34)
         }
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .background(ground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(alignment: .topTrailing) {
             Button {
                 UIPasteboard.general.string = code
@@ -376,5 +379,23 @@ struct CodeBlock: View {
             .accessibilityLabel(copied ? "Copied" : "Copy code")
             .animation(.easeOut(duration: 0.15), value: copied)
         }
+    }
+}
+
+extension CodeBlock {
+    /// The code in Theme.syntax colours, or plain when its language isn't one the phone colours.
+    static func coloured(_ code: String, lang: String) -> AttributedString {
+        guard !lang.isEmpty, let lines = CodeColour.lines(code, lang: lang) else { return AttributedString(code) }
+        var out = AttributedString()
+        for (k, runs) in lines.enumerated() {
+            if k > 0 { out += AttributedString("\n") }
+            for run in runs {
+                var piece = AttributedString(run.text)
+                if let c = Theme.syntax(run.kind) { piece.foregroundColor = c }
+                if run.kind == "com" { piece.font = .system(.footnote, design: .monospaced).italic() }
+                out += piece
+            }
+        }
+        return out
     }
 }
