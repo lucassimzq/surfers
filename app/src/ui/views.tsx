@@ -34,6 +34,7 @@ import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
 import { replyText, chooseQuestion } from '../shared/reply-text';
+import { waitAlts, waitCopy } from '../shared/handoff-wait';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
 import { CountPills, ComputerCard, PanelComputer, RepliesLine, countsOf, useComputerExpiry } from './threads';
@@ -361,7 +362,14 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
     );
   }
   const name = agentLabel(b.agent);
-  const others = (view?.agents || []).filter((a) => a.ready && a.id !== b.agent);
+  // Requests tasks passed on wait with it: their AI goes first, since it's clearly working.
+  const reqs = b.requests || [];
+  const prefer = ctx.snap.tasks.find((t) => t.id === reqs[0]?.taskId)?.agent;
+  const ready = (view?.agents || []).filter((a) => a.ready && a.id !== b.agent);
+  const others = prefer ? [...ready.filter((a) => a.id === prefer), ...ready.filter((a) => a.id !== prefer)] : ready;
+  const onlyReqs = reqs.length > 0 && !leadMessages(ctx.snap.messages, project.id).some((x) => x.role === 'user' && x.waiting);
+  const saved = onlyReqs ? (reqs.length === 1 ? `The request from "${reqs[0].title}" is saved` : `${reqs.length} requests from tasks are saved`) : 'Your message is saved';
+  const it = onlyReqs ? (reqs.length === 1 ? 'it' : 'them') : 'it';
   // Its program is still downloading (Claude Code, Codex): the message goes out by itself when that's done.
   const getting = b.why === 'off' ? view?.agents.find((a) => a.id === b.agent && a.waiting === 'install') : undefined;
   const alt = others[0];
@@ -372,12 +380,12 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
       <b><span className="dot" aria-hidden="true" />{getting ? `${name} is getting ready` : b.why === 'off' ? `${name} isn't connected` : b.why === 'error' ? `${name} stopped` : `${name} hit its usage limit`}</b>
       <p>
         {getting
-          ? `${getting.line}. Your message is saved and sends by itself when it's done.`
+          ? `${getting.line}. ${saved} and sends by itself when it's done.`
           : b.why === 'off'
-          ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. Your message is saved and sends as soon as an AI is ready.`
+          ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. ${saved} and sends as soon as an AI is ready.`
           : b.why === 'error'
-          ? `${b.error || 'Something went wrong.'} Your message is saved. Try again or run it on another AI.`
-          : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}Your message is saved${resets ? ' and sends then by itself' : ''}, or run it on another AI now.`}
+          ? `${b.error || 'Something went wrong.'} ${saved}. Try again or run ${it} on another AI.`
+          : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}${saved}${resets ? ' and sends then by itself' : ''}, or run ${it} on another AI now.`}
       </p>
       <div className="block-acts">
         {b.why === 'error' && (
@@ -544,12 +552,42 @@ function SystemLine({ m, className, onContinue }: { m: Message; className: strin
  */
 function HandoffLine({ ctx, m }: { ctx: Ctx; m: Message }) {
   const h = m.handoff!;
+  if (h.wait) return <HandoffWait ctx={ctx} m={m} />;
   const go = h.kind === 'started' && h.taskId ? () => ctx.openTask(h.taskId!) : h.kind === 'replied' ? () => ctx.openTask(null) : undefined;
   if (!go) return <p className="sys sys-handoff" title={m.text}>{m.text}</p>;
   return (
     <p className="sys sys-handoff">
       <button className="sys-link" onClick={go}>{m.text}<Icon name="fwd" size={12} sw={1.8} /></button>
     </p>
+  );
+}
+
+/**
+ * The request a task passed on waits: the lead's AI is out of usage (or signed out, or not connected). Says until when,
+ * offers to run the lead on another AI now (the task's own first), and goes by itself otherwise. Same card on the iPhone.
+ */
+function HandoffWait({ ctx, m }: { ctx: Ctx; m: Message }) {
+  const { view } = useAgents();
+  const b = m.handoff!.wait!;
+  const lead = ctx.snap.projects.find((p) => p.id === m.projectId);
+  const task = ctx.snap.tasks.find((t) => t.id === m.taskId);
+  const ready = (view?.agents || []).filter((a) => a.ready && !a.expired).map((a) => a.id);
+  const alts = waitAlts(b.agent, ready, ctx.snap.usage, task?.agent);
+  const name = lead?.name || 'Your crew member';
+  const { title, body } = waitCopy(name, b, alts[0]);
+  return (
+    <div className="block-card handoff-wait" role="status" data-blocked={b.why}>
+      <b><span className="dot" aria-hidden="true" />{title}</b>
+      <p>{body}</p>
+      <div className="block-acts">
+        {lead && alts[0] && (
+          <button className="btn small" onClick={() => switchTo(ctx, lead, alts[0])} data-run-instead={alts[0]}>
+            <AgentMark id={alts[0]} />Run {name} on {agentLabel(alts[0])}
+          </button>
+        )}
+        <button className={'btn small' + (alts[0] ? ' quiet' : '')} onClick={() => ctx.openTask(null)}>Open {name}</button>
+      </div>
+    </div>
   );
 }
 

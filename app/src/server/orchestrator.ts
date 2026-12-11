@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, CrewNews, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, CrewNews, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
@@ -880,14 +880,24 @@ export class Orchestrator {
   private block(p: Project, b: AgentBlock) {
     this.data.messages = this.data.messages.filter((m) => !(m.projectId === p.id && !m.taskId && m.blocked));
     const name = AGENTS[b.agent].label;
+    // Requests tasks passed on wait with it: the card says so, and each task's 'Passed to …' line shows the wait.
+    const held = p.heldHandoffs || [];
+    const requests = held.map((h) => ({ taskId: h.taskId, title: h.title }));
+    const { requests: _r, ...wait } = b;
+    for (const h of held) {
+      const line = this.data.messages.find((m) => m.id === h.messageId);
+      if (line?.handoff) line.handoff = { ...line.handoff, wait };
+    }
+    if (requests.length) b = { ...b, requests };
+    const what = this.waitingIn(p.id).length ? 'Your message is' : requests.length === 1 ? `The request from "${requests[0].title}" is` : requests.length ? `${requests.length} requests from tasks are` : 'Your message is';
     const text =
       b.why === 'signin'
-        ? signInLine(name, this.agents?.lostSignIn(b.agent) === 'key' ? 'key' : 'plan') + ' Your message is saved.'
+        ? signInLine(name, this.agents?.lostSignIn(b.agent) === 'key' ? 'key' : 'plan') + ` ${what} saved.`
         : b.why === 'off'
-        ? `${name} isn’t connected, so your message is waiting. It sends once an AI is ready.`
+        ? `${name} isn’t connected. ${what} saved and sends once an AI is ready.`
         : b.why === 'error'
-        ? b.error || `${name} stopped with an error. Your message is saved — try again or run on another AI.`
-        : `${name} hit its usage limit. Your message is saved and sends when you pick another AI or try again.`;
+        ? b.error || `${name} stopped with an error. ${what} saved — try again or run on another AI.`
+        : `${name} hit its usage limit. ${what} saved and sends ${b.resetAt ? `at ${resetLabel(b.resetAt)} by itself, ` : ''}when you pick another AI or try again.`;
     this.addMessage({ projectId: p.id, role: 'system', text, blocked: b });
     // A limit that says when it ends sends by itself then.
     if (b.why === 'limit' && b.resetAt && b.resetAt > Date.now()) {
@@ -905,21 +915,73 @@ export class Orchestrator {
     return this.agents?.lostSignIn(p.agent || 'claude') ? 'signin' : 'off';
   }
 
-  /** Sends what is waiting in a project as one turn, and takes the block away. */
-  private release(p: Project) {
+  /**
+   * Sends what is waiting in a project, and takes the block away: your messages as one turn, then each request a
+   * task passed on as a turn of its own (so its task hears what the lead did). If a turn hits the wall again, the
+   * requests still to go wait again with the new block.
+   */
+  private async release(p: Project) {
     const waiting = this.waitingIn(p.id);
+    const held = (p.heldHandoffs || []).splice(0);
+    delete p.heldHandoffs;
     this.data.messages = this.data.messages.filter((m) => !(m.projectId === p.id && !m.taskId && m.blocked));
-    if (!waiting.length) return void this.store.changed();
-    let files: AttachedFile[] = [];
-    for (const m of waiting) {
-      m.waiting = false;
-      try {
-        files = files.concat(this.files.resolve(p.id, m.attachments || []));
-      } catch {}
+    if (!waiting.length && !held.length) return void this.store.changed();
+    if (waiting.length) {
+      let files: AttachedFile[] = [];
+      for (const m of waiting) {
+        m.waiting = false;
+        try {
+          files = files.concat(this.files.resolve(p.id, m.attachments || []));
+        } catch {}
+      }
+      this.store.changed();
+      const text = waiting.map((m) => m.text).filter((t) => t.trim()).join('\n\n');
+      await this.leadTurn(p, text + attachmentNote(files), files, undefined, waiting);
     }
-    this.store.changed();
-    const text = waiting.map((m) => m.text).filter((t) => t.trim()).join('\n\n');
-    return this.leadTurn(p, text + attachmentNote(files), files, undefined, waiting);
+    for (let i = 0; i < held.length; i++) {
+      const b = this.leadBlocked(p);
+      if (b) {
+        // The turn before hit the wall again (and kept its own request first): the rest wait behind it.
+        p.heldHandoffs = [...(p.heldHandoffs || []), ...held.slice(i)];
+        return this.block(p, b);
+      }
+      const h = held[i];
+      this.unwait(h);
+      this.store.changed();
+      const from = this.data.tasks.find((t) => t.id === h.taskId);
+      // Its task was deleted since: the lead hears it as news with its next turn.
+      if (!from) p.pending.push(h.text);
+      else await this.leadTurn(p, h.text, [], from, [], h);
+    }
+  }
+
+  /** The block card in a project's chat right now, if any. */
+  private leadBlocked(p: Project): AgentBlock | undefined {
+    return this.data.messages.find((m) => m.projectId === p.id && !m.taskId && m.blocked)?.blocked;
+  }
+
+  /** Why the project's AI can't take a turn right now (out of usage, signed out, not connected), or nothing. */
+  private async leadCant(p: Project): Promise<AgentBlock | undefined> {
+    const agent: AgentId = p.agent || 'claude';
+    const until = this.usage?.limited(agent);
+    if (until) return { agent, why: 'limit', resetAt: until };
+    if (!(await this.canRun(p))) return { agent, why: this.offWhy(p) };
+    return undefined;
+  }
+
+  /** Keeps a request a task passed on until the lead's AI can take it, with the block card saying why. */
+  private holdHandoff(p: Project, h: HeldHandoff, b: AgentBlock) {
+    (p.heldHandoffs ||= []).push(h);
+    this.block(p, b);
+  }
+
+  /** The request is going to the lead: its task's 'Passed to …' line stops showing the wait. */
+  private unwait(h: HeldHandoff) {
+    const line = this.data.messages.find((m) => m.id === h.messageId);
+    if (line?.handoff?.wait) {
+      const { wait: _w, ...rest } = line.handoff;
+      line.handoff = rest;
+    }
   }
 
   /**
@@ -928,9 +990,15 @@ export class Orchestrator {
    */
   async checkWaiting(): Promise<void> {
     for (const p of this.data.projects) {
-      if (!this.waitingIn(p.id).length || this.leadRunning(p)) continue;
-      const b = this.data.messages.find((m) => m.projectId === p.id && !m.taskId && m.blocked)?.blocked;
+      if ((!this.waitingIn(p.id).length && !p.heldHandoffs?.length) || this.leadRunning(p)) continue;
+      const b = this.leadBlocked(p);
       const agent = p.agent || 'claude';
+      // Requests waiting with no card (an older build, or the card went): say why again instead of sending into the wall.
+      const until = this.usage?.limited(agent);
+      if (!b && until) {
+        this.block(p, { agent, why: 'limit', resetAt: until });
+        continue;
+      }
       // When the AI reports its limits, trust those (a fresh check can end a limit early); else the time it gave.
       const reported = !!this.usage?.of(agent);
       const heldOnSame =
@@ -939,7 +1007,7 @@ export class Orchestrator {
         (b.why === 'error' || b.why === 'signin' || (b.why === 'limit' && (reported ? !!this.usage!.limited(agent) : !(b.resetAt && b.resetAt <= Date.now()))));
       if (heldOnSame || !(await this.canRun(p))) continue;
       this.queueLead(p, async () => {
-        if (this.waitingIn(p.id).length) await this.release(p);
+        if (this.waitingIn(p.id).length || p.heldHandoffs?.length) await this.release(p);
       });
     }
   }
@@ -977,9 +1045,9 @@ export class Orchestrator {
   }
 
   /** One turn of a lead or a bot. Whatever goes wrong, it never stays looking busy. */
-  private async leadTurn(p: Project, text: string, files: AttachedFile[] = [], from?: Task, delivered: Message[] = []) {
+  private async leadTurn(p: Project, text: string, files: AttachedFile[] = [], from?: Task, delivered: Message[] = [], held?: HeldHandoff) {
     try {
-      await this.leadTurnInner(p, text, files, from, delivered);
+      await this.leadTurnInner(p, text, files, from, delivered, held);
     } catch (e) {
       console.error('[lead turn]', p.id, e);
       this.endRunsOf({ projectId: p.id }, 'failed');
@@ -992,9 +1060,11 @@ export class Orchestrator {
     }
   }
 
-  private async leadTurnInner(p: Project, text: string, files: AttachedFile[] = [], from?: Task, delivered: Message[] = []) {
+  private async leadTurnInner(p: Project, text: string, files: AttachedFile[] = [], from?: Task, delivered: Message[] = [], held?: HeldHandoff) {
     // A request a task passed on: what the lead does about it goes back to that task's chat as a line.
     const handoff = from ? { task: from, started: [] as Task[], sentBack: false, replied: false } : undefined;
+    // Kept again, as it was, if the lead's AI turns it away (out of usage, signed out).
+    const again: HeldHandoff | undefined = held || (from ? { taskId: from.id, title: from.title, text, messageId: this.passedLine(from)?.id || '', at: Date.now() } : undefined);
     if (handoff) this.handoffs.set(p.id, handoff);
     else this.handoffs.delete(p.id);
     for (const m of delivered) m.delivery = 'read';
@@ -1095,14 +1165,12 @@ export class Orchestrator {
     const limit = res.error && !halted && !signIn ? planLimit(res.error) : null;
     this.handoffs.delete(p.id);
     if (handoff && !limit && !signIn) this.handoffDone(p, handoff);
-    if (handoff && signIn) {
-      // The request waits as news for the lead's next turn, once you've signed in again.
-      p.pending.push(text);
-      this.addMessage({ projectId: p.id, role: 'system', text: `${signInLine(AGENTS[agent].label)} The request from "${handoff.task.title}" waits for the next turn.` });
-    } else if (handoff && limit) {
-      // Out of plan usage before it could act: the request waits as news for the lead's next turn.
-      p.pending.push(text);
-      this.addMessage({ projectId: p.id, role: 'system', text: `${AGENTS[agent].label} hit its usage limit, so the request from "${handoff.task.title}" waits for the next turn.` });
+    if (handoff && signIn && again) {
+      // The request waits until you've signed in again (Try again) or run the lead on another AI.
+      this.holdHandoff(p, again, { agent, why: 'signin' });
+    } else if (handoff && limit && again) {
+      // Out of plan usage before it could act: the request waits and goes by itself at the reset, or on another AI.
+      this.holdHandoff(p, again, { agent, why: 'limit', resetAt: limit.resetAt || this.usage?.limited(agent) });
     } else if (halted === 'stopped') {
       this.pauseQueued(p.id, undefined);
       this.addMessage({ projectId: p.id, role: 'system', text: 'Stopped.' });
@@ -1402,19 +1470,39 @@ export class Orchestrator {
       return 'Not passed on: the lead started this task for exactly this kind of request, passed on by another task. Do it here with the folders you have, or ask the owner with ask_user if you are blocked.';
     const note = (context || '').replace(/\s+/g, ' ').trim();
     const who = p.name;
-    this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Passed to ${who}: ${clip(req, 120)}`, handoff: { kind: 'passed' } });
+    const line = this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Passed to ${who}: ${clip(req, 120)}`, handoff: { kind: 'passed' } });
     this.store.changed();
     const text = handoffMessage(t, req, note);
+    const held: HeldHandoff = { taskId: t.id, title: t.title, text, messageId: line.id, at: Date.now() };
     this.queue('lead:' + p.id, async () => {
       if (!this.data.projects.includes(p)) return;
-      // Its AI can't take turns now: the request waits as news for the lead's next turn.
-      if (!(await this.canRun(p)) || this.usage?.limited(p.agent || 'claude')) {
-        p.pending.push(text);
-        return void this.store.changed();
+      // Its AI can't take turns now (out of usage, signed out): the request waits with a card in both chats, and goes
+      // by itself when it can, or as soon as the owner runs the lead on another AI.
+      const b = await this.leadCant(p);
+      if (b) return this.holdHandoff(p, held, b);
+      // Others still wait from before (their AI just came back): this one goes after them, in order.
+      if (p.heldHandoffs?.length) {
+        p.heldHandoffs.push(held);
+        return this.release(p);
       }
-      await this.leadTurn(p, text, [], t);
+      await this.leadTurn(p, text, [], t, [], held);
     });
+    const agent: AgentId = p.agent || 'claude';
+    const until = this.usage?.limited(agent);
+    const lost = !until && this.agents?.lostSignIn(agent);
+    const wall = until ? `${AGENTS[agent].label}, the AI ${who} runs on, is out of usage until ${resetLabel(until)}` : lost ? `the ${AGENTS[agent].label} sign-in ${who} runs on expired` : '';
+    if (wall)
+      return `Passed to ${who}, but ${wall}, so the request waits and goes by itself ${until ? 'then' : 'once the owner signs in again'}. The owner sees a card in this chat to run ${who} on another AI now. Tell the owner that in one line, then carry on with your own work, or finish if you have none. Don't pass it on again.`;
     return `Passed to ${who}. Tell the owner in one line that you passed it on, then carry on with your own work, or finish if you have none.`;
+  }
+
+  /** The task's latest 'Passed to …' line. */
+  private passedLine(t: Task): Message | undefined {
+    for (let i = this.data.messages.length - 1; i >= 0; i--) {
+      const m = this.data.messages[i];
+      if (m.taskId === t.id && m.handoff?.kind === 'passed') return m;
+    }
+    return undefined;
   }
 
   /** After the lead's turn on a hand-off: a line in the task's chat on what it did. Sent back with message_task, that message says it. */

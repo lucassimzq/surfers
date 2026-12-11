@@ -751,6 +751,8 @@ struct MessageRow: View {
         default:
             if let block = message.blocked {
                 BlockCard(message: message, block: block)
+            } else if let wait = message.handoff?.wait {
+                HandoffWaitCard(message: message, block: wait)
             } else if HairlineNote.shows(message) {
                 HairlineNote(text: message.text)
             } else if let onContinue {

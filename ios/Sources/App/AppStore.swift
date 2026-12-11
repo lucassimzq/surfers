@@ -425,6 +425,12 @@ final class AppStore {
         show(state, StateIndex.compute(state, looks: index.watching, reusing: index.last))
     }
 
+    /// The same, with the Mac's AI list too (screenshot tests: cards that offer another AI).
+    func preview(_ state: Snapshot, agents: AgentsView) {
+        self.agents = agents
+        preview(state)
+    }
+
     /// Shows a new state, with its index worked out beforehand (off the main thread, when it came from the Mac).
     /// Only the parts that differ tell their screens.
     func show(_ state: Snapshot, _ computed: StateIndex.Computed, touched: StateIndex.Touched? = nil) {
