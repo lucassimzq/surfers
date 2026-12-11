@@ -279,6 +279,8 @@ From 2026-11-28 any bot can ask any other bot of yours a question (`ask_crew`), 
 
 Show the `asker` side as a closed card ("Asked Job Searcher · answered") and the `asked` side as a quiet centred line; both open to the question and the answer. They never count as unread. In a bot chat, the "@" list offers the other bots and their names show as orange tags.
 
+Hand-offs (2026-12-11): a bot can also hand real work to another bot (`hand_to_crew`). Its talk has `kind: "hand"`, and `state` goes `waiting` (for your OK; only the `asker` side exists then) → `sent` → `working` → `done` (`answer` is the result: the other bot's reply or its tasks' summaries), or `declined` / `failed`. `taskIds?` are the other bot's tasks carrying it; `chain?` the bots it came through. Unless your latest message in that chat named the other bot, you OK it first: in a bot chat the `asker` card shows Send it and Not now, which call `POST /api/talk/:messageId` `{ send: true | false }`; in a task it is the task's usual question (`Question.talkId` set). A `waiting` card in a bot chat needs you, like an open form. The result goes back to the asking bot by itself.
+
 ## Bot chat threads
 
 A bot's own chat works like a group (2026-11-27): quick answers stay in the chat, and a task the bot starts hangs under your message that asked for it, as a thread (status pill, count pills, replies line) instead of a card. `Task.fromMessageId` names that message; an older task without one hangs under your message right before its `role: "card"` message, and a task with `routineId` or `handedFrom` keeps its card. The card message is still sent; `botThreads(messages, tasks)` in `app/src/shared/bot-threads.ts` says which cards to hide and what hangs where.

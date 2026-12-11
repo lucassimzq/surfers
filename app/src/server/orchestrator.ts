@@ -1305,7 +1305,7 @@ export class Orchestrator {
           const asked = a.effort ? ALL_EFFORTS.find((e) => e.id === a.effort || e.label.toLowerCase() === String(a.effort).toLowerCase())?.id : undefined;
           const effortNote = asked && asked !== t.effort ? ` ${modelName(t.agent, t.model, this.modelsFor(t.agent || 'claude'))} doesn't offer ${effortLabel(asked as Effort)}, so it runs at ${effortLabel(t.effort)}: say so.` : '';
           h?.started.push(t);
-          this.crewHands.get(p.id)?.started.push(t);
+          this.handTask(p, t);
           return `Started "${t.title}" (${t.id}) on ${(t.agent || 'claude') === 'claude' ? '' : AGENTS[t.agent!].label + ' '}${modelName(t.agent, t.model, this.modelsFor(t.agent || 'claude'))}, ${effortLabel(t.effort)}.${att.ok.length ? ` Memory attached: ${att.ok.join(', ')}.` : ''}${att.missing.length ? ` Not in memory, left out: ${att.missing.join(', ')}.` : ''}${effortNote}`;
         },
       },
@@ -1326,8 +1326,7 @@ export class Orchestrator {
           const h = this.handoffs.get(p.id);
           if (h?.task.id === t.id) h.sentBack = true;
           // Work another crew handed over, sent on to a task it has: that task's summary goes back to them.
-          const ch = this.crewHands.get(p.id);
-          if (ch && !ch.started.includes(t)) ch.started.push(t);
+          this.handTask(p, t);
           // Signed with the crew member's name, as the Mac shows it (older saved ones say "From the lead").
           this.sendTask(t.id, a.text, 'From ' + p.name);
           // Sent back to the task that passed the request on: you're in that task, so the lead chat needs no card.
@@ -6176,12 +6175,22 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return `Handed to ${k.toName}${wall}. Tell the owner in one line, then carry on with your own work, or end your turn if you have none. Their result comes back to you here when it is done; don't wait for it or hand it again.`;
   }
 
+  /**
+   * The lead's turn on handed work started a task for it, or sent it to one: noted on the talk right away, so that
+   * task can't hand it back round in a circle, and its summary is the result.
+   */
+  private handTask(p: Project, t: Task) {
+    const ch = this.crewHands.get(p.id);
+    if (!ch || ch.started.includes(t)) return;
+    ch.started.push(t);
+    this.setHand(ch.talkId, { taskIds: [...new Set([...(this.handCard(ch.talkId)?.talk?.taskIds || []), t.id])] });
+  }
+
   /** The other bot's turn on handed work ended: its tasks carry on with it, or what it said is the result. */
   private handTurnDone(hand: CrewHandTurn, why?: string) {
     const card = this.handCard(hand.talkId);
     if (!card?.talk || !['sent', 'working'].includes(card.talk.state)) return;
     if (hand.started.length) {
-      this.setHand(hand.talkId, { state: 'working', taskIds: [...new Set([...(card.talk.taskIds || []), ...hand.started.map((t) => t.id)])] });
       // A task it sent the work to may be finished already.
       for (const t of hand.started) if (t.status === 'ready' || t.status === 'done') this.handProgress(t);
       return;

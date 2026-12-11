@@ -219,6 +219,12 @@ describe('crew hand-offs', { timeout: 30_000 }, () => {
     await app.orch.createProject({ name: 'Cover Writer' });
     const outs: string[] = [];
     engine.script = async (req) => {
+      if (req.role === 'task' && req.prompt.includes('Apply to Acme')) {
+        // The task its lead started for the work can't hand it back either.
+        outs.push(await run(req, 'hand_to_crew', { bot: 'Job Searcher', request: 'Apply to Acme' }));
+        await run(req, 'finish', { summary: 'Applied.' });
+        return { sessionId: 'st' };
+      }
       if (req.role !== 'lead') return undefined;
       if (req.prompt.startsWith('Hand')) {
         await run(req, 'hand_to_crew', { bot: 'Job Applier', request: 'Apply to Acme' });
@@ -228,7 +234,8 @@ describe('crew hand-offs', { timeout: 30_000 }, () => {
       if (req.prompt.startsWith('[work from')) {
         outs.push(await run(req, 'hand_to_crew', { bot: 'Job Searcher', request: 'Apply to Acme' }));
         outs.push(await run(req, 'hand_to_crew', { bot: 'Cover Writer', request: 'Write a cover letter for Acme' }));
-        req.onText('I need a cover letter first.');
+        await run(req, 'start_task', { title: 'Apply', brief: 'Apply to Acme' });
+        req.onText('Started a task.');
         return { sessionId: 's2' };
       }
       return undefined;
@@ -240,6 +247,8 @@ describe('crew hand-offs', { timeout: 30_000 }, () => {
     expect(outs[1]).toMatch(/card asking their OK/);
     const onward = talks(apply.id).find((m: Message) => m.talk?.side === 'asker')!;
     expect(onward.talk).toMatchObject({ state: 'waiting', toName: 'Cover Writer', chain: [jobs.id, apply.id] });
+    expect(outs[2]).toMatch(/^Not handed: this work came to you from Job Searcher/);
+    expect(talks(jobs.id)[0].talk).toMatchObject({ state: 'done', answer: 'Applied.' });
   });
 
   it("waits while the other crew's AI is out of usage, and goes by itself at the reset", async () => {
