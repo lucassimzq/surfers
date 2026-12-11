@@ -15,7 +15,8 @@ import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
 import type { Attachment, Effort, PullRequest, QueuedPrompt, TaskStatus } from '../shared/types';
 import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, resetLabel } from '../shared/types';
-import { isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, prOfLink, shortLink } from '../shared/links';
+import { docUrlTransform, isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, prOfLink, shortLink } from '../shared/links';
+import { colourCode } from './review-colour';
 import { prPillTone, prStatus, prTone } from '../shared/pr-status';
 import { LUCIDE } from './lucide';
 import { SHOW_IN_FINDER } from './platform';
@@ -391,6 +392,8 @@ type TextProps = {
   choice?: ChoiceState;
   /** Sends the option tapped on an open choice card, as if typed. */
   onChoose?: (text: string) => void;
+  /** A document (a Markdown artifact or file): coloured code blocks with a copy button, and pictures (data: ones too) that step aside when they can't load. */
+  doc?: boolean;
   /** A link with no scheme (another file next to this one, in the file viewer). */
   onRelative?: (href: string) => void;
   /** A local file or relative path link in a chat reply (view in app, open outside, or reveal in Finder). */
@@ -498,8 +501,9 @@ function MdLink({ href, children }: Tag<'a'>) {
 /** The code inside a rendered code block, as written: no fence, no language tag, no trailing newline. */
 export const codeOf = (pre: HTMLElement | null) => (pre?.textContent || '').replace(/\n$/, '');
 
-function MdPre({ children }: Tag<'pre'>) {
-  const { reply } = useContext(TextCtx);
+function MdPre({ children, node }: Tag<'pre'>) {
+  const { reply, doc } = useContext(TextCtx);
+  if (doc) return <DocPre node={node}>{children}</DocPre>;
   const ref = useRef<HTMLPreElement>(null);
   const pre = (
     <pre
@@ -519,6 +523,56 @@ function MdPre({ children }: Tag<'pre'>) {
       <CopyCode get={() => codeOf(ref.current)} />
     </div>
   );
+}
+
+/** The fenced block's language ("ts" from ```ts) and its text, from the Markdown tree. */
+function fenceOf(node: unknown): { lang: string; text: string } {
+  const code = (node as { children?: unknown[] } | undefined)?.children?.[0] as { tagName?: string; properties?: { className?: unknown }; children?: { value?: string }[] } | undefined;
+  const cls = Array.isArray(code?.properties?.className) ? (code!.properties!.className as string[]) : [];
+  const lang = cls.find((c) => c.startsWith('language-'))?.slice(9) || '';
+  const text = (code?.children || []).map((c) => c.value || '').join('').replace(/\n$/, '');
+  return { lang, text };
+}
+
+/** A document's code block: coloured like the file viewer when its language is known, with the copy button. */
+function DocPre({ node, children }: Tag<'pre'>) {
+  const ref = useRef<HTMLPreElement>(null);
+  const { lang, text } = useMemo(() => fenceOf(node), [node]);
+  const [lines, setLines] = useState<(string | null)[] | null>(null);
+  useEffect(() => {
+    setLines(null);
+    if (!lang || !text) return;
+    let live = true;
+    void colourCode(lang, text).then((h) => live && setLines(h));
+    return () => {
+      live = false;
+    };
+  }, [lang, text]);
+  return (
+    <div className="code-box">
+      <pre
+        ref={ref}
+        data-lang={lang || undefined}
+        onContextMenu={(e) => onMenu(() => [{ label: 'Copy code', run: () => void copyToast(codeOf(e.currentTarget), 'Code copied') }])(e)}
+      >
+        {lines ? (
+          // Our own spans with fixed sx-* classes (shared/syntax.ts toLines), every bit of text escaped.
+          <code dangerouslySetInnerHTML={{ __html: lines.map((l, i) => l ?? (text.split('\n')[i] || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)).join('\n') }} />
+        ) : (
+          children
+        )}
+      </pre>
+      <CopyCode get={() => codeOf(ref.current)} />
+    </div>
+  );
+}
+
+/** A document's picture: lazy, and when it can't load (a path next to a file the app doesn't have), its words instead. */
+function MdImg({ src, alt, title }: Tag<'img'>) {
+  const { doc } = useContext(TextCtx);
+  const [broken, setBroken] = useState(false);
+  if (!src || broken) return alt ? <span className="md-img-miss">{alt}</span> : null;
+  return <img src={src} alt={alt || ''} title={title} loading={doc ? 'lazy' : undefined} draggable={false} onError={() => setBroken(true)} />;
 }
 
 /** A small copy button in a reply's code block: shows on hover or keyboard focus, then "Copied" with a check for a moment. */
@@ -551,7 +605,7 @@ function MdTable({ children }: Tag<'table'>) {
   );
 }
 
-const MD_PARTS = { div: MdDiv, nav: MdNav, a: MdLink, pre: MdPre, table: MdTable };
+const MD_PARTS = { div: MdDiv, nav: MdNav, a: MdLink, pre: MdPre, table: MdTable, img: MdImg };
 
 /** One remark plugin list per set of group names, kept, so the same names don't parse every message again. */
 const MD_MENTIONS = new Map<string, unknown[]>();
@@ -563,18 +617,18 @@ function withMentions(base: unknown[], names: string[]): unknown[] {
 }
 
 export function Text(props: TextProps) {
-  const { text, breaks, reply, mentions } = props;
+  const { text, breaks, reply, mentions, doc } = props;
   const names = mentions?.join('\n') || '';
   // Re-parse Markdown only when the text or its mode changes; interactive props (links, choices, PR dots) flow via TextCtx.
   const body = useMemo(() => {
     const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
     return (
-      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={markdownUrlTransform}>
+      <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={doc ? docUrlTransform : markdownUrlTransform}>
         {text}
       </Markdown>
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, breaks, reply, names]);
+  }, [text, breaks, reply, names, doc]);
   // A reply with several choice cards: the picks so far, one per card, until you send them together.
   const [picks, setPicks] = useState<{ text: string; by: (string | undefined)[] }>({ text, by: [] });
   const by = picks.text === text ? picks.by : [];

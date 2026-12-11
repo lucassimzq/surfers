@@ -102,7 +102,8 @@ One family: **Instrument Sans**, falling back to the system font. System mono on
 | Use | Size | Weight |
 |---|---|---|
 | Welcome motto | 34px | 400 |
-| Answer line | 19px | 600 |
+| Document title (h1 in a Markdown artifact) | 24px | 700 |
+| Answer line, document section (h2) | 19px | 600 to 650 |
 | Dialog title, capture field | 18px | 600 / 400 |
 | Lead replies, message box, header title | 16px | 400 / 600 |
 | Body, card titles, project names | 15px | 400 / 600 |

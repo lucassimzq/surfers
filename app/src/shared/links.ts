@@ -95,3 +95,11 @@ export function isOwnServerUrl(raw: string, ownOrigin: string): boolean {
 }
 
 
+
+/** Pictures a document may carry inline. Only as an image's src: an <img> never runs what's inside, an SVG included. */
+const DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp|avif|svg\+xml)[;,]/i;
+
+/** markdownUrlTransform for a document (a Markdown artifact): the same links, plus data: pictures. */
+export function docUrlTransform(url: string, key: string): string {
+  return key === 'src' && DATA_IMAGE.test(url.trim()) ? url.trim() : markdownUrlTransform(url);
+}

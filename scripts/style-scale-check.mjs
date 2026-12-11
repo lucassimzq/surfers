@@ -1,5 +1,5 @@
 // Fails when app/src/ui/styles.css drifts off the design scale.
-// Type: 11, 12, 13, 14, 15, 16, 18, 19, 34 (DESIGN.md, plus the badge, answer line and welcome sizes).
+// Type: 11, 12, 13, 14, 15, 16, 18, 19, 24, 34 (DESIGN.md, plus the badge, answer line, document title and welcome sizes).
 // Radius: 0, 10, 12, 14, 16, 18, 20, 22, 999, or 50% (DESIGN.md's eight corners; 0 and 50% are square and circle).
 // Hex colours belong in the token block above "end style tokens".
 import fs from 'node:fs';
@@ -15,7 +15,7 @@ if (at < 0) {
   process.exit(1);
 }
 const body = css.slice(at + mark.length).replace(/\/\*[\s\S]*?\*\//g, '');
-const fonts = new Set([11, 12, 13, 14, 15, 16, 18, 19, 34]);
+const fonts = new Set([11, 12, 13, 14, 15, 16, 18, 19, 24, 34]);
 const radii = new Set([0, 10, 12, 14, 16, 18, 20, 22, 999]);
 const problems = [];
 
