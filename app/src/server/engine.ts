@@ -81,8 +81,13 @@ export interface TurnRequest {
    * comes with the whole block when it ends. Thinking never comes here.
    */
   onTextDelta?(chunk: string): void;
-  /** A tool step in plain words, and the tool's name. */
-  onStep(summary: string, tool?: string): void;
+  /**
+   * A tool step in plain words, and the tool's name. `id` is the tool call's id, given only by engines that also call
+   * onToolResult when the call finishes; the run's timeline uses the two to time each step.
+   */
+  onStep(summary: string, tool?: string, id?: string): void;
+  /** A tool call finished (the id from onStep), and whether the tool reported a failure. */
+  onToolResult?(id: string, failed: boolean): void;
   /** Every top-level tool call with its input, before it runs (bg-checkins.ts looks for background work). */
   onToolUse?(name: string, input: Record<string, unknown>): void;
   /** A call to one of the app's own tools ended without its result: the CLI closed the connection while it waited. */
@@ -165,6 +170,13 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (!m.parent_tool_use_id && ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') req.onTextDelta?.(ev.delta.text);
     return;
   }
+  // A tool's result comes back in a user message: it ends that call's step on the timeline.
+  if (m?.type === 'user' && !m.parent_tool_use_id && Array.isArray(m.message?.content)) {
+    for (const block of m.message.content as any[]) {
+      if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string') req.onToolResult?.(block.tool_use_id, block.is_error === true);
+    }
+    return;
+  }
   if (m?.type !== 'assistant' || m.parent_tool_use_id) return;
   const context = contextOf(m.message?.usage);
   if (context) req.onContext?.(context);
@@ -174,7 +186,7 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (block.type === 'tool_use') {
       req.onToolUse?.(block.name, block.input || {});
       const s = stepFor(block.name, block.input || {});
-      if (s) req.onStep(s, block.name);
+      if (s) req.onStep(s, block.name, typeof block.id === 'string' ? block.id : undefined);
     }
   }
 }

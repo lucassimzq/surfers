@@ -642,6 +642,22 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 .run-body { margin: 2px 0 10px 33px; display: flex; flex-direction: column; gap: 8px; animation: msg-in-soft var(--d2) var(--e-out); }
 .run-think { font-size: 14px; color: var(--ink2); background: var(--raised); border-radius: 12px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }
 .run-think small { display: block; font-size: 12px; color: var(--ink3); margin-bottom: 2px; }
+/* An open phase's steps on one time axis (RunBlock's Timeline): text, a thin bar for when and how long, the time. */
+.tl { display: flex; flex-direction: column; gap: 8px; padding-right: 32px; }
+.tl-step { display: grid; grid-template-columns: 14px minmax(0, 1fr) 64px 48px; align-items: center; column-gap: 10px; font-size: 14px; color: var(--ink2); }
+.tl-text { min-width: 0; overflow-wrap: anywhere; }
+.tl-fail { margin-left: 8px; font-size: 12px; font-weight: 500; color: var(--del); white-space: nowrap; }
+.tl-step.is-err .tl-ic { color: var(--del); }
+.tl-track { position: relative; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink3) 14%, transparent); overflow: hidden; }
+.tl-bar { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink3) 50%, transparent); }
+.tl-step.is-slow .tl-bar { background: var(--ink); }
+.tl-step.is-err .tl-bar { background: var(--del); }
+.tl-step.is-running .tl-bar { background: var(--work); }
+.tl-time { font-size: 13px; color: var(--ink3); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-step.is-slow .tl-time { color: var(--ink); font-weight: 600; }
+.run-meta-fail { color: var(--del); }
+/* Under a finished turn's phases: the AI, the time, tokens and cost. */
+.run-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0 2px 33px; font-size: 13px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .run.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
 /* Progress notes folded into a finished turn (shared/progress.ts): "· 3 updates", then the notes between the phases on a quiet rule. */
 .run-count { display: inline-flex; align-items: center; gap: 5px; color: var(--ink3); }
@@ -1085,8 +1101,8 @@ html, body { overflow: hidden; overscroll-behavior: none; }
    Cursors follow what the pointer can do: the I-beam over text you can select, the hand over
    anything you can click, the arrow everywhere else (and over anything disabled). */
 body { user-select: none; -webkit-user-select: none; cursor: default; }
-.reply, .bubble, .brief, .step, .qblock > span, .cmd, .note > div > span, .sys, .mono, .confirm-err, .dialog p, [role=alert], input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-select: text; }
-.reply, .bubble, .brief, .step, .qblock > span, .cmd, .note > div > span, .sys, .mono, .run-think,
+.reply, .bubble, .brief, .step, .tl-text, .qblock > span, .cmd, .note > div > span, .sys, .mono, .confirm-err, .dialog p, [role=alert], input, textarea, [contenteditable="true"] { user-select: text; -webkit-user-select: text; }
+.reply, .bubble, .brief, .step, .tl-text, .qblock > span, .cmd, .note > div > span, .sys, .mono, .run-think,
 .insp-kv dd, .insp-blk pre, .insp-raw pre, .insp-line code { cursor: text; }
 button, a[href], select, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"],
 input[type="checkbox"], input[type="radio"], input[type="range"], input[type="file"], label:has(input[type="checkbox"], input[type="radio"]),

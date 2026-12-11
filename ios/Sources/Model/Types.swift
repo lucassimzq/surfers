@@ -1248,6 +1248,31 @@ struct Run: Decodable, Hashable {
     var endedAt: Double?
     /// Set when the turn didn't finish on its own: "closed" (the Mac app quit mid-turn), "stopped" or "failed".
     var cut: String?
+    /// Tokens the turn used, when its agent program reports them.
+    @Lenient var tokens: TokenUse? = nil
+    /// Which AI and model ran the turn.
+    @Lenient var by: ModelStamp? = nil
+}
+
+/// Tokens used, by kind (TokenUse in app/src/shared/types.ts). `cost` is the same calls at API prices, by the agent program's estimate.
+struct TokenUse: Decodable, Hashable {
+    let input: Double
+    let cacheWrite: Double
+    let cacheRead: Double
+    let output: Double
+    var cost: Double?
+
+    var total: Double { input + cacheWrite + cacheRead + output }
+}
+
+/// The timing of one tool step (RunPhase.marks): when it started and how long it took.
+struct StepMark: Decodable, Hashable {
+    let at: Double
+    /// Missing while the step still runs.
+    var ms: Double?
+    var tool: String?
+    /// The tool reported a failure.
+    var err: Bool?
 }
 
 struct RunPhase: Decodable, Hashable {
@@ -1255,6 +1280,8 @@ struct RunPhase: Decodable, Hashable {
     /// "done", "live" or "todo".
     let state: String
     let steps: [String]
+    /// When each step ran, in step order (marks[i] is steps[i]). Shorter or missing for older runs and past the Mac's cap.
+    @Lenient var marks: [StepMark]? = nil
     var thinking: String?
     var auto: Bool?
     var startedAt: Double?
@@ -1518,6 +1545,27 @@ enum Words {
         let m = s / 60
         if m < 60 { return "\(m)m \(s % 60)s" }
         return "\(m / 60)h \(m % 60)m"
+    }
+
+    /// A step's time on the run timeline: "<1s", "4s", "1m 12s" (stepTime in app/src/shared/run-timeline.ts).
+    static func stepTime(ms: Double) -> String {
+        ms < 1000 ? "<1s" : duration(ms: ms)
+    }
+
+    /// "950", "12k", "1.3M": a token count short enough for a row (tokensLabel in app/src/shared/token-use.ts).
+    static func tokens(_ n: Double) -> String {
+        if n < 1000 { return String(Int(max(0, n.rounded()))) }
+        if n < 999_500 { return "\(Int((n / 1000).rounded()))k" }
+        let m = n / 1e6
+        if m >= 100 { return "\(Int(m.rounded()))M" }
+        let s = String(format: "%.1f", m)
+        return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + "M"
+    }
+
+    /// "$5.57", "$124", or "under $0.01" (costLabel in app/src/shared/token-use.ts).
+    static func cost(_ c: Double) -> String {
+        if c < 0.005 { return "under $0.01" }
+        return c < 100 ? String(format: "$%.2f", c) : "$\(Int(c.rounded()))"
     }
 
     /// A time for a row: "9:41 AM" today, then "Yesterday", a weekday, or "12 Nov".

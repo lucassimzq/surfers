@@ -231,10 +231,11 @@ export class CodexEngine implements Engine {
           if (method === 'item/started') {
             if (p.item?.id) items.set(p.item.id, p.item);
             const s = stepOf(p.item);
-            if (s) req.onStep(s.text, s.tool);
+            if (s) req.onStep(s.text, s.tool, typeof p.item?.id === 'string' ? p.item.id : undefined);
           } else if (method === 'item/completed') {
             const it = p.item;
             if (it?.id) items.set(it.id, it);
+            if (typeof it?.id === 'string') req.onToolResult?.(it.id, itemFailed(it));
             if (it?.type === 'agentMessage' && typeof it.text === 'string' && it.text.trim()) req.onText(it.text);
             if (it?.type === 'reasoning' && Array.isArray(it.summary)) {
               const t = it.summary.filter((x: unknown) => typeof x === 'string' && x.trim()).join('\n\n');
@@ -355,6 +356,12 @@ export class CodexEngine implements Engine {
 }
 
 /** One plain step for the task's list, from a Codex item. Messages and thinking are shown elsewhere. */
+/** A finished Codex item that failed: a command that exited non-zero, or a call that failed or was declined. */
+export function itemFailed(it: any): boolean {
+  if (it?.status === 'failed' || it?.status === 'declined') return true;
+  return typeof it?.exitCode === 'number' && it.exitCode !== 0;
+}
+
 export function stepOf(it: any): { text: string; tool: string } | null {
   if (!it || typeof it !== 'object') return null;
   switch (it.type) {
