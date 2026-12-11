@@ -58,6 +58,8 @@ import { orderByIds, sideIds } from '../shared/order.js';
 import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
 import type { PrNudge } from './relay-crypto.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
+import { macAppTools, type MacConfirm, type Osa } from './mac-apps.js';
+import { readStatementTool } from './statements.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
@@ -215,6 +217,10 @@ export class Orchestrator {
   retryDelays = [3_000, 10_000, 30_000];
   /** How long an asked bot gets to answer another bot (ask_crew). Overridable in tests. */
   crewAnswerMs = 180_000;
+  /** Runs the Mac app tools' scripts (mac-apps.ts). Tests put a fake here, so the owner's real apps are never touched. */
+  osa?: Osa;
+  /** Which system the Mac app tools think they're on. Tests set it. */
+  platform: NodeJS.Platform = process.platform;
 
   constructor(
     private store: Store,
@@ -1379,6 +1385,7 @@ export class Orchestrator {
       this.schedulePromptTool(p.id),
       ...this.routineTools(p),
       ...this.dataTools(p),
+      ...this.lifeTools(p),
       {
         name: 'open_task_pr',
         description: "Open a pull request for one of this project's tasks: saves its work, pushes its branch and opens a pull request per repo it changed, the same as the Open pull request button on the Review screen. Only when the owner asks. Returns the links. When the task's agent wrote no description, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
@@ -1963,6 +1970,7 @@ export class Orchestrator {
         ...(t.workflow ? this.workflowTools(t, computer?.egoTools ? null : computer) : []),
         ...(t.worktrees.some((w) => !w.inPlace) ? [this.openPrTool(t), this.mergeTool(t)] : []),
         ...this.dataTools(p, t),
+        ...this.lifeTools(p, t),
         ...this.imageTools(p, { projectId: p.id, taskId: t.id }, [...this.writeRoots(t), ...p.folders.map((f) => f.path)]),
         run.tool(),
         // Ego mode: crew drive Ego Lite with its own CLI through Bash, so no computer_ tools.
@@ -5389,6 +5397,31 @@ export class Orchestrator {
         { name: 'mine', id: p.id, label: p.name },
         ...mates.map((b) => ({ name: b.name, id: b.id, label: b.name })),
       ],
+    };
+  }
+
+  /**
+   * Bots (personal crews): read_statement for statements the owner gave, and on a Mac its Calendar, Reminders, Notes
+   * and Contacts (mac-apps.ts). A task asks the owner before changing those apps; the lead can't ask, so it only reads.
+   */
+  private lifeTools(p: Project, t?: Task): ToolSpec[] {
+    if (p.kind !== 'bot') return [];
+    const roots = () => [...(t ? this.writeRoots(t) : [this.leadHome(p)]), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)];
+    return [readStatementTool(roots), ...macAppTools({ osa: this.osa, platform: this.platform, confirm: t ? this.macConfirm(t) : undefined })];
+  }
+
+  /** The owner's OK before a crew changes one of the Mac's apps, as a permission card. "Allow for this task" covers that app's changes until the task ends. */
+  private macConfirm(t: Task): MacConfirm {
+    return async (key, text, detail) => {
+      if (t.allowedTools?.includes(key)) return true;
+      const answer = await this.ask(t, { kind: 'permission', text, options: ['Allow', ALLOW_FOR_TASK, 'Deny'], ...(detail ? { detail } : {}) });
+      if (answer.startsWith(OWNER_REPLY_PREFIX)) return 'The owner did not allow that and replied instead: ' + answer.slice(OWNER_REPLY_PREFIX.length);
+      if (answer === ALLOW_FOR_TASK) {
+        (t.allowedTools ||= []).push(key);
+        this.store.changed();
+        return true;
+      }
+      return answer === 'Allow' ? true : "The owner said no, so nothing changed. Don't try again unless they ask.";
     };
   }
 

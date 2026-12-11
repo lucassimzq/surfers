@@ -143,6 +143,7 @@ These were chosen to keep moving. Change them freely.
 
 | Topic | Assumption |
 |---|---|
+| Mac life pack (2026-12-11) | Bots (personal crews) on a Mac get mac_calendar, mac_reminders, mac_notes and mac_contacts; coding projects and Windows don't, to keep their tool lists short. Reads never ask; adding an event, reminder or note, or ticking a reminder off, shows a permission card (Allow, Allow for this task, Deny) in every mode, per app. The lead only reads and starts a task for changes. Every bot gets read_statement (CSV, OFX/QFX, PDF). PDF text comes from the Mac's own PDFKit, so pdfjs-dist (a 37 MB UI-only dev dependency) isn't shipped with the server. Calendar repeats are expanded by the app (daily, weekly, monthly, yearly rules). |
 | Word for MCP servers (sweep, 2026-11-30) | Details said "Apps (MCP servers)" and Settings "MCP servers". Since 2026-11-27 "Apps" means what the crew makes (Results replaced by Apps), so both now say "MCP servers". Change it if you want a plainer word. |
 | Plain words in Details (sweep, 2026-11-30) | "Worktrees · One per task" reads "Where tasks work · A separate copy per task"; the task panel says "Brief from <crew member>"; threads and search call you Captain; "bot" left the visible text (crew, crew member). Settings › Storage still says worktrees, where it lists the folders on disk. |
 | Faces in chats hold still (sweep, 2026-11-30) | Faces in chat feeds, task threads and group threads no longer blink (hundreds of them kept a long chat animating); the sidebar and header still blink. |

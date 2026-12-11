@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const isWin = process.platform === 'win32';
+export const isMac = process.platform === 'darwin';
 
 /**
  * The endings a program file can have, most direct first. On Windows a real program (.exe) beats a script

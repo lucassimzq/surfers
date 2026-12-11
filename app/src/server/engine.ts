@@ -184,6 +184,12 @@ function memRef(input: Record<string, any>): string {
   return (input.library === 'shared' ? 'shared ' : '') + String(input.path || '').slice(0, 60);
 }
 
+/** “Dentist”, or the fallback when there is no text. */
+function quoted(s: unknown, fallback: string): string {
+  const t = typeof s === 'string' ? s.trim().slice(0, 50) : '';
+  return t ? '“' + t + '”' : fallback;
+}
+
 function lowerFirst(s: string): string {
   return s ? s[0].toLowerCase() + s.slice(1) : s;
 }
@@ -248,6 +254,16 @@ export function stepFor(name: string, input: Record<string, any>): string | null
       return 'Opened a pull request';
     case 'merge':
       return 'Merged changes';
+    case 'mac_calendar':
+      return input.action === 'add' ? 'Added ' + quoted(input.title, 'an event') + ' to your calendar' : 'Checked your calendar';
+    case 'mac_reminders':
+      return input.action === 'add' ? 'Added a reminder: ' + String(input.title || '').slice(0, 50) : input.action === 'complete' ? 'Ticked off a reminder' : 'Checked your reminders';
+    case 'mac_notes':
+      return input.action === 'add' ? 'Added a note: ' + String(input.title || '').slice(0, 50) : input.action === 'read' ? 'Read a note' + (input.title ? ': ' + String(input.title).slice(0, 50) : '') : input.query ? 'Searched your notes for “' + String(input.query).slice(0, 40) + '”' : 'Checked your notes';
+    case 'mac_contacts':
+      return 'Looked up ' + quoted(input.query, 'someone') + ' in your contacts';
+    case 'read_statement':
+      return 'Read the statement ' + base(input.path);
     case 'computer_screenshot':
       return 'Looked at the sandbox screen';
     case 'computer_click':
