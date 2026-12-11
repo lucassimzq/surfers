@@ -230,7 +230,7 @@ function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: str
       ) : kind === 'pdf' ? (
         pdf && <img src={pdf} alt="" draggable={false} />
       ) : kind === 'markdown' ? (
-        text !== undefined && <div className="art-md reply"><Text text={text.slice(0, compact ? 900 : 1600)} /></div>
+        text !== undefined && <div className="art-md md-doc"><Text doc text={text.slice(0, compact ? 900 : 1600)} /></div>
       ) : (
         slot && doc && <iframe ref={frame} className={loaded ? 'on' : ''} title="" tabIndex={-1} sandbox="allow-scripts" srcDoc={doc} onLoad={() => setLoaded(true)} />
       )}

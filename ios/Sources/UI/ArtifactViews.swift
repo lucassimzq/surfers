@@ -111,10 +111,17 @@ struct ArtifactThumb: View {
                 // chat) as wide as the picture was at this height.
                 Color.clear.overlay(alignment: .top) { Image(uiImage: image).resizable().scaledToFill() }.clipped()
             case .text(let text):
-                DocumentText(text: String(text.prefix(1500)))
-                    .scaleEffect(0.7, anchor: .topLeading)
-                    .padding(14)
-                    .allowsHitTesting(false)
+                // The document's top, laid out at the card's width over 0.7 and drawn at 0.7, so it reads as a small
+                // page rather than a crop; pinned to the top, since a document taller than the box centred its middle.
+                GeometryReader { g in
+                    DocumentText(text: String(text.prefix(1500)))
+                        .frame(width: max(0, g.size.width - 28) / 0.7, alignment: .topLeading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .scaleEffect(0.7, anchor: .topLeading)
+                        .padding(14)
+                }
+                .clipped()
+                .allowsHitTesting(false)
             case .failed:
                 // It couldn't be fetched or read: said, so it doesn't look like it is still coming. The card still opens.
                 VStack(spacing: 6) {

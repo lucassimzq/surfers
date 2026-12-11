@@ -366,6 +366,91 @@ async function fakePdfTurn(req: TurnRequest, tool: (name: string) => ToolSpec, s
   return true;
 }
 
+/** A small PNG for the fake engine's document: a blue card with three bars, drawn by hand (no image library). */
+export function fakePng(w: number, h: number): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (b: Buffer) => {
+    let c = 0xffffffff;
+    for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  const bars = [[24, 0.45], [64, 0.75], [104, 0.6]] as const;
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const bar = bars.some(([x0, f]) => x >= x0 && x < x0 + 28 && y >= h - 14 - (h - 28) * f && y < h - 14);
+      const [r, g, b] = bar ? [255, 255, 255] : [59, 130, 246];
+      raw.set([r, g, b], y * (w * 3 + 1) + 1 + x * 3);
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const DOC_ASK = /\b(make|create|write) (a|the) (markdown|md) (doc|document|report|artifact)\b/i;
+
+/** A Markdown document with every kind of block, so the artifact viewer's formatting can be checked. */
+export const FAKE_DOC = `# Launch plan
+
+A short plan with **bold**, *italic*, \`inline code\` and a [link to the docs](https://example.com/docs).
+
+## Steps
+
+1. Build the release
+2. Run the checks
+   - Mac tests
+   - iPhone tests
+3. Ship it
+
+- [x] Write the notes
+- [ ] Tell the team
+
+## Numbers
+
+| Area | Owner | Status |
+| --- | --- | ---: |
+| Mac app | Ana | 92% |
+| iPhone app | Ben | 80% |
+
+> Quotes stand out from the text around them.
+
+### Code
+
+\`\`\`ts
+export function greet(name: string): string {
+  // Say hello
+  return \`Hello, \${name}!\`;
+}
+\`\`\`
+
+---
+
+![Chart](data:image/png;base64,${fakePng(320, 90).toString('base64')})
+`;
+
+/** "make a Markdown doc called "X"": shows a Markdown document with headings, lists, a table, code and a picture. */
+async function fakeDocTurn(req: TurnRequest, tool: (name: string) => ToolSpec, say: (req: TurnRequest, text: string) => Promise<void>): Promise<boolean> {
+  if (!DOC_ASK.test(req.prompt) || !req.tools.some((t) => t.name === 'show_artifact')) return false;
+  const title = req.prompt.match(/\bcalled "([^"]+)"/i)?.[1] || 'Launch plan';
+  req.onStep(stepFor('show_artifact', { title }) || '', 'mcp__surfers__show_artifact');
+  const out = textOf(await tool('show_artifact').run({ title, content: FAKE_DOC, format: 'markdown' }).catch((e: Error) => 'Failed: ' + e.message));
+  await say(req, out.startsWith('Failed') ? out : 'Here is the document.');
+  if (req.role === 'task' && !out.startsWith('Failed')) await tool('finish').run({ summary: 'Wrote a document.', nothing_to_merge: true });
+  return true;
+}
+
 /** The page the fake engine shows: some layout, a script that runs, a web link and a #link. */
 const FAKE_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Server routing</title>
@@ -538,6 +623,7 @@ export class FakeEngine implements Engine {
         return { sessionId };
       }
       if (await fakePdfTurn(req, tool, say)) return { sessionId };
+      if (await fakeDocTurn(req, tool, say)) return { sessionId };
       // "make an artifact", "a mock page": the lead shows a page with show_artifact. "in a task" hands it to a task instead.
       if (ARTIFACT_ASK.test(req.prompt) && !/\btask\b/i.test(req.prompt) && req.tools.some((t) => t.name === 'show_artifact')) {
         // "… called "Plan"" names it, so one chat can hold more than one.
@@ -705,6 +791,7 @@ export class FakeEngine implements Engine {
       return { sessionId };
     }
     if (await fakePdfTurn(req, tool, say)) return { sessionId };
+    if (await fakeDocTurn(req, tool, say)) return { sessionId };
     if (ARTIFACT_ASK.test(req.prompt) && req.tools.some((t) => t.name === 'show_artifact')) {
       // A task asked for a page: shows it without writing anything into the repo, then finishes. "called "X"" names it,
       // "as an App with 🗓️" keeps it as an App (in a group thread, the group's App).
