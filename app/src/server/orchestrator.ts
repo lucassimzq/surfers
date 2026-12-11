@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, CrewNews, CrewTalk, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
-import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
+import type { AccessKind, CardSent, CrewNews, CrewTalk, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree, RoutineLifeTrigger, RoutineTrigger } from '../shared/types.js';
+import { formatNextRun, formatTrigger, isLifeTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
+import { expandFolder, LifeTriggers } from './life-triggers.js';
 import { SkillLibrary } from './skills.js';
 import { DataStores, type MutateOutcome } from './data-store.js';
 import { isAvatarAccessoryId, isAvatarId, suggestAvatar } from '../shared/avatars.js';
@@ -228,6 +229,19 @@ export class Orchestrator {
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
     this.routines = new RoutineManager(store);
+    this.life = new LifeTriggers(
+      this.routines,
+      {
+        isTaskOpen: (id) => this.isTaskOpen(id),
+        held: (r) => {
+          const p = this.data.projects.find((x) => x.id === r.projectId);
+          const until = p ? this.usage?.limited(p.agent || 'claude') : undefined;
+          return !p || (!!until && until > Date.now());
+        },
+        fire: (r, brief) => this.fireRoutine(r, Date.now(), 0, brief),
+      },
+      { file: path.join(store.dir, 'life-triggers.json'), fetch: (...a) => this.fx(...a) },
+    );
     this.jobs.onChange = () => {
       const list = this.jobs.list();
       if (list.length) this.store.data.jobs = list;
@@ -482,6 +496,8 @@ export class Orchestrator {
   private nativeBg = new Map<string, string[]>();
   readonly workflows: Workflows;
   readonly routines: RoutineManager;
+  /** Watches folders, pages, Mail and Calendar for routines that start when something happens (life-triggers.ts). */
+  readonly life: LifeTriggers;
 
   get data() {
     return this.store.data;
@@ -587,6 +603,7 @@ export class Orchestrator {
     this.scheduleTimer = null;
     this.jobs.stopAll();
     this.checkIns.cancelAll();
+    this.life.stop();
     for (const a of this.aborts.values()) a.abort();
   }
 
@@ -5758,6 +5775,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         console.error('[routine]', item.routine.id, e);
       });
     }
+    void this.life.tick(now).catch((e) => console.error('[life-trigger]', e));
   }
 
   /** Runs a routine immediately (manual "Run now" button), bypassing schedule and quota guards. */
@@ -5812,6 +5830,26 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return t;
   }
 
+  /**
+   * Whether a crew may watch this folder: it is one of the crew's folders (or inside one), or the owner named it in
+   * this chat lately (its name or path in one of their last messages), so a crew never picks a folder by itself.
+   */
+  private ownerNamedFolder(p: Project, abs: string): boolean {
+    const inside = (dir: string) => {
+      const rel = path.relative(dir, abs);
+      return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    if (p.folders.some((f) => inside(f.path))) return true;
+    const name = path.basename(abs).toLowerCase();
+    const home = os.homedir();
+    const spellings = [abs.toLowerCase(), name, ...(abs.startsWith(home + path.sep) ? ['~' + abs.slice(home.length).toLowerCase()] : [])].filter((s) => s.length >= 3);
+    const said = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && m.role === 'user').slice(-30);
+    return said.some((m) => {
+      const text = m.text.toLowerCase();
+      return spellings.some((s) => text.includes(s));
+    });
+  }
+
   private routineTools(p: Project): ToolSpec[] {
     const scheduleShape = {
       kind: z.enum(['daily', 'weekdays', 'weekly', 'monthly', 'interval']).describe('Recurrence kind'),
@@ -5839,54 +5877,116 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       ...(a.every_minutes !== undefined ? { everyMinutes: a.every_minutes } : {}),
       ...(a.timezone ? { timezone: a.timezone } : {}),
     });
+    const triggerShape = z
+      .object({
+        kind: z
+          .enum(['schedule', 'folder', 'page', 'email', 'calendar'])
+          .describe('folder: a new file lands in a folder. page: a web page changes, or a number on it crosses a line. email: a new email in Apple Mail matches. calendar: an event starts soon. schedule: back to the schedule.'),
+        path: z.string().optional().describe(`folder: the folder, e.g. ~/Downloads. One of this crew's folders, or one the owner named to you. Only files landing at its top level count. macOS may ask the owner once to let Surfers see it.`),
+        match: z.string().optional().describe('folder: only files whose name contains this or fits it, e.g. "statement" or "*.pdf". calendar: only events whose title contains this.'),
+        url: z.string().optional().describe('page: the web address to watch'),
+        find: z.string().optional().describe('page: text next to the part to watch, e.g. "Price" or "In stock", or a /regex/ whose first group is the number. Leave out to watch the whole page (or its first price, with below/above).'),
+        below: z.number().optional().describe('page: start when the number drops below this'),
+        above: z.number().optional().describe('page: start when the number rises above this'),
+        every_minutes: z.number().int().optional().describe('page: check every N minutes (15 to 1440, default 30). email: every N minutes (5 to 1440, default 5).'),
+        from: z.string().optional().describe('email: words in the sender, e.g. "dbs.com" or "Jane"'),
+        subject: z.string().optional().describe('email: words in the subject'),
+        contains: z.string().optional().describe('email: words in the subject, sender or text'),
+        minutes_before: z.number().int().optional().describe('calendar: start this many minutes before an event (1 to 1440, default 15)'),
+        calendar: z.string().optional().describe('calendar: only events on the calendar with this name'),
+      })
+      .describe(
+        `What starts the routine instead of a clock. Email reads the accounts set up in Apple Mail on this ${MAC} (no sign-in; only while Mail is open); calendar reads Apple Calendar. Each happening starts one run (at most 20 a day); a run waits while the last one is still open.`,
+      );
+    type TriggerArgs = z.infer<typeof triggerShape>;
+    const toTrigger = (a?: TriggerArgs): RoutineTrigger | undefined => {
+      if (!a) return undefined;
+      if (a.kind === 'schedule') return { kind: 'schedule' };
+      if (a.kind === 'folder') {
+        if (!a.path?.trim()) throw new Error('Say which folder to watch (path).');
+        const abs = expandFolder(a.path);
+        if (!this.ownerNamedFolder(p, abs)) {
+          throw new Error(`${abs} isn't one of this crew's folders and the owner hasn't named it in this chat. Ask the owner which folder to watch, then try again.`);
+        }
+        return { kind: 'folder', path: abs, ...(a.match ? { match: a.match } : {}) };
+      }
+      if (a.kind === 'page') {
+        return { kind: 'page', url: a.url || '', ...(a.find ? { find: a.find } : {}), ...(a.below !== undefined ? { below: a.below } : {}), ...(a.above !== undefined ? { above: a.above } : {}), ...(a.every_minutes !== undefined ? { everyMinutes: a.every_minutes } : {}) };
+      }
+      if (a.kind === 'email') {
+        return { kind: 'email', ...(a.from ? { from: a.from } : {}), ...(a.subject ? { subject: a.subject } : {}), ...(a.contains ? { contains: a.contains } : {}), ...(a.every_minutes !== undefined ? { everyMinutes: a.every_minutes } : {}) };
+      }
+      return { kind: 'calendar', minutesBefore: a.minutes_before ?? 15, ...(a.calendar ? { calendar: a.calendar } : {}), ...(a.match ? { match: a.match } : {}) };
+    };
+    const watchNote = (t: RoutineLifeTrigger): string =>
+      t.kind === 'folder'
+        ? 'Watching now; files already there don\'t count.'
+        : t.kind === 'page'
+          ? `First check now, then every ${t.everyMinutes || 30} minutes.`
+          : t.kind === 'email'
+            ? 'Emails already in the inbox don\'t count. Mail must be open on this ' + MAC + '; macOS may ask the owner once to let Surfers read Mail.'
+            : 'macOS may ask the owner once to let Surfers read Calendar.';
+    const statusOf = (r: Routine): string => {
+      if (!r.enabled) return `Paused${r.pausedReason ? ` (${r.pausedReason})` : ''}`;
+      if (r.trigger && r.trigger.kind !== 'schedule') {
+        const err = this.life.stateOf(r.id)?.lastError;
+        return err ? `Listening (last check failed: ${err})` : 'Listening';
+      }
+      return `Active (next: ${formatNextRun(r.nextRunAt)})`;
+    };
 
     return [
       {
         name: 'create_routine',
         description:
-          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a quiet Routine status line in the chat.',
+          'Create a routine for this bot or project. It runs on a schedule (every weekday at 9am, every Monday at 10am, every 4 hours), or starts when something happens (give trigger instead of schedule): a new file lands in a folder ("when a bank statement lands in Downloads, file it"), a web page changes or a price on it crosses a line ("tell me when this drops below 300"), an email matching a search arrives in Apple Mail ("when an email from my bank arrives…"), or a calendar event is about to start. Each run starts an isolated task with its own clean context; for a trigger, what happened (the file path, old → new value, the email) comes first in its brief. Set it up yourself from what the owner said; do not send them to Settings. Shows a quiet Routine status line in the chat.',
         shape: {
           name: z.string().describe('Short plain title, e.g. "Daily Staff iOS job search"'),
-          prompt: z.string().describe('Clear instructions for what each scheduled run should do'),
-          schedule: z.object(scheduleShape),
+          prompt: z.string().describe('Clear instructions for what each run should do'),
+          schedule: z.object(scheduleShape).optional().describe('When it runs on a clock. Leave out when it starts on a trigger.'),
+          trigger: triggerShape.optional(),
           notify: z.enum(['changes', 'always', 'needs_only']).optional().describe('changes (default: quiet when nothing new), always (briefings), or needs_only'),
           missed_policy: z.enum(['catch_up', 'skip']).optional().describe('catch_up (run once on wake within 12h) or skip (default for intervals)'),
           read_only: z.boolean().optional().describe('True to lock runs of this routine to safe/read-only commands'),
         },
         run: async (a) => {
+          const trigger = toTrigger(a.trigger);
+          if (!a.schedule && !trigger) return 'Give a schedule, or a trigger saying what starts it.';
           const r = this.routines.create({
             projectId: p.id,
             name: a.name,
             prompt: a.prompt,
-            schedule: toSchedule(a.schedule),
+            ...(a.schedule ? { schedule: toSchedule(a.schedule) } : {}),
+            ...(trigger ? { trigger } : {}),
             notify: a.notify as RoutineNotifyMode | undefined,
             missedPolicy: a.missed_policy as RoutineMissedPolicy | undefined,
             readOnly: a.read_only,
           });
           this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatTrigger(r)}`, routine: { routineId: r.id, action: 'created' } });
-          return `Created routine "${r.name}" (${r.id}): ${formatTrigger(r)}.${r.nextRunAt ? ` Next run: ${formatNextRun(r.nextRunAt)}.` : ''}`;
+          return `Created routine "${r.name}" (${r.id}): ${formatTrigger(r)}.${isLifeTrigger(r.trigger) ? ` ${watchNote(r.trigger)}` : r.nextRunAt ? ` Next run: ${formatNextRun(r.nextRunAt)}.` : ''}`;
         },
       },
       {
         name: 'list_routines',
-        description: 'List all routines belonging to this bot or project, with their schedule, status, and next run.',
+        description: 'List all routines belonging to this bot or project, with their schedule or trigger, status, and next run.',
         shape: {},
         run: async () => {
           const list = this.routines.list(p.id);
           if (!list.length) return 'No routines set up yet.';
           return list
-            .map((r) => `${r.id} · ${r.name} · ${formatSchedule(r.schedule)} · ${r.enabled ? `Active (next: ${formatNextRun(r.nextRunAt)})` : `Paused${r.pausedReason ? ` (${r.pausedReason})` : ''}`}`)
+            .map((r) => `${r.id} · ${r.name} · ${formatTrigger(r)} · ${statusOf(r)}`)
             .join('\n');
         },
       },
       {
         name: 'update_routine',
-        description: 'Update an existing routine: rename it, change its prompt or schedule, pause or resume it, or adjust notifications.',
+        description: 'Update an existing routine: rename it, change its prompt, schedule or trigger (trigger kind "schedule" goes back to the schedule), pause or resume it, or adjust notifications.',
         shape: {
           routine_id: z.string().describe('The routine id from list_routines'),
           name: z.string().optional(),
           prompt: z.string().optional(),
           schedule: z.object(scheduleShape).optional(),
+          trigger: triggerShape.optional(),
           enabled: z.boolean().optional().describe('false to pause, true to resume'),
           notify: z.enum(['changes', 'always', 'needs_only']).optional(),
           missed_policy: z.enum(['catch_up', 'skip']).optional(),
@@ -5896,18 +5996,20 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           const existing = this.routines.get(a.routine_id);
           if (existing.projectId !== p.id) throw new Error('That routine belongs to another project');
           const wasEnabled = existing.enabled;
+          const trigger = toTrigger(a.trigger);
           const r = this.routines.update(a.routine_id, {
             ...(a.name !== undefined ? { name: a.name } : {}),
             ...(a.prompt !== undefined ? { prompt: a.prompt } : {}),
             ...(a.schedule ? { schedule: toSchedule(a.schedule) } : {}),
+            ...(trigger ? { trigger } : {}),
             ...(a.enabled !== undefined ? { enabled: a.enabled } : {}),
             ...(a.notify ? { notify: a.notify as RoutineNotifyMode } : {}),
             ...(a.missed_policy ? { missedPolicy: a.missed_policy as RoutineMissedPolicy } : {}),
             ...(a.read_only !== undefined ? { readOnly: a.read_only } : {}),
           });
           const action = a.enabled === false && wasEnabled ? 'paused' : a.enabled === true && !wasEnabled ? 'resumed' : 'updated';
-          this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatSchedule(r.schedule)}`, routine: { routineId: r.id, action } });
-          return `Updated routine "${r.name}" (${r.id}): ${formatSchedule(r.schedule)} · ${r.enabled ? `Active (next: ${formatNextRun(r.nextRunAt)})` : 'Paused'}.`;
+          this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatTrigger(r)}`, routine: { routineId: r.id, action } });
+          return `Updated routine "${r.name}" (${r.id}): ${formatTrigger(r)} · ${statusOf(r)}.`;
         },
       },
       {
