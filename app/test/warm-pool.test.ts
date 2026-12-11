@@ -9,12 +9,14 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { WarmPool, requestKey, type Warm } from '../src/server/warm-pool';
 import { CodexEngine } from '../src/server/codex-engine';
 import { AcpEngine } from '../src/server/acp-engine';
+import { CliEngine } from '../src/server/cli-engine';
 import { TurnToolServer } from '../src/server/turn-tools';
 import type { TurnRequest } from '../src/server/engine';
 
 const WIN = process.platform === 'win32';
 const CODEX = path.join(__dirname, 'fixtures', 'fake-codex.mjs');
 const ACP = path.join(__dirname, 'fixtures', 'fake-acp.mjs');
+const CLAUDE = path.join(__dirname, 'fixtures', 'fake-claude-warm.mjs');
 
 /** A stand-in program: alive until it dies or is disposed. */
 function fake() {
@@ -259,6 +261,75 @@ describe.skipIf(WIN)('Codex kept warm', { timeout: 30000 }, () => {
     const engine = new CodexEngine(host, tt);
     process.env.FAKE_CODEX_LOG = path.join(tmp, 'codex-warm-5.json');
     await engine.run(request().req);
+    expect(tt.size).toBe(0);
+  });
+});
+
+describe.skipIf(WIN)('Claude Code kept warm', { timeout: 30000 }, () => {
+  afterEach(() => {
+    for (const k of ['FAKE_CLAUDE_DIE_AT_TURN', 'FAKE_CLAUDE_BG_AT_TURN', 'FAKE_CLAUDE_STRAY']) delete process.env[k];
+  });
+  const claude = (pool: WarmPool) => new CliEngine(tt, async () => CLAUDE, undefined, pool);
+  const seen = (r: { texts: string[] }) => JSON.parse(r.texts[0]);
+
+  it("sends the session's next message to the same Claude Code, and each turn's events to that turn", async () => {
+    const pool = new WarmPool();
+    const engine = claude(pool);
+    const r1 = request({ prompt: 'first' });
+    expect(await engine.run(r1.req)).toEqual({ sessionId: 'warm-session-1' });
+    expect(pool.size).toBe(1);
+    const r2 = request({ prompt: 'second', sessionId: 'warm-session-1' });
+    expect(await engine.run(r2.req)).toEqual({ sessionId: 'warm-session-1' });
+    expect(seen(r2)).toMatchObject({ prompt: 'second', turn: 2, pid: seen(r1).pid });
+    expect(r1.texts.length).toBe(1);
+    expect([r1.saved, r2.saved]).toEqual([['first'], ['second']]);
+    pool.clear();
+    expect(tt.size).toBe(0);
+  });
+
+  it('starts a new one when the settings changed, after a stop, and after background work', async () => {
+    const pool = new WarmPool();
+    const engine = claude(pool);
+    const r1 = request();
+    await engine.run(r1.req);
+    // A different model: a new process.
+    const r2 = request({ sessionId: 'warm-session-1', model: 'claude-haiku-5-5' });
+    await engine.run(r2.req);
+    expect(seen(r2)).toMatchObject({ turn: 1 });
+    expect(seen(r2).pid).not.toBe(seen(r1).pid);
+    // A stopped turn is never kept.
+    const ac = new AbortController();
+    ac.abort();
+    expect(await engine.run(request({ sessionId: 'warm-session-1', model: 'claude-haiku-5-5', signal: ac.signal }).req)).toMatchObject({ error: 'Stopped' });
+    expect(pool.size).toBe(0);
+    // A turn that left a command running in the background is not kept either.
+    process.env.FAKE_CLAUDE_BG_AT_TURN = '1';
+    await engine.run(request({ sessionId: 'warm-session-1' }).req);
+    expect(pool.size).toBe(0);
+  });
+
+  it('runs the turn in a new Claude Code when the kept one crashed', async () => {
+    const pool = new WarmPool();
+    const engine = claude(pool);
+    process.env.FAKE_CLAUDE_DIE_AT_TURN = '2';
+    const r1 = request();
+    await engine.run(r1.req);
+    const r2 = request({ prompt: 'again', sessionId: 'warm-session-1' });
+    expect(await engine.run(r2.req)).toEqual({ sessionId: 'warm-session-1' });
+    expect(seen(r2)).toMatchObject({ prompt: 'again', turn: 1 });
+    expect(seen(r2).pid).not.toBe(seen(r1).pid);
+    pool.clear();
+  });
+
+  it('stops a kept Claude Code that starts working on its own between turns', async () => {
+    const pool = new WarmPool();
+    const engine = claude(pool);
+    process.env.FAKE_CLAUDE_STRAY = '1';
+    const r1 = request();
+    await engine.run(r1.req);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(r1.texts).toHaveLength(1); // its words went nowhere
+    expect(pool.size).toBe(0);
     expect(tt.size).toBe(0);
   });
 });

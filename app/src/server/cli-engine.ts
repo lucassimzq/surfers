@@ -23,8 +23,10 @@ import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
-import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
+import { APPROVE_TOOL, type TurnEndpoint, type TurnToolServer, type TurnTools } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
+import { nativeBackground } from './bg-checkins.js';
+import { requestKey, running, type Warm, type WarmPool } from './warm-pool.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
@@ -542,6 +544,8 @@ export class CliEngine implements Engine {
     private tools: TurnToolServer,
     private find = findClaude,
     private procs?: AgentProcesses,
+    /** Where a session's Claude Code waits for its next turn. Without one every turn starts a new one. */
+    private pool?: WarmPool,
   ) {}
 
   async run(req: TurnRequest): Promise<TurnResult> {
@@ -554,12 +558,24 @@ export class CliEngine implements Engine {
   private async once(req: TurnRequest): Promise<TurnResult> {
     const bin = await this.find();
     if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
+    // The session's Claude Code from its last turn, when it was kept and nothing it was started with changed (warm-pool.ts).
+    const key = this.pool ? requestKey(req, { bin }) : '';
+    const warm = key && req.sessionId ? this.pool!.take<ClaudeProcess>('claude-code:' + req.sessionId, key) : undefined;
+    if (warm) {
+      const r = await this.turn(req, bin, key, warm);
+      if (r !== COLD) return r;
+    }
+    return (await this.turn(req, bin, key)) as TurnResult;
+  }
+
+  /** Starts Claude Code for a turn. Its tools endpoint and argument files go with it, and are freed when it stops. */
+  private async start(req: TurnRequest, bin: string, tools: TurnTools): Promise<ClaudeProcess | { error: string }> {
     const auto = req.permissionMode === 'auto' && !!req.preCheck;
-    const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) });
+    const turn = this.tools.open(tools);
     const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers, timeout: 24 * 60 * 60 * 1000 } } };
     let args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
     // The long values go in files of this turn's own, in a folder only you can open (mkdtemp makes it 0700), removed
-    // when the turn ends: they hold the turn's key and MCP secrets, which must not sit on a command line.
+    // when the process stops: they hold the turn's key and MCP secrets, which must not sit on a command line.
     let argDir: string | undefined;
     try {
       argDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-turn-'));
@@ -567,18 +583,58 @@ export class CliEngine implements Engine {
     } catch {
       // No temp folder: try with the plain command line.
     }
+    const spawnOpts = { cwd: req.cwd, env: claudeEnv(req.env), stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'] };
+    const failed = (e: unknown) => {
+      turn.close();
+      if (argDir) clearTemp(argDir);
+      return { error: friendlySpawnError(e) };
+    };
+    let child: ChildProcess;
+    try {
+      child = spawnBin(bin, args, spawnOpts);
+    } catch (e) {
+      if (!isRetryableSpawn(e)) return failed(e);
+      await new Promise((r) => setTimeout(r, 300));
+      const fresh = (await this.find()) || bin;
+      try {
+        child = spawnBin(fresh, args, spawnOpts);
+      } catch (e2) {
+        return failed(e2);
+      }
+    }
+    this.procs?.track(child.pid);
+    child.on('exit', () => this.procs?.untrack(child.pid));
+    return new ClaudeProcess(child, turn, argDir);
+  }
+
+  /** One turn, in a new Claude Code or the kept `warm` one. COLD: the kept one stopped before it took the turn. */
+  private async turn(req: TurnRequest, bin: string, key: string, warm?: ClaudeProcess): Promise<TurnResult | typeof COLD> {
+    const auto = req.permissionMode === 'auto' && !!req.preCheck;
+    const own: TurnTools = { tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) };
+    const timing = new TurnTiming(warm ? 'cli_warm' : 'cli', req.role);
+    let proc: ClaudeProcess;
+    if (warm) {
+      proc = warm;
+      proc.tools.rebind(own);
+    } else {
+      const started = await this.start(req, bin, own);
+      if (!(started instanceof ClaudeProcess)) return { sessionId: req.sessionId, ...started };
+      proc = started;
+      timing.spawned();
+    }
+    const child = proc.child;
+    proc.stderr.length = 0;
 
     let sessionId = req.sessionId;
-    const timing = new TurnTiming('cli', req.role);
     let errorText = '';
     let signIn = false;
     let gotResult = false;
     let lost = false;
-    const stderr: string[] = [];
-    let child: ChildProcess | undefined;
+    let heard = false;
+    let background = false;
+    let keep = false;
     let killTimer: NodeJS.Timeout | null = null;
     const stop = () => {
-      if (!child) return;
       // Try a clean control_request interrupt first so Claude Code flushes its session before exiting; fall back to SIGTERM.
       try {
         if (!child.stdin!.destroyed && child.stdin!.writable) {
@@ -588,91 +644,149 @@ export class CliEngine implements Engine {
         // Fall through to SIGTERM.
       }
       killTimer = setTimeout(() => {
-        if (child && child.exitCode === null) killTree(child);
+        if (child.exitCode === null) killTree(child);
       }, 1500);
       killTimer.unref?.();
     };
+    let ended!: () => void;
+    const resulted = new Promise<void>((r) => (ended = r));
     try {
-      const spawnOpts = { cwd: req.cwd, env: claudeEnv(req.env), stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'] };
-      try {
-        child = spawnBin(bin, args, spawnOpts);
-      } catch (e) {
-        if (!isRetryableSpawn(e)) return { sessionId, error: friendlySpawnError(e) };
-        await new Promise((r) => setTimeout(r, 300));
-        const fresh = (await this.find()) || bin;
-        try {
-          child = spawnBin(fresh, args, spawnOpts);
-        } catch (e2) {
-          return { sessionId, error: friendlySpawnError(e2) };
-        }
-      }
-      timing.spawned();
-      this.procs?.track(child.pid);
-      child.on('exit', () => this.procs?.untrack(child?.pid));
       req.signal.addEventListener('abort', stop, { once: true });
-      child.stderr!.setEncoding('utf8');
-      child.stderr!.on('data', (s: string) => {
-        stderr.push(s);
-        if (stderr.length > 50) stderr.shift();
-      });
-      child.stdin!.on('error', () => undefined); // the process may exit before reading everything
-
-      // One user message, with any small images first. Input stays open until the result, like the Agent SDK.
-      const images = (req.attachments || []).filter(inlineImage);
-      const content: any[] = images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: fs.readFileSync(f.path).toString('base64') } }));
-      content.push({ type: 'text', text: req.prompt });
-      child.stdin!.write(JSON.stringify({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }) + '\n');
-
-      const exited = new Promise<number | null>((resolve) => {
-        child!.on('error', (e) => {
-          errorText = friendlySpawnError(e);
-          resolve(null);
-        });
-        child!.on('close', (code) => resolve(code));
-      });
-      const lines = readline.createInterface({ input: child.stdout! });
-      for await (const line of lines) {
-        if (!line.trim()) continue;
-        let m: any;
-        try {
-          m = JSON.parse(line);
-        } catch {
-          continue;
-        }
+      proc.onMessage = (m) => {
+        heard = true;
         if (typeof m.session_id === 'string' && m.session_id) sessionId = m.session_id;
         timing.saw(m);
+        // Work that goes on after the turn (a background command, a subagent, a schedule) ends with the process, as before.
+        if (m.type === 'assistant') for (const b of m.message?.content || []) if (b?.type === 'tool_use' && outlivesTurn(b.name, b.input || {})) background = true;
         // "You've hit your limit" and "Please run /login" aren't replies: the app says them itself, with a card.
         if (m.type === 'assistant' && m.error === 'authentication_failed') signIn = true;
         if (!(m.type === 'assistant' && (m.error === 'rate_limit' || m.error === 'authentication_failed'))) forwardMessage(m, req);
         if (m.type === 'rate_limit_event') req.onRateLimit?.(m.rate_limit_info);
         if (m.type === 'result') {
           gotResult = true;
-          child.stdin!.end();
           if (m.subtype !== 'success') errorText = 'The run stopped: ' + String(m.subtype).replace(/_/g, ' ');
           if (m.subtype !== 'success' && lostSession(m)) lost = true;
           else if (m.is_error) {
             if (isSignInError(String(m.result || ''))) signIn = true;
             errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
           }
+          ended();
         }
+      };
+      void proc.exited.then(() => ended());
+
+      // One user message, with any small images first. Input stays open until the result, like the Agent SDK.
+      const images = (req.attachments || []).filter(inlineImage);
+      const content: any[] = images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: fs.readFileSync(f.path).toString('base64') } }));
+      content.push({ type: 'text', text: req.prompt });
+      proc.send({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+
+      await resulted;
+      keep = !!this.pool && !!key && gotResult && !errorText && !lost && !signIn && !background && !req.signal.aborted && !!sessionId && proc.alive();
+      let code: number | null = null;
+      if (!keep) {
+        // Not kept: input ends, and Claude Code finishes and exits as it always did.
+        child.stdin!.end();
+        code = await proc.exited;
       }
-      const code = await exited;
       if (req.signal.aborted) return { sessionId, error: 'Stopped' };
       if (lost) return { lost: true, error: errorText };
       if (signIn) return { sessionId, error: SIGN_IN_HINT, signIn: true };
+      if (!errorText) errorText = proc.spawnError;
       if (errorText) return { sessionId, error: errorText };
-      const said = stderr.join('') || `Claude Code exited (code ${code}).`;
+      // The kept Claude Code stopped before it said anything: a new one takes the turn, as if none was kept.
+      if (!gotResult && warm && !heard) return COLD;
+      const said = proc.stderr.join('') || `Claude Code exited (code ${code}).`;
       if (!gotResult) return { sessionId, error: friendlyError(said), ...(isSignInError(said) ? { signIn: true } : {}) };
       return { sessionId };
     } finally {
       timing.end();
       if (killTimer) clearTimeout(killTimer);
       req.signal.removeEventListener('abort', stop);
-      if (child && child.exitCode === null) killTree(child);
-      turn.close();
-      // These files carry the turn's key: cleared on every system, even when Windows holds them a moment longer (clearTemp).
-      if (argDir) clearTemp(argDir);
+      if (keep && sessionId) {
+        proc.park();
+        this.pool!.keep('claude-code:' + sessionId, key, proc);
+      } else proc.dispose();
     }
+  }
+}
+
+const COLD = Symbol('cold');
+
+/** Tools whose work goes on after the turn: a process running them is never kept (bg-checkins.ts looks after it). */
+function outlivesTurn(name: string, input: Record<string, unknown>): boolean {
+  return !!nativeBackground(name, input) || ['CronCreate', 'ScheduleWakeup', 'RemoteTrigger'].includes(name);
+}
+
+/** Messages that mean Claude Code is working: heard between turns, it is working on its own, and is stopped. */
+const WORKING = new Set(['assistant', 'user', 'stream_event', 'result']);
+
+/**
+ * Your Claude Code running one session, reading user messages from stdin (`--input-format stream-json`), so one
+ * process can take several turns (warm-pool.ts). Its tools endpoint and argument files live as long as it does.
+ */
+class ClaudeProcess implements Warm {
+  readonly stderr: string[] = [];
+  readonly exited: Promise<number | null>;
+  spawnError = '';
+  /** The turn running now. Between turns nobody listens. */
+  onMessage: ((m: any) => void) | null = null;
+  private done = false;
+
+  constructor(
+    readonly child: ChildProcess,
+    readonly tools: TurnEndpoint,
+    private argDir?: string,
+  ) {
+    child.stderr!.setEncoding('utf8');
+    child.stderr!.on('data', (s: string) => {
+      this.stderr.push(s);
+      if (this.stderr.length > 50) this.stderr.shift();
+    });
+    child.stdin!.on('error', () => undefined); // the process may exit before reading everything
+    this.exited = new Promise((resolve) => {
+      child.on('error', (e) => {
+        this.spawnError = friendlySpawnError(e);
+        resolve(null);
+      });
+      child.on('close', (code) => resolve(code));
+    });
+    readline.createInterface({ input: child.stdout! }).on('line', (line) => {
+      if (!line.trim()) return;
+      let m: any;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (this.onMessage) this.onMessage(m);
+      else if (WORKING.has(m?.type)) this.dispose();
+    });
+  }
+
+  send(m: object) {
+    this.child.stdin!.write(JSON.stringify(m) + '\n');
+  }
+
+  alive() {
+    return !this.done && running(this.child) && this.child.stdin!.writable;
+  }
+
+  /** Between turns: nobody listens, and the app's tools answer that the turn has ended. */
+  park() {
+    this.onMessage = null;
+    this.tools.idle();
+  }
+
+  dispose() {
+    if (this.done) return;
+    this.done = true;
+    this.onMessage = null;
+    this.child.stdin!.end();
+    if (this.child.exitCode === null) killTree(this.child);
+    this.tools.close();
+    // These files carry the turn's key: cleared on every system, even when Windows holds them a moment longer (clearTemp).
+    if (this.argDir) clearTemp(this.argDir);
   }
 }
 

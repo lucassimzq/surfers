@@ -158,6 +158,8 @@ export function toolPrint(tools: ToolSpec[]): unknown {
  */
 export class TurnRelay<H> {
   cur: H | null = null;
+  /** Hears what comes between turns (WarmRpc stops a program that starts working on its own). */
+  idle?: (method: string, params: any, question: boolean) => void;
 }
 
 /** A child process is still running. */
@@ -174,8 +176,12 @@ export interface RpcTurn {
 /** RpcProcess handlers that pass everything to the relay's current turn. Between turns a question is refused. */
 export function relayOptions(relay: TurnRelay<RpcTurn>): Pick<RpcOptions, 'onNotification' | 'onRequest'> {
   return {
-    onNotification: (method, params) => relay.cur?.onNotification(method, params),
-    onRequest: (method, params) => (relay.cur ? relay.cur.onRequest(method, params) : Promise.reject(new RpcError('No turn is running.', -32603))),
+    onNotification: (method, params) => (relay.cur ? relay.cur.onNotification(method, params) : relay.idle?.(method, params, false)),
+    onRequest: (method, params) => {
+      if (relay.cur) return relay.cur.onRequest(method, params);
+      relay.idle?.(method, params, true);
+      return Promise.reject(new RpcError('No turn is running.', -32603));
+    },
   };
 }
 
@@ -189,7 +195,13 @@ export class WarmRpc<S = unknown> implements Warm {
     readonly rpc: RpcProcess,
     readonly tools: TurnEndpoint,
     readonly relay: TurnRelay<RpcTurn>,
-  ) {}
+    /** Notifications that mean it is working. Heard between turns (or any question), it is stopped. */
+    working: (method: string, params: any) => boolean = () => false,
+  ) {
+    relay.idle = (method, params, question) => {
+      if (question || working(method, params)) this.dispose();
+    };
+  }
 
   get exited() {
     return this.rpc.exited;

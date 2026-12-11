@@ -232,7 +232,7 @@ export class CodexEngine implements Engine {
       if (!rpc) {
         rpc = await this.open(codexConfig(req, turnTools), req.cwd, relayOptions(relay), req.env);
         timing.spawned();
-        entry = new WarmRpc(rpc, turnTools, relay);
+        entry = new WarmRpc(rpc, turnTools, relay, (method) => method === 'turn/started' || method.startsWith('item/'));
 
         // How it's paid for: your ChatGPT plan when Codex is signed in, else your API key.
         const acct = await rpc.request('account/read', {}, 30_000).catch(() => null);

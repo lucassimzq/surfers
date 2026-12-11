@@ -367,7 +367,7 @@ export class AcpEngine implements Engine {
         const opened = await this.open(req, req.cwd, relayOptions(relay));
         rpc = opened.rpc;
         timing.spawned();
-        entry = new WarmRpc(rpc, turnTools, relay);
+        entry = new WarmRpc(rpc, turnTools, relay, (method, p) => method === 'session/update' && ['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(p?.update?.sessionUpdate));
         caps = opened.init?.agentCapabilities || {};
         const mcpServers = acpMcpServers(turnTools, req.mcpServers, caps.mcpCapabilities);
         const auto = req.role === 'task' && req.permissionMode === 'auto';

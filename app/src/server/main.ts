@@ -1,5 +1,6 @@
 import './legacy-env.js';
 import { AgentProcesses } from './agent-processes.js';
+import { WarmPool } from './warm-pool.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -145,14 +146,20 @@ export async function startApp(opts: AppOptions = {}) {
   const fx = opts.fetch || fetch;
   const fakeMode = opts.engine ? opts.engine.kind === 'fake' : process.env.SURFERS_ENGINE === 'fake';
   const openai = new OpenAIImages(dataDir, secrets, fx, fakeMode);
+  // A session's AI program stays open for its next turn (warm-pool.ts). Not on Windows: an open program keeps its
+  // task's folder from being removed there.
+  const warm = new WarmPool();
+  const kept = isWin ? undefined : warm;
   // The main agents. Claude runs through the Agent SDK or your Claude Code; the others through their makers' own programs.
-  const codexEngine = new CodexEngine(openai, turnTools, procs);
+  const codexEngine = new CodexEngine(openai, turnTools, procs, kept);
   // Missing programs the Connect sheet installs: Gemini CLI into the app's folder, Claude Code and Grok Build with their makers' scripts.
   const installs = new ProgramInstalls(dataDir, {
     fx,
     fake: fakeMode,
     find: (a) => (a === 'claude' ? findClaude() : findProgram(a)),
     onChange: (a) => {
+      // A program was installed or updated: the kept ones are the old version.
+      warm.clear();
       forgetProgram(a === 'antigravity' ? 'agy' : a);
       if (a === 'claude') {
         ccStatus = null;
@@ -164,18 +171,18 @@ export async function startApp(opts: AppOptions = {}) {
       tell('agents');
     },
   });
-  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir, signedIn: async () => grokPlanSignedIn(await findProgram('grok'), true) }, turnTools, procs);
+  const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir, signedIn: async () => grokPlanSignedIn(await findProgram('grok'), true) }, turnTools, procs, kept);
   // Your own Gemini CLI first; else the copy the app installed.
-  const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
+  const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs, kept);
   // Antigravity: your own agy first; else the copy the app installed. It runs on your Google AI plan when signed in.
-  const antigravityEngine = new AcpEngine({ agent: 'antigravity', find: async () => (await findProgram('agy')) || installs.ownAgy(), dataDir, signedIn: () => agySignedIn() }, turnTools, procs);
+  const antigravityEngine = new AcpEngine({ agent: 'antigravity', find: async () => (await findProgram('agy')) || installs.ownAgy(), dataDir, signedIn: () => agySignedIn() }, turnTools, procs, kept);
   // Set once the Claude Code finder below exists.
   let sdkClaudePath: () => Promise<string | undefined> = async () => undefined;
   const engine =
     opts.engine ||
     (fakeMode
       ? new FakeEngine()
-      : new AgentRouter({ claude: new ClaudeEngine(new SdkEngine(procs, () => sdkClaudePath()), new CliEngine(turnTools, undefined, procs)), codex: codexEngine, grok: grokEngine, gemini: geminiEngine, antigravity: antigravityEngine }));
+      : new AgentRouter({ claude: new ClaudeEngine(new SdkEngine(procs, () => sdkClaudePath()), new CliEngine(turnTools, undefined, procs, kept)), codex: codexEngine, grok: grokEngine, gemini: geminiEngine, antigravity: antigravityEngine }));
   const logins: { bitbucket?: string } = {};
   const orch = new Orchestrator(store, engine, secrets, fx);
   orch.gh = 'gh' in opts ? opts.gh : ghRunner();
@@ -997,6 +1004,7 @@ export async function startApp(opts: AppOptions = {}) {
         if (openai.signingIn) openai.cancelSignIn();
         else {
           agents.signedOut('codex');
+          warm.clear();
           await openai.signOut();
           void agents.one('codex').catch(() => undefined);
           void usage.refresh('codex', true);
@@ -1079,6 +1087,8 @@ export async function startApp(opts: AppOptions = {}) {
       async (m) => {
         if (m[1] === 'codex' && openai.signingIn) openai.cancelSignIn();
         else if (!agents.cancelSignIn(m[1] as 'grok')) {
+          // Kept programs still have the sign-in they started with.
+          warm.clear();
           await agents.signOut(m[1] as 'grok');
           if (m[1] === 'codex' || m[1] === 'antigravity') void usage.refresh(m[1], true);
         }
@@ -1955,6 +1965,7 @@ export async function startApp(opts: AppOptions = {}) {
     claudeUpdates.stop();
     appUpdates.stop();
     // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
+    warm.clear();
     procs.stopAll();
     relayLink.stop();
     githubSignIn.cancel();
