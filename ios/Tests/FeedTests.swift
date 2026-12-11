@@ -39,6 +39,20 @@ final class FeedTests: XCTestCase {
         XCTAssertNil(Feed.sender(m[1]))
     }
 
+    /// A hand-off (hand_to_crew) decodes its kind and tasks; one waiting in a bot chat waits for you.
+    func testCrewHandOffDecodesAndWaitsForYou() throws {
+        let m = try msgs(#"""
+        [{"id":"h1","projectId":"jobs","role":"talk","text":"Handed to Job Applier: Apply","at":0,
+          "talk":{"id":"talk_2","kind":"hand","side":"asker","fromId":"jobs","fromName":"Job Searcher","toId":"apply","toName":"Job Applier","ask":"Apply","state":"waiting"}},
+         {"id":"h2","projectId":"apply","role":"talk","text":"Job Searcher handed over: Apply","at":0,
+          "talk":{"id":"talk_2","kind":"hand","side":"asked","fromId":"jobs","fromName":"Job Searcher","toId":"apply","toName":"Job Applier","ask":"Apply","state":"working","taskIds":["t1"]}}]
+        """#)
+        XCTAssertEqual(m[0].talk?.isHand, true)
+        XCTAssertEqual(m[0].talk?.waitsForYou, true)
+        XCTAssertEqual(m[1].talk?.taskIds, ["t1"])
+        XCTAssertEqual(m[1].talk?.waitsForYou, false)
+    }
+
     func testCountsTakeOneArtifactPerTitle() throws {
         let task = try JSONDecoder().decode(AgentTask.self, from: Data(#"{"id":"t","projectId":"p","title":"T","brief":"","model":"","effort":"medium","status":"working","busy":true,"line":"","createdAt":1,"updatedAt":1,"checklist":[{"text":"a","done":true},{"text":"b","done":false}]}"#.utf8))
         let m = try msgs(#"""

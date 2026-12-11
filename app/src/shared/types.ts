@@ -352,6 +352,8 @@ export interface Question {
   step?: boolean;
   /** For kind 'error': the task stopped because this AI's sign-in expired (or its key was refused). The card offers Sign in. */
   signIn?: AgentId;
+  /** For kind 'question': the task asks your OK to hand work to another crew (hand_to_crew): that talk's id. */
+  talkId?: string;
 }
 
 // ---------- forms ----------
@@ -784,9 +786,23 @@ export interface CrewTalk {
   toId: string;
   toName: string;
   ask: string;
+  /** The answer; for kind 'hand', the result once it is done (the asked crew's reply, or its task's summary). */
   answer?: string;
-  state: 'asking' | 'answered' | 'failed';
+  /**
+   * 'asking' → 'answered' or 'failed' for a question. For kind 'hand': 'waiting' (for your OK, in the asking chat
+   * only) → 'sent' → 'working' → 'done', or 'declined' (you said not now), or 'failed' (it stopped).
+   */
+  state: 'asking' | 'answered' | 'failed' | 'waiting' | 'sent' | 'working' | 'done' | 'declined';
   doneAt?: number;
+  /**
+   * 'hand': the crew handed real work to the other crew (hand_to_crew), not a question. Its lead gets a turn with
+   * the request and works in its own chat; the result goes back to the asking crew. Missing on questions.
+   */
+  kind?: 'hand';
+  /** For kind 'hand': the tasks the other crew started (or sent it to) for this work. Done when they all finish. */
+  taskIds?: string[];
+  /** For kind 'hand': the crew this request passed through, first asker first, so it never goes round in a circle. */
+  chain?: string[];
 }
 
 // ---------- groups ----------
@@ -906,6 +922,11 @@ export interface HeldHandoff {
   /** The task's 'Passed to …' line, which shows the wait. */
   messageId: string;
   at: number;
+  /**
+   * Work another crew handed over (hand_to_crew): the talk's id. Then taskId is the asking crew's task (or empty),
+   * title is the asking crew's name, and messageId is the talk card in this crew's chat.
+   */
+  talkId?: string;
 }
 
 /** An artifact in the chat. The window and the phone open a new one by themselves. */

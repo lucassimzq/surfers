@@ -3234,9 +3234,14 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .talk-state { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink3); }
 .talk-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--add); }
 .talk-state.asking .talk-dot { background: var(--work); animation: talk-pulse 1.2s ease-in-out infinite; }
-.talk-state.failed .talk-dot { background: var(--ink3); }
+.talk-state.failed .talk-dot, .talk-state.declined .talk-dot { background: var(--ink3); }
+.talk-state.waiting .talk-dot { background: var(--signal); }
+.talk-state.sent .talk-dot { background: var(--work); }
+.talk-state.working .talk-dot { background: var(--work); animation: talk-pulse 1.2s ease-in-out infinite; }
 @keyframes talk-pulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { .talk-state.asking .talk-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .talk-state.asking .talk-dot, .talk-state.working .talk-dot { animation: none; } }
+.talk-result { margin: -2px 12px 9px 54px; font-size: 13px; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk-decide { padding: 0 12px 10px 54px; }
 .talk-b { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 12px; box-shadow: inset 0 1px 0 var(--line); font-size: 13px; }
 .talk-line { display: flex; gap: 8px; align-items: flex-start; }
 .talk-line > :first-child { flex: none; margin-top: 1px; }

@@ -313,7 +313,17 @@ export function crewRules(self: Project, all: Project[]): string {
 Your crew (the owner's other bots, each with its own chat, memory, files and Apps):
 ${others.map(memberLine).join('\n')}
 - When the owner tags one (like @${others[0].name}), or what you need probably lives with one of them (the owner's background, their results, work in their area), call ask_crew with their name and a clear question before asking the owner. They answer from what they know; they don't do work for you. Ask the owner only for what nobody in the crew knows.
-- One clear question per call, with what they need to understand it. Use their answer, and say in a few words where it came from (like "From Job Searcher:"). Never thank them or chat with them.`;
+- One clear question per call, with what they need to understand it. Use their answer, and say in a few words where it came from (like "From Job Searcher:"). Never thank them or chat with them.
+- ask_crew is for a question. When work you found or made should be done by one of them (their job, not yours), call hand_to_crew instead of telling the owner to pass it on.`;
+}
+
+/**
+ * The turn a crew's lead gets for work another crew handed it (hand_to_crew), once the owner OK'd it. It works on
+ * it as on any request from the owner; what it says (or its task's summary) goes back to the crew that asked.
+ */
+export function crewHandMessage(from: Pick<Project, 'name'>, request: string): string {
+  const end = (x: string) => (/[.!?]$/.test(x) ? x : x + '.');
+  return `[work from ${from.name}] ${from.name}, another bot of the owner, hands you this with the owner's OK: ${end(request)}\nDo it as if the owner asked you: start a task when it needs one. The result goes back to ${from.name} by itself: your reply when you do it here (end with the result in a few plain lines), or your task's summary. Don't hand it back to ${from.name}.`;
 }
 
 /**

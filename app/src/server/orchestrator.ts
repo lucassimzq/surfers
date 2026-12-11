@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, CrewNews, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, CardSent, CrewNews, CrewTalk, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
 import { SkillLibrary } from './skills.js';
@@ -36,7 +36,7 @@ import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } fro
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
 import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
-import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
+import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewHandMessage, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
@@ -99,6 +99,13 @@ const CREW_READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS'];
 /** How many questions one chat or task may put to the crew in CREW_ASK_WINDOW, so bots don't go round in circles. */
 const CREW_ASK_LIMIT = 6;
 const CREW_ASK_WINDOW = 30 * 60_000;
+/** How many times one chat or task may hand work to the crew (hand_to_crew) in CREW_ASK_WINDOW. */
+const CREW_HAND_LIMIT = 3;
+/** The answers on the card that asks the owner's OK to hand work to another crew. */
+const SEND_IT = 'Send it';
+const NOT_NOW = 'Not now';
+/** The owner's words say yes to a card that waits on their OK. */
+const saysYes = (s: string) => /^\s*(yes|yeah|yep|ok|okay|sure|send( it)?|go( ahead)?|do it|please do)\b/i.test(s);
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS'];
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 const ALLOW_FOR_TASK = 'Allow for this task';
@@ -112,6 +119,8 @@ const NO_ANSWER = 'No answer came.';
 type Waiter = { questionId: string; resolve: (answer: string) => void };
 /** A lead turn for a request a task passed on (hand_to_lead): the task, and what the lead did so far. */
 type HandoffTurn = { task: Task; started: Task[]; sentBack: boolean; replied: boolean };
+/** A lead turn for work another crew handed over (hand_to_crew): the talk, the tasks it started or sent it to, its replies. */
+type CrewHandTurn = { talkId: string; started: Task[]; replies: Message[] };
 
 /** Where show_artifact puts its card: the chat (a lead or a task), and the group an App made there belongs to. */
 type ArtifactWhere = { projectId: string; taskId?: string; groupId?: string };
@@ -153,6 +162,8 @@ export class Orchestrator {
   private halted = new Map<string, 'stopped' | 'deleted' | 'interjected'>();
   /** Per project, the lead turn running now for a request a task passed on, and what the lead did about it so far. */
   private handoffs = new Map<string, HandoffTurn>();
+  /** Per project, the lead turn running now for work another crew handed it (hand_to_crew), and what it did so far. */
+  private crewHands = new Map<string, CrewHandTurn>();
   /** Thread tasks a bot asked something with ask_bot: the asking bots hear the answer when the turn ends. */
   private askedBy = new Map<string, string[]>();
   /** The models your latest message in each thread picked (words and taps), for the bots it wakes, by thread id. */
@@ -425,6 +436,12 @@ export class Orchestrator {
     }
     // A crew's question still waiting on an answer when the app quit gets none now.
     for (const m of this.data.messages) if (m.talk?.state === 'asking') m.talk = { ...m.talk, state: 'failed', doneAt: m.at };
+    // Work handed to a crew whose turn on it was cut off (not waiting for its AI, no task carrying it) won't finish now.
+    const held = new Set(this.data.projects.flatMap((p) => (p.heldHandoffs || []).map((h) => h.talkId)));
+    for (const m of this.data.messages) {
+      const k = m.talk;
+      if (k?.kind === 'hand' && (k.state === 'sent' || k.state === 'working') && !k.taskIds?.length && !held.has(k.id)) m.talk = { ...k, state: 'failed', doneAt: Date.now() };
+    }
     // Queued follow-ups left over from a previous launch stay visible in the tray, paused until you resume or send them.
     for (const q of this.data.queued || []) {
       if (q.kind === 'next' && !q.paused) q.paused = true;
@@ -948,6 +965,11 @@ export class Orchestrator {
       const h = held[i];
       this.unwait(h);
       this.store.changed();
+      // Work another crew handed over: a turn of its own, as when it first came.
+      if (h.talkId) {
+        await this.leadTurn(p, h.text, [], undefined, [], h);
+        continue;
+      }
       const from = this.data.tasks.find((t) => t.id === h.taskId);
       // Its task was deleted since: the lead hears it as news with its next turn.
       if (!from) p.pending.push(h.text);
@@ -972,6 +994,8 @@ export class Orchestrator {
   /** Keeps a request a task passed on until the lead's AI can take it, with the block card saying why. */
   private holdHandoff(p: Project, h: HeldHandoff, b: AgentBlock) {
     (p.heldHandoffs ||= []).push(h);
+    // Work another crew handed over reads as sent (not working) while it waits.
+    if (h.talkId) this.setHand(h.talkId, { state: 'sent' });
     this.block(p, b);
   }
 
@@ -1056,6 +1080,8 @@ export class Orchestrator {
       p.leadStep = '';
       if (this.data.projects.includes(p)) this.addMessage({ projectId: p.id, role: 'system', text: 'It stopped: ' + (e as Error).message });
       this.handoffs.delete(p.id);
+      this.crewHands.delete(p.id);
+      if (held?.talkId) this.finishHand(held.talkId, undefined, 'it stopped: ' + (e as Error).message);
       this.store.changed();
     }
   }
@@ -1067,6 +1093,12 @@ export class Orchestrator {
     const again: HeldHandoff | undefined = held || (from ? { taskId: from.id, title: from.title, text, messageId: this.passedLine(from)?.id || '', at: Date.now() } : undefined);
     if (handoff) this.handoffs.set(p.id, handoff);
     else this.handoffs.delete(p.id);
+    // Work another crew handed over (hand_to_crew): the tasks this turn starts for it and what it says go back to them.
+    const hand: CrewHandTurn | undefined = held?.talkId ? { talkId: held.talkId, started: [], replies: [] } : undefined;
+    if (hand) {
+      this.crewHands.set(p.id, hand);
+      this.setHand(hand.talkId, { state: 'working' });
+    } else this.crewHands.delete(p.id);
     for (const m of delivered) m.delivery = 'read';
     p.leadBusy = true;
     p.leadStep = '';
@@ -1100,7 +1132,7 @@ export class Orchestrator {
       model: p.model,
       effort: p.effort,
       system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.handToCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: await this.secrets.get('claude'),
@@ -1119,6 +1151,7 @@ export class Orchestrator {
       onText: (t) => {
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
+        hand?.replies.push(answer);
         notes.text(answer);
         // The sidebar line waits for the answer: until a step or the turn's end, this may still be a progress note.
         if (canBeNote(t)) p.lastActivity = Date.now();
@@ -1164,11 +1197,13 @@ export class Orchestrator {
     else if (!res.error && !halted) this.agents?.signInWorked(agent);
     const limit = res.error && !halted && !signIn ? planLimit(res.error) : null;
     this.handoffs.delete(p.id);
+    this.crewHands.delete(p.id);
     if (handoff && !limit && !signIn) this.handoffDone(p, handoff);
-    if (handoff && signIn && again) {
+    if (hand && !limit && !signIn) this.handTurnDone(hand, halted ? 'it was stopped' : res.error);
+    if ((handoff || hand) && signIn && again) {
       // The request waits until you've signed in again (Try again) or run the lead on another AI.
       this.holdHandoff(p, again, { agent, why: 'signin' });
-    } else if (handoff && limit && again) {
+    } else if ((handoff || hand) && limit && again) {
       // Out of plan usage before it could act: the request waits and goes by itself at the reset, or on another AI.
       this.holdHandoff(p, again, { agent, why: 'limit', resetAt: limit.resetAt || this.usage?.limited(agent) });
     } else if (halted === 'stopped') {
@@ -1195,7 +1230,7 @@ export class Orchestrator {
     } else if (res.error && !halted) {
       // Turn failed: keep the message so Try again or switching to another AI resends it cleanly.
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
-      if (last && !handoff) {
+      if (last && !handoff && !hand) {
         last.waiting = true;
         last.delivery = 'queued';
         this.block(p, { agent, why: 'error', error: res.error });
@@ -1270,6 +1305,7 @@ export class Orchestrator {
           const asked = a.effort ? ALL_EFFORTS.find((e) => e.id === a.effort || e.label.toLowerCase() === String(a.effort).toLowerCase())?.id : undefined;
           const effortNote = asked && asked !== t.effort ? ` ${modelName(t.agent, t.model, this.modelsFor(t.agent || 'claude'))} doesn't offer ${effortLabel(asked as Effort)}, so it runs at ${effortLabel(t.effort)}: say so.` : '';
           h?.started.push(t);
+          this.crewHands.get(p.id)?.started.push(t);
           return `Started "${t.title}" (${t.id}) on ${(t.agent || 'claude') === 'claude' ? '' : AGENTS[t.agent!].label + ' '}${modelName(t.agent, t.model, this.modelsFor(t.agent || 'claude'))}, ${effortLabel(t.effort)}.${att.ok.length ? ` Memory attached: ${att.ok.join(', ')}.` : ''}${att.missing.length ? ` Not in memory, left out: ${att.missing.join(', ')}.` : ''}${effortNote}`;
         },
       },
@@ -1289,6 +1325,9 @@ export class Orchestrator {
           const was = t.status;
           const h = this.handoffs.get(p.id);
           if (h?.task.id === t.id) h.sentBack = true;
+          // Work another crew handed over, sent on to a task it has: that task's summary goes back to them.
+          const ch = this.crewHands.get(p.id);
+          if (ch && !ch.started.includes(t)) ch.started.push(t);
           // Signed with the crew member's name, as the Mac shows it (older saved ones say "From the lead").
           this.sendTask(t.id, a.text, 'From ' + p.name);
           // Sent back to the task that passed the request on: you're in that task, so the lead chat needs no card.
@@ -2534,7 +2573,7 @@ export class Orchestrator {
               run: async (a: { bot: string; ask: string }) => this.askBot(t, a.bot, a.ask),
             } satisfies ToolSpec,
           ]
-        : [this.askCrewTool(this.store.project(t.projectId), { taskId: t.id })]),
+        : [this.askCrewTool(this.store.project(t.projectId), { taskId: t.id }), this.handToCrewTool(this.store.project(t.projectId), { taskId: t.id })]),
     ];
   }
 
@@ -2804,6 +2843,7 @@ export class Orchestrator {
     this.store.changed();
     this.checkScheduled();
     if (t.inPlace) this.startWaiting();
+    this.handProgress(t);
   }
 
   /**
@@ -3166,6 +3206,11 @@ export class Orchestrator {
       }
       const prompt = /^The app was closed/.test(q.text) ? 'The app was closed partway through your last turn, so it stopped. Continue where you stopped.' : q.text.startsWith(NO_OPTIONS_CARD) ? NO_OPTIONS_PROMPT : 'Continue where you stopped.';
       this.queueTurn(t, () => this.taskTurn(t, prompt, [], msg ? [msg] : []));
+    } else if (q.kind === 'question' && q.talkId) {
+      // The OK to hand work to another crew, after the turn that asked it ended: the app does what the owner said.
+      const card = this.handCard(q.talkId);
+      const said = card ? this.decideHand(card, saysYes(answer)) : 'That hand-over is gone.';
+      this.queueTurn(t, () => this.taskTurn(t, `Earlier you asked the owner's OK to hand work to the crew. That turn ended before the answer came. ${said}`, files, msg ? [msg] : []));
     } else if (q.kind === 'question') {
       // Nobody is waiting for this answer (the app was closed after the task asked, or the call that asked dropped):
       // it starts a new turn instead.
@@ -3211,6 +3256,15 @@ export class Orchestrator {
       this.markDone(t, (t.line || '').replace(/[.!]+$/, '').trim() || 'Marked resolved', true);
       return;
     }
+    this.resumeTask(t, text, files, [msg]);
+  }
+
+  /**
+   * A task that isn't running takes a new turn on text: a Ready or Resolved one gets its copy back first, as when you
+   * write to it. msgs are the chat messages that turn delivers.
+   */
+  private resumeTask(t: Task, text: string, files: AttachedFile[], msgs: Message[]) {
+    const w = this.waiters.get(t.id);
     if (t.settled && t.status === 'ready') {
       // A follow-up on merged or finished work: its copy comes back (a new branch from the latest base when its work
       // was merged) and the same session carries on. Only a question brings it back to how it was (backToReady).
@@ -3222,7 +3276,7 @@ export class Orchestrator {
       this.store.changed();
       this.queueTurn(t, async () => {
         const note = await this.reopen(t, true);
-        await this.taskTurn(t, note + text + attachmentNote(files), files, [msg]);
+        await this.taskTurn(t, note + text + attachmentNote(files), files, msgs);
       });
       return;
     }
@@ -3239,7 +3293,7 @@ export class Orchestrator {
       this.store.changed();
       this.queueTurn(t, async () => {
         const note = await this.reopen(t);
-        await this.taskTurn(t, note + text + attachmentNote(files), files, [msg]);
+        await this.taskTurn(t, note + text + attachmentNote(files), files, msgs);
       });
       return;
     }
@@ -3249,7 +3303,7 @@ export class Orchestrator {
     // A form you haven't sent stays open, so the task still needs you.
     if (t.question?.kind !== 'form') t.status = 'working';
     this.store.changed();
-    this.queueTurn(t, () => this.taskTurn(t, text + attachmentNote(files), files, [msg]));
+    this.queueTurn(t, () => this.taskTurn(t, text + attachmentNote(files), files, msgs));
   }
 
   /**
@@ -4622,6 +4676,7 @@ export class Orchestrator {
     this.checkScheduled();
     this.startWaiting();
     if (t.threadId) this.settleThread(t.threadId);
+    this.handProgress(t);
   }
 
   /** A task ended: its copies go, after its work is saved on its branch. Merged branches go too, unless you keep them. */
@@ -5868,12 +5923,18 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   }
 
   /** One crew asks another: both chats get the talk, the asked bot answers in one turn, the answer goes back as the tool's result. */
-  private async askCrew(asker: Project, where: { taskId?: string }, name: string, question: string): Promise<string> {
+  /** The crew member a bot named (exactly, or by the start of its name), or why there is none. */
+  private crewNamed(asker: Project, name: string): Project | string {
     const norm = (x: string) => x.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
     const want = norm(String(name || '').replace(/^@/, ''));
     const others = this.data.projects.filter((b) => b.id !== asker.id);
     const target = want ? this.data.projects.find((b) => norm(b.name) === want) || others.find((b) => norm(b.name).startsWith(want)) : undefined;
-    if (!target) return `No bot called "${name}" in the crew. The crew: ${others.map((b) => b.name).join(', ') || 'nobody else yet'}.`;
+    return target || `No bot called "${name}" in the crew. The crew: ${others.map((b) => b.name).join(', ') || 'nobody else yet'}.`;
+  }
+
+  private async askCrew(asker: Project, where: { taskId?: string }, name: string, question: string): Promise<string> {
+    const target = this.crewNamed(asker, name);
+    if (typeof target === 'string') return target;
     if (target.id === asker.id) return 'That is you. Answer it yourself.';
     const ask = String(question || '').trim();
     if (!ask) return 'Say what you want to know.';
@@ -5955,6 +6016,226 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       size += line.length;
     }
     return lines.join('\n');
+  }
+
+  // ---------- crew hand-offs ----------
+  //
+  // A bot hands real work to another bot (hand_to_crew), from its chat or a task. Unless your latest message asked
+  // for it, you OK it first: a card in a bot chat, a question in a task. Then the other bot's lead gets a turn with the
+  // request (waiting, like a task's hand_to_lead, while its AI can't take one), works in its own chat, and its reply
+  // or its tasks' summaries go back to the bot that asked, which carries on. One talk card in each chat shows how it goes.
+
+  private handToCrewTool(p: Project, where: { taskId?: string }): ToolSpec {
+    return {
+      name: 'hand_to_crew',
+      description:
+        "Hand real work to another bot in the owner's crew when it is their job, not yours (like jobs you found, for the bot that applies to them). Not for questions: use ask_crew for those. They work on it in their own chat, and their result comes back to you here as a message from the app when it is done. The owner OKs it first, unless their latest message asked for exactly this. Don't hand back work that was handed to you.",
+      shape: {
+        bot: z.string().describe('Their name, as listed under "Your crew"'),
+        request: z.string().describe("The work, with everything they need: they can't see this chat. Like \"Apply to these 3 jobs with the owner's resume (in your files): 1. iOS Engineer at Acme, https://… 2. …\""),
+      },
+      run: async (a: { bot: string; request: string }) => this.handToCrew(p, where, a.bot, a.request),
+    };
+  }
+
+  /** hand_to_crew: checks, the owner's OK (or their message that already asked for it), then the work goes. */
+  private async handToCrew(asker: Project, where: { taskId?: string }, name: string, request: string): Promise<string> {
+    const target = this.crewNamed(asker, name);
+    if (typeof target === 'string') return target;
+    if (target.id === asker.id) return 'That is you. Do it yourself.';
+    const ask = String(request || '').trim();
+    if (!ask) return 'Say what you want them to do.';
+    // Work handed to this bot (or to the task it started for it): handing it on to anyone it came through goes round in a circle.
+    const parent = this.handParent(asker, where);
+    const chain = [...(parent?.chain || []), asker.id];
+    if (chain.includes(target.id))
+      return `Not handed: this work came to you from ${parent?.fromName || target.name}, and handing it to ${target.name} goes round in a circle. Do it yourself, or say in one line what is missing; your reply goes back by itself.`;
+    const here = (m: Message) => m.projectId === asker.id && (m.taskId || undefined) === where.taskId && m.talk?.kind === 'hand' && m.talk.side === 'asker';
+    const mine = this.data.messages.filter(here);
+    const open = mine.find((m) => m.talk!.state === 'waiting' && m.talk!.toId === target.id);
+    const okd = !parent && this.ownerAskedHand(asker, where, target, open);
+    if (open) {
+      if (!okd) return `The card asking the owner's OK to hand this to ${target.name} is already waiting. End your turn; you hear back here.`;
+      // They said yes in words: the waiting card goes, with the newer request.
+      open.talk = { ...open.talk!, ask };
+      return this.decideHand(open, true);
+    }
+    const since = Date.now() - CREW_ASK_WINDOW;
+    const recent = mine.filter((m) => m.at > since).length;
+    if (recent >= CREW_HAND_LIMIT) return `You handed work to the crew ${recent} times here in the last half hour. Do it yourself, or ask the owner.`;
+    const talk: CrewTalk = { id: newId('talk'), kind: 'hand', side: 'asker', fromId: asker.id, fromName: asker.name, toId: target.id, toName: target.name, ask, state: 'waiting', chain };
+    const card = this.addMessage({ projectId: asker.id, ...(where.taskId ? { taskId: where.taskId } : {}), role: 'talk', text: `Handed to ${target.name}: ${ask}`, talk });
+    if (okd) return this.decideHand(card, true);
+    if (where.taskId) {
+      // In a task: the usual question card, and the call waits for the answer.
+      const t = this.store.task(where.taskId);
+      const answer = await this.ask(t, { kind: 'question', text: `Hand this to ${target.name}? ${clip(ask.replace(/\s+/g, ' '), 300)}`, options: [SEND_IT, NOT_NOW], talkId: talk.id });
+      if (answer === NO_ANSWER) return `The owner hasn't answered yet. End your turn; what they say about handing it to ${target.name} comes back to you.`;
+      return card.talk?.state === 'waiting' ? this.decideHand(card, saysYes(answer)) : this.handWords(card);
+    }
+    this.touch(asker, `Wants to hand work to ${target.name}`);
+    this.store.changed();
+    return `The owner sees a card asking their OK to hand this to ${target.name}. End your turn with one short line saying so. You hear back here when ${target.name} is done, or if the owner says not now.`;
+  }
+
+  /** The talk of work handed to this bot that this lead turn (or this task, started for it) works on. */
+  private handParent(asker: Project, where: { taskId?: string }): CrewTalk | undefined {
+    const turn = where.taskId ? undefined : this.crewHands.get(asker.id);
+    for (const m of this.data.messages) {
+      const k = m.talk;
+      if (k?.kind !== 'hand' || k.side !== 'asked' || m.projectId !== asker.id) continue;
+      if (turn ? k.id === turn.talkId : !!where.taskId && !!k.taskIds?.includes(where.taskId)) return k;
+    }
+    return undefined;
+  }
+
+  /**
+   * The owner already asked for this: their latest message in this chat names the other bot (one hand-off per
+   * message), or says yes after the card that waits for their OK.
+   */
+  private ownerAskedHand(asker: Project, where: { taskId?: string }, target: Project, open?: Message): boolean {
+    let last: Message | undefined;
+    for (let i = this.data.messages.length - 1; i >= 0 && !last; i--) {
+      const m = this.data.messages[i];
+      // In a task, a lead's message_task is signed "From <name>: ", never the owner's.
+      if (m.projectId === asker.id && (m.taskId || undefined) === where.taskId && !m.threadId && m.role === 'user' && !/^From [^:]{1,80}: /.test(m.text)) last = m;
+    }
+    if (!last) return false;
+    if (open) return last.at >= open.at && saysYes(last.text);
+    const esc = target.name.replace(/[-_\s]+/g, ' ').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[-_\\s]+');
+    if (!new RegExp(`(^|[^\\p{L}\\p{N}])@?${esc}($|[^\\p{L}\\p{N}])`, 'iu').test(last.text)) return false;
+    return !this.data.messages.some((m) => m.talk?.kind === 'hand' && m.talk.side === 'asker' && m.talk.toId === target.id && m.projectId === asker.id && (m.taskId || undefined) === where.taskId && m.at >= last!.at);
+  }
+
+  /** The card in the asking chat for a hand-off. */
+  private handCard(talkId: string): Message | undefined {
+    return this.data.messages.find((m) => m.talk?.id === talkId && m.talk.side === 'asker');
+  }
+
+  /** Both cards of one hand-off change together. */
+  private setHand(talkId: string, patch: Partial<CrewTalk>) {
+    for (const m of this.data.messages) if (m.talk?.id === talkId) m.talk = { ...m.talk, ...patch };
+    this.store.changed();
+  }
+
+  /** What the asking bot hears about a hand-off that was already decided. */
+  private handWords(card: Message): string {
+    const k = card.talk!;
+    return k.state === 'declined' ? `The owner said not now to handing it to ${k.toName}. Carry on without it.` : `Handed to ${k.toName}. Their result comes back to you here when it is done.`;
+  }
+
+  /**
+   * Send it / Not now on a hand-off card, from a bot chat (Mac or phone). In a task, the card's question is answered
+   * the usual way, so the call that waits on it hears.
+   */
+  answerHand(messageId: string, send: boolean): Message {
+    const card = this.data.messages.find((m) => m.id === messageId && m.talk?.kind === 'hand' && m.talk.side === 'asker');
+    if (!card?.talk) throw new HttpError(404, 'No such card');
+    if (card.talk.state !== 'waiting') throw new HttpError(409, 'Already answered');
+    const t = card.taskId ? this.data.tasks.find((x) => x.id === card.taskId) : undefined;
+    if (t?.question?.talkId === card.talk.id) this.answer(t.id, t.question.id, send ? SEND_IT : NOT_NOW);
+    else this.decideHand(card, send);
+    return card;
+  }
+
+  /** The owner's answer on a hand-off: it goes to the other bot, or not. Returns what the asking bot is told. */
+  private decideHand(card: Message, send: boolean): string {
+    const k = card.talk!;
+    if (k.state !== 'waiting') return this.handWords(card);
+    const asker = this.data.projects.find((p) => p.id === card.projectId);
+    if (!send) {
+      this.setHand(k.id, { state: 'declined', doneAt: Date.now() });
+      // A bot chat's turn ended when it asked: it hears with its next one.
+      if (asker && !card.taskId) asker.pending.push(`The owner said not now to handing "${clip(k.ask, 80)}" to ${k.toName}.`);
+      return this.handWords(card);
+    }
+    const target = this.data.projects.find((p) => p.id === k.toId);
+    if (!target) {
+      this.setHand(k.id, { state: 'failed', doneAt: Date.now() });
+      return `${k.toName} is no longer in the crew. Do it yourself, or tell the owner.`;
+    }
+    this.setHand(k.id, { state: 'sent' });
+    // Quiet in their chat, like a question from the crew: it never counts as unread.
+    const theirs = this.addMessage({ projectId: target.id, role: 'talk', text: `${k.fromName} handed over: ${k.ask}`, talk: { ...card.talk!, side: 'asked' } });
+    const held: HeldHandoff = { taskId: card.taskId || '', title: k.fromName, text: crewHandMessage({ name: k.fromName }, k.ask), messageId: theirs.id, at: Date.now(), talkId: k.id };
+    this.queue('lead:' + target.id, async () => {
+      if (!this.data.projects.includes(target)) return this.finishHand(k.id, undefined, `${k.toName} was removed`);
+      // Its AI can't take turns now (out of usage, signed out): the work waits with the usual card, and goes by itself when it can.
+      const b = await this.leadCant(target);
+      if (b) return this.holdHandoff(target, held, b);
+      if (target.heldHandoffs?.length) {
+        target.heldHandoffs.push(held);
+        return this.release(target);
+      }
+      await this.leadTurn(target, held.text, [], undefined, [], held);
+    });
+    this.store.changed();
+    const agent: AgentId = target.agent || 'claude';
+    const until = this.usage?.limited(agent);
+    const wall = until ? ` (${AGENTS[agent].label}, the AI ${k.toName} runs on, is out of usage until ${resetLabel(until)}, so it starts then)` : '';
+    return `Handed to ${k.toName}${wall}. Tell the owner in one line, then carry on with your own work, or end your turn if you have none. Their result comes back to you here when it is done; don't wait for it or hand it again.`;
+  }
+
+  /** The other bot's turn on handed work ended: its tasks carry on with it, or what it said is the result. */
+  private handTurnDone(hand: CrewHandTurn, why?: string) {
+    const card = this.handCard(hand.talkId);
+    if (!card?.talk || !['sent', 'working'].includes(card.talk.state)) return;
+    if (hand.started.length) {
+      this.setHand(hand.talkId, { state: 'working', taskIds: [...new Set([...(card.talk.taskIds || []), ...hand.started.map((t) => t.id)])] });
+      // A task it sent the work to may be finished already.
+      for (const t of hand.started) if (t.status === 'ready' || t.status === 'done') this.handProgress(t);
+      return;
+    }
+    const said = hand.replies.filter((m) => !m.progress && m.text.trim()).map((m) => m.text.trim()).join('\n\n');
+    if (said) this.finishHand(hand.talkId, said);
+    else this.finishHand(hand.talkId, undefined, why || 'it said nothing');
+  }
+
+  /** A task finished: work handed over that it carried is done once all of its tasks are. */
+  private handProgress(t: Task) {
+    for (const m of this.data.messages) {
+      const k = m.talk;
+      if (k?.kind !== 'hand' || k.side !== 'asker' || k.state !== 'working' || !k.taskIds?.includes(t.id)) continue;
+      const tasks = k.taskIds.map((id) => this.data.tasks.find((x) => x.id === id)).filter((x): x is Task => !!x);
+      if (tasks.some((x) => x.status !== 'ready' && x.status !== 'done')) continue;
+      this.finishHand(k.id, tasks.map((x) => (tasks.length > 1 ? `${x.title}: ` : '') + (x.summary || x.line || 'Finished')).join('\n'));
+    }
+  }
+
+  /** Handed work is over: both cards say how, and the bot that handed it hears the result and carries on. */
+  private finishHand(talkId: string, result?: string, why?: string) {
+    const card = this.handCard(talkId);
+    const k = card?.talk;
+    if (!card || !k || ['done', 'failed', 'declined'].includes(k.state)) return;
+    const what = `the work you handed over ("${clip(k.ask.replace(/\s+/g, ' '), 100)}")`;
+    if (result !== undefined) this.setHand(talkId, { state: 'done', answer: result.slice(0, 4000), doneAt: Date.now() });
+    else this.setHand(talkId, { state: 'failed', doneAt: Date.now() });
+    const notice = result !== undefined ? `${k.toName} finished ${what}. Their result:\n${result.slice(0, 4000)}` : `${k.toName} couldn't finish ${what}${why ? ': ' + why : ''}.`;
+    const asker = this.data.projects.find((p) => p.id === card.projectId);
+    if (!asker) return;
+    if (card.taskId) {
+      const t = this.data.tasks.find((x) => x.id === card.taskId);
+      if (t) this.tellTask(t, notice);
+      return;
+    }
+    // A bot chat gets a turn of its own, unless its AI can't take one now: then it hears with its next.
+    this.queueLead(asker, async () => {
+      if (!this.data.projects.includes(asker)) return;
+      if (await this.leadCant(asker)) return void asker.pending.push(notice);
+      await this.leadTurn(asker, `[from the app] ${notice}\nCarry on with it, and tell the owner what came back in a few words.`);
+    });
+  }
+
+  /** A [from the app] notice for a task, with a turn to read it: after the turn under way, or a new one (reopening it if it finished). */
+  private tellTask(t: Task, notice: string) {
+    (t.notices ||= []).push(notice);
+    this.store.changed();
+    const prompt = 'What you handed to the crew came back (above). Carry on with it.';
+    const wake = () => {
+      if (this.data.tasks.includes(t) && t.notices?.includes(notice) && !this.running(t)) this.resumeTask(t, prompt, [], []);
+    };
+    if (this.running(t)) void (this.chains.get('task:' + t.id) || Promise.resolve()).then(wake);
+    else wake();
   }
 
   // ---------- groups ----------

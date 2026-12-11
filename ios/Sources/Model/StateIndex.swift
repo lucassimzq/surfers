@@ -546,6 +546,10 @@ final class StateIndex {
                         if m.role == "form" && m.form?.status == "open" {
                             f.openFormProjects.insert(m.projectId)
                         }
+                        // A hand-off to another bot waiting for your OK needs you, like a form.
+                        if let talk = m.talk, talk.waitsForYou {
+                            f.openFormProjects.insert(m.projectId)
+                        }
                         if let blk = m.blocked {
                             f.blockedByProject[m.projectId] = blk
                         }

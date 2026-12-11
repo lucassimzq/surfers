@@ -57,6 +57,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/projects\/[\w-]+\/(messages|seen|unread|stop|uploads|retry|computer\/open|queue\/resume|queued)$/],
   // A bot's access card: give it what it asked for, or not now.
   ['POST', /^\/api\/access\/[\w-]+$/],
+  // A bot handing work to another bot: Send it or Not now.
+  ['POST', /^\/api\/talk\/[\w-]+$/],
   // Groups and their threads: make, change, delete, post, answer "keep going?", stop, mark seen.
   ['POST', /^\/api\/groups$/],
   ['PATCH', /^\/api\/groups\/[\w-]+$/],
