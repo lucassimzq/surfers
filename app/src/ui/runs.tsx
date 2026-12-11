@@ -1,6 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Message, Project, Run, RunPhase } from '../shared/types';
+import { agentLabel } from '../shared/types';
 import { updatesLabel } from '../shared/progress';
+import { phaseSpan, slowSteps, stepMs, stepTime } from '../shared/run-timeline';
+import { costLabel, tokensLabel, totalTokens } from '../shared/token-use';
 import { shimmerTitle } from '../shared/task-meta';
 import { timeOf } from '../shared/format';
 export { runShowsAtEnd } from '../shared/run-at-end';
@@ -96,8 +99,10 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }:
       n.has(i) ? n.delete(i) : n.add(i);
       return n;
     });
-  const total = (run.endedAt || Date.now()) - run.startedAt;
+  const now = Date.now();
+  const total = (run.endedAt || now) - run.startedAt;
   const title = run.live ? liveRunTitle(run, liveNote) : '';
+  const slow = folded ? undefined : slowSteps(run, now);
   return (
     <div className={'run' + (fresh ? ' fresh' : '')}>
       {run.live ? (
@@ -146,6 +151,7 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }:
             const isOpen = open.has(i);
             const took = p.startedAt && p.endedAt ? duration(p.endedAt - p.startedAt) : '';
             const hasBody = p.steps.length > 0 || !!p.thinking;
+            const failed = p.marks?.filter((m) => m.err).length || 0;
             return (
               <div key={i} className={'run-ph is-' + p.state}>
                 <button className="run-row" aria-expanded={isOpen} disabled={!hasBody} onClick={() => toggle(i)}>
@@ -154,6 +160,7 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }:
                   {p.state === 'done' && (
                     <span className="run-meta">
                       {p.steps.length ? `${p.steps.length} ${p.steps.length === 1 ? 'step' : 'steps'}` : ''}
+                      {failed > 0 && <span className="run-meta-fail"> · {failed} failed</span>}
                       {p.steps.length && took ? ' · ' : ''}
                       {took}
                     </span>
@@ -168,19 +175,78 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }:
                         {p.thinking}
                       </div>
                     )}
-                    {p.steps.map((s, j) => (
-                      <span key={j} className="step">
-                        <Icon name={stepIcon(s)} size={14} />
-                        {s}
-                      </span>
-                    ))}
+                    {p.marks?.length ? (
+                      <Timeline phase={p} index={i} slow={slow!} now={now} />
+                    ) : (
+                      p.steps.map((s, j) => (
+                        <span key={j} className="step">
+                          <Icon name={stepIcon(s)} size={14} />
+                          {s}
+                        </span>
+                      ))
+                    )}
                   </div>
                 )}
               </div>
             );
           })}
+          {!run.live && <RunFoot run={run} total={total} />}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A phase's steps on one time axis: each with a thin bar for when it ran and how long it took. Slow steps
+ * (shared/run-timeline.ts) get a dark bar and bold time; failed ones a cross and the word Failed.
+ */
+function Timeline({ phase: p, index, slow, now }: { phase: RunPhase; index: number; slow: Set<string>; now: number }) {
+  const { from, span } = phaseSpan(p, now);
+  return (
+    <div className="tl">
+      {p.steps.map((s, j) => {
+        const m = p.marks?.[j];
+        const ms = stepMs(p, j, now);
+        const isSlow = slow.has(`${index}:${j}`);
+        const running = !!m && m.ms === undefined;
+        const left = m ? ((m.at - from) / span) * 100 : 0;
+        const width = ms !== undefined ? (ms / span) * 100 : 0;
+        return (
+          <div key={j} className={'tl-step' + (isSlow ? ' is-slow' : '') + (m?.err ? ' is-err' : '') + (running ? ' is-running' : '')}>
+            <Icon name={m?.err ? 'circle-x' : stepIcon(s)} size={14} className="tl-ic" />
+            <span className="tl-text">
+              {s}
+              {m?.err && <span className="tl-fail">Failed</span>}
+            </span>
+            {m && ms !== undefined && (
+              <>
+                <span className="tl-track" aria-hidden="true">
+                  <span className="tl-bar" style={{ left: `min(${Math.max(0, left).toFixed(2)}%, calc(100% - 3px))`, width: `${Math.max(0, Math.min(width, 100 - left)).toFixed(2)}%` }} />
+                </span>
+                <span className="tl-time" data-tip={isSlow ? 'One of the slow steps' : undefined}>
+                  {running ? '' : stepTime(ms)}
+                  {isSlow && !running && <span className="sr">, slow</span>}
+                </span>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Under a finished turn's phases: which AI ran it, how long it took, and its tokens and cost when known. */
+function RunFoot({ run, total }: { run: Run; total: number }) {
+  const parts: ReactNode[] = [];
+  if (run.by) parts.push(<span key="by">{run.by.label || agentLabel(run.by.agent)}</span>);
+  parts.push(<span key="t">{duration(total)}</span>);
+  if (run.tokens) parts.push(<span key="k">{tokensLabel(totalTokens(run.tokens))} tokens</span>);
+  if (run.tokens?.cost) parts.push(<span key="c" data-tip="What these calls cost at API prices, by the agent program's own estimate">{costLabel(run.tokens.cost)}</span>);
+  return (
+    <div className="run-foot">
+      {parts.flatMap((x, i) => (i ? [<span key={'d' + i} aria-hidden="true">·</span>, x] : [x]))}
     </div>
   );
 }

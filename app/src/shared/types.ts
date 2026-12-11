@@ -1010,6 +1010,11 @@ export interface RunPhase {
   state: 'done' | 'live' | 'todo';
   /** Tool steps, like "Read engine.ts". */
   steps: string[];
+  /**
+   * When each step ran, in step order: marks[i] is steps[i]. Shorter than steps (or missing) for runs saved before
+   * marks existed and past the run's cap (MAX_MARKS in server/runs.ts); those steps simply show no time.
+   */
+  marks?: StepMark[];
   /** Claude's summarized thinking during this phase. */
   thinking?: string;
   /** True for groups the app made because the agent set no plan. */
@@ -1030,6 +1035,20 @@ export interface Run {
   cut?: 'closed' | 'stopped' | 'failed';
   /** Tokens this turn used, when its agent program reports them (Claude Code does). */
   tokens?: TokenUse;
+  /** Which AI and model ran the turn. */
+  by?: ModelStamp;
+}
+
+/** The timing of one tool step (RunPhase.marks). Short keys: every run in state.json carries these. */
+export interface StepMark {
+  /** Epoch ms the step started. */
+  at: number;
+  /** How long it took; missing while it still runs. */
+  ms?: number;
+  /** The tool's short name, like "Bash" or "read_memory". */
+  tool?: string;
+  /** The tool reported a failure: an error result, a failed command, a refused call. */
+  err?: true;
 }
 
 /**

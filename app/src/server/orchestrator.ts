@@ -1087,6 +1087,7 @@ export class Orchestrator {
     const agent: AgentId = p.agent || 'claude';
     const switched = !!p.leadSessionId && (p.leadSessionAgent || 'claude') !== agent;
     const by = this.stampOf(agent, p.model, p.effort);
+    run.run.by = by;
     const choices = await this.taskChoices();
     const res = await this.runEngine({ projectId: p.id }, {
       role: 'lead',
@@ -1125,13 +1126,14 @@ export class Orchestrator {
         else this.touch(p, t);
         p.leadStep = '';
       },
-      onStep: (s, tool) => {
+      onStep: (s, tool, id) => {
         const marked = notes.step(tool);
         if (answer?.progress) answer = undefined;
         p.leadStep = s;
         this.keepRunLast(run);
-        this.hinted(run, { projectId: p.id }, marked, () => run.step(s, tool));
+        this.hinted(run, { projectId: p.id }, marked, () => run.step(s, tool, id));
       },
+      onToolResult: (id, failed) => this.hinted(run, { projectId: p.id }, [], () => run.toolResult(id, failed)),
       onThinking: (s) => {
         this.keepRunLast(run);
         this.hinted(run, { projectId: p.id }, [], () => run.thinking(s));
@@ -1866,6 +1868,7 @@ export class Orchestrator {
     const agent: AgentId = t.agent || 'claude';
     const switched = !!t.sessionId && (t.sessionAgent || 'claude') !== agent;
     const by = this.stampOf(agent, t.model, t.effort);
+    run.run.by = by;
     const handover = switched ? await this.handover(t, agent) : '';
     const res = await this.runEngine({ projectId: t.projectId, taskId: t.id }, {
       role: 'task',
@@ -1925,7 +1928,7 @@ export class Orchestrator {
           this.cardShown.add(t.id);
         }
       },
-      onStep: (s, tool) => {
+      onStep: (s, tool, id) => {
         const marked = notes.step(tool);
         if (card && makesNotes(tool)) cardStale = true;
         if (last?.progress) last = undefined;
@@ -1937,8 +1940,9 @@ export class Orchestrator {
         t.updatedAt = Date.now();
         this.touch(p, t.title + ': ' + s, t);
         this.keepRunLast(run);
-        this.hinted(run, { projectId: t.projectId, taskId: t.id }, marked, () => run.step(s, tool));
+        this.hinted(run, { projectId: t.projectId, taskId: t.id }, marked, () => run.step(s, tool, id));
       },
+      onToolResult: (id, failed) => this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.toolResult(id, failed)),
       onThinking: (s) => {
         this.keepRunLast(run);
         this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.thinking(s));
@@ -6993,11 +6997,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
               if (this.data.messages.length > n && m?.role === 'assistant' && m.text === s) live.saved(m.id, s);
               else live.clear();
             },
-            onStep: (s, tool) => {
+            onStep: (s, tool, id) => {
               toolOpen = !!tool;
               beat();
               live.clear();
-              cur.onStep(s, tool);
+              cur.onStep(s, tool, id);
             },
             onThinking: (s) => {
               toolOpen = false;

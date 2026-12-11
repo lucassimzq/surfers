@@ -326,7 +326,11 @@ export class AcpEngine implements Engine {
             flush();
             req.onActivity?.();
             const s = acpStep(u, req.tools.map((t) => t.name), Object.keys(req.mcpServers || {}));
-            if (s) req.onStep(s.text, s.tool);
+            if (s) req.onStep(s.text, s.tool, typeof u.toolCallId === 'string' ? u.toolCallId : undefined);
+            // Some agents report a call only once it is over.
+            if (s && typeof u.toolCallId === 'string' && (u.status === 'completed' || u.status === 'failed')) req.onToolResult?.(u.toolCallId, u.status === 'failed');
+          } else if (u.sessionUpdate === 'tool_call_update' && typeof u.toolCallId === 'string' && (u.status === 'completed' || u.status === 'failed')) {
+            req.onToolResult?.(u.toolCallId, u.status === 'failed');
           }
         },
         onRequest: (method, p) => this.answer(method, p, req),
