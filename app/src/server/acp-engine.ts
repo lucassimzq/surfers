@@ -316,6 +316,8 @@ export class AcpEngine implements Engine {
     let caps: any = warm?.state?.caps || {};
     let began = false;
     let keep = false;
+    /** Commands started and not finished: still running at the turn's end means background work, so it isn't kept. */
+    const running = new Set<string>();
     let sessionId = req.sessionId;
     let loading = false;
     let text = '';
@@ -368,12 +370,14 @@ export class AcpEngine implements Engine {
             req.onActivity?.();
             const s = acpStep(u, req.tools.map((t) => t.name), Object.keys(req.mcpServers || {}));
             const callId = typeof u.toolCallId === 'string' ? u.toolCallId : undefined;
+            if (callId && u.kind === 'execute' && u.status !== 'completed' && u.status !== 'failed') running.add(callId);
             if (s) req.onStep(s.text, s.tool, callId);
             if (u.kind === 'execute') req.onToolUse?.('Bash', permissionFor(u, req.cwd).inputs[0] || {}, callId);
             // Some agents report a call only once it is over. Only a failure is certain: some call a command that exited
             // non-zero "completed".
             if (s && callId && (u.status === 'completed' || u.status === 'failed')) req.onToolResult?.(callId, u.status === 'failed', u.status === 'failed');
           } else if (u.sessionUpdate === 'tool_call_update' && typeof u.toolCallId === 'string' && (u.status === 'completed' || u.status === 'failed')) {
+            running.delete(u.toolCallId);
             req.onToolResult?.(u.toolCallId, u.status === 'failed', u.status === 'failed');
           }
         },
@@ -445,7 +449,7 @@ export class AcpEngine implements Engine {
       if (req.signal.aborted || done?.stopReason === 'cancelled') return { sessionId, error: 'Stopped' };
       if (done?.stopReason === 'refusal') return { sessionId, error: `${this.label} declined to go on with this.` };
       if (done?.stopReason === 'max_tokens' || done?.stopReason === 'max_turn_requests') return { sessionId, error: `${this.label} stopped: it reached its length limit. Ask it to continue.` };
-      keep = !!this.pool && !!key && done?.stopReason === 'end_turn';
+      keep = !!this.pool && !!key && done?.stopReason === 'end_turn' && !running.size;
       return { sessionId };
     } catch (e) {
       flush();

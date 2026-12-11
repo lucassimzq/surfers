@@ -35,6 +35,7 @@ async function turn(params, turnId) {
   // A command it isn't sure of.
   n('item/started', { item: { type: 'commandExecution', id: 'i2', command: 'rm -rf build', cwd: '/', commandActions: [{ type: 'unknown', command: 'rm -rf build' }], status: 'inProgress' } });
   const cmd = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'i2', kind: 'command', command: 'rm -rf build', startedAtMs: 0, environmentId: null });
+  n('item/completed', { item: { type: 'commandExecution', id: 'i2', command: 'rm -rf build', cwd: '/', status: cmd.decision === 'accept' ? 'completed' : 'declined', ...(cmd.decision === 'accept' ? { exitCode: 0 } : {}) } });
   // An edit outside the sandbox.
   n('item/started', { item: { type: 'fileChange', id: 'i3', changes: [{ path: '/etc/hosts', kind: 'update', diff: '' }], status: 'inProgress' } });
   const edit = await ask('item/fileChange/requestApproval', { threadId, turnId, itemId: 'i3', startedAtMs: 0 });

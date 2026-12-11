@@ -190,6 +190,8 @@ export class CodexEngine implements Engine {
     let entry: CodexWarm | undefined = warm;
     let began = false;
     let keep = false;
+    /** Commands started and not completed: still running at the turn's end means background work, so it isn't kept. */
+    const running = new Set<string>();
     const stop = () => {
       if (rpc && threadId && turnId) void rpc.request('turn/interrupt', { threadId, turnId }, 5000).catch(() => undefined);
       setTimeout(() => rpc?.stop(), 1500);
@@ -230,12 +232,14 @@ export class CodexEngine implements Engine {
           }
           if (method === 'item/started') {
             if (p.item?.id) items.set(p.item.id, p.item);
+            if (p.item?.id && p.item.type === 'commandExecution') running.add(p.item.id);
             if (p.item?.type === 'commandExecution' && typeof p.item.command === 'string') req.onToolUse?.('Bash', { command: p.item.command }, p.item.id);
             const s = stepOf(p.item);
             if (s) req.onStep(s.text, s.tool, typeof p.item?.id === 'string' ? p.item.id : undefined);
           } else if (method === 'item/completed') {
             const it = p.item;
             if (it?.id) items.set(it.id, it);
+            if (it?.id) running.delete(it.id);
             if (typeof it?.id === 'string') req.onToolResult?.(it.id, itemFailed(it));
             if (it?.type === 'agentMessage' && typeof it.text === 'string' && it.text.trim()) req.onText(it.text);
             if (it?.type === 'reasoning' && Array.isArray(it.summary)) {
@@ -284,7 +288,9 @@ export class CodexEngine implements Engine {
         if (!threadId) return { error: 'Codex didn’t start a conversation.' };
       }
       const proc = rpc;
-      proc.exited.then(() => done({ status: 'failed', error: proc.lastWords() || 'Codex stopped.' }));
+      // Through a gate this turn closes, so a kept app-server doesn't hold every past turn's callbacks until it exits.
+      const onExit = { fn: () => done({ status: 'failed', error: proc.lastWords() || 'Codex stopped.' }) };
+      void proc.exited.then(() => onExit.fn());
       timing.ready();
 
       const images = (req.attachments || []).filter(inlineImage).map((f) => ({ type: 'localImage', path: path.resolve(f.path) }));
@@ -300,15 +306,16 @@ export class CodexEngine implements Engine {
       began = true;
       turnId = t?.turn?.id;
       const end = await finished;
+      onExit.fn = () => undefined;
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
       if (end.status === 'failed') return codexFailure(threadId, end.error || failure || 'Codex stopped without saying why.', req.agentKey);
       if (end.status === 'interrupted') return { sessionId: threadId, error: 'Stopped' };
-      keep = !!this.pool && !!key;
+      keep = !!this.pool && !!key && !running.size;
       return { sessionId: threadId };
     } catch (e) {
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
       // The kept app-server couldn't take the turn (it stopped, or broke): a new one takes it, as if none was kept.
-      if (warm && !began) return COLD;
+      if (warm && !began && !warm.alive()) return COLD;
       return codexFailure(threadId, (e as Error).message, req.agentKey);
     } finally {
       req.signal.removeEventListener('abort', stop);

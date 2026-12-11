@@ -31,6 +31,7 @@ async function prompt(p) {
   await client.close();
   update(s, { sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'npm test', kind: 'execute', status: 'pending', rawInput: { command: 'npm test' } });
   const cmd = await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 'c2', title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
+  update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: cmd.outcome.optionId === 'yes' ? 'completed' : 'failed' });
   update(s, { sessionUpdate: 'tool_call', toolCallId: 'c3', title: 'Edit hosts', kind: 'edit', status: 'pending', locations: [{ path: '/etc/hosts' }] });
   const edit = await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 'c3', title: 'Edit hosts', kind: 'edit', locations: [{ path: '/etc/hosts' }] }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
   const body = JSON.stringify({ saved: saved.content[0].text, own: own.outcome.optionId, cmd: cmd.outcome.optionId, edit: edit.outcome.optionId, text, images: p.prompt.filter((c) => c.type === 'image').length });

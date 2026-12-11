@@ -677,7 +677,9 @@ export class CliEngine implements Engine {
           ended();
         }
       };
-      void proc.exited.then(() => ended());
+      // Through a gate this turn closes, so a kept process doesn't hold every past turn's callbacks until it exits.
+      const onExit = { fn: () => ended() };
+      void proc.exited.then(() => onExit.fn());
 
       // One user message, with any small images first. Input stays open until the result, like the Agent SDK.
       const images = (req.attachments || []).filter(inlineImage);
@@ -686,6 +688,7 @@ export class CliEngine implements Engine {
       proc.send({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
 
       await resulted;
+      onExit.fn = () => undefined;
       keep = !!this.pool && !!key && gotResult && !errorText && !lost && !signIn && !background && !req.signal.aborted && !!sessionId && proc.alive();
       let code: number | null = null;
       if (!keep) {

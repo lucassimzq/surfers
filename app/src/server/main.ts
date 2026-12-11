@@ -319,6 +319,8 @@ export async function startApp(opts: AppOptions = {}) {
       orch.fitModels(a);
     },
     onConnection: (a) => {
+      // Signed in, out or switched between plan and key: kept programs have the old sign-in.
+      warm.clear();
       tell('agents');
       if (isUsageAgent(a)) void usage.refresh(a, true);
     },
@@ -912,6 +914,8 @@ export async function startApp(opts: AppOptions = {}) {
         if (store.data.settings?.claudeVia !== b.via) agents.signedOut('claude');
         store.data.settings = { ...store.data.settings, claudeVia: b.via };
         store.changed();
+        // The other way runs the same sessions without the kept Claude Code: it would come back to them out of date.
+        warm.clear();
         ccStatus = null;
         void agents.one('claude').catch(() => undefined);
         void usage.refresh('claude', true);
@@ -1069,6 +1073,7 @@ export async function startApp(opts: AppOptions = {}) {
       /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/sign-in-again$/,
       async (m) => {
         if (m[1] === 'claude') ccStatus = null;
+        warm.clear();
         await agents.signInAgain(m[1] as 'claude').catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
         return agents.view();
       },
