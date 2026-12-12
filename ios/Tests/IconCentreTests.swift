@@ -35,11 +35,16 @@ final class IconCentreTests: XCTestCase {
         var g: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         ground.getRed(&g.0, green: &g.1, blue: &g.2, alpha: &g.3)
         // How far each pixel is from the ground, 0–255 (premultiplied, so a clear ground is all zeros).
+        let a = Double(g.3)
+        let want: [Double] = [Double(g.0) * a * 255, Double(g.1) * a * 255, Double(g.2) * a * 255, a * 255]
         var cover = [UInt8](repeating: 0, count: w * h)
         for i in 0..<(w * h) {
-            let d = [abs(Double(rgba[i * 4]) - g.0 * g.3 * 255), abs(Double(rgba[i * 4 + 1]) - g.1 * g.3 * 255),
-                     abs(Double(rgba[i * 4 + 2]) - g.2 * g.3 * 255), abs(Double(rgba[i * 4 + 3]) - g.3 * 255)].max()!
-            cover[i] = UInt8(min(255, d))
+            var d = 0.0
+            for c in 0..<4 {
+                let v: Double = Double(rgba[i * 4 + c])
+                d = max(d, abs(v - want[c]))
+            }
+            cover[i] = UInt8(min(255.0, d))
         }
         if g.3 > 0, let top = cover.max() {
             let floor = UInt8(Double(top) / 3)
