@@ -547,8 +547,7 @@ private struct PendingChip: View {
             }
             .overlay(alignment: .topTrailing) {
                 Button(action: remove) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                    CentredSymbol("xmark", size: 9, weight: .bold)
                         .foregroundStyle(Theme.onInk)
                         .frame(width: 20, height: 20)
                         .background(Theme.ink, in: Circle())
@@ -588,15 +587,13 @@ private struct PendingChip: View {
                 .overlay {
                     if file.error != nil {
                         // A picture has no line of words under it: a red mark in its middle says it didn't attach.
-                        Image(systemName: "exclamationmark")
-                            .font(.system(size: 13, weight: .bold))
+                        CentredSymbol("exclamationmark", size: 13, weight: .bold)
                             .foregroundStyle(Theme.bg)
                             .frame(width: 24, height: 24)
                             .background(Theme.del, in: Circle())
                             .overlay { Circle().stroke(Theme.bg, lineWidth: 2) }
                     } else if file.isVideo {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 11, weight: .bold))
+                        CentredSymbol("play.fill", size: 11, weight: .bold)
                             .foregroundStyle(.white)
                             .frame(width: 24, height: 24)
                             .background(.black.opacity(0.55), in: Circle())
