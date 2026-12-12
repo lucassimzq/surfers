@@ -236,3 +236,17 @@ export function taskMeta(t: Task, ctx: { prs: PullRequest[]; msgs: Message[]; no
 export function projectRunning(p: Pick<Project, 'id' | 'leadBusy'>, tasks: Pick<Task, 'projectId' | 'busy' | 'status'>[]): boolean {
   return p.leadBusy || tasks.some((t) => t.projectId === p.id && (t.busy || t.status === 'working'));
 }
+
+/** From this long without a line of output, a running job's pill says so ("quiet 12m"). */
+export const JOB_QUIET_SHOWN_MS = 10 * 60_000;
+
+/**
+ * How long a running background job has printed nothing, once that is long enough to say (10 minutes), else 0.
+ * A job that waits (for CI, say) is quiet by nature; one that hangs looks the same, so the pill shows it and you
+ * can open its output or stop it. The iPhone has the same rule (JobLook.quiet).
+ */
+export function jobQuietMs(job: { status: string; startedAt: number; lastOutputAt?: number }, now: number): number {
+  if (job.status !== 'running') return 0;
+  const quiet = now - (job.lastOutputAt ?? job.startedAt);
+  return quiet >= JOB_QUIET_SHOWN_MS ? quiet : 0;
+}

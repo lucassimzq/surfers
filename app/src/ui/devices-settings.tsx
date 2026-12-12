@@ -6,7 +6,7 @@
 import type { RelayDeviceView, RelayLogin, RelayMethod, RelayView } from '../shared/types';
 import type { Ctx } from './App';
 import { api } from './api';
-import { confirmFirst } from './menu';
+import { confirmFirst, toast, toastError } from './menu';
 import { APPLE, CountsList, GOOGLE, MAIL, METHOD_NAME, joinLine, openSignIn, reviewDevice, useRelay } from './sign-in';
 import { Icon, when } from './ui';
 import { Foam } from './surf';
@@ -260,7 +260,12 @@ function seen(ts: number) {
 }
 
 function remove(d: RelayDeviceView, done: (v: RelayView) => void) {
-  if (d.waiting) return void api<RelayView>('POST', `/api/relay/devices/${d.id}/deny`).then(done);
+  // Not allowing a waiting device is a safety step: when it didn't go through, say so (the device still waits).
+  if (d.waiting)
+    return void api<RelayView>('POST', `/api/relay/devices/${d.id}/deny`).then(
+      (v) => (done(v), toast(`Didn't allow ${d.name}`)),
+      (e: Error) => toastError(`${d.name} is still waiting. ${e.message}`),
+    );
   confirmFirst({
     title: `Remove ${d.name}?`,
     body: <>It's signed out and can't reach this {MAC} until it signs in and you allow it again.</>,

@@ -93,8 +93,14 @@ for (const p of platforms.split(" ")) doc.platforms[p] = { signature, url };
 if (winUrl) doc.platforms["windows-x86_64"] = { signature: winSignature, url: winUrl };
 require("fs").writeFileSync(out, JSON.stringify(doc, null, 2) + "\n");
 ' "$V" "$NOTES" "$PLATFORMS" "$URL" "$SIG" "$OUT/latest.json" "${WIN:+https://github.com/$REPO/releases/download/v$V/$(basename "$WIN")}" "$WIN_SIG"
+# The same installers under names that never change, so the website can link
+# releases/latest/download/Surfers-mac.dmg (and -windows-setup.exe) once and always get the newest.
+STABLE_DMG="$OUT/Surfers-mac.dmg"
+cp -f "$DMG" "$STABLE_DMG"
+STABLE_WIN=
+if [ -n "$WIN" ]; then STABLE_WIN="$OUT/Surfers-windows-setup.exe"; cp -f "$WIN" "$STABLE_WIN"; fi
 SUMS="$OUT/SHA256SUMS.txt"
-(cd "$OUT" && shasum -a 256 "$(basename "$DMG")" "$(basename "$TGZ")" ${WIN:+"$(basename "$WIN")"} latest.json) > "$SUMS"
+(cd "$OUT" && shasum -a 256 "$(basename "$DMG")" "$(basename "$STABLE_DMG")" "$(basename "$TGZ")" ${WIN:+"$(basename "$WIN")"} ${STABLE_WIN:+"$(basename "$STABLE_WIN")"} latest.json) > "$SUMS"
 
 if [ -n "${DRY_RUN:-}" ]; then
   echo "Dry run: built $DMG, $TGZ${WIN:+, took $WIN} and $OUT/latest.json. Nothing committed, tagged or published."
@@ -111,7 +117,7 @@ git push -q origin "v$V"
 ARGS=(--title "Surfers $V")
 [ -n "${DRAFT:-}" ] && ARGS+=(--draft)
 if [ -n "$NOTES" ]; then ARGS+=(--notes "$NOTES"); else ARGS+=(--generate-notes); fi
-gh release create "v$V" "$DMG" "$TGZ" ${WIN:+"$WIN"} "$OUT/latest.json" "$SUMS" "${ARGS[@]}"
+gh release create "v$V" "$DMG" "$STABLE_DMG" "$TGZ" ${WIN:+"$WIN"} ${STABLE_WIN:+"$STABLE_WIN"} "$OUT/latest.json" "$SUMS" "${ARGS[@]}"
 if [ -n "${DRAFT:-}" ]; then
   echo "Drafted Surfers $V: https://github.com/$REPO/releases (press Publish there; until then no installed app sees it)"
 else

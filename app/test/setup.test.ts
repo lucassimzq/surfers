@@ -30,7 +30,7 @@ describe('setup rules', () => {
 
   it('names the crew member and its job from the repo', () => {
     expect(crewName('surfers')).toBe('Surfers Dev');
-    expect(crewName('kioskuno-wallet-api')).toBe('Kioskuno Wallet Api Dev');
+    expect(crewName('acme-wallet-api')).toBe('Acme Wallet Api Dev');
     expect(crewName(undefined)).toBe('Helper');
     expect(crewJob('surfers')).toMatch(/^Works on surfers: /);
     expect(crewJob(undefined)).toBe('');

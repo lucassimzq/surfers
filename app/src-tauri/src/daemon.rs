@@ -324,6 +324,8 @@ pub fn send_command(conn: &DaemonConn, line: &str) {
         ("update", r)
     } else if let Some(r) = trimmed.strip_prefix("Picked: ") {
         ("picked", r)
+    } else if let Some(r) = trimmed.strip_prefix("Notifications: ") {
+        ("notifications", r)
     } else {
         return;
     };

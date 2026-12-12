@@ -1,10 +1,10 @@
 import XCTest
 @testable import Surfers
 
-/// Words and small layout rules on Home and around the message box: the Tasks tab's line, the grey words in an empty
+/// Words and small layout rules on Home and around the message box: the board's line, the grey words in an empty
 /// message box, Home's compact question card, and when a bubble says its own time.
 final class HomeLooksTests: XCTestCase {
-    // MARK: Tasks tab
+    // MARK: Board
 
     func testTasksLineSaysCrewMembersNeverWorkspaces() {
         XCTAssertEqual(TaskSheetLook.subtitle(open: 0, crew: 3), "All clear")

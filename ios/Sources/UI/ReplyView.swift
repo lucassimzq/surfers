@@ -123,9 +123,17 @@ struct ReplyText: View {
         return name + Text("  Recommended").font(.caption2.weight(.medium)).foregroundColor(Theme.ink2)
     }
 
+    /// What you tapped on this reply that is on its way (AppStore.pick): its row carries a spinner and the reply's
+    /// cards and chips take no more taps until the chat shows it, so a second tap can't send it again.
+    private var going: String? {
+        guard onPick != nil || onNext != nil, let quoteKey else { return nil }
+        return store.picking(in: quoteKey)
+    }
+
     /// A decision: the question and an option per row. Tappable on the latest reply (onPick); older ones just show it.
     private func chooseCard(_ question: String, _ choices: [ReplyChoice], onPick: ((String) -> Void)?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let going = onPick == nil ? nil : self.going
+        return VStack(alignment: .leading, spacing: 8) {
             Text(inl(question)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
             ForEach(Array(choices.enumerated()), id: \.offset) { _, c in
                 Button { onPick?(c.text) } label: {
@@ -136,18 +144,24 @@ struct ReplyText: View {
                             if let line = c.line { Text(inl(line)).font(.footnote).foregroundStyle(Theme.ink2) }
                         }
                         Spacer(minLength: 0)
+                        if going == c.text { ProgressView().controlSize(.small).tint(Theme.ink) }
                     }
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 9)
                     .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay { if c.recommended { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.edge) } }
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .disabled(onPick == nil)
+                .buttonStyle(CardPress(radius: 14))
+                .disabled(onPick == nil || going != nil)
+                // The others fade while one is on its way; the tapped one stays bright with its spinner.
+                .opacity(going == nil || going == c.text ? 1 : 0.45)
                 .accessibilityHint(onPick == nil ? "" : "Sends this option")
+                .accessibilityValue(going == c.text ? "Sending" : "")
             }
         }
+        .animation(.snappy(duration: 0.2), value: going)
         // An older card (answered, or the bot said more since) only shows what was offered: quiet, so it doesn't look tappable.
         .opacity(onPick == nil ? 0.55 : 1)
         .padding(.trailing, 28)
@@ -183,6 +197,7 @@ struct ReplyText: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .disabled(going != nil)
                 .accessibilityAddTraits(held ? .isSelected : [])
                 .accessibilityHint(held ? "Tap again to clear" : "Picks this option")
             }
@@ -199,18 +214,22 @@ struct ReplyText: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.ink2)
             Button {
-                let text = ReplyFormat.picksText(cards.map(\.question), picks)
-                picks = [:]
-                onPick(text)
+                // The picks stay on their cards until the chat has the message: a send that failed keeps them.
+                onPick(ReplyFormat.picksText(cards.map(\.question), picks))
             } label: {
-                Text(picks.count == 1 ? "Send answer" : "Send answers")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.onInk)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 36)
-                    .background(Theme.ink, in: Capsule())
+                HStack(spacing: 8) {
+                    if going != nil { ProgressView().controlSize(.small).tint(Theme.onInk) }
+                    Text(picks.count == 1 ? "Send answer" : "Send answers")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.onInk)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 36)
+                .background(Theme.ink, in: Capsule())
             }
             .buttonStyle(.plain)
+            .disabled(going != nil)
+            .accessibilityValue(going != nil ? "Sending" : "")
         }
         .padding(.trailing, 28)
         .transition(.opacity)
@@ -220,16 +239,23 @@ struct ReplyText: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(steps, id: \.self) { step in
                 Button { onNext(step) } label: {
-                    Text(step)
-                        .font(.subheadline)
-                        .multilineTextAlignment(.leading)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .background(Theme.raised, in: Capsule())
+                    HStack(spacing: 8) {
+                        Text(step).multilineTextAlignment(.leading)
+                        if going == step { ProgressView().controlSize(.small).tint(Theme.ink) }
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(Theme.raised, in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CardPress(radius: 18))
+                .disabled(going != nil)
+                .opacity(going == nil || going == step ? 1 : 0.45)
+                .accessibilityValue(going == step ? "Sending" : "")
             }
         }
+        .animation(.snappy(duration: 0.2), value: going)
     }
 
     @ViewBuilder
@@ -316,13 +342,16 @@ extension AppStore {
 /// It copies the code as written, without the fence or language, and shows a check with "Copied" for a moment.
 struct CodeBlock: View {
     let code: String
+    /// The fence's language ("ts", "python"): coloured in the Mac's syntax colours when the phone knows it (CodeColour).
+    var lang = ""
+    var ground: Color = Theme.bg
     @State private var copied = false
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            Text(code).font(.system(.footnote, design: .monospaced)).padding(12).padding(.trailing, 34)
+            Text(Self.coloured(code, lang: lang)).font(.system(.footnote, design: .monospaced)).padding(12).padding(.trailing, 34)
         }
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .background(ground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(alignment: .topTrailing) {
             Button {
                 UIPasteboard.general.string = code
@@ -349,5 +378,23 @@ struct CodeBlock: View {
             .accessibilityLabel(copied ? "Copied" : "Copy code")
             .animation(.easeOut(duration: 0.15), value: copied)
         }
+    }
+}
+
+extension CodeBlock {
+    /// The code in Theme.syntax colours, or plain when its language isn't one the phone colours.
+    static func coloured(_ code: String, lang: String) -> AttributedString {
+        guard !lang.isEmpty, let lines = CodeColour.lines(code, lang: lang) else { return AttributedString(code) }
+        var out = AttributedString()
+        for (k, runs) in lines.enumerated() {
+            if k > 0 { out += AttributedString("\n") }
+            for run in runs {
+                var piece = AttributedString(run.text)
+                if let c = Theme.syntax(run.kind) { piece.foregroundColor = c }
+                if run.kind == "com" { piece.font = .system(.footnote, design: .monospaced).italic() }
+                out += piece
+            }
+        }
+        return out
     }
 }

@@ -279,11 +279,13 @@ struct ThreadScreen: View, Equatable {
                 Menu {
                     if status == "working" {
                         Button("Stop this thread", systemImage: "stop.circle") {
+                            store.notice = "Stopping…"
                             Task { @MainActor in await store.stop(thread: th) }
                         }
                     }
                     if status != "done" {
-                        Button("Mark done", systemImage: "checkmark.circle") {
+                        Button("Mark as resolved", systemImage: "checkmark.circle") {
+                            store.notice = "Resolving…"
                             Task { @MainActor in await store.resolve(thread: th) }
                         }
                     }
@@ -311,7 +313,7 @@ struct ThreadScreen: View, Equatable {
                     // A group keeps its own files and gives them to the bots that pick up the thread.
                     projectId: group.id,
                     busy: status == "working",
-                    onStop: { _ = await store.stop(thread: th) },
+                    onStop: { await store.stop(thread: th) },
                     mentions: members,
                     mentionModels: look.mentionModels,
                     send: { text, files in await store.reply(in: th, text, files: files, models: store.tapsToSend(draftKey, text: text, bots: members)) }
@@ -517,12 +519,13 @@ struct ThreadItem: View {
             Speaker(bot: bot, group: group, model: bot == nil ? nil : message.by, onModel: { showModel = true }, grouped: grouped) {
                 // A pick goes to that bot, like a Next step: "@Bot the option".
                 ReplyText(text: message.text, at: message.at, onPick: pickable ? { pick in
-                    Task { @MainActor in await store.reply(in: thread, bot.map { Groups.stepMessage($0.name, pick) } ?? pick) }
+                    let words = bot.map { Groups.stepMessage($0.name, pick) } ?? pick
+                    store.pick(pick, in: quoteKey, shown: words) { await store.reply(in: thread, words) }
                 } : nil, quoteKey: quoteKey, groupedTop: grouped)
             }
             .sheet(isPresented: $showModel) {
                 if let bot, let by = message.by {
-                    ReplyModelSheet(by: by, bot: bot, thread: thread, latest: latest)
+                    ReplyModelSheet(by: by, bot: bot, thread: thread, latest: latest).notices()
                 }
             }
         case "system" where message.switched != nil:
@@ -832,10 +835,10 @@ struct ThreadPills: View {
             }
             .sheet(item: $sheet) { which in
                 switch which {
-                case .apps: GroupAppsSheet(group: group)
-                case .artifacts: ThreadArtifactsSheet(made: made)
+                case .apps: GroupAppsSheet(group: group).notices()
+                case .artifacts: ThreadArtifactsSheet(made: made).notices()
                 case .prs: PrsSheet(threadId: thread.id)
-                case .progress: ThreadProgressSheet(threadId: thread.id)
+                case .progress: ThreadProgressSheet(threadId: thread.id).notices()
                 }
             }
         }

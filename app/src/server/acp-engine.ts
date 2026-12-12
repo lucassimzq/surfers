@@ -284,7 +284,7 @@ export class AcpEngine implements Engine {
   }
 
   async run(req: TurnRequest): Promise<TurnResult> {
-    const turnTools = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER });
+    const turnTools = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) });
     let sessionId = req.sessionId;
     let loading = false;
     let text = '';

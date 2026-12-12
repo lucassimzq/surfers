@@ -160,6 +160,11 @@ export interface Project {
   leadHealth?: RunHealth;
   /** Task and PR news the lead has not been told yet. Sent with your next message. */
   pending: string[];
+  /**
+   * Requests tasks passed on (hand_to_lead) while the lead's AI couldn't take a turn (out of usage, signed out, not
+   * connected). Each goes to the lead as its own turn once its AI can, or you run the lead on another AI.
+   */
+  heldHandoffs?: HeldHandoff[];
   createdAt: number;
   lastActivity: number;
   lastLine: string;
@@ -888,6 +893,19 @@ export interface QueuedPrompt {
 export interface Handoff {
   kind: 'passed' | 'started' | 'replied';
   taskId?: string;
+  /** On 'passed': the lead's AI can't take it yet (why, and when its limit resets). Gone once the request goes through. */
+  wait?: AgentBlock;
+}
+
+/** A request a task passed to the lead, kept until the lead's AI can take a turn (Project.heldHandoffs). */
+export interface HeldHandoff {
+  taskId: string;
+  title: string;
+  /** The lead's prompt for it (handoffMessage). */
+  text: string;
+  /** The task's 'Passed to …' line, which shows the wait. */
+  messageId: string;
+  at: number;
 }
 
 /** An artifact in the chat. The window and the phone open a new one by themselves. */
@@ -953,6 +971,8 @@ export interface AgentBlock {
   resetAt?: number;
   /** For why 'error': plain-language error message shown in the recovery card. */
   error?: string;
+  /** Requests tasks passed on that wait with it (Project.heldHandoffs), so the card can say so. */
+  requests?: { taskId: string; title: string }[];
 }
 
 /** Live health of a running turn across all engines: active, retrying a transient error, slow (45s+), or stalled (3m+). */
@@ -969,6 +989,8 @@ export interface RunHealth {
   retryAt?: number;
   /** Short plain reason, e.g. "Claude is overloaded". */
   reason?: string;
+  /** Stalled for so long (10 minutes) that you get a notification: nothing may be coming any more. */
+  long?: boolean;
 }
 
 /** A file attached to a chat message. Kept in the app's data folder, per project. */
@@ -1391,6 +1413,13 @@ export interface BackgroundJob {
   tail?: string;
   /** Full log file inside the task's scratch folder. */
   logPath?: string;
+  /** When it last printed anything (its start, before the first line). The pill says "quiet 12m" from 10 minutes on. */
+  lastOutputAt?: number;
+  /** How long it may run before its task is asked whether it should go on, in minutes (run_background max_minutes). */
+  maxMinutes?: number;
+  /** When the task was woken about it: quiet for a long time, or past its limit. Once each. */
+  quietToldAt?: number;
+  lateToldAt?: number;
 }
 
 /** The background Claude Code update check and the update the app runs, as the gear's card and Settings show them. */
@@ -1983,6 +2012,8 @@ export interface AccountsView {
   engine: 'sdk' | 'fake';
   /** True when the Mac app started the server, false in a browser. */
   inApp: boolean;
+  /** Whether the system lets the app show notifications, once its shell has said: 'denied' means the switches in Settings are on but nothing arrives. */
+  systemNotifications?: 'granted' | 'denied' | 'unset';
   /** First-run setup shows on an empty Mac (shared/setup.ts). Off on the fake engine unless SURFERS_SETUP=1, so e2e scripts keep working. */
   setup?: boolean;
   /** Developer mode is in this build (builds from source only). */

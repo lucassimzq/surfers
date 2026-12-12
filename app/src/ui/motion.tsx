@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type
  * Small motion helpers. Timings match the tokens at the top of styles.css:
  * d1 120ms (hover, leaving), d2 180ms (menus, fades), d3 260ms (panels, rows), d4 420ms (slider snap).
  */
-export const D = { d1: 120, d2: 180, d3: 260 };
+export const D = { d1: 120, d2: 180, d3: 260, d4: 420 };
 export const EASE = { out: 'cubic-bezier(.2, .8, .2, 1)', io: 'cubic-bezier(.65, 0, .35, 1)', spring: 'cubic-bezier(.22, 1.2, .36, 1)', in: 'cubic-bezier(.4, 0, 1, 1)' };
 
 export function reduced(): boolean {

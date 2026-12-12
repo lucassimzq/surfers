@@ -12,7 +12,7 @@ import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
-import { confirmFirst, copyText, onMenu, openMenu, toast, type MenuItem } from './menu';
+import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
 import { Glide, reduced, useAutoHeight, usePresence } from './motion';
 import { RunBlock, runShowsAtEnd } from './runs';
 import { leadUnread } from '../shared/unread';
@@ -29,11 +29,12 @@ import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { nextCardPlace } from '../shared/next-steps';
-import { shimmerTitle, taskMeta } from '../shared/task-meta';
+import { jobQuietMs, shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
 import { sameDay as onSameDay, timeOf, weekdayOf } from '../shared/format';
 import { replyText, chooseQuestion } from '../shared/reply-text';
+import { waitAlts, waitCopy } from '../shared/handoff-wait';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { progressLayout } from '../shared/progress';
 import { CountPills, ComputerCard, PanelComputer, RepliesLine, countsOf, useComputerExpiry } from './threads';
@@ -281,7 +282,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           busy={project.leadBusy}
           onSendNow={(id) => void ctx.run(() => api('POST', `/api/queued/${id}/send-now`))}
           onEdit={async (id, text) => { await ctx.run(() => api('PATCH', `/api/queued/${id}`, { text })); }}
-          onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then(() => toast('Removed from queue'))}
+          onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then((ok) => ok && toast('Removed from queue'))}
           onResume={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/queue/resume`))}
         />
         <Composer
@@ -361,7 +362,14 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
     );
   }
   const name = agentLabel(b.agent);
-  const others = (view?.agents || []).filter((a) => a.ready && a.id !== b.agent);
+  // Requests tasks passed on wait with it: their AI goes first, since it's clearly working.
+  const reqs = b.requests || [];
+  const prefer = ctx.snap.tasks.find((t) => t.id === reqs[0]?.taskId)?.agent;
+  const ready = (view?.agents || []).filter((a) => a.ready && a.id !== b.agent);
+  const others = prefer ? [...ready.filter((a) => a.id === prefer), ...ready.filter((a) => a.id !== prefer)] : ready;
+  const onlyReqs = reqs.length > 0 && !leadMessages(ctx.snap.messages, project.id).some((x) => x.role === 'user' && x.waiting);
+  const saved = onlyReqs ? (reqs.length === 1 ? `The request from "${reqs[0].title}" is saved` : `${reqs.length} requests from tasks are saved`) : 'Your message is saved';
+  const it = onlyReqs ? (reqs.length === 1 ? 'it' : 'them') : 'it';
   // Its program is still downloading (Claude Code, Codex): the message goes out by itself when that's done.
   const getting = b.why === 'off' ? view?.agents.find((a) => a.id === b.agent && a.waiting === 'install') : undefined;
   const alt = others[0];
@@ -372,12 +380,12 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
       <b><span className="dot" aria-hidden="true" />{getting ? `${name} is getting ready` : b.why === 'off' ? `${name} isn't connected` : b.why === 'error' ? `${name} stopped` : `${name} hit its usage limit`}</b>
       <p>
         {getting
-          ? `${getting.line}. Your message is saved and sends by itself when it's done.`
+          ? `${getting.line}. ${saved} and sends by itself when it's done.`
           : b.why === 'off'
-          ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. Your message is saved and sends as soon as an AI is ready.`
+          ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. ${saved} and sends as soon as an AI is ready.`
           : b.why === 'error'
-          ? `${b.error || 'Something went wrong.'} Your message is saved. Try again or run it on another AI.`
-          : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}Your message is saved${resets ? ' and sends then by itself' : ''}, or run it on another AI now.`}
+          ? `${b.error || 'Something went wrong.'} ${saved}. Try again or run ${it} on another AI.`
+          : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}${saved}${resets ? ' and sends then by itself' : ''}, or run ${it} on another AI now.`}
       </p>
       <div className="block-acts">
         {b.why === 'error' && (
@@ -544,12 +552,42 @@ function SystemLine({ m, className, onContinue }: { m: Message; className: strin
  */
 function HandoffLine({ ctx, m }: { ctx: Ctx; m: Message }) {
   const h = m.handoff!;
+  if (h.wait) return <HandoffWait ctx={ctx} m={m} />;
   const go = h.kind === 'started' && h.taskId ? () => ctx.openTask(h.taskId!) : h.kind === 'replied' ? () => ctx.openTask(null) : undefined;
   if (!go) return <p className="sys sys-handoff" title={m.text}>{m.text}</p>;
   return (
     <p className="sys sys-handoff">
       <button className="sys-link" onClick={go}>{m.text}<Icon name="fwd" size={12} sw={1.8} /></button>
     </p>
+  );
+}
+
+/**
+ * The request a task passed on waits: the lead's AI is out of usage (or signed out, or not connected). Says until when,
+ * offers to run the lead on another AI now (the task's own first), and goes by itself otherwise. Same card on the iPhone.
+ */
+function HandoffWait({ ctx, m }: { ctx: Ctx; m: Message }) {
+  const { view } = useAgents();
+  const b = m.handoff!.wait!;
+  const lead = ctx.snap.projects.find((p) => p.id === m.projectId);
+  const task = ctx.snap.tasks.find((t) => t.id === m.taskId);
+  const ready = (view?.agents || []).filter((a) => a.ready && !a.expired).map((a) => a.id);
+  const alts = waitAlts(b.agent, ready, ctx.snap.usage, task?.agent);
+  const name = lead?.name || 'Your crew member';
+  const { title, body } = waitCopy(name, b, alts[0]);
+  return (
+    <div className="block-card handoff-wait" role="status" data-blocked={b.why}>
+      <b><span className="dot" aria-hidden="true" />{title}</b>
+      <p>{body}</p>
+      <div className="block-acts">
+        {lead && alts[0] && (
+          <button className="btn small" onClick={() => switchTo(ctx, lead, alts[0])} data-run-instead={alts[0]}>
+            <AgentMark id={alts[0]} />Run {name} on {agentLabel(alts[0])}
+          </button>
+        )}
+        <button className={'btn small' + (alts[0] ? ' quiet' : '')} onClick={() => ctx.openTask(null)}>Open {name}</button>
+      </div>
+    </div>
   );
 }
 
@@ -1417,13 +1455,15 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
   const first = running[0] || jobs[jobs.length - 1];
   const label = running.length === 1 ? first.label : running.length > 1 ? `${running.length} jobs running` : jobs.length === 1 ? first.label : `${jobs.length} jobs`;
   const elapsed = waitDuration((first.endedAt || now) - first.startedAt);
+  // The longest silence among the running ones: a job that hangs and one that waits look the same, so it is said.
+  const quiet = Math.max(0, ...running.map((j) => jobQuietMs(j, now)));
   const ended = first.status === 'done' ? 'Passed' : first.status === 'stopped' ? 'Stopped' : 'Failed';
   return (
     <>
       <button className="pill" aria-expanded={open} onClick={onToggle} aria-label={`${label}, ${running.length > 0 ? elapsed : ended}`}>
         {running.length > 0 ? <WorkDots /> : <Icon name="terminal" size={14} />}
         <span className="pill-job-label">{label}</span>
-        {running.length > 0 ? <span className="pill-job-t">{elapsed}</span> : <Icon name={JOB_END_ICON[first.status] || 'circle-x'} size={14} className={'pill-job-end ' + first.status} label={ended} />}
+        {running.length > 0 ? <span className={'pill-job-t' + (quiet ? ' quiet' : '')}>{quiet ? `quiet ${waitDuration(quiet)}` : elapsed}</span> : <Icon name={JOB_END_ICON[first.status] || 'circle-x'} size={14} className={'pill-job-end ' + first.status} label={ended} />}
       </button>
       {open && (
         <div className="pop jobs-pop" role="group" aria-label="Background jobs">
@@ -1436,7 +1476,7 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
                     {j.status === 'running' ? <WorkDots /> : <Icon name={j.status === 'done' ? 'check' : 'close'} size={13} />}
                     <b>{j.label}</b>
                   </span>
-                  <span className="job-meta">{j.status === 'running' ? dur : `${j.status} · ${dur}`}</span>
+                  <span className="job-meta">{j.status === 'running' ? (jobQuietMs(j, now) ? `${dur} · no output for ${waitDuration(jobQuietMs(j, now))}` : dur) : `${j.status} · ${dur}`}</span>
                   {j.status === 'running' && (
                     <button type="button" className="qtray-act strong" onClick={() => void ctx.run(() => api('POST', `/api/jobs/${j.id}/stop`))}>
                       Stop job
@@ -1612,14 +1652,18 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? writingNote : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? writingNote : '', m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
     item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>,
   ];
   const taskHealthAlert = !!t.liveHealth && t.liveHealth.phase !== 'active';
-  const live = t.busy && !t.question && (!runShowsAtEnd(msgs) || taskHealthAlert || !!t.appStep) && project;
+  // One working line: while the live run ends the chat, the app's own step ("Wrapping up") shows as that run's
+  // line, not as a second line under it.
+  const runAtEnd = runShowsAtEnd(msgs);
+  const stepInRun = runAtEnd && t.appStep ? t.appStep + '…' : undefined;
+  const live = t.busy && !t.question && (!runAtEnd || taskHealthAlert) && project;
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
@@ -1637,7 +1681,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined) : undefined} notes={prog.notes.get(m.id)} /> : null
+                m.run ? <RunBlock key={m.id} run={m.run} project={project} waiting={!!t.question} liveNote={m.run.live ? (t.question ? 'Waiting for your answer' : stepInRun ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined)) : undefined} notes={prog.notes.get(m.id)} /> : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1692,7 +1736,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             busy={t.busy || t.status === 'working'}
             onSendNow={(id) => void ctx.run(() => api('POST', `/api/queued/${id}/send-now`))}
             onEdit={async (id, text) => { await ctx.run(() => api('PATCH', `/api/queued/${id}`, { text })); }}
-            onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then(() => toast('Removed from queue'))}
+            onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then((ok) => ok && toast('Removed from queue'))}
             onResume={() => void ctx.run(() => api('POST', `/api/tasks/${t.id}/queue/resume`))}
           />
           <Composer
@@ -2310,7 +2354,7 @@ export function taskMenu(ctx: Ctx, t: Task, plain = false): MenuItem[] {
     // A plain chat has no task to open; its steps are still there for the curious.
     { label: plain ? 'Show the steps' : 'Open', run: () => ctx.openTask(t.id, plain ? { steps: true } : undefined) },
     '-',
-    ...(t.worktrees.length ? [{ label: 'Copy branch name', run: () => void copyText(live?.branch || t.worktrees.find((w) => !w.inPlace)?.branch || t.branch) }] : []),
+    ...(t.worktrees.length ? [{ label: 'Copy branch name', run: () => void copyToast(live?.branch || t.worktrees.find((w) => !w.inPlace)?.branch || t.branch, 'Branch name copied') }] : []),
     ...(hasFolder ? [{ label: SHOW_IN_FINDER, run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/show`)) }] : []),
     // Was under the branch chip in the task header, which now shows the task's pull requests.
     ...(live ? [{ label: 'Open in VS Code', run: () => void ctx.run(() => api('POST', `/api/tasks/${t.id}/copy/editor`, { folder: live.folderName })) }] : []),

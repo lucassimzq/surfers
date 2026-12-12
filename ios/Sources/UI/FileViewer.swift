@@ -129,7 +129,7 @@ struct FileViewerScreen: View {
                 let url = try await api.download(task: taskId, path: f.path, size: f.size, version: f.mtime ?? store.task(taskId)?.updatedAt)
                 sharing = SharedFile(url: url)
             } catch {
-                store.notice = MacAPI.why(error)
+                store.fail(MacAPI.why(error))
             }
         }
     }
@@ -232,83 +232,15 @@ struct FilePage: View {
     }
 }
 
-/// Markdown, laid out with the same blocks as agent replies, but read as a document: no answer line, no next-step buttons.
+/// A Markdown document (an artifact or a .md file), read as a document rather than a chat reply: a heading ladder,
+/// nested and task lists, coloured code, ruled tables, quotes, rules and pictures. The Mac's `.md-doc` in step.
 @MainActor
 struct DocumentText: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(ReplyFormat.blocks(text).enumerated()), id: \.offset) { _, block in
-                view(block)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func view(_ block: ReplyBlock) -> some View {
-        switch block {
-        case let .answer(s):
-            Text(ReplyText.inline("**\(s)**")).lineSpacing(3)
-        case let .heading(s), let .label(s):
-            Text(ReplyText.inline(s)).font(.headline).padding(.top, 6)
-        case let .paragraph(s):
-            Text(ReplyText.inline(s)).lineSpacing(3)
-        case let .bullets(items), let .next(items):
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    let parts = Self.checkbox(item)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let done = parts.0 {
-                            Image(systemName: done ? "checkmark.square.fill" : "square").foregroundStyle(done ? Theme.ink : Theme.ink3)
-                        } else {
-                            Text("•").foregroundStyle(Theme.ink3)
-                        }
-                        Text(ReplyText.inline(parts.1)).lineSpacing(3)
-                    }
-                }
-            }
-        case let .choose(question, choices):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(ReplyText.inline("**\(question)**"))
-                ForEach(Array(choices.enumerated()), id: \.offset) { _, c in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•").foregroundStyle(Theme.ink3)
-                        Text(ReplyText.inline(c.line.map { "\(c.text): \($0)" } ?? c.text)).lineSpacing(3)
-                    }
-                }
-            }
-        case let .numbered(start, items):
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(items.enumerated()), id: \.offset) { k, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(start + k).").monospacedDigit().foregroundStyle(Theme.ink3)
-                        Text(ReplyText.inline(item)).lineSpacing(3)
-                    }
-                }
-            }
-        case let .warning(title, body):
-            VStack(alignment: .leading, spacing: 4) {
-                Text(ReplyText.inline("**\(title)**"))
-                if !body.isEmpty { Text(ReplyText.inline(body)).lineSpacing(3) }
-            }
-            .padding(.leading, 12)
-            .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 3) }
-        case let .quote(s):
-            HStack(alignment: .top, spacing: 10) {
-                Rectangle().fill(Theme.line).frame(width: 3)
-                Text(ReplyText.inline(s)).foregroundStyle(Theme.ink2).lineSpacing(3)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        case let .code(s):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(s).font(.system(.footnote, design: .monospaced)).padding(12)
-            }
-            .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
-        case let .table(s):
-            MarkdownTable(rows: Self.tableRows(s))
-        }
+        DocBlocks(blocks: DocFormat.blocks(text))
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// "[x] done" and "[ ] to do" in a list item.
@@ -331,10 +263,143 @@ struct DocumentText: View {
     }
 }
 
+/// A document's blocks, one under the other. Quotes draw theirs again inside.
+@MainActor
+struct DocBlocks: View {
+    let blocks: [DocBlock]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { k, block in
+                view(block).padding(.top, k > 0 ? Self.above(block) : 0)
+            }
+        }
+    }
+
+    /// Headings get room above them, so sections read apart.
+    private static func above(_ block: DocBlock) -> CGFloat {
+        if case let .heading(level, _) = block { return level <= 2 ? 14 : 6 }
+        return 0
+    }
+
+    @ViewBuilder
+    private func view(_ block: DocBlock) -> some View {
+        switch block {
+        case let .heading(level, s):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(ReplyText.inline(s))
+                    .font(Self.font(level))
+                    .foregroundStyle(level >= 4 ? Theme.ink2 : Theme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                if level == 2 { Rectangle().fill(Theme.line).frame(height: 1) }
+            }
+        case let .paragraph(s):
+            Text(ReplyText.inline(s)).lineSpacing(3)
+        case let .list(items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        marker(item)
+                        Text(ReplyText.inline(item.text)).lineSpacing(3)
+                    }
+                    .padding(.leading, CGFloat(item.depth) * 20)
+                }
+            }
+        case let .quote(inner):
+            HStack(alignment: .top, spacing: 12) {
+                Rectangle().fill(Theme.edge).frame(width: 3)
+                DocBlocks(blocks: inner).foregroundStyle(Theme.ink2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        case let .code(lang, s):
+            CodeBlock(code: s, lang: lang, ground: Theme.ink.opacity(0.06))
+        case let .table(rows, aligns):
+            MarkdownTable(rows: rows, aligns: aligns, boxed: true)
+        case let .image(alt, url):
+            DocImage(alt: alt, url: url)
+        case .rule:
+            Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 8)
+        }
+    }
+
+    static func font(_ level: Int) -> Font {
+        switch level {
+        case 1: return .title2.weight(.bold)
+        case 2: return .title3.weight(.semibold)
+        case 3: return .headline
+        default: return .subheadline.weight(.semibold)
+        }
+    }
+
+    @ViewBuilder
+    private func marker(_ item: DocItem) -> some View {
+        if let done = item.checked {
+            Image(systemName: done ? "checkmark.square.fill" : "square")
+                .foregroundStyle(done ? Theme.ink : Theme.ink3)
+                .accessibilityLabel(done ? "Done" : "Not done")
+        } else if let n = item.number {
+            Text("\(n).").monospacedDigit().foregroundStyle(Theme.ink3)
+        } else {
+            Text(["•", "◦", "▪"][min(item.depth, 2)]).foregroundStyle(Theme.ink3)
+        }
+    }
+}
+
+/// A document's picture: an https one loads, a data: one decodes, and anything else (a path next to a file the phone
+/// doesn't have, or a type it can't draw) shows its words in a dashed box.
+@MainActor
+struct DocImage: View {
+    let alt: String
+    let url: String
+
+    var body: some View {
+        if let image = Self.inline(url) {
+            picture(Image(uiImage: image))
+        } else if url.hasPrefix("https://") || url.hasPrefix("http://"), let u = URL(string: url) {
+            AsyncImage(url: u) { phase in
+                switch phase {
+                case let .success(image): picture(image)
+                case .failure: missing
+                default: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).fill(Theme.raised).frame(height: 120)
+                }
+            }
+        } else {
+            missing
+        }
+    }
+
+    private func picture(_ image: Image) -> some View {
+        image.resizable().scaledToFit()
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(alt)
+    }
+
+    private var missing: some View {
+        Label(alt.isEmpty ? "Picture" : alt, systemImage: "photo")
+            .font(.footnote)
+            .foregroundStyle(Theme.ink3)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous).strokeBorder(Theme.edge, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+    }
+
+    /// A base64 data: picture (PNG, JPEG, GIF, WebP, HEIC). SVG isn't one UIKit draws, so it shows its words.
+    static func inline(_ url: String) -> UIImage? {
+        guard url.hasPrefix("data:image/"), !url.hasPrefix("data:image/svg"), let comma = url.firstIndex(of: ","),
+              url[..<comma].hasSuffix(";base64"), let data = Data(base64Encoded: String(url[url.index(after: comma)...])) else { return nil }
+        return UIImage(data: data)
+    }
+}
+
 /// A markdown table: header in ink2, hairlines between rows, scrolls sideways when wide.
 @MainActor
 struct MarkdownTable: View {
     let rows: [[String]]
+    /// Each column's alignment, from the table's "|:--|--:|" line (documents only).
+    var aligns: [DocAlign] = []
+    /// A document's table: an edge round it and between cells, and a tinted header row.
+    var boxed = false
     /// Wider than the screen: the right edge fades, so it reads as more to swipe to.
     @State private var tableWidth: CGFloat = 0
     @State private var boxWidth: CGFloat = 0
@@ -342,18 +407,8 @@ struct MarkdownTable: View {
     var body: some View {
         let wide = tableWidth > boxWidth + 1 && boxWidth > 0
         ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            Text(ReplyText.inline(cell))
-                                .font(r == 0 ? .footnote.weight(.semibold) : .footnote)
-                                .foregroundStyle(r == 0 ? Theme.ink2 : Theme.ink)
-                                .padding(.vertical, 7)
-                        }
-                    }
-                    Divider().overlay(Theme.line)
-                }
+            Group {
+                if boxed { box } else { plain }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
         }
@@ -364,6 +419,49 @@ struct MarkdownTable: View {
                 if wide { LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing).frame(width: 28) }
             }
         }
+    }
+
+    private var plain: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                        Text(ReplyText.inline(cell))
+                            .font(r == 0 ? .footnote.weight(.semibold) : .footnote)
+                            .foregroundStyle(r == 0 ? Theme.ink2 : Theme.ink)
+                            .padding(.vertical, 7)
+                    }
+                }
+                Divider().overlay(Theme.line)
+            }
+        }
+    }
+
+    private var box: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+        return Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                if r > 0 { Rectangle().fill(Theme.edge).frame(height: 1).gridCellUnsizedAxes(.horizontal) }
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
+                        let align = c < aligns.count ? aligns[c] : .leading
+                        Text(ReplyText.inline(cell))
+                            .font(r == 0 ? .subheadline.weight(.semibold) : .subheadline)
+                            .fixedSize()
+                            .foregroundStyle(Theme.ink)
+                            .multilineTextAlignment(align == .trailing ? .trailing : align == .center ? .center : .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align == .trailing ? .trailing : align == .center ? .center : .leading)
+                            .background(r == 0 ? Theme.ink.opacity(0.06) : .clear)
+                            .overlay(alignment: .leading) { if c > 0 { Rectangle().fill(Theme.edge).frame(width: 1) } }
+                    }
+                }
+            }
+        }
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Theme.edge, lineWidth: 1))
+        .padding(1)
     }
 }
 
@@ -489,16 +587,46 @@ struct SVGView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
+/// A PDF with PDFKit: pages down a scroller, fitted to the width, pinch to zoom up to five times. A new file (the next
+/// version of an artifact) replaces the document in place.
 struct PDFPage: UIViewRepresentable {
     let url: URL
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
+
+    func makeUIView(context: Context) -> FitPDFView {
+        let view = FitPDFView()
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.displaysPageBreaks = true
         view.backgroundColor = UIColor(Theme.raised)
+        view.autoScales = true
         view.document = PDFDocument(url: url)
         return view
     }
-    func updateUIView(_ view: PDFView, context: Context) {}
+
+    func updateUIView(_ view: FitPDFView, context: Context) {
+        if view.document?.documentURL != url { view.document = PDFDocument(url: url) }
+    }
+}
+
+/// Keeps the zoom range on the view's real width: fit to width is as small as it goes (a pinch out never leaves the
+/// page floating in grey), and five times that is as big. Before layout the fit scale means nothing, so it waits.
+final class FitPDFView: PDFView {
+    static let maxZoom: CGFloat = 5
+    private var fitWidth: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, document != nil, bounds.width != fitWidth else { return }
+        fitWidth = bounds.width
+        let fit = scaleFactorForSizeToFit
+        guard fit > 0 else { return }
+        minScaleFactor = fit
+        maxScaleFactor = fit * Self.maxZoom
+    }
+
+    override var document: PDFDocument? {
+        didSet { fitWidth = 0; setNeedsLayout() }
+    }
 }
 
 /// A kind the app doesn't show itself. The phone can still preview many of these (Word, Excel, Keynote) with Quick Look.
@@ -542,7 +670,7 @@ struct ExternalPage: View {
                 let url = try await api.download(task: taskId, path: file.path, size: file.size, version: file.mtime ?? store.task(taskId)?.updatedAt)
                 then(url)
             } catch {
-                store.notice = MacAPI.why(error)
+                store.fail(MacAPI.why(error))
             }
         }
     }

@@ -8,7 +8,7 @@ import { api, followState, subscribe, token } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, StatusIcon, when } from './ui';
-import { ProjectAvatar } from './avatar';
+import { AppAvatar, ProjectAvatar } from './avatar';
 import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
@@ -234,6 +234,8 @@ export function App() {
   const [setSec, setSetSec] = useState<SettingsSection>('models');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [down, setDown] = useState(false);
+  // Why the first state never came, for the start screen: toasts aren't drawn there.
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   // Your Surfers account: the welcome covers the window until this Mac is signed in (sign-in.tsx).
   const [relayView, setRelayView, relayError] = useRelay();
@@ -281,7 +283,8 @@ export function App() {
     const live = list.current.filter((t) => !t.leaving);
     for (const t of live.slice(0, Math.max(0, live.length - 3))) dismiss(t.id);
     sync();
-    arm(id, 6000);
+    // A failure stays until it is closed: six seconds is too short to read what went wrong.
+    if (!o.error) arm(id, 6000);
     return id;
   }, [dismiss, arm]);
   useEffect(() => setToaster({ show: showToast, close: (id) => dismiss(id) }), [showToast, dismiss]);
@@ -303,8 +306,12 @@ export function App() {
         settleAnswers(openQuestionKeys(next));
         keepSnap(next);
         setSnap(next);
+        setLoadErr(null);
       },
-      (e) => toastRef.current(e.message, { error: true }),
+      (e) => {
+        setLoadErr(e.message);
+        toastRef.current(e.message, { error: true });
+      },
     );
   }, []);
   // Started here and stopped in the cleanup, so it starts again when React runs the effect again (StrictMode in dev).
@@ -719,6 +726,16 @@ export function App() {
   }
   // Waits for the state and this Mac's account status (local and quick, and it decides whether the welcome covers the
   // window), not for accounts.
+  if (!snap && loadErr) {
+    return (
+      <div className="welcome start-fail" style={{ height: '100%', maxWidth: 'none' }} role="alert" data-start-fail>
+        <AppAvatar size={64} />
+        <h1>Surfers couldn’t start</h1>
+        <p className="muted">{loadErr}</p>
+        <button type="button" className="btn primary" onClick={() => { setLoadErr(null); void refresh(); }}>Try again</button>
+      </div>
+    );
+  }
   if (!snap || (!relayView && !relayError)) return <div className="welcome" style={{ height: '100%', maxWidth: 'none' }}><PaddleOut /></div>;
   if (relayView && gated(relayView)) return <SignInScreen v={relayView} setV={setRelayView} />;
 
@@ -882,7 +899,7 @@ export function App() {
       ...(p.unread ? [] : [{ label: 'Mark as unread', run: () => void run(() => api('POST', `/api/projects/${p.id}/unread`)) }]),
       { label: p.muted ? 'Turn notifications on' : 'Mute notifications', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { muted: !p.muted })) },
       '-',
-      { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)) },
+      { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)).then((ok) => ok && showToast(`Stopped ${p.name}’s work`)) },
       { label: 'Hide from sidebar', run: () => hideProject(p) },
       '-',
       { label: 'Delete crew member…', key: shortcut('⌘⌫'), danger: true, run: () => del(p) },
@@ -1320,7 +1337,7 @@ export function App() {
           onLink={viewingFile.projectId ? (u, w) => ctx.openLink(viewingFile.projectId!, u, w) : undefined}
         />
       )}
-      <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => arm(id, 3000)} />
+      <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => !list.current.find((t) => t.id === id)?.error && arm(id, 3000)} />
       {/* First run: one screen with everything filled in, until Start or Skip (setup.tsx). */}
       {showSetupScreen(snap.settings, projects.length, groups.length) &&
         (accNow === ACC_PENDING ? <div className="au-screen su-screen" /> : accNow.setup ? <SetupScreen ctx={ctx} onStarted={(p) => void refresh().then(() => pick(p))} /> : null)}
@@ -1359,18 +1376,24 @@ function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismi
         <div
           key={t.id}
           data-toast={t.id}
-          className={'toast' + (t.leaving ? ' leaving' : '')}
-          role="status"
-          onClick={() => onDismiss(t.id)}
+          className={'toast' + (t.error ? ' error' : '') + (t.leaving ? ' leaving' : '')}
+          role={t.error ? 'alert' : 'status'}
+          onClick={t.error ? undefined : () => onDismiss(t.id)}
           onMouseEnter={() => onPause(t.id)}
           onMouseLeave={() => !t.leaving && onResume(t.id)}
         >
-          <span>{t.text}</span>
+          {t.error && <Icon name="warn" size={16} className="toast-ic" />}
+          <span className="toast-t">{t.text}</span>
+          {t.error && (
+            <button type="button" className="toast-x" aria-label="Dismiss" onClick={() => onDismiss(t.id)}>
+              <Icon name="close" size={14} />
+            </button>
+          )}
           {t.undo && (
             <button
               type="button"
               className="toast-undo"
-              title={`Undo  ${shortcut('⌘Z')}`}
+              data-tip={`Undo  ${shortcut('⌘Z')}`}
               onClick={(e) => {
                 e.stopPropagation();
                 t.undo!();

@@ -105,8 +105,11 @@ try {
     await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true })));
     const settings = page.locator('[data-computers]');
     if (!(await settings.isVisible().catch(() => false))) {
-      await page.locator('[aria-label="Settings"], [data-tip="Settings"]').first().click();
-      await page.getByRole('button', { name: 'Computers' }).first().click();
+      // ⌘, opens Settings on its last section; only click the gear when it didn't open at all.
+      const dialog = page.getByRole('dialog', { name: 'Settings' });
+      if (!(await dialog.isVisible().catch(() => false))) await page.locator('[aria-label="Settings"], [data-tip="Settings"]').first().click();
+      // Computers is the first tab of Settings, Advanced.
+      await dialog.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Advanced' }).click();
     }
     const row = page.locator('[data-computer="Linux 1"]');
     await row.waitFor();

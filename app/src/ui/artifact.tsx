@@ -17,7 +17,7 @@ const handled = new Set<string>();
 /** An artifact opens by itself only while it's this new. */
 const FRESH_FOR = 20_000;
 
-const KIND_ICON: Record<string, string> = { html: 'page', image: 'image' };
+const KIND_ICON: Record<string, string> = { html: 'page', image: 'image', pdf: 'file-text' };
 
 /** "just now", "5 min ago", then the time or day. */
 function ago(at: number): string {
@@ -167,6 +167,21 @@ function useText(m: Message, a: Attachment, want: boolean): { text?: string; fai
   return s;
 }
 
+/** The PDF's first page as a picture, once it's near the screen: a data URL, false when it can't be drawn. */
+function usePdfThumb(m: Message, a: Attachment, want: boolean, width: number): string | false | undefined {
+  const [src, setSrc] = useState<string | false>();
+  useEffect(() => {
+    if (!want || src !== undefined) return;
+    let live = true;
+    const url = fileUrl(m.projectId, a);
+    void import('./pdf-view').then(({ pdfThumb }) => pdfThumb(url, width)).then((s) => live && setSrc(s), () => live && setSrc(false));
+    return () => {
+      live = false;
+    };
+  }, [want, a.id, width]);
+  return src;
+}
+
 /**
  * The top of the artifact, in a box of fixed height so the chat never shifts. Pages run scaled down in the viewer's
  * locked-down frame (no more access than the viewer gives), only while near the screen and a few at a time;
@@ -205,14 +220,17 @@ function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: str
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
   }, [slot, page, m.projectId]);
-  const calm = broken || failed || (kind !== 'html' && kind !== 'markdown' && kind !== 'image');
+  const pdf = usePdfThumb(m, a, kind === 'pdf' && near, compact ? 72 : 400);
+  const calm = broken || failed || pdf === false || (kind !== 'html' && kind !== 'markdown' && kind !== 'image' && kind !== 'pdf');
   return (
     <div ref={box} className={'art-thumb art-' + kind + (compact ? ' compact' : '') + (calm ? ' calm' : '')} aria-hidden="true">
       <span className="art-ph"><Icon name={icon} size={compact ? 18 : calm ? 30 : 22} /></span>
       {calm ? null : kind === 'image' ? (
         near && <img src={fileUrl(m.projectId, a)} alt="" draggable={false} onError={() => setBroken(true)} />
+      ) : kind === 'pdf' ? (
+        pdf && <img src={pdf} alt="" draggable={false} />
       ) : kind === 'markdown' ? (
-        text !== undefined && <div className="art-md reply"><Text text={text.slice(0, compact ? 900 : 1600)} /></div>
+        text !== undefined && <div className="art-md md-doc"><Text doc text={text.slice(0, compact ? 900 : 1600)} /></div>
       ) : (
         slot && doc && <iframe ref={frame} className={loaded ? 'on' : ''} title="" tabIndex={-1} sandbox="allow-scripts" srcDoc={doc} onLoad={() => setLoaded(true)} />
       )}

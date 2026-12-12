@@ -9,10 +9,11 @@ import { PR_VIEW, closeArtifact, openNow, openPrView, setArtifactMode, useOpenAr
 import { fitSplitWidth } from './artifact-place';
 import { useEscape } from './escape';
 import { colourFile } from './review-colour';
-import { copyText, openMenu, toast, type MenuItem } from './menu';
+import { copyToast, openMenu, toast, toastError, type MenuItem } from './menu';
 import { Icon, PrDot, PrWords, Text } from './ui';
 import { openCopyInEditor, prLabel } from './task-prs';
 import { FINDER, SHOW_IN_FINDER, MAC, drag } from './platform';
+import { ASKED_MS, mergeBlocked } from './pr-ask';
 
 /*
  * The PR workspace: every pull request of a task (or a bot's chat, or a group thread) beside the chat, in the
@@ -58,6 +59,37 @@ export function usePrWorkspaceOpen(chat: string): boolean {
 
 /** Sends a request to the crew member that works on it: in a task's chat, or as a thread reply to its bot. */
 export type AskCrew = (taskId: string, text: string) => Promise<unknown> | void;
+
+/**
+ * Asking the crew from a button: the request goes once, the button that sent it reads "Asked the crew…" and every
+ * ask is held until the task starts working (or a few seconds pass), so a second click can't send a second request.
+ */
+function useAsk(ask: AskCrew, taskId: string, working: boolean): { asked: string | null; send: (text: string, key?: string) => void } {
+  const [asked, setAsked] = useState<string | null>(null);
+  const busy = useRef(false);
+  const free = () => ((busy.current = false), setAsked(null));
+  useEffect(() => {
+    if (asked === null) return;
+    const t = setTimeout(free, ASKED_MS);
+    return () => clearTimeout(t);
+  }, [asked]);
+  useEffect(() => {
+    if (working) free();
+  }, [working]);
+  const send = (text: string, key = '') => {
+    if (busy.current) return;
+    busy.current = true;
+    setAsked(key);
+    void Promise.resolve(ask(taskId, text)).then(
+      // ctx.run answers false when the send failed, and has said so already.
+      (ok) => (ok === false ? free() : toast('Sent to the crew')),
+      (e: Error) => (free(), toastError(e.message)),
+    );
+  };
+  return { asked, send };
+}
+
+const ASKED = 'Asked the crew…';
 
 // ---------- diff ----------
 
@@ -168,7 +200,7 @@ function BranchPill({ branch, base }: { branch: string; base: string }) {
       className="prw-branch-pill mono"
       data-tip="Copy branch name"
       aria-label={`Branch ${branch} into ${base}`}
-      onClick={() => void copyText(branch).then((ok) => ok && toast('Copied branch name'))}
+      onClick={() => void copyToast(branch, 'Copied branch name')}
     >
       <Icon name="git" size={12} />
       <span className="prw-branch-src" title={branch}>{branch}</span>
@@ -523,6 +555,9 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const d = details.data;
   const [liveChecks, setLiveChecks] = useState<{ prId: string; checks: PrCheck[] } | null>(null);
   const [amBusy, setAmBusy] = useState(false);
+  // When the running checks were last read, and whether the latest look failed.
+  const [checked, setChecked] = useState<{ at: number; failed: boolean }>({ at: 0, failed: false });
+  const [pollN, setPollN] = useState(0);
   useEffect(() => {
     setLiveChecks(null);
   }, [pr.id, d?.at]);
@@ -535,16 +570,19 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   useEffect(() => {
     if (!running || !opened || !pr.number) return;
     let alive = true;
-    const t = setInterval(() => {
-      void api<{ checks: PrCheck[] }>('GET', `/api/prs/${pr.id}/checks`)
-        .then((r) => alive && setLiveChecks({ prId: pr.id, checks: r.checks }))
-        .catch(() => undefined);
-    }, 20_000);
+    const look = () =>
+      void api<{ checks: PrCheck[] }>('GET', `/api/prs/${pr.id}/checks`).then(
+        (r) => alive && (setLiveChecks({ prId: pr.id, checks: r.checks }), setChecked({ at: Date.now(), failed: false })),
+        // The checks on screen are old now: say since when, with a way to look again.
+        () => alive && setChecked((c) => ({ at: c.at, failed: true })),
+      );
+    setChecked({ at: Date.now(), failed: false });
+    const t = setInterval(look, 20_000);
     return () => {
       alive = false;
       clearInterval(t);
     };
-  }, [running, opened, pr.id, pr.number]);
+  }, [running, opened, pr.id, pr.number, pollN]);
   // Once CI finishes running, reload full details once so review/behind/mergeable stay fresh.
   useEffect(() => {
     if (wasRunning.current && !running && opened) details.reload();
@@ -563,7 +601,10 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const behind = d?.behindBy ?? changes.data?.behind;
   const stage = prStage(pr);
   const label = prLabel(pr);
-  const send = (text: string) => void Promise.resolve(ask(pr.taskId, text)).then(() => toast('Sent to the crew'));
+  const asker = ctx.snap.tasks.find((t) => t.id === pr.taskId);
+  const { asked, send } = useAsk(ask, pr.taskId, !!asker && (asker.busy || asker.status === 'working'));
+  const holding = asked !== null;
+  const blocked = mergeBlocked(stage, base);
   const local = opened || pr.state === 'untracked' ? prCopy(ctx.snap, pr) : undefined;
   const am = pr.autoMerge;
   const amArmed = !!am && !am.paused;
@@ -578,7 +619,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
       const res = await api<{ note: string }>('POST', `/api/prs/${pr.id}/auto-merge`, { method: 'squash' });
       toast(res.note);
     } catch (e) {
-      toast((e as Error).message);
+      toastError((e as Error).message);
     } finally {
       setAmBusy(false);
     }
@@ -589,7 +630,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
       await api('DELETE', `/api/prs/${pr.id}/auto-merge`);
       toast(`Auto-merge cancelled for ${label}`);
     } catch (e) {
-      toast((e as Error).message);
+      toastError((e as Error).message);
     } finally {
       setAmBusy(false);
     }
@@ -607,15 +648,15 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const more = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const items: MenuItem[] = [
-      ...(pr.url ? [{ label: pr.state === 'untracked' ? 'Create it in your browser' : 'Open in your browser', run: () => ctx.openLink(pr.projectId, pr.url, 'external', true) }, { label: 'Open in the sandbox', run: () => ctx.openLink(pr.projectId, pr.url, 'here', true) }, { label: 'Copy link', run: () => void copyText(pr.url) }] : []),
-      ...(pr.branch ? [{ label: 'Copy branch name', run: () => void copyText(pr.branch!) }] : []),
+      ...(pr.url ? [{ label: pr.state === 'untracked' ? 'Create it in your browser' : 'Open in your browser', run: () => ctx.openLink(pr.projectId, pr.url, 'external', true) }, { label: 'Open in the sandbox', run: () => ctx.openLink(pr.projectId, pr.url, 'here', true) }, { label: 'Copy link', run: () => void copyToast(pr.url, 'Copied link') }] : []),
+      ...(pr.branch ? [{ label: 'Copy branch name', run: () => void copyToast(pr.branch!, 'Copied branch name') }] : []),
       ...(opened && pr.number && !pr.draft
         ? [
             '-' as const,
             amArmed
               ? { label: 'Cancel auto-merge', run: () => void cancelAutoMerge() }
               : { label: 'Merge when CI passes', run: () => void armAutoMerge() },
-            ...(stage === 'run' || stage === 'blocked' ? [{ label: 'Ask crew: merge now', run: () => send(`Merge ${label} (${pr.url}).`) }] : []),
+            ...(stage === 'run' || stage === 'blocked' ? [{ label: 'Ask crew: merge now', disabled: holding, run: () => send(`Merge ${label} (${pr.url}).`, 'merge') }] : []),
           ]
         : []),
       ...(opened && pr.number ? [pr.autofixOff ? { label: 'Turn on autofix for this PR', run: () => setAutofix(false) } : { label: 'Turn off autofix for this PR', run: () => setAutofix(true) }] : []),
@@ -624,13 +665,13 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
         : []),
       '-',
       { label: 'Untrack', run: () => void ctx.run(() => api('POST', `/api/prs/${pr.id}/untrack`).then(() => toast(`Stopped following ${label}`))) },
-      ...(opened ? [{ label: 'Ask crew to close it', run: () => send(`Close ${label} without merging (${pr.url}).`) }] : []),
+      ...(opened ? [{ label: 'Ask crew to close it', disabled: holding, run: () => send(`Close ${label} without merging (${pr.url}).`, 'close') }] : []),
     ];
     openMenu(r.right - 230, r.bottom + 6, items, e.currentTarget);
   };
 
   const askFix = (c?: PrCheck) =>
-    send(c ? `The check "${c.name}" failed on ${label}. Read its log, fix it and push.` : `Checks are failing on ${label}${fails.length ? `: ${fails.map((x) => x.name).join(', ')}` : ''}. Fix them and push.`);
+    send(c ? `The check "${c.name}" failed on ${label}. Read its log, fix it and push.` : `Checks are failing on ${label}${fails.length ? `: ${fails.map((x) => x.name).join(', ')}` : ''}. Fix them and push.`, 'fix');
   const askAnswer = (c: { user: string; body?: string; path?: string; line?: number }) =>
     send(`Answer ${c.user}'s review on ${label}${c.path ? ` (${c.path}${c.line ? ':' + c.line : ''})` : ''}: "${(c.body || '').replace(/\s+/g, ' ').slice(0, 400)}". Make the change if it's right, and reply on the pull request either way.`);
 
@@ -652,9 +693,12 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
                 <Icon name="clock" size={13} /> {amBusy ? 'Arming…' : 'Auto-merge'}
               </button>
             ) : opened ? (
-              <button type="button" className="btn small prw-merge" disabled={stage === 'fail' || stage === 'conflicts' || stage === 'draft'} data-tip="Asks the crew to merge it" onClick={() => send(`Merge ${label} (${pr.url}).`)}>
-                <Icon name="merged" size={14} /> Merge
-              </button>
+              // A disabled button gets no pointer, so the wrapper carries the tip that says why.
+              <span className="tip-wrap" data-tip={blocked || 'Asks the crew to merge it'}>
+                <button type="button" className="btn small prw-merge" disabled={!!blocked || holding} onClick={() => send(`Merge ${label} (${pr.url}).`, 'merge')}>
+                  <Icon name="merged" size={14} /> {asked === 'merge' ? ASKED : 'Merge'}
+                </button>
+              </span>
             ) : null}
             {opened && stage === 'fail' &&
               (fixing ? (
@@ -662,18 +706,18 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
                   <span className="prw-af-spin" aria-hidden /> Fixing checks…
                 </button>
               ) : (
-                <button type="button" className="btn small prw-crew" data-tip={autofixOff ? 'Sends the crew the failing logs to fix and push' : 'Sends the crew the failing logs again, and starts autofix’s count over'} onClick={fixNow}>
-                  <Icon name="reload" size={13} /> Fix checks
+                <button type="button" className="btn small prw-crew" data-tip={autofixOff ? 'Sends the crew the failing logs to fix and push' : 'Sends the crew the failing logs again, and starts autofix’s count over'} disabled={holding} onClick={fixNow}>
+                  <Icon name="reload" size={13} /> {asked === 'fix' ? ASKED : 'Fix checks'}
                 </button>
               ))}
             {opened && stage === 'conflicts' && (
-              <button type="button" className="btn small prw-crew" data-tip={`Asks the crew to fix conflicts with ${base}`} onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`)}>
-                <Icon name="git" size={13} /> Fix conflicts
+              <button type="button" className="btn small prw-crew" data-tip={`Asks the crew to fix conflicts with ${base}`} disabled={holding} onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`, 'conflicts')}>
+                <Icon name="git" size={13} /> {asked === 'conflicts' ? ASKED : 'Fix conflicts'}
               </button>
             )}
             {pr.state === 'untracked' && (
-              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open this pull request" onClick={() => send(`Open the pull request for ${pr.branch || label}.`)}>
-                <Icon name="pr" size={13} /> Open PR
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open this pull request" disabled={holding} onClick={() => send(`Open the pull request for ${pr.branch || label}.`, 'open')}>
+                <Icon name="pr" size={13} /> {asked === 'open' ? ASKED : 'Open PR'}
               </button>
             )}
             {pr.url && (
@@ -769,7 +813,18 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
       </div>
 
       <div className="prw-body">
-        {details.error && tab !== 'files' && <div className="prw-note">{details.error}</div>}
+        {details.error && tab !== 'files' && (
+          <div className="prw-note prw-note-row">
+            <span>Couldn’t load this pull request from {hName}. {details.error}</span>
+            <button type="button" className="btn small quiet" disabled={details.loading} onClick={details.reload}>{details.loading ? 'Trying…' : 'Try again'}</button>
+          </div>
+        )}
+        {checked.failed && running && tab !== 'files' && (
+          <div className="prw-note prw-note-row" data-checks-stale>
+            <span>Couldn’t refresh the checks. Last checked {ago(checked.at)}.</span>
+            <button type="button" className="btn small quiet" onClick={() => setPollN((n) => n + 1)}>Try again</button>
+          </div>
+        )}
         {d?.error && tab !== 'files' && <div className="prw-note">{d.error}</div>}
         {tab === 'overview' && (
           <Overview
@@ -779,7 +834,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
             base={base}
             behind={behind}
             uncommitted={changes.data?.uncommitted}
-            onUpdate={() => send(`Update ${label} from ${base} and push.`)}
+            onUpdate={() => send(`Update ${label} from ${base} and push.`, 'update')}
             onLink={(u, w) => ctx.openLink(pr.projectId, u, w, true)}
           />
         )}
@@ -865,7 +920,7 @@ function CheckRow({ pr, c, now, onFix, onLink, onRerun }: { pr: PullRequest; c: 
       toast(`Running "${c.name}" again`);
       onRerun();
     } catch (e) {
-      toast((e as Error).message);
+      toastError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -1066,7 +1121,7 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
 
 function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoChanges; ask: AskCrew }) {
   const w = task.worktrees.find((x) => x.folderName === repo.folderName && !x.merged);
-  const send = (text: string) => void Promise.resolve(ask(task.id, text)).then(() => toast('Sent to the crew'));
+  const { asked, send } = useAsk(ask, task.id, !!task.busy || task.status === 'working');
   const added = repo.files.reduce((n, f) => n + f.added, 0);
   const removed = repo.files.reduce((n, f) => n + f.removed, 0);
   return (
@@ -1076,8 +1131,8 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
           <b>{repo.folderName}: not in a pull request yet</b>
           <div className="prw-acts">
             {!repo.inPlace && (
-              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open a pull request" onClick={() => send(`Open a pull request for your changes in ${repo.folderName}.`)}>
-                <Icon name="pr" size={13} /> Open PR
+              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open a pull request" disabled={asked !== null} onClick={() => send(`Open a pull request for your changes in ${repo.folderName}.`, 'open')}>
+                <Icon name="pr" size={13} /> {asked === 'open' ? ASKED : 'Open PR'}
               </button>
             )}
             {w && !w.removed && (

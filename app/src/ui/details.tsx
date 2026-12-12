@@ -8,6 +8,7 @@ import { api, type ApiError } from './api';
 import { useEscape } from './escape';
 import { Icon, useOutside } from './ui';
 import { confirmFirst, onMenu, withUndo } from './menu';
+import { SavedMark, useSaved } from './saved-mark';
 import { usePresence } from './motion';
 import { ComputerPicker } from './computers';
 import { ProjectCopySettings } from './copy-ui';
@@ -83,24 +84,28 @@ function NameField({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(project.name);
   const undo = useRef(false);
+  const saved = useSaved();
   useEffect(() => setName(project.name), [project.id, project.name]);
-  const kind = 'bot';
+  const kind = 'crew member';
   if (!editing)
     return (
       <h2 className="pn-name">
         <button type="button" aria-label={`${project.name}, rename the ${kind}`} onClick={() => setEditing(true)}>{project.name}</button>
+        <SavedMark state={saved.state} />
       </h2>
     );
   const done = () => {
-    setEditing(false);
     const v = name.trim();
-    if (undo.current || !v || v === project.name) return void ((undo.current = false), setName(project.name));
-    void patchProject(ctx, project.id, { name: v });
+    if (undo.current || !v || v === project.name) return void ((undo.current = false), setName(project.name), saved.clear(), setEditing(false));
+    // A name that didn't save stays in the field, marked, instead of going back to the old one without a word.
+    void saved.save(() => patchProject(ctx, project.id, { name: v })).then((ok) => ok && setEditing(false));
   };
   return (
     <input
-      className="pn-name-input"
+      className={'pn-name-input' + (saved.state === 'failed' ? ' not-saved' : '')}
       aria-label={`Name of the ${kind}`}
+      aria-invalid={saved.state === 'failed' || undefined}
+      data-tip={saved.state === 'failed' ? 'Not saved. Press Return to try again, Esc to undo' : undefined}
       autoFocus
       value={name}
       size={Math.max(4, name.length + 1)}
@@ -488,14 +493,19 @@ function FolderChips({ ctx, project }: { ctx: Ctx; project: Project }) {
 /** A bot's job, on its own page: what it should do for you. Saves when you leave the field. */
 function BotJob({ ctx, project }: { ctx: Ctx; project: Project }) {
   const [job, setJob] = useState(project.job || '');
+  const saved = useSaved();
   useEffect(() => setJob(project.job || ''), [project.id, project.job]);
+  const save = () => job.trim() !== (project.job || '') && void saved.save(() => patchProject(ctx, project.id, { job }));
   return (
-    <div className="group">
-      <div className="grow" style={{ alignItems: 'flex-start', paddingBlock: 12 }}>
-        <label className="sr" htmlFor="ps-job">Its job</label>
-        <textarea id="ps-job" rows={6} autoFocus placeholder="What should this crew member do for you?" value={job} onChange={(e) => setJob(e.target.value)} onBlur={() => job.trim() !== (project.job || '') && void patchProject(ctx, project.id, { job })} />
+    <>
+      <div className="group">
+        <div className="grow" style={{ alignItems: 'flex-start', paddingBlock: 12 }}>
+          <label className="sr" htmlFor="ps-job">Its job</label>
+          <textarea id="ps-job" rows={6} autoFocus placeholder="What should this crew member do for you?" value={job} aria-invalid={saved.state === 'failed' || undefined} onChange={(e) => setJob(e.target.value)} onBlur={save} />
+        </div>
       </div>
-    </div>
+      <p className="saved-line"><SavedMark state={saved.state} onRetry={save} /></p>
+    </>
   );
 }
 

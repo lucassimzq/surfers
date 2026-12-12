@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { Message, Project, Routine, RoutineGithubEvent, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RoutineScheduleKind, RoutineTrigger } from '../shared/types';
 import { GITHUB_EVENT_LABELS, formatNextRun, formatSchedule, formatTrigger } from '../shared/routines';
 import { api } from './api';
 import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
-import { confirmFirst, copyText, toast } from './menu';
+import { LoadFailed, useLoaded } from './load-failed';
+import { confirmFirst, toast, copyToast } from './menu';
 import { Icon, when } from './ui';
 import { MAC } from './platform';
 
@@ -112,18 +113,10 @@ function triggerFrom(d: Draft): RoutineTrigger {
   return { kind: 'schedule' };
 }
 
-function useWebhookBase(): { relay?: string; local?: string } {
-  const [bases, setBases] = useState<{ relay?: string; local?: string }>({});
-  useEffect(() => {
-    let alive = true;
-    api<{ relayWebhookBase?: string; localWebhookBase?: string }>('GET', '/api/cli-bridge')
-      .then((b) => alive && setBases({ relay: b.relayWebhookBase, local: b.localWebhookBase }))
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
-  return bases;
+/** Where webhooks arrive (the relay's address, else this computer's), or why it couldn't be read. */
+function useWebhookBase(): { base: string; error: string; loading: boolean; reload: () => void } {
+  const { data, error, loading, reload } = useLoaded(() => api<{ relayWebhookBase?: string; localWebhookBase?: string }>('GET', '/api/cli-bridge'));
+  return { base: data?.relayWebhookBase || data?.localWebhookBase || '', error, loading, reload: () => void reload() };
 }
 
 function scheduleFrom(d: Draft): RoutineSchedule {
@@ -455,7 +448,7 @@ export function ProjectRoutinesPage({ ctx, project }: { ctx: Ctx; project: Proje
   }
 
   if (selected) {
-    const hookUrl = selected.trigger?.kind === 'webhook' ? `${hookBases.relay || hookBases.local || ''}/${selected.trigger.token}` : '';
+    const hookUrl = selected.trigger?.kind === 'webhook' && hookBases.base ? `${hookBases.base}/${selected.trigger.token}` : '';
     return (
       <div className="rt-detail">
         <button className="ps-back" onClick={() => setSelectedId(null)}>
@@ -471,13 +464,16 @@ export function ProjectRoutinesPage({ ctx, project }: { ctx: Ctx; project: Proje
             <span className="lbl">{selected.trigger?.kind && selected.trigger.kind !== 'schedule' ? 'Trigger' : 'Schedule'}</span>
             <span className="ps-val">{formatTrigger(selected)}</span>
           </div>
+          {selected.trigger?.kind === 'webhook' && !hookUrl && hookBases.error && (
+            <LoadFailed row what="the webhook URL" error={hookBases.error} loading={hookBases.loading} onRetry={hookBases.reload} />
+          )}
           {selected.trigger?.kind === 'webhook' && hookUrl && (
             <div className="grow ps-row">
               <span className="frow-name">
                 <b>Webhook URL</b>
                 <span className="mono" style={{ fontSize: 11.5 }}>{hookUrl}</span>
               </span>
-              <button type="button" className="btn small quiet" onClick={() => void copyText(hookUrl).then((ok) => ok && toast('Webhook URL copied'))}>
+              <button type="button" className="btn small quiet" onClick={() => void copyToast(hookUrl, 'Webhook URL copied')}>
                 Copy
               </button>
             </div>

@@ -114,7 +114,8 @@ export function artifactTool(roots: () => string[], show: (a: ArtifactInput) => 
     shape: {
       title: z.string().describe('Short name in sentence case, like "Server routing mock"'),
       content: z.string().optional().describe('The whole HTML page or Markdown document.' + (canWrite ? ' Use this unless the file belongs in the repo.' : '')),
-      ...(canWrite ? { path: z.string().optional().describe('Instead of content: a file you wrote (.html, .md, an image or .pdf), when it belongs in the repo') } : {}),
+      // A lead writes no files, but can show a PDF or picture already in its folders or the owner's attachments.
+      path: z.string().optional().describe(canWrite ? 'Instead of content: a file you made (.html, .md, an image or .pdf). Use it for a PDF or image you made (in $TMPDIR is fine), or a page the owner asked for in the repo' : "Instead of content: a PDF, image or page already in this bot's folders or the owner's attachments"),
       format: z.enum(['html', 'markdown']).optional().describe('What content is. Empty guesses from the content.'),
       kind: z.enum(['app', 'artifact']).optional().describe("'app' for a page the owner comes back to (tracker, log, dashboard) that keeps its data; 'artifact' for something to look at once. Empty: an App when the page uses window.surfers.data or this title is already an App."),
       icon: z.string().optional().describe('For an App: one emoji for its icon, like 🏄'),

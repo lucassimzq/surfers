@@ -10,6 +10,7 @@ import { useEscape } from './escape';
 import { Icon } from './ui';
 import { confirmFirst, copyText } from './menu';
 import { BRAND_ICONS } from './brand-icons';
+import { LoadFailed } from './load-failed';
 import { Foam } from './surf';
 import { vault, MAC } from './platform';
 
@@ -19,12 +20,18 @@ const POPULAR = ['notion', 'linear', 'atlassian', 'sentry', 'datadog', 'github']
 
 export function useCatalog(deps: unknown[] = []) {
   const [cat, setCat] = useState<McpCatalogView | null>(null);
-  const reload = () => api<McpCatalogView>('GET', '/api/mcp-catalog').then(setCat).catch(() => undefined);
+  // Why the catalog isn't there, when asking for it failed: the screen offers Try again instead of waiting forever.
+  const [error, setError] = useState('');
+  const reload = () =>
+    api<McpCatalogView>('GET', '/api/mcp-catalog').then(
+      (c) => (setCat(c), setError('')),
+      (e: Error) => setError(e.message || 'Something went wrong.'),
+    );
   useEffect(() => {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
-  return { cat, reload };
+  return { cat, error, reload };
 }
 
 /** The service's logo on a tile (see brand-icons.ts), or its first letter when there's no logo. */
@@ -54,7 +61,7 @@ function safeHost(url?: string): string {
 
 export function Gallery({ ctx, onPick, onOwn, onGoogleClient, onBack }: { ctx: Ctx; onPick: (e: McpCatalogEntry) => void; onOwn: (k: AddKind) => void; onGoogleClient: () => void; onBack?: () => void }) {
   const servers = ctx.snap.mcpServers || [];
-  const { cat } = useCatalog([servers.length]);
+  const { cat, error: catError, reload: reloadCat } = useCatalog([servers.length]);
   const [q, setQ] = useState('');
   const [browse, setBrowse] = useState(false);
   const entries = cat?.entries || [];
@@ -102,7 +109,7 @@ export function Gallery({ ctx, onPick, onOwn, onGoogleClient, onBack }: { ctx: C
           <input autoFocus placeholder="Search Notion, Linear, Gmail…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search servers" />
         </label>
         </div>
-        {!cat && <Foam rows={4} />}
+        {!cat && (catError ? <LoadFailed what="the apps" error={catError} onRetry={() => void reloadCat()} /> : <Foam rows={4} />)}
         {shown.length > 0 && (
           <div>
             <div className="gcap"><span>{text ? 'Matches' : browse ? 'All apps' : 'Popular'}</span><span>{shown.length}</span></div>

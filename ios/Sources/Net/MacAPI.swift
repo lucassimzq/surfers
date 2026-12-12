@@ -35,13 +35,13 @@ struct MacAPI {
     #endif
 
     /// Normal calls get 20 seconds (the relay adds a hop). Patient ones are for when the Mac runs git or talks to GitHub first.
-    private func raw(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:], timeout: Double = 20) async throws -> (Int, Data) {
+    private func raw(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:], timeout: Double = 20, sent: (@MainActor @Sendable (Double) -> Void)? = nil) async throws -> (Int, Data) {
         #if DEBUG
         if let fake = Self.fake { return try await fake(method, path, body, timeout) }
         #endif
         // Big answers come deflated, a quarter of the size (the whole state is 2 MB). RelayInbox unpacks them.
         let asked = headers.merging(["accept-encoding": "deflate"]) { mine, _ in mine }
-        let (status, _, data) = try await relay.request(to: mac, method, path, headers: asked, body: body, timeout: timeout)
+        let (status, _, data) = try await relay.request(to: mac, method, path, headers: asked, body: body, timeout: timeout, sent: sent)
         return (status, data)
     }
 
@@ -143,13 +143,14 @@ extension MacAPI {
     }
 
     /// Attaches a file to a chat: the body is the file itself, its name in x-surfers-name. Same call as the Mac's "+".
-    func upload(project: String, name: String, mime: String, data: Data) async throws -> Attachment {
+    /// sent: how much of it has gone out so far, 0 to 1, for the ring on its chip.
+    func upload(project: String, name: String, mime: String, data: Data, sent: (@MainActor @Sendable (Double) -> Void)? = nil) async throws -> Attachment {
         let (status, out) = try await raw("POST", "/api/projects/\(project)/uploads", body: data, headers: [
             "x-surfers-name": name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file",
             // Older Macs read only x-ao-name.
             "x-ao-name": name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file",
             "content-type": mime.isEmpty ? "application/octet-stream" : mime,
-        ], timeout: 120)
+        ], timeout: 120, sent: sent)
         try Self.check(status, out)
         return try JSONDecoder().decode(Attachment.self, from: out)
     }

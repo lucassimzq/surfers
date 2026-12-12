@@ -265,7 +265,7 @@ enum TaskSheetLook {
         }.joined(separator: ", ")
     }
 
-    /// Under the Tasks tab's title: how many are open, and across how many crew members.
+    /// Under the global board's title: how many are open, and across how many crew members.
     static func subtitle(open: Int, crew: Int) -> String {
         if open == 0 { return "All clear" }
         if crew <= 1 { return open == 1 ? "1 open" : "\(open) open" }
@@ -283,7 +283,7 @@ enum TaskSheetLook {
         return tasks.filter { $0.projectId == projectId }
     }
 
-    /// Projects that have at least one task, kept in the owner's sidebar order, for the Tasks tab's filter chips.
+    /// Projects that have at least one task, kept in the owner's sidebar order, for the global board's filter chips.
     static func projectsWithTasks(in projects: [Project], tasks: [AgentTask]) -> [Project] {
         let ids = Set(tasks.map(\.projectId))
         return projects.filter { ids.contains($0.id) }

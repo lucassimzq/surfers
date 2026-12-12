@@ -179,6 +179,13 @@ function SignInSteps({ v, setV, sheet }: { v: RelayView; setV: Set; sheet: boole
   const { send, error, setError, busy } = useSend(setV);
   const [typing, setTyping] = useState(false);
   const [address, setAddress] = useState(v.account?.email || '');
+  // "Send again" says so right under the code boxes: the welcome screen has no toasts.
+  const [resent, setResent] = useState(false);
+  useEffect(() => {
+    if (!resent) return;
+    const t = setTimeout(() => setResent(false), 6000);
+    return () => clearTimeout(t);
+  }, [resent]);
   const offline = v.reachable === false;
   const offers = v.offers?.length ? v.offers : (['apple', 'google', 'email'] as RelayMethod[]);
   const back = (run: () => void) => (
@@ -219,13 +226,14 @@ function SignInSteps({ v, setV, sheet }: { v: RelayView; setV: Set; sheet: boole
             const ok = await send('POST', '/api/relay/email/verify', { code });
             return ok;
           }}
-          onTyping={() => setError('')}
+          onTyping={() => (setError(''), setResent(false))}
         />
         {err}
+        {resent && !error && <p className="au-fine au-sent" role="status" data-code-resent>Sent a new code to {email.address}.</p>}
         {email.testCode && <p className="au-fine" data-test-code={email.testCode}>Test relay code: {email.testCode}</p>}
         <p className="au-fine">
           The code works for 10 minutes.{' '}
-          <button className="linkbtn inline" disabled={busy} onClick={() => void send('POST', '/api/relay/email', { email: email.address }).then((ok) => ok && toast('Sent a new code'))}>Send again</button>
+          <button className="linkbtn inline" disabled={busy} onClick={() => (setResent(false), void send('POST', '/api/relay/email', { email: email.address }).then(setResent))}>Send again</button>
           {' · '}
           <button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/email/cancel').then(() => setTyping(true))}>Use a different email</button>
         </p>

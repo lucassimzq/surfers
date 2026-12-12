@@ -37,6 +37,14 @@ export function SideDock({
   const { view } = useAgents();
   const ready = view?.agents.filter((a) => a.ready) || [];
   const [pop, setPop] = useState<null | 'activity' | 'usage'>(null);
+  // A lost connection shows whatever else the dock says (it used to hide behind running work), after a moment
+  // so a blink of the stream says nothing.
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (!down) return setLost(false);
+    const t = window.setTimeout(() => setLost(true), 1200);
+    return () => window.clearTimeout(t);
+  }, [down]);
   const dockRef = useOutside(pop !== null, () => setPop(null));
   useEscape(pop !== null, () => {
     setPop(null);
@@ -113,6 +121,12 @@ export function SideDock({
   return (
     <div className="side-dock" ref={dockRef}>
       {top}
+      {lost && (
+        <div className="side-status conn-lost" role="status" data-conn-lost data-tip="Surfers lost its background server. What you see may be out of date until it is back.">
+          <span className="dot" aria-hidden="true" />
+          <span className="conn-lost-t">Reconnecting…</span>
+        </div>
+      )}
       <div className="side-foot-wrap">
         {busy ? (
         <button
@@ -142,10 +156,6 @@ export function SideDock({
             <span className="dot" aria-hidden="true" />
             <span style={{ flex: 1 }}>Connect an AI</span>
           </button>
-        ) : down ? (
-          <div className="side-status">
-            <span className="faint">Reconnecting…</span>
-          </div>
         ) : topPlan ? (
           <button
             type="button"

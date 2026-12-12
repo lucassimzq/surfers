@@ -6,8 +6,9 @@ import { framedPage } from '../shared/page-frame';
 import { api, token } from './api';
 import { useEscape } from './escape';
 import { colourFile } from './review-colour';
-import { copyText, openMenu, toast } from './menu';
+import { copyToast, openMenu, toastError } from './menu';
 import { Icon, Text } from './ui';
+import { PdfView } from './pdf-view';
 import { SHOW_IN_FINDER, MAC } from './platform';
 
 export interface ViewFile {
@@ -148,14 +149,14 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
     return () => window.removeEventListener('keydown', key, true);
   }, []);
 
-  const run = (fn: () => Promise<unknown>) => void fn().catch((e: Error) => toast(e.message));
+  const run = (fn: () => Promise<unknown>) => void fn().catch((e: Error) => toastError(e.message));
   const more = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     openMenu(r.right - 220, r.bottom + 6, [
       { label: kind === 'html' ? 'Open in browser' : 'Open in another app', run: () => run(() => source.open(f.path)) },
       { label: SHOW_IN_FINDER, run: () => run(() => source.reveal(f.path)) },
-      ...(f.title ? [] : [{ label: 'Copy path', run: () => void copyText(f.path) }]),
-      ...(text && !text.binary ? ['-' as const, { label: kind === 'html' ? 'Copy source' : 'Copy text', run: () => void copyText(text.text) }] : []),
+      ...(f.title ? [] : [{ label: 'Copy path', run: () => void copyToast(f.path, 'Copied path') }]),
+      ...(text && !text.binary ? ['-' as const, { label: kind === 'html' ? 'Copy source' : 'Copy text', run: () => void copyToast(text.text) }] : []),
     ], e.currentTarget);
   };
 
@@ -210,7 +211,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
           ) : kind === 'image' ? (
             <Picture key={f.path} src={source.raw(f.path)} alt={base(f.path)} />
           ) : kind === 'pdf' ? (
-            <iframe key={f.path} className="fv-pdf" title={base(f.path)} src={source.raw(f.path)} />
+            <PdfView key={f.path} url={source.raw(f.path)} name={base(f.path)} />
           ) : !text ? (
             <div className="fv-wait" aria-label="Loading" />
           ) : (
@@ -218,7 +219,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
               {kind === 'html' && !showSource ? (
                 <HtmlPage key={f.path} html={text.text} title={name} onLink={onLink} onClose={onClose} />
               ) : kind === 'markdown' && !showSource ? (
-                <div className="fv-md reply"><Text text={text.text} onLink={onLink} onRelative={openRelative} /></div>
+                <div className="fv-md md-doc"><Text doc text={text.text} onLink={onLink} onRelative={openRelative} /></div>
               ) : kind === 'csv' && !showSource ? (
                 <Table text={text.text} tabs={/\.tsv$/i.test(f.path)} />
               ) : (

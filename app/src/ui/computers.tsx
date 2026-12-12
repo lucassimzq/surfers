@@ -13,7 +13,7 @@ import { api } from './api';
 import { Avatar } from './avatar';
 import { Icon, useOutside } from './ui';
 import { Glide, usePresence } from './motion';
-import { confirmFirst, copyText, onMenu, toast } from './menu';
+import { confirmFirst, copyText, onMenu, toast, toastError, copyToast } from './menu';
 import { LIVE, screenStep } from './screen-watch';
 import { Foam } from './surf';
 import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser';
@@ -487,7 +487,7 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
                   {(p.browserSites || []).map((site) => (
                     <span key={site} className="cm-tag mb-site">
                       {site}
-                      <button className="mb-site-x" aria-label={`Stop ${p.name} using ${site}`} title="Remove" onClick={() => removeSite(p, site)}>
+                      <button className="mb-site-x" aria-label={`Stop ${p.name} using ${site}`} data-tip="Remove" onClick={() => removeSite(p, site)}>
                         <Icon name="close" size={11} />
                       </button>
                     </span>
@@ -651,7 +651,7 @@ function PairRemoteCard({ existingIds, onDone }: { existingIds: string[]; onDone
       const r = await api<PairCodeView>('POST', '/api/computers/pair', { name: name.trim() || undefined });
       setPair(r);
     } catch (e) {
-      toast((e as Error).message || "Couldn't create pairing code");
+      toastError((e as Error).message || "Couldn't create pairing code");
     } finally {
       setBusy(false);
     }
@@ -712,7 +712,7 @@ function PairRemoteCard({ existingIds, onDone }: { existingIds: string[]; onDone
               {remainingSec === 0 ? (
                 <button type="button" className="btn small" disabled={busy} onClick={() => void generate()}>New code</button>
               ) : (
-                <button type="button" className="btn small" onClick={() => void copyText(cmd)}>Copy command</button>
+                <button type="button" className="btn small" onClick={() => void copyToast(cmd, 'Command copied')}>Copy command</button>
               )}
             </span>
           </div>
@@ -728,7 +728,7 @@ function removeComputer(s: SandboxView) {
     await api('DELETE', `/api/computers/${s.id}`);
     await refreshComputers();
   };
-  if (s.state === 'failed') return void run().then(() => toast(`Removed ${s.name}`), (e: Error) => toast(e.message));
+  if (s.state === 'failed') return void run().then(() => toast(`Removed ${s.name}`), (e: Error) => toastError(e.message));
   if (s.attached) {
     return confirmFirst({
       title: `Detach ${s.name}?`,
@@ -785,6 +785,33 @@ function SandboxRow({ ctx, s, all, docker, onConfigure }: { ctx: Ctx; s: Sandbox
     return () => clearTimeout(t);
   }, [s.state]);
   const { assigned, driving, queued } = sandboxCrew(ctx.snap, s);
+  // Starting and stopping take Docker a few seconds: the button says so, and a second press does nothing.
+  const [turning, setTurning] = useState<'start' | 'stop' | null>(null);
+  const turn = async (to: 'start' | 'stop') => {
+    if (turning) return;
+    setTurning(to);
+    await ctx.run(() => api('POST', `/api/computers/${s.id}/${to}`).then(refreshComputers));
+    setTurning(null);
+  };
+  // A crew member in the middle of something on it gets asked about first.
+  const stop = () => {
+    if (!driving) return void turn('stop');
+    confirmFirst({
+      title: `Stop ${s.name}?`,
+      body: <><b>{driving.name} is using it right now</b>{queued.length ? `, and ${queued.length} more ${queued.length === 1 ? 'is' : 'are'} waiting for it` : ''}. What it's doing there is cut off. Nothing on the sandbox is deleted, and it starts again when a crew member needs it.</>,
+      action: 'Stop',
+      calm: true,
+      run: async () => {
+        setTurning('stop');
+        try {
+          await api('POST', `/api/computers/${s.id}/stop`);
+          await refreshComputers();
+        } finally {
+          setTurning(null);
+        }
+      },
+    });
+  };
   const sizeNote = s.sizeBytes && s.state !== 'installing' && s.state !== 'failed' ? ' · ' + formatBytes(s.sizeBytes) : '';
   const extras = [s.shell ? 'Shell on' : '', s.localhostBridge ? `${MAC} localhost` : ''].filter(Boolean).join(' · ');
   return (
@@ -794,8 +821,8 @@ function SandboxRow({ ctx, s, all, docker, onConfigure }: { ctx: Ctx; s: Sandbox
       data-state={s.state}
       onContextMenu={onMenu(() => [
         ...(s.state !== 'installing' && s.state !== 'failed' ? [{ label: 'Settings…', run: onConfigure }, { label: 'Rename…', run: () => setEditing(true) }] : []),
-        ...(s.state === 'running' ? [{ label: 'Copy docker exec', run: () => void copyText(dockerExecCmd(s)) }, { label: 'Stop', run: () => act(api('POST', `/api/computers/${s.id}/stop`)) }] : []),
-        ...(s.state === 'stopped' ? [{ label: 'Start', run: () => act(api('POST', `/api/computers/${s.id}/start`)) }] : []),
+        ...(s.state === 'running' ? [{ label: 'Copy docker exec', run: () => void copyToast(dockerExecCmd(s), 'Command copied') }, { label: 'Stop', disabled: !!turning, run: stop }] : []),
+        ...(s.state === 'stopped' ? [{ label: 'Start', disabled: !!turning, run: () => void turn('start') }] : []),
         '-' as const,
         {
           label: s.state === 'installing' ? 'Cancel install' : s.attached ? 'Detach…' : 'Remove…',
@@ -874,8 +901,8 @@ function SandboxRow({ ctx, s, all, docker, onConfigure }: { ctx: Ctx; s: Sandbox
         ) : (
           <span className="cm-bar indet" role="progressbar" aria-label="Progress"><span /></span>
         ))}
-      {s.state === 'running' && <button className="btn small quiet" onClick={() => act(api('POST', `/api/computers/${s.id}/stop`))}>Stop</button>}
-      {s.state === 'stopped' && <button className="btn small quiet" onClick={() => act(api('POST', `/api/computers/${s.id}/start`))}>Start</button>}
+      {s.state === 'running' && <button className="btn small quiet" disabled={!!turning} aria-busy={turning === 'stop' || undefined} onClick={stop}>{turning === 'stop' ? 'Stopping…' : 'Stop'}</button>}
+      {s.state === 'stopped' && <button className="btn small quiet" disabled={!!turning} aria-busy={turning === 'start' || undefined} onClick={() => void turn('start')}>{turning === 'start' ? 'Starting…' : 'Start'}</button>}
       {s.state !== 'installing' && s.state !== 'failed' && (
         <button className="iconbtn cm-cfg-btn" aria-label={'Settings for ' + s.name} title="Sandbox settings" onClick={onConfigure}>
           <Icon name="fwd" size={14} />
@@ -1063,7 +1090,7 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
                   <span className="mono">{execCmd}</span>
                 </span>
                 <span className="row" style={{ gap: 6 }}>
-                  <button type="button" className="btn small quiet" onClick={() => void copyText(execCmd)}>Copy</button>
+                  <button type="button" className="btn small quiet" onClick={() => void copyToast(execCmd, 'Command copied')}>Copy</button>
                   {s.state === 'running' && <button type="button" className="btn small quiet" onClick={openTerm}>{isMac ? 'Open Terminal' : 'Open a console window'}</button>}
                 </span>
               </div>
@@ -1970,7 +1997,7 @@ function SandboxShell({ id, s, remote }: { id: string; s: SandboxView; remote?: 
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKey}
         />
-        {!remote && <button type="button" className="btn small quiet" onClick={() => void copyText(dockerExecCmd(s))}>Copy docker exec</button>}
+        {!remote && <button type="button" className="btn small quiet" onClick={() => void copyToast(dockerExecCmd(s), 'Command copied')}>Copy docker exec</button>}
       </div>
     </div>
   );

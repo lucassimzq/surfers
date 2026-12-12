@@ -147,7 +147,7 @@ export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink, 
       <div className={'ab news-ab' + (ask && live ? ' asking' : '')}>
         <button type="button" className="news-eye" onClick={openIt} data-tip={'Open ' + title}>
           {ask ? <span className="news-dot" aria-hidden="true" /> : <Icon name="check" size={12} sw={2.2} />}
-          <span>{ask ? (live ? 'Needs you' : 'Asked') : 'Done'} · {title}</span>
+          <span>{ask ? (live ? 'Needs you' : 'Asked') : 'Ready'} · {title}</span>
         </button>
         {/* A question that still waits says itself, with its answers (QuestionBody); otherwise the crew's words. */}
         {!(ask && live && t?.question) && <Text text={m.text} onLink={onLink} />}

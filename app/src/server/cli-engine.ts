@@ -40,6 +40,9 @@ export function claudeEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv
   for (const k of DROP_ENV) delete env[k];
   // Permission prompts and questions wait for you, so tool calls to the app must not time out.
   env.MCP_TOOL_TIMEOUT = String(24 * 60 * 60 * 1000);
+  // Claude Code also drops a tool call it hears nothing from for 300 seconds, whatever the limit above says: a
+  // question you answered six minutes later went nowhere. Off; the app's own server sends progress too (turn-tools.ts).
+  env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT = '0';
   // Windows: Claude Code runs its commands in Git Bash and only looks in the usual places. Tell it where the app found it.
   const bash = isWin && !env.CLAUDE_CODE_GIT_BASH_PATH ? gitBash() : undefined;
   if (bash) env.CLAUDE_CODE_GIT_BASH_PATH = bash;
@@ -552,8 +555,8 @@ export class CliEngine implements Engine {
     const bin = await this.find();
     if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
     const auto = req.permissionMode === 'auto' && !!req.preCheck;
-    const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER });
-    const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers } } };
+    const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) });
+    const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers, timeout: 24 * 60 * 60 * 1000 } } };
     let args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
     // The long values go in files of this turn's own, in a folder only you can open (mkdtemp makes it 0700), removed
     // when the turn ends: they hold the turn's key and MCP secrets, which must not sit on a command line.

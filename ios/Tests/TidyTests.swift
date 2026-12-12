@@ -97,7 +97,8 @@ final class TidyTests: XCTestCase {
         XCTAssertEqual(Paste.bestType(["public.url", "public.png"]), .png)
     }
 
-    func testPastedPictureAndFileBecomeAttachments() throws {
+    @MainActor
+    func testPastedPictureAndFileBecomeAttachments() async throws {
         let board = UIPasteboard.withUniqueName()
         defer { UIPasteboard.remove(withName: board.name) }
         XCTAssertFalse(Paste.hasFiles(board), "empty")
@@ -110,7 +111,11 @@ final class TidyTests: XCTestCase {
         board.items = [["public.png": png], ["com.adobe.pdf": Data("%PDF-1.4".utf8)]]
         XCTAssertTrue(Paste.hasFiles(board))
         // A private named board, so no other test or app touching UIPasteboard.general can change what's on it.
-        let files = Paste.files(board)
+        // What is copied is known at once from its types (a chip each); the bytes are read after.
+        let reading = try XCTUnwrap(Paste.reading(board))
+        XCTAssertEqual(reading.hints.map(\.mime), ["image/jpeg", "application/pdf"])
+        var files: [PickedFile] = []
+        for i in reading.hints.indices { if let f = await reading.load(i) { files.append(f) } }
         XCTAssertEqual(files.count, 2, "one attachment per copied item: \(files.map(\.mime))")
         // A miss fails here instead of crashing the whole run on files[1].
         guard files.count == 2 else { return }

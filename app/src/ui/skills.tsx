@@ -3,7 +3,7 @@ import { SHARED_SKILLS, type Project, type Skill } from '../shared/types';
 import { cleanSlug, skillToMarkdown, skillsOf } from '../shared/skills';
 import type { Ctx } from './App';
 import { api } from './api';
-import { confirmFirst, copyText, toast } from './menu';
+import { confirmFirst, copyToast, toast, toastError } from './menu';
 import { Icon } from './ui';
 
 /** Compact list inside Details > Skills sub-page (mirrors MemoryList). */
@@ -142,7 +142,7 @@ export function SkillsView({
         toast('Skill saved');
       }
     } catch (e) {
-      toast((e as Error).message);
+      toastError((e as Error).message);
     } finally {
       setSaving(false);
     }
@@ -151,7 +151,7 @@ export function SkillsView({
   const toggleShared = async () => {
     if (!current) return;
     const toShared = current.projectId !== SHARED_SKILLS;
-    await ctx.run(() => api('PATCH', `/api/skills/${current.id}`, { shared: toShared, projectId: project.id }));
+    if (!(await ctx.run(() => api('PATCH', `/api/skills/${current.id}`, { shared: toShared, projectId: project.id })))) return;
     toast(toShared ? 'Shared with all crew' : `Moved to ${project.name}`);
   };
 
@@ -222,7 +222,7 @@ export function SkillsView({
               <div className="row" style={{ gap: 6 }}>
                 {current && (
                   <>
-                    <button type="button" className="btn small quiet" onClick={() => void copyText(skillToMarkdown(current)).then((ok) => ok && toast('Copied SKILL.md'))}>
+                    <button type="button" className="btn small quiet" onClick={() => void copyToast(skillToMarkdown(current), 'Copied SKILL.md')}>
                       Copy SKILL.md
                     </button>
                     <button type="button" className="btn small quiet" onClick={() => void toggleShared()}>

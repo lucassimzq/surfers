@@ -151,7 +151,7 @@ final class StateIndex {
         let createdAt: Double
     }
 
-    /// Global counts for Home's hero and Tasks tab badge.
+    /// Global counts for Home's hero.
     var needsYou: [AgentTask] = []
     var workingCount: Int = 0
     var readyCount: Int = 0

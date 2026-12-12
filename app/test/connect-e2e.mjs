@@ -57,6 +57,8 @@ try {
   const settings = page.getByRole('dialog', { name: 'Settings' });
   await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI', exact: true }).click();
   const row = page.locator('[data-agent-row="codex"]');
+  // AIs that aren't connected yet sit under "Add another AI".
+  if (!(await row.isVisible())) await settings.locator('[data-add-ai]').click();
   await row.getByRole('button', { name: 'Use my plan' }).click();
 
   // 1. On top of Settings, with Settings still open under it.

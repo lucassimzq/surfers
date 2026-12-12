@@ -82,7 +82,7 @@ export function liveRunTitle(run: Run, liveNote?: string): string {
  * that expands on click to show full phases, technical steps and thinking. Once the turn ends it
  * folds into the quiet duration toggle ("27m 0s · 3") that opens the same details.
  */
-export function RunBlock({ run, fresh, notes = [], project, liveNote }: { run: Run; fresh?: boolean; notes?: Message[]; project?: Project; liveNote?: string }) {
+export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }: { run: Run; fresh?: boolean; notes?: Message[]; project?: Project; liveNote?: string; /** The turn is paused on a question to the owner: the line says so and stands still. */ waiting?: boolean }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const [folded, setFolded] = useState(true);
   // Collapse when the turn transitions from live to finished.
@@ -111,7 +111,7 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote }: { run: R
           <span className="shimmer-av" aria-hidden="true">
             {project ? <ProjectAvatar project={project} size={22} /> : <span className="shimmer-dot" />}
           </span>
-          <span className="shimmer-text" key={title}>{title}</span>
+          <span className={'shimmer-text' + (waiting ? ' waiting' : '')} key={title}>{title}</span>
           <Icon name="chev" size={13} sw={1.8} className="shimmer-chev" />
         </button>
       ) : (

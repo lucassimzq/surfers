@@ -48,7 +48,7 @@ try {
     }
     await page.emulateMedia({ colorScheme: 'light' });
   };
-  const live = page.locator('.activity-label.is-note');
+  const live = page.locator('.activity .shimmer-text, .shimmer-row .shimmer-text').last(); // before the first step the line is under the chat, then the live run draws it
 
   // Lead: the live line follows the newest note.
   await box.fill('show me progress notes');
@@ -77,8 +77,8 @@ try {
   await page.locator('.task-card').filter({ hasText: /screen fix/i }).or(page.locator('.wrow[data-thread*="screen fix" i]')).first().click({ timeout: 15000 });
   await live.filter({ hasText: 'Now the pane UI' }).waitFor({ timeout: 40000 });
   await shoot('task-working');
-  const tsum = page.locator('.task-focus .run-sum').last();
-  await tsum.filter({ hasText: '5 updates' }).waitFor({ timeout: 40000 });
+  const tsum = page.locator('.task-focus .run-sum[aria-label$="5 updates"]').last();
+  await tsum.waitFor({ timeout: 40000 });
   await page.waitForTimeout(800);
   assert.deepEqual(await page.evaluate(() => window.__bubbled), [], 'no note became a bubble in the task');
   await shoot('task-done');

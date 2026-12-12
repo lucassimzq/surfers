@@ -1,4 +1,5 @@
 import ImageIO
+import PDFKit
 import SwiftUI
 import UIKit
 import WebKit
@@ -68,7 +69,7 @@ struct ArtifactCard: View {
 }
 
 /// The top of an artifact, small: a page rendered in the viewer's locked-down web view (no touches, scaled to half),
-/// a picture as it is, a document's first lines, or the kind's icon while it loads or when it can't. Fixed height, so
+/// a picture as it is, a document's first lines, a swell while it loads, or the kind's icon and "Preview unavailable" when it can't. Fixed height, so
 /// nothing moves when it arrives. Fetched only once the card comes into view.
 @MainActor
 struct ArtifactThumb: View {
@@ -110,15 +111,29 @@ struct ArtifactThumb: View {
                 // chat) as wide as the picture was at this height.
                 Color.clear.overlay(alignment: .top) { Image(uiImage: image).resizable().scaledToFill() }.clipped()
             case .text(let text):
-                DocumentText(text: String(text.prefix(1500)))
-                    .scaleEffect(0.7, anchor: .topLeading)
-                    .padding(14)
-                    .allowsHitTesting(false)
-            case .failed, nil:
-                Image(systemName: ArtifactWords.icon(kind))
-                    .font(.system(size: 30))
-                    .foregroundStyle(Theme.ink3)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The document's top, laid out at the card's width over 0.7 and drawn at 0.7, so it reads as a small
+                // page rather than a crop; pinned to the top, since a document taller than the box centred its middle.
+                GeometryReader { g in
+                    DocumentText(text: String(text.prefix(1500)))
+                        .frame(width: max(0, g.size.width - 28) / 0.7, alignment: .topLeading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .scaleEffect(0.7, anchor: .topLeading)
+                        .padding(14)
+                }
+                .clipped()
+                .allowsHitTesting(false)
+            case .failed:
+                // It couldn't be fetched or read: said, so it doesn't look like it is still coming. The card still opens.
+                VStack(spacing: 6) {
+                    Image(systemName: ArtifactWords.icon(kind))
+                        .font(.system(size: 30))
+                    Text("Preview unavailable").font(.caption)
+                }
+                .foregroundStyle(Theme.ink3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case nil:
+                // Still loading: the swell, as on Home's rows.
+                FoamBlock(paused: !shown)
             }
         }
         .accessibilityHidden(true)
@@ -185,6 +200,30 @@ final class ThumbCache {
     /// A file's id never points at other bytes, so the page is the same; only light or dark changes how it draws.
     nonisolated static func snapKey(_ id: String, dark: Bool) -> String { "snap|" + id + (dark ? "|dark" : "|light") }
 
+    /// A PDF's first page as a picture `width` pixels wide, on white paper, for a card. Nil when it isn't a PDF PDFKit can read.
+    nonisolated static func firstPage(_ url: URL, width: CGFloat = 800) -> UIImage? {
+        guard let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
+        let box = page.bounds(for: .mediaBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+        // Turned pages draw on their side, so the picture takes the turned size.
+        let turned = page.rotation % 180 != 0
+        let w = turned ? box.height : box.width
+        let h = turned ? box.width : box.height
+        let size = CGSize(width: width, height: (width * h / w).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let cg = ctx.cgContext
+            // PDF space runs bottom up.
+            cg.translateBy(x: 0, y: size.height)
+            cg.scaleBy(x: size.width / w, y: -size.height / h)
+            page.draw(with: .mediaBox, to: cg)
+        }
+    }
+
     /// A picture made small enough for a card, read off the main thread: decoded full size on it, a big photo held
     /// the chat while it scrolled in.
     nonisolated static func downsampled(_ url: URL, maxPixels: CGFloat = 1200) -> UIImage? {
@@ -206,6 +245,7 @@ final class ThumbCache {
         case .html: e = (try? String(contentsOf: url, encoding: .utf8)).map(Entry.page) ?? .failed
         case .image: e = await Task.detached(priority: .userInitiated) { Self.downsampled(url) }.value.map(Entry.image) ?? .failed
         case .markdown: e = (try? String(contentsOf: url, encoding: .utf8)).map(Entry.text) ?? .failed
+        case .pdf: e = await Task.detached(priority: .userInitiated) { Self.firstPage(url) }.value.map(Entry.image) ?? .failed
         default: e = .failed
         }
         entries[file.id] = e

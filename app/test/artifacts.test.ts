@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { artifactInput, artifactName, looksLikeHtml } from '../src/server/artifacts';
+import { artifactInput, artifactName, artifactTool, looksLikeHtml } from '../src/server/artifacts';
+import { clampZoom, drawScale, fitZoom, pageAt, pageTops, stepZoom } from '../src/shared/pdf-zoom';
 import { appTint, appVersion, botApps, cleanIcon, newestApp, usesLiveData } from '../src/shared/apps';
 import { framedPage } from '../src/shared/page-frame';
 import { fileKind } from '../src/shared/file-kinds';
@@ -82,6 +83,84 @@ describe('framing a page', () => {
       expect(out.indexOf(POLICY), page).toBeLessThan(out.indexOf('<script>fetch'));
       expect(out.split(POLICY)).toHaveLength(2);
     }
+  });
+});
+
+/** A one-page PDF, enough for the app to keep and show. */
+function tinyPdf(): Buffer {
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'];
+  let out = '%PDF-1.4\n';
+  const at: number[] = [];
+  objs.forEach((o, i) => (at.push(out.length), (out += `${i + 1} 0 obj\n${o}\nendobj\n`)));
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+describe('PDF artifacts', () => {
+  it('lets a lead show a PDF already in its folders, though it writes no files', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-art-pdf-'));
+    fs.writeFileSync(path.join(root, 'report.pdf'), tinyPdf());
+    const shown: { name: string; data: Buffer }[] = [];
+    const lead = artifactTool(() => [root], async (a) => (shown.push(a), { app: false }), false);
+    // The lead's show_artifact takes a path too, worded for files it didn't make.
+    expect(Object.keys(lead.shape)).toContain('path');
+    expect(String((lead.shape.path as { description?: string }).description)).toMatch(/PDF/);
+    await lead.run({ title: 'Q3 report', path: 'report.pdf' });
+    expect(shown[0].name).toBe('report.pdf');
+    expect(shown[0].data.equals(tinyPdf())).toBe(true);
+    // Still only from its own folders: a real PDF elsewhere is refused.
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-art-pdf-out-'));
+    fs.writeFileSync(path.join(elsewhere, 'private.pdf'), tinyPdf());
+    await expect(lead.run({ title: 'X', path: path.join(elsewhere, 'private.pdf') })).rejects.toThrow(/outside the folders/);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(elsewhere, { recursive: true, force: true });
+  });
+
+  it('keeps a PDF a task made in its scratch folder, byte for byte, and serves it for the viewer', async () => {
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-art-pdfapp-'));
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-art-scratch-'));
+    const app = await startApp({ dataDir: data, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(data), token: 'tok' });
+    try {
+      const r0 = await fetch(`http://127.0.0.1:${app.port}/api/projects`, { method: 'POST', headers: { 'x-surfers-token': 'tok', 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Docs', kind: 'bot', job: 'Docs' }) });
+      const p = await r0.json();
+      fs.writeFileSync(path.join(scratch, 'invoice.pdf'), tinyPdf());
+      const m = await app.orch.showArtifact(app.orch.store.project(p.id), { projectId: p.id }, artifactInput({ title: 'Invoice', path: path.join(scratch, 'invoice.pdf') }, [scratch]));
+      expect(m.role).toBe('artifact');
+      const a = m.attachments![0];
+      expect(a.name).toBe('invoice.pdf');
+      expect(fileKind(a.name)).toBe('pdf');
+      // The kept copy outlives the scratch folder.
+      fs.rmSync(scratch, { recursive: true, force: true });
+      const r = await fetch(`http://127.0.0.1:${app.port}/api/projects/${p.id}/files/${a.id}/${a.name}?t=tok`);
+      expect(r.status).toBe(200);
+      expect(Buffer.from(await r.arrayBuffer()).equals(tinyPdf())).toBe(true);
+    } finally {
+      await app.close();
+      fs.rmSync(data, { recursive: true, force: true });
+    }
+  });
+
+  it('zooms in steps, fits the width, and knows which page you are on', () => {
+    expect(stepZoom(1, 1)).toBe(1.1);
+    expect(stepZoom(1, -1)).toBe(0.9);
+    // From between two steps (after a pinch), the next step each way.
+    expect(stepZoom(1.18, 1)).toBe(1.25);
+    expect(stepZoom(1.18, -1)).toBe(1.1);
+    expect(stepZoom(5, 1)).toBe(5);
+    expect(stepZoom(0.25, -1)).toBe(0.25);
+    expect(clampZoom(40)).toBe(5);
+    expect(fitZoom(644, 612, 16)).toBe(1);
+    const tops = pageTops([792, 792, 792], 1, 16, 12);
+    expect(tops).toEqual([16, 820, 1624]);
+    expect(pageAt(tops, 0, 600)).toBe(1);
+    expect(pageAt(tops, 700, 600)).toBe(2);
+    expect(pageAt(tops, 5000, 600)).toBe(3);
+    // A big zoom on a Retina screen stays under Safari's canvas limit.
+    const s = drawScale(612, 792, 5, 2);
+    expect(612 * 792 * s * s).toBeLessThanOrEqual(16_000_001);
+    expect(drawScale(612, 792, 1, 2)).toBe(2);
   });
 });
 

@@ -52,7 +52,7 @@ export function pickAgent(agents: AgentView[], def: AgentId, claudeCodeSignedIn:
   return null;
 }
 
-/** "surfers" → "Surfers Dev", "kioskuno-wallet-api" → "Kioskuno Wallet Api Dev". Without a repo: "Helper". */
+/** "surfers" → "Surfers Dev", "acme-wallet-api" → "Acme Wallet Api Dev". Without a repo: "Helper". */
 export function crewName(repo: string | undefined): string {
   if (!repo) return 'Helper';
   const words = repo

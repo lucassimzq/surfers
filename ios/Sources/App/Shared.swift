@@ -68,7 +68,7 @@ extension AppStore {
             guard bot != nil || team != nil else {
                 // Deleted since you shared: nothing to send it to.
                 ShareInbox.remove(item.id, base: base)
-                notice = "\(item.targetName) is gone, so what you shared wasn't sent"
+                fail("\(item.targetName) is gone, so what you shared wasn't sent")
                 continue
             }
             var attached: [Attachment] = []
@@ -83,7 +83,7 @@ extension AppStore {
                 }
             }
             if failed {
-                notice = "Couldn't send what you shared to \(item.targetName). It tries again when you open Surfers."
+                fail("Couldn't send what you shared to \(item.targetName). It tries again when you open Surfers.")
                 continue
             }
             let ok: Bool

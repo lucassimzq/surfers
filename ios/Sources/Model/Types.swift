@@ -766,6 +766,9 @@ struct MessageFields: Decodable, Hashable {
     @Lenient var access: AccessAsk? = nil
     /// For role "talk": one bot asked another bot a question (ask_crew), and its answer. Shows in both bots' chats.
     @Lenient var talk: CrewTalk? = nil
+    /// For role "system" in a task's chat: a line about a request the task passed to its bot ("passed", "started",
+    /// "replied"). A "passed" one with wait shows the waiting card (HandoffWaitCard). Missing on older Macs.
+    @Lenient var handoff: Handoff? = nil
     /// Group messages: projectId is the group's id (not a bot's), groupId says so, threadId is the thread.
     /// botId is the bot that wrote it; missing on your messages and the group's own. Missing on older Macs.
     @Lenient var groupId: String? = nil
@@ -880,6 +883,7 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     }
     var access: AccessAsk? { box.f.access }
     var talk: CrewTalk? { box.f.talk }
+    var handoff: Handoff? { box.f.handoff }
     var groupId: String? { box.f.groupId }
     var threadId: String? { box.f.threadId }
     var botId: String? { box.f.botId }
@@ -1119,6 +1123,26 @@ struct BackgroundJob: Decodable, Identifiable, Hashable {
     let startedAt: Double
     var endedAt: Double?
     var tail: String?
+    /// When it last printed anything (its start, before the first line). Missing from older Macs.
+    var lastOutputAt: Double?
+
+    /// From this long without a line of output, a running job's pill says so ("quiet 12m").
+    static let quietShownMs: Double = 10 * 60_000
+
+    /// How long a running job has printed nothing, once that is long enough to say (10 minutes), else 0.
+    /// A job that hangs and one that waits look the same, so the pill shows it. Same rule as the Mac
+    /// (`jobQuietMs` in shared/task-meta.ts).
+    func quietMs(now: Double) -> Double {
+        guard status == "running" else { return 0 }
+        let quiet = now - (lastOutputAt ?? startedAt)
+        return quiet >= Self.quietShownMs ? quiet : 0
+    }
+
+    /// "12m" or "1h 5m".
+    static func quietWords(_ ms: Double) -> String {
+        let m = max(1, Int(ms / 60_000))
+        return m < 60 ? "\(m)m" : "\(m / 60)h" + (m % 60 > 0 ? " \(m % 60)m" : "")
+    }
 }
 
 /// An artifact in a chat. A new one opens by itself while its chat is on screen, as on the Mac.
@@ -1155,6 +1179,21 @@ struct AgentBlock: Decodable, Hashable {
     var resetAt: Double?
     /// Plain error message when why == "error".
     @Lenient var error: String?
+    /// Requests tasks passed on that wait with it, so the card can say so. Missing on older Macs.
+    @Lenient var requests: [BlockRequest]?
+}
+
+/// A request a task passed on that waits with a bot's block card (AgentBlock.requests).
+struct BlockRequest: Decodable, Hashable {
+    let taskId: String
+    let title: String
+}
+
+/// Message.handoff: a task's line about a request it passed to its bot. wait: the bot's AI can't take it yet.
+struct Handoff: Decodable, Hashable {
+    let kind: String
+    var taskId: String?
+    @Lenient var wait: AgentBlock?
 }
 
 /// Live health of a running turn: active, retrying a transient error, slow (45s+), or stalled (3m+).
@@ -1169,6 +1208,13 @@ struct RunHealth: Decodable, Hashable {
     var reason: String?
 }
 
+enum RunAtEnd {
+    /// Messages that are not somebody speaking: a card, a memory or data line, an artifact, a picture, a form, a
+    /// question to another crew member. Made while the agent works, they don't end its run's place at the bottom of
+    /// the chat. Mirrors QUIET_ROLES in app/src/shared/run-at-end.ts: change both together.
+    static let quietRoles: Set<String> = ["card", "image", "form", "artifact", "memory", "routine", "data", "access", "talk"]
+}
+
 extension Array where Element == Message {
     /// Whether the chat's last item is a live run with a phase going, so its spinner already shows what
     /// the agent is doing. When it isn't (no step yet, or the agent wrote a line since its last step),
@@ -1178,7 +1224,9 @@ extension Array where Element == Message {
     /// Same check, also skipping any message ids the chat hides in place (like BotThreads.hidden task cards).
     func runShowsAtEnd(hidden: Set<String>) -> Bool {
         // Progress notes and hidden cards don't show in place, so ones after the last step don't count as "after" it.
-        guard let last = last(where: { !$0.isProgressNote && !hidden.contains($0.id) }), last.role == "run", let run = last.run, run.live else { return false }
+        // Nor does anything that isn't words (RunAtEnd.quietRoles): only your message or the agent's own words after
+        // the run mean the run no longer says what is happening now.
+        guard let last = last(where: { !$0.isProgressNote && !hidden.contains($0.id) && !RunAtEnd.quietRoles.contains($0.role) }), last.role == "run", let run = last.run, run.live else { return false }
         return run.phases.contains { $0.state == "live" }
     }
 }

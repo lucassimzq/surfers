@@ -43,3 +43,22 @@ function ask(msg: { path: string; text: string } | null): Promise<Colours> {
     w.postMessage({ id, ...msg });
   });
 }
+
+/** A fence's language tag ("ts", "python", "shell") as a file name the syntax worker knows. */
+const FENCE: Record<string, string> = {
+  typescript: 'ts', javascript: 'js', node: 'js', python: 'py', py3: 'py', shell: 'sh', console: 'sh', zsh: 'sh', bash: 'sh', sh: 'sh',
+  ruby: 'rb', rust: 'rs', kotlin: 'kt', csharp: 'cs', 'c#': 'cs', 'c++': 'cpp', golang: 'go', objc: 'm', 'objective-c': 'm', objectivec: 'm',
+  markdown: 'md', html: 'html', xml: 'xml', svg: 'svg', yml: 'yml', yaml: 'yaml', jsonc: 'json', json5: 'json', graphql: 'graphql', postgres: 'sql', postgresql: 'sql', mysql: 'sql',
+};
+const FENCE_NAME: Record<string, string> = { dockerfile: 'Dockerfile', docker: 'Dockerfile', makefile: 'Makefile', make: 'Makefile' };
+
+/** Colours a document's code block, one HTML string per line, by its fence's language. Null leaves it plain. */
+export function colourCode(lang: string, text: string): Promise<Colours> {
+  return colourFile(fenceFile(lang), text);
+}
+
+/** The file name a fence's language colours as: "ts" → code.ts, "python" → code.py, "dockerfile" → Dockerfile. */
+export function fenceFile(lang: string): string {
+  const tag = lang.toLowerCase();
+  return FENCE_NAME[tag] || 'code.' + (FENCE[tag] || tag);
+}

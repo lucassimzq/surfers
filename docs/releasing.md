@@ -29,7 +29,11 @@ On your Mac the same checks are `make check`, `make app` and `make ios-test`.
    signs the update archive, tags `v0.2.0` and makes a **draft** release with the `.dmg`, the `.app.tar.gz`,
    `latest.json` and `SHA256SUMS.txt`. Notes come from the merged pull requests.
 4. Open the draft, read the notes, press **Publish**. Installed apps see it within 6 hours (or at once with Check
-   now), the download link serves the new `.dmg`, and **Sandbox image** pushes `surfers-node` `:0.2.0` and `:latest`.
+   now), the download links serve the new installers, and **Sandbox image** pushes `surfers-node` `:0.2.0` and `:latest`.
+
+Every release also carries `Surfers-mac.dmg` and `Surfers-windows-setup.exe`, copies under names that never change,
+so the website links `https://github.com/lucassimzq/surfers/releases/latest/download/Surfers-mac.dmg` (and the
+`.exe`) once and always serves the newest published version.
 
 The same run also builds the Windows installer (`Surfers_0.2.0_x64-setup.exe`) on a Windows machine, signs it with
 the update key and adds it to the draft and to `latest.json` (as `windows-x86_64`), so Windows PCs update from it.

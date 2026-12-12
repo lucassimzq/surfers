@@ -772,6 +772,7 @@ export async function startApp(opts: AppOptions = {}) {
       canPickFolder: process.platform === 'darwin' || (isWin && process.env.SURFERS_PARENT_PIPE === '1'),
       engine: engine.kind,
       inApp: hasShell(),
+      systemNotifications,
       setup: engine.kind !== 'fake' || process.env.SURFERS_SETUP === '1',
       devTools: recorder.built,
       images: imagesOn(),
@@ -1356,7 +1357,8 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/image-servers$/, async (_m, b) => (bad(() => makers.addServer(b)), makers.view())],
     ['DELETE', /^\/api\/image-servers\/([\w-]+)$/, async (m) => (makers.removeServer(m[1]), makers.view())],
     // An artifact in the chat: open the kept copy in the Mac's own app (a browser, for a page), or show it in Finder.
-    ['POST', /^\/api\/artifacts\/([\w-]+)\/open$/, async (m) => showFolder(orch.artifactFile(m[1]))],
+    // A PDF on a Mac opens in Preview by name (the Open in Preview button), whatever app the Mac has for PDFs.
+    ['POST', /^\/api\/artifacts\/([\w-]+)\/open$/, async (m, b) => (b.app === 'preview' ? openInPreview(orch.artifactFile(m[1])) : showFolder(orch.artifactFile(m[1])))],
     ['POST', /^\/api\/artifacts\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.artifactFile(m[1]))],
     ['POST', /^\/api\/images\/([\w-]+)\/reveal$/, async (m) => revealFile(orch.imageFile(m[1]))],
     ['POST', /^\/api\/images\/([\w-]+)\/copy$/, async (m) => ({ copied: await copyImage(orch.imageFile(m[1])) })],
@@ -1674,6 +1676,10 @@ export async function startApp(opts: AppOptions = {}) {
       }
       if (kind === 'picked') {
         answerShell(typeof b.data === 'string' ? b.data : JSON.stringify(b.data));
+        return { ok: true };
+      }
+      if (kind === 'notifications') {
+        shellNotifications(b.data);
         return { ok: true };
       }
       throw new HttpError(400, 'Unknown shell command');
@@ -2047,7 +2053,8 @@ function readJson(req: http.IncomingMessage, res: http.ServerResponse): Promise<
   });
 }
 
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+// .mjs: pdf.js's worker, which WebKit refuses to start as anything but JavaScript.
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
 function serveStatic(dir: string, pathname: string, res: http.ServerResponse) {
   let decoded: string;
@@ -2122,6 +2129,13 @@ function askShell(kind: 'Pick', body: Record<string, unknown>): Promise<any> {
     shellAsks.set(id, resolve);
     console.log(`${kind}: ${JSON.stringify({ id, ...body })}`);
   });
+}
+
+/** Whether the system lets the app notify, as its shell last said (notify.rs report_status). Unknown until it says. */
+let systemNotifications: 'granted' | 'denied' | 'unset' | undefined;
+function shellNotifications(data: unknown) {
+  const status = (data as { status?: unknown } | null)?.status;
+  if (status === 'granted' || status === 'denied' || status === 'unset') systemNotifications = status;
 }
 
 function answerShell(json: string) {
@@ -2402,6 +2416,14 @@ if (isMain) {
           return;
         }
         if (line.startsWith('Picked: ')) return answerShell(line.slice(8));
+        if (line.startsWith('Notifications: ')) {
+          try {
+            shellNotifications(JSON.parse(line.slice(15)));
+          } catch {
+            /* not ours */
+          }
+          return;
+        }
         if (!line.startsWith('Action: ')) return;
         try {
           void app.notifyAction(JSON.parse(line.slice(8)));
@@ -2423,6 +2445,14 @@ function showFolder(dir: string) {
   logOpen(isFolder(dir) ? 'in Finder' : 'in its app', dir);
   const [cmd, args] = process.platform === 'darwin' ? ['open', [dir]] : process.platform === 'win32' ? ['explorer.exe', [dir]] : ['xdg-open', [dir]];
   execFile(cmd, args, () => undefined);
+  return { ok: true };
+}
+
+/** Opens a PDF in Preview on a Mac; anywhere else, in the computer's own app for PDFs. */
+function openInPreview(file: string) {
+  if (process.platform !== 'darwin' || !/\.pdf$/i.test(file)) return showFolder(file);
+  logOpen('in Preview', file);
+  execFile('open', ['-a', 'Preview', file], () => undefined);
   return { ok: true };
 }
 

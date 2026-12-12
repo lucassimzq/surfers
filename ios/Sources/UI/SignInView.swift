@@ -728,6 +728,7 @@ struct ApproveHost: ViewModifier {
                 set: { openId = $0?.id }
             )) { device in
                 ApproveSheet(device: device) { openId = nil }
+                    .notices()
             }
     }
 
