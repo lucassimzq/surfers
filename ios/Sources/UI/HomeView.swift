@@ -977,10 +977,10 @@ struct YouFace: View {
     static let circle: CGFloat = 44
     static let dot: CGFloat = 9
     static let ring: CGFloat = 2
-    /// How far the cat moves inside its box, as a share of it, so its own shape is centred: drawn as is, its pixels
-    /// sat 4 px low of 96 at 3x (more room above the ears than below the chin). Across it is centred already, to the
-    /// half pixel an odd 81 px wide cat can't avoid in an even box.
-    static let shift = CGSize(width: 0.0, height: -4.0 / 96)
+    /// How far the cat moves inside its box, as a share of it. None now: CatAvatar's frame is centred on the head's
+    /// own drawn box, so the cat is centred everywhere (it used to sit 4 px low of 96 at 3x and needed -4/96 here).
+    /// Across it is centred to the half pixel an odd 81 px wide cat can't avoid in an even box.
+    static let shift = CGSize.zero
 
     static func dotColor(_ reach: AppStore.Reach) -> Color {
         reach == .live ? Theme.add : reach == .down ? Theme.ink3 : Theme.work
