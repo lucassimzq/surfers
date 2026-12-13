@@ -1,7 +1,8 @@
 import { useId } from 'react';
 import type { AvatarAccessoryId, AvatarId } from '../shared/avatars';
 
-// Standard composable 2D Surfers cat SVG (viewBox 16 17 86 86):
+// Standard composable 2D Surfers cat SVG (viewBox 16.67 20.71 86 86, centred on the tilted head's drawn box:
+// x 23.43–95.91, y 31.35–96.07, so the cat sits exactly in the middle of its circle; it was 3.7 units low):
 // Fixed 3/4-right round mochi cat silhouette, fixed vertical pill eyes + tiny nose,
 // 12 distinct natural cat breeds (British Shorthair, Calico, Maine Coon, Orange Tabby,
 // Siamese, Tuxedo, Bombay, Ragdoll, Silver Tabby, Bengal, Abyssinian, Turkish Angora + Captain),
@@ -159,13 +160,16 @@ function BreedMarkings({ id }: { id: AvatarId }) {
   }
 }
 
+/** The 86-unit square centred on the tilted head (ios CatAvatar.swift uses the same origin). */
+export const CAT_VIEWBOX = "16.67 20.71 86 86";
+
 export function CatSvg({ id, noBlink }: { id: AvatarId; accessory?: AvatarAccessoryId; noBlink?: boolean }) {
   const clipId = useId();
   const pal = PALETTES[id] || PALETTES['british-shorthair'];
   const eyeClass = noBlink ? undefined : 'cat-eye';
 
   return (
-    <svg className="avatar-svg" viewBox="16 17 86 86" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <svg className="avatar-svg" viewBox={CAT_VIEWBOX} xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>
         <clipPath id={clipId}>
           <path d={HEAD_PATH} />

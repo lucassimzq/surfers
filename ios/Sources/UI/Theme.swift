@@ -224,7 +224,7 @@ struct StatusChip: View {
             // the VoiceOver label). Needs you and Ready keep theirs.
             let iconOnly = status == "working" || status == "done"
             HStack(spacing: 5) {
-                if status == "done" { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                if status == "done" { CentredSymbol("checkmark", size: 10, weight: .bold) }
                 if !iconOnly { Text(Words.status(status)) }
                 if status == "working" { WorkDots() }
             }
@@ -314,7 +314,7 @@ struct StatusIcon: View {
             case .working: WorkDots()
             case .needs: Circle().fill(Theme.signal).frame(width: 8 * scale, height: 8 * scale)
             case .ready: Circle().strokeBorder(Theme.ink, lineWidth: 2 * scale).frame(width: 9 * scale, height: 9 * scale)
-            case .resolved: Image(systemName: "checkmark").font(.system(size: 11 * scale, weight: .bold)).foregroundStyle(Theme.add)
+            case .resolved: CentredSymbol("checkmark", size: 11 * scale, weight: .bold).foregroundStyle(Theme.add)
             case nil: Circle().strokeBorder(Theme.ink3, lineWidth: 1.5).frame(width: 8 * scale, height: 8 * scale)
             }
         }
@@ -341,9 +341,9 @@ struct UnreadBadge: View {
     let count: Int
 
     var body: some View {
-        Text("\(count)")
-            .font(.caption2.weight(.semibold))
-            .monospacedDigit()
+        // The number's own pixels in the middle of the capsule (a "1" sits left in its digit box, digits sit high in
+        // their line box).
+        InkCentre("badge|\(count)") { Text("\(count)").font(.caption2.weight(.semibold)).monospacedDigit() }
             .foregroundStyle(Theme.onInk)
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)

@@ -79,7 +79,7 @@ struct ProjectView: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        CentredSymbol("ellipsis.circle", size: 17)
                     }
                     .accessibilityLabel("More")
                 }

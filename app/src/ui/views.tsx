@@ -2207,7 +2207,7 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
           )}
         </span>
         {anyUsage && <button type="button" className="linkbtn tm-plans" onClick={allPlans} data-picker-all-usage>All plans →</button>}
-        <button type="button" className="btn small quiet tm-refresh" disabled={asking} onClick={again} title="Ask each AI which models your plan allows" aria-label="Check models again" data-models-refresh>{asking ? '…' : '↻'}</button>
+        <button type="button" className="btn small quiet tm-refresh" disabled={asking} onClick={again} title="Ask each AI which models your plan allows" aria-label="Check models again" data-models-refresh><Icon name="reload" size={15} sw={1.6} className={asking ? 'tm-refresh-spin' : undefined} /></button>
       </div>
     </div>
   );

@@ -216,7 +216,7 @@ struct GroupView: View {
                     Button("Group settings", systemImage: "gearshape") { settings = true }
                     Button("Delete group", systemImage: "trash", role: .destructive) { deleting = true }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    CentredSymbol("ellipsis.circle", size: 17)
                 }
                 .accessibilityLabel("More")
             }

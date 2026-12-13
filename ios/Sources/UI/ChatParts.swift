@@ -432,8 +432,7 @@ struct JumpDownButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 15, weight: .semibold))
+            CentredSymbol("arrow.down", size: 15, weight: .semibold)
                 .foregroundStyle(Theme.ink)
                 .frame(width: 38, height: 38)
                 .jumpGlass()
@@ -2107,7 +2106,7 @@ struct RoundIcon: View {
             // A call on its way (Stopping…): the system's spinner, which sits on its frame's centre.
             ProgressView().controlSize(.small).tint(tint)
         default:
-            Image(systemName: systemName).font(.system(size: 13, weight: .bold))
+            CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic
         }
     }
 }
