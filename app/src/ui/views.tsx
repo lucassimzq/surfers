@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
 import type { AgentId, AgentsView, AgentView, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
-import { AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
+import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
@@ -2061,6 +2061,10 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
     setAsking(true);
     void Promise.all(readyIds.map(refreshModels)).finally(() => setAsking(false));
   };
+  const retryOne = (a: AgentId) => {
+    setAsking(true);
+    void refreshModels(a).finally(() => setAsking(false));
+  };
   const list = modelsOf(agents.view, agent);
   const m = model ? list.find((x) => x.id === model) : defaultModel(list);
   const shownIds = AGENT_IDS.filter((a) => {
@@ -2169,15 +2173,11 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
             })}
             {bHere && !!model && !bModels.some((x) => x.id === model) && (
               <button role="option" aria-selected className="tm-item on" onClick={onClose}>
-                <span>{m?.label || model}</span>
+                <span>{modelName(b, model, modelsOf(agents.view, b))}</span>
                 <Icon name="check" size={13} sw={2.2} />
               </button>
             )}
-            {!bModels.length && (
-              <span className="tm-item tm-none faint" data-models-none={b}>
-                {bv?.modelsChecking || asking ? 'Asking for its models…' : bv?.modelsError ? `Couldn't get its models` : 'Models not listed yet'}
-              </span>
-            )}
+            <ModelsStatus a={bv} agent={b} none={!bModels.length} asking={asking} onRetry={() => retryOne(b)} />
           </>
         ) : (
           <button className="tm-item tm-connect" onClick={() => (onClose(), connectAgent(b))}>{bv?.waiting ? bv.line : `Connect ${agentLabel(b)}…`}</button>
@@ -2210,6 +2210,36 @@ export function ModelMenu({ ctx, agent, model, effort, note, onPick, onEffort, o
         <button type="button" className="btn small quiet tm-refresh" disabled={asking} onClick={again} title="Ask each AI which models your plan allows" aria-label="Check models again" data-models-refresh>{asking ? '…' : '↻'}</button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Under an AI's models in the picker: whether its program is being asked, or why it couldn't be (with Try again).
+ * With no list at all it stands in for the list; with Claude's known names (modelsFrom 'known') it is a quiet note.
+ * Nothing once the program has answered.
+ */
+export function ModelsStatus({ a, agent, none, asking, onRetry }: { a: AgentView | undefined; agent: AgentId; none: boolean; asking: boolean; onRetry: () => void }) {
+  const checking = asking || !!a?.modelsChecking;
+  const known = a?.modelsFrom === 'known';
+  if (!none && !known) return null;
+  if (checking)
+    return (
+      <span className="tm-item tm-none faint" role="status" data-models-none={agent} data-models-checking>
+        {none ? 'Asking for its models…' : `Checking with ${AGENTS[agent].program}…`}
+      </span>
+    );
+  if (a?.modelsError)
+    return (
+      <span className="tm-item tm-none tm-models-err" role="status" data-models-none={agent} data-models-error title={a.modelsError}>
+        <span className="faint">{none ? "Couldn't get its models" : `Couldn't reach ${AGENTS[agent].program}`}</span>
+        <button type="button" className="linkbtn inline" onClick={onRetry} data-models-retry={agent}>Try again</button>
+      </span>
+    );
+  if (!none) return null;
+  return (
+    <span className="tm-item tm-none faint" data-models-none={agent}>
+      Models not listed yet
+    </span>
   );
 }
 

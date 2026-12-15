@@ -197,9 +197,11 @@ export function ModelsState({ a }: { a: AgentView | undefined }) {
     ? `Connect ${name} to see the models your plan allows.`
     : checking
       ? `Asking ${name} for its models…`
-      : a.modelsError && !a.models.length
+      : a.modelsError && (!a.models.length || a.modelsFrom === 'known')
         ? `Couldn't get ${name}'s models: ${a.modelsError}`
-        : a.models.length
+        : a.modelsFrom === 'known'
+          ? `${name}'s usual models, until ${AGENTS[a.id].program} lists the ones your sign-in allows.`
+          : a.models.length
           ? `The models your ${name} sign-in allows, checked every few minutes.`
           : `${name} hasn't listed its models yet.`;
   return (

@@ -642,4 +642,23 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(try job(",\"status\":\"running\"").quietMs(now: 11 * min), 11 * min)
         XCTAssertEqual(try job(",\"status\":\"done\",\"endedAt\":\(min)").quietMs(now: 60 * min), 0)
     }
+
+    /// The model picker's line under an AI's models never sticks: asking, then why it failed with Try again, the
+    /// same as ModelsStatus on the Mac; and Claude's stand-in names ("known") read as a normal list.
+    func testModelPickerSaysWhenItCouldNotGetTheModels() throws {
+        func info(_ extra: String, models: String = "[]", from: String = "none") throws -> AgentInfo {
+            let json = #"{"id":"claude","installed":true,"plan":true,"key":false,"ready":true,"line":"","tone":"ok","models":"# + models + #","modelsFrom":""# + from + #"""# + extra + "}"
+            return try JSONDecoder().decode(AgentInfo.self, from: Data(json.utf8))
+        }
+        let known = #"[{"id":"claude-opus-5-5","label":"Opus 5.5","efforts":[],"isDefault":true},{"id":"claude-fable-5-2","label":"Fable 5.2","efforts":[]}]"#
+        XCTAssertEqual(Words.modelsStatus(try info(#","modelsChecking":true"#), none: true)?.text, "Asking for its models…")
+        let failed = Words.modelsStatus(try info(#","modelsError":"offline""#), none: true)
+        XCTAssertEqual(failed?.text, "Couldn't get its models")
+        XCTAssertEqual(failed?.retry, true)
+        let k = try info(#","modelsError":"offline""#, models: known, from: "known")
+        XCTAssertEqual(Words.menuModels(k.models).map(\.label), ["Opus 5.5", "Fable 5.2"])
+        XCTAssertEqual(Words.modelsStatus(k, none: false)?.text, "Couldn't reach Claude Code")
+        XCTAssertEqual(Words.model("claude-opus-5-5", agent: "claude", in: k.models), "Opus 5.5")
+        XCTAssertNil(Words.modelsStatus(try info("", models: known, from: "agent"), none: false))
+    }
 }
