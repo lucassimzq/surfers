@@ -253,6 +253,60 @@ describe('room', () => {
   });
 });
 
+describe('viewer devices', () => {
+  it('signs in via email OTP, talks to the host Mac, stays out of account management and webhooks, and can be revoked', async () => {
+    const email = 'viewer@example.com';
+    const host = await signIn(email, 'mac', 'Home Mac');
+
+    // Join the same account as a remote viewer via email + 6-digit OTP.
+    const startRes = await post('/v1/auth/email/start', { email });
+    expect(startRes.status).toBe(200);
+    const { testCode } = (await startRes.json()) as { testCode: string };
+    expect(testCode).toMatch(/^\d{6}$/);
+
+    const verifyRes = await post('/v1/auth/email/verify', {
+      email,
+      code: testCode,
+      device: { name: 'Work PC', kind: 'viewer', publicKey: key(), osVersion: 'macOS 27.1' },
+    });
+    expect(verifyRes.status).toBe(200);
+    const viewer = (await verifyRes.json()) as SignedIn;
+    expect(viewer.account.id).toBe(host.account.id);
+    expect(viewer.device.kind).toBe('viewer');
+
+    // Viewer can read /v1/me, report its own metadata, and connect to the room.
+    expect((await call('/v1/me', {}, viewer.token)).status).toBe(200);
+    expect((await call('/v1/me', { method: 'PUT', body: JSON.stringify({ appVersion: '0.2.0' }) }, viewer.token)).status).toBe(204);
+
+    // Viewer cannot mutate account-level state, delete devices, register webhooks, or mint pair codes (never 401).
+    expect((await call('/v1/account', { method: 'DELETE' }, viewer.token)).status).toBe(403);
+    expect((await post('/v1/pair', {}, viewer.token)).status).toBe(403);
+    expect((await call(`/v1/devices/${host.device.id}`, { method: 'DELETE' }, viewer.token)).status).toBe(403);
+    expect((await call('/v1/webhooks', { method: 'PUT', body: JSON.stringify({ routineId: 'r1', token: 'tok_1234567890' }) }, viewer.token)).status).toBe(403);
+
+    // Room messaging between host and viewer works both ways.
+    const h = await connect(host.token);
+    await h.next();
+    const v = await connect(viewer.token);
+    await v.next();
+    v.send({ t: 'send', to: host.device.id, id: 'req1', data: 'sealed-from-viewer' });
+    expect(await h.next(x => x.t === 'msg')).toEqual({ t: 'msg', from: viewer.device.id, id: 'req1', data: 'sealed-from-viewer' });
+    h.send({ t: 'send', to: viewer.device.id, id: 'req1', data: 'sealed-from-host' });
+    expect(await v.next(x => x.t === 'msg')).toEqual({ t: 'msg', from: host.device.id, id: 'req1', data: 'sealed-from-host' });
+
+    // Host can revoke the viewer immediately (WS closed with 4001).
+    expect((await call(`/v1/devices/${viewer.device.id}`, { method: 'DELETE' }, host.token)).status).toBe(204);
+    expect((await v.waitClose())?.code).toBe(4001);
+    expect((await call('/v1/me', {}, viewer.token)).status).toBe(401);
+  });
+
+  it('lets a viewer sign itself out', async () => {
+    const viewer = await signIn('viewerout@example.com', 'viewer', 'Work Mac');
+    expect((await post('/v1/signout', {}, viewer.token)).status).toBe(204);
+    expect((await call('/v1/me', {}, viewer.token)).status).toBe(401);
+  });
+});
+
 describe('admin', () => {
   it('needs the password and shows counts', async () => {
     expect((await call('/admin')).status).toBe(401);

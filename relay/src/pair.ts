@@ -111,6 +111,7 @@ export async function claimPair(env: Env, req: Request): Promise<Response> {
   const parsed = parseDevice(body.device);
   if (typeof parsed === 'string') return fail(400, 'bad_device', parsed);
   if (parsed.kind === 'mac') return fail(400, 'bad_device', 'A Mac signs in instead.');
+  if (parsed.kind === 'viewer') return fail(400, 'bad_device', 'A remote viewer signs in instead.');
 
   const codeHash = await sha256b64url(clean);
   const t = now();

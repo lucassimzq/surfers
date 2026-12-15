@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { TEXT_LIMIT, fileKind, isTextKind, parseDelimited, type FileText } from '../shared/file-kinds';
 import { formatBytes } from '../shared/format';
 import { framedPage } from '../shared/page-frame';
-import { api, token } from './api';
+import { api, withTokenUrl } from './api';
 import { useEscape } from './escape';
 import { colourFile } from './review-colour';
 import { copyToast, openMenu, toastError } from './menu';
@@ -40,7 +40,7 @@ export interface FileViewerProps {
 
 const base = (p: string) => p.split('/').pop() || p;
 const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
-const rawUrl = (taskId: string, p: string) => `/api/tasks/${taskId}/files/raw?path=${encodeURIComponent(p)}&t=${encodeURIComponent(token)}`;
+const rawUrl = (taskId: string, p: string) => withTokenUrl(`/api/tasks/${taskId}/files/raw?path=${encodeURIComponent(p)}`);
 
 /** Opens with the Mac's own app for that kind of file. */
 export const openOutside = (taskId: string, p: string) => api('POST', `/api/tasks/${taskId}/files/open`, { path: p });
@@ -71,7 +71,7 @@ const chatFileQuery = (scope: ChatFileScope, href: string) => {
 /** A file opened from a markdown link in a chat reply. */
 export const chatFileSource = (scope: ChatFileScope): FileSource => ({
   text: (href) => api<FileText>('GET', `/api/chat-file/text?${chatFileQuery(scope, href)}`),
-  raw: (href) => `/api/chat-file/raw?${chatFileQuery(scope, href)}&t=${encodeURIComponent(token)}`,
+  raw: (href) => withTokenUrl(`/api/chat-file/raw?${chatFileQuery(scope, href)}`),
   open: (href) => api('POST', '/api/chat-file/open', { ...scope, href }),
   reveal: (href) => api('POST', '/api/chat-file/reveal', { ...scope, href }),
 });

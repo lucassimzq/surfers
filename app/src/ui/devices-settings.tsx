@@ -5,8 +5,9 @@
  */
 import type { RelayDeviceView, RelayLogin, RelayMethod, RelayView } from '../shared/types';
 import type { Ctx } from './App';
-import { api } from './api';
+import { localApi as api } from './api';
 import { confirmFirst, toast, toastError } from './menu';
+import { RemoteAccountsSection } from './remote-accounts';
 import { APPLE, CountsList, GOOGLE, MAIL, METHOD_NAME, joinLine, openSignIn, reviewDevice, useRelay } from './sign-in';
 import { Icon, when } from './ui';
 import { Foam } from './surf';
@@ -73,6 +74,7 @@ export function YourAccount({ ctx }: { ctx: Ctx }) {
         )}
       </div>
       {v.signedIn && <WaysToSignIn ctx={ctx} v={v} setV={setV} />}
+      <RemoteAccountsSection onOpenAccount={ctx.switchAccount ? (id) => ctx.switchAccount!(id) : undefined} />
       {v.signedIn && (
         <div className="group" style={{ marginTop: 22 }}>
           <div className="grow dv-row">
@@ -217,6 +219,7 @@ export function DevicesSettings({ ctx, inline }: { ctx: Ctx; inline?: boolean })
             <span className="frow-name dv-text">
               <b>
                 {d.name}
+                {d.kind === 'viewer' && <span className="au-tag">Remote view</span>}
                 {d.waiting ? <span className="au-tag wait">Wants to join</span> : isNew(d) && <span className="au-tag new">New</span>}
               </b>
               <span>{line(d, v.connected)}</span>
@@ -243,9 +246,9 @@ function line(d: RelayDeviceView, connected: boolean) {
   if (d.me) return connected ? `This ${MAC}` : `This ${MAC} · connecting`;
   if (d.waiting) return joinLine(d);
   // Notifications need nothing set up: the phone signs up with the relay when you allow them there.
-  const push = d.push ? ' · Notifications on' : '';
-  if (d.online) return <><span className="dv-on" aria-hidden="true" />Connected{push}</>;
-  return (d.lastSeenAt ? 'Last seen ' + seen(d.lastSeenAt) : 'Not connected') + push;
+  const suffix = d.kind === 'viewer' ? ' · no local data' : d.push ? ' · Notifications on' : '';
+  if (d.online) return <><span className="dv-on" aria-hidden="true" />Connected{suffix}</>;
+  return (d.lastSeenAt ? 'Last seen ' + seen(d.lastSeenAt) : 'Not connected') + suffix;
 }
 
 /** Joined in the last day: worth a second look if you don't recognise it. */

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AccountsView, Group, Project, Snapshot, Task } from '../shared/types';
+import type { AccountsView, Group, Project, RemoteAccountView, Snapshot, Task } from '../shared/types';
 import { agentLabel } from '../shared/types';
 import { replyText } from '../shared/reply-text';
 import { projectRunning } from '../shared/task-meta';
 import { showInSidebar } from '../shared/active-chats';
-import { api, followState, subscribe, token } from './api';
+import { api, followState, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, RowPin, StatusIcon, when } from './ui';
@@ -29,6 +29,7 @@ import { heldOrder, latestFirst, latestTasks } from '../shared/order';
 import { recall, remember } from './storage';
 import { PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
+import { AccountSwitcher, AddRemoteAccountDialog, RemoteFooterStrip, RemoteOfflineScreen, localAccountLabel, useRemoteAccounts } from './remote-accounts';
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
 import { chatSeesTasks, leadUnread, rowTasksUnread, taskUnread } from '../shared/unread';
@@ -77,11 +78,15 @@ export interface Ctx {
   openChat: () => void;
   /** Developer mode: the raw requests of one recorded turn. */
   openInspector: (projectId: string, rec: string) => void;
+  /** The active remote account when viewing another computer's Surfers, or null when on this computer. */
+  remoteAccount?: RemoteAccountView | null;
+  /** Switches between this computer (null) and a remote account by id. */
+  switchAccount?: (id: string | null) => void;
   taskId: string | null;
 }
 
 /** Every function on Ctx, for the window's stable copy of it. */
-const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openFile', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector'] as const satisfies readonly (keyof Ctx)[];
+const CTX_ACTIONS = ['run', 'refreshAcc', 'openTask', 'openBrowser', 'openLink', 'openFile', 'openSettings', 'openMemory', 'openProjectSettings', 'openChat', 'openInspector', 'switchAccount'] as const satisfies readonly (keyof Ctx)[];
 
 /**
  * Accounts until /api/accounts answers (it waits on the Keychain and a GitHub call). The window draws as soon as the
@@ -99,6 +104,23 @@ const ACC_PENDING: AccountsView = {
   inApp: false,
   devTools: false,
   images: false,
+};
+
+const EMPTY_SNAP: Snapshot = {
+  projects: [],
+  tasks: [],
+  messages: [],
+  notes: [],
+  memoryFiles: [],
+  groups: [],
+  threads: [],
+  prs: [],
+  workflows: [],
+  routines: [],
+  mcpServers: [],
+  jobs: [],
+  usage: {},
+  settings: {},
 };
 
 const OPENED_KEY = 'surfers-opened';
@@ -244,13 +266,24 @@ export function App() {
   const [renaming, setRenaming] = useState<string | null>(null);
   // Your Surfers account: the welcome covers the window until this Mac is signed in (sign-in.tsx).
   const [relayView, setRelayView, relayError] = useRelay();
+  const [remoteAccounts, refreshRemoteAccounts] = useRemoteAccounts();
+  const [activeRemoteId, setActiveRemoteId] = useState<string | null>(null);
+  const [remoteOffline, setRemoteOffline] = useState(false);
+  const [addRemoteOpen, setAddRemoteOpen] = useState(false);
+  const localStats = useRef({ needs: 0, working: 0 });
+  const activeRemote = activeRemoteId ? remoteAccounts.find((a) => a.id === activeRemoteId) || null : null;
   const [signSheet, setSignSheet] = useState(false);
   const closeSignSheet = useCallback(() => setSignSheet(false), []);
   useEffect(() => {
     // Over Settings when opened from Accounts, so you land back where you were once you're in.
     const open = () => setSignSheet(true);
+    const openAddRemote = () => setAddRemoteOpen(true);
     window.addEventListener('surfers-sign-in', open);
-    return () => window.removeEventListener('surfers-sign-in', open);
+    window.addEventListener('surfers-add-remote', openAddRemote);
+    return () => {
+      window.removeEventListener('surfers-sign-in', open);
+      window.removeEventListener('surfers-add-remote', openAddRemote);
+    };
   }, []);
   const toastId = useRef(0);
 
@@ -312,8 +345,13 @@ export function App() {
         keepSnap(next);
         setSnap(next);
         setLoadErr(null);
+        setRemoteOffline(false);
       },
       (e) => {
+        if ((e as ApiError)?.body?.offline) {
+          setRemoteOffline(true);
+          return;
+        }
         setLoadErr(e.message);
         toastRef.current(e.message, { error: true });
       },
@@ -326,6 +364,75 @@ export function App() {
   }, [feed]);
   const refresh = feed.now;
   const refreshAcc = useCallback(async () => setAcc(await api<AccountsView>('GET', '/api/accounts')), []);
+
+  const switchAccount = useCallback(
+    (nextId: string | null) => {
+      if (nextId === activeRemoteId) return;
+      setActiveRemote(nextId);
+      setActiveRemoteId(nextId);
+      setRemoteOffline(false);
+      setLoadErr(null);
+      setSnap(null);
+      setAcc(null);
+      setPid(nextId ? null : recall('surfers-project'));
+      setGid(nextId ? null : recall('surfers-group'));
+      setTaskId(null);
+      setThreadId(null);
+      setView('chat');
+      setBrowser(false);
+      setPanel((p) => (p.open ? { ...p, open: false } : p));
+      setGroupPanelOpen(false);
+      closeArtifact();
+      feed.reset();
+      window.dispatchEvent(new CustomEvent('surfers-agents'));
+      if (!nextId) {
+        feed.poke();
+        refreshAcc().catch(() => {});
+      }
+    },
+    [activeRemoteId, feed, refreshAcc],
+  );
+
+  // If the active remote account was removed or revoked from the home computer, switch cleanly back to local.
+  useEffect(() => {
+    if (activeRemoteId && !remoteAccounts.some((a) => a.id === activeRemoteId)) {
+      switchAccount(null);
+      showToast('Disconnected from remote account');
+    }
+  }, [activeRemoteId, remoteAccounts, switchAccount, showToast]);
+
+  // Subscribe to the active remote account's E2E event stream while viewing it.
+  useEffect(() => {
+    if (!token || !activeRemoteId) return;
+    setActiveRemote(activeRemoteId);
+    const stop = subscribeRemote(
+      activeRemoteId,
+      () => {
+        setRemoteOffline(false);
+        feed.poke();
+      },
+      (off) => setRemoteOffline(off),
+    );
+    refreshAcc().catch(() => {});
+    feed.poke();
+    return () => {
+      stop();
+    };
+  }, [activeRemoteId, feed, refreshAcc]);
+
+  // Track local needs/working counts while on local so the switcher shows them when viewing a remote account.
+  useEffect(() => {
+    if (activeRemoteId || !snap) return;
+    let working = 0;
+    let needs = 0;
+    for (const t of snap.tasks) {
+      if (t.status === 'working') working++;
+      else if (t.status === 'needs') needs++;
+    }
+    for (const p of snap.projects) if (p.leadBusy) working++;
+    for (const m of snap.messages) if ((m.role === 'form' && m.form?.status === 'open') || m.blocked) needs++;
+    localStats.current = { needs, working };
+  }, [activeRemoteId, snap]);
 
   useEffect(() => {
     if (!token) return;
@@ -358,7 +465,7 @@ export function App() {
       }
       if (!inApp) return;
       e.preventDefault();
-      api('POST', '/api/open', { url: a.href }).catch(() => {});
+      localApi('POST', '/api/open', { url: a.href }).catch(() => {});
     };
     document.addEventListener('click', onClick);
     return () => document.removeEventListener('click', onClick);
@@ -734,8 +841,8 @@ export function App() {
     );
   }
   // Waits for the state and this Mac's account status (local and quick, and it decides whether the welcome covers the
-  // window), not for accounts.
-  if (!snap && loadErr) {
+  // window), not for accounts. While viewing a remote account, keep the sidebar alive even when the host is offline.
+  if (!activeRemote && !snap && loadErr) {
     return (
       <div className="welcome start-fail" style={{ height: '100%', maxWidth: 'none' }} role="alert" data-start-fail>
         <AppAvatar size={64} />
@@ -745,20 +852,27 @@ export function App() {
       </div>
     );
   }
-  if (!snap || (!relayView && !relayError)) return <div className="welcome" style={{ height: '100%', maxWidth: 'none' }}><PaddleOut /></div>;
+  if ((!activeRemote && !snap) || (!relayView && !relayError)) return <div className="welcome" style={{ height: '100%', maxWidth: 'none' }}><PaddleOut /></div>;
   if (relayView && gated(relayView)) return <SignInScreen v={relayView} setV={setRelayView} />;
 
+  const snapNow = snap || EMPTY_SNAP;
+  const remoteUnavailable = !!activeRemote && (!!activeRemote.waiting || !!activeRemote.refused || !activeRemote.host?.online || remoteOffline);
+  const remoteLoading = !!activeRemote && !remoteUnavailable && !snap;
+  const localLabel = localAccountLabel(relayView);
+
   const ctx: Ctx = {
-    snap,
+    snap: snapNow,
     acc: accNow,
     run,
     refreshAcc,
+    remoteAccount: activeRemote,
+    switchAccount,
     openTask: (id, opts) => {
       setView('chat');
       setBrowser(false);
       // A bot's work for a group thread stays hidden: opening it opens its thread instead.
-      const t = id ? snap.tasks.find((x) => x.id === id) : undefined;
-      const th = t?.threadId ? snap.threads?.find((x) => x.id === t.threadId) : undefined;
+      const t = id ? snapNow.tasks.find((x) => x.id === id) : undefined;
+      const th = t?.threadId ? snapNow.threads?.find((x) => x.id === t.threadId) : undefined;
       const g = th ? groups.find((x) => x.id === th.groupId) : undefined;
       if (th && g) return pickGroup(g, th.id);
       if (t && (gid || t.projectId !== pid)) {
@@ -768,7 +882,7 @@ export function App() {
         remember('surfers-project', t.projectId);
       }
       // A plain chat (a crew with no repo) has no task to open: its work shows in the chat, so the chat opens.
-      if (t && !opts?.steps && !opts?.computer && plainTask(t, snap.projects.find((x) => x.id === t.projectId))) {
+      if (t && !opts?.steps && !opts?.computer && plainTask(t, snapNow.projects.find((x) => x.id === t.projectId))) {
         setTaskId(null);
         return;
       }
@@ -783,7 +897,7 @@ export function App() {
     openLink: (projectId, url, where = 'here', fromTask = false) =>
       void run(async () => {
         if (where === 'external') {
-          await api('POST', '/api/open-external', { url });
+          await localApi('POST', '/api/open-external', { url });
           return;
         }
         if (!fromTask) setTaskId(null);
@@ -836,21 +950,21 @@ export function App() {
   ctxRef.current = ctx;
   // A task waiting on you, or a form the lead or bot asked that you haven't sent.
   const needs = (p: Project) =>
-    snap.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) ||
-    perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
+    snapNow.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) ||
+    perList(leadMessages(snapNow.messages, p.id), 'needs', () => leadMessages(snapNow.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
   // A message waiting for an AI says so in the sidebar, in place of the last line.
   const blockedLine = (p: Project) => {
-    const b = perList(leadMessages(snap.messages, p.id), 'blocked', () => leadMessages(snap.messages, p.id).find((m) => m.blocked))?.blocked;
+    const b = perList(leadMessages(snapNow.messages, p.id), 'blocked', () => leadMessages(snapNow.messages, p.id).find((m) => m.blocked))?.blocked;
     return b ? (b.why === 'off' ? 'Connect an AI' : b.why === 'signin' ? `${agentLabel(b.agent)} sign-in expired` : b.why === 'error' ? `${agentLabel(b.agent)} stopped` : `${agentLabel(b.agent)} hit its usage limit`) : '';
   };
   // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
   // A bot's work for a group thread stays hidden: it shows in the thread.
   // A plain chat (a crew with no repo) shows no task rows: its work lives in the chat.
   // Latest active on top (latestTasks); ProjectRow holds the order while you point at the list.
-  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : latestTasks(snap.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId)));
+  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : latestTasks(snapNow.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId)));
 
   // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
-  const busy = (p: Project) => projectRunning(p, snap.tasks);
+  const busy = (p: Project) => projectRunning(p, snapNow.tasks);
   const del = (p: Project) =>
     confirmFirst({
       title: `Delete “${p.name}”?`,
@@ -892,8 +1006,9 @@ export function App() {
   };
 
   const projectMenu = (p: Project, isOpen: boolean): MenuItem[] => {
-    const show: MenuItem[] =
-      p.folders.length === 1
+    const show: MenuItem[] = activeRemote
+      ? []
+      : p.folders.length === 1
         ? [{ label: SHOW_IN_FINDER, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, {})) }]
         : p.folders.length > 1
           ? [{ head: SHOW_IN_FINDER }, ...p.folders.map((f) => ({ label: f.name, run: () => void run(() => api('POST', `/api/projects/${p.id}/show`, { folder: f.path })) }))]
@@ -973,14 +1088,14 @@ export function App() {
   const row = (p: Project) => {
     const open = !group && project?.id === p.id;
     return (
-      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(appMessages(snap.messages), p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
+      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(appMessages(snapNow.messages), p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
         {head(p, open)}
       </ProjectRow>
     );
   };
   // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
   // A plain chat (no repo) has no task to open, so its tasks never count here (rowTasksUnread).
-  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snap.tasks));
+  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snapNow.tasks));
   // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
   const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {
@@ -1065,11 +1180,11 @@ export function App() {
       for (const x of sideItems) {
         if (x.p) {
           const p = x.p;
-          if (perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked))) spots.push({ key: p.id, go: () => pick(p) });
-          for (const t of snap.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
+          if (perList(leadMessages(snapNow.messages, p.id), 'needs', () => leadMessages(snapNow.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked))) spots.push({ key: p.id, go: () => pick(p) });
+          for (const t of snapNow.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
         } else if (x.g) {
           const g = x.g;
-          for (const th of snap.threads || []) if (th.groupId === g.id && threadStatus(th, snap.tasks) === 'needs') spots.push({ key: g.id + ':' + th.id, go: () => pickGroup(g, th.id) });
+          for (const th of snapNow.threads || []) if (th.groupId === g.id && threadStatus(th, snapNow.tasks) === 'needs') spots.push({ key: g.id + ':' + th.id, go: () => pickGroup(g, th.id) });
         }
       }
       if (!spots.length) return void showToast('Nothing needs you');
@@ -1125,6 +1240,18 @@ export function App() {
       <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label="Active chats">
         {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
         <div className="side-bar" data-tauri-drag-region={drag('deep')}>
+          {!sideCollapsed && (
+            <AccountSwitcher
+              accounts={remoteAccounts}
+              activeId={activeRemoteId}
+              localLabel={localLabel}
+              localNeeds={localStats.current.needs}
+              localWorking={localStats.current.working}
+              collapsed={false}
+              onPick={switchAccount}
+            />
+          )}
+          <span className="side-bar-sp" />
           <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
@@ -1159,13 +1286,51 @@ export function App() {
             <Icon name="plus" />
           </button>
         </div>
-        {pins}
-        <div className="side-scroll" ref={sideSbw}>
-          {sections}
-        </div>
+        {sideCollapsed && (
+          <AccountSwitcher
+            accounts={remoteAccounts}
+            activeId={activeRemoteId}
+            localLabel={localLabel}
+            localNeeds={localStats.current.needs}
+            localWorking={localStats.current.working}
+            collapsed
+            onPick={switchAccount}
+          />
+        )}
+        {remoteUnavailable ? (
+          <div className="side-scroll" ref={sideSbw}>
+            <p className="side-empty">
+              Waiting for {activeRemote?.host?.name || activeRemote?.label || 'your remote computer'} to come online. Nothing personal is cached on this computer.
+            </p>
+          </div>
+        ) : (
+          <>
+            {pins}
+            <div className="side-scroll" ref={sideSbw}>
+              {sections}
+            </div>
+          </>
+        )}
         <SideDock
           ctx={ctx}
-          top={<SetupRing ctx={ctx} relay={relayView} />}
+          top={
+            activeRemote ? (
+              <RemoteFooterStrip
+                account={activeRemote}
+                onPickHost={(hostId) =>
+                  void localApi('PATCH', `/api/remote-accounts/${activeRemote.id}`, { pickedHostId: hostId })
+                    .then(() => {
+                      void refreshRemoteAccounts();
+                      feed.reset();
+                      feed.poke();
+                    })
+                    .catch((e) => showToast((e as Error).message, { error: true }))
+                }
+              />
+            ) : (
+              <SetupRing ctx={ctx} relay={relayView} />
+            )
+          }
           down={down}
           onSettings={() => setModal('settings')}
           onOpenGroup={(g, th) => pickGroup(g, th)}
@@ -1200,7 +1365,26 @@ export function App() {
         }}
       />
 
-      {group ? (
+      {remoteUnavailable && activeRemote ? (
+        <RemoteOfflineScreen
+          account={activeRemote}
+          localLabel={localLabel}
+          onRetry={() => {
+            void localApi('POST', `/api/remote-accounts/${activeRemote.id}/reconnect`)
+              .then(() => {
+                setRemoteOffline(false);
+                void refreshRemoteAccounts();
+                feed.poke();
+              })
+              .catch(() => undefined);
+          }}
+          onBackLocal={() => switchAccount(null)}
+        />
+      ) : remoteLoading ? (
+        <main className="main">
+          <div className="welcome" style={{ height: '100%', maxWidth: 'none' }}><PaddleOut /></div>
+        </main>
+      ) : group ? (
         <GroupMain
           ctx={ctx}
           group={group}
@@ -1379,9 +1563,18 @@ export function App() {
       )}
       <Toasts list={toasts} onDismiss={dismiss} onPause={pause} onResume={(id) => !list.current.find((t) => t.id === id)?.error && arm(id, 3000)} />
       {/* First run: one screen with everything filled in, until Start or Skip (setup.tsx). */}
-      {showSetupScreen(snap.settings, projects.length, groups.length) &&
+      {!activeRemote && showSetupScreen(snapNow.settings, projects.length, groups.length) &&
         (accNow === ACC_PENDING ? <div className="au-screen su-screen" /> : accNow.setup ? <SetupScreen ctx={ctx} onStarted={(p) => void refresh().then(() => pick(p))} /> : null)}
       {signSheet && relayView && <SignInSheet v={relayView} setV={setRelayView} onClose={closeSignSheet} />}
+      {addRemoteOpen && (
+        <AddRemoteAccountDialog
+          onClose={() => setAddRemoteOpen(false)}
+          onAdded={(added) => {
+            setAddRemoteOpen(false);
+            void refreshRemoteAccounts().then(() => switchAccount(added.id));
+          }}
+        />
+      )}
       <ApproveHost v={relayView} setV={setRelayView} />
       <MenuHost />
     </div>

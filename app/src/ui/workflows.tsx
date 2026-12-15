@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Task, TaskStep } from '../shared/types';
 import type { Ctx } from './App';
-import { token } from './api';
+import { withTokenUrl } from './api';
 import { Icon } from './ui';
 import { FileViewer, taskSource } from './file-viewer';
 
@@ -56,7 +56,7 @@ export function TaskSteps({ ctx, task }: { ctx: Ctx; task: Task }) {
 function TaskStepRow({ ctx, task, s }: { ctx: Ctx; task: Task; s: TaskStep }) {
   const needs = s.state === 'live' && task.status === 'needs' && !!task.question?.step;
   const running = s.state === 'live' && task.busy;
-  const raw = (rel: string) => `/api/tasks/${task.id}/files/raw?path=${encodeURIComponent(rel)}&t=${encodeURIComponent(token)}`;
+  const raw = (rel: string) => withTokenUrl(`/api/tasks/${task.id}/files/raw?path=${encodeURIComponent(rel)}`);
   const [viewing, setViewing] = useState<number | null>(null);
   const shots = (s.shots || []).map((p) => ({ path: p, size: 0 }));
   return (
