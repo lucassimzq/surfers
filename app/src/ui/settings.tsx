@@ -23,6 +23,7 @@ import { ConnectSheet, Gallery, GoogleSetup, GrafanaSheet, LaterPage, Mono, useC
 import { Foam } from './surf';
 import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
 import { setTheme, themeMode, type ThemeMode } from './theme';
+import { RemoteAccountDetail } from './remote-accounts';
 
 export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
@@ -56,6 +57,18 @@ const RULE_LABEL: Record<McpToolRule, string> = { allow: 'Allow', ask: 'Ask', bl
 export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: Ctx; section: SettingsSection; onSection: (s: SettingsSection) => void; onClose: () => void; closing?: boolean }) {
   useEscape(!closing, onClose);
   const activeTab = navOf(section);
+  const remote = ctx.remoteAccount || null;
+  const hostName = remote?.host?.name || 'your remote computer';
+  const remoteOnlyNote = (what: string) => (
+    <div className="group">
+      <div className="grow dv-row">
+        <span className="frow-name dv-text">
+          <b>Managed on {hostName}</b>
+          <span>{what} stay on {hostName} so secrets and local programs never leave that computer.</span>
+        </span>
+      </div>
+    </div>
+  );
   return (
     <div ref={backdropRef} className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog setwin" role="dialog" aria-modal="true" aria-label="Settings">
@@ -78,23 +91,50 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
             </button>
           ))}
           <span style={{ flex: 1 }} />
+          {remote && (
+            <div className="ra-set-badge" data-remote-settings-banner>
+              <span className={remote.host?.online ? 'ra-gdot' : 'ra-offdot'} aria-hidden="true" />
+              <span><b>{remote.label}</b> · {hostName}</span>
+            </div>
+          )}
           {ctx.acc.engine === 'fake' && <p className="faint" style={{ margin: '0 10px', fontSize: 13 }}>Running on the fake engine. No agent calls are made.</p>}
         </Glide>
         <div className="set-body">
           {activeTab === 'general' && (
-            <Page title="General" intro="How Surfers looks, what it tells you about, and this copy of the app.">
+            <Page
+              title="General"
+              intro={remote ? `Remote settings for ${remote.label} on ${hostName}.` : 'How Surfers looks, what it tells you about, and this copy of the app.'}
+            >
               <GeneralSettings ctx={ctx} />
-              <div>
-                <div className="gcap"><span>About</span></div>
-                <AboutSettings ctx={ctx} />
-                <DaemonUpdateNotice ctx={ctx} />
-                <ClaudeCodeUpdate ctx={ctx} />
-              </div>
+              {!remote && (
+                <div>
+                  <div className="gcap"><span>About</span></div>
+                  <AboutSettings ctx={ctx} />
+                  <DaemonUpdateNotice ctx={ctx} />
+                  <ClaudeCodeUpdate ctx={ctx} />
+                </div>
+              )}
             </Page>
           )}
-          {activeTab === 'models' && <ImageMakersSettings ctx={ctx} />}
+          {activeTab === 'models' && (
+            remote ? (
+              <Page title="AI" intro={`Connected AIs on ${hostName}.`}>
+                {remoteOnlyNote('AI sign-ins, API keys and CLI installs')}
+              </Page>
+            ) : (
+              <ImageMakersSettings ctx={ctx} />
+            )
+          )}
           {activeTab === 'usage' && <UsageSettings ctx={ctx} />}
-          {activeTab === 'mcp' && <McpSettings ctx={ctx} />}
+          {activeTab === 'mcp' && (
+            remote ? (
+              <Page title="Apps" intro={`Connectors and MCP servers on ${hostName}.`}>
+                {remoteOnlyNote('Connectors, OAuth sign-ins and MCP secrets')}
+              </Page>
+            ) : (
+              <McpSettings ctx={ctx} />
+            )
+          )}
           {activeTab === 'routines' && (
             <Page title="Routines" intro="Work that runs on a schedule, without you starting it.">
               <RoutinesSettings ctx={ctx} />
@@ -103,7 +143,7 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
           {activeTab === 'advanced' && (
             <Page
               title="Advanced"
-              intro="Sandboxes your crew can browse in, and the copies and data kept on this computer."
+              intro={remote ? `Sandboxes and task copies on ${hostName}.` : 'Sandboxes your crew can browse in, and the copies and data kept on this computer.'}
               subtabs={
                 <div className="set-subtabs" role="tablist" aria-label="Advanced">
                   <button type="button" role="tab" aria-selected={section !== 'storage' && section !== 'developer'} className={section !== 'storage' && section !== 'developer' ? 'on' : ''} onClick={() => onSection('computers')}>
@@ -112,7 +152,7 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
                   <button type="button" role="tab" aria-selected={section === 'storage'} className={section === 'storage' ? 'on' : ''} onClick={() => onSection('storage')}>
                     Storage
                   </button>
-                  {ctx.acc.devTools && (
+                  {!remote && ctx.acc.devTools && (
                     <button type="button" role="tab" aria-selected={section === 'developer'} className={section === 'developer' ? 'on' : ''} onClick={() => onSection('developer')}>
                       Developer
                     </button>
@@ -120,11 +160,11 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
                 </div>
               }
             >
-              {section === 'developer' && ctx.acc.devTools ? (
+              {!remote && section === 'developer' && ctx.acc.devTools ? (
                 <DeveloperSettings ctx={ctx} />
               ) : section === 'storage' ? (
                 <>
-                  <YourData ctx={ctx} />
+                  {!remote && <YourData ctx={ctx} />}
                   <CopiesStorage ctx={ctx} />
                 </>
               ) : (
@@ -133,8 +173,21 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
             </Page>
           )}
           {activeTab === 'accounts' && (
-            <Page title="Account" intro="Your Surfers account, paired devices, and connected Git accounts.">
-              <AccountsSection ctx={ctx} />
+            <Page
+              title="Account"
+              intro={remote ? `How ${remote.label} connects to this ${MAC}.` : 'Your Surfers account, paired devices, and connected Git accounts.'}
+            >
+              {remote ? (
+                <RemoteAccountDetail
+                  account={remote}
+                  onBackLocal={() => {
+                    ctx.switchAccount?.(null);
+                    onClose();
+                  }}
+                />
+              ) : (
+                <AccountsSection ctx={ctx} />
+              )}
             </Page>
           )}
           <button className="iconbtn set-close" aria-label="Close settings" onClick={onClose}>
@@ -185,6 +238,7 @@ function SavedSwitch({ on, label, onSet }: { on: boolean; label: string; onSet: 
 function GeneralSettings({ ctx }: { ctx: Ctx }) {
   const [mode, setMode] = useState<ThemeMode>(themeMode());
   const prefs = ctx.snap.settings?.notify || {};
+  const remote = !!ctx.remoteAccount;
   return (
     <>
       <div>
@@ -205,28 +259,48 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
       </div>
-      <div>
-        <div className="gcap"><span>Notifications</span><span>On this computer and your iPhone</span></div>
-        {/* The switches can be on while the system keeps every notification back: say so, and where to fix it. */}
-        {ctx.acc.systemNotifications === 'denied' && (
-          <p className="notify-off" role="status" data-notify-off>
-            <Icon name="warn" size={16} />
-            <span>Notifications for Surfers are off in System Settings, so nothing shows on this {MAC}. Turn them on under Notifications, Surfers.</span>
-          </p>
-        )}
-        <div className="group">
-          {NOTIFY.map((n) => (
-            <label key={n.id} className="grow" style={{ cursor: 'pointer' }}>
-              <span className="frow-name">
-                <b>{n.label}</b>
-                <span>{n.note}</span>
-              </span>
-              <SavedSwitch label={n.label} on={prefs[n.id] !== false} onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { notify: { [n.id]: v } }))} />
-            </label>
-          ))}
+      {!remote && (
+        <div>
+          <div className="gcap"><span>Notifications</span><span>On this computer and your iPhone</span></div>
+          {/* The switches can be on while the system keeps every notification back: say so, and where to fix it. */}
+          {ctx.acc.systemNotifications === 'denied' && (
+            <p className="notify-off" role="status" data-notify-off>
+              <Icon name="warn" size={16} />
+              <span>Notifications for Surfers are off in System Settings, so nothing shows on this {MAC}. Turn them on under Notifications, Surfers.</span>
+            </p>
+          )}
+          <div className="group">
+            {NOTIFY.map((n) => (
+              <label key={n.id} className="grow" style={{ cursor: 'pointer' }}>
+                <span className="frow-name">
+                  <b>{n.label}</b>
+                  <span>{n.note}</span>
+                </span>
+                <SavedSwitch label={n.label} on={prefs[n.id] !== false} onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { notify: { [n.id]: v } }))} />
+              </label>
+            ))}
+          </div>
+          <p className="set-note faint">To quiet one crew member, right-click it in the sidebar and pick Mute notifications.</p>
         </div>
-        <p className="set-note faint">To quiet one crew member, right-click it in the sidebar and pick Mute notifications.</p>
-      </div>
+      )}
+      {!remote && (
+        <div>
+          <div className="gcap"><span>Stay reachable</span></div>
+          <div className="group">
+            <label className="grow" style={{ cursor: 'pointer' }}>
+              <span className="frow-name">
+                <b>Keep this {MAC} awake while plugged in</b>
+                <span>Prevents sleep on power so your work computer and iPhone can always reach Surfers.</span>
+              </span>
+              <SavedSwitch
+                label={`Keep this ${MAC} awake while plugged in`}
+                on={!!ctx.snap.settings?.keepAwake}
+                onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { keepAwake: v }))}
+              />
+            </label>
+          </div>
+        </div>
+      )}
       <div>
         <div className="gcap"><span>Pull requests</span></div>
         <div className="group">
@@ -235,7 +309,11 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
               <b>Fix failing CI automatically</b>
               <span>When a check fails on a crew member's pull request, they read the log, fix it and push. Up to {AUTOFIX_TRIES} tries per pull request.</span>
             </span>
-            <SavedSwitch label="Fix failing CI automatically" on={ctx.snap.settings?.prAutofix !== false} onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { prAutofix: v }))} />
+            <SavedSwitch
+              label="Fix failing CI automatically"
+              on={ctx.snap.settings?.prAutofix !== false}
+              onSet={(v) => ctx.run(() => (remote ? api('PATCH', '/api/settings/pr-autofix', { on: v }) : api('PATCH', '/api/settings', { prAutofix: v })))}
+            />
           </label>
         </div>
         <p className="set-note faint">To turn it off for one pull request, open its ⋯ menu in the PR panel.</p>

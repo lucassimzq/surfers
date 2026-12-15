@@ -1,6 +1,6 @@
 import { type Env, fromB64url, now, randomId, sameString, sha256b64url, today } from './util';
 
-export const DEVICE_KINDS = ['mac', 'iphone', 'computer'] as const;
+export const DEVICE_KINDS = ['mac', 'iphone', 'computer', 'viewer'] as const;
 export type DeviceKind = (typeof DEVICE_KINDS)[number];
 /** More than this many devices on one account is refused. */
 export const MAX_DEVICES = 20;

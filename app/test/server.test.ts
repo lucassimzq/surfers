@@ -46,7 +46,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('remote parsing', () => {
@@ -530,6 +530,8 @@ describe('projects and tasks', () => {
     s = await api('GET', '/api/state');
     expect(s.prs[0].state).toBe('merged');
     expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
+    // Wait for settle()'s background worktree removal to finish so git isn't still writing to .git/objects during cleanup.
+    await expect.poll(() => t.worktrees.some((w: { path: string }) => fs.existsSync(w.path)), { timeout: 4000 }).toBe(false);
   });
 
   it('tracks a draft pull request the agent opened and compares with its base', async () => {

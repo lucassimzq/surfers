@@ -71,6 +71,17 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (!mayConnect && !maySignOut) return fail(403, 'not_for_computers', 'A remote computer can’t do this. Use your Mac or iPhone.');
   }
 
+  // A remote viewer (another computer signed in only to view and drive your host computer) may read /v1/me, report
+  // its own system version, sit in the room and sign itself out. Account changes stay on your main computer or iPhone.
+  if (me.kind === 'viewer') {
+    const mayReport = pathname === '/v1/me' && method === 'PUT';
+    const mayConnect = pathname === '/v1/connect' && method === 'GET';
+    const maySignOut = pathname === '/v1/signout' && method === 'POST';
+    if (!mayReport && !mayConnect && !maySignOut) {
+      return fail(403, 'not_for_viewers', 'Manage your account from your main computer or iPhone.');
+    }
+  }
+
   if (pathname === '/v1/me' && method === 'PUT') return tellAboutMe(env, me, req);
   if (pathname === '/v1/account' && method === 'DELETE') return deleteAccount(env, me);
 

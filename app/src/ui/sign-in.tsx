@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
 import type { RelayDeviceView, RelayMethod, RelayView } from '../shared/types';
-import { api } from './api';
+import { localApi as api } from './api';
 import { AppAvatar } from './avatar';
 import { useEscape } from './escape';
 import { toast } from './menu';
@@ -59,7 +59,7 @@ export function reviewDevice(id: string) {
 
 export const METHOD_NAME: Record<RelayMethod, string> = { apple: 'Apple', google: 'Google', email: 'Email' };
 // Kind 'mac' is any desktop: a Windows PC signs in as one too (the iPhone finds the desktop by it). Its model line says which.
-const KIND_NAME = { iphone: 'iPhone', mac: 'computer', computer: 'computer' } as const;
+const KIND_NAME = { iphone: 'iPhone', mac: 'computer', computer: 'computer', viewer: 'remote viewer' } as const;
 
 /** What Surfers counts, word for word on the welcome, in Settings and on the iPhone. */
 export function CountsList() {

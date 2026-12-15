@@ -23,6 +23,30 @@ function readToken(): string {
 
 export const token = readToken();
 
+/** When set, API calls, uploads, file URLs and state sync route through this computer's E2E proxy to that remote account. */
+let activeRemoteId: string | null = null;
+const LOCAL_ONLY_API = /^\/api\/(remote-accounts|relay|daemon|app-update|shell)(\/|$)/;
+
+export function getActiveRemote(): string | null {
+  return activeRemoteId;
+}
+
+export function setActiveRemote(id: string | null): void {
+  activeRemoteId = id;
+}
+
+/** Rewrites `/api/...` to `/api/r/<remoteId>/...` while viewing a remote account, leaving local-only management routes untouched. */
+export function apiPath(path: string): string {
+  if (!activeRemoteId || !path.startsWith('/api/') || LOCAL_ONLY_API.test(path)) return path;
+  return `/api/r/${activeRemoteId}` + path.slice(4);
+}
+
+/** Builds a URL with the local auth token in the query string, routed to the active remote account when one is selected. */
+export function withTokenUrl(path: string): string {
+  const full = apiPath(path);
+  return full + (full.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(token);
+}
+
 /**
  * What a request says when the server didn't answer at all. The browser's own words for that are "Load failed"
  * (Safari, the Mac app's web view) or "Failed to fetch" (Chrome), which tell you nothing. The Mac app starts the
@@ -44,7 +68,7 @@ export interface ApiOptions {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function api<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
+async function rawApi<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
   const read = method === 'GET' || method === 'HEAD';
   for (let attempt = 0; ; attempt++) {
     const ctl = opts.timeoutMs ? new AbortController() : null;
@@ -75,6 +99,15 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
   }
 }
 
+export function api<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
+  return rawApi<T>(method, apiPath(path), body, opts);
+}
+
+/** Always talks to this computer's own sidecar, even while viewing a remote account. */
+export function localApi<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
+  return rawApi<T>(method, path, body, opts);
+}
+
 function apiError(message: string, status: number, body: Record<string, any>): ApiError {
   return Object.assign(new Error(message), { status, body }) as ApiError;
 }
@@ -96,13 +129,16 @@ export function subscribe(onChange: () => void, onDown: (down: boolean) => void)
     es = new EventSource('/api/events?t=' + encodeURIComponent(token));
     es.onmessage = (e) => {
       onDown(false);
+      if (e.data === 'relay') return void window.dispatchEvent(new CustomEvent('surfers-relay'));
+      if (e.data === 'remote-accounts') return void window.dispatchEvent(new CustomEvent('surfers-remote-accounts'));
+      if (e.data === 'swapping') return void onDown(true);
+      if (e.data.startsWith('open ')) return void window.dispatchEvent(new CustomEvent('surfers-open', { detail: JSON.parse(e.data.slice(5)) }));
+      // While viewing a remote account, local state/agent/live events don't overwrite the remote view.
+      if (activeRemoteId) return;
       if (e.data === 'computers') window.dispatchEvent(new CustomEvent('surfers-computers'));
-      else if (e.data === 'relay') window.dispatchEvent(new CustomEvent('surfers-relay'));
       else if (e.data === 'agents') window.dispatchEvent(new CustomEvent('surfers-agents'));
       else if (e.data === 'accounts') window.dispatchEvent(new CustomEvent('surfers-accounts'));
-      else if (e.data === 'swapping') onDown(true);
       else if (e.data.startsWith('data:')) window.dispatchEvent(new CustomEvent('surfers-data', { detail: { projectId: e.data.slice(5) } }));
-      else if (e.data.startsWith('open ')) window.dispatchEvent(new CustomEvent('surfers-open', { detail: JSON.parse(e.data.slice(5)) }));
       // A reply being written (M06): drawn by its chat alone, never a state fetch.
       else if (e.data.startsWith('live ')) takeLive(JSON.parse(e.data.slice(5)));
       else onChange();
@@ -110,9 +146,43 @@ export function subscribe(onChange: () => void, onDown: (down: boolean) => void)
     es.onerror = () => {
       onDown(true);
       // What is still being written comes again when the stream opens again.
-      clearLive();
+      if (!activeRemoteId) clearLive();
       es?.close();
       if (!stopped) setTimeout(open, 1500);
+    };
+  };
+  open();
+  return () => {
+    stopped = true;
+    es?.close();
+  };
+}
+
+/** Subscribes to live events from a remote account's host computer via this sidecar's E2E proxy. */
+export function subscribeRemote(remoteId: string, onChange: () => void, onOffline: (off: boolean) => void): () => void {
+  let es: EventSource | null = null;
+  let stopped = false;
+  const open = () => {
+    es = new EventSource(`/api/r/${remoteId}/events?t=` + encodeURIComponent(token));
+    es.onmessage = (e) => {
+      if (activeRemoteId !== remoteId) return;
+      if (e.data === 'offline') {
+        clearLive();
+        onOffline(true);
+        return;
+      }
+      onOffline(false);
+      if (e.data === 'computers') window.dispatchEvent(new CustomEvent('surfers-computers'));
+      else if (e.data === 'agents') window.dispatchEvent(new CustomEvent('surfers-agents'));
+      else if (e.data === 'accounts') window.dispatchEvent(new CustomEvent('surfers-accounts'));
+      else if (e.data.startsWith('data:')) window.dispatchEvent(new CustomEvent('surfers-data', { detail: { projectId: e.data.slice(5) } }));
+      else if (e.data.startsWith('live ')) takeLive(JSON.parse(e.data.slice(5)));
+      else onChange();
+    };
+    es.onerror = () => {
+      clearLive();
+      es?.close();
+      if (!stopped) setTimeout(open, 2000);
     };
   };
   open();
@@ -132,13 +202,14 @@ export function subscribe(onChange: () => void, onDown: (down: boolean) => void)
 /** How many of each chat's newest messages the window's first copy of the state has. */
 const FIRST_RECENT = 200;
 
-export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) => void): { poke: () => void; now: () => Promise<void>; start: () => void; stop: () => void } {
+export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) => void): { poke: () => void; now: () => Promise<void>; reset: () => void; start: () => void; stop: () => void } {
   let snap: Snapshot | null = null;
   let cursor: string | null = null;
   let running: Promise<void> | null = null;
   let again = false;
   let stopped = false;
   let shown: Snapshot | null = null;
+  let gen = 0;
   let bootBuildId: string | undefined;
   let frame = 0;
   let timer = 0;
@@ -147,13 +218,16 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
     clearTimeout(timer);
     frame = timer = 0;
     if (stopped || !snap || snap === shown) return;
-    const bid = snap.daemon?.buildId;
-    if (bid) {
-      if (!bootBuildId) bootBuildId = bid;
-      else if (bootBuildId !== bid) {
-        // The persistent daemon swapped to a newer build: reload so the window gets the matching UI bundle.
-        window.location.reload();
-        return;
+    // Only auto-reload on daemon build swap for the local computer, never for a remote host's buildId.
+    if (!activeRemoteId) {
+      const bid = snap.daemon?.buildId;
+      if (bid) {
+        if (!bootBuildId) bootBuildId = bid;
+        else if (bootBuildId !== bid) {
+          // The persistent daemon swapped to a newer build: reload so the window gets the matching UI bundle.
+          window.location.reload();
+          return;
+        }
       }
     }
     shown = snap;
@@ -168,6 +242,7 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
   // For speed checks only (nothing sets it in the app): sees each new snapshot and how long applying it took.
   const hook = () => (window as unknown as { __surfersStateHook?: (s: Snapshot, d: { ms: number; full: boolean }) => void }).__surfersStateHook;
   const run = async () => {
+    const myGen = gen;
     try {
       do {
         again = false;
@@ -176,11 +251,13 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
         const since = snap && cursor ? '?since=' + encodeURIComponent(cursor) : snap ? '' : '?recent=' + FIRST_RECENT;
         // No answer from the small-change route (a server from before it, or a test that serves its own state at
         // /api/state): the whole state, as the window used to, still keeping every object that didn't change.
-        const d = await api<StateDelta>('GET', '/api/state/window' + since).catch(async (): Promise<StateDelta> => {
+        const d = await api<StateDelta>('GET', '/api/state/window' + since).catch(async (err): Promise<StateDelta> => {
+          // If the remote host is offline (503), surface it cleanly instead of retrying /api/state.
+          if ((err as ApiError)?.body?.offline) throw err;
           cursor = null;
           return { full: true, cursor: '', state: await api<Snapshot>('GET', '/api/state') };
         });
-        if (stopped) return;
+        if (stopped || myGen !== gen) return;
         const t = performance.now();
         try {
           snap = applyDelta(snap, d);
@@ -201,11 +278,11 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
           continue;
         }
         soon();
-      } while (again && !stopped);
+      } while (again && !stopped && myGen === gen);
     } catch (e) {
-      onError(e as Error);
+      if (myGen === gen) onError(e as Error);
     } finally {
-      running = null;
+      if (myGen === gen) running = null;
     }
   };
   const poke = (): Promise<void> => {
@@ -219,6 +296,19 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
     now: async () => {
       await poke();
       show();
+    },
+    /** Discards the current account's snapshot & cursor when switching between local and remote accounts. */
+    reset: () => {
+      gen++;
+      snap = null;
+      cursor = null;
+      shown = null;
+      running = null;
+      again = false;
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      frame = timer = 0;
+      clearLive();
     },
     /** Follows again after stop() (React runs an effect's cleanup and the effect again in dev mode). */
     start: () => {
@@ -240,7 +330,7 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
 export function uploadFile(projectId: string, file: File, name = file.name, onSent?: (part: number) => void): Promise<Attachment> {
   return new Promise<Attachment>((resolve, reject) => {
     const x = new XMLHttpRequest();
-    x.open('POST', `/api/projects/${projectId}/uploads`);
+    x.open('POST', apiPath(`/api/projects/${projectId}/uploads`));
     x.setRequestHeader('x-surfers-token', token);
     x.setRequestHeader('x-surfers-name', encodeURIComponent(name));
     x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
@@ -264,5 +354,5 @@ export function uploadFile(projectId: string, file: File, name = file.name, onSe
 
 /** Where the chat shows an attached file from. */
 export function fileUrl(projectId: string, a: Attachment): string {
-  return `/api/projects/${projectId}/files/${a.id}/${encodeURIComponent(a.name)}?t=${encodeURIComponent(token)}`;
+  return withTokenUrl(`/api/projects/${projectId}/files/${a.id}/${encodeURIComponent(a.name)}`);
 }

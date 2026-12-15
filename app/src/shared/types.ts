@@ -1588,6 +1588,8 @@ export interface AppSettings {
   notify?: NotifyPrefs;
   /** Fix failing CI automatically on pull requests crew opened (autofix). Missing means on. */
   prAutofix?: boolean;
+  /** Keep this computer awake while plugged in so remote devices (work PC, iPhone) can always reach it. */
+  keepAwake?: boolean;
 }
 
 /** needs: a question or permission is waiting on you. ready: a task finished and is Ready. done: a reply or a Resolved task. */
@@ -2327,7 +2329,7 @@ export interface ComputersView {
 export interface RelayDeviceView {
   id: string;
   name: string;
-  kind: 'mac' | 'iphone' | 'computer';
+  kind: 'mac' | 'iphone' | 'computer' | 'viewer';
   /** This Mac. */
   me: boolean;
   /** Connected to the relay right now. */
@@ -2390,6 +2392,41 @@ export interface RelayView {
   /** Something to say: a sign-in that didn't finish, or another copy of the app took over. */
   problem?: string;
   devices: RelayDeviceView[];
+}
+
+/** Lightweight counts pushed from a remote host computer so the account switcher shows status dots without fetching full state. */
+export interface RemoteAccountSummary {
+  working: number;
+  needs: number;
+  ready: number;
+  unread: number;
+}
+
+/** One host computer (kind 'mac') reachable on a remote account. */
+export interface RemoteHostView {
+  id: string;
+  name: string;
+  online: boolean;
+  lastSeenAt: number | null;
+  osVersion?: string | null;
+  model?: string | null;
+}
+
+/** A second Surfers account signed in on this computer as a remote viewer (runs on another computer). */
+export interface RemoteAccountView {
+  id: string;
+  label: string;
+  muteNotifications: boolean;
+  account?: { id: string; email: string | null; name: string | null };
+  deviceId?: string;
+  connected: boolean;
+  waiting?: { number: string };
+  refused?: 'denied' | 'expired';
+  problem?: string;
+  hosts: RemoteHostView[];
+  /** The host computer currently selected (picked, else first online, else last seen). */
+  host: RemoteHostView | null;
+  summary?: RemoteAccountSummary;
 }
 
 /**

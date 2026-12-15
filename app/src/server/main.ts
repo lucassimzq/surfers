@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
-import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project } from '../shared/types.js';
+import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project, RemoteAccountSummary } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
 import { usageSpend } from '../shared/usage-spend.js';
@@ -48,6 +48,8 @@ import { MacBrowser, findBrowser, listBrowsers, openEgoLite } from './mac-browse
 import { EgoWatch, assignSpaces, spaceFor, type EgoSpace } from './ego-watch.js';
 import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
+import { RemoteAccounts } from './remote-accounts.js';
+import { KeepAwake } from './keep-awake.js';
 import { readText, safeColour } from './task-files.js';
 import { asking, logOpen, oneLine, wouldRun } from './open-log.js';
 import { rawMime } from '../shared/file-kinds.js';
@@ -460,6 +462,9 @@ export async function startApp(opts: AppOptions = {}) {
   };
   // Your account and devices: your iPhone reaches this Mac through the relay once you sign in (Settings, Accounts; the list is in Settings, Devices).
   const relayLink = new RelayLink(dataDir, secrets, opts.relayUrl);
+  const remoteAccounts = new RemoteAccounts(dataDir, secrets, opts.relayUrl);
+  const keepAwake = new KeepAwake(fakeMode);
+  keepAwake.set(!!store.data.settings?.keepAwake);
   const remoteSandboxes = new RemoteSandboxes(relayLink, dataDir);
   // Experimental: My browser, a Chrome on this Mac with its own profile that you sign in to (mac-browser.ts).
   const macBrowser = new MacBrowser(dataDir, () => tell('computers'));
@@ -622,19 +627,42 @@ export async function startApp(opts: AppOptions = {}) {
 
   const clients = new Set<http.ServerResponse>();
   /** Tells every open window, and your devices connected through the relay, that something changed. */
-  function tell(what: 'changed' | 'computers' | 'relay' | 'agents' | 'accounts' | `data:${string}`) {
+  function tell(what: 'changed' | 'computers' | 'relay' | 'agents' | 'accounts' | 'remote-accounts' | `data:${string}`) {
     for (const c of clients) if (!c.writableEnded) c.write(`data: ${what}\n\n`);
     // Accounts stay on the Mac (the phone reads only its few fields through the relay's own accounts call).
-    if (what !== 'relay' && what !== 'accounts') relayLink.event(what);
+    if (what !== 'relay' && what !== 'accounts' && what !== 'remote-accounts') relayLink.event(what);
     if (what === 'agents') void relayLink.report();
   }
   accountsChanged = () => tell('accounts');
   orch.onDataChanged = (projectId) => tell(`data:${projectId}`);
-  // A reply being written (M06): to the Mac's own windows only, never through the relay, never stored.
+  // A reply being written (M06): to the Mac's own windows and connected desktop viewers, never to iPhone.
   orch.onLive = (ev) => {
     const line = `data: live ${JSON.stringify(ev)}\n\n`;
     for (const c of clients) if (!c.writableEnded) c.write(line);
+    relayLink.pushLive(ev as unknown as { key?: string; done?: boolean } & Record<string, unknown>);
   };
+  const summaryOfState = (): RemoteAccountSummary => {
+    let working = 0;
+    let needs = 0;
+    let ready = 0;
+    let unread = 0;
+    for (const t of store.data.tasks) {
+      if (t.status === 'working') working++;
+      else if (t.status === 'needs') needs++;
+      else if (t.status === 'ready') ready++;
+    }
+    for (const p of store.data.projects) {
+      if (p.leadBusy) working++;
+      if (p.unread) unread++;
+    }
+    for (const m of store.data.messages) {
+      if ((m.role === 'form' && m.form?.status === 'open') || m.blocked) needs++;
+    }
+    return { working, needs, ready, unread };
+  };
+  remoteAccounts.counts = () => facts();
+  remoteAccounts.excludeDeviceId = () => relayLink.view().devices.find((d) => d.me)?.id;
+  remoteAccounts.onChange = () => tell('remote-accounts');
   // A comment line now and then, so an open event stream isn't dropped as idle.
   const heartbeat = setInterval(() => {
     for (const c of clients) if (!c.writableEnded) c.write(': ping\n\n');
@@ -749,6 +777,7 @@ export async function startApp(opts: AppOptions = {}) {
       pending = null;
       tell('changed');
       notifier.check(store.data);
+      relayLink.pushSummary(summaryOfState());
     }, 60);
   });
 
@@ -1193,6 +1222,10 @@ export async function startApp(opts: AppOptions = {}) {
       const next = { ...store.data.settings };
       if (typeof b.autoStartDocker === 'boolean') next.autoStartDocker = b.autoStartDocker;
       if (typeof b.prAutofix === 'boolean') next.prAutofix = b.prAutofix;
+      if (typeof b.keepAwake === 'boolean') {
+        next.keepAwake = b.keepAwake;
+        keepAwake.set(b.keepAwake);
+      }
       if (typeof b.myBrowser === 'boolean') next.myBrowser = b.myBrowser;
       const egoChanged = typeof b.myBrowserEgoTools === 'boolean' && b.myBrowserEgoTools !== !!next.myBrowserEgoTools;
       if (egoChanged) next.myBrowserEgoTools = b.myBrowserEgoTools as boolean;
@@ -1684,10 +1717,60 @@ export async function startApp(opts: AppOptions = {}) {
       }
       throw new HttpError(400, 'Unknown shell command');
     }],
+    // Remote accounts signed in on this computer as a 'viewer' (e.g. Personal running on Home PC).
+    ['GET', /^\/api\/remote-accounts$/, async () => ({ accounts: remoteAccounts.list() })],
+    ['POST', /^\/api\/remote-accounts\/email\/start$/, async (_m, b) => remoteAccounts.emailStart(String(b?.email || ''))],
+    ['POST', /^\/api\/remote-accounts\/email\/verify$/, async (_m, b) => remoteAccounts.emailVerify({
+      email: String(b?.email || ''),
+      code: String(b?.code || ''),
+      label: typeof b?.label === 'string' ? b.label : undefined,
+      muteNotifications: typeof b?.muteNotifications === 'boolean' ? b.muteNotifications : undefined,
+    })],
+    ['PATCH', /^\/api\/remote-accounts\/(ra_[\w-]+)$/, async (m, b) => remoteAccounts.update(m[1], {
+      label: typeof b?.label === 'string' ? b.label : undefined,
+      muteNotifications: typeof b?.muteNotifications === 'boolean' ? b.muteNotifications : undefined,
+      pickedHostId: b?.pickedHostId === null || typeof b?.pickedHostId === 'string' ? b.pickedHostId : undefined,
+    })],
+    ['DELETE', /^\/api\/remote-accounts\/(ra_[\w-]+)$/, async (m) => {
+      await remoteAccounts.remove(m[1]);
+      return { ok: true };
+    }],
+    ['POST', /^\/api\/remote-accounts\/(ra_[\w-]+)\/reconnect$/, async (m) => remoteAccounts.reconnect(m[1])],
   ];
+
+  const REMOTE_PROXY_PATH = /^\/api\/r\/(ra_[\w-]+)(\/.*)$/;
 
   /** One /api call, after the caller has checked who is asking. */
   async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    const rp = url.pathname.match(REMOTE_PROXY_PATH);
+    if (rp) {
+      const link = remoteAccounts.get(rp[1]);
+      if (!link) return send(res, 404, { error: 'Remote account not found.' });
+      const innerPath = '/api' + rp[2];
+      if (innerPath === '/api/events' && req.method === 'GET') {
+        return link.addEventClient(req, res);
+      }
+      let rawBody: Buffer | null = null;
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const c of req) {
+          total += (c as Buffer).length;
+          if (total > 32 * 1024 * 1024) return send(res, 413, { error: 'Payload too large' });
+          chunks.push(c as Buffer);
+        }
+        rawBody = chunks.length ? Buffer.concat(chunks) : null;
+      }
+      const fwdHeaders: Record<string, string> = {};
+      for (const k of ['content-type', 'x-surfers-name', 'x-ao-name']) {
+        const v = req.headers[k];
+        if (typeof v === 'string') fwdHeaders[k] = v;
+      }
+      const ans = await link.proxy(req.method || 'GET', innerPath + url.search, fwdHeaders, rawBody);
+      res.writeHead(ans.status, ans.headers);
+      res.end(ans.body);
+      return;
+    }
     if (url.pathname === '/api/shell/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(`data: Badge: ${notifier.badge}\n\n`);
@@ -1872,7 +1955,9 @@ export async function startApp(opts: AppOptions = {}) {
     }
     if (url.pathname.startsWith('/api/')) {
       // EventSource and <img> cannot send headers, so the event stream and attached files take the token in the query.
-      const inQuery = url.pathname === '/api/events' || url.pathname === '/api/shell/events' || (req.method === 'GET' && (FILE_PATH.test(url.pathname) || TASK_RAW_PATH.test(url.pathname) || CHAT_FILE_RAW_PATH.test(url.pathname)));
+      const rp = url.pathname.match(REMOTE_PROXY_PATH);
+      const effectivePath = rp ? '/api' + rp[2] : url.pathname;
+      const inQuery = effectivePath === '/api/events' || effectivePath === '/api/shell/events' || (req.method === 'GET' && (FILE_PATH.test(effectivePath) || TASK_RAW_PATH.test(effectivePath) || CHAT_FILE_RAW_PATH.test(effectivePath)));
       const given = (inQuery && url.searchParams.get('t')) || header(req, 'token');
       if (!given || !safeEqual(String(given), token)) return send(res, 401, { error: 'Missing or wrong token. Open the link the app printed.' });
       return api(req, res, url);
@@ -1941,11 +2026,14 @@ export async function startApp(opts: AppOptions = {}) {
     }
     return { status: r.status, headers: out, body: Buffer.from(await r.arrayBuffer()) };
   };
+  relayLink.pushSummary(summaryOfState(), true);
   void relayLink.start();
+  void remoteAccounts.start();
   closeApp = async () => {
     if (dockTimer) clearTimeout(dockTimer);
     daemon.stop();
     notifier.stop();
+    keepAwake.stop();
     clearInterval(heartbeat);
     clearInterval(waitTimer);
     clearInterval(egoTimer);
@@ -1957,6 +2045,7 @@ export async function startApp(opts: AppOptions = {}) {
     // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
     procs.stopAll();
     relayLink.stop();
+    remoteAccounts.stop();
     githubSignIn.cancel();
     mcp.oauth.stop();
     for (const c of clients) c.end();
@@ -1981,6 +2070,8 @@ export async function startApp(opts: AppOptions = {}) {
     store,
     mcp,
     relayLink,
+    remoteAccounts,
+    keepAwake,
     tellDock,
     notifier,
     notifyAction,

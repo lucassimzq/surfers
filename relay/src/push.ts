@@ -158,7 +158,7 @@ async function deliver(env: Env, target: Target, body: string, headers: (jwt: st
 /** "Mac", "PC", "iPhone" or "computer": a desktop joins as kind 'mac' on Windows too, and the system it reported says which. */
 export function deviceWord(device: { kind: string; os_version?: string | null }): string {
   if (device.kind === 'iphone') return 'iPhone';
-  if (device.kind !== 'mac') return 'computer';
+  if (device.kind !== 'mac' && device.kind !== 'viewer') return 'computer';
   const os = (device.os_version || '').toLowerCase();
   return os.startsWith('windows') ? 'PC' : os.startsWith('mac') ? 'Mac' : 'computer';
 }

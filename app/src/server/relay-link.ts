@@ -26,7 +26,7 @@ import { type KeyPair, type PrNudge, Parts, Replays, newKeyPair, open, openPrNud
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
-import type { GitHubAppInstallation, GitHubAppStatus, RelayCounts, RelayDeviceView, RelayMethod, RelayView } from '../shared/types.js';
+import type { GitHubAppInstallation, GitHubAppStatus, RelayCounts, RelayDeviceView, RelayMethod, RelayView, RemoteAccountSummary } from '../shared/types.js';
 import { MAC } from './platform.js';
 
 export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurfers.com';
@@ -40,6 +40,8 @@ export const RELAY_URL = process.env.SURFERS_RELAY_URL || 'https://relay.heysurf
 export const PHONE_ROUTES: [string, RegExp][] = [
   ['GET', /^\/api\/state$/],
   ['GET', /^\/api\/state\/delta$/],
+  ['GET', /^\/api\/state\/window$/],
+  ['GET', /^\/api\/usage\/days$/],
   // Main agents: who can do the work and which models each offers, and the default for new projects.
   // Connecting an agent (sign-ins, keys, installs) stays on the Mac, where it runs.
   ['GET', /^\/api\/agents$/],
@@ -111,8 +113,16 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/prs\/[\w-]+\/(untrack|autofix|fix|checks\/[\w-]+\/rerun)$/],
   // Settings, Pull requests: autofix on or off for every pull request (not the rest of PATCH /api/settings).
   ['PATCH', /^\/api\/settings\/pr-autofix$/],
-  // The files a task wrote, for the phone's viewer: text, or an image or PDF.
+  // The files a task wrote, for the viewer: text, diff, or an image or PDF.
   ['GET', /^\/api\/tasks\/[\w-]+\/files\/(text|raw)$/],
+  ['GET', /^\/api\/tasks\/[\w-]+\/diff$/],
+  ['GET', /^\/api\/chat-file\/(info|text|raw)$/],
+  // Skills library (SKILL.md playbooks per crew and shared).
+  ['GET', /^\/api\/projects\/[\w-]+\/skills$/],
+  ['POST', /^\/api\/projects\/[\w-]+\/skills$/],
+  ['PATCH', /^\/api\/skills\/[\w-]+$/],
+  ['DELETE', /^\/api\/skills\/[\w-]+$/],
+  ['POST', /^\/api\/skills\/[\w-]+\/seen$/],
   ['POST', /^\/api\/prs\/refresh$/],
   // Memory and live bot data stores.
   ['GET', /^\/api\/projects\/[\w-]+\/data$/],
@@ -204,11 +214,11 @@ const isMethod = (m: string): m is RelayMethod => m === 'apple' || m === 'google
 /** A device that may hear from this Mac: allowed on the account (an older relay has no states, so all are). */
 const allowed = (d: RelayDevice) => !d.state || d.state === 'approved';
 /**
- * Kinds of device that may use this Mac's API through the room: your iPhone, and another Mac of yours. A remote
- * computer (kind "computer", surfers-node) runs pages a bot opened and keeps its key in a file on a server, so it
- * is a tool this Mac drives, never the other way round.
+ * Kinds of device that may use this Mac's API through the room: your iPhone, another Mac of yours, or a remote
+ * desktop viewer ('viewer'). A remote computer (kind "computer", surfers-node) runs pages a bot opened and keeps
+ * its key in a file on a server, so it is a tool this Mac drives, never the other way round.
  */
-const DRIVES_THIS_MAC = new Set(['iphone', 'mac']);
+const DRIVES_THIS_MAC = new Set(['iphone', 'mac', 'viewer']);
 interface SigningIn {
   method: 'apple' | 'google';
   flow: string;
@@ -258,6 +268,10 @@ export class RelayLink {
   private skipped = false;
   /** What was last sent with PUT /v1/me, so it goes again only when it changes. */
   private reported = '';
+
+  /** Last badge summary pushed to connected viewer devices, re-sent when a new viewer joins. */
+  private lastSummary: RemoteAccountSummary | null = null;
+  private lastLiveSent = new Map<string, number>();
 
   /** Called when something Settings, Devices shows has changed. */
   onChange = () => {};
@@ -377,7 +391,7 @@ export class RelayLink {
             .map((d): RelayDeviceView => ({
               id: d.id,
               name: d.name,
-              kind: d.kind === 'iphone' ? 'iphone' : d.kind === 'mac' ? 'mac' : 'computer',
+              kind: d.kind === 'iphone' ? 'iphone' : d.kind === 'mac' ? 'mac' : d.kind === 'viewer' ? 'viewer' : 'computer',
               me: d.id === me,
               online: d.id === me ? this.connected : allowed(d) && this.online.has(d.id),
               lastSeenAt: d.lastSeenAt,
@@ -976,7 +990,8 @@ export class RelayLink {
       const before = this.online;
       this.online = new Set(m.online || []);
       this.streams.keepOnly(this.online);
-      if ([...this.online].some((id) => id !== this.saved.deviceId && !before.has(id))) this.onDeviceOnline();
+      const joined = [...this.online].filter((id) => id !== this.saved.deviceId && !before.has(id));
+      if (joined.length) this.onDeviceOnline();
       if (m.t === 'hello') {
         this.connected = true;
         this.problem = '';
@@ -984,6 +999,12 @@ export class RelayLink {
         await this.refreshDevices();
         void this.refreshGitHubApp();
         void this.report();
+        if (this.lastSummary) this.pushSummary(this.lastSummary, true);
+      } else if (joined.length && this.lastSummary) {
+        for (const id of joined) {
+          const d = this.devices.find((x) => x.id === id && allowed(x));
+          if (d?.kind === 'viewer') void this.sealTo(id, { t: 'summary', ...this.lastSummary });
+        }
       }
       return this.onChange();
     }
@@ -1165,7 +1186,7 @@ export class RelayLink {
     for (const part of split(seal(key, inside, me, to, id))) this.send({ t: 'send', to, id, data: part });
   }
 
-  /** Tells your other connected devices that something changed ("changed", "computers", "agents"). */
+  /** Tells your other connected devices that something changed ("changed", "computers", "agents", "data:..."). */
   event(what: string) {
     if (!this.connected || !this.keys) return;
     const me = this.saved.deviceId!;
@@ -1177,6 +1198,35 @@ export class RelayLink {
         this.send({ t: 'send', to, id, data: split(seal(key, { t: 'event', what }, me, to, id))[0] });
       });
     }
+  }
+
+  /** Pushes lightweight working/needs/ready/unread counts to connected desktop viewers (never to iPhone). */
+  pushSummary(summary: RemoteAccountSummary, force = false) {
+    const prev = this.lastSummary;
+    const same = prev && prev.working === summary.working && prev.needs === summary.needs && prev.ready === summary.ready && prev.unread === summary.unread;
+    this.lastSummary = summary;
+    if (!force && same) return;
+    if (!this.connected || !this.keys) return;
+    const me = this.saved.deviceId;
+    for (const to of this.online) {
+      if (to === me) continue;
+      const d = this.devices.find((x) => x.id === to && allowed(x));
+      if (d?.kind === 'viewer') void this.sealTo(to, { t: 'summary', ...summary });
+    }
+  }
+
+  /** Forwards throttled live reply text deltas to connected desktop viewers only (never to iPhone). */
+  pushLive(ev: { key?: string; done?: boolean } & Record<string, unknown>) {
+    if (!this.connected || !this.keys) return;
+    const me = this.saved.deviceId;
+    const viewers = [...this.online].filter((id) => id !== me && this.devices.some((x) => x.id === id && allowed(x) && x.kind === 'viewer'));
+    if (!viewers.length) return;
+    const k = String(ev.key || '');
+    const now = Date.now();
+    if (!ev.done && k && now - (this.lastLiveSent.get(k) || 0) < 150) return;
+    if (ev.done && k) this.lastLiveSent.delete(k);
+    else if (k) this.lastLiveSent.set(k, now);
+    for (const to of viewers) void this.sealTo(to, { t: 'live', ev });
   }
 }
 
