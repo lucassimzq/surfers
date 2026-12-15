@@ -364,8 +364,7 @@ struct CodeBlock: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption.weight(copied ? .bold : .regular))
+                    CentredSymbol(copied ? "checkmark" : "doc.on.doc", size: 12, weight: copied ? .bold : .regular) // symbols: doc.on.doc
                     if copied { Text("Copied").font(.caption.weight(.medium)) }
                 }
                 .foregroundStyle(copied ? Theme.add : Theme.ink3)

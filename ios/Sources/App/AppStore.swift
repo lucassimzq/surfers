@@ -481,6 +481,13 @@ final class AppStore {
         if let v: AgentsView = try? await api.get("/api/agents") { agents = v }
     }
 
+    /// Asks the Mac to ask an AI for its models again (Try again under a model list that couldn't load).
+    /// The Mac answers with its agents list once the AI has answered or failed.
+    func refreshModels(_ agent: String) async {
+        guard let api else { return }
+        if let v: AgentsView = try? await api.call("POST", "/api/agents/\(agent)/models") { agents = v } else { await loadAgents() }
+    }
+
     /// Pull to refresh. Quiet on failure: the connection loop notices when the Mac is gone.
     func refresh() async {
         await load()

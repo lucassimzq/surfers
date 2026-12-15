@@ -207,8 +207,7 @@ struct SandboxScreen: View {
 
     private var keyboardButton: some View {
         Button { toggleKeyboard() } label: {
-            Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard")
-                .font(.body)
+            CentredSymbol(typing ? "keyboard.chevron.compact.down" : "keyboard", size: 17) // symbols: keyboard, keyboard.chevron.compact.down
                 .frame(width: 44, height: 32)
                 .foregroundStyle(typing ? Color.black : .white)
                 .background(typing ? Color.white : .white.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -257,8 +256,7 @@ struct SandboxScreen: View {
 
     private func barButton(_ icon: String, _ label: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Image(systemName: icon)
-                .font(.body.weight(.medium))
+            CentredSymbol(icon, size: 17, weight: .medium) // symbols: chevron.backward, chevron.forward, arrow.clockwise, chevron.left, keyboard, link, chevron.right.2, slider.horizontal.3, eye, hand.tap, rectangle.and.hand.point.up.left
                 .frame(width: 36, height: 36)
                 .foregroundStyle(.white)
                 .background(.white.opacity(0.12), in: Circle())
@@ -272,8 +270,7 @@ struct SandboxScreen: View {
     }
 
     private func glassLabel(_ icon: String, _ label: String) -> some View {
-        Image(systemName: icon)
-            .font(.body.weight(.medium))
+        CentredSymbol(icon, size: 17, weight: .medium) // symbols: chevron.backward, chevron.forward, arrow.clockwise, chevron.left, keyboard, link, chevron.right.2, slider.horizontal.3, eye, hand.tap, rectangle.and.hand.point.up.left
             .foregroundStyle(.white)
             .frame(width: 38, height: 38)
             .background(.ultraThinMaterial, in: Circle())

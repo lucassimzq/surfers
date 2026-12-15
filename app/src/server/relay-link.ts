@@ -44,7 +44,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   // Connecting an agent (sign-ins, keys, installs) stays on the Mac, where it runs.
   ['GET', /^\/api\/agents$/],
   ['POST', /^\/api\/agents\/default$/],
-  ['POST', /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/models$/],
+  // Ask an AI for its models again (Try again under a list that couldn't load); the Mac's own route checks the name.
+  ['POST', /^\/api\/agents\/[\w-]+\/models$/],
   // Sign in again after a sign-in expired: the phone only starts it; it opens on the Mac (Terminal or browser).
   ['POST', /^\/api\/agents\/[\w-]+\/sign-in-again$/],
   // Avatars: the faces on offer.

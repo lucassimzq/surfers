@@ -211,7 +211,7 @@ struct ShareView: View {
                     Text("Send to").font(.subheadline.weight(.semibold)).foregroundStyle(Tones.ink2).padding(.horizontal, 4)
                     VStack(spacing: 0) {
                         ForEach(Array(model.rows.enumerated()), id: \.element.id) { i, row in
-                            if i > 0 { Divider().padding(.leading, 14) }
+                            if i > 0 { Divider().padding(.leading, 14 + ShareFace.size + 12) }
                             Button { model.picked = row.id } label: { rowLabel(row) }
                                 .buttonStyle(.plain)
                                 .accessibilityAddTraits(model.picked == row.id ? .isSelected : [])
@@ -234,6 +234,7 @@ struct ShareView: View {
 
     private func rowLabel(_ row: Glance.Row) -> some View {
         HStack(spacing: 12) {
+            ShareFace(row: row)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).font(.body).foregroundStyle(Tones.ink).lineLimit(1)
                 Text(row.group ? ((row.members ?? 0) == 1 ? "Group · 1 crew member" : "Group · \(row.members ?? 0) crew members") : "Crew member")
@@ -271,5 +272,41 @@ struct ShareView: View {
                 .multilineTextAlignment(.center)
         }
         .padding(30)
+    }
+}
+
+/// Who it goes to, by face, as on Home: a crew member's cat, or a group's first four on a tile (the app's GroupFace).
+struct ShareFace: View {
+    static let size: CGFloat = 36
+    let row: Glance.Row
+
+    var body: some View {
+        let ids = (row.faces ?? []).filter { Avatars.isFace($0) }
+        let size = Self.size
+        Group {
+            if !row.group {
+                CatAvatarView(id: ids.first ?? Avatars.fromId(row.id), size: size, blink: false)
+            } else {
+                let one = ((size - 6) / 2).rounded()
+                ZStack {
+                    RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous).fill(Tones.bg)
+                    if ids.count <= 1 {
+                        CatAvatarView(id: ids.first ?? Avatars.appFace, size: size - 6, blink: false)
+                    } else {
+                        VStack(spacing: 1) {
+                            ForEach(Array(stride(from: 0, to: ids.count, by: 2)), id: \.self) { i in
+                                HStack(spacing: 1) {
+                                    ForEach(Array(ids[i..<min(i + 2, ids.count)].enumerated()), id: \.offset) { _, id in
+                                        CatAvatarView(id: id, size: one, blink: false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }

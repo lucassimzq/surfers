@@ -114,6 +114,10 @@ targets:
       - path: ExtensionShared
       - path: Sources/Model/Glance.swift
       - path: Sources/Model/ShareInbox.swift
+      # The crew's cats beside their names (ShareFace in ShareViewController.swift).
+      - path: Sources/Model/Avatars.swift
+      - path: Sources/UI/CatAvatar.swift
+      - path: Sources/UI/HexColor.swift
     settings:
       base:
         PRODUCT_NAME: SurfersShare

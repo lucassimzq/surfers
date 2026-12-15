@@ -96,7 +96,7 @@ struct FileViewerScreen: View {
                         Button(kind == .html ? "Copy source" : "Copy text", systemImage: "doc.on.doc") { store.copy(t.text) }
                     }
                     Button("Copy path", systemImage: "link") { store.copy(f.path, said: "Path copied") }
-                } label: { Image(systemName: "ellipsis.circle") }
+                } label: { CentredSymbol("ellipsis.circle", size: 17) }
                 .accessibilityLabel("More")
             }
             ToolbarItemGroup(placement: .bottomBar) {

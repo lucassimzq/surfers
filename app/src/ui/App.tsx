@@ -7,7 +7,7 @@ import { showInSidebar } from '../shared/active-chats';
 import { api, followState, subscribe, token } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
-import { Icon, StatusIcon, when } from './ui';
+import { Icon, RowPin, StatusIcon, when } from './ui';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
@@ -146,6 +146,11 @@ export function App() {
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
   // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to the 92px rail).
   const appRef = useRef<HTMLDivElement>(null);
+  // The sidebar list's scroll bar width, as --sbw on the sidebar: its two blocks (Pinned and the list) give that room
+  // up from the sidebar's right padding (styles.css), so their rows line up whether or not either one scrolls.
+  const sideSbw = useCallback((el: HTMLDivElement | null) => {
+    if (el?.parentElement) el.parentElement.style.setProperty('--sbw', `${el.offsetWidth - el.clientWidth}px`);
+  }, []);
   const [sideW, setSideW] = useState<number>(() => {
     const saved = Number(recall(SIDE_W_KEY));
     return saved >= SIDE_MIN_W && saved <= SIDE_MAX_W ? Math.round(saved) : SIDE_DEFAULT_W;
@@ -487,11 +492,11 @@ export function App() {
     }, 250);
     return () => clearTimeout(t);
   }, [overlay]);
-  // ⌘F find on the page is FindBar's own (find.tsx). ⌘K search, ⌘N new project, ⌘, settings, ⌘I details, ⌘1-⌘5 panel tabs in visual order, ⌘[ back to the lead or the chat.
+  // ⌘F find on the page is FindBar's own (find.tsx). ⌘K search, ⌘N new project, ⌘, settings, ⌘I details, ⌘1-⌘9 the pinned chats in their order (as in Messages), ⌥⌘1-⌥⌘5 panel tabs in visual order, ⌘[ back to the lead or the chat.
   // Esc closes the task, the large sandbox or a view in the chat's place (topmost overlays handle Esc first via useEscape).
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   // ⌥⌘↑ / ⌥⌘↓ the chat above or below in the sidebar, ⌥⌘N the next thing that needs you (set once the sidebar is drawn).
-  const nav = useRef<{ step: (by: number) => void; needs: () => void } | null>(null);
+  const nav = useRef<{ step: (by: number) => void; needs: () => void; pin: (at: number) => void } | null>(null);
   keys.current = (e: KeyboardEvent) => {
     const typing = !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]');
     if (cmd(e) && e.altKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !modal && !palette) {
@@ -503,8 +508,12 @@ export function App() {
     } else if (cmd(e) && e.key.toLowerCase() === 'i') {
       if (!modal && group) toggleGroupPanel();
       else if (!modal && project) togglePanel('details');
-    } else if (cmd(e) && /^[1-5]$/.test(e.key) && !modal && snap && project && !group) {
-      const tab = panelTabs(project)[Number(e.key) - 1];
+    } else if (cmd(e) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key) && !modal && !palette) {
+      e.preventDefault();
+      nav.current?.pin(Number(e.key) - 1);
+    } else if (cmd(e) && e.altKey && !altGr(e) && !e.shiftKey && /^Digit[1-5]$/.test(e.code) && !modal && snap && project && !group) {
+      // The side panel's tabs had ⌘1-⌘5 until the pins took them (2026-12-15). The code, not the key: ⌥ changes what a digit types.
+      const tab = panelTabs(project)[Number(e.code.slice(5)) - 1];
       if (!tab) return;
       e.preventDefault();
       togglePanel(tab);
@@ -1009,7 +1018,6 @@ export function App() {
               ) : (
                 <span className="prow-name">{p.name}</span>
               )}
-              {p.pinnedAt && <Icon name="pin" size={11} className="prow-pin" label="Pinned" />}
               {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
               <span className="prow-when">{when(p.lastActivity)}</span>
             </span>
@@ -1019,6 +1027,7 @@ export function App() {
               {needNow && <span className="dot" aria-label="Needs you" />}
             </span>
           </span>
+          {renaming !== p.id && <RowPin pinned={!!p.pinnedAt} onToggle={() => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt }))} />}
         </RowTag>
       </>
     );
@@ -1034,7 +1043,15 @@ export function App() {
     g: groups.find((y) => y.id === x.id),
   }));
   const openItem = (x: (typeof sideItems)[number]) => (x.g ? pickGroup(x.g) : x.p ? pick(x.p) : undefined);
+  // Pinned chats have their own block above the list (owner's pick 2026-12-15); latestFirst already put them first, in pin order.
+  const pinnedItems = sideItems.filter((x) => !!(x.g || x.p)?.pinnedAt);
+  const restItems = sideItems.filter((x) => !(x.g || x.p)?.pinnedAt);
   nav.current = {
+    pin: (at) => {
+      const x = pinnedItems[at];
+      if (x) openItem(x);
+      else if (!pinnedItems.length) showToast(`Nothing pinned yet. Pin a chat to open it with ${shortcut('⌘1')}`);
+    },
     step: (by) => {
       if (!sideItems.length) return;
       const at = sideItems.findIndex((x) => x.id === (group ? group.id : project?.id));
@@ -1063,15 +1080,35 @@ export function App() {
   };
   const sideRow = (x: (typeof sideItems)[number]) =>
     x.g ? (
-      <GroupRow key={x.id} ctx={ctx} group={x.g} open={group?.id === x.g.id} collapsed={sideCollapsed} onOpen={() => pickGroup(x.g!)} onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)} />
+      <GroupRow
+        key={x.id}
+        ctx={ctx}
+        group={x.g}
+        open={group?.id === x.g.id}
+        collapsed={sideCollapsed}
+        onOpen={() => pickGroup(x.g!)}
+        onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)}
+        onPin={() => void run(() => api('PATCH', `/api/groups/${x.g!.id}`, { pinned: !x.g!.pinnedAt }))}
+      />
     ) : x.p ? (
       row(x.p)
     ) : null;
+  const pins = pinnedItems.length > 0 && (
+    <div className="side-pins" aria-label="Pinned">
+      <div className="side-h">
+        <span>Pinned</span>
+        <span className="side-h-keys" aria-hidden="true">
+          {pinnedItems.length > 1 ? `${shortcut('⌘1')} – ${shortcut('⌘' + Math.min(9, pinnedItems.length))}` : shortcut('⌘1')}
+        </span>
+      </div>
+      <LatestList items={pinnedItems} row={sideRow} />
+    </div>
+  );
   const sections = (
     <div className="psec">
-      {sideItems.length > 0 ? (
-        <LatestList items={sideItems} row={sideRow} />
-      ) : projects.length > 0 ? (
+      {restItems.length > 0 ? (
+        <LatestList items={restItems} row={sideRow} />
+      ) : sideItems.length > 0 ? null : projects.length > 0 ? (
         <p className="side-empty">No active chats in your sidebar. Click + or press {shortcut('⌘K')} to start a group or message any crew member.</p>
       ) : (
         <p className="side-empty">Add a crew member or create a group to get started.</p>
@@ -1122,7 +1159,10 @@ export function App() {
             <Icon name="plus" />
           </button>
         </div>
-        <div className="side-scroll">{sections}</div>
+        {pins}
+        <div className="side-scroll" ref={sideSbw}>
+          {sections}
+        </div>
         <SideDock
           ctx={ctx}
           top={<SetupRing ctx={ctx} relay={relayView} />}
@@ -1313,7 +1353,7 @@ export function App() {
           project={group ? null : project}
           onClose={() => setPalette(false)}
           onNew={(k) => (setPalette(false), setModal(k))}
-          onNav={(k) => (k === 'needs' ? nav.current?.needs() : nav.current?.step(k === 'prev' ? -1 : 1))}
+          onNav={(k) => (k === 'needs' ? nav.current?.needs() : k === 'pin' ? nav.current?.pin(0) : nav.current?.step(k === 'prev' ? -1 : 1))}
           onView={(v) => (setPalette(false), v === 'chat' ? ctx.openChat() : showPanel(v))}
           onOpen={(p, at) => {
             setPalette(false);

@@ -19,12 +19,15 @@ struct Glance: Codable, Equatable {
         let group: Bool
         /// A group: how many crew members are in it.
         var members: Int?
+        /// Its face on the Share sheet: a crew member's cat id (Avatars), or a group's first four. Missing from an
+        /// older file: the sheet falls back to the face its id gives.
+        var faces: [String]?
     }
 
     var needs = 0
     var working = 0
     var ready = 0
-    /// In your order on Home.
+    /// In your order on Home: pinned first, then latest.
     var rows: [Row] = []
 
     static let file = "glance.json"

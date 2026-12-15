@@ -1787,8 +1787,11 @@ export interface AgentView {
   error?: string;
   /** The models your sign-in can use, as the AI's own program last said. Empty until it has answered. */
   models: AgentModel[];
-  /** 'agent' once its program has answered; 'none' before that (connected: checking; not connected: nothing to show). */
-  modelsFrom: 'agent' | 'none';
+  /**
+   * 'agent' once its program has answered; 'known' while Claude Code hasn't (the models it's known to list, so the
+   * menu has names); 'none' before that (connected: checking; not connected: nothing to show).
+   */
+  modelsFrom: 'agent' | 'known' | 'none';
   /** Asking its program for the list right now. */
   modelsChecking?: boolean;
   /** Why its program couldn't be asked for the list, until an ask works. */

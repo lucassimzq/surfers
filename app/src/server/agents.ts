@@ -23,6 +23,7 @@ import type { ProgramInstalls } from './program-install.js';
 import type { SecretName, Secrets } from './secrets.js';
 import type { Store } from './store.js';
 import { fakeSignIn } from './sign-in-errors.js';
+import { KNOWN_CLAUDE_MODELS } from './claude-models.js';
 
 /** The Keychain entry for each agent's API key. Codex shares OpenAI's with images. */
 /** Codex shares OpenAI's with images; Antigravity uses the same Gemini API key as Gemini. */
@@ -32,6 +33,29 @@ export const MODELS_FOR = 60 * 60 * 1000;
 /** First wait after a failed ask; doubles on consecutive failures up to MAX_RETRY_AFTER. */
 export const RETRY_AFTER = 60 * 1000;
 const MAX_RETRY_AFTER = 60 * 60 * 1000;
+/**
+ * The longest one ask may take before it counts as failed, whatever the program does: past it the menu stops saying
+ * "Asking for its models…" and offers Try again. Each program has its own shorter limit (Claude Code 30 s, ACP 60 s);
+ * this one is for a program that never answers or never exits.
+ */
+export const ASK_TIMEOUT = 90 * 1000;
+/** How long to wait before asking once more when the program simply didn't answer (it sometimes doesn't, at once). */
+export const ASK_RETRY_DELAY = 2 * 1000;
+
+/** The program started but never answered: worth one more try straight away, unlike an error it gave. */
+export function isNoAnswer(msg: string): boolean {
+  return /didn['’]t (answer|list)|no answer|timed? ?out|in \d+ seconds/i.test(msg);
+}
+
+/** Rejects with a plain message when `p` takes longer than `ms`. */
+function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let t: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    t = setTimeout(() => reject(new Error(`${what} didn't answer in ${Math.round(ms / 1000)} seconds`)), ms);
+    t.unref?.();
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(t));
+}
 /** Cache TTL for slow login-shell PATH lookups (both found and missing). */
 const FIND_SHELL_TTL = 5 * 60 * 1000;
 
@@ -270,6 +294,9 @@ export interface AgentDeps {
    * that gave it, or throws when Claude Code can't be asked.
    */
   claudeModels?: { ask(): Promise<{ list: AgentModel[]; version?: string }> };
+  /** Tests: the longest one model ask may take (ASK_TIMEOUT), and the wait before asking once more (ASK_RETRY_DELAY). */
+  askTimeout?: number;
+  askRetryDelay?: number;
   /** Where every agent's list is kept between launches. */
   modelsFile?: string;
   /** An agent's models list changed: a new answer from its program, or dropped after a sign-in change. */
@@ -326,6 +353,8 @@ export class MainAgents {
   private resigning = new Set<AgentId>();
   /** A fresh ask arrived while one was already in flight (e.g. connection changed mid-ask): ask once more after. */
   private askAgain = new Set<AgentId>();
+  /** Agents whose row went out saying modelsChecking: when that ask ends, the app is told, so no menu keeps saying it. */
+  private shownChecking = new Set<AgentId>();
 
   constructor(private d: AgentDeps) {
     this.models = d.fake ? new Map() : readAgentModels(d.modelsFile);
@@ -484,9 +513,12 @@ export class MainAgents {
     const key = !!(await this.key(a));
     const shown = (via: ModelsVia, unsure = false) => {
       this.connected(a, via, unsure);
-      const models = this.modelsOf(a);
+      const models = this.menuModelsOf(a, via);
       const err = this.failed.get(a);
-      return { id: a, key, models: models.list, modelsFrom: models.from, ...(this.asking.has(a) ? { modelsChecking: true } : {}), ...(err && via ? { modelsError: err } : {}) } as const;
+      const checking = this.asking.has(a);
+      // Whoever sees "checking" now hears when it ends, even when nothing else changed (askModels).
+      if (checking) this.shownChecking.add(a);
+      return { id: a, key, models: models.list, modelsFrom: models.from, ...(checking ? { modelsChecking: true } : {}), ...(err && via ? { modelsError: err } : {}) } as const;
     };
     const setup = this.d.installs?.state(a);
     if (a === 'claude') {
@@ -715,6 +747,17 @@ export class MainAgents {
   }
 
   /**
+   * What menus offer: the program's own list, else (Claude, while connected) the models Claude Code is known to have,
+   * so the menu shows proper names instead of nothing or a raw id while Claude Code hasn't answered. Only for menus:
+   * turns and Orchestrator.fitModels go by modelsOf, so nothing is moved off a model because of this stand-in.
+   */
+  menuModelsOf(a: AgentId, via: ModelsVia = this.via.get(a) ?? ''): { list: AgentModel[]; from: 'agent' | 'known' | 'none' } {
+    const got = this.modelsOf(a);
+    if (got.list.length || !via || a !== 'claude') return got;
+    return { list: KNOWN_CLAUDE_MODELS, from: 'known' };
+  }
+
+  /**
    * Asks the agent's program for its models when its list is missing or a few minutes old, or always when fresh
    * (the refresh button, a sign-in change, a turn its program refused). A failed ask keeps the last list and is
    * tried again a minute later. A model menu opening asks with a shorter maxAge. Resolves to the list after the ask.
@@ -753,17 +796,15 @@ export class MainAgents {
       if (!via) return this.modelsOf(a).list;
       let got: { list: AgentModel[]; version?: string } = { list: [] };
       try {
-        if (this.d.fake) got = { list: process.env.SURFERS_FAKE_MODELS === 'none' ? [] : FAKE_MODELS[a] };
-        else if (a === 'claude') {
-          if (!this.d.claudeModels) throw new Error("Claude Code can't be asked here");
-          got = await this.d.claudeModels.ask();
-        } else if (a === 'codex') {
-          if (!this.d.codex || !this.d.openai.codexPath()) throw new Error(`Codex isn’t on this ${MAC} yet`);
-          got.list = await this.d.codex.models();
-        } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));
-        else if (a === 'gemini' && this.d.gemini) got.list = await this.d.gemini.models(await this.key(a));
-        else if (a === 'antigravity' && this.d.antigravity) got.list = await this.d.antigravity.models(await this.key(a));
-        if (!got.list.length) throw new Error('it listed no models');
+        try {
+          got = await within(this.askOnce(a), this.d.askTimeout ?? ASK_TIMEOUT, AGENTS[a].program);
+        } catch (e) {
+          // Claude Code (and the others) sometimes start and never answer: one more try before saying it failed.
+          if (!isNoAnswer((e as Error).message) || via !== this.via.get(a)) throw e;
+          console.log(`[agents] ${a} didn't answer for its models, asking once more: ${(e as Error).message}`);
+          await new Promise((r) => setTimeout(r, this.d.askRetryDelay ?? ASK_RETRY_DELAY));
+          got = await within(this.askOnce(a), this.d.askTimeout ?? ASK_TIMEOUT, AGENTS[a].program);
+        }
         this.failed.delete(a);
         this.failStreak.delete(a);
         this.authStopped.delete(a);
@@ -788,10 +829,30 @@ export class MainAgents {
       return this.modelsOf(a).list;
     } finally {
       this.asking.delete(a);
+      // A row went out saying "checking": tell the app it ended even when nothing else changed (the same failure
+      // as last time, say), or every open menu keeps saying "Asking for its models…" until something else changes.
+      const seen = this.shownChecking.delete(a);
       if (modelsChanged) this.d.onModels?.(a);
-      else if (askFailed) this.d.onChange?.(a);
+      else if (askFailed || seen) this.d.onChange?.(a);
       if (this.askAgain.delete(a) && this.via.get(a)) void this.refreshModels(a, true);
     }
+  }
+
+  /** One ask of the agent's program. Throws when it can't be asked or lists nothing. */
+  private async askOnce(a: AgentId): Promise<{ list: AgentModel[]; version?: string }> {
+    let got: { list: AgentModel[]; version?: string } = { list: [] };
+    if (this.d.fake) got = { list: process.env.SURFERS_FAKE_MODELS === 'none' ? [] : FAKE_MODELS[a] };
+    else if (a === 'claude') {
+      if (!this.d.claudeModels) throw new Error("Claude Code can't be asked here");
+      got = await this.d.claudeModels.ask();
+    } else if (a === 'codex') {
+      if (!this.d.codex || !this.d.openai.codexPath()) throw new Error(`Codex isn’t on this ${MAC} yet`);
+      got.list = await this.d.codex.models();
+    } else if (a === 'grok' && this.d.grok) got.list = await this.d.grok.models(await this.key(a));
+    else if (a === 'gemini' && this.d.gemini) got.list = await this.d.gemini.models(await this.key(a));
+    else if (a === 'antigravity' && this.d.antigravity) got.list = await this.d.antigravity.models(await this.key(a));
+    if (!got.list.length) throw new Error('it listed no models');
+    return got;
   }
 
   /** The Claude Code version Claude's list came from. */

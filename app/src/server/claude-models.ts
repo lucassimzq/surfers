@@ -8,7 +8,7 @@
  * mode, the same way it asks for plan usage: no prompt, no model runs, and the sign-in is never read (cli-engine.ts).
  *
  * The list is kept on disk so menus are instant, and asked again every few minutes like the other AIs' (agents.ts).
- * The app has no list of its own to fall back on.
+ * Until it first answers, menus show KNOWN_CLAUDE_MODELS (names only; turns never go by it).
  */
 import { ALL_EFFORTS, DEFAULT_EFFORT, type AgentModel, type Effort } from '../shared/types.js';
 import { claudeControl } from './cli-engine.js';
@@ -59,6 +59,18 @@ export function parseClaudeModels(models: unknown): AgentModel[] {
   }
   return out;
 }
+
+/**
+ * The models current Claude Code lists, as it names them, for menus only while your Claude Code hasn't answered yet
+ * (a first launch, or an ask that failed): a menu with names and a way to pick beats a raw id and "Asking…".
+ * Turns never go by it (MainAgents.menuModelsOf), and Claude Code's own answer replaces it as soon as it comes.
+ */
+export const KNOWN_CLAUDE_MODELS: AgentModel[] = [
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: C5, defaultEffort: 'medium', alias: 'opus', isDefault: true },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', efforts: C5, defaultEffort: 'medium', alias: 'fable' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: C5, defaultEffort: 'medium', alias: 'sonnet' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', efforts: C5, defaultEffort: 'medium', alias: 'haiku' },
+];
 
 /** Asks your Claude Code for its models. Throws when it can't be asked or lists none. */
 export async function askClaudeModels(bin: string, dir: string, timeout = 30_000): Promise<AgentModel[]> {
