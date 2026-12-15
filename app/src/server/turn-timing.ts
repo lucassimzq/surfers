@@ -4,6 +4,9 @@
  * connected), and the first assistant event. The Mac app's sidecar.log keeps them; `make turn-timing` sums them up.
  *
  *   Turn timing: cli task spawned 38 ms, ready 2210 ms, first reply 4630 ms
+ *
+ * Codex and ACP turns log the same line (ready: session open). A turn that reused its session's kept program
+ * (warm-pool.ts) logs as cli_warm, codex_warm or acp_warm, without a spawn, so the two can be compared.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +21,8 @@ export class TurnTiming {
   private done = false;
 
   constructor(
-    private engine: 'cli' | 'sdk',
+    /** cli, sdk, codex or acp; with _warm when the turn reused the program its session's last turn started (warm-pool.ts). */
+    private engine: string,
     private role: string,
     private log: (line: string) => void = console.log,
   ) {}
@@ -29,8 +33,18 @@ export class TurnTiming {
 
   /** Each message from Claude Code's stream. */
   saw(m: { type?: string; subtype?: string }) {
-    if (m.type === 'system' && m.subtype === 'init') this.readyAt ??= performance.now() - this.start;
-    else if (m.type === 'assistant') this.firstAt ??= performance.now() - this.start;
+    if (m.type === 'system' && m.subtype === 'init') this.ready();
+    else if (m.type === 'assistant') this.replied();
+  }
+
+  /** The program is ready for the prompt: signed in, session open, MCP servers asked to connect. */
+  ready() {
+    this.readyAt ??= performance.now() - this.start;
+  }
+
+  /** The first sign of the model's answer: words, thinking or a tool step. */
+  replied() {
+    this.firstAt ??= performance.now() - this.start;
   }
 
   /** Writes the line once, with what was seen (a turn stopped early leaves some out). */
@@ -58,7 +72,7 @@ export function summarize(text: string): string {
       if (x) (g[x[1]] ||= []).push(Number(x[2]));
     }
   }
-  if (!groups.size) return 'No Turn timing lines yet. Send a message to a crew member on Claude, then look again.';
+  if (!groups.size) return 'No Turn timing lines yet. Send a message to a crew member, then look again.';
   const q = (a: number[], f: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * f))];
   const out: string[] = [];
   for (const [engine, g] of groups) {

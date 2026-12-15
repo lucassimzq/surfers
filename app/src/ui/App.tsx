@@ -834,10 +834,10 @@ export function App() {
     taskId,
   };
   ctxRef.current = ctx;
-  // A task waiting on you, or a form the lead or bot asked that you haven't sent.
+  // A task waiting on you, a form the lead or bot asked that you haven't sent, or a hand-off waiting for your OK.
   const needs = (p: Project) =>
     snap.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) ||
-    perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
+    perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || (m.role === 'talk' && m.talk?.side === 'asker' && m.talk.state === 'waiting') || !!m.blocked)));
   // A message waiting for an AI says so in the sidebar, in place of the last line.
   const blockedLine = (p: Project) => {
     const b = perList(leadMessages(snap.messages, p.id), 'blocked', () => leadMessages(snap.messages, p.id).find((m) => m.blocked))?.blocked;
@@ -1065,7 +1065,7 @@ export function App() {
       for (const x of sideItems) {
         if (x.p) {
           const p = x.p;
-          if (perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked))) spots.push({ key: p.id, go: () => pick(p) });
+          if (perList(leadMessages(snap.messages, p.id), 'needs', () => leadMessages(snap.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || (m.role === 'talk' && m.talk?.side === 'asker' && m.talk.state === 'waiting') || !!m.blocked))) spots.push({ key: p.id, go: () => pick(p) });
           for (const t of snap.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
         } else if (x.g) {
           const g = x.g;

@@ -19,8 +19,10 @@ const ask = (method, params) => new Promise((r) => { const id = next++; waiting.
 let account = process.env.FAKE_CODEX_ACCOUNT === 'none' ? null : { type: 'chatgpt', email: null, planType: 'plus', workspaceName: null };
 let threadId = 'thr_1';
 
-async function turn(params) {
-  const turnId = 'turn_1';
+// Each turn gets its own id, as in Codex. FAKE_CODEX_DIE_AT_TURN=n: the app-server crashes when asked for its nth turn.
+let turns = 0;
+
+async function turn(params, turnId) {
   const n = (method, p) => send({ method, params: { threadId, turnId, ...p } });
   n('turn/started', { turn: { id: turnId, status: 'inProgress', items: [] } });
   // The app's own tool, over MCP.
@@ -33,10 +35,19 @@ async function turn(params) {
   // A command it isn't sure of.
   n('item/started', { item: { type: 'commandExecution', id: 'i2', command: 'rm -rf build', cwd: '/', commandActions: [{ type: 'unknown', command: 'rm -rf build' }], status: 'inProgress' } });
   const cmd = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'i2', kind: 'command', command: 'rm -rf build', startedAtMs: 0, environmentId: null });
+  n('item/completed', { item: { type: 'commandExecution', id: 'i2', command: 'rm -rf build', cwd: '/', status: cmd.decision === 'accept' ? 'completed' : 'declined', ...(cmd.decision === 'accept' ? { exitCode: 0 } : {}) } });
   // An edit outside the sandbox.
   n('item/started', { item: { type: 'fileChange', id: 'i3', changes: [{ path: '/etc/hosts', kind: 'update', diff: '' }], status: 'inProgress' } });
   const edit = await ask('item/fileChange/requestApproval', { threadId, turnId, itemId: 'i3', startedAtMs: 0 });
   n('item/completed', { item: { type: 'reasoning', id: 'i4', summary: ['Looking at the build folder'], content: [] } });
+  // Its token count after a call, twice (Codex sends it again with rate limits), then a summary when asked to.
+  const usage = { total: { totalTokens: 1600, inputTokens: 1500, cachedInputTokens: 1000, outputTokens: 100, reasoningOutputTokens: 40 }, last: { totalTokens: 1250, inputTokens: 1200, cachedInputTokens: 1000, outputTokens: 50, reasoningOutputTokens: 20 }, modelContextWindow: 272000 };
+  n('thread/tokenUsage/updated', { tokenUsage: usage });
+  n('thread/tokenUsage/updated', { tokenUsage: usage });
+  if (process.env.FAKE_CODEX_COMPACT) {
+    n('item/started', { item: { type: 'contextCompaction', id: 'i6' } });
+    n('thread/compacted', {});
+  }
   n('item/completed', { item: { type: 'agentMessage', id: 'i5', text: JSON.stringify({ saved: saved.content[0].text, cmd: cmd.decision, edit: edit.decision, prompt: params.input[0].text, images: params.input.filter((x) => x.type === 'localImage').length }) } });
   if (process.env.FAKE_CODEX_FAIL) {
     n('turn/completed', { turn: { id: turnId, status: 'failed', error: { message: process.env.FAKE_CODEX_FAIL }, items: [] } });
@@ -61,7 +72,12 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     ], nextCursor: null });
     case 'thread/resume': if (m.params.threadId === 'gone') return send({ id: m.id, error: { code: -32000, message: 'no such thread' } }); threadId = m.params.threadId; return reply({ thread: { id: threadId } });
     case 'thread/start': threadId = 'thr_1'; return reply({ thread: { id: threadId } });
-    case 'turn/start': reply({ turn: { id: 'turn_1', status: 'inProgress', items: [] } }); return turn(m.params);
+    case 'turn/start': {
+      const id = 'turn_' + ++turns;
+      if (String(turns) === process.env.FAKE_CODEX_DIE_AT_TURN) process.exit(3);
+      reply({ turn: { id, status: 'inProgress', items: [] } });
+      return turn(m.params, id);
+    }
     case 'turn/interrupt': return reply({});
     default: return send({ id: m.id, error: { code: -32601, message: 'unknown ' + m.method } });
   }

@@ -11,8 +11,9 @@ import type {
   RoutineSettings,
   RoutineTrigger,
 } from '../shared/types.js';
-import { defaultMissedPolicy, localTimezone, nextRunAfter, validateSchedule } from '../shared/routines.js';
+import { defaultMissedPolicy, isLifeTrigger, localTimezone, nextRunAfter, validateSchedule } from '../shared/routines.js';
 import { HttpError, newId, type Store } from './store.js';
+import { normalizeLifeTrigger } from './life-triggers.js';
 import { MAC } from './platform.js';
 
 /** Missed runs older than 12 hours are skipped rather than caught up. */
@@ -68,6 +69,7 @@ function normalizeTrigger(raw: RoutineTrigger | undefined, existing?: RoutineTri
     const token = [given, prevToken].find(strongWebhookToken) || 'hk_' + crypto.randomBytes(18).toString('hex');
     return { kind: 'webhook', token };
   }
+  if (isLifeTrigger(raw)) return normalizeLifeTrigger(raw);
   return undefined;
 }
 
@@ -86,7 +88,8 @@ export interface UsageCheck {
 
 /**
  * Manages recurring routines: CRUD, timezone-aware next-run scheduling, missed-run catch-up/skip,
- * overlap protection, plan-usage deferral/safeguard, and 3-failure auto-pause.
+ * overlap protection, plan-usage deferral/safeguard, and 3-failure auto-pause. Life triggers (folder, page, email,
+ * calendar) are watched by LifeTriggers (life-triggers.ts), which reads the routines here and pauses them through it.
  */
 export class RoutineManager {
   constructor(private store: Store) {}
@@ -429,6 +432,25 @@ export class RoutineManager {
     r.updatedAt = now;
     this.store.changed();
     return { autoPaused, routine: r };
+  }
+
+  /** Pauses a routine by itself with a plain reason (shows as Needs you, like the pause after failed runs). */
+  autoPause(id: string, reason: string, now = Date.now()): void {
+    const r = (this.store.data.routines || []).find((x) => x.id === id);
+    if (!r || !r.enabled) return;
+    r.enabled = false;
+    r.pausedReason = reason.slice(0, 300);
+    r.updatedAt = now;
+    this.store.changed();
+  }
+
+  /** Notes a run that didn't start, with why, in the routine's run history. */
+  recordSkipped(id: string, summary: string, now = Date.now()): void {
+    const r = (this.store.data.routines || []).find((x) => x.id === id);
+    if (!r) return;
+    this.pushRun(r, { id: newId('rr'), scheduledFor: now, startedAt: now, endedAt: now, outcome: 'skipped_limit', summary });
+    r.updatedAt = now;
+    this.store.changed();
   }
 
   private pushRun(r: Routine, rec: RoutineRunRecord) {

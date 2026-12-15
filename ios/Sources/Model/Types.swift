@@ -711,6 +711,24 @@ struct TaskReport: Decodable, Hashable {
     var incomplete: String?
     /// It only made something to look at but saved it in a repo: how many files it added there. They're copied into its folder (in files) and stay on its branch; nothing to merge.
     var addedToRepo: Int?
+    /// The check it ran since it last finished (tests, typecheck, build, lint), for the quiet "Checked:" line. Missing on older Macs.
+    @Lenient var checked: TaskCheck? = nil
+}
+
+/// A check a task ran, as the Mac's shared/proof.ts keeps it.
+struct TaskCheck: Decodable, Hashable {
+    let what: String
+    /// True passed, false failed, missing when the Mac saw it run but not how it ended.
+    var ok: Bool?
+
+    /// "Checked: npm test passed", "Checked: npm test failed" or "Checked: ran npm test", the same as the Mac.
+    var line: String {
+        switch ok {
+        case true?: return "Checked: \(what) passed"
+        case false?: return "Checked: \(what) failed"
+        case nil: return "Checked: ran \(what)"
+        }
+    }
 }
 
 struct ReportFile: Decodable, Hashable {
@@ -910,8 +928,8 @@ struct ModelSwitch: Decodable, Hashable {
     let to: ModelStamp
 }
 
-/// One bot asking another (ask_crew), as the Mac's CrewTalk. "asker" in the chat or task that asked, "asked" as a
-/// quiet line in the other bot's chat, which never counts as unread.
+/// One bot asking another (ask_crew), or handing it work (hand_to_crew), as the Mac's CrewTalk. "asker" in the chat
+/// or task that asked, "asked" as a quiet line in the other bot's chat, which never counts as unread.
 struct CrewTalk: Decodable, Hashable {
     let id: String
     let side: String
@@ -920,10 +938,20 @@ struct CrewTalk: Decodable, Hashable {
     let toId: String
     let toName: String
     let ask: String
+    /// The answer; for a hand-off, the result once it is done.
     var answer: String?
-    /// "asking", "answered" or "failed".
+    /// "asking", "answered" or "failed" for a question. A hand-off: "waiting" (for your OK) → "sent" → "working" →
+    /// "done", or "declined" (you said not now), or "failed".
     let state: String
     var doneAt: Double?
+    /// "hand" when the bot handed real work over; missing for a question and on older Macs.
+    @Lenient var kind: String? = nil
+    /// For a hand-off: the tasks the other bot works on it in.
+    @Lenient var taskIds: [String]? = nil
+
+    var isHand: Bool { kind == "hand" }
+    /// A hand-off in a bot chat waiting for your Send it or Not now (in a task, the task's question asks).
+    var waitsForYou: Bool { isHand && side == "asker" && state == "waiting" }
 }
 
 /// What a bot asked for in its chat: "folder", "app", "computer" or "images".
@@ -1238,6 +1266,31 @@ struct Run: Decodable, Hashable {
     var endedAt: Double?
     /// Set when the turn didn't finish on its own: "closed" (the Mac app quit mid-turn), "stopped" or "failed".
     var cut: String?
+    /// Tokens the turn used, when its agent program reports them.
+    @Lenient var tokens: TokenUse? = nil
+    /// Which AI and model ran the turn.
+    @Lenient var by: ModelStamp? = nil
+}
+
+/// Tokens used, by kind (TokenUse in app/src/shared/types.ts). `cost` is the same calls at API prices, by the agent program's estimate.
+struct TokenUse: Decodable, Hashable {
+    let input: Double
+    let cacheWrite: Double
+    let cacheRead: Double
+    let output: Double
+    var cost: Double?
+
+    var total: Double { input + cacheWrite + cacheRead + output }
+}
+
+/// The timing of one tool step (RunPhase.marks): when it started and how long it took.
+struct StepMark: Decodable, Hashable {
+    let at: Double
+    /// Missing while the step still runs.
+    var ms: Double?
+    var tool: String?
+    /// The tool reported a failure.
+    var err: Bool?
 }
 
 struct RunPhase: Decodable, Hashable {
@@ -1245,6 +1298,8 @@ struct RunPhase: Decodable, Hashable {
     /// "done", "live" or "todo".
     let state: String
     let steps: [String]
+    /// When each step ran, in step order (marks[i] is steps[i]). Shorter or missing for older runs and past the Mac's cap.
+    @Lenient var marks: [StepMark]? = nil
     var thinking: String?
     var auto: Bool?
     var startedAt: Double?
@@ -1524,6 +1579,27 @@ enum Words {
         let m = s / 60
         if m < 60 { return "\(m)m \(s % 60)s" }
         return "\(m / 60)h \(m % 60)m"
+    }
+
+    /// A step's time on the run timeline: "<1s", "4s", "1m 12s" (stepTime in app/src/shared/run-timeline.ts).
+    static func stepTime(ms: Double) -> String {
+        ms < 1000 ? "<1s" : duration(ms: ms)
+    }
+
+    /// "950", "12k", "1.3M": a token count short enough for a row (tokensLabel in app/src/shared/token-use.ts).
+    static func tokens(_ n: Double) -> String {
+        if n < 1000 { return String(Int(max(0, n.rounded()))) }
+        if n < 999_500 { return "\(Int((n / 1000).rounded()))k" }
+        let m = n / 1e6
+        if m >= 100 { return "\(Int(m.rounded()))M" }
+        let s = String(format: "%.1f", m)
+        return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + "M"
+    }
+
+    /// "$5.57", "$124", or "under $0.01" (costLabel in app/src/shared/token-use.ts).
+    static func cost(_ c: Double) -> String {
+        if c < 0.005 { return "under $0.01" }
+        return c < 100 ? String(format: "$%.2f", c) : "$\(Int(c.rounded()))"
     }
 
     /// A time for a row: "9:41 AM" today, then "Yesterday", a weekday, or "12 Nov".

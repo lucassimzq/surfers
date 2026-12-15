@@ -116,7 +116,7 @@ Exact token counts from the probes.
 Notes on the table:
 
 - **Tasks fetch the app's tools on demand.** Claude Code only lists their names and the task loads the ones it uses with ToolSearch, usually 7 to 9 of 27 (about 2 to 3k tokens, and one extra round trip). All 16 app tools would be 5,384 tokens, the 11 sandbox tools 1,931.
-- **Leads and bots load every app tool up front,** because they run with five built-in tools and no ToolSearch. `ask_form` alone is about 1,440 tokens.
+- **Leads and bots load every app tool up front,** because they run with five built-in tools and no ToolSearch. `ask_form` alone is about 1,440 tokens. (Since then they get ToolSearch too, so new lead and bot sessions fetch the app's tools on demand like tasks. A session that already ran without it keeps loading them up front until it is summarised or cleared: that is Claude Code's own rule.)
 - **Inside the task rules,** the artifact rule is 270 tokens and the memory rule 291.
 - **The older notes are the biggest piece of the app's prompt:** 4,849 of 8,262 tokens. Each note's id costs about ten tokens.
 - **Real leads carry less than this table** (11.8k on their first call) because they started before memory had notes, and a session keeps its first prompt. See "The prompt is frozen" below.
@@ -264,6 +264,12 @@ Tasks went from 200,000 to 500,000 on 2026-11-24, at the owner's ask: a task tha
 Cost: on the API key the 1M window has no long-context premium (except Haiku 5.5 above 100k), but every call of a bigger session reads more from the cache, so a long task costs more per call and less in summaries. Plan users see the same in their limits.
 
 Codex and Antigravity get no window from the app: they summarise at their own limit (Codex at about 90% of the model's window), so they never compacted at 200k.
+
+**Same brain on every AI (`app/src/server/same-brain.ts`).** The other AIs read the app's rules only when a session starts, and the app can't set when they summarise. So:
+
+- Rules: the app keeps a short hash of the rules each saved session last got (`Task.sessionRules`, `Project.leadSessionRules`, `Thread.coordSessionRules`). A resumed Codex, Grok, Gemini or Antigravity session whose rules changed since gets the whole block again before the prompt. Unchanged rules send nothing extra. The data store's revision and row counts don't count as a change.
+- Size: before a turn, a session of another AI that holds 80% of its window (the same 150k / 500k as Claude, or the model's own when smaller) isn't resumed. A new session starts from the app's handover (brief, last summary, Fixed and left list, changed files, recent messages; the recent chat for a lead), and the run shows the step "Started a new session from a recap to keep it small". Only when the AI reported how full its session is.
+- Meter: Codex reports the thread's token totals, how full it is and the model's window (`thread/tokenUsage/updated`), and its own summaries show as the same step as Claude's. ACP agents fill the meter when they send ACP's `usage_update` (how full, window) and a turn's `usage` in their prompt answer (a draft in ACP, read as that turn's use). An agent that sends none shows none.
 
 It was tried on a real session first, on Haiku 5.5 with a 100,000 window, run the way the app runs Claude Code (`claude -p`, then `--resume`):
 

@@ -50,6 +50,11 @@ export interface TurnRequest {
   model: string;
   effort: Effort;
   system: string;
+  /**
+   * The hash of the rules sessionId last got (same-brain.ts rulesHash). Engines whose agents read the rules only when a
+   * session starts send them again on a resumed session when they changed. Claude gets them every turn anyway.
+   */
+  rulesSent?: string;
   tools: ToolSpec[];
   /** Built-in tools to turn off. */
   disallowedTools?: string[];
@@ -76,19 +81,31 @@ export interface TurnRequest {
    * comes with the whole block when it ends. Thinking never comes here.
    */
   onTextDelta?(chunk: string): void;
-  /** A tool step in plain words, and the tool's name. */
-  onStep(summary: string, tool?: string): void;
+  /**
+   * A tool step in plain words, and the tool's name. `id` is the tool call's id, given only by engines that also call
+   * onToolResult when the call finishes; the run's timeline uses the two to time each step.
+   */
+  onStep(summary: string, tool?: string, id?: string): void;
+  /**
+   * A tool call finished (the id from onStep/onToolUse), and whether the tool reported a failure. `sure` is false when
+   * the engine can't tell a pass from a quiet failure (ACP agents call some failed commands "completed"): the timeline
+   * still ends the step, but proof.ts doesn't count it as a passing check.
+   */
+  onToolResult?(id: string, failed: boolean, sure?: boolean): void;
   /** Every top-level tool call with its input, before it runs (bg-checkins.ts looks for background work). */
-  onToolUse?(name: string, input: Record<string, unknown>): void;
+  onToolUse?(name: string, input: Record<string, unknown>, id?: string): void;
   /** A call to one of the app's own tools ended without its result: the CLI closed the connection while it waited. */
   onToolDropped?(name: string): void;
   /** Claude's summarized thinking, as it arrives. */
   onThinking?(text: string): void;
-  /** Claude Code's result: the session's token totals so far (token-use.ts turns them into this turn's use). */
+  /**
+   * The session's token totals so far (token-use.ts turns them into this turn's use): Claude Code's result, Codex's
+   * thread totals. An agent that reports only one turn's use (ACP) passes no session id, so it counts in full.
+   */
   onTokens?(sessionId: string | undefined, total: TokenUse): void;
-  /** How many tokens the session carries now, after each call and after Claude Code summarised it. */
+  /** How many tokens the session carries now, after each call and after it was summarised: from every agent that says. */
   onContext?(tokens: number): void;
-  /** The context window of the session's model, as Claude Code reports it with each result. */
+  /** The context window of the session's model, when its agent reports it (Claude Code, Codex, ACP usage_update). */
   onWindow?(tokens: number): void;
   /** Claude Code's rate_limit_event: your Claude plan's limit status changed (plan-usage.ts). */
   onRateLimit?(info: any): void;
@@ -157,6 +174,13 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (!m.parent_tool_use_id && ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') req.onTextDelta?.(ev.delta.text);
     return;
   }
+  // A tool's result comes back in a user message: it ends that call's step on the timeline.
+  if (m?.type === 'user' && !m.parent_tool_use_id && Array.isArray(m.message?.content)) {
+    for (const block of m.message.content as any[]) {
+      if (block?.type === 'tool_result' && typeof block.tool_use_id === 'string') req.onToolResult?.(block.tool_use_id, block.is_error === true);
+    }
+    return;
+  }
   if (m?.type !== 'assistant' || m.parent_tool_use_id) return;
   const context = contextOf(m.message?.usage);
   if (context) req.onContext?.(context);
@@ -164,9 +188,9 @@ export function forwardMessage(m: any, req: TurnRequest) {
     if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) req.onText(block.text);
     if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) req.onThinking?.(block.thinking);
     if (block.type === 'tool_use') {
-      req.onToolUse?.(block.name, block.input || {});
+      req.onToolUse?.(block.name, block.input || {}, typeof block.id === 'string' ? block.id : undefined);
       const s = stepFor(block.name, block.input || {});
-      if (s) req.onStep(s, block.name);
+      if (s) req.onStep(s, block.name, typeof block.id === 'string' ? block.id : undefined);
     }
   }
 }
@@ -174,6 +198,12 @@ export function forwardMessage(m: any, req: TurnRequest) {
 /** "design/rules.md", or "shared design/rules.md" for the shared library, as a step names a memory file. */
 function memRef(input: Record<string, any>): string {
   return (input.library === 'shared' ? 'shared ' : '') + String(input.path || '').slice(0, 60);
+}
+
+/** “Dentist”, or the fallback when there is no text. */
+function quoted(s: unknown, fallback: string): string {
+  const t = typeof s === 'string' ? s.trim().slice(0, 50) : '';
+  return t ? '“' + t + '”' : fallback;
 }
 
 function lowerFirst(s: string): string {
@@ -240,6 +270,16 @@ export function stepFor(name: string, input: Record<string, any>): string | null
       return 'Opened a pull request';
     case 'merge':
       return 'Merged changes';
+    case 'mac_calendar':
+      return input.action === 'add' ? 'Added ' + quoted(input.title, 'an event') + ' to your calendar' : 'Checked your calendar';
+    case 'mac_reminders':
+      return input.action === 'add' ? 'Added a reminder: ' + String(input.title || '').slice(0, 50) : input.action === 'complete' ? 'Ticked off a reminder' : 'Checked your reminders';
+    case 'mac_notes':
+      return input.action === 'add' ? 'Added a note: ' + String(input.title || '').slice(0, 50) : input.action === 'read' ? 'Read a note' + (input.title ? ': ' + String(input.title).slice(0, 50) : '') : input.query ? 'Searched your notes for “' + String(input.query).slice(0, 40) + '”' : 'Checked your notes';
+    case 'mac_contacts':
+      return 'Looked up ' + quoted(input.query, 'someone') + ' in your contacts';
+    case 'read_statement':
+      return 'Read the statement ' + base(input.path);
     case 'computer_screenshot':
       return 'Looked at the sandbox screen';
     case 'computer_click':
@@ -516,6 +556,8 @@ export class FakeEngine implements Engine {
   private async turn(req: TurnRequest): Promise<TurnResult> {
     // A reopened task's note from the app goes first; the fake reads the owner's words after it.
     req = { ...req, prompt: req.prompt.replace(/^\[The owner reopened this task[\s\S]*?call finish again when it is all done\.\]\n\n/, '') };
+    // The app's one-time note on a repeated request (shared/repeats.ts) isn't the owner's words: the fake reads past it.
+    req = { ...req, prompt: req.prompt.replace(/\n\n\[from the app\] The owner asked for this kind of thing[\s\S]*$/, '') };
     const sessionId = req.sessionId || crypto.randomUUID();
     const tool = (n: string) => req.tools.find((t) => t.name === n)!;
     await tick();
@@ -897,6 +939,10 @@ export class FakeEngine implements Engine {
     if (plan) await plan.run({ phases, current: 2 });
     if (/\bshell\b/i.test(req.prompt)) {
       const ok = await req.canUseTool('Bash', { command: 'npm test' });
+      if (ok.allow) {
+        req.onToolUse?.('Bash', { command: 'npm test' }, 'fake-npm-test');
+        req.onToolResult?.('fake-npm-test', false);
+      }
       req.onStep(ok.allow ? 'Ran npm test, 3 pass' : 'Did not run npm test', 'Bash');
     }
     if (req.signal.aborted) return { sessionId, error: 'Stopped' };

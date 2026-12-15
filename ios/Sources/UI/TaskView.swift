@@ -87,7 +87,7 @@ struct TaskView: View {
                 if task.workflow != nil { TaskStepsView(task: task) { shots = $0 } }
             }),
             aboveLatestReply: checklist.isEmpty ? nil : AnyView(ChecklistCard(items: checklist)),
-            belowLatestReply: steps.isEmpty ? nil : AnyView(NextStepsCard(steps: steps, answered: next.answered) { label in
+            belowLatestReply: steps.isEmpty ? nil : AnyView(NextStepsCard(steps: steps, answered: next.answered, checked: task.status == "ready" ? task.report?.checked?.line ?? "" : "") { label in
                 await store.message(task: task, label)
             }),
             speaker: store.index.project(task.projectId).face

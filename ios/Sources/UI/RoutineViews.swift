@@ -110,8 +110,12 @@ struct RoutineDetail: View {
                         Spacer(minLength: 8)
                         RoutineSwitch(routine: r, live: live)
                     }
-                    value("Schedule", RoutineWords.schedule(r.schedule))
-                    value("Next run", r.enabled ? RoutineWords.nextRun(r.nextRunAt) : "Paused")
+                    if r.trigger?.isEvent == true {
+                        value("Starts", RoutineWords.starts(r))
+                    } else {
+                        value("Schedule", RoutineWords.schedule(r.schedule))
+                        value("Next run", r.enabled ? RoutineWords.nextRun(r.nextRunAt) : "Paused")
+                    }
                 } footer: {
                     if let why = r.pausedReason, !r.enabled, !why.isEmpty {
                         Text(why)

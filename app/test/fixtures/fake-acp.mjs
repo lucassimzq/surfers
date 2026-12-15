@@ -15,6 +15,7 @@ const waiting = new Map();
 const ask = (method, params) => new Promise((r) => { const id = next++; waiting.set(id, r); send({ id, method, params }); });
 const update = (sessionId, u) => send({ method: 'session/update', params: { sessionId, update: u } });
 let servers = [];
+let prompts = 0;
 
 async function prompt(p) {
   const s = p.sessionId;
@@ -30,11 +31,17 @@ async function prompt(p) {
   await client.close();
   update(s, { sessionUpdate: 'tool_call', toolCallId: 'c2', title: 'npm test', kind: 'execute', status: 'pending', rawInput: { command: 'npm test' } });
   const cmd = await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 'c2', title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
+  update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: cmd.outcome.optionId === 'yes' ? 'completed' : 'failed' });
   update(s, { sessionUpdate: 'tool_call', toolCallId: 'c3', title: 'Edit hosts', kind: 'edit', status: 'pending', locations: [{ path: '/etc/hosts' }] });
   const edit = await ask('session/request_permission', { sessionId: s, toolCall: { toolCallId: 'c3', title: 'Edit hosts', kind: 'edit', locations: [{ path: '/etc/hosts' }] }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
   const body = JSON.stringify({ saved: saved.content[0].text, own: own.outcome.optionId, cmd: cmd.outcome.optionId, edit: edit.outcome.optionId, text, images: p.prompt.filter((c) => c.type === 'image').length });
   update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: body.slice(0, 10) } });
   update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: body.slice(10) } });
+  // FAKE_ACP_USAGE: how full the session is (usage_update) and the turn's tokens, as ACP's usage drafts say.
+  if (process.env.FAKE_ACP_USAGE) {
+    update(s, { sessionUpdate: 'usage_update', used: 53000, size: 200000 });
+    return { stopReason: 'end_turn', usage: { totalTokens: 3300, inputTokens: 3000, outputTokens: 300, cachedReadTokens: 2000 } };
+  }
   return { stopReason: process.env.FAKE_ACP_STOP || 'end_turn' };
 }
 
@@ -67,7 +74,10 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     case 'session/set_config_option': return reply({ configOptions: [] });
     case 'session/set_mode': return reply({});
     case 'logout': return reply({});
-    case 'session/prompt': return reply(await prompt(m.params));
+    // FAKE_ACP_DIE_AT_PROMPT=n: the program crashes when given its nth prompt.
+    case 'session/prompt':
+      if (String(++prompts) === process.env.FAKE_ACP_DIE_AT_PROMPT) process.exit(3);
+      return reply(await prompt(m.params));
     case 'session/cancel': return;
     default: return send({ id: m.id, error: { code: -32601, message: 'unknown ' + m.method } });
   }

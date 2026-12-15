@@ -18,13 +18,16 @@ import { ALL_EFFORTS } from '../shared/types.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
-import { stepFor } from './engine.js';
+import { COMPACTED, stepFor } from './engine.js';
 import { RpcProcess } from './jsonrpc.js';
+import { codexUsage, rulesUpdate } from './same-brain.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { MAC } from './platform.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
+import { TurnTiming } from './turn-timing.js';
+import { relayOptions, requestKey, TurnRelay, WarmRpc, type RpcTurn, type WarmPool } from './warm-pool.js';
 
 const CLIENT = { name: 'agent_orchestrator', title: 'Surfers', version: '0.1.0' };
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -99,12 +102,18 @@ export function prettyGpt(name: string): string {
   return name.replace(/^(GPT-[\d.]+)-(\w)/, '$1 $2');
 }
 
+/** A thread's app-server kept for its next turn: the thread it has open, and its last turn's id. */
+type CodexWarm = WarmRpc<{ threadId: string; turnId?: string }>;
+const COLD = Symbol('cold');
+
 export class CodexEngine implements Engine {
   kind = 'sdk' as const;
   constructor(
     private host: CodexHost,
     private tools: TurnToolServer,
     private procs?: AgentProcesses,
+    /** Where a thread's app-server waits for its next turn. Without one every turn starts a new one. */
+    private pool?: WarmPool,
   ) {}
 
   env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -151,14 +160,38 @@ export class CodexEngine implements Engine {
   }
 
   async run(req: TurnRequest): Promise<TurnResult> {
-    const turnTools = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) });
+    // The thread's app-server from its last turn, when it was kept and nothing it was started with changed (warm-pool.ts).
+    const key = this.pool ? requestKey(req, { bin: this.host.codexPath() }) : '';
+    const warm = key && req.sessionId ? this.pool!.take<CodexWarm>('codex:' + req.sessionId, key) : undefined;
+    if (warm) {
+      const r = await this.turn(req, key, warm);
+      if (r !== COLD) return r;
+    }
+    return (await this.turn(req, key)) as TurnResult;
+  }
+
+  /** One turn, in a new app-server or the kept `warm` one. COLD: the kept one failed before the turn began. */
+  private async turn(req: TurnRequest, key: string, warm?: CodexWarm): Promise<TurnResult | typeof COLD> {
+    const own = { tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER, dropped: (name: string) => req.onToolDropped?.(name) };
+    const turnTools = warm ? warm.tools : this.tools.open(own);
+    if (warm) turnTools.rebind(own);
+    const relay = warm ? warm.relay : new TurnRelay<RpcTurn>();
+    const timing = new TurnTiming(warm ? 'codex_warm' : 'codex', req.role);
     const items = new Map<string, any>();
-    let threadId = req.sessionId;
+    let threadId = warm?.state?.threadId || req.sessionId;
+    // The kept app-server's last turn: anything late from it is not this turn's.
+    const before = warm?.state?.turnId;
     let turnId: string | undefined;
     let failure = '';
+    let compacted = false;
     let done!: (r: { status: string; error?: string }) => void;
     const finished = new Promise<{ status: string; error?: string }>((r) => (done = r));
-    let rpc: RpcProcess | undefined;
+    let rpc: RpcProcess | undefined = warm?.rpc;
+    let entry: CodexWarm | undefined = warm;
+    let began = false;
+    let keep = false;
+    /** Commands started and not completed: still running at the turn's end means background work, so it isn't kept. */
+    const running = new Set<string>();
     const stop = () => {
       if (rpc && threadId && turnId) void rpc.request('turn/interrupt', { threadId, turnId }, 5000).catch(() => undefined);
       setTimeout(() => rpc?.stop(), 1500);
@@ -166,13 +199,32 @@ export class CodexEngine implements Engine {
     };
     req.signal.addEventListener('abort', stop, { once: true });
     try {
-      rpc = await this.open(codexConfig(req, turnTools), req.cwd, {
+      relay.cur = {
         onNotification: (method, p) => {
+          if (before && (p?.turnId === before || p?.turn?.id === before)) return;
           // The turn's end is matched by its own id, so a thread id that differs from ours can't leave the turn hanging.
           if (method === 'turn/completed' && (!turnId || p?.turn?.id === turnId)) return done({ status: String(p.turn?.status || 'completed'), error: p.turn?.error?.message });
           if (method === 'account/rateLimits/updated') return req.onCodexLimits?.(p);
           if (p?.threadId && threadId && p.threadId !== threadId) return; // a helper's thread
           req.onActivity?.();
+          if (method.startsWith('item/')) timing.replied();
+          // The thread's tokens so far and how full it is (same-brain.ts), after each call.
+          if (method === 'thread/tokenUsage/updated') {
+            const u = codexUsage(p?.tokenUsage);
+            if (u.total) req.onTokens?.(p?.threadId || threadId, u.total);
+            if (u.window) req.onWindow?.(u.window);
+            if (u.context) req.onContext?.(u.context);
+            return;
+          }
+          // Codex summarised the thread's older part itself: the same step as Claude's. Newer Codex says so as an item,
+          // older as thread/compacted; one step for both.
+          const compacting = method === 'thread/compacted' || (method === 'item/started' && p?.item?.type === 'contextCompaction');
+          if (compacting) {
+            if (!compacted) req.onStep(COMPACTED, 'Compact');
+            compacted = true;
+            return;
+          }
+          if (method === 'item/started') compacted = false;
           // Words of a reply as they are written, for the live bubble (M06); item/completed still has the whole text.
           if (method === 'item/agentMessage/delta') {
             if (typeof p?.delta === 'string') req.onTextDelta?.(p.delta);
@@ -180,11 +232,15 @@ export class CodexEngine implements Engine {
           }
           if (method === 'item/started') {
             if (p.item?.id) items.set(p.item.id, p.item);
+            if (p.item?.id && p.item.type === 'commandExecution') running.add(p.item.id);
+            if (p.item?.type === 'commandExecution' && typeof p.item.command === 'string') req.onToolUse?.('Bash', { command: p.item.command }, p.item.id);
             const s = stepOf(p.item);
-            if (s) req.onStep(s.text, s.tool);
+            if (s) req.onStep(s.text, s.tool, typeof p.item?.id === 'string' ? p.item.id : undefined);
           } else if (method === 'item/completed') {
             const it = p.item;
             if (it?.id) items.set(it.id, it);
+            if (it?.id) running.delete(it.id);
+            if (typeof it?.id === 'string') req.onToolResult?.(it.id, itemFailed(it));
             if (it?.type === 'agentMessage' && typeof it.text === 'string' && it.text.trim()) req.onText(it.text);
             if (it?.type === 'reasoning' && Array.isArray(it.summary)) {
               const t = it.summary.filter((x: unknown) => typeof x === 'string' && x.trim()).join('\n\n');
@@ -196,58 +252,83 @@ export class CodexEngine implements Engine {
           }
         },
         onRequest: (method, p) => this.answer(method, p, req, items),
-      }, req.env);
-      rpc.exited.then(() => done({ status: 'failed', error: rpc?.lastWords() || 'Codex stopped.' }));
-
-      // How it's paid for: your ChatGPT plan when Codex is signed in, else your API key.
-      const acct = await rpc.request('account/read', {}, 30_000).catch(() => null);
-      if (!acct?.account) {
-        // Codex answered and has no account: the ChatGPT sign-in it had is gone (expired or signed out elsewhere).
-        if (!req.agentKey && acct) return { sessionId: req.sessionId, error: signInLine('ChatGPT'), signIn: true };
-        if (!req.agentKey) return { sessionId: req.sessionId, error: 'ChatGPT isn’t connected. In Settings > AI, sign in with ChatGPT or add an OpenAI API key.' };
-        await rpc.request('account/login/start', { type: 'apiKey', apiKey: req.agentKey }, 30_000);
-      }
-
-      const lead = req.role === 'lead';
-      const auto = !lead && req.permissionMode === 'auto';
-      const common = {
-        model: req.model,
-        cwd: req.cwd,
-        // untrusted: Codex asks before anything but plain reading commands, and the app's rules answer (or ask you).
-        approvalPolicy: auto ? 'on-request' : 'untrusted',
-        approvalsReviewer: auto ? 'auto_review' : 'user',
-        sandbox: lead ? 'read-only' : 'workspace-write',
-        developerInstructions: req.system,
       };
-      let started: any = null;
-      if (threadId) started = await rpc.request('thread/resume', { threadId, ...common }, 60_000).catch(() => null);
-      // Codex no longer has the earlier thread: the new one starts from the app's recap of it.
-      const lost = !!threadId && !started;
-      if (!started) started = await rpc.request('thread/start', { ...common, ephemeral: false }, 60_000);
-      threadId = String(started?.thread?.id || threadId || '');
-      if (!threadId) return { error: 'Codex didn’t start a conversation.' };
+      let lost = false;
+      if (!rpc) {
+        rpc = await this.open(codexConfig(req, turnTools), req.cwd, relayOptions(relay), req.env);
+        timing.spawned();
+        entry = new WarmRpc(rpc, turnTools, relay, (method) => method === 'turn/started' || method.startsWith('item/'));
+
+        // How it's paid for: your ChatGPT plan when Codex is signed in, else your API key.
+        const acct = await rpc.request('account/read', {}, 30_000).catch(() => null);
+        if (!acct?.account) {
+          // Codex answered and has no account: the ChatGPT sign-in it had is gone (expired or signed out elsewhere).
+          if (!req.agentKey && acct) return { sessionId: req.sessionId, error: signInLine('ChatGPT'), signIn: true };
+          if (!req.agentKey) return { sessionId: req.sessionId, error: 'ChatGPT isn’t connected. In Settings > AI, sign in with ChatGPT or add an OpenAI API key.' };
+          await rpc.request('account/login/start', { type: 'apiKey', apiKey: req.agentKey }, 30_000);
+        }
+
+        const lead = req.role === 'lead';
+        const auto = !lead && req.permissionMode === 'auto';
+        const common = {
+          model: req.model,
+          cwd: req.cwd,
+          // untrusted: Codex asks before anything but plain reading commands, and the app's rules answer (or ask you).
+          approvalPolicy: auto ? 'on-request' : 'untrusted',
+          approvalsReviewer: auto ? 'auto_review' : 'user',
+          sandbox: lead ? 'read-only' : 'workspace-write',
+          developerInstructions: req.system,
+        };
+        let started: any = null;
+        if (threadId) started = await rpc.request('thread/resume', { threadId, ...common }, 60_000).catch(() => null);
+        // Codex no longer has the earlier thread: the new one starts from the app's recap of it.
+        lost = !!threadId && !started;
+        if (!started) started = await rpc.request('thread/start', { ...common, ephemeral: false }, 60_000);
+        threadId = String(started?.thread?.id || threadId || '');
+        if (!threadId) return { error: 'Codex didn’t start a conversation.' };
+      }
+      const proc = rpc;
+      // Through a gate this turn closes, so a kept app-server doesn't hold every past turn's callbacks until it exits.
+      const onExit = { fn: () => done({ status: 'failed', error: proc.lastWords() || 'Codex stopped.' }) };
+      void proc.exited.then(() => onExit.fn());
+      timing.ready();
 
       const images = (req.attachments || []).filter(inlineImage).map((f) => ({ type: 'localImage', path: path.resolve(f.path) }));
+      // A resumed thread keeps the developer instructions it started with: changed rules go in again (same-brain.ts).
+      const first = lost ? req.fallback || '' : req.sessionId ? rulesUpdate(req) : '';
       const t = await rpc.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text: (lost ? req.fallback || '' : '') + req.prompt, text_elements: [] }, ...images],
+        input: [{ type: 'text', text: first + req.prompt, text_elements: [] }, ...images],
         model: req.model,
         ...(EFFORT_IDS.has(req.effort) ? { effort: req.effort } : {}),
         summary: 'auto',
       }, 60_000);
+      began = true;
       turnId = t?.turn?.id;
       const end = await finished;
+      onExit.fn = () => undefined;
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
       if (end.status === 'failed') return codexFailure(threadId, end.error || failure || 'Codex stopped without saying why.', req.agentKey);
       if (end.status === 'interrupted') return { sessionId: threadId, error: 'Stopped' };
+      keep = !!this.pool && !!key && !running.size;
       return { sessionId: threadId };
     } catch (e) {
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
+      // The kept app-server couldn't take the turn (it stopped, or broke): a new one takes it, as if none was kept.
+      if (warm && !began && !warm.alive()) return COLD;
       return codexFailure(threadId, (e as Error).message, req.agentKey);
     } finally {
       req.signal.removeEventListener('abort', stop);
-      rpc?.stop();
-      turnTools.close();
+      timing.end();
+      if (keep && entry && threadId && entry.alive()) {
+        entry.state = { threadId, turnId };
+        entry.park();
+        this.pool!.keep('codex:' + threadId, key, entry);
+      } else if (entry) entry.dispose();
+      else {
+        rpc?.stop();
+        turnTools.close();
+      }
     }
   }
 
@@ -283,6 +364,12 @@ export class CodexEngine implements Engine {
 }
 
 /** One plain step for the task's list, from a Codex item. Messages and thinking are shown elsewhere. */
+/** A finished Codex item that failed: a command that exited non-zero, or a call that failed or was declined. */
+export function itemFailed(it: any): boolean {
+  if (it?.status === 'failed' || it?.status === 'declined') return true;
+  return typeof it?.exitCode === 'number' && it.exitCode !== 0;
+}
+
 export function stepOf(it: any): { text: string; tool: string } | null {
   if (!it || typeof it !== 'object') return null;
   switch (it.type) {

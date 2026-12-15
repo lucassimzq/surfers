@@ -10,6 +10,9 @@ struct Routine: Codable, Identifiable, Hashable, Sendable {
     /// What each run does, passed as the task's brief.
     var prompt: String = ""
     var schedule = RoutineSchedule()
+    /// What starts it instead of the schedule (a GitHub event, a webhook, a new file, a page change, an email, an
+    /// event about to start); nil for a schedule.
+    var trigger: RoutineTrigger?
     var enabled = true
     /// Epoch ms of the next run.
     var nextRunAt: Double?
@@ -21,15 +24,16 @@ struct Routine: Codable, Identifiable, Hashable, Sendable {
     /// The last runs, newest first.
     var runs: [RoutineRun] = []
 
-    enum CodingKeys: String, CodingKey { case id, projectId, name, prompt, schedule, enabled, nextRunAt, lastRunAt, consecutiveFailures, pausedReason, runs }
+    enum CodingKeys: String, CodingKey { case id, projectId, name, prompt, schedule, trigger, enabled, nextRunAt, lastRunAt, consecutiveFailures, pausedReason, runs }
 
-    init(id: String, projectId: String = "", name: String, prompt: String = "", schedule: RoutineSchedule = RoutineSchedule(), enabled: Bool = true,
+    init(id: String, projectId: String = "", name: String, prompt: String = "", schedule: RoutineSchedule = RoutineSchedule(), trigger: RoutineTrigger? = nil, enabled: Bool = true,
          nextRunAt: Double? = nil, lastRunAt: Double? = nil, consecutiveFailures: Int? = nil, pausedReason: String? = nil, runs: [RoutineRun] = []) {
         self.id = id
         self.projectId = projectId
         self.name = name
         self.prompt = prompt
         self.schedule = schedule
+        self.trigger = trigger
         self.enabled = enabled
         self.nextRunAt = nextRunAt
         self.lastRunAt = lastRunAt
@@ -45,6 +49,7 @@ struct Routine: Codable, Identifiable, Hashable, Sendable {
         projectId = (try? c.decode(String.self, forKey: .projectId)) ?? ""
         prompt = (try? c.decode(String.self, forKey: .prompt)) ?? ""
         schedule = (try? c.decode(RoutineSchedule.self, forKey: .schedule)) ?? RoutineSchedule()
+        trigger = try? c.decode(RoutineTrigger.self, forKey: .trigger)
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
         nextRunAt = try? c.decode(Double.self, forKey: .nextRunAt)
         lastRunAt = try? c.decode(Double.self, forKey: .lastRunAt)
@@ -87,6 +92,77 @@ struct RoutineSchedule: Codable, Hashable, Sendable {
         everyMinutes = try? c.decode(Double.self, forKey: .everyMinutes)
         timezone = try? c.decode(String.self, forKey: .timezone)
     }
+}
+
+/// What starts a routine (app/src/shared/types.ts RoutineTrigger): kind is schedule, github, webhook, folder, page,
+/// email or calendar, with the fields that kind has. Every field is optional, so a kind this phone doesn't know yet
+/// still reads (and shows as "When something happens").
+struct RoutineTrigger: Codable, Hashable, Sendable {
+    var kind = "schedule"
+    /// github
+    var event: String?
+    var repo: String?
+    /// folder
+    var path: String?
+    /// folder: file names; calendar: event titles.
+    var match: String?
+    /// page
+    var url: String?
+    var find: String?
+    var below: Double?
+    var above: Double?
+    var everyMinutes: Double?
+    /// email
+    var from: String?
+    var subject: String?
+    var contains: String?
+    /// calendar
+    var minutesBefore: Double?
+    var calendar: String?
+
+    enum CodingKeys: String, CodingKey { case kind, event, repo, path, match, url, find, below, above, everyMinutes, from, subject, contains, minutesBefore, calendar }
+
+    init(kind: String = "schedule", event: String? = nil, repo: String? = nil, path: String? = nil, match: String? = nil, url: String? = nil, find: String? = nil,
+         below: Double? = nil, above: Double? = nil, everyMinutes: Double? = nil, from: String? = nil, subject: String? = nil, contains: String? = nil,
+         minutesBefore: Double? = nil, calendar: String? = nil) {
+        self.kind = kind
+        self.event = event
+        self.repo = repo
+        self.path = path
+        self.match = match
+        self.url = url
+        self.find = find
+        self.below = below
+        self.above = above
+        self.everyMinutes = everyMinutes
+        self.from = from
+        self.subject = subject
+        self.contains = contains
+        self.minutesBefore = minutesBefore
+        self.calendar = calendar
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = (try? c.decode(String.self, forKey: .kind)) ?? "schedule"
+        event = try? c.decode(String.self, forKey: .event)
+        repo = try? c.decode(String.self, forKey: .repo)
+        path = try? c.decode(String.self, forKey: .path)
+        match = try? c.decode(String.self, forKey: .match)
+        url = try? c.decode(String.self, forKey: .url)
+        find = try? c.decode(String.self, forKey: .find)
+        below = try? c.decode(Double.self, forKey: .below)
+        above = try? c.decode(Double.self, forKey: .above)
+        everyMinutes = try? c.decode(Double.self, forKey: .everyMinutes)
+        from = try? c.decode(String.self, forKey: .from)
+        subject = try? c.decode(String.self, forKey: .subject)
+        contains = try? c.decode(String.self, forKey: .contains)
+        minutesBefore = try? c.decode(Double.self, forKey: .minutesBefore)
+        calendar = try? c.decode(String.self, forKey: .calendar)
+    }
+
+    /// True when it starts on something happening rather than the schedule.
+    var isEvent: Bool { kind != "schedule" }
 }
 
 /// One run of a routine (RoutineRunRecord): outcome is running, done, ready, quiet, failed or skipped_….
@@ -172,12 +248,101 @@ enum RoutineWords {
         return "\(dayNames[((parts.weekday ?? 1) - 1) % 7]) \(at)"
     }
 
-    /// Under its name in the list: "Weekdays at 9:00 AM · next Tomorrow 9:00 AM", "Paused · was Mondays at 10:00 AM",
-    /// or the Mac's own words when it paused it after failed runs ("Paused after 3 failed runs · was …").
+    /// Under its name in the list: "Weekdays at 9:00 AM · next Tomorrow 9:00 AM", "When a file lands in Downloads ·
+    /// listening", "Paused · was Mondays at 10:00 AM", or the Mac's own words when it paused it after failed runs
+    /// ("Paused after 3 failed runs · was …").
     static func line(_ r: Routine, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let when = schedule(r.schedule)
+        let when = starts(r)
         guard r.enabled else { return "\(pausedWhy(r) ?? "Paused") · was \(when)" }
+        if r.trigger?.isEvent == true { return "\(when) · listening" }
         return "\(when) · next \(nextRun(r.nextRunAt, now: now, calendar: calendar))"
+    }
+
+    /// What starts it, the same as the Mac (formatTrigger): its schedule, or its trigger in words.
+    static func starts(_ r: Routine) -> String {
+        guard let t = r.trigger, t.isEvent else { return schedule(r.schedule) }
+        return trigger(t)
+    }
+
+    private static let githubLabels = [
+        "ci_failed": "CI check fails on PR", "changes_requested": "Changes requested on PR",
+        "review_requested": "Review requested on PR", "pr_ready": "PR ready to merge",
+    ]
+
+    /// A trigger in words (app/src/shared/routines.ts formatTrigger, formatLifeTrigger): "When a file lands in
+    /// Downloads", "When the price on example.com drops below 300", "When an email from my bank arrives".
+    static func trigger(_ t: RoutineTrigger) -> String {
+        func clean(_ s: String?) -> String? {
+            guard let v = s?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
+            return v
+        }
+        func short(_ s: String, _ max: Int = 40) -> String { s.count > max ? String(s.prefix(max - 1)) + "…" : s }
+        switch t.kind {
+        case "github":
+            let label = githubLabels[t.event ?? ""] ?? "GitHub PR event"
+            if let repo = clean(t.repo) { return "On \(label) · \(repo)" }
+            return "On \(label)"
+        case "webhook": return "On webhook event"
+        case "folder":
+            let place = folderName(t.path ?? "")
+            if let m = clean(t.match) { return "When a file matching \"\(m)\" lands in \(place)" }
+            return "When a file lands in \(place)"
+        case "page":
+            let host = pageName(t.url ?? "")
+            switch (t.below, t.above) {
+            case let (b?, a?): return "When the price on \(host) drops below \(amount(b)) or rises above \(amount(a))"
+            case let (b?, nil): return "When the price on \(host) drops below \(amount(b))"
+            case let (nil, a?): return "When the price on \(host) rises above \(amount(a))"
+            default:
+                if let f = clean(t.find) { return "When \"\(short(f))\" changes on \(host)" }
+                return "When \(pageName(t.url ?? "", withPath: true)) changes"
+            }
+        case "email":
+            let from = clean(t.from), subject = clean(t.subject), contains = clean(t.contains)
+            if from == nil && subject == nil && contains == nil { return "When a new email arrives" }
+            var s = "When an email"
+            if let from { s += " from \(from)" }
+            if let subject { s += " about \"\(short(subject))\"" }
+            if let contains { s += " mentioning \"\(short(contains))\"" }
+            return s + " arrives"
+        case "calendar":
+            let mins = max(1, Int((t.minutesBefore ?? 15).rounded()))
+            let inWhen = mins % 60 == 0 ? (mins == 60 ? "an hour" : "\(mins / 60) hours") : mins == 1 ? "1 minute" : "\(mins) minutes"
+            let what: String
+            if let m = clean(t.match) { what = "\"\(short(m))\"" }
+            else if let cal = clean(t.calendar) { what = "\("aeiouAEIOU".contains(cal.first!) ? "an" : "a") \(cal) event" }
+            else { what = "an event" }
+            return "When \(what) starts in \(inWhen)"
+        default: return "When something happens"
+        }
+    }
+
+    /// The last part of a folder path: "Downloads", or "your home folder" for the home folder itself.
+    static func folderName(_ path: String) -> String {
+        var p = path
+        while p.count > 1, p.hasSuffix("/") || p.hasSuffix("\\") { p.removeLast() }
+        if p.isEmpty || p == "~" || p.range(of: #"^/Users/[^/]+$"#, options: .regularExpression) != nil { return "your home folder" }
+        return p.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? p
+    }
+
+    /// "example.com", or "example.com/careers" (short) with the path.
+    static func pageName(_ url: String, withPath: Bool = false) -> String {
+        guard let u = URL(string: url), let rawHost = u.host, !rawHost.isEmpty else { return String(url.prefix(40)) }
+        let host = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+        guard withPath else { return host }
+        var path = u.path
+        while path.hasSuffix("/") { path.removeLast() }
+        let full = host + path
+        return full.count > 40 ? String(full.prefix(39)) + "…" : full
+    }
+
+    /// 300, 1,299.5: as the Mac writes it (en-US, up to 2 decimals).
+    static func amount(_ n: Double) -> String {
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 2
+        return f.string(from: NSNumber(value: n)) ?? String(n)
     }
 
     /// "Paused after 3 failed runs", without the error the Mac adds after a colon; nil when you paused it.

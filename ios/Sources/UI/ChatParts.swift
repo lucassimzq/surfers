@@ -746,7 +746,7 @@ struct MessageRow: View {
         case "access":
             AccessCard(message: message)
         case "talk":
-            if let talk = message.talk { CrewTalkCard(talk: talk, at: message.at) }
+            if let talk = message.talk { CrewTalkCard(message: message, talk: talk) }
         default:
             if let block = message.blocked {
                 BlockCard(message: message, block: block)
@@ -1035,10 +1035,30 @@ struct RunBlock: View {
                         }
                         .padding(.leading, 2)
                     }
+                    if let footer {
+                        Text(footer)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Theme.ink3)
+                            .padding(.leading, 27)
+                            .padding(.top, 2)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// Under a finished turn's phases: the AI, the time, tokens and cost when known (RunFoot in app/src/ui/runs.tsx).
+    private var footer: String? {
+        guard !run.live else { return nil }
+        var parts: [String] = []
+        if let by = run.by { parts.append(by.label ?? Words.agent(by.agent)) }
+        parts.append(Words.duration(ms: (run.endedAt ?? run.startedAt) - run.startedAt))
+        if let t = run.tokens {
+            parts.append(Words.tokens(t.total) + " tokens")
+            if let c = t.cost, c > 0 { parts.append(Words.cost(c)) }
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var phases: some View {
@@ -1145,10 +1165,8 @@ private struct PhaseRow: View {
                     if let thinking = phase.thinking, !thinking.isEmpty {
                         Text(thinking).font(.footnote).foregroundStyle(Theme.ink2)
                     }
-                    ForEach(Array(phase.steps.enumerated()), id: \.offset) { _, step in
-                        Label(step, systemImage: Self.icon(step))
-                            .font(.footnote)
-                            .foregroundStyle(Theme.ink2)
+                    ForEach(Array(phase.steps.enumerated()), id: \.offset) { j, step in
+                        StepLine(step: step, mark: j < (phase.marks?.count ?? 0) ? phase.marks?[j] : nil, icon: Self.icon(step))
                     }
                 }
                 .padding(.leading, 27)
@@ -1166,6 +1184,37 @@ private struct PhaseRow: View {
         if step.hasPrefix("Read") { return "doc" }
         if step.contains("sandbox") { return "display" }
         return "checkmark"
+    }
+}
+
+/// One tool step in an open phase, with how long it took when the Mac timed it. A failed step shows a cross and the
+/// word Failed; a step of 30 s or more shows its time in bold (SLOW_MS in app/src/shared/run-timeline.ts).
+private struct StepLine: View {
+    let step: String
+    let mark: StepMark?
+    let icon: String
+
+    private var failed: Bool { mark?.err == true }
+    private var slow: Bool { (mark?.ms ?? 0) >= 30_000 }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Label {
+                failed ? Text(step) + Text("  Failed").fontWeight(.medium).foregroundColor(Theme.del) : Text(step)
+            } icon: {
+                Image(systemName: failed ? "xmark.circle" : icon).foregroundStyle(failed ? Theme.del : Theme.ink2)
+            }
+            Spacer(minLength: 6)
+            if let ms = mark?.ms {
+                Text(Words.stepTime(ms: ms))
+                    .font(.caption.monospacedDigit().weight(slow ? .semibold : .regular))
+                    .foregroundStyle(slow ? Theme.ink : Theme.ink3)
+                    .accessibilityLabel(Words.stepTime(ms: ms) + (slow ? ", slow" : ""))
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(Theme.ink2)
+        .accessibilityElement(children: .combine)
     }
 }
 

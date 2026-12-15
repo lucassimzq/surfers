@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import type { Message, Project, Routine, RoutineGithubEvent, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RoutineScheduleKind, RoutineTrigger } from '../shared/types';
-import { GITHUB_EVENT_LABELS, formatNextRun, formatSchedule, formatTrigger } from '../shared/routines';
+import type { Folder, Message, Project, Routine, RoutineGithubEvent, RoutineLifeTriggerKind, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RoutineScheduleKind, RoutineTrigger } from '../shared/types';
+import { GITHUB_EVENT_LABELS, formatLifeTrigger, formatNextRun, formatSchedule, formatTrigger, isLifeTrigger } from '../shared/routines';
 import { api } from './api';
 import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
@@ -39,11 +39,43 @@ const TIME_PRESETS = [
 
 type IntervalUnit = 'minutes' | 'hours' | 'days';
 
+/** What can happen to start a routine, in plain words (the "Something happens" choice). */
+const LIFE_LABEL: Record<RoutineLifeTriggerKind, string> = {
+  folder: 'A file lands in a folder',
+  page: 'A web page changes',
+  email: 'An email arrives',
+  calendar: 'An event is about to start',
+};
+
+const PAGE_EVERY = [
+  { mins: 15, label: '15 minutes' },
+  { mins: 30, label: '30 minutes' },
+  { mins: 60, label: 'Hour' },
+  { mins: 360, label: '6 hours' },
+  { mins: 1440, label: 'Day' },
+];
+
+type PageWatch = 'change' | 'below' | 'above';
+
 interface Draft {
   projectId: string;
   name: string;
   prompt: string;
-  triggerKind: 'schedule' | 'github' | 'webhook';
+  triggerKind: 'schedule' | 'life' | 'github' | 'webhook';
+  lifeKind: RoutineLifeTriggerKind;
+  folderPath: string;
+  folderMatch: string;
+  pageUrl: string;
+  pageWatch: PageWatch;
+  pageLine: string;
+  pageFind: string;
+  pageEvery: number;
+  emailFrom: string;
+  emailSubject: string;
+  emailContains: string;
+  calMinutes: number;
+  calName: string;
+  calMatch: string;
   githubEvent: RoutineGithubEvent;
   githubRepo: string;
   webhookToken: string;
@@ -74,6 +106,7 @@ function joinInterval(value: number, unit: IntervalUnit): number {
 
 function draftFrom(projectId: string, r?: Routine): Draft {
   const s = r?.schedule;
+  const t = r?.trigger;
   const iv = splitInterval(s?.everyMinutes ?? 240);
   const kind: RoutineScheduleKind = s?.kind === 'weekdays' ? 'weekly' : s?.kind || 'weekly';
   const daysOfWeek =
@@ -86,7 +119,21 @@ function draftFrom(projectId: string, r?: Routine): Draft {
     projectId: r?.projectId || projectId,
     name: r?.name || '',
     prompt: r?.prompt || '',
-    triggerKind: r?.trigger?.kind || 'schedule',
+    triggerKind: isLifeTrigger(t) ? 'life' : t?.kind || 'schedule',
+    lifeKind: isLifeTrigger(t) ? t.kind : 'folder',
+    folderPath: t?.kind === 'folder' ? t.path : '',
+    folderMatch: t?.kind === 'folder' ? t.match || '' : '',
+    pageUrl: t?.kind === 'page' ? t.url : '',
+    pageWatch: t?.kind === 'page' ? (t.below !== undefined ? 'below' : t.above !== undefined ? 'above' : 'change') : 'change',
+    pageLine: t?.kind === 'page' ? String(t.below ?? t.above ?? '') : '',
+    pageFind: t?.kind === 'page' ? t.find || '' : '',
+    pageEvery: t?.kind === 'page' ? t.everyMinutes || 30 : 30,
+    emailFrom: t?.kind === 'email' ? t.from || '' : '',
+    emailSubject: t?.kind === 'email' ? t.subject || '' : '',
+    emailContains: t?.kind === 'email' ? t.contains || '' : '',
+    calMinutes: t?.kind === 'calendar' ? t.minutesBefore : 15,
+    calName: t?.kind === 'calendar' ? t.calendar || '' : '',
+    calMatch: t?.kind === 'calendar' ? t.match || '' : '',
     githubEvent: r?.trigger?.kind === 'github' ? r.trigger.event : 'ci_failed',
     githubRepo: r?.trigger?.kind === 'github' ? r.trigger.repo || '' : '',
     webhookToken: r?.trigger?.kind === 'webhook' ? r.trigger.token : '',
@@ -109,6 +156,17 @@ function triggerFrom(d: Draft): RoutineTrigger {
   }
   if (d.triggerKind === 'webhook') {
     return { kind: 'webhook', token: d.webhookToken };
+  }
+  if (d.triggerKind === 'life') {
+    const opt = (k: string, v: string) => (v.trim() ? { [k]: v.trim() } : {});
+    if (d.lifeKind === 'folder') return { kind: 'folder', path: d.folderPath.trim(), ...opt('match', d.folderMatch) };
+    if (d.lifeKind === 'page') {
+      const line = Number(d.pageLine);
+      const watch = d.pageWatch !== 'change' && d.pageLine.trim() && Number.isFinite(line) ? { [d.pageWatch]: line } : {};
+      return { kind: 'page', url: d.pageUrl.trim(), everyMinutes: d.pageEvery, ...opt('find', d.pageFind), ...watch };
+    }
+    if (d.lifeKind === 'email') return { kind: 'email', ...opt('from', d.emailFrom), ...opt('subject', d.emailSubject), ...opt('contains', d.emailContains) };
+    return { kind: 'calendar', minutesBefore: Math.max(1, Math.min(1440, Math.round(d.calMinutes) || 15)), ...opt('calendar', d.calName), ...opt('match', d.calMatch) };
   }
   return { kind: 'schedule' };
 }
@@ -154,6 +212,123 @@ function removeRoutine(ctx: Ctx, r: Routine, after?: () => void) {
       after?.();
     },
   });
+}
+
+/** The fields for "Something happens": which happening, and the few details it needs, in plain words. */
+function LifeFields({ d, setD }: { d: Draft; setD: React.Dispatch<React.SetStateAction<Draft>> }) {
+  const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
+  const pick = async () => {
+    const r = await api<Folder & { cancelled?: boolean }>('POST', '/api/folders/pick').catch(() => undefined);
+    if (r && !r.cancelled && r.path) set({ folderPath: r.path });
+  };
+  const ready =
+    d.lifeKind === 'folder' ? !!d.folderPath.trim() : d.lifeKind === 'page' ? !!d.pageUrl.trim() : d.lifeKind === 'email' ? !!(d.emailFrom.trim() || d.emailSubject.trim() || d.emailContains.trim()) : true;
+  return (
+    <>
+      <label className="rt-field">
+        <span>When</span>
+        <select value={d.lifeKind} onChange={(e) => set({ lifeKind: e.target.value as RoutineLifeTriggerKind })}>
+          {(Object.keys(LIFE_LABEL) as RoutineLifeTriggerKind[]).map((k) => (
+            <option key={k} value={k}>
+              {LIFE_LABEL[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {d.lifeKind === 'folder' && (
+        <>
+          <div className="rt-row2">
+            <label className="rt-field">
+              <span>Folder</span>
+              <input value={d.folderPath} onChange={(e) => set({ folderPath: e.target.value })} placeholder="~/Downloads" />
+            </label>
+            <button type="button" className="btn quiet small" style={{ alignSelf: 'end' }} onClick={() => void pick()}>
+              Choose…
+            </button>
+          </div>
+          <label className="rt-field">
+            <span>Only files named (optional)</span>
+            <input value={d.folderMatch} onChange={(e) => set({ folderMatch: e.target.value })} placeholder="statement, or *.pdf" />
+          </label>
+        </>
+      )}
+      {d.lifeKind === 'page' && (
+        <>
+          <label className="rt-field">
+            <span>Web address</span>
+            <input value={d.pageUrl} onChange={(e) => set({ pageUrl: e.target.value })} placeholder="https://example.com/product" />
+          </label>
+          <div className="rt-row2">
+            <label className="rt-field">
+              <span>Start when</span>
+              <select value={d.pageWatch} onChange={(e) => set({ pageWatch: e.target.value as PageWatch })}>
+                <option value="change">It changes</option>
+                <option value="below">A number drops below</option>
+                <option value="above">A number rises above</option>
+              </select>
+            </label>
+            {d.pageWatch !== 'change' ? (
+              <label className="rt-field">
+                <span>Line</span>
+                <input type="number" value={d.pageLine} onChange={(e) => set({ pageLine: e.target.value })} placeholder="300" />
+              </label>
+            ) : (
+              <label className="rt-field">
+                <span>Check every</span>
+                <select value={d.pageEvery} onChange={(e) => set({ pageEvery: Number(e.target.value) })}>
+                  {PAGE_EVERY.map((o) => (
+                    <option key={o.mins} value={o.mins}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <label className="rt-field">
+            <span>Next to the words (optional)</span>
+            <input value={d.pageFind} onChange={(e) => set({ pageFind: e.target.value })} placeholder={d.pageWatch === 'change' ? 'In stock' : 'Price'} />
+          </label>
+        </>
+      )}
+      {d.lifeKind === 'email' && (
+        <>
+          <div className="rt-row2">
+            <label className="rt-field">
+              <span>From</span>
+              <input value={d.emailFrom} onChange={(e) => set({ emailFrom: e.target.value })} placeholder="mybank.com" />
+            </label>
+            <label className="rt-field">
+              <span>Subject has</span>
+              <input value={d.emailSubject} onChange={(e) => set({ emailSubject: e.target.value })} placeholder="Statement" />
+            </label>
+          </div>
+          <label className="rt-field">
+            <span>Mentions (optional)</span>
+            <input value={d.emailContains} onChange={(e) => set({ emailContains: e.target.value })} placeholder="invoice" />
+          </label>
+        </>
+      )}
+      {d.lifeKind === 'calendar' && (
+        <div className="rt-row2">
+          <label className="rt-field">
+            <span>Minutes before</span>
+            <input type="number" min={1} max={1440} value={d.calMinutes} onChange={(e) => set({ calMinutes: Number(e.target.value) || 15 })} />
+          </label>
+          <label className="rt-field">
+            <span>Title has (optional)</span>
+            <input value={d.calMatch} onChange={(e) => set({ calMatch: e.target.value })} placeholder="Standup" />
+          </label>
+        </div>
+      )}
+      <div className="rt-sched-preview">
+        <span>
+          {ready ? formatLifeTrigger(triggerFrom(d) as Parameters<typeof formatLifeTrigger>[0]) : ''}
+          {d.lifeKind === 'email' ? `${ready ? '. ' : ''}Reads Apple Mail on this ${MAC} while Mail is open.` : d.lifeKind === 'calendar' ? `. Reads Apple Calendar on this ${MAC}.` : ''}
+        </span>
+      </div>
+    </>
+  );
 }
 
 /** Inline form for creating or editing a routine (used in both Details side panel and Settings). */
@@ -237,6 +412,7 @@ function RoutineForm({
           {(
             [
               { id: 'schedule', label: 'Schedule' },
+              { id: 'life', label: 'Something happens' },
               { id: 'github', label: 'GitHub event' },
               { id: 'webhook', label: 'Webhook' },
             ] as const
@@ -254,7 +430,9 @@ function RoutineForm({
           ))}
         </div>
 
-        {d.triggerKind === 'github' ? (
+        {d.triggerKind === 'life' ? (
+          <LifeFields d={d} setD={setD} />
+        ) : d.triggerKind === 'github' ? (
           <>
             <label className="rt-field">
               <span>Event</span>
@@ -402,7 +580,7 @@ function RoutineForm({
             ))}
           </select>
         </label>
-        <label className="rt-field">
+        {d.triggerKind === 'schedule' && <label className="rt-field">
           <span>If {MAC} asleep</span>
           <select value={d.missedPolicy} onChange={(e) => setD((x) => ({ ...x, missedPolicy: e.target.value as RoutineMissedPolicy }))}>
             {(Object.keys(MISSED_LABEL) as RoutineMissedPolicy[]).map((k) => (
@@ -411,7 +589,7 @@ function RoutineForm({
               </option>
             ))}
           </select>
-        </label>
+        </label>}
       </div>
       <label className="rt-check">
         <input type="checkbox" checked={d.readOnly} onChange={(e) => setD((x) => ({ ...x, readOnly: e.target.checked }))} />
@@ -730,7 +908,7 @@ export function RoutineChatCard({ ctx, m }: { ctx: Ctx; m: Message }) {
             <span className={'rt-state' + (r.enabled ? ' on' : '')}>{r.enabled ? 'Active' : 'Paused'}</span>
           </div>
           <div className="rt-drawer-sub">
-            {formatTrigger(r)} · {r.enabled ? `Next: ${formatNextRun(r.nextRunAt)}` : 'Paused'} · {NOTIFY_LABEL[r.notify]}
+            {formatTrigger(r)} · {r.enabled ? (r.trigger && r.trigger.kind !== 'schedule' ? 'Listening' : `Next: ${formatNextRun(r.nextRunAt)}`) : 'Paused'} · {NOTIFY_LABEL[r.notify]}
           </div>
           <div className="rt-actions">
             <button type="button" className="btn small" onClick={() => runNow(ctx, r)}>

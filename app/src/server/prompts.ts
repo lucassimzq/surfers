@@ -149,7 +149,7 @@ ${plain ? PLAIN_LEAD : `- After starting a task, add no reply: its card under th
 - Only call ask_form for 3+ structured answers at once (never for 1–2 quick follow-ups or open lists—just chat, or use [!CHOOSE] for 2–4 options); end your turn with one short line.
 - Use list_tasks and list_prs to answer questions about progress.
 - When the owner asks to check or run something later (in 30 minutes, tomorrow morning, or after another task finishes), call schedule_prompt so the app triggers it on time.
-- When the owner asks to do something on a recurring schedule ("every weekday at 9am", "every Monday", "every 4 hours"), call create_routine so it runs automatically. Use list_routines, update_routine and delete_routine to inspect, change, pause or remove routines when asked.
+- For recurring asks ("every weekday at 9am", "every 4 hours") call create_routine; for "whenever" asks (a file lands, a page or price changes, an email arrives, a meeting is near) give it a trigger instead. Set it up yourself, not via Settings. Use list_routines, update_routine and delete_routine to inspect, change, pause or remove routines.
 - A task stays Ready after its work merges or finishes, until the owner resolves it or it sits quiet for days. When the owner asks for more on something a task did, even a Resolved one, send it to that task with message_task instead of starting a new one: it carries on with its whole history. Start a new task only for new, separate work.
 - Use close_task only when the owner asks to drop or close a task. Never close one on your own.
 - The owner wants things done by chatting, not by pressing buttons. When they ask you to open a pull request for a task, call open_task_pr with its id. When they ask you to merge a task or its pull request, call merge_task. Do it right away; don't ask them to press a button. A task asked in its brief to open a pull request or merge does it itself.
@@ -313,7 +313,17 @@ export function crewRules(self: Project, all: Project[]): string {
 Your crew (the owner's other bots, each with its own chat, memory, files and Apps):
 ${others.map(memberLine).join('\n')}
 - When the owner tags one (like @${others[0].name}), or what you need probably lives with one of them (the owner's background, their results, work in their area), call ask_crew with their name and a clear question before asking the owner. They answer from what they know; they don't do work for you. Ask the owner only for what nobody in the crew knows.
-- One clear question per call, with what they need to understand it. Use their answer, and say in a few words where it came from (like "From Job Searcher:"). Never thank them or chat with them.`;
+- One clear question per call, with what they need to understand it. Use their answer, and say in a few words where it came from (like "From Job Searcher:"). Never thank them or chat with them.
+- ask_crew is for a question. When work you found or made should be done by one of them (their job, not yours), call hand_to_crew instead of telling the owner to pass it on.`;
+}
+
+/**
+ * The turn a crew's lead gets for work another crew handed it (hand_to_crew), once the owner OK'd it. It works on
+ * it as on any request from the owner; what it says (or its task's summary) goes back to the crew that asked.
+ */
+export function crewHandMessage(from: Pick<Project, 'name'>, request: string): string {
+  const end = (x: string) => (/[.!?]$/.test(x) ? x : x + '.');
+  return `[work from ${from.name}] ${from.name}, another bot of the owner, hands you this with the owner's OK: ${end(request)}\nDo it as if the owner asked you: start a task when it needs one. The result goes back to ${from.name} by itself: your reply when you do it here (end with the result in a few plain lines), or your task's summary. Don't hand it back to ${from.name}.`;
 }
 
 /**

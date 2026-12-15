@@ -156,6 +156,8 @@ export class Store {
       m.run.cut = 'closed';
       m.run.endedAt = last;
       for (const ph of m.run.phases) {
+        // Steps still running end then too.
+        for (const mk of ph.marks || []) mk.ms ??= Math.max(0, last - mk.at);
         if (ph.state !== 'live') continue;
         ph.state = 'done';
         ph.endedAt ??= last;
@@ -529,7 +531,10 @@ export function trimResolved(data: Snapshot): void {
 function lastHeard(run: Message, all: Message[]): number {
   const r = run.run!;
   let last = r.startedAt;
-  for (const ph of r.phases) last = Math.max(last, ph.startedAt || 0, ph.endedAt || 0);
+  for (const ph of r.phases) {
+    last = Math.max(last, ph.startedAt || 0, ph.endedAt || 0);
+    for (const mk of ph.marks || []) last = Math.max(last, mk.at + (mk.ms || 0));
+  }
   for (const m of all) {
     if (m.projectId === run.projectId && (m.taskId || '') === (run.taskId || '') && m.role !== 'run' && m.at >= r.startedAt) last = Math.max(last, m.at);
   }

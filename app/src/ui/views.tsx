@@ -29,6 +29,7 @@ import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { nextCardPlace } from '../shared/next-steps';
+import { checkedLine } from '../shared/proof';
 import { jobQuietMs, shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
@@ -1646,7 +1647,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const prs = taskPrs(ctx.snap, t.id);
   const sendStep = (text: string) => void ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }));
   const next = nextCardPlace(t, msgs);
-  const nextCard = next && t.nextSteps ? <NextCard steps={t.nextSteps} place={next} onPick={sendStep} /> : null;
+  const nextCard = next && t.nextSteps ? <NextCard steps={t.nextSteps} place={next} onPick={sendStep} checked={t.status === 'ready' ? checkedLine(t.report?.checked) : ''} /> : null;
   // Handoff and crew-talk rows show other crew members' names and faces, not what they are doing.
   const crewKey = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   // What each row shows besides its message, so it draws again only when one of these changed (Same).

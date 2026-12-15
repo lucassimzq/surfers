@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, CrewNews, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
-import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
+import type { AccessKind, CardSent, CrewNews, CrewTalk, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree, RoutineLifeTrigger, RoutineTrigger } from '../shared/types.js';
+import { formatNextRun, formatTrigger, isLifeTrigger } from '../shared/routines.js';
 import { RoutineManager } from './routines.js';
+import { expandFolder, LifeTriggers } from './life-triggers.js';
 import { SkillLibrary } from './skills.js';
 import { DataStores, type MutateOutcome } from './data-store.js';
 import { isAvatarAccessoryId, isAvatarId, suggestAvatar } from '../shared/avatars.js';
@@ -36,11 +37,12 @@ import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } fro
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
 import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
-import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
+import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewHandMessage, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
 import { hasDirectChat } from '../shared/active-chats.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
+import { needsTrim, rulesAfter, TRIMMED } from './same-brain.js';
 import { UsageLedger } from './usage-ledger.js';
 import { RunTracker, newRun } from './runs.js';
 import { ownToolName } from './tools-server.js';
@@ -56,6 +58,8 @@ import { orderByIds, sideIds } from '../shared/order.js';
 import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
 import type { PrNudge } from './relay-crypto.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
+import { macAppTools, type MacConfirm, type Osa } from './mac-apps.js';
+import { readStatementTool } from './statements.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
 import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
@@ -68,6 +72,8 @@ import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 import { misnamedSpaces, spacePrefix } from './ego-watch.js';
+import { PROOF_ASKED, PROOF_NUDGE, isCodePath, verifyCommand } from '../shared/proof.js';
+import { repeatNote, repeatOf, rememberOffer } from '../shared/repeats.js';
 
 /** The pull request description an agent writes (open_pr, merge, finish's pr, the lead's open_task_pr and merge_task). */
 const PR_SHAPE = {
@@ -95,11 +101,18 @@ const MARK_DONE = (files: boolean): NextStep => ({ label: 'Mark it done', line: 
 /** The owner's message says the task is done: the Mark it done step, or the same in a few words. */
 export const saysDone = (s: string) => /^(mark (it|this|the task) (as )?(done|resolved)|mark (as )?(done|resolved)|close (it|this|the task)|resolve (it|this))[.!]*$/i.test(s.replace(/\s+/g, ' ').trim());
 /** What an asked bot may use while it answers another bot (ask_crew): reading only. */
-const CREW_READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS'];
+const CREW_READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'ToolSearch'];
 /** How many questions one chat or task may put to the crew in CREW_ASK_WINDOW, so bots don't go round in circles. */
 const CREW_ASK_LIMIT = 6;
 const CREW_ASK_WINDOW = 30 * 60_000;
-const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS'];
+/** How many times one chat or task may hand work to the crew (hand_to_crew) in CREW_ASK_WINDOW. */
+const CREW_HAND_LIMIT = 3;
+/** The answers on the card that asks the owner's OK to hand work to another crew. */
+const SEND_IT = 'Send it';
+const NOT_NOW = 'Not now';
+/** The owner's words say yes to a card that waits on their OK. */
+const saysYes = (s: string) => /^\s*(yes|yeah|yep|ok|okay|sure|send( it)?|go( ahead)?|do it|please do)\b/i.test(s);
+const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS', 'ToolSearch'];
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 const ALLOW_FOR_TASK = 'Allow for this task';
 /** Added to a task's [updates] line when the crew's chat already told the owner (Orchestrator.crewNews). */
@@ -112,13 +125,15 @@ const NO_ANSWER = 'No answer came.';
 type Waiter = { questionId: string; resolve: (answer: string) => void };
 /** A lead turn for a request a task passed on (hand_to_lead): the task, and what the lead did so far. */
 type HandoffTurn = { task: Task; started: Task[]; sentBack: boolean; replied: boolean };
+/** A lead turn for work another crew handed over (hand_to_crew): the talk, the tasks it started or sent it to, its replies. */
+type CrewHandTurn = { talkId: string; started: Task[]; replies: Message[] };
 
 /** Where show_artifact puts its card: the chat (a lead or a task), and the group an App made there belongs to. */
 type ArtifactWhere = { projectId: string; taskId?: string; groupId?: string };
 
 export class Orchestrator {
   private chains = new Map<string, Promise<unknown>>();
-  /** Work started without awaiting it (a thread message finding its bots and starting their tasks), for idle(). */
+  /** Work started without awaiting it (a thread message starting its bots' tasks, a settled task's copies going), for idle(). */
   private loose = new Set<Promise<unknown>>();
   private waiters = new Map<string, Waiter>();
   /** Protected places ("Downloads folder") the owner allowed for a task, until the app restarts. */
@@ -131,6 +146,12 @@ export class Orchestrator {
   private plainWaiting = new Map<string, { kind: CrewNews['kind']; text: string; ask?: string }>();
   /** Tasks whose running turn has already written a choice card (`> [!CHOOSE]`), so finish knows whether the owner has options. */
   private cardShown = new Set<string>();
+  /** Tasks finish already asked to run the project's checks since they last finished (proofNudge): never twice. */
+  private proofAsked = new Set<string>();
+  /** Check commands still running in a turn, by the tool call's id: the task, so their result can say passed or failed. */
+  private checkCalls = new Map<string, string>();
+  /** A one-time note for the lead's next turn: the owner's request repeats earlier ones (shared/repeats.ts). */
+  private repeatNotes = new Map<string, string>();
   /** Task turns queued or running, per task. A task counts as busy from the moment its turn is queued (queueTurn). */
   private turnsLeft = new Map<string, number>();
   /** Lead turns queued or running, per project. */
@@ -153,6 +174,8 @@ export class Orchestrator {
   private halted = new Map<string, 'stopped' | 'deleted' | 'interjected'>();
   /** Per project, the lead turn running now for a request a task passed on, and what the lead did about it so far. */
   private handoffs = new Map<string, HandoffTurn>();
+  /** Per project, the lead turn running now for work another crew handed it (hand_to_crew), and what it did so far. */
+  private crewHands = new Map<string, CrewHandTurn>();
   /** Thread tasks a bot asked something with ask_bot: the asking bots hear the answer when the turn ends. */
   private askedBy = new Map<string, string[]>();
   /** The models your latest message in each thread picked (words and taps), for the bots it wakes, by thread id. */
@@ -202,6 +225,10 @@ export class Orchestrator {
   retryDelays = [3_000, 10_000, 30_000];
   /** How long an asked bot gets to answer another bot (ask_crew). Overridable in tests. */
   crewAnswerMs = 180_000;
+  /** Runs the Mac app tools' scripts (mac-apps.ts). Tests put a fake here, so the owner's real apps are never touched. */
+  osa?: Osa;
+  /** Which system the Mac app tools think they're on. Tests set it. */
+  platform: NodeJS.Platform = process.platform;
 
   constructor(
     private store: Store,
@@ -216,6 +243,19 @@ export class Orchestrator {
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
     this.routines = new RoutineManager(store);
+    this.life = new LifeTriggers(
+      this.routines,
+      {
+        isTaskOpen: (id) => this.isTaskOpen(id),
+        held: (r) => {
+          const p = this.data.projects.find((x) => x.id === r.projectId);
+          const until = p ? this.usage?.limited(p.agent || 'claude') : undefined;
+          return !p || (!!until && until > Date.now());
+        },
+        fire: (r, brief) => this.fireRoutine(r, Date.now(), 0, brief),
+      },
+      { file: path.join(store.dir, 'life-triggers.json'), fetch: (...a) => this.fx(...a) },
+    );
     this.jobs.onChange = () => {
       const list = this.jobs.list();
       if (list.length) this.store.data.jobs = list;
@@ -295,9 +335,10 @@ export class Orchestrator {
 
   /**
    * When a lead or task moves to another agent, the new agent can't open the old one's session. Its first turn
-   * starts with the conversation so far, so it can carry on.
+   * starts with the conversation so far, so it can carry on. 'trim': the same agent's session grew too long and starts
+   * over (same-brain.ts).
    */
-  private recap(projectId: string, taskId: string | undefined, to: AgentId): string {
+  private recap(projectId: string, taskId: string | undefined, to: AgentId, why: 'switch' | 'trim' = 'switch'): string {
     const msgs = this.data.messages.filter((m) => m.projectId === projectId && (m.taskId || undefined) === taskId && (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
@@ -309,7 +350,8 @@ export class Orchestrator {
       size += line.length;
     }
     if (!lines.length) return '';
-    return `[You are taking over this conversation from another agent; you are now ${AGENTS[to].label}. The conversation so far, oldest first:]\n${lines.join('\n')}\n[End of the conversation so far. Continue from here.]\n\n`;
+    const start = why === 'trim' ? `[Your earlier session grew long, so this is a new one.` : `[You are taking over this conversation from another agent; you are now ${AGENTS[to].label}.`;
+    return `${start} The conversation so far, oldest first:]\n${lines.join('\n')}\n[End of the conversation so far. Continue from here.]\n\n`;
   }
 
   /** Which AI and model run a turn, for the replies it writes. */
@@ -321,9 +363,10 @@ export class Orchestrator {
    * What a task's first turn on another AI starts with: the new AI can't open the old one's session. The short
    * handover is the brief, the last summary, the Fixed and left list, the files it changed and the recent messages;
    * 'full' (t.handover) is the whole conversation instead of the recent part, which costs more on every later turn.
+   * 'trim': the same agent's session grew too long, so it starts over from the short handover (same-brain.ts).
    */
-  private async handover(t: Task, to: AgentId): Promise<string> {
-    const full = t.handover === 'full';
+  private async handover(t: Task, to: AgentId, why: 'switch' | 'trim' = 'switch'): Promise<string> {
+    const full = why === 'switch' && t.handover === 'full';
     const msgs = this.data.messages.filter((m) => m.taskId === t.id && (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
@@ -342,7 +385,9 @@ export class Orchestrator {
     }
     const list = (t.checklist || []).map((x) => `- [${x.done ? 'x' : ' '}] ${x.text}`).join('\n');
     return (
-      `[You are taking over this task from another agent; you are now ${AGENTS[to].label}. Its earlier session can't be opened, so this is the handover:]\n` +
+      (why === 'trim'
+        ? `[Your earlier session on this task grew long, so this is a new one. This is the handover from it:]\n`
+        : `[You are taking over this task from another agent; you are now ${AGENTS[to].label}. Its earlier session can't be opened, so this is the handover:]\n`) +
       `Brief: ${t.brief.replace(/\s+/g, ' ').slice(0, 3000)}\n` +
       (t.summary ? `Last summary: ${t.summary}\n` : '') +
       (list ? `Fixed and left list:\n${list}\n` : '') +
@@ -425,6 +470,12 @@ export class Orchestrator {
     }
     // A crew's question still waiting on an answer when the app quit gets none now.
     for (const m of this.data.messages) if (m.talk?.state === 'asking') m.talk = { ...m.talk, state: 'failed', doneAt: m.at };
+    // Work handed to a crew whose turn on it was cut off (not waiting for its AI, no task carrying it) won't finish now.
+    const held = new Set(this.data.projects.flatMap((p) => (p.heldHandoffs || []).map((h) => h.talkId)));
+    for (const m of this.data.messages) {
+      const k = m.talk;
+      if (k?.kind === 'hand' && (k.state === 'sent' || k.state === 'working') && !k.taskIds?.length && !held.has(k.id)) m.talk = { ...k, state: 'failed', doneAt: Date.now() };
+    }
     // Queued follow-ups left over from a previous launch stay visible in the tray, paused until you resume or send them.
     for (const q of this.data.queued || []) {
       if (q.kind === 'next' && !q.paused) q.paused = true;
@@ -459,6 +510,8 @@ export class Orchestrator {
   private nativeBg = new Map<string, string[]>();
   readonly workflows: Workflows;
   readonly routines: RoutineManager;
+  /** Watches folders, pages, Mail and Calendar for routines that start when something happens (life-triggers.ts). */
+  readonly life: LifeTriggers;
 
   get data() {
     return this.store.data;
@@ -564,6 +617,7 @@ export class Orchestrator {
     this.scheduleTimer = null;
     this.jobs.stopAll();
     this.checkIns.cancelAll();
+    this.life.stop();
     for (const a of this.aborts.values()) a.abort();
   }
 
@@ -822,6 +876,7 @@ export class Orchestrator {
     const files = this.files.resolve(p.id, attachments);
     if (!text.trim() && !files.length) throw new HttpError(400, 'Type a message first');
     if (this.seenIdempotencyKey(opts?.idempotencyKey)) return;
+    this.noticeRepeat(p, text);
     // Direct messages always surface the crew member in the active-chats sidebar.
     if (p.hiddenFromSidebar) delete p.hiddenFromSidebar;
     if (this.leadRunning(p)) {
@@ -850,6 +905,22 @@ export class Orchestrator {
       }
       await this.leadTurn(p, text + attachmentNote(files), files, undefined, [msg]);
     });
+  }
+
+  /**
+   * Learns from repeats: the owner's request is like two or more earlier ones to this crew member in the last 30 days
+   * and no skill covers it, so the lead's next turn gets a one-time note to offer saving the way of working as a
+   * skill. Each kind of request is pointed out once (Project.skillOffers).
+   */
+  private noticeRepeat(p: Project, text: string) {
+    if (!text.trim()) return;
+    const earlier = this.data.messages.filter((m) => m.projectId === p.id && m.role === 'user' && !m.taskId && !m.threadId).map((m) => ({ text: m.text, at: m.at }));
+    const { crew, shared } = this.skills.tree(p.id);
+    const r = repeatOf(text, earlier, [...crew, ...shared], p.skillOffers);
+    if (!r) return;
+    p.skillOffers = rememberOffer(p.skillOffers, r.words);
+    this.repeatNotes.set(p.id, repeatNote(r));
+    this.store.changed();
   }
 
   // ---------- messages waiting for an AI ----------
@@ -948,6 +1019,11 @@ export class Orchestrator {
       const h = held[i];
       this.unwait(h);
       this.store.changed();
+      // Work another crew handed over: a turn of its own, as when it first came.
+      if (h.talkId) {
+        await this.leadTurn(p, h.text, [], undefined, [], h);
+        continue;
+      }
       const from = this.data.tasks.find((t) => t.id === h.taskId);
       // Its task was deleted since: the lead hears it as news with its next turn.
       if (!from) p.pending.push(h.text);
@@ -972,6 +1048,8 @@ export class Orchestrator {
   /** Keeps a request a task passed on until the lead's AI can take it, with the block card saying why. */
   private holdHandoff(p: Project, h: HeldHandoff, b: AgentBlock) {
     (p.heldHandoffs ||= []).push(h);
+    // Work another crew handed over reads as sent (not working) while it waits.
+    if (h.talkId) this.setHand(h.talkId, { state: 'sent' });
     this.block(p, b);
   }
 
@@ -1056,6 +1134,8 @@ export class Orchestrator {
       p.leadStep = '';
       if (this.data.projects.includes(p)) this.addMessage({ projectId: p.id, role: 'system', text: 'It stopped: ' + (e as Error).message });
       this.handoffs.delete(p.id);
+      this.crewHands.delete(p.id);
+      if (held?.talkId) this.finishHand(held.talkId, undefined, 'it stopped: ' + (e as Error).message);
       this.store.changed();
     }
   }
@@ -1067,12 +1147,21 @@ export class Orchestrator {
     const again: HeldHandoff | undefined = held || (from ? { taskId: from.id, title: from.title, text, messageId: this.passedLine(from)?.id || '', at: Date.now() } : undefined);
     if (handoff) this.handoffs.set(p.id, handoff);
     else this.handoffs.delete(p.id);
+    // Work another crew handed over (hand_to_crew): the tasks this turn starts for it and what it says go back to them.
+    const hand: CrewHandTurn | undefined = held?.talkId ? { talkId: held.talkId, started: [], replies: [] } : undefined;
+    if (hand) {
+      this.crewHands.set(p.id, hand);
+      this.setHand(hand.talkId, { state: 'working' });
+    } else this.crewHands.delete(p.id);
     for (const m of delivered) m.delivery = 'read';
     p.leadBusy = true;
     p.leadStep = '';
     this.store.changed();
     const updates = p.pending.splice(0);
-    const prompt = updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text;
+    // The owner's request repeats earlier ones (noticeRepeat): told once, after their words.
+    const repeat = this.repeatNotes.get(p.id);
+    this.repeatNotes.delete(p.id);
+    const prompt = (updates.length ? '[updates]\n' + updates.map((u) => '- ' + u).join('\n') + '\n\n' + text : text) + (repeat ? '\n\n' + repeat : '');
     const computer = await this.computerFor(p).then((c) => c && this.browserGate(p, null, c)).catch(() => null);
     const abort = new AbortController();
     this.aborts.set('lead:' + p.id, abort);
@@ -1086,21 +1175,27 @@ export class Orchestrator {
     let answer = undefined as Message | undefined;
     const agent: AgentId = p.agent || 'claude';
     const switched = !!p.leadSessionId && (p.leadSessionAgent || 'claude') !== agent;
+    // Its session nears the size it is kept under and its AI doesn't summarise for the app: a new one from a recap.
+    const trim = !switched && !!p.leadSessionId && needsTrim(agent, 'lead', p.leadContext, p.leadModelWindow);
+    if (trim) delete p.leadContext;
     const by = this.stampOf(agent, p.model, p.effort);
+    run.run.by = by;
     const choices = await this.taskChoices();
-    const res = await this.runEngine({ projectId: p.id }, {
+    const system = leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects);
+    const req: TurnRequest = {
       role: 'lead',
       agent,
       agentKey: await this.agents?.key(agent),
-      prompt: switched ? this.recap(p.id, undefined, agent) + prompt : prompt,
+      prompt: switched || trim ? this.recap(p.id, undefined, agent, trim ? 'trim' : 'switch') + prompt : prompt,
       attachments: files,
-      sessionId: switched ? undefined : p.leadSessionId,
+      sessionId: switched || trim ? undefined : p.leadSessionId,
+      rulesSent: p.leadSessionRules,
       cwd: this.leadHome(p),
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
+      system,
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.handToCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: await this.secrets.get('claude'),
@@ -1119,19 +1214,21 @@ export class Orchestrator {
       onText: (t) => {
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
+        hand?.replies.push(answer);
         notes.text(answer);
         // The sidebar line waits for the answer: until a step or the turn's end, this may still be a progress note.
         if (canBeNote(t)) p.lastActivity = Date.now();
         else this.touch(p, t);
         p.leadStep = '';
       },
-      onStep: (s, tool) => {
+      onStep: (s, tool, id) => {
         const marked = notes.step(tool);
         if (answer?.progress) answer = undefined;
         p.leadStep = s;
         this.keepRunLast(run);
-        this.hinted(run, { projectId: p.id }, marked, () => run.step(s, tool));
+        this.hinted(run, { projectId: p.id }, marked, () => run.step(s, tool, id));
       },
+      onToolResult: (id, failed) => this.hinted(run, { projectId: p.id }, [], () => run.toolResult(id, failed)),
       onThinking: (s) => {
         this.keepRunLast(run);
         this.hinted(run, { projectId: p.id }, [], () => run.thinking(s));
@@ -1147,12 +1244,15 @@ export class Orchestrator {
       onContext: (n) => (p.leadContext = n),
       onWindow: (n) => (p.leadModelWindow = n),
       signal: abort.signal,
-    });
+    };
+    if (trim) req.onStep(TRIMMED, 'Compact');
+    const res = await this.runEngine({ projectId: p.id }, req);
     const halted = this.halted.get('lead:' + p.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     if (!halted && !res.error) this.quietIfOnlyStarted(p, before);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
+    p.leadSessionRules = rulesAfter(res, { sessionId: p.leadSessionId, rules: p.leadSessionRules }, system);
     if (res.sessionId) {
       p.leadSessionId = res.sessionId;
       p.leadSessionAgent = agent;
@@ -1164,11 +1264,13 @@ export class Orchestrator {
     else if (!res.error && !halted) this.agents?.signInWorked(agent);
     const limit = res.error && !halted && !signIn ? planLimit(res.error) : null;
     this.handoffs.delete(p.id);
+    this.crewHands.delete(p.id);
     if (handoff && !limit && !signIn) this.handoffDone(p, handoff);
-    if (handoff && signIn && again) {
+    if (hand && !limit && !signIn) this.handTurnDone(hand, halted ? 'it was stopped' : res.error);
+    if ((handoff || hand) && signIn && again) {
       // The request waits until you've signed in again (Try again) or run the lead on another AI.
       this.holdHandoff(p, again, { agent, why: 'signin' });
-    } else if (handoff && limit && again) {
+    } else if ((handoff || hand) && limit && again) {
       // Out of plan usage before it could act: the request waits and goes by itself at the reset, or on another AI.
       this.holdHandoff(p, again, { agent, why: 'limit', resetAt: limit.resetAt || this.usage?.limited(agent) });
     } else if (halted === 'stopped') {
@@ -1195,7 +1297,7 @@ export class Orchestrator {
     } else if (res.error && !halted) {
       // Turn failed: keep the message so Try again or switching to another AI resends it cleanly.
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
-      if (last && !handoff) {
+      if (last && !handoff && !hand) {
         last.waiting = true;
         last.delivery = 'queued';
         this.block(p, { agent, why: 'error', error: res.error });
@@ -1270,6 +1372,7 @@ export class Orchestrator {
           const asked = a.effort ? ALL_EFFORTS.find((e) => e.id === a.effort || e.label.toLowerCase() === String(a.effort).toLowerCase())?.id : undefined;
           const effortNote = asked && asked !== t.effort ? ` ${modelName(t.agent, t.model, this.modelsFor(t.agent || 'claude'))} doesn't offer ${effortLabel(asked as Effort)}, so it runs at ${effortLabel(t.effort)}: say so.` : '';
           h?.started.push(t);
+          this.handTask(p, t);
           return `Started "${t.title}" (${t.id}) on ${(t.agent || 'claude') === 'claude' ? '' : AGENTS[t.agent!].label + ' '}${modelName(t.agent, t.model, this.modelsFor(t.agent || 'claude'))}, ${effortLabel(t.effort)}.${att.ok.length ? ` Memory attached: ${att.ok.join(', ')}.` : ''}${att.missing.length ? ` Not in memory, left out: ${att.missing.join(', ')}.` : ''}${effortNote}`;
         },
       },
@@ -1289,6 +1392,8 @@ export class Orchestrator {
           const was = t.status;
           const h = this.handoffs.get(p.id);
           if (h?.task.id === t.id) h.sentBack = true;
+          // Work another crew handed over, sent on to a task it has: that task's summary goes back to them.
+          this.handTask(p, t);
           // Signed with the crew member's name, as the Mac shows it (older saved ones say "From the lead").
           this.sendTask(t.id, a.text, 'From ' + p.name);
           // Sent back to the task that passed the request on: you're in that task, so the lead chat needs no card.
@@ -1310,6 +1415,7 @@ export class Orchestrator {
       this.schedulePromptTool(p.id),
       ...this.routineTools(p),
       ...this.dataTools(p),
+      ...this.lifeTools(p),
       {
         name: 'open_task_pr',
         description: "Open a pull request for one of this project's tasks: saves its work, pushes its branch and opens a pull request per repo it changed, the same as the Open pull request button on the Review screen. Only when the owner asks. Returns the links. When the task's agent wrote no description, " + PR_TEXT_RULE[0].toLowerCase() + PR_TEXT_RULE.slice(1),
@@ -1865,30 +1971,37 @@ export class Orchestrator {
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
     const agent: AgentId = t.agent || 'claude';
     const switched = !!t.sessionId && (t.sessionAgent || 'claude') !== agent;
+    // Its session nears the size it is kept under and its AI doesn't summarise for the app: a new one from a handover.
+    const trim = !switched && !!t.sessionId && needsTrim(agent, 'task', t.context, t.modelWindow);
+    if (trim) delete t.context;
     const by = this.stampOf(agent, t.model, t.effort);
-    const handover = switched ? await this.handover(t, agent) : '';
-    const res = await this.runEngine({ projectId: t.projectId, taskId: t.id }, {
+    run.run.by = by;
+    const handover = switched || trim ? await this.handover(t, agent, trim ? 'trim' : 'switch') : '';
+    const system = taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects));
+    const req: TurnRequest = {
       role: 'task',
       agent,
       agentKey: await this.agents?.key(agent),
       writeRoots: this.writeRoots(t),
       prompt: handover + prompt,
       // If its program can't open the earlier session any more, the new one starts from a short recap and the list.
-      ...(!switched && t.sessionId ? { fallback: this.resumeRecap(t) } : {}),
+      ...(!switched && !trim && t.sessionId ? { fallback: this.resumeRecap(t) } : {}),
       attachments: files,
-      sessionId: switched ? undefined : t.sessionId,
+      sessionId: switched || trim ? undefined : t.sessionId,
+      rulesSent: t.sessionRules,
       cwd: t.dir,
       env: this.scratch.env(t.id),
       extraDirs: [...readOnly, ...this.ownFolders(t), ...t.worktrees.filter((w) => !w.removed && !w.merged).map((w) => w.path), ...this.uploadsDir(p.id)],
       model: t.model,
       effort: t.effort,
-      system: taskSystem(p, t, readOnly, this.memory.prompt(p.id, t), this.scratch.dir(t.id)) + this.skills.prompt(p.id) + (t.workflow ? workflowRules(t.workflow) : '') + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'task', computer) : '') + this.imageRules(p) + this.groupRulesFor(t, p) + (this.inCrewChat(t) && chatShape(p) === 'plain' ? plainTaskRules(p) : '') + this.groupAppLines(p, t) + (t.threadId ? '' : crewRules(p, this.data.projects)),
+      system,
       tools: [
         ...this.taskTools(t),
         this.artifactTool(p, { projectId: p.id, taskId: t.id, ...(this.groupOf(t) ? { groupId: this.groupOf(t)!.id } : {}) }, () => [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], true),
         ...(t.workflow ? this.workflowTools(t, computer?.egoTools ? null : computer) : []),
         ...(t.worktrees.some((w) => !w.inPlace) ? [this.openPrTool(t), this.mergeTool(t)] : []),
         ...this.dataTools(p, t),
+        ...this.lifeTools(p, t),
         ...this.imageTools(p, { projectId: p.id, taskId: t.id }, [...this.writeRoots(t), ...p.folders.map((f) => f.path)]),
         run.tool(),
         // Ego mode: crew drive Ego Lite with its own CLI through Bash, so no computer_ tools.
@@ -1925,7 +2038,7 @@ export class Orchestrator {
           this.cardShown.add(t.id);
         }
       },
-      onStep: (s, tool) => {
+      onStep: (s, tool, id) => {
         const marked = notes.step(tool);
         if (card && makesNotes(tool)) cardStale = true;
         if (last?.progress) last = undefined;
@@ -1937,15 +2050,20 @@ export class Orchestrator {
         t.updatedAt = Date.now();
         this.touch(p, t.title + ': ' + s, t);
         this.keepRunLast(run);
-        this.hinted(run, { projectId: t.projectId, taskId: t.id }, marked, () => run.step(s, tool));
+        this.hinted(run, { projectId: t.projectId, taskId: t.id }, marked, () => run.step(s, tool, id));
+      },
+      onToolResult: (id, failed, sure) => {
+        this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.toolResult(id, failed));
+        if (failed || sure !== false) this.checkEnded(id, !failed);
       },
       onThinking: (s) => {
         this.keepRunLast(run);
         this.hinted(run, { projectId: t.projectId, taskId: t.id }, [], () => run.thinking(s));
       },
-      onToolUse: (name, input) => {
+      onToolUse: (name, input, id) => {
         // An agent opening Finder, an app or a file from its shell: logged, so it can be told apart from the app's own.
         if (name === 'Bash') for (const o of shellOpens(String(input.command || ''))) logOpen('from an agent\'s shell', o, `task ${t.id} (${t.title})`);
+        if (name === 'Bash') this.sawCheck(t, String(input.command || ''), id);
         const bg = nativeBackground(name, input);
         if (bg) this.nativeBg.set(t.id, [...(this.nativeBg.get(t.id) || []), bg]);
       },
@@ -1962,12 +2080,17 @@ export class Orchestrator {
       // The CLI gave up on a call to the app while it waited on you: your answer has nowhere to go in this turn.
       onToolDropped: () => this.dropWaiter(t),
       signal: abort.signal,
-    });
+    };
+    if (trim) req.onStep(TRIMMED, 'Compact');
+    const res = await this.runEngine({ projectId: t.projectId, taskId: t.id }, req);
     const halted = this.halted.get(t.id);
     this.endRun(run, halted === 'stopped' || halted === 'interjected' ? 'stopped' : res.error ? 'failed' : undefined);
     this.aborts.delete('task:' + t.id);
+    // Shell checks whose result never came (engines that only say when one fails): they stay "ran".
+    for (const [id, key] of this.checkCalls) if (!id.startsWith('job:') && key.startsWith(t.id + '\n')) this.checkCalls.delete(id);
     this.dropWaiter(t, true);
     if (!halted && !res.error) this.agents?.signInWorked(agent);
+    t.sessionRules = rulesAfter(res, { sessionId: t.sessionId, rules: t.sessionRules }, system);
     if (res.sessionId) {
       t.sessionId = res.sessionId;
       t.sessionAgent = agent;
@@ -2178,7 +2301,7 @@ export class Orchestrator {
       else delete t.reopenedAt;
       if (t.settled.kind !== 'finished') t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
     }
-    if (t.status === 'done' || was?.settled) void this.removeCopies(t).then(() => this.store.changed());
+    if (t.status === 'done' || was?.settled) this.tidyCopies(t);
     this.store.changed();
   }
 
@@ -2485,11 +2608,14 @@ export class Orchestrator {
           }
           const prText = a.pr ? prTextOf(a.pr) : undefined;
           if (prText && !prTextGap(prText)) t.prText = prText;
-          this.finished.add(t.id);
           if (!a.resolve && !this.saidDone(t) && (await this.onlyAnswered(t))) {
+            this.finished.add(t.id);
             this.backToReady(t, this.askedAfterReady.get(t.id));
             return 'Nothing changed since the last time you finished, so the task stays as it was. Stop here.';
           }
+          // Changed code with no check seen: asked once to run the project's checks. The next finish goes through.
+          if (!a.nothing_to_merge && !a.resolve && !a.incomplete?.trim() && (await this.proofNudge(t))) return PROOF_NUDGE;
+          this.finished.add(t.id);
           await this.markReady(t, a.summary, a.notes || [], a.incomplete, a.nothing_to_merge === true, a.next_steps, a.quiet === true, a.resolve === true);
           if (t.status === 'done') return 'Resolved: there is nothing to merge, so the task is closed. Stop here.';
           return t.hasChanges === false && !t.report?.incomplete
@@ -2534,7 +2660,7 @@ export class Orchestrator {
               run: async (a: { bot: string; ask: string }) => this.askBot(t, a.bot, a.ask),
             } satisfies ToolSpec,
           ]
-        : [this.askCrewTool(this.store.project(t.projectId), { taskId: t.id })]),
+        : [this.askCrewTool(this.store.project(t.projectId), { taskId: t.id }), this.handToCrewTool(this.store.project(t.projectId), { taskId: t.id })]),
     ];
   }
 
@@ -2570,6 +2696,7 @@ export class Orchestrator {
             logDir: this.scratch.dir(t.id),
             maxMinutes: typeof a.max_minutes === 'number' ? a.max_minutes : undefined,
           });
+          this.sawCheck(t, command, 'job:' + job.id);
           return `Started background job "${job.label}" (${job.id}). You can end your turn now — when it exits, the app will wake you up with its exit code and output tail. Full log: ${job.logPath}`;
         },
       },
@@ -2611,6 +2738,9 @@ export class Orchestrator {
   /** Called when an app-managed background job exits: posts a system line and wakes the task up with the result. */
   private onJobExit(job: BackgroundJob) {
     const t = this.data.tasks.find((x) => x.id === job.taskId);
+    // A check run as a background job passed with exit code 0. A stopped one says nothing.
+    if (job.status === 'stopped') this.checkCalls.delete('job:' + job.id);
+    else this.checkEnded('job:' + job.id, job.status === 'done');
     if (!t) return;
     const sec = Math.max(1, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 1000));
     const dur = sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
@@ -2719,9 +2849,64 @@ export class Orchestrator {
     return t.worktrees.some((w) => !w.inPlace && !w.removed && !w.merged) ? this.appStep(t, 'Wrapping up', work) : work();
   }
 
+  /** A shell command or background job the task ran: kept as its latest check when it tests, typechecks, builds or lints. */
+  private sawCheck(t: Task, command: string, id?: string) {
+    const what = verifyCommand(command);
+    if (!what) return;
+    t.checked = { what, at: Date.now() };
+    if (id) this.checkCalls.set(id, t.id + '\n' + t.checked.at);
+    this.store.changed();
+  }
+
+  /** A check's command ended: its task's latest check says passed or failed, unless another check started since. */
+  private checkEnded(id: string, ok: boolean) {
+    const key = this.checkCalls.get(id);
+    if (!key) return;
+    this.checkCalls.delete(id);
+    const [taskId, at] = key.split('\n');
+    const t = this.data.tasks.find((x) => x.id === taskId);
+    if (!t?.checked || String(t.checked.at) !== at) return;
+    t.checked = { ...t.checked, ok };
+    // It finished while the check still ran (a background job): the Ready card's line follows.
+    if (t.report?.checked?.at === t.checked.at) t.report.checked = { ...t.checked };
+    this.store.changed();
+  }
+
+  /**
+   * Proof before done, by default: a task with no workflow that changed code in a repo, and ran no check since it last
+   * finished, is asked once to run the project's checks. True when finish should say so instead of marking it Ready.
+   */
+  private async proofNudge(t: Task): Promise<boolean> {
+    if (t.workflow || t.readOnly || !t.worktrees.length || this.proofAsked.has(t.id) || this.saidDone(t)) return false;
+    if (t.checked && t.checked.at > (t.readyAt ?? 0)) return false;
+    // Fixing failed CI (autofix): CI running again on the push is the proof.
+    if (this.prsOf(t).some((r) => r.autofix)) return false;
+    if (!(await this.changedCode(t))) return false;
+    this.proofAsked.add(t.id);
+    this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: PROOF_ASKED });
+    return true;
+  }
+
+  /** The task changed code (not only docs or pictures) in one of its repos, committed or not. */
+  private async changedCode(t: Task): Promise<boolean> {
+    for (const w of t.worktrees) {
+      if (w.removed || w.merged) continue;
+      try {
+        const base = w.inPlace ? w.baseCommit : await forkPoint(w.path, w.baseBranch, w.baseCommit);
+        if ((await workingChanges(w.path, base)).some((f) => isCodePath(f.path))) return true;
+      } catch {
+        // A copy git can't read says nothing either way: no nudge for it.
+      }
+    }
+    return false;
+  }
+
   private async markReady(t: Task, summary: string, notes: (string | { text?: string; path?: string })[], incomplete?: string, nothingToMerge = false, steps?: unknown, quiet = false, resolve = false) {
     // When it finished before: the owner's messages since then are change notes on that work.
     const before = t.readyAt;
+    // A new round of work may be asked to check again; the check run in this one goes on the Ready card.
+    this.proofAsked.delete(t.id);
+    const checked = t.checked && t.checked.at > (before ?? 0) && t.worktrees.length ? t.checked : undefined;
     let files = 0;
     const changed: { w: Worktree; files: ReviewFile[] }[] = [];
     // Each part of settling shows as the task's live line, so you see what the app does before it says Ready.
@@ -2769,7 +2954,7 @@ export class Orchestrator {
     t.question = undefined;
     t.updatedAt = Date.now();
     const kept = notes.map((x) => (typeof x === 'string' ? { text: x } : { text: String(x?.text || ''), path: x?.path })).filter((x) => x.text.trim());
-    t.report = { files: made, notes: kept.length, ...(incomplete?.trim() ? { incomplete: incomplete.trim() } : {}), ...(copied ? { addedToRepo: copied } : {}) };
+    t.report = { files: made, notes: kept.length, ...(incomplete?.trim() ? { incomplete: incomplete.trim() } : {}), ...(copied ? { addedToRepo: copied } : {}), ...(checked && t.hasChanges ? { checked: { ...checked } } : {}) };
     t.nextSteps = open ? this.openSteps(t, steps, made.length > 0) : this.checkSteps(t, steps, left, done || nothingToMerge);
     if (!t.nextSteps.length) delete t.nextSteps;
     const p = this.store.project(t.projectId);
@@ -2793,7 +2978,7 @@ export class Orchestrator {
       // Finished with nothing to merge: it stays Ready so you can find it and follow up, and resolves after its quiet days.
       // Its pull request was already merged (the agent merged it itself, e.g. with gh): that counts as merged.
       t.settled = { kind: this.prsOf(t).some((r) => r.state === 'merged') ? 'merged' : 'finished', at: Date.now() };
-      void this.removeCopies(t).then(() => this.store.changed());
+      this.tidyCopies(t);
     } else delete t.settled;
     t.status = 'ready';
     const said = replyText(t.summary);
@@ -2804,6 +2989,7 @@ export class Orchestrator {
     this.store.changed();
     this.checkScheduled();
     if (t.inPlace) this.startWaiting();
+    this.handProgress(t);
   }
 
   /**
@@ -3166,6 +3352,11 @@ export class Orchestrator {
       }
       const prompt = /^The app was closed/.test(q.text) ? 'The app was closed partway through your last turn, so it stopped. Continue where you stopped.' : q.text.startsWith(NO_OPTIONS_CARD) ? NO_OPTIONS_PROMPT : 'Continue where you stopped.';
       this.queueTurn(t, () => this.taskTurn(t, prompt, [], msg ? [msg] : []));
+    } else if (q.kind === 'question' && q.talkId) {
+      // The OK to hand work to another crew, after the turn that asked it ended: the app does what the owner said.
+      const card = this.handCard(q.talkId);
+      const said = card ? this.decideHand(card, saysYes(answer)) : 'That hand-over is gone.';
+      this.queueTurn(t, () => this.taskTurn(t, `Earlier you asked the owner's OK to hand work to the crew. That turn ended before the answer came. ${said}`, files, msg ? [msg] : []));
     } else if (q.kind === 'question') {
       // Nobody is waiting for this answer (the app was closed after the task asked, or the call that asked dropped):
       // it starts a new turn instead.
@@ -3211,6 +3402,15 @@ export class Orchestrator {
       this.markDone(t, (t.line || '').replace(/[.!]+$/, '').trim() || 'Marked resolved', true);
       return;
     }
+    this.resumeTask(t, text, files, [msg]);
+  }
+
+  /**
+   * A task that isn't running takes a new turn on text: a Ready or Resolved one gets its copy back first, as when you
+   * write to it. msgs are the chat messages that turn delivers.
+   */
+  private resumeTask(t: Task, text: string, files: AttachedFile[], msgs: Message[]) {
+    const w = this.waiters.get(t.id);
     if (t.settled && t.status === 'ready') {
       // A follow-up on merged or finished work: its copy comes back (a new branch from the latest base when its work
       // was merged) and the same session carries on. Only a question brings it back to how it was (backToReady).
@@ -3222,7 +3422,7 @@ export class Orchestrator {
       this.store.changed();
       this.queueTurn(t, async () => {
         const note = await this.reopen(t, true);
-        await this.taskTurn(t, note + text + attachmentNote(files), files, [msg]);
+        await this.taskTurn(t, note + text + attachmentNote(files), files, msgs);
       });
       return;
     }
@@ -3239,7 +3439,7 @@ export class Orchestrator {
       this.store.changed();
       this.queueTurn(t, async () => {
         const note = await this.reopen(t);
-        await this.taskTurn(t, note + text + attachmentNote(files), files, [msg]);
+        await this.taskTurn(t, note + text + attachmentNote(files), files, msgs);
       });
       return;
     }
@@ -3249,7 +3449,7 @@ export class Orchestrator {
     // A form you haven't sent stays open, so the task still needs you.
     if (t.question?.kind !== 'form') t.status = 'working';
     this.store.changed();
-    this.queueTurn(t, () => this.taskTurn(t, text + attachmentNote(files), files, [msg]));
+    this.queueTurn(t, () => this.taskTurn(t, text + attachmentNote(files), files, msgs));
   }
 
   /**
@@ -4534,7 +4734,7 @@ export class Orchestrator {
    */
   private settle(t: Task, kind: 'merged' | 'closed', how: string) {
     if (t.status === 'done' || t.settled?.kind === kind) return;
-    void this.removeCopies(t).then(() => this.store.changed());
+    this.tidyCopies(t);
     const now = Date.now();
     t.status = 'ready';
     t.settled = { kind, at: now };
@@ -4592,7 +4792,7 @@ export class Orchestrator {
 
   /** finished: it became Done by finishing (nothing to merge), so its next steps stay. Merged or closed, they're moot. */
   private markDone(t: Task, how: string, finished = false, quiet = false) {
-    void this.removeCopies(t).then(() => this.store.changed());
+    this.tidyCopies(t);
     // Its temporary files go too, once a turn that is still ending has ended. Reopened, it gets a fresh scratch folder.
     void (this.chains.get('task:' + t.id) || Promise.resolve()).then(() => t.status === 'done' && this.removeScratch(t));
     t.status = 'done';
@@ -4622,6 +4822,12 @@ export class Orchestrator {
     this.checkScheduled();
     this.startWaiting();
     if (t.threadId) this.settleThread(t.threadId);
+    this.handProgress(t);
+  }
+
+  /** removeCopies in the background. It still runs git (saving work, removing the copy), so idle() waits for it. */
+  private tidyCopies(t: Task) {
+    void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
   }
 
   /** A task ended: its copies go, after its work is saved on its branch. Merged branches go too, unless you keep them. */
@@ -5299,6 +5505,31 @@ export class Orchestrator {
     };
   }
 
+  /**
+   * Bots (personal crews): read_statement for statements the owner gave, and on a Mac its Calendar, Reminders, Notes
+   * and Contacts (mac-apps.ts). A task asks the owner before changing those apps; the lead can't ask, so it only reads.
+   */
+  private lifeTools(p: Project, t?: Task): ToolSpec[] {
+    if (p.kind !== 'bot') return [];
+    const roots = () => [...(t ? this.writeRoots(t) : [this.leadHome(p)]), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)];
+    return [readStatementTool(roots), ...macAppTools({ osa: this.osa, platform: this.platform, confirm: t ? this.macConfirm(t) : undefined })];
+  }
+
+  /** The owner's OK before a crew changes one of the Mac's apps, as a permission card. "Allow for this task" covers that app's changes until the task ends. */
+  private macConfirm(t: Task): MacConfirm {
+    return async (key, text, detail) => {
+      if (t.allowedTools?.includes(key)) return true;
+      const answer = await this.ask(t, { kind: 'permission', text, options: ['Allow', ALLOW_FOR_TASK, 'Deny'], ...(detail ? { detail } : {}) });
+      if (answer.startsWith(OWNER_REPLY_PREFIX)) return 'The owner did not allow that and replied instead: ' + answer.slice(OWNER_REPLY_PREFIX.length);
+      if (answer === ALLOW_FOR_TASK) {
+        (t.allowedTools ||= []).push(key);
+        this.store.changed();
+        return true;
+      }
+      return answer === 'Allow' ? true : "The owner said no, so nothing changed. Don't try again unless they ask.";
+    };
+  }
+
   private dataTools(p: Project, t?: Task): ToolSpec[] {
     return this.dataStores.tools(
       p,
@@ -5682,6 +5913,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         console.error('[routine]', item.routine.id, e);
       });
     }
+    void this.life.tick(now).catch((e) => console.error('[life-trigger]', e));
   }
 
   /** Runs a routine immediately (manual "Run now" button), bypassing schedule and quota guards. */
@@ -5736,6 +5968,26 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return t;
   }
 
+  /**
+   * Whether a crew may watch this folder: it is one of the crew's folders (or inside one), or the owner named it in
+   * this chat lately (its name or path in one of their last messages), so a crew never picks a folder by itself.
+   */
+  private ownerNamedFolder(p: Project, abs: string): boolean {
+    const inside = (dir: string) => {
+      const rel = path.relative(dir, abs);
+      return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    if (p.folders.some((f) => inside(f.path))) return true;
+    const name = path.basename(abs).toLowerCase();
+    const home = os.homedir();
+    const spellings = [abs.toLowerCase(), name, ...(abs.startsWith(home + path.sep) ? ['~' + abs.slice(home.length).toLowerCase()] : [])].filter((s) => s.length >= 3);
+    const said = this.data.messages.filter((m) => m.projectId === p.id && !m.taskId && m.role === 'user').slice(-30);
+    return said.some((m) => {
+      const text = m.text.toLowerCase();
+      return spellings.some((s) => text.includes(s));
+    });
+  }
+
   private routineTools(p: Project): ToolSpec[] {
     const scheduleShape = {
       kind: z.enum(['daily', 'weekdays', 'weekly', 'monthly', 'interval']).describe('Recurrence kind'),
@@ -5763,54 +6015,116 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       ...(a.every_minutes !== undefined ? { everyMinutes: a.every_minutes } : {}),
       ...(a.timezone ? { timezone: a.timezone } : {}),
     });
+    const triggerShape = z
+      .object({
+        kind: z
+          .enum(['schedule', 'folder', 'page', 'email', 'calendar'])
+          .describe('folder: a new file lands in a folder. page: a web page changes, or a number on it crosses a line. email: a new email in Apple Mail matches. calendar: an event starts soon. schedule: back to the schedule.'),
+        path: z.string().optional().describe(`folder: the folder, e.g. ~/Downloads. One of this crew's folders, or one the owner named to you. Only files landing at its top level count. macOS may ask the owner once to let Surfers see it.`),
+        match: z.string().optional().describe('folder: only files whose name contains this or fits it, e.g. "statement" or "*.pdf". calendar: only events whose title contains this.'),
+        url: z.string().optional().describe('page: the web address to watch'),
+        find: z.string().optional().describe('page: text next to the part to watch, e.g. "Price" or "In stock", or a /regex/ whose first group is the number. Leave out to watch the whole page (or its first price, with below/above).'),
+        below: z.number().optional().describe('page: start when the number drops below this'),
+        above: z.number().optional().describe('page: start when the number rises above this'),
+        every_minutes: z.number().int().optional().describe('page: check every N minutes (15 to 1440, default 30). email: every N minutes (5 to 1440, default 5).'),
+        from: z.string().optional().describe('email: words in the sender, e.g. "dbs.com" or "Jane"'),
+        subject: z.string().optional().describe('email: words in the subject'),
+        contains: z.string().optional().describe('email: words in the subject, sender or text'),
+        minutes_before: z.number().int().optional().describe('calendar: start this many minutes before an event (1 to 1440, default 15)'),
+        calendar: z.string().optional().describe('calendar: only events on the calendar with this name'),
+      })
+      .describe(
+        `What starts the routine instead of a clock. Email reads the accounts set up in Apple Mail on this ${MAC} (no sign-in; only while Mail is open); calendar reads Apple Calendar. Each happening starts one run (at most 20 a day); a run waits while the last one is still open.`,
+      );
+    type TriggerArgs = z.infer<typeof triggerShape>;
+    const toTrigger = (a?: TriggerArgs): RoutineTrigger | undefined => {
+      if (!a) return undefined;
+      if (a.kind === 'schedule') return { kind: 'schedule' };
+      if (a.kind === 'folder') {
+        if (!a.path?.trim()) throw new Error('Say which folder to watch (path).');
+        const abs = expandFolder(a.path);
+        if (!this.ownerNamedFolder(p, abs)) {
+          throw new Error(`${abs} isn't one of this crew's folders and the owner hasn't named it in this chat. Ask the owner which folder to watch, then try again.`);
+        }
+        return { kind: 'folder', path: abs, ...(a.match ? { match: a.match } : {}) };
+      }
+      if (a.kind === 'page') {
+        return { kind: 'page', url: a.url || '', ...(a.find ? { find: a.find } : {}), ...(a.below !== undefined ? { below: a.below } : {}), ...(a.above !== undefined ? { above: a.above } : {}), ...(a.every_minutes !== undefined ? { everyMinutes: a.every_minutes } : {}) };
+      }
+      if (a.kind === 'email') {
+        return { kind: 'email', ...(a.from ? { from: a.from } : {}), ...(a.subject ? { subject: a.subject } : {}), ...(a.contains ? { contains: a.contains } : {}), ...(a.every_minutes !== undefined ? { everyMinutes: a.every_minutes } : {}) };
+      }
+      return { kind: 'calendar', minutesBefore: a.minutes_before ?? 15, ...(a.calendar ? { calendar: a.calendar } : {}), ...(a.match ? { match: a.match } : {}) };
+    };
+    const watchNote = (t: RoutineLifeTrigger): string =>
+      t.kind === 'folder'
+        ? 'Watching now; files already there don\'t count.'
+        : t.kind === 'page'
+          ? `First check now, then every ${t.everyMinutes || 30} minutes.`
+          : t.kind === 'email'
+            ? 'Emails already in the inbox don\'t count. Mail must be open on this ' + MAC + '; macOS may ask the owner once to let Surfers read Mail.'
+            : 'macOS may ask the owner once to let Surfers read Calendar.';
+    const statusOf = (r: Routine): string => {
+      if (!r.enabled) return `Paused${r.pausedReason ? ` (${r.pausedReason})` : ''}`;
+      if (r.trigger && r.trigger.kind !== 'schedule') {
+        const err = this.life.stateOf(r.id)?.lastError;
+        return err ? `Listening (last check failed: ${err})` : 'Listening';
+      }
+      return `Active (next: ${formatNextRun(r.nextRunAt)})`;
+    };
 
     return [
       {
         name: 'create_routine',
         description:
-          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a quiet Routine status line in the chat.',
+          'Create a routine for this bot or project. It runs on a schedule (every weekday at 9am, every Monday at 10am, every 4 hours), or starts when something happens (give trigger instead of schedule): a new file lands in a folder ("when a bank statement lands in Downloads, file it"), a web page changes or a price on it crosses a line ("tell me when this drops below 300"), an email matching a search arrives in Apple Mail ("when an email from my bank arrives…"), or a calendar event is about to start. Each run starts an isolated task with its own clean context; for a trigger, what happened (the file path, old → new value, the email) comes first in its brief. Set it up yourself from what the owner said; do not send them to Settings. Shows a quiet Routine status line in the chat.',
         shape: {
           name: z.string().describe('Short plain title, e.g. "Daily Staff iOS job search"'),
-          prompt: z.string().describe('Clear instructions for what each scheduled run should do'),
-          schedule: z.object(scheduleShape),
+          prompt: z.string().describe('Clear instructions for what each run should do'),
+          schedule: z.object(scheduleShape).optional().describe('When it runs on a clock. Leave out when it starts on a trigger.'),
+          trigger: triggerShape.optional(),
           notify: z.enum(['changes', 'always', 'needs_only']).optional().describe('changes (default: quiet when nothing new), always (briefings), or needs_only'),
           missed_policy: z.enum(['catch_up', 'skip']).optional().describe('catch_up (run once on wake within 12h) or skip (default for intervals)'),
           read_only: z.boolean().optional().describe('True to lock runs of this routine to safe/read-only commands'),
         },
         run: async (a) => {
+          const trigger = toTrigger(a.trigger);
+          if (!a.schedule && !trigger) return 'Give a schedule, or a trigger saying what starts it.';
           const r = this.routines.create({
             projectId: p.id,
             name: a.name,
             prompt: a.prompt,
-            schedule: toSchedule(a.schedule),
+            ...(a.schedule ? { schedule: toSchedule(a.schedule) } : {}),
+            ...(trigger ? { trigger } : {}),
             notify: a.notify as RoutineNotifyMode | undefined,
             missedPolicy: a.missed_policy as RoutineMissedPolicy | undefined,
             readOnly: a.read_only,
           });
           this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatTrigger(r)}`, routine: { routineId: r.id, action: 'created' } });
-          return `Created routine "${r.name}" (${r.id}): ${formatTrigger(r)}.${r.nextRunAt ? ` Next run: ${formatNextRun(r.nextRunAt)}.` : ''}`;
+          return `Created routine "${r.name}" (${r.id}): ${formatTrigger(r)}.${isLifeTrigger(r.trigger) ? ` ${watchNote(r.trigger)}` : r.nextRunAt ? ` Next run: ${formatNextRun(r.nextRunAt)}.` : ''}`;
         },
       },
       {
         name: 'list_routines',
-        description: 'List all routines belonging to this bot or project, with their schedule, status, and next run.',
+        description: 'List all routines belonging to this bot or project, with their schedule or trigger, status, and next run.',
         shape: {},
         run: async () => {
           const list = this.routines.list(p.id);
           if (!list.length) return 'No routines set up yet.';
           return list
-            .map((r) => `${r.id} · ${r.name} · ${formatSchedule(r.schedule)} · ${r.enabled ? `Active (next: ${formatNextRun(r.nextRunAt)})` : `Paused${r.pausedReason ? ` (${r.pausedReason})` : ''}`}`)
+            .map((r) => `${r.id} · ${r.name} · ${formatTrigger(r)} · ${statusOf(r)}`)
             .join('\n');
         },
       },
       {
         name: 'update_routine',
-        description: 'Update an existing routine: rename it, change its prompt or schedule, pause or resume it, or adjust notifications.',
+        description: 'Update an existing routine: rename it, change its prompt, schedule or trigger (trigger kind "schedule" goes back to the schedule), pause or resume it, or adjust notifications.',
         shape: {
           routine_id: z.string().describe('The routine id from list_routines'),
           name: z.string().optional(),
           prompt: z.string().optional(),
           schedule: z.object(scheduleShape).optional(),
+          trigger: triggerShape.optional(),
           enabled: z.boolean().optional().describe('false to pause, true to resume'),
           notify: z.enum(['changes', 'always', 'needs_only']).optional(),
           missed_policy: z.enum(['catch_up', 'skip']).optional(),
@@ -5820,18 +6134,20 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           const existing = this.routines.get(a.routine_id);
           if (existing.projectId !== p.id) throw new Error('That routine belongs to another project');
           const wasEnabled = existing.enabled;
+          const trigger = toTrigger(a.trigger);
           const r = this.routines.update(a.routine_id, {
             ...(a.name !== undefined ? { name: a.name } : {}),
             ...(a.prompt !== undefined ? { prompt: a.prompt } : {}),
             ...(a.schedule ? { schedule: toSchedule(a.schedule) } : {}),
+            ...(trigger ? { trigger } : {}),
             ...(a.enabled !== undefined ? { enabled: a.enabled } : {}),
             ...(a.notify ? { notify: a.notify as RoutineNotifyMode } : {}),
             ...(a.missed_policy ? { missedPolicy: a.missed_policy as RoutineMissedPolicy } : {}),
             ...(a.read_only !== undefined ? { readOnly: a.read_only } : {}),
           });
           const action = a.enabled === false && wasEnabled ? 'paused' : a.enabled === true && !wasEnabled ? 'resumed' : 'updated';
-          this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatSchedule(r.schedule)}`, routine: { routineId: r.id, action } });
-          return `Updated routine "${r.name}" (${r.id}): ${formatSchedule(r.schedule)} · ${r.enabled ? `Active (next: ${formatNextRun(r.nextRunAt)})` : 'Paused'}.`;
+          this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatTrigger(r)}`, routine: { routineId: r.id, action } });
+          return `Updated routine "${r.name}" (${r.id}): ${formatTrigger(r)} · ${statusOf(r)}.`;
         },
       },
       {
@@ -5868,12 +6184,18 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   }
 
   /** One crew asks another: both chats get the talk, the asked bot answers in one turn, the answer goes back as the tool's result. */
-  private async askCrew(asker: Project, where: { taskId?: string }, name: string, question: string): Promise<string> {
+  /** The crew member a bot named (exactly, or by the start of its name), or why there is none. */
+  private crewNamed(asker: Project, name: string): Project | string {
     const norm = (x: string) => x.toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
     const want = norm(String(name || '').replace(/^@/, ''));
     const others = this.data.projects.filter((b) => b.id !== asker.id);
     const target = want ? this.data.projects.find((b) => norm(b.name) === want) || others.find((b) => norm(b.name).startsWith(want)) : undefined;
-    if (!target) return `No bot called "${name}" in the crew. The crew: ${others.map((b) => b.name).join(', ') || 'nobody else yet'}.`;
+    return target || `No bot called "${name}" in the crew. The crew: ${others.map((b) => b.name).join(', ') || 'nobody else yet'}.`;
+  }
+
+  private async askCrew(asker: Project, where: { taskId?: string }, name: string, question: string): Promise<string> {
+    const target = this.crewNamed(asker, name);
+    if (typeof target === 'string') return target;
     if (target.id === asker.id) return 'That is you. Answer it yourself.';
     const ask = String(question || '').trim();
     if (!ask) return 'Say what you want to know.';
@@ -5955,6 +6277,236 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       size += line.length;
     }
     return lines.join('\n');
+  }
+
+  // ---------- crew hand-offs ----------
+  //
+  // A bot hands real work to another bot (hand_to_crew), from its chat or a task. Unless your latest message asked
+  // for it, you OK it first: a card in a bot chat, a question in a task. Then the other bot's lead gets a turn with the
+  // request (waiting, like a task's hand_to_lead, while its AI can't take one), works in its own chat, and its reply
+  // or its tasks' summaries go back to the bot that asked, which carries on. One talk card in each chat shows how it goes.
+
+  private handToCrewTool(p: Project, where: { taskId?: string }): ToolSpec {
+    return {
+      name: 'hand_to_crew',
+      description:
+        "Hand real work to another bot in the owner's crew when it is their job, not yours (like jobs you found, for the bot that applies to them). Not for questions: use ask_crew for those. They work on it in their own chat, and their result comes back to you here as a message from the app when it is done. The owner OKs it first, unless their latest message asked for exactly this. Don't hand back work that was handed to you.",
+      shape: {
+        bot: z.string().describe('Their name, as listed under "Your crew"'),
+        request: z.string().describe("The work, with everything they need: they can't see this chat. Like \"Apply to these 3 jobs with the owner's resume (in your files): 1. iOS Engineer at Acme, https://… 2. …\""),
+      },
+      run: async (a: { bot: string; request: string }) => this.handToCrew(p, where, a.bot, a.request),
+    };
+  }
+
+  /** hand_to_crew: checks, the owner's OK (or their message that already asked for it), then the work goes. */
+  private async handToCrew(asker: Project, where: { taskId?: string }, name: string, request: string): Promise<string> {
+    const target = this.crewNamed(asker, name);
+    if (typeof target === 'string') return target;
+    if (target.id === asker.id) return 'That is you. Do it yourself.';
+    const ask = String(request || '').trim();
+    if (!ask) return 'Say what you want them to do.';
+    // Work handed to this bot (or to the task it started for it): handing it on to anyone it came through goes round in a circle.
+    const parent = this.handParent(asker, where);
+    const chain = [...(parent?.chain || []), asker.id];
+    if (chain.includes(target.id))
+      return `Not handed: this work came to you from ${parent?.fromName || target.name}, and handing it to ${target.name} goes round in a circle. Do it yourself, or say in one line what is missing; your reply goes back by itself.`;
+    const here = (m: Message) => m.projectId === asker.id && (m.taskId || undefined) === where.taskId && m.talk?.kind === 'hand' && m.talk.side === 'asker';
+    const mine = this.data.messages.filter(here);
+    const open = mine.find((m) => m.talk!.state === 'waiting' && m.talk!.toId === target.id);
+    const okd = !parent && this.ownerAskedHand(asker, where, target, open);
+    if (open) {
+      if (!okd) return `The card asking the owner's OK to hand this to ${target.name} is already waiting. End your turn; you hear back here.`;
+      // They said yes in words: the waiting card goes, with the newer request.
+      open.talk = { ...open.talk!, ask };
+      return this.decideHand(open, true);
+    }
+    const since = Date.now() - CREW_ASK_WINDOW;
+    const recent = mine.filter((m) => m.at > since).length;
+    if (recent >= CREW_HAND_LIMIT) return `You handed work to the crew ${recent} times here in the last half hour. Do it yourself, or ask the owner.`;
+    const talk: CrewTalk = { id: newId('talk'), kind: 'hand', side: 'asker', fromId: asker.id, fromName: asker.name, toId: target.id, toName: target.name, ask, state: 'waiting', chain };
+    const card = this.addMessage({ projectId: asker.id, ...(where.taskId ? { taskId: where.taskId } : {}), role: 'talk', text: `Handed to ${target.name}: ${ask}`, talk });
+    if (okd) return this.decideHand(card, true);
+    if (where.taskId) {
+      // In a task: the usual question card, and the call waits for the answer.
+      const t = this.store.task(where.taskId);
+      const answer = await this.ask(t, { kind: 'question', text: `Hand this to ${target.name}? ${clip(ask.replace(/\s+/g, ' '), 300)}`, options: [SEND_IT, NOT_NOW], talkId: talk.id });
+      if (answer === NO_ANSWER) return `The owner hasn't answered yet. End your turn; what they say about handing it to ${target.name} comes back to you.`;
+      return card.talk?.state === 'waiting' ? this.decideHand(card, saysYes(answer)) : this.handWords(card);
+    }
+    this.touch(asker, `Wants to hand work to ${target.name}`);
+    this.store.changed();
+    return `The owner sees a card asking their OK to hand this to ${target.name}. End your turn with one short line saying so. You hear back here when ${target.name} is done, or if the owner says not now.`;
+  }
+
+  /** The talk of work handed to this bot that this lead turn (or this task, started for it) works on. */
+  private handParent(asker: Project, where: { taskId?: string }): CrewTalk | undefined {
+    const turn = where.taskId ? undefined : this.crewHands.get(asker.id);
+    for (const m of this.data.messages) {
+      const k = m.talk;
+      if (k?.kind !== 'hand' || k.side !== 'asked' || m.projectId !== asker.id) continue;
+      if (turn ? k.id === turn.talkId : !!where.taskId && !!k.taskIds?.includes(where.taskId)) return k;
+    }
+    return undefined;
+  }
+
+  /**
+   * The owner already asked for this: their latest message in this chat names the other bot (one hand-off per
+   * message), or says yes after the card that waits for their OK.
+   */
+  private ownerAskedHand(asker: Project, where: { taskId?: string }, target: Project, open?: Message): boolean {
+    let last: Message | undefined;
+    for (let i = this.data.messages.length - 1; i >= 0 && !last; i--) {
+      const m = this.data.messages[i];
+      // In a task, a lead's message_task is signed "From <name>: ", never the owner's.
+      if (m.projectId === asker.id && (m.taskId || undefined) === where.taskId && !m.threadId && m.role === 'user' && !/^From [^:]{1,80}: /.test(m.text)) last = m;
+    }
+    if (!last) return false;
+    if (open) return last.at >= open.at && saysYes(last.text);
+    const esc = target.name.replace(/[-_\s]+/g, ' ').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[-_\\s]+');
+    if (!new RegExp(`(^|[^\\p{L}\\p{N}])@?${esc}($|[^\\p{L}\\p{N}])`, 'iu').test(last.text)) return false;
+    return !this.data.messages.some((m) => m.talk?.kind === 'hand' && m.talk.side === 'asker' && m.talk.toId === target.id && m.projectId === asker.id && (m.taskId || undefined) === where.taskId && m.at >= last!.at);
+  }
+
+  /** The card in the asking chat for a hand-off. */
+  private handCard(talkId: string): Message | undefined {
+    return this.data.messages.find((m) => m.talk?.id === talkId && m.talk.side === 'asker');
+  }
+
+  /** Both cards of one hand-off change together. */
+  private setHand(talkId: string, patch: Partial<CrewTalk>) {
+    for (const m of this.data.messages) if (m.talk?.id === talkId) m.talk = { ...m.talk, ...patch };
+    this.store.changed();
+  }
+
+  /** What the asking bot hears about a hand-off that was already decided. */
+  private handWords(card: Message): string {
+    const k = card.talk!;
+    return k.state === 'declined' ? `The owner said not now to handing it to ${k.toName}. Carry on without it.` : `Handed to ${k.toName}. Their result comes back to you here when it is done.`;
+  }
+
+  /**
+   * Send it / Not now on a hand-off card, from a bot chat (Mac or phone). In a task, the card's question is answered
+   * the usual way, so the call that waits on it hears.
+   */
+  answerHand(messageId: string, send: boolean): Message {
+    const card = this.data.messages.find((m) => m.id === messageId && m.talk?.kind === 'hand' && m.talk.side === 'asker');
+    if (!card?.talk) throw new HttpError(404, 'No such card');
+    if (card.talk.state !== 'waiting') throw new HttpError(409, 'Already answered');
+    const t = card.taskId ? this.data.tasks.find((x) => x.id === card.taskId) : undefined;
+    if (t?.question?.talkId === card.talk.id) this.answer(t.id, t.question.id, send ? SEND_IT : NOT_NOW);
+    else this.decideHand(card, send);
+    return card;
+  }
+
+  /** The owner's answer on a hand-off: it goes to the other bot, or not. Returns what the asking bot is told. */
+  private decideHand(card: Message, send: boolean): string {
+    const k = card.talk!;
+    if (k.state !== 'waiting') return this.handWords(card);
+    const asker = this.data.projects.find((p) => p.id === card.projectId);
+    if (!send) {
+      this.setHand(k.id, { state: 'declined', doneAt: Date.now() });
+      // A bot chat's turn ended when it asked: it hears with its next one.
+      if (asker && !card.taskId) asker.pending.push(`The owner said not now to handing "${clip(k.ask, 80)}" to ${k.toName}.`);
+      return this.handWords(card);
+    }
+    const target = this.data.projects.find((p) => p.id === k.toId);
+    if (!target) {
+      this.setHand(k.id, { state: 'failed', doneAt: Date.now() });
+      return `${k.toName} is no longer in the crew. Do it yourself, or tell the owner.`;
+    }
+    this.setHand(k.id, { state: 'sent' });
+    // Quiet in their chat, like a question from the crew: it never counts as unread.
+    const theirs = this.addMessage({ projectId: target.id, role: 'talk', text: `${k.fromName} handed over: ${k.ask}`, talk: { ...card.talk!, side: 'asked' } });
+    const held: HeldHandoff = { taskId: card.taskId || '', title: k.fromName, text: crewHandMessage({ name: k.fromName }, k.ask), messageId: theirs.id, at: Date.now(), talkId: k.id };
+    this.queue('lead:' + target.id, async () => {
+      if (!this.data.projects.includes(target)) return this.finishHand(k.id, undefined, `${k.toName} was removed`);
+      // Its AI can't take turns now (out of usage, signed out): the work waits with the usual card, and goes by itself when it can.
+      const b = await this.leadCant(target);
+      if (b) return this.holdHandoff(target, held, b);
+      if (target.heldHandoffs?.length) {
+        target.heldHandoffs.push(held);
+        return this.release(target);
+      }
+      await this.leadTurn(target, held.text, [], undefined, [], held);
+    });
+    this.store.changed();
+    const agent: AgentId = target.agent || 'claude';
+    const until = this.usage?.limited(agent);
+    const wall = until ? ` (${AGENTS[agent].label}, the AI ${k.toName} runs on, is out of usage until ${resetLabel(until)}, so it starts then)` : '';
+    return `Handed to ${k.toName}${wall}. Tell the owner in one line, then carry on with your own work, or end your turn if you have none. Their result comes back to you here when it is done; don't wait for it or hand it again.`;
+  }
+
+  /**
+   * The lead's turn on handed work started a task for it, or sent it to one: noted on the talk right away, so that
+   * task can't hand it back round in a circle, and its summary is the result.
+   */
+  private handTask(p: Project, t: Task) {
+    const ch = this.crewHands.get(p.id);
+    if (!ch || ch.started.includes(t)) return;
+    ch.started.push(t);
+    this.setHand(ch.talkId, { taskIds: [...new Set([...(this.handCard(ch.talkId)?.talk?.taskIds || []), t.id])] });
+  }
+
+  /** The other bot's turn on handed work ended: its tasks carry on with it, or what it said is the result. */
+  private handTurnDone(hand: CrewHandTurn, why?: string) {
+    const card = this.handCard(hand.talkId);
+    if (!card?.talk || !['sent', 'working'].includes(card.talk.state)) return;
+    if (hand.started.length) {
+      // A task it sent the work to may be finished already.
+      for (const t of hand.started) if (t.status === 'ready' || t.status === 'done') this.handProgress(t);
+      return;
+    }
+    const said = hand.replies.filter((m) => !m.progress && m.text.trim()).map((m) => m.text.trim()).join('\n\n');
+    if (said) this.finishHand(hand.talkId, said);
+    else this.finishHand(hand.talkId, undefined, why || 'it said nothing');
+  }
+
+  /** A task finished: work handed over that it carried is done once all of its tasks are. */
+  private handProgress(t: Task) {
+    for (const m of this.data.messages) {
+      const k = m.talk;
+      if (k?.kind !== 'hand' || k.side !== 'asker' || k.state !== 'working' || !k.taskIds?.includes(t.id)) continue;
+      const tasks = k.taskIds.map((id) => this.data.tasks.find((x) => x.id === id)).filter((x): x is Task => !!x);
+      if (tasks.some((x) => x.status !== 'ready' && x.status !== 'done')) continue;
+      this.finishHand(k.id, tasks.map((x) => (tasks.length > 1 ? `${x.title}: ` : '') + (x.summary || x.line || 'Finished')).join('\n'));
+    }
+  }
+
+  /** Handed work is over: both cards say how, and the bot that handed it hears the result and carries on. */
+  private finishHand(talkId: string, result?: string, why?: string) {
+    const card = this.handCard(talkId);
+    const k = card?.talk;
+    if (!card || !k || ['done', 'failed', 'declined'].includes(k.state)) return;
+    const what = `the work you handed over ("${clip(k.ask.replace(/\s+/g, ' '), 100)}")`;
+    if (result !== undefined) this.setHand(talkId, { state: 'done', answer: result.slice(0, 4000), doneAt: Date.now() });
+    else this.setHand(talkId, { state: 'failed', doneAt: Date.now() });
+    const notice = result !== undefined ? `${k.toName} finished ${what}. Their result:\n${result.slice(0, 4000)}` : `${k.toName} couldn't finish ${what}${why ? ': ' + why : ''}.`;
+    const asker = this.data.projects.find((p) => p.id === card.projectId);
+    if (!asker) return;
+    if (card.taskId) {
+      const t = this.data.tasks.find((x) => x.id === card.taskId);
+      if (t) this.tellTask(t, notice);
+      return;
+    }
+    // A bot chat gets a turn of its own, unless its AI can't take one now: then it hears with its next.
+    this.queueLead(asker, async () => {
+      if (!this.data.projects.includes(asker)) return;
+      if (await this.leadCant(asker)) return void asker.pending.push(notice);
+      await this.leadTurn(asker, `[from the app] ${notice}\nCarry on with it, and tell the owner what came back in a few words.`);
+    });
+  }
+
+  /** A [from the app] notice for a task, with a turn to read it: after the turn under way, or a new one (reopening it if it finished). */
+  private tellTask(t: Task, notice: string) {
+    (t.notices ||= []).push(notice);
+    this.store.changed();
+    const prompt = 'What you handed to the crew came back (above). Carry on with it.';
+    const wake = () => {
+      if (this.data.tasks.includes(t) && t.notices?.includes(notice) && !this.running(t)) this.resumeTask(t, prompt, [], []);
+    };
+    if (this.running(t)) void (this.chains.get('task:' + t.id) || Promise.resolve()).then(wake);
+    else wake();
   }
 
   // ---------- groups ----------
@@ -6322,6 +6874,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       fs.mkdirSync(dir, { recursive: true });
       const abort = new AbortController();
       this.aborts.set(key, abort);
+      const system = coordSystem(g, members);
       const res = await this.runEngine({ projectId: g.id }, {
         role: 'lead',
         agent,
@@ -6329,11 +6882,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         prompt,
         attachments: [],
         sessionId: th.coordSessionId,
+        rulesSent: th.coordSessionRules,
         cwd: dir,
         extraDirs: [],
         model: pick.model,
         effort: pick.effort,
-        system: coordSystem(g, members),
+        system,
         tools: this.coordTools(g, th, routed),
         disallowedTools: [],
         mcpServers: {},
@@ -6351,6 +6905,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         },
         signal: abort.signal,
       });
+      th.coordSessionRules = rulesAfter(res, { sessionId: th.coordSessionId, rules: th.coordSessionRules }, system);
       if (res.sessionId) th.coordSessionId = res.sessionId;
       const halted = this.halted.get(key);
       this.halted.delete(key);
@@ -6993,11 +7548,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
               if (this.data.messages.length > n && m?.role === 'assistant' && m.text === s) live.saved(m.id, s);
               else live.clear();
             },
-            onStep: (s, tool) => {
+            onStep: (s, tool, id) => {
               toolOpen = !!tool;
               beat();
               live.clear();
-              cur.onStep(s, tool);
+              cur.onStep(s, tool, id);
             },
             onThinking: (s) => {
               toolOpen = false;

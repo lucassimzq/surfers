@@ -1,5 +1,6 @@
 import type { SetupState } from './setup.js';
 import type { PrText } from './pr-text.js';
+import type { TaskCheck } from './proof.js';
 // Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -147,6 +148,8 @@ export interface Project {
   leadSessionId?: string;
   /** The agent the lead's saved session belongs to, so a switch starts a new session with a recap. */
   leadSessionAgent?: AgentId;
+  /** A hash of the rules the lead's saved session last got, so changed rules reach it on its next turn (server same-brain.ts). */
+  leadSessionRules?: string;
   /** Tokens every turn of the lead (or bot) used so far, its session's totals, and what the session carries now: as on Task. */
   leadTokens?: TokenUse;
   leadSessionTokens?: SessionTokens;
@@ -165,6 +168,11 @@ export interface Project {
    * connected). Each goes to the lead as its own turn once its AI can, or you run the lead on another AI.
    */
   heldHandoffs?: HeldHandoff[];
+  /**
+   * Repeated requests the app already pointed out to the lead as worth a skill (shared/repeats.ts): each the content
+   * words of one request, so the same kind of request isn't pointed out again. Newest last, at most 20.
+   */
+  skillOffers?: string[];
   createdAt: number;
   lastActivity: number;
   lastLine: string;
@@ -352,6 +360,8 @@ export interface Question {
   step?: boolean;
   /** For kind 'error': the task stopped because this AI's sign-in expired (or its key was refused). The card offers Sign in. */
   signIn?: AgentId;
+  /** For kind 'question': the task asks your OK to hand work to another crew (hand_to_crew): that talk's id. */
+  talkId?: string;
 }
 
 // ---------- forms ----------
@@ -475,6 +485,8 @@ export interface Task {
   sessionId?: string;
   /** The agent the saved session belongs to, so a switch starts a new session with a recap. */
   sessionAgent?: AgentId;
+  /** A hash of the rules its saved session last got, so changed rules reach it on its next turn (server same-brain.ts). */
+  sessionRules?: string;
   /** After a move to another AI: 'full' hands the new AI the whole conversation instead of the short handover. Cleared once it ran. */
   handover?: 'full';
   /** Tokens every turn of this task used so far. */
@@ -552,6 +564,8 @@ export interface Task {
    * repo the owner removed from the crew member (Remove anyway).
    */
   notices?: string[];
+  /** The latest check it ran (tests, typecheck, build, lint), seen in its shell or background jobs (shared/proof.ts). */
+  checked?: TaskCheck;
 }
 
 /** One line of a task's Fixed and left list. */
@@ -643,6 +657,8 @@ export interface TaskReport {
   incomplete?: string;
   /** It only made something to look at, but saved it in a repo: how many files it added there. They're copied into its folder (listed in files) and stay on its branch; there's nothing to merge. */
   addedToRepo?: number;
+  /** The check it ran since it last finished, for the Ready card's quiet "Checked: npm test passed" line. */
+  checked?: TaskCheck;
 }
 
 export interface Message {
@@ -784,9 +800,23 @@ export interface CrewTalk {
   toId: string;
   toName: string;
   ask: string;
+  /** The answer; for kind 'hand', the result once it is done (the asked crew's reply, or its task's summary). */
   answer?: string;
-  state: 'asking' | 'answered' | 'failed';
+  /**
+   * 'asking' → 'answered' or 'failed' for a question. For kind 'hand': 'waiting' (for your OK, in the asking chat
+   * only) → 'sent' → 'working' → 'done', or 'declined' (you said not now), or 'failed' (it stopped).
+   */
+  state: 'asking' | 'answered' | 'failed' | 'waiting' | 'sent' | 'working' | 'done' | 'declined';
   doneAt?: number;
+  /**
+   * 'hand': the crew handed real work to the other crew (hand_to_crew), not a question. Its lead gets a turn with
+   * the request and works in its own chat; the result goes back to the asking crew. Missing on questions.
+   */
+  kind?: 'hand';
+  /** For kind 'hand': the tasks the other crew started (or sent it to) for this work. Done when they all finish. */
+  taskIds?: string[];
+  /** For kind 'hand': the crew this request passed through, first asker first, so it never goes round in a circle. */
+  chain?: string[];
 }
 
 // ---------- groups ----------
@@ -841,6 +871,8 @@ export interface Thread {
   stepLimit: number;
   /** The coordinator's session for this thread, and its tokens. */
   coordSessionId?: string;
+  /** A hash of the rules the coordinator's session last got (server same-brain.ts). */
+  coordSessionRules?: string;
   coordTokens?: TokenUse;
   coordBusy?: boolean;
   /** The group stopped to ask you something (only: keep going after the step limit). */
@@ -906,6 +938,11 @@ export interface HeldHandoff {
   /** The task's 'Passed to …' line, which shows the wait. */
   messageId: string;
   at: number;
+  /**
+   * Work another crew handed over (hand_to_crew): the talk's id. Then taskId is the asking crew's task (or empty),
+   * title is the asking crew's name, and messageId is the talk card in this crew's chat.
+   */
+  talkId?: string;
 }
 
 /** An artifact in the chat. The window and the phone open a new one by themselves. */
@@ -1010,6 +1047,11 @@ export interface RunPhase {
   state: 'done' | 'live' | 'todo';
   /** Tool steps, like "Read engine.ts". */
   steps: string[];
+  /**
+   * When each step ran, in step order: marks[i] is steps[i]. Shorter than steps (or missing) for runs saved before
+   * marks existed and past the run's cap (MAX_MARKS in server/runs.ts); those steps simply show no time.
+   */
+  marks?: StepMark[];
   /** Claude's summarized thinking during this phase. */
   thinking?: string;
   /** True for groups the app made because the agent set no plan. */
@@ -1030,6 +1072,20 @@ export interface Run {
   cut?: 'closed' | 'stopped' | 'failed';
   /** Tokens this turn used, when its agent program reports them (Claude Code does). */
   tokens?: TokenUse;
+  /** Which AI and model ran the turn. */
+  by?: ModelStamp;
+}
+
+/** The timing of one tool step (RunPhase.marks). Short keys: every run in state.json carries these. */
+export interface StepMark {
+  /** Epoch ms the step started. */
+  at: number;
+  /** How long it took; missing while it still runs. */
+  ms?: number;
+  /** The tool's short name, like "Bash" or "read_memory". */
+  tool?: string;
+  /** The tool reported a failure: an error result, a failed command, a refused call. */
+  err?: true;
 }
 
 /**
@@ -1353,7 +1409,26 @@ export type RoutineGithubEvent = 'ci_failed' | 'review_requested' | 'changes_req
 export type RoutineTrigger =
   | { kind: 'schedule' }
   | { kind: 'github'; event: RoutineGithubEvent; repo?: string }
-  | { kind: 'webhook'; token: string };
+  | { kind: 'webhook'; token: string }
+  | RoutineLifeTrigger;
+
+/**
+ * Triggers for things that happen in the owner's life rather than on a clock (server/life-triggers.ts watches them).
+ * - folder: a new file lands in a folder the owner named (top level only). `match` keeps files whose name contains
+ *   it, or fits a simple pattern like "*.pdf".
+ * - page: a web page changes, or a number on it drops below / rises above a line. `find` is text next to the part to
+ *   watch, or a /regex/ whose first group is the number. Checked every `everyMinutes` (15 to 1440, default 30).
+ * - email: a new email in Apple Mail's inbox whose sender, subject or text contains the words given. Checked every
+ *   `everyMinutes` (5 to 1440, default 5).
+ * - calendar: an event in Apple Calendar starts within `minutesBefore` minutes (1 to 1440). `calendar` names one
+ *   calendar; `match` keeps events whose title contains it.
+ */
+export type RoutineLifeTrigger =
+  | { kind: 'folder'; path: string; match?: string }
+  | { kind: 'page'; url: string; find?: string; below?: number; above?: number; everyMinutes?: number }
+  | { kind: 'email'; from?: string; subject?: string; contains?: string; everyMinutes?: number }
+  | { kind: 'calendar'; minutesBefore: number; calendar?: string; match?: string };
+export type RoutineLifeTriggerKind = RoutineLifeTrigger['kind'];
 
 export interface Routine {
   id: string;
@@ -1362,7 +1437,10 @@ export interface Routine {
   /** What the routine does each run, passed as the task's brief. */
   prompt: string;
   schedule: RoutineSchedule;
-  /** Optional trigger: missing means time-based schedule; 'github' listens to PR/CI changes; 'webhook' listens via Relay hook URL. */
+  /**
+   * Optional trigger: missing means time-based schedule; 'github' listens to PR/CI changes; 'webhook' listens via Relay
+   * hook URL; 'folder', 'page', 'email' and 'calendar' watch for things happening (RoutineLifeTrigger).
+   */
   trigger?: RoutineTrigger;
   enabled: boolean;
   /** When to notify the owner: 'changes' (default, respects finish quiet:true), 'always', or 'needs_only'. */
