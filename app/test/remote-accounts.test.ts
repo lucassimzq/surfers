@@ -247,7 +247,7 @@ describe('remote desktop accounts (two computers)', () => {
     await work?.close();
     await home?.close();
     await relay?.close();
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   const callApp = async (app: { port: number; token: string }, method: string, p: string, body?: unknown) => {
