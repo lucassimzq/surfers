@@ -1938,6 +1938,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .tm-connect { color: var(--ink2); }
 .tm-item.tm-none { font-size: 13px; color: var(--ink3); }
 .tm-item.tm-none:hover { background: transparent; }
+.tm-item.tm-models-err { justify-content: flex-start; gap: 10px; }
 /* The list of every AI: logo, name, the model in use there, how full its plan is. */
 .tm-ais { display: flex; flex-direction: column; }
 .tm-ai { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 8px 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }

@@ -154,10 +154,23 @@ struct ModelTapSheet: View {
                         if let tap, tap.agent == a.id, !tap.model.isEmpty, !menu.contains(where: { $0.id == tap.model }) {
                             row(title: Words.model(tap.model, agent: a.id, in: all), detail: nil, on: true) {}
                         }
-                        if menu.isEmpty && a.ready {
-                            Text(a.modelsChecking == true ? "Asking for its models…" : a.modelsError != nil ? "Couldn't get its models" : "Models not listed yet")
-                                .font(.footnote)
-                                .foregroundStyle(Theme.ink3)
+                        if a.ready, let status = Words.modelsStatus(a, none: menu.isEmpty) {
+                            if status.retry {
+                                Button {
+                                    Task { await store.refreshModels(a.id) }
+                                } label: {
+                                    HStack {
+                                        Text(status.text).foregroundStyle(Theme.ink3)
+                                        Spacer()
+                                        Text("Try again")
+                                    }
+                                    .font(.footnote)
+                                }
+                            } else {
+                                Text(status.text)
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.ink3)
+                            }
                         }
                     } header: {
                         HStack(spacing: 6) {

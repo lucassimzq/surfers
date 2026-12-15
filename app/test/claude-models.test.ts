@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MainAgents, type AgentDeps } from '../src/server/agents';
-import { askClaudeModels, parseClaudeModels } from '../src/server/claude-models';
+import { MainAgents, isNoAnswer, type AgentDeps } from '../src/server/agents';
+import { KNOWN_CLAUDE_MODELS, askClaudeModels, parseClaudeModels } from '../src/server/claude-models';
 import { leadSystem } from '../src/server/prompts';
 import { defaultModel, menuModels, modelName, pickEffort, pickModel, stillOffered, type AgentModel, type Project } from '../src/shared/types';
 
@@ -113,6 +113,87 @@ describe("Claude's models in MainAgents", () => {
     await a.refreshClaude(false, '2.6.0');
     expect(asked).toBe(2);
     expect(a.modelsOf('claude').list.map((m) => m.label)).toEqual(['Nova 6', 'Opus 6']);
+  });
+});
+
+describe("the model picker never sticks on Claude's models", () => {
+  const NOVA: AgentModel[] = [{ id: 'claude-nova-6', label: 'Nova 6', efforts: ['low', 'medium'], defaultEffort: 'medium', alias: 'nova' }];
+  const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+  const make = (ask: () => Promise<{ list: AgentModel[]; version?: string }>, over: Partial<AgentDeps> = {}) => {
+    const told: string[] = [];
+    const deps = {
+      store: { data: {} },
+      secrets: { get: async () => null },
+      openai: {},
+      terminal: async () => undefined,
+      claude: async () => ({ ready: true, line: '', tone: '', plan: true, key: false }),
+      claudeModels: { ask },
+      onChange: (a: string) => told.push('change:' + a),
+      onModels: (a: string) => told.push('models:' + a),
+      askRetryDelay: 1,
+      ...over,
+    } as unknown as AgentDeps;
+    return { agents: new MainAgents(deps), told };
+  };
+
+  it("shows Claude's usual models by name while Claude Code hasn't answered, never a raw id", async () => {
+    let answer!: (v: { list: AgentModel[] }) => void;
+    const { agents } = make(() => new Promise((r) => (answer = r)));
+    const v = await agents.one('claude');
+    expect(v.modelsChecking).toBe(true);
+    expect(v.modelsFrom).toBe('known');
+    expect(menuModels(v.models).map((m) => m.label)).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5']);
+    expect(defaultModel(v.models)?.id).toBe('claude-opus-5-5');
+    // Turns and fitModels never go by the stand-in: a lead on an older model isn't moved because of it.
+    expect(agents.modelsOf('claude')).toEqual({ list: [], from: 'none' });
+    answer({ list: NOVA });
+    await settle();
+    expect(await agents.one('claude')).toMatchObject({ models: NOVA, modelsFrom: 'agent' });
+    expect(KNOWN_CLAUDE_MODELS.every((m) => modelName('claude', m.id, KNOWN_CLAUDE_MODELS) === m.label)).toBe(true);
+  });
+
+  it('tells the app when an ask it showed as checking ends, even with the same failure as last time', async () => {
+    const { agents, told } = make(async () => Promise.reject(new Error('offline')));
+    await agents.refreshModels('claude', true);
+    expect(told).toEqual(['change:claude']); // the first failure
+    // The menu opens: its row says checking, and the ask fails the same way.
+    const asking = agents.refreshModels('claude', true);
+    expect((await agents.one('claude')).modelsChecking).toBe(true);
+    await asking;
+    await settle();
+    expect(told).toEqual(['change:claude', 'change:claude']); // before: nothing, so the menu said "Asking…" for good
+    const v = await agents.one('claude');
+    expect(v.modelsChecking).toBeUndefined();
+    expect(v.modelsError).toBe('offline');
+    expect(v.modelsFrom).toBe('known'); // still names to pick from, with the error and Try again under them
+  });
+
+  it('gives up on a Claude Code that never answers, asks once more, and shows the list when that works', async () => {
+    let asks = 0;
+    const { agents, told } = make(() => (++asks === 1 ? new Promise(() => undefined) : Promise.resolve({ list: NOVA })), { askTimeout: 30 });
+    expect(await agents.refreshModels('claude', true)).toEqual(NOVA);
+    expect(asks).toBe(2);
+    expect(told).toContain('models:claude');
+  });
+
+  it('says why when Claude Code never answers twice, instead of checking forever', async () => {
+    let asks = 0;
+    const { agents } = make(() => (asks++, new Promise(() => undefined)), { askTimeout: 30 });
+    const asking = agents.refreshModels('claude', true);
+    expect((await agents.one('claude')).modelsChecking).toBe(true);
+    await asking;
+    expect(asks).toBe(2);
+    const v = await agents.one('claude');
+    expect(v.modelsChecking).toBeUndefined();
+    expect(v.modelsError).toMatch(/didn't answer in/);
+  });
+
+  it("asks once more only when the program didn't answer, not when it gave an error", () => {
+    expect(isNoAnswer("Claude Code didn't list its models")).toBe(true);
+    expect(isNoAnswer('No answer to initialize in 30 seconds.')).toBe(true);
+    expect(isNoAnswer("Claude Code didn't answer in 90 seconds")).toBe(true);
+    expect(isNoAnswer('Authentication required')).toBe(false);
+    expect(isNoAnswer('offline')).toBe(false);
   });
 });
 

@@ -95,8 +95,12 @@ struct ModelPicker: View {
                         if a.id == agent && !model.isEmpty && !shown.contains(where: { $0.id == model }) {
                             Label(Words.model(model, agent: agent, in: all), systemImage: "checkmark")
                         }
-                        if shown.isEmpty {
-                            Text(info?.modelsChecking == true ? "Asking for its models…" : info?.modelsError != nil ? "Couldn't get its models" : "Models not listed yet")
+                        if let info, let status = Words.modelsStatus(info, none: shown.isEmpty) {
+                            if status.retry {
+                                Button("\(status.text) · Try again") { Task { await store.refreshModels(a.id) } }
+                            } else {
+                                Text(status.text)
+                            }
                         }
                     }
                 }
