@@ -15,8 +15,8 @@ extension AppStore {
             ready: index.readyCount,
             rows: sideRows.map { row in
                 switch row {
-                case .bot(let p): return Glance.Row(id: p.id, name: p.name, group: false)
-                case .group(let g): return Glance.Row(id: g.id, name: g.name, group: true, members: g.members.count)
+                case .bot(let p): return Glance.Row(id: p.id, name: p.name, group: false, faces: [p.avatarId])
+                case .group(let g): return Glance.Row(id: g.id, name: g.name, group: true, members: g.members.count, faces: members(g).prefix(4).map(\.avatarId))
                 }
             }
         )

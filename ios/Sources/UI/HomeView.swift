@@ -54,6 +54,7 @@ struct HomeView: View {
     @State private var router = HomeRouter()
     /// The placeholder rows have shown for a few seconds with no state: a load that failed is said now (HomeLoadFailed).
     @State private var waited = false
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     struct TasksOf: Identifiable { let id: String }
 
@@ -232,50 +233,60 @@ struct HomeView: View {
         .accessibilityLabel("You, \(store.relay.mac?.name ?? Desktop.title) \(YouFace.spoken(store.reach))")
     }
 
+    /// A List, for the rows' sideways swipes (Pin, Mark as read, Mute): only the system's own list has them, with
+    /// the feel people know from Messages. Everything else in it is drawn as it was in a plain scroll view (homeRow).
     private var chatsBody: some View {
         let _ = Redraws.note("HomeChats")
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                // With nothing kept and the Mac asleep, MacAsleep below says it once: no blank headline above it.
-                if store.loaded || store.reach != .down { hero }
-                if !store.needsYou.isEmpty { NeedsYouCards(open: { path = store.path(toTask: $0.id, project: $0.projectId) }) }
-                if !store.loaded && store.reach != .down {
-                    if HomeWords.showsLoadFailure(failed: store.loadFailed, waited: waited) {
-                        HomeLoadFailed(why: store.loadFailed ?? "")
-                            .transition(.opacity)
-                    } else {
-                        FoamRows()
-                            .transition(.opacity)
-                            // A few seconds of rows first: a first try that failed is often followed by one that works.
-                            .task {
-                                try? await Task.sleep(for: .seconds(HomeWords.loadPatience))
-                                if !Task.isCancelled { waited = true }
-                            }
-                    }
-                }
-                if !store.loaded && store.reach == .down {
-                    MacAsleep()
-                }
-                if store.loaded {
-                    // One list, one row per chat: pinned first, then latest worked on top, matching the Mac's sidebar.
-                    let rows = store.sideRows
-                    if !rows.isEmpty {
-                        LatestRows(rows: rows, spacing: 4)
-                    }
-                    if store.live.projects.isEmpty {
-                        HomeEmpty(new: { making = $0 })
-                    }
+        let gap: CGFloat = 26
+        let order = store.loaded ? store.sideRows.map(\.id) : []
+        return List {
+            Color.clear.frame(height: 12).noScrollToTop().homeRow()
+            // With nothing kept and the Mac asleep, MacAsleep below says it once: no blank headline above it.
+            if store.loaded || store.reach != .down { hero.padding(.bottom, gap).homeRow() }
+            if !store.needsYou.isEmpty {
+                NeedsYouCards(open: { path = store.path(toTask: $0.id, project: $0.projectId) })
+                    .padding(.bottom, gap)
+                    .homeRow()
+            }
+            if !store.loaded && store.reach != .down {
+                if HomeWords.showsLoadFailure(failed: store.loadFailed, waited: waited) {
+                    HomeLoadFailed(why: store.loadFailed ?? "")
+                        .transition(.opacity)
+                        .homeRow()
+                } else {
+                    FoamRows()
+                        .transition(.opacity)
+                        // A few seconds of rows first: a first try that failed is often followed by one that works.
+                        .task {
+                            try? await Task.sleep(for: .seconds(HomeWords.loadPatience))
+                            if !Task.isCancelled { waited = true }
+                        }
+                        .homeRow()
                 }
             }
-            // Fill the width even when there's little to show (Mac asleep, nothing loaded yet). Without it the
-            // scroll view shrinks to its content and the window's black shows down both sides.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 12)
-            .noScrollToTop()
+            if !store.loaded && store.reach == .down {
+                MacAsleep().homeRow()
+            }
+            if store.loaded {
+                // One list, one row per chat: pinned first, then latest worked on top, matching the Mac's sidebar.
+                let rows = store.sideRows
+                if !rows.isEmpty {
+                    LatestRows(rows: rows)
+                }
+                if store.live.projects.isEmpty {
+                    HomeEmpty(new: { making = $0 }).padding(.top, rows.isEmpty ? 0 : gap).homeRow()
+                }
+            }
+            Color.clear.frame(height: 12).homeRow()
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
         .surfRefresh { await store.refresh() }
         .animation(.easeOut(duration: 0.25), value: store.loaded)
         .animation(.easeOut(duration: 0.25), value: HomeWords.showsLoadFailure(failed: store.loadFailed, waited: waited))
+        // Rows glide to their new place when the order changes (a pin, or a chat that just got a reply).
+        .animation(calm ? .easeInOut(duration: 0.1) : .snappy(duration: 0.28), value: order)
         .onChange(of: store.loaded) { if store.loaded { waited = false } }
     }
 
@@ -364,42 +375,72 @@ struct HomeView: View {
     }
 }
 
-/// The bots and groups on Home, pinned first then latest worked on top (matching the Mac's LatestList).
-/// Rows glide smoothly when their order changes; long-press a row for Pin / Unpin, Mark as read, Board, or Mute.
+/// The bots and groups on Home as rows of its List: a Pinned block first (in pin order), then the rest, latest worked
+/// on top (matching the Mac's sidebar). Rows glide when their order changes.
+/// Swipe a row from the left to pin or unpin it, from the right for Mark as read and Mute (the system's own list
+/// swipe, as in Messages and Mail); holding a row keeps the full menu.
 @MainActor
 struct LatestRows: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openTasks) private var openTasks
-    @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.openRoute) private var openRoute
     let rows: [SideRow]
-    let spacing: CGFloat
 
     var body: some View {
-        VStack(spacing: spacing) {
-            ForEach(rows) { row in
-                link(row)
-                    .buttonStyle(RowPress())
-                    .contextMenu {
-                        let pinned = row.pinnedAt != nil
-                        Button(pinned ? "Unpin" : "Pin to top", systemImage: pinned ? "pin.slash" : "pin") {
-                            store.setPinned(row, !pinned)
-                        }
-                        if unread(row) > 0 {
-                            Button("Mark as read", systemImage: "envelope.open") { markRead(row) }
-                        }
-                        if case .bot(let p) = row {
-                            if hasTasks(row) {
-                                Button("Board", systemImage: "rectangle.stack") { openTasks(p.id) }
-                            }
-                            let muted = p.muted == true
-                            Button(muted ? "Turn notifications on" : "Mute notifications", systemImage: muted ? "bell" : "bell.slash") {
-                                store.setMuted(p, !muted)
-                            }
-                        }
-                    }
+        ForEach(SideOrder.items(rows)) { item in
+            switch item {
+            case .heading(let h):
+                HomeHeading(words: h.rawValue, first: h == .pinned).homeRow()
+            case .row(let row):
+                chat(row).homeRow()
             }
         }
-        .animation(calm ? .easeInOut(duration: 0.1) : .snappy(duration: 0.28), value: rows.map(\.id))
+    }
+
+    private func chat(_ row: SideRow) -> some View {
+        let pinned = row.pinnedAt != nil
+        let new = unread(row)
+        return Button { openRoute(route(row)) } label: { label(row) }
+            .buttonStyle(RowPress())
+            .padding(.vertical, HomeRowLook.between / 2)
+            .contextMenu {
+                Button(pinned ? "Unpin" : "Pin to top", systemImage: pinned ? "pin.slash" : "pin") {
+                    store.setPinned(row, !pinned)
+                }
+                if new > 0 {
+                    Button("Mark as read", systemImage: "envelope.open") { markRead(row) }
+                }
+                if case .bot(let p) = row {
+                    if hasTasks(row) {
+                        Button("Board", systemImage: "rectangle.stack") { openTasks(p.id) }
+                    }
+                    let muted = p.muted == true
+                    Button(muted ? "Turn notifications on" : "Mute notifications", systemImage: muted ? "bell" : "bell.slash") {
+                        store.setMuted(p, !muted)
+                    }
+                }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { swipe(HomeSwipe.leading(row), row) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: new > 0) {
+                ForEach(HomeSwipe.trailing(row, unread: new), id: \.self) { swipe($0, row) }
+            }
+    }
+
+    /// One swipe button. Neutral grey, and the app's blue for Mark as read: never yellow, which only means Needs you.
+    private func swipe(_ action: HomeSwipe, _ row: SideRow) -> some View {
+        Button {
+            switch action {
+            case .pin: store.setPinned(row, true)
+            case .unpin: store.setPinned(row, false)
+            case .read: markRead(row)
+            case .mute: if case .bot(let p) = row { store.setMuted(p, true) }
+            case .unmute: if case .bot(let p) = row { store.setMuted(p, false) }
+            }
+        } label: {
+            Label(action.word, systemImage: action.symbol)
+        }
+        .accessibilityLabel(action.spoken)
+        .tint(action == .read ? Theme.swipeRead : Theme.swipe)
     }
 
     private func unread(_ row: SideRow) -> Int {
@@ -421,12 +462,46 @@ struct LatestRows: View {
         }
     }
 
-    @ViewBuilder
-    private func link(_ row: SideRow) -> some View {
+    private func route(_ row: SideRow) -> Route {
         switch row {
-        case .bot(let p): NavigationLink(value: Route.project(p.id)) { ProjectRow(project: p) }
-        case .group(let g): NavigationLink(value: Route.group(g.id)) { GroupRow(group: g) }
+        case .bot(let p): return .project(p.id)
+        case .group(let g): return .group(g.id)
         }
+    }
+
+    @ViewBuilder
+    private func label(_ row: SideRow) -> some View {
+        switch row {
+        case .bot(let p): ProjectRow(project: p)
+        case .group(let g): GroupRow(group: g)
+        }
+    }
+}
+
+/// "Pinned" and "Latest" over Home's two blocks: small and quiet, in line with the faces.
+struct HomeHeading: View {
+    let words: String
+    /// The first heading sits right under what is above the list; the next one gets room over it.
+    var first = true
+
+    var body: some View {
+        Text(words)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Theme.ink3)
+            .padding(.horizontal, HomeRowLook.side)
+            .padding(.top, first ? 0 : 14)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension View {
+    /// A part of Home's List drawn as before it was a List: edge to edge, no separator, no cell background.
+    func homeRow() -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
     }
 }
 
@@ -665,20 +740,15 @@ struct ProjectRow: View {
         // Statuses alone: the tasks themselves change on every step they take, and this row shows none of that.
         let statuses = slice.ownStatuses
         let counts = TaskSheetLook.counts(statuses: statuses)
-        // 130% of the old 44 pt avatar, with less room beside it: the shapes already have some empty space in them.
-        HStack(spacing: 8) {
-            ProjectAvatar(project: project, size: 57, running: live && slice.busy)
+        // Calmer rows (HomeRowLook): a smaller face with room round it, and quiet words unless something is new.
+        HStack(spacing: HomeRowLook.gap) {
+            ProjectAvatar(project: project, size: HomeRowLook.face, running: live && slice.busy)
             VStack(alignment: .leading, spacing: 2) {
                 // The counts sit on the name's line, so what it last said keeps the whole width of its own line and
                 // every row is the same height.
                 HStack(spacing: 6) {
                     Text(project.name).font(.body.weight(.semibold)).lineLimit(1)
-                    if project.pinnedAt != nil {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Theme.ink3)
-                            .accessibilityLabel("Pinned")
-                    }
+                    // No pin mark: a pinned chat sits under Home's Pinned heading.
                     if project.muted == true {
                         Image(systemName: "bell.slash.fill")
                             .font(.system(size: 10, weight: .semibold))
@@ -689,7 +759,7 @@ struct ProjectRow: View {
                     StatusCounts(counts: counts) { openTasks(project.id) }
                     // At the largest text sizes the counts and the time left no room for the name: the time gives way.
                     if !(textSize.isAccessibilitySize && !counts.isEmpty) {
-                        Text(Words.when(project.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink3)
+                        Text(Words.when(project.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink4)
                             .lineLimit(1)
                             .layoutPriority(1)
                     }
@@ -697,7 +767,7 @@ struct ProjectRow: View {
                 HStack(spacing: 8) {
                     Text(line)
                         .font(.subheadline)
-                        .foregroundStyle(project.leadBusy && live ? Theme.work : unread > 0 ? Theme.ink : Theme.ink2)
+                        .foregroundStyle(project.leadBusy && live ? Theme.work : unread > 0 ? Theme.ink : Theme.ink3)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     // The counts carry the yellow dot when a task needs you; the lone dot stays for the lead itself.
@@ -706,9 +776,8 @@ struct ProjectRow: View {
                 }
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 20)
-        .padding(.vertical, 9)
+        .padding(.horizontal, HomeRowLook.side)
+        .padding(.vertical, HomeRowLook.vertical)
         .contentShape(Rectangle())
     }
 

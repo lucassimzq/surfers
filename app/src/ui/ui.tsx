@@ -125,6 +125,29 @@ function centreIcon(svg: SVGSVGElement | null, name: string, grid: number) {
   if (svg.getAttribute('viewBox') !== box) svg.setAttribute('viewBox', box);
 }
 
+/**
+ * The one-click pin on a sidebar row (owner's pick 2026-12-15): it takes the time's place while the pointer is on the
+ * row, and is filled on a pinned row. A span, because the row is itself a button; it is for the pointer only, and the
+ * row's right-click menu keeps Pin to top / Unpin for the keyboard and for screen readers.
+ */
+export function RowPin({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }) {
+  return (
+    <span
+      className={'prow-pinbtn' + (pinned ? ' on' : '')}
+      aria-hidden="true"
+      data-tip={pinned ? 'Unpin' : 'Pin to top'}
+      onClick={(e) => {
+        // The row under it must not open.
+        e.preventDefault();
+        e.stopPropagation();
+        onToggle();
+      }}
+    >
+      <Icon name="pin" size={14} />
+    </span>
+  );
+}
+
 /** A status pill. When the status changes, the pill resizes smoothly and the new word slides in. */
 export function Chip({ status, compact, ended }: { status: TaskStatus; compact?: boolean; ended?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
