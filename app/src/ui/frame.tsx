@@ -221,7 +221,7 @@ export function SidePanel(props: {
                     aria-controls="pn-body"
                     className={fresh ? 'has-new' : undefined}
                     data-computer-button={t === 'computer' ? '' : undefined}
-                    data-tip={`${TAB_LABEL[t]}  ${keys('⌘' + (i + 1))}`}
+                    data-tip={`${TAB_LABEL[t]}  ${keys('⌥⌘' + (i + 1))}`}
                     onClick={() => props.onTab(t)}
                   >
                     {TAB_LABEL[t]}

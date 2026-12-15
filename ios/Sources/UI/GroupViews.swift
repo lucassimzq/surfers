@@ -62,26 +62,20 @@ struct GroupRow: View {
         let unread = slice.unread
         let needs = slice.needs
         let working = slice.working
-        HStack(spacing: 8) {
-            GroupFace(group: group, size: 57)
+        HStack(spacing: HomeRowLook.gap) {
+            GroupFace(group: group, size: HomeRowLook.face)
                 // With the Mac out of reach nothing is known to be running, as on a crew member's row.
-                .overlay(alignment: .bottomTrailing) { if working, store.reach != .down { RunningDot(size: 57) } }
+                .overlay(alignment: .bottomTrailing) { if working, store.reach != .down { RunningDot(size: HomeRowLook.face) } }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(group.name).font(.body.weight(.semibold)).lineLimit(1)
-                    if group.pinnedAt != nil {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Theme.ink3)
-                            .accessibilityLabel("Pinned")
-                    }
                     Spacer(minLength: 8)
-                    Text(Words.when(group.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink3)
+                    Text(Words.when(group.lastActivity)).font(.caption).foregroundStyle(unread > 0 ? Theme.ink2 : Theme.ink4)
                 }
                 HStack(spacing: 8) {
                     Text(line)
                         .font(.subheadline)
-                        .foregroundStyle(unread > 0 ? Theme.ink : Theme.ink2)
+                        .foregroundStyle(unread > 0 ? Theme.ink : Theme.ink3)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if needs { NeedsDot() }
@@ -89,9 +83,8 @@ struct GroupRow: View {
                 }
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 20)
-        .padding(.vertical, 9)
+        .padding(.horizontal, HomeRowLook.side)
+        .padding(.vertical, HomeRowLook.vertical)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(group.name), group\(needs ? ", needs you" : "")\(unread > 0 ? ", \(unread) new" : ""). \(line)")

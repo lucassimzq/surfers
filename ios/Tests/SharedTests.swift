@@ -46,6 +46,10 @@ final class SharedTests: XCTestCase {
         XCTAssertNil(Glance.load(from: base))
         XCTAssertTrue(g.save(to: base))
         XCTAssertEqual(Glance.load(from: base), g)
+        // A file from before faces were kept still reads.
+        let old = try? JSONDecoder().decode(Glance.self, from: Data(#"{"needs":0,"working":0,"ready":0,"rows":[{"id":"p","name":"Atlas","group":false}]}"#.utf8))
+        XCTAssertEqual(old?.rows.first?.faces, nil)
+        XCTAssertEqual(old?.rows.first?.name, "Atlas")
         Glance.clear(in: base)
         XCTAssertNil(Glance.load(from: base), "gone on sign-out")
         XCTAssertFalse(g.save(to: nil), "no shared folder, nothing written")
@@ -66,6 +70,9 @@ final class SharedTests: XCTestCase {
         let g = store.glance()
         XCTAssertEqual(g.rows.map(\.id), store.sideRows.map(\.id), "your order on Home")
         XCTAssertTrue(g.rows.contains { $0.id == bot && !$0.group })
+        // Each one's face goes along, for the Share sheet: a real cat id, never empty.
+        for row in g.rows { XCTAssertFalse((row.faces ?? []).isEmpty && !row.group, row.name) }
+        for id in g.rows.flatMap({ $0.faces ?? [] }) { XCTAssertTrue(Avatars.isFace(id), id) }
         XCTAssertEqual(g.needs, store.needsYou.count)
         XCTAssertEqual(g.working, store.index.workingCount)
         XCTAssertEqual(g.ready, store.index.readyCount)
