@@ -25,7 +25,7 @@
   /* A PDF's paper, white in dark mode too. */
   --page: #FFFFFF;
   --bg: #FAFAF9; --raised: #EFEFEC; --hover: #E2E2DE; --line: #E6E6E2; --card: #FFFFFF; --edge: #D6D6D1;
-  --ink: #141518; --ink2: #50545C; --ink3: #666A73; --on-ink: #FFFFFF;
+  --ink: #141518; --ink2: #50545C; --ink3: #666A73; --ink4: #7E828B; --on-ink: #FFFFFF;
   --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
   --sea: #2F8FCB; --sea-deep: #7CC3EA; --foam: #FFFFFF;
   --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --backdrop: rgba(214, 214, 210, 0.7);
@@ -70,7 +70,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #08080A; --raised: #17171A; --hover: #212126; --line: #1C1C21; --card: #19191D; --edge: #2A2A30;
-    --ink: #F3F3F5; --ink2: #A1A2AA; --ink3: #80828C; --on-ink: #0B0B0D;
+    --ink: #F3F3F5; --ink2: #A1A2AA; --ink3: #80828C; --ink4: #63656E; --on-ink: #0B0B0D;
     --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6; --sea-deep: #2A5F8A; --foam: #E8F4FF;
     --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --backdrop: rgba(4, 4, 5, 0.76);
@@ -178,7 +178,9 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 /* A Mac's window buttons sit over the top of the sidebar, so the row leaves them room. Windows has its own title bar above the page. */
 .not-mac .side-bar { height: 40px; padding-top: 6px; }
 .side-bar .iconbtn[data-menu='open'] { outline: 0; background: var(--raised); color: var(--ink); }
-.plist { min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; }
+/* Calmer lists (owner's pick 2026-12-15, after Grok Bot's list): 4px between rows, and the last line and the time one
+   step quieter (ink3 and ink4), so a row with something new, which keeps ink, is what stands out. */
+.plist { min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; }
 /* Sidebar rows: 40px avatars inside a 260px sidebar (36px until 2026-11-25, a touch bigger by the owner's pick). */
 .prow { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 8px; border-radius: 12px; border: 0; background: transparent; text-align: left; width: 100%; }
 .prow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
@@ -187,14 +189,15 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .prow-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .prow-name { font-size: 14px; font-weight: 530; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prow[aria-current='page'] .prow-name, .prow.has-new .prow-name { font-weight: 580; }
-.prow-when { font-size: 11px; color: var(--ink3); flex: none; }
-/* Pinned and muted marks sit right after the name; the time keeps the far end. */
+.prow-when { font-size: 11px; color: var(--ink4); flex: none; }
+/* The muted mark sits right after the name; the time keeps the far end. Pinned rows have no mark: they sit under the
+   Pinned heading. */
 .prow-top > .prow-name { flex: 0 1 auto; }
 .prow-top > .prow-when { margin-left: auto; }
 .prow-pin { flex: none; color: var(--ink3); align-self: center; }
 /* Marked unread by you: the badge with no number. */
 .nb.nb-dot { min-width: 10px; width: 10px; height: 10px; padding: 0; }
-.prow-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); }
+.prow-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink3); }
 .prow-line span:first-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
 /* Unread badge: finished work you haven't seen. Neutral ink, because yellow only means "needs you". */
@@ -202,9 +205,38 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 @keyframes nb-in { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .prow.has-new .prow-line > span:first-child { color: var(--ink); }
 .prow.has-new .prow-when { color: var(--ink2); }
+/* The one-click pin (owner's pick 2026-12-15): it takes the time's place while the pointer is on the row. A span inside
+   the row's button, placed over the name's line, so the row never changes height. Filled on a pinned row. */
+.prow-pinbtn { position: absolute; right: 7px; top: 7px; width: 24px; height: 24px; border-radius: 10px; display: none; align-items: center; justify-content: center; color: var(--ink2); }
+.prow-pinbtn:hover { background: var(--hover); color: var(--ink); }
+.prow-pinbtn.on svg { fill: currentColor; }
+@media (hover: hover) {
+  .prow:hover .prow-pinbtn { display: flex; }
+  .prow:hover:has(.prow-pinbtn) .prow-when { visibility: hidden; }
+}
+.prow:has(.prow-pinbtn:active) { transform: none; }
+.side.collapsed .prow-pinbtn { display: none; }
+/* Pinned (owner's pick 2026-12-15): its own block above the list, with a small heading. It stays put while the rest
+   scrolls under it; with many pins it takes at most half the sidebar and scrolls by itself. */
+.side-pins { flex: none; max-height: 50%; overflow-y: auto; overscroll-behavior: none; margin: 0 -4px -4px; padding: 0 4px; }
+.side-pins::after { content: ''; display: block; height: 1px; margin: 6px 10px 0; background: var(--line); }
+.side-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 4px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink3); }
+/* The keys that open the pins, shown while the pointer is on the block. */
+.side-h-keys { font-weight: 500; color: var(--ink4); opacity: 0; transition: opacity var(--d1); }
+.side-pins:hover .side-h-keys { opacity: 1; }
+.side.collapsed .side-pins { width: 100%; margin: 0 0 -4px; padding: 2px 0 0; }
+.side.collapsed .side-h { display: none; }
+.side.collapsed .side-pins::after { margin: 6px 12px 0; }
 .newline { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--ink3); margin: 4px 0 -2px; user-select: none; }
 .newline::before, .newline::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .side-scroll { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; margin: 0 -4px; padding: 0 4px; }
+/* The list's scroll bar takes 8px of layout once the list is long enough to scroll, which made its rows 8px narrower
+   than the pinned ones above them (and shifted the folded sidebar's faces 4px off the dock's). Both blocks now always
+   keep that room (overflow-y: scroll; WebKit doesn't keep a scrollbar-gutter for styled scroll bars), out in the
+   sidebar's own right padding, so every row is the same width whether or not anything scrolls. --sbw is the scroll
+   bar's real width, measured in App.tsx: 8px in the Mac app, 0 where scroll bars float over the page. */
+.side-scroll, .side-pins { overflow-y: scroll; margin-right: calc(-4px - var(--sbw, 0px)); }
+.side.collapsed .side-scroll, .side.collapsed .side-pins { width: calc(100% + var(--sbw, 0px)); margin-right: calc(0px - var(--sbw, 0px)); }
 .psec { display: flex; flex-direction: column; gap: 6px; }
 .side-empty { margin: 0; padding: 0 12px; font-size: 13px; color: var(--ink3); }
 .pgroup { display: flex; flex-direction: column; }
@@ -1942,6 +1974,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .tm-connect { color: var(--ink2); }
 .tm-item.tm-none { font-size: 13px; color: var(--ink3); }
 .tm-item.tm-none:hover { background: transparent; }
+.tm-item.tm-models-err { justify-content: flex-start; gap: 10px; }
 /* The list of every AI: logo, name, the model in use there, how full its plan is. */
 .tm-ais { display: flex; flex-direction: column; }
 .tm-ai { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 8px 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }

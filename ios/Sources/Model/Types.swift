@@ -1386,7 +1386,8 @@ struct AgentInfo: Decodable, Hashable, Identifiable {
     let tone: String
     var waiting: String?
     let models: [AgentModel]
-    /// "agent" once its program has answered, "none" before that ("built-in" on older Macs).
+    /// "agent" once its program has answered, "known" while Claude Code hasn't (the Mac's stand-in names), "none"
+    /// before that ("built-in" on older Macs).
     let modelsFrom: String
     /// Asking its program for the list right now. Missing on older Macs.
     @Lenient var modelsChecking: Bool? = nil
@@ -1451,6 +1452,21 @@ enum Words {
     /// The model an AI runs when none is picked: the one its program calls the default, else the first menu model, else the first.
     static func defaultModel(in list: [AgentModel]) -> AgentModel? {
         list.first { $0.isDefault == true && $0.older != true } ?? menuModels(list).first ?? list.first
+    }
+
+    /// Each AI's program, the same as AGENTS[...].program on the Mac.
+    static func program(_ id: String) -> String {
+        ["claude": "Claude Code", "codex": "Codex", "grok": "Grok Build", "gemini": "Gemini CLI", "antigravity": "Antigravity CLI"][id] ?? agent(id)
+    }
+
+    /// The line under an AI's models in a picker, the same as ModelsStatus on the Mac: asking its program, or why it
+    /// couldn't (retry: offer Try again). Nil once the program has answered. `none`: no models to show at all.
+    static func modelsStatus(_ a: AgentInfo, none: Bool) -> (text: String, retry: Bool)? {
+        let known = a.modelsFrom == "known"
+        guard none || known else { return nil }
+        if a.modelsChecking == true { return (none ? "Asking for its models…" : "Checking with \(program(a.id))…", false) }
+        if a.modelsError != nil { return (none ? "Couldn't get its models" : "Couldn't reach \(program(a.id))", true) }
+        return none ? ("Models not listed yet", false) : nil
     }
 
     /// "Default (Opus 4.8)" or "Its default": the menu entry when model is "".

@@ -4,7 +4,8 @@ import { D, EASE, Glide, reduced } from './motion';
 /**
  * The sidebar's list of bots and groups, latest worked on top (latestFirst in shared/order.ts). Nothing to drag: when
  * the order changes, rows slide from where they were to their new place (FLIP, transforms only, --d3 / --e-io).
- * With reduced motion the rows that moved only fade in, quickly.
+ * With reduced motion the rows that moved only fade in, quickly. A row that arrives after the list was first drawn
+ * (just pinned or unpinned, so it came from the other list, or just made) fades in, so the eye finds where it went.
  */
 export function LatestList<T extends { id: string }>({ items, row }: { items: T[]; row: (item: T) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
@@ -20,7 +21,10 @@ export function LatestList<T extends { id: string }>({ items, row }: { items: T[
       const calm = reduced();
       for (const el of els) {
         const was = tops.current.get(el.dataset.sideId!);
-        if (was === undefined) continue;
+        if (was === undefined) {
+          if (tops.current.size) el.animate(calm ? [{ opacity: 0.3 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: calm ? 100 : D.d3, easing: calm ? 'linear' : EASE.out });
+          continue;
+        }
         const dy = was - el.offsetTop;
         if (Math.abs(dy) < 1) continue;
         if (calm) el.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 100, easing: 'linear' });

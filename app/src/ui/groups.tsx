@@ -23,7 +23,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -75,7 +75,7 @@ export function GroupFace({ ctx, group, size = 36 }: { ctx: Pick<Ctx, 'snap'>; g
 }
 
 /** A group in the sidebar. Shows live working dots & preview when crew are running threads in parallel. */
-export function GroupRow({ ctx, group, open, collapsed, onOpen, onMenu }: { ctx: Ctx; group: Group; open: boolean; collapsed?: boolean; onOpen: () => void; onMenu: () => MenuItem[] }) {
+export function GroupRow({ ctx, group, open, collapsed, onOpen, onMenu, onPin }: { ctx: Ctx; group: Group; open: boolean; collapsed?: boolean; onOpen: () => void; onMenu: () => MenuItem[]; onPin: () => void }) {
   const { snap } = ctx;
   const threads = (snap.threads || []).filter((th) => th.groupId === group.id);
   const fresh = open ? 0 : unreadIn(group, threads, snap.messages);
@@ -107,7 +107,6 @@ export function GroupRow({ ctx, group, open, collapsed, onOpen, onMenu }: { ctx:
         <span className="prow-main">
           <span className="prow-top">
             <span className="prow-name">{group.name}</span>
-            {group.pinnedAt && <Icon name="pin" size={11} className="prow-pin" label="Pinned" />}
             <span className="prow-when">{when(group.lastActivity)}</span>
           </span>
           <span className="prow-line">
@@ -124,6 +123,7 @@ export function GroupRow({ ctx, group, open, collapsed, onOpen, onMenu }: { ctx:
             {needs && <span className="dot" aria-label="Needs you" />}
           </span>
         </span>
+        <RowPin pinned={!!group.pinnedAt} onToggle={onPin} />
       </button>
     </div>
   );

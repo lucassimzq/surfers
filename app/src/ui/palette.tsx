@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
 import type { AgentId, Group as GroupChat, Message, Project } from '../shared/types';
 import { AGENT_IDS, agentLabel } from '../shared/types';
+import { latestFirst } from '../shared/order';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
@@ -14,7 +15,7 @@ import { toast } from './menu';
 import { YOU_NAME } from './threads';
 import { cmdKey, keys } from './platform';
 
-type Group = 'Groups' | 'Crew' | 'Tasks' | 'Messages' | 'This crew member' | 'Settings' | 'Go to' | 'New' | 'Keyboard';
+type Group = 'Pinned' | 'Groups' | 'Crew' | 'Tasks' | 'Messages' | 'This crew member' | 'Settings' | 'Go to' | 'New' | 'Keyboard';
 
 interface Item {
   id: string;
@@ -47,7 +48,7 @@ const MAX_MESSAGES = 40;
  * in a chat, or a setting or an action, so nothing needs hunting through menus.
  * Typing "switch" lists moving this project to another AI.
  */
-export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGroup, onNav }: { ctx: Ctx; project: Project | null; onClose: () => void; onNew: (k: 'newbot' | 'newgroup') => void; onView: (v: 'chat' | PanelTab) => void; onOpen: (p: Project, at?: OpenAt) => void; onOpenGroup: (g: GroupChat) => void; onNav: (k: 'prev' | 'next' | 'needs') => void }) {
+export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGroup, onNav }: { ctx: Ctx; project: Project | null; onClose: () => void; onNew: (k: 'newbot' | 'newgroup') => void; onView: (v: 'chat' | PanelTab) => void; onOpen: (p: Project, at?: OpenAt) => void; onOpenGroup: (g: GroupChat) => void; onNav: (k: 'prev' | 'next' | 'needs' | 'pin') => void }) {
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const { view } = useAgents();
@@ -105,6 +106,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     key('prev', 'Chat above in the sidebar', keys('⌥⌘↑'), 'previous up crew group', () => onNav('prev'));
     key('next', 'Chat below in the sidebar', keys('⌥⌘↓'), 'next down crew group', () => onNav('next'));
     key('needs', 'Next that needs you', keys('⌥⌘N'), 'waiting question answer', () => onNav('needs'));
+    key('pins', 'Open a pinned chat, in order', `${keys('⌘1')} – ${keys('⌘9')}`, 'pin pinned favourite jump switch crew group', () => onNav('pin'));
     key('find', 'Find in this chat', keys('⌘F'), 'search text page', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', [cmdKey]: true, bubbles: true }))));
     key('back', 'Back to the chat', keys('⌘['), 'close task thread', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', [cmdKey]: true, bubbles: true }))));
     key('side', 'Fold or open the sidebar', keys('⌘\\'), 'collapse hide show narrow faces', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', [cmdKey]: true, bubbles: true }))));
@@ -114,7 +116,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     key('details', 'Open or close Details', keys('⌘I'), 'side panel crew member group settings info', () => press('i', 'KeyI', document.body));
     if (project) {
       const n = panelTabs(project).length;
-      key('tabs', 'Side panel tabs, in order', `${keys('⌘1')} – ${keys('⌘' + n)}`, 'details board computer panel switch', () => press('1', 'Digit1'));
+      key('tabs', 'Side panel tabs, in order', `${keys('⌥⌘1')} – ${keys('⌥⌘' + n)}`, 'details board computer panel switch', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true, [cmdKey]: true, bubbles: true }))));
     }
     key('attach', 'Attach files', keys('⌘U'), 'upload file image paperclip', () => press('u', 'KeyU'));
     key('again', 'Open Find, then step to the next or previous match', `${keys('⌘G')} · ${keys('⇧⌘G')}`, 'search step result', () => press('f', 'KeyF'));
@@ -231,7 +233,16 @@ function findThings(ctx: Ctx, words: string[], onOpen: (p: Project, at?: OpenAt)
   const byId = new Map(projects.map((p) => [p.id, p]));
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const out: Item[] = [];
-  const recentGroups = [...groups].sort((a, b) => b.lastActivity - a.lastActivity);
+  // Before you type: your pinned chats first, in pin order (as the sidebar has them), then the latest of the rest.
+  const pinned = words.length ? [] : latestFirst<Project | GroupChat>(groups, projects).filter((x) => x.pinnedAt);
+  for (const x of pinned) {
+    const g = groups.find((y) => y.id === x.id);
+    const p = byId.get(x.id);
+    if (g) out.push({ id: 'g-' + g.id, group: 'Pinned', label: g.name, hay: '', hint: `${g.members.length} crew`, icon: <GroupFace ctx={ctx} group={g} size={20} />, run: () => onOpenGroup(g) });
+    else if (p) out.push({ id: 'p-' + p.id, group: 'Pinned', label: p.name, hay: '', hint: 'Direct chat', icon: <ProjectAvatar project={p} size={20} />, run: () => onOpen(p) });
+  }
+  const unpinned = <T extends { pinnedAt?: number }>(list: T[]) => (words.length ? list : list.filter((x) => !x.pinnedAt));
+  const recentGroups = unpinned([...groups].sort((a, b) => b.lastActivity - a.lastActivity));
   for (const g of words.length ? recentGroups.filter((g) => has(g.name + ' ' + (g.about || ''))) : recentGroups.slice(0, 4)) {
     out.push({
       id: 'g-' + g.id,
@@ -243,7 +254,7 @@ function findThings(ctx: Ctx, words: string[], onOpen: (p: Project, at?: OpenAt)
       run: () => onOpenGroup(g),
     });
   }
-  const recent = [...projects].sort((a, b) => b.lastActivity - a.lastActivity);
+  const recent = unpinned([...projects].sort((a, b) => b.lastActivity - a.lastActivity));
   for (const p of words.length ? recent.filter((p) => has(p.name + ' ' + (p.job || ''))) : recent.slice(0, 6)) {
     const inGroup = groups.find((g) => g.members.includes(p.id));
     const hint = inGroup ? `DM · in ${inGroup.name}` : 'Direct chat';
