@@ -84,6 +84,8 @@ fi
 REPO=${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}
 URL="https://github.com/$REPO/releases/download/v$V/$(basename "$TGZ")"
 NOTES=${NOTES:-}
+# The notes written with the Release pull request (docs/releases/<v>.md), unless NOTES says otherwise.
+if [ -z "$NOTES" ] && [ -f "docs/releases/$V.md" ]; then NOTES=$(cat "docs/releases/$V.md"); fi
 # A universal app serves both chips from the same archive.
 node -e '
 const [v, notes, platforms, url, signature, out, winUrl, winSignature] = process.argv.slice(1);
