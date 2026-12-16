@@ -21,13 +21,14 @@ On your Mac the same checks are `make check`, `make app` and `make ios-test`.
 ## Putting out a release
 
 1. Ask an agent for "release 0.2.0", or run `make version VERSION=0.2.0` yourself. That sets the version in the
-   Mac app, `app/package.json`, Cargo and the iPhone app. Open a pull request named **Release v0.2.0** and merge it
-   once CI is green.
+   Mac app, `app/package.json`, Cargo and the iPhone app. Write what's new in plain words in
+   `docs/releases/0.2.0.md`. Open a pull request named **Release v0.2.0** and merge it once CI is green.
 2. CI runs again on main. When it passes, **Release** (`.github/workflows/release.yml`) sees that the merge changed
    the version (ordinary merges never release) and that it has no tag yet, and waits for you: GitHub shows **Review deployments** on the run and sends you a notice. Approve it.
 3. It builds the universal app (Apple chips and Intel), signs it with the Developer ID, notarizes and staples it,
    signs the update archive, tags `v0.2.0` and makes a **draft** release with the `.dmg`, the `.app.tar.gz`,
-   `latest.json` and `SHA256SUMS.txt`. Notes come from the merged pull requests.
+   `latest.json` and `SHA256SUMS.txt`. Notes come from `docs/releases/<version>.md`, or from the merged
+   pull requests when there is none.
 4. Open the draft, read the notes, press **Publish**. Installed apps see it within 6 hours (or at once with Check
    now), the download links serve the new installers, and **Sandbox image** pushes `surfers-node` `:0.2.0` and `:latest`.
 
