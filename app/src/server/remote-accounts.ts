@@ -14,13 +14,12 @@ import zlib from 'node:zlib';
 import WebSocket from 'ws';
 import type { RelayCounts, RemoteAccountSummary, RemoteAccountView, RemoteHostView } from '../shared/types.js';
 import { type KeyPair, Parts, newKeyPair, open, seal, sharedKey, split } from './relay-crypto.js';
-import { type LocalAnswer, RELAY_URL, macName, pairNumber } from './relay-link.js';
+import { type LocalAnswer, RELAY_URL, macName, pairNumber, waitPoll } from './relay-link.js';
 import type { Secrets } from './secrets.js';
 import { HttpError } from './store.js';
 
 const inflateRaw = promisify(zlib.inflateRaw);
 const PASS_HEADERS = ['content-type', 'x-surfers-name', 'x-ao-name'];
-const POLL_MS = 2000;
 /** The most an answer may unpack to. The other computer sends at most 25 MB; more than this is not a real answer. */
 const MAX_UNPACKED = 64 * 1024 * 1024;
 
@@ -121,6 +120,8 @@ class RemoteAccountLink {
   private stopped = false;
   private problem = '';
   private waitNumber: string | null = null;
+  /** It gets in by itself at this time if nobody says no (askToWait). */
+  private waitUntil: number | null = null;
   private refused: 'denied' | 'expired' | null = null;
   private parts = new Parts();
   private keyCache = new Map<string, Buffer>();
@@ -248,7 +249,7 @@ class RemoteAccountLink {
       account: this.saved.account,
       deviceId: this.saved.deviceId,
       connected: this.connected,
-      waiting: this.waitNumber ? { number: this.waitNumber } : undefined,
+      waiting: this.waitNumber ? { number: this.waitNumber, ...(this.waitUntil ? { until: this.waitUntil } : {}) } : undefined,
       refused: this.refused || undefined,
       problem: this.problem || undefined,
       hosts,
@@ -344,8 +345,13 @@ class RemoteAccountLink {
     this.waitTimer = setTimeout(async () => {
       if (this.stopped || !this.token) return;
       try {
-        const me = (await this.call('GET', '/v1/me')) as { status?: string; account?: SavedRemoteAccount['account']; devices?: RelayDevice[] };
+        const me = (await this.call('GET', '/v1/me')) as { status?: string; account?: SavedRemoteAccount['account']; device?: { waitUntil?: number | null }; devices?: RelayDevice[] };
         if (this.stopped) return;
+        const until = me.device?.waitUntil ?? null;
+        if (until !== this.waitUntil) {
+          this.waitUntil = until;
+          this.onChange();
+        }
         if (me.account) this.saved.account = me.account;
         if (me.status === 'approved') {
           this.saved.waiting = undefined;
@@ -369,7 +375,15 @@ class RemoteAccountLink {
         /* keep polling */
       }
       this.pollApproval();
-    }, POLL_MS);
+    }, waitPoll(this.waitUntil));
+  }
+
+  /** "I don't have my other device": in after 24 hours if none of that account's devices says no. */
+  async askToWait(): Promise<void> {
+    if (!this.token || !this.waitNumber) throw new HttpError(400, 'This account isn’t waiting to be allowed.');
+    const got = (await this.call('POST', '/v1/me/wait', {})) as { waitUntil?: number };
+    if (this.waitNumber && got.waitUntil) this.waitUntil = got.waitUntil;
+    this.onChange();
   }
 
   private async call(method: string, p: string, body?: unknown): Promise<unknown> {
@@ -787,6 +801,13 @@ export class RemoteAccounts {
     if (patch.pickedHostId !== undefined) link.saved.pickedHostId = patch.pickedHostId;
     this.save();
     this.onChange();
+    return link.view();
+  }
+
+  async askToWait(id: string): Promise<RemoteAccountView> {
+    const link = this.links.get(id);
+    if (!link) throw new HttpError(404, 'Remote account not found.');
+    await link.askToWait();
     return link.view();
   }
 

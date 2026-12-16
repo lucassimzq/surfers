@@ -79,7 +79,7 @@ The relay checks Apple's ID token against Apple's published keys and never excha
 
 ## Turning on device approval
 
-Set `vars.DEVICE_APPROVAL` to `"1"` and deploy, **only once the Mac and iPhone apps that show the Allow dialog are out**: older apps can't allow anyone, so their users would be stuck. Devices already signed in stay in.
+Set `vars.DEVICE_APPROVAL` to `"1"` and deploy, **only once the Mac and iPhone apps that show the Allow dialog are out**: older apps can't allow anyone, so their users would be stuck. Devices already signed in stay in. Someone without their other device gets in after 24 hours if none of their devices says no (`src/wait.ts`); that button is in the apps from 0.2.0, so turn this on when 0.2.0 is out. Locally: `npx wrangler dev --var DEVICE_APPROVAL:1`, never in `.dev.vars` (the tests read it).
 
 ## Instant GitHub PR webhooks
 

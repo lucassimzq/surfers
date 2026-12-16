@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
-import type { RelayDeviceView, RelayMethod, RelayView } from '../shared/types';
+import type { RelayDeviceView, RelayMethod, RelayView, RelayWaitView } from '../shared/types';
 import { localApi as api } from './api';
 import { AppAvatar } from './avatar';
 import { useEscape } from './escape';
@@ -17,6 +17,7 @@ import { toast } from './menu';
 import { reduced } from './motion';
 import { Icon, when } from './ui';
 import { MAC, drag } from './platform';
+import { dayAndTime, getsIn, timeLeft } from '../shared/join-wait';
 
 /** Your account as the server sees it, fresh on every "relay" event and every 30 s ("last seen" has no event). */
 export function useRelay() {
@@ -369,25 +370,28 @@ export function SignInScreen({ v, setV }: { v: RelayView; setV: Set }) {
   let inner: ReactNode;
   if (v.waiting) {
     inner = (
-      <div className="au-step" data-sign-in="waiting">
-        <AppAvatar size={72} />
-        <h1>Allow this {MAC} on your other device</h1>
-        <p className="muted au-lede">Open Surfers on your iPhone or another {MAC} you use. Check it shows this number, then click Allow.</p>
-        <div className="au-match" aria-label={`Number ${v.waiting.number.split('').join(' ')}`}>{v.waiting.number}</div>
-        <div className="au-wait"><span className="dv-spin" aria-hidden="true" />Waiting for your other device…</div>
-        {error && <p className="au-err" role="alert">{error}</p>}
-        <p className="au-fine">
-          Not nearby? The request waits there for 30 minutes.{' '}
-          <button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/start-over')}>Use a different account</button>
-        </p>
-      </div>
+      <WaitSteps
+        waiting={v.waiting}
+        email={v.account?.email}
+        start={() => send('POST', '/api/relay/wait')}
+        error={error}
+        ask={
+          <>
+            <AppAvatar size={72} />
+            <h1>Allow this {MAC} on your other device</h1>
+            <p className="muted au-lede">Open Surfers on your iPhone or another {MAC} you use. Check it shows this number, then click Allow.</p>
+          </>
+        }
+        head={<AppAvatar size={72} />}
+        leave={<button className="linkbtn inline" onClick={() => void send('POST', '/api/relay/start-over')}>Use a different account</button>}
+      />
     );
   } else if (v.refused) {
     inner = (
       <div className="au-step" data-sign-in="refused">
         <AppAvatar size={72} />
         <h1>This {MAC} wasn't allowed</h1>
-        <p className="muted au-lede">{v.refused === 'expired' ? 'Nobody answered in 30 minutes. Try again when your other device is nearby.' : 'Your other device said no. If that was a mistake, try again.'}</p>
+        <p className="muted au-lede">{v.refused === 'expired' ? "Nobody answered in time. Try again. If you don't have your other device, you can get in without it." : 'Your other device said no. If that was a mistake, try again.'}</p>
         <div className="au-col">
           <button className="au-btn ink" onClick={() => void send('POST', '/api/relay/start-over')}>Try again</button>
         </div>
@@ -398,6 +402,71 @@ export function SignInScreen({ v, setV }: { v: RelayView; setV: Set }) {
   return (
     <div className="au-screen" data-tauri-drag-region={drag(true)}>
       <main className="au-main">{inner}</main>
+    </div>
+  );
+}
+
+/**
+ * Waiting for another device of yours to allow this one, and the way in without it: "I don't have my other device"
+ * starts a 24-hour wait your devices can still say no to. The welcome and a remote account's pane both show it.
+ */
+export function WaitSteps({ waiting, email, start, error, ask, head, leave }: {
+  waiting: RelayWaitView;
+  email?: string | null;
+  start: () => Promise<boolean>;
+  error?: string;
+  /** What the first step says above the number. */
+  ask: ReactNode;
+  /** The picture above the other two steps. */
+  head?: ReactNode;
+  /** The way out: another account, or back to yours. */
+  leave: ReactNode;
+}) {
+  const [without, setWithout] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [, tick] = useState(0);
+  const until = waiting.until;
+  useEffect(() => {
+    if (!until) return;
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [until]);
+  const number = <div className="au-match" aria-label={`Number ${waiting.number.split('').join(' ')}`}>{waiting.number}</div>;
+  const said = error && <p className="au-err" role="alert">{error}</p>;
+  if (until)
+    return (
+      <div className="au-step" data-sign-in="wait">
+        {head}
+        <h1>You'll be in {dayAndTime(until)}</h1>
+        <p className="muted au-lede">You can close Surfers. To get in sooner, allow it on your other device. It shows this number.</p>
+        {number}
+        <div className="au-wait"><span className="dv-spin" aria-hidden="true" />{timeLeft(until)}</div>
+        {said}
+        <p className="au-fine">{leave}</p>
+      </div>
+    );
+  if (without)
+    return (
+      <div className="au-step" data-sign-in="without">
+        <button className="iconbtn au-back" aria-label="Back" onClick={() => setWithout(false)}><Icon name="back" size={16} /></button>
+        {head}
+        <h1>Get in without it</h1>
+        <p className="muted au-lede">We'll tell your other devices that this {MAC} wants in. If none of them says no in 24 hours, it's in.</p>
+        <div className="au-col">
+          <button className="au-btn ink" disabled={busy} onClick={() => (setBusy(true), void start().finally(() => setBusy(false)))}>{busy ? 'Starting…' : 'Start the 24 hours'}</button>
+        </div>
+        {said}
+        <p className="au-fine">{email ? "We'll email you too. " : ''}Found your device? Click Allow on it and you're in right away.</p>
+      </div>
+    );
+  return (
+    <div className="au-step" data-sign-in="waiting">
+      {ask}
+      {number}
+      <div className="au-wait"><span className="dv-spin" aria-hidden="true" />Waiting for your other device…</div>
+      {said}
+      <button className="linkbtn au-without" onClick={() => setWithout(true)}>I don't have my other device</button>
+      <p className="au-fine">Not nearby? The request waits there for 30 minutes. {leave}</p>
     </div>
   );
 }
@@ -440,13 +509,16 @@ export function ApproveHost({ v, setV }: { v: RelayView | null; setV: Set }) {
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const asking = v?.signedIn ? v.devices.filter((d) => d.waiting && !d.me) : [];
-  const askingIds = asking.map((d) => d.id).join(',');
+  // Asking to join, or in without your Allow (its 24 hours passed and nobody said no).
+  const asking = v?.signedIn ? v.devices.filter((d) => (d.waiting || d.gotIn) && !d.me) : [];
+  // One that starts its 24 hours, or gets in, is news: the dialog opens again.
+  const newsKey = (d: RelayDeviceView) => d.id + (d.gotIn ? ':in' : d.waitUntil ? ':wait' : '');
+  const askingIds = asking.map(newsKey).join(',');
   useEffect(() => {
     if (open) return;
-    const next = asking.find((d) => !seen.current.has(d.id));
+    const next = asking.find((d) => !seen.current.has(newsKey(d)));
     if (next) {
-      seen.current.add(next.id);
+      seen.current.add(newsKey(next));
       setOpen(next.id);
       setError('');
     }
@@ -455,7 +527,6 @@ export function ApproveHost({ v, setV }: { v: RelayView | null; setV: Set }) {
   useEffect(() => {
     const review = (e: Event) => {
       const id = (e as CustomEvent<string>).detail;
-      seen.current.add(id);
       setError('');
       setOpen(id);
     };
@@ -463,6 +534,11 @@ export function ApproveHost({ v, setV }: { v: RelayView | null; setV: Set }) {
     return () => window.removeEventListener('surfers-review-device', review);
   }, []);
   const d = open ? asking.find((x) => x.id === open) : undefined;
+  // What the open dialog says counts as seen, even when it changed while open.
+  const openNews = d && newsKey(d);
+  useEffect(() => {
+    if (openNews) seen.current.add(openNews);
+  }, [openNews]);
   // Answered somewhere else (the iPhone, or it gave up): the dialog goes.
   useEffect(() => {
     if (open && v && !d) setOpen(null);
@@ -470,24 +546,31 @@ export function ApproveHost({ v, setV }: { v: RelayView | null; setV: Set }) {
   useEscape(!!d, () => setOpen(null));
   if (!d) return null;
   const kind = KIND_NAME[d.kind];
-  const answer = async (allow: boolean) => {
+  const act = async (method: string, path: string, done: string) => {
     setBusy(true);
     setError('');
     try {
-      setV(await api<RelayView>('POST', `/api/relay/devices/${d.id}/${allow ? 'allow' : 'deny'}`));
+      setV(await api<RelayView>(method, `/api/relay/devices/${d.id}${path}`));
       setOpen(null);
-      toast(allow ? `Allowed ${d.name}` : `Didn't allow ${d.name}`);
+      toast(done);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
+  const title = d.gotIn ? `A new ${kind} got in` : d.waitUntil ? `A new ${kind} wants in` : `Allow a new ${kind}?`;
   return (
     <div ref={backdropRef} className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}>
-      <div className="dialog confirm au-approve" role="alertdialog" aria-modal="true" aria-label={`Allow a new ${kind}?`}>
-        <h1>Allow a new {kind}?</h1>
-        <p className="muted">Someone just signed in to your Surfers account. Only allow it if it's you.</p>
+      <div className="dialog confirm au-approve" role="alertdialog" aria-modal="true" aria-label={title}>
+        <h1>{title}</h1>
+        <p className="muted">
+          {d.gotIn
+            ? "It waited 24 hours and nobody said no. If it isn't yours, remove it now."
+            : d.waitUntil
+              ? `It says it doesn't have your other device. If you do nothing, it gets in ${getsIn(d.waitUntil)}.`
+              : "Someone just signed in to your Surfers account. Only allow it if it's you."}
+        </p>
         <div className="au-who">
           <span className="dv-icon" aria-hidden="true"><Icon name={d.kind === 'iphone' ? 'phone' : 'laptop'} size={18} /></span>
           <span className="frow-name dv-text"><b>{d.name}</b><span>{joinLine(d)}</span></span>
@@ -500,8 +583,17 @@ export function ApproveHost({ v, setV }: { v: RelayView | null; setV: Set }) {
         )}
         {error && <p className="confirm-err" role="alert">{error}</p>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button className="btn quiet" disabled={busy} onClick={() => void answer(false)}>Don't allow</button>
-          <button className="btn" disabled={busy} autoFocus onClick={() => void answer(true)}>Allow</button>
+          {d.gotIn ? (
+            <>
+              <button className="btn quiet" disabled={busy} onClick={() => void act('DELETE', '', `Removed ${d.name}`)}>Remove it</button>
+              <button className="btn" disabled={busy} onClick={() => void act('POST', '/mine', `Kept ${d.name}`)}>It's mine</button>
+            </>
+          ) : (
+            <>
+              <button className="btn quiet" disabled={busy} onClick={() => void act('POST', '/deny', `Didn't allow ${d.name}`)}>Don't allow</button>
+              <button className="btn" disabled={busy} autoFocus={!d.waitUntil} onClick={() => void act('POST', '/allow', `Allowed ${d.name}`)}>{d.waitUntil ? 'Allow now' : 'Allow'}</button>
+            </>
+          )}
         </div>
       </div>
     </div>

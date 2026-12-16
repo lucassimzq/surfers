@@ -20,6 +20,7 @@ interface FakeRelayDevice {
   state: 'approved' | 'waiting' | 'denied';
   osVersion?: string | null;
   model?: string | null;
+  waitUntil?: number;
 }
 
 /** Minimal in-process relay supporting email OTP, /v1/me, /v1/devices/:id, /v1/signout, and Room WebSockets. */
@@ -30,6 +31,7 @@ async function startFakeRelay() {
   const sockets = new Map<string, WebSocket>();
   const accountFor = (email: string) => 'acc_' + crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 12);
   const emails = new Map<string, string>();
+  const o = { waits: false };
 
   const onlineFor = (accountId: string) =>
     [...sockets.keys()].filter((id) => devices.get(id)?.accountId === accountId && sockets.get(id)?.readyState === WebSocket.OPEN).sort();
@@ -92,7 +94,7 @@ async function startFakeRelay() {
         token: tok,
         createdAt: Date.now(),
         lastSeenAt: Date.now(),
-        state: 'approved',
+        state: o.waits ? 'waiting' : 'approved',
         osVersion: dev.osVersion ?? null,
         model: dev.model ?? null,
       };
@@ -100,7 +102,7 @@ async function startFakeRelay() {
       byToken.set(tok, row);
       broadcast(accountId, { t: 'devices' }, id);
       return json(200, {
-        status: 'signed_in',
+        status: o.waits ? 'waiting_for_approval' : 'signed_in',
         token: tok,
         account: { id: accountId, email, name: 'Personal' },
         device: { id, name: row.name, kind: row.kind, publicKey: row.publicKey },
@@ -108,6 +110,8 @@ async function startFakeRelay() {
     }
     const me = auth();
     if (!me) return json(401, { error: 'signed_out' });
+    if (url.pathname === '/v1/me/wait' && req.method === 'POST') return json(200, { waitUntil: (me.waitUntil ??= Date.now() + 86_400_000) });
+    if (url.pathname === '/v1/me' && req.method === 'GET' && me.state !== 'approved') return json(200, { status: me.state, device: { id: me.id, waitUntil: me.waitUntil ?? null } });
     if (url.pathname === '/v1/me' && req.method === 'GET') {
       const list = [...devices.values()]
         .filter((d) => d.accountId === me.accountId && d.state !== 'denied')
@@ -193,6 +197,7 @@ async function startFakeRelay() {
   return {
     url: `http://127.0.0.1:${port}`,
     devices,
+    o,
     close: async () => {
       for (const ws of sockets.values()) ws.close();
       wss.close();
@@ -259,6 +264,24 @@ describe('remote desktop accounts (two computers)', () => {
     const j = await r.json().catch(() => ({}));
     return { status: r.status, body: j };
   };
+
+  it('lets a remote account ask to get in without the other device', async () => {
+    relay.o.waits = true;
+    await callApp(work, 'POST', '/api/remote-accounts/email/start', { email: 'lost@example.com' });
+    const { body: acct } = await callApp(work, 'POST', '/api/remote-accounts/email/verify', { email: 'lost@example.com', code: '482916', label: 'Personal' });
+    expect(acct.waiting.number).toMatch(/^\d\d$/);
+    expect(acct.waiting.until).toBeUndefined();
+    const asked = await callApp(work, 'POST', `/api/remote-accounts/${acct.id}/wait`);
+    expect(asked.status).toBe(200);
+    const dev = [...relay.devices.values()][0]!;
+    expect(asked.body.waiting).toEqual({ number: acct.waiting.number, until: dev.waitUntil });
+    expect((await callApp(work, 'POST', '/api/remote-accounts/ra_nope/wait')).status).toBe(404);
+    // Its time came: the relay lets it in, and the app opens the account by itself.
+    dev.waitUntil = Date.now();
+    dev.state = 'approved';
+    expect((await callApp(work, 'POST', `/api/remote-accounts/${acct.id}/reconnect`)).status).toBe(200);
+    await waitFor(async () => (await callApp(work, 'GET', '/api/remote-accounts')).body.accounts[0]?.connected, 12_000);
+  }, 20_000);
 
   it('signs Work PC into Personal via email OTP, proxies state & mutations E2E to Home PC with zero local data, handles offline and 1-click revoke', async () => {
     // 1. Home PC signs in to personal@example.com as a host ('mac') and creates a personal crew.

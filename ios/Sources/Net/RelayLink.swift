@@ -24,6 +24,10 @@ struct RelayDevice: Codable, Equatable, Identifiable {
     var place: String? = nil
     /// The 2-digit number the relay worked out, while waiting. The phone works it out itself (pairNumber).
     var number: String? = nil
+    /// Waiting: when it gets in without your other device if nobody says no (ms).
+    var waitUntil: Double? = nil
+    /// In: it got in that way (ms).
+    var letInAt: Double? = nil
 
     /// In: the other devices talk only to these.
     var approved: Bool { state == nil || state == "approved" }
@@ -55,7 +59,7 @@ enum RelayStanding: String, Codable {
     /// Signed in, but a device already on the account must allow this one first.
     case waiting
     case denied
-    /// Nobody answered in 30 minutes.
+    /// Nobody answered in time.
     case expired
 }
 
@@ -106,6 +110,25 @@ final class RelayLink {
     var peers: [RelayDevice] { devices.filter { $0.approved && $0.id != deviceId } }
     /// Devices asking to join, for "Allow a new Mac?".
     var asking: [RelayDevice] { devices.filter { $0.waiting && $0.id != deviceId } }
+    /// Devices that got in while this iPhone was on the account, nobody having said no, and you haven't said are yours.
+    var gotIn: [RelayDevice] {
+        guard let since = devices.first(where: { $0.id == deviceId })?.createdAt else { return [] }
+        return devices.filter { d in d.approved && d.id != deviceId && (d.letInAt ?? 0) > since && !mine.contains(d.id) }
+    }
+    /// Those you said are yours ("It's mine"), so they're not asked about again here.
+    private var mine: Set<String> = Set(UserDefaults.standard.stringArray(forKey: RelayLink.mineKey) ?? [])
+    private static let mineKey = "relayMine"
+
+    func know(_ device: RelayDevice) {
+        mine.insert(device.id)
+        UserDefaults.standard.set(Array(mine), forKey: Self.mineKey)
+    }
+
+    /// Waiting: when this iPhone is in without your other device, if nobody says no.
+    var waitUntil: Date? {
+        guard standing == .waiting, let at = devices.first(where: { $0.id == deviceId })?.waitUntil else { return nil }
+        return Date(timeIntervalSince1970: at / 1000)
+    }
 
     /// A relay on your Mac while developing: its test sign-in stands in for Apple and Google.
     static var local: Bool { base.hasPrefix("http://localhost") || base.hasPrefix("http://127.0.0.1") }
@@ -410,7 +433,8 @@ final class RelayLink {
                 guard let self, self.token != nil, self.standing == .waiting else { break }
                 await self.refreshDevices()
                 if self.standing != .waiting { break }
-                try? await Task.sleep(for: .seconds(2))
+                // Less often over a day than while someone may be about to allow it.
+                try? await Task.sleep(for: .seconds((self.waitUntil?.timeIntervalSinceNow ?? 0) > 60 ? 5 : 2))
             }
             self?.watching = nil
         }
@@ -423,6 +447,13 @@ final class RelayLink {
         guard let raw = B64URL.decode(publicKey) else { return "--" }
         let h = Array(SHA256.hash(data: raw))
         return String(format: "%02d", (Int(h[0]) << 8 | Int(h[1])) % 100)
+    }
+
+    /// "I don't have my other device": the relay tells the others, and this iPhone is in after 24 hours if none says no.
+    func askToWait() async throws {
+        let (status, data) = try await raw("POST", "/v1/me/wait", [:])
+        guard (200..<300).contains(status) else { throw Self.failure(status, data) }
+        await refreshDevices()
     }
 
     /// Allows or refuses a device asking to join. Throws with words to show.

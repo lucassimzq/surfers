@@ -102,7 +102,7 @@ function fakeRelay() {
   const pushes: any[] = [];
   const sockets = new Map<string, WebSocket>();
   // Sign-up: email codes, a Mac that waits to be allowed, a phone that asks to join, counts and deleted accounts.
-  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, phoneKind: 'iphone' as string, counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0 };
+  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, phoneKind: 'iphone' as string, counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0, macWaitUntil: null as number | null, waits: 0, phoneWaitUntil: null as number | null, phoneLetInAt: null as number | null };
   // Ways in on the account (Settings, Ways to sign in).
   let logins: { provider: string; email: string | null }[] = [{ provider: 'email', email: 'lucas@example.com' }];
   const account = () => ({ id: 'acc', email: 'lucas@example.com', name: 'Lucas', methods: [...new Set(logins.map((l) => l.provider))].sort(), logins });
@@ -146,13 +146,14 @@ function fakeRelay() {
       logins = logins.filter((l) => l.provider !== unlink[1]);
       return json(200, { account: account() });
     }
-    if (req.url === '/v1/me' && o.macWaits && o.macState !== 'approved') return json(200, { status: o.macState, account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' } });
+    if (req.url === '/v1/me/wait' && req.method === 'POST') return o.waits++, json(200, { waitUntil: (o.macWaitUntil ??= Date.now() + 86_400_000) });
+    if (req.url === '/v1/me' && o.macWaits && o.macState !== 'approved') return json(200, { status: o.macState, account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' }, device: { id: 'mac1', waitUntil: o.macWaitUntil } });
     if (req.url === '/v1/me') {
       return json(200, {
         account: account(),
         devices: [
           { id: 'mac1', name: 'MacBook Pro', kind: 'mac', publicKey: macKey, createdAt: 1, lastSeenAt: 1 },
-          ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: o.phoneKind, publicKey: phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore' }]),
+          ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: o.phoneKind, publicKey: phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore', waitUntil: o.phoneWaitUntil, letInAt: o.phoneLetInAt }]),
         ],
       });
     }
@@ -621,6 +622,36 @@ describe('signing up', () => {
     });
     expect(in_.waiting).toBeUndefined();
     expect(JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'relay.json'), 'utf8')).waiting).toBeUndefined();
+  });
+
+  it('asks to get in without the other device, and shows the time the relay has', { timeout: 20_000 }, async () => {
+    await expect(api('POST', '/api/relay/wait')).rejects.toThrow(/isn't waiting/);
+    relay.o.macWaits = true;
+    await api('POST', '/api/relay/email', { email: 'lucas@example.com' });
+    const before = await api('POST', '/api/relay/email/verify', { code: '123456' });
+    expect(before.waiting.until).toBeUndefined();
+    const v = await api('POST', '/api/relay/wait');
+    expect(relay.o.waits).toBe(1);
+    expect(v).toMatchObject({ signedIn: false, waiting: { number: pairNumber(relay.macKey()), until: relay.o.macWaitUntil } });
+    // The time comes back from the relay too, so a restart of the app shows it again.
+    relay.o.macWaitUntil = Date.now() + 5_000;
+    await until(async () => (await api('GET', '/api/relay')).waiting?.until === relay.o.macWaitUntil);
+  });
+
+  it('warns about a device that got in without your Allow, until you say it is yours', { timeout: 20_000 }, async () => {
+    relay.o.phoneLetInAt = Date.now();
+    const phoneIn = (v: any) => v.devices.find((d: any) => !d.me);
+    expect(phoneIn(await signIn())).toMatchObject({ gotIn: true });
+    const v = await api('POST', '/api/relay/devices/phone1/mine');
+    expect(phoneIn(v).gotIn).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'relay.json'), 'utf8')).mine).toEqual(['phone1']);
+    await expect(api('POST', '/api/relay/devices/nobody/mine')).rejects.toThrow();
+  });
+
+  it('says when a waiting device gets in by itself', { timeout: 20_000 }, async () => {
+    relay.o.phoneState = 'waiting';
+    relay.o.phoneWaitUntil = Date.now() + 3600_000;
+    expect((await signIn()).devices.find((d: any) => !d.me)).toMatchObject({ waiting: true, waitUntil: relay.o.phoneWaitUntil });
   });
 
   it('shows a refusal, and starts over from it', { timeout: 20_000 }, async () => {

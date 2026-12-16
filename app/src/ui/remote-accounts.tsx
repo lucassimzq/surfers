@@ -11,6 +11,7 @@ import { useEscape } from './escape';
 import { confirmFirst, openMenu, toast, toastError } from './menu';
 import { usePresence } from './motion';
 import { MAC, isMac } from './platform';
+import { WaitSteps } from './sign-in';
 import { Icon, useOutside, when } from './ui';
 
 export function useRemoteAccounts() {
@@ -309,17 +310,29 @@ export function RemoteOfflineScreen({
   onRetry: () => void;
   onBackLocal: () => void;
 }) {
+  const [waitError, setWaitError] = useState('');
   if (account.waiting) {
     return (
       <main className="main ra-offline" data-remote-state="waiting">
-        <div className="ra-offline-box">
-          <div className="ra-wait-num" aria-label={`Approval number ${account.waiting.number}`}>{account.waiting.number}</div>
-          <h2>Allow this {MAC}</h2>
-          <p>Open Surfers on your other computer or iPhone signed in to <b>{account.label}</b>, check that the number matches, and press Allow.</p>
-          <div className="ra-offline-acts">
-            <button type="button" className="btn small quiet" onClick={onBackLocal}>Back to {localLabel}</button>
-          </div>
-        </div>
+        <WaitSteps
+          key={account.id}
+          waiting={account.waiting}
+          email={account.account?.email}
+          error={waitError}
+          start={() =>
+            localApi('POST', `/api/remote-accounts/${account.id}/wait`).then(
+              () => (setWaitError(''), true),
+              (e: Error) => (setWaitError(e.message || 'Something went wrong. Try again.'), false),
+            )
+          }
+          ask={
+            <>
+              <h1>Allow this {MAC}</h1>
+              <p className="muted au-lede">Open Surfers on your other computer or iPhone signed in to <b>{account.label}</b>, check that the number matches, and press Allow.</p>
+            </>
+          }
+          leave={<button type="button" className="linkbtn inline" onClick={onBackLocal}>Back to {localLabel}</button>}
+        />
       </main>
     );
   }
@@ -329,7 +342,7 @@ export function RemoteOfflineScreen({
         <div className="ra-offline-box">
           <div className="ra-offline-ic"><Icon name="wifi-off" size={22} /></div>
           <h2>{account.refused === 'denied' ? 'Access wasn’t allowed' : 'Approval timed out'}</h2>
-          <p>{account.refused === 'denied' ? 'Another device declined this computer. Disconnect and sign in again to retry.' : 'Nobody approved this computer within 30 minutes.'}</p>
+          <p>{account.refused === 'denied' ? 'Another device declined this computer. Disconnect and sign in again to retry.' : "Nobody answered in time. Disconnect and sign in again to retry. If you don't have your other device, you can get in without it."}</p>
           <div className="ra-offline-acts">
             <button type="button" className="btn small" onClick={onBackLocal}>Back to {localLabel}</button>
           </div>

@@ -49,6 +49,7 @@ import { EgoWatch, assignSpaces, spaceFor, type EgoSpace } from './ego-watch.js'
 import { EGO_LITE_ID, MY_BROWSER_KEY } from '../shared/my-browser.js';
 import { RelayLink } from './relay-link.js';
 import { RemoteAccounts } from './remote-accounts.js';
+import { DeviceNews } from './device-news.js';
 import { KeepAwake } from './keep-awake.js';
 import { readText, safeColour } from './task-files.js';
 import { asking, logOpen, oneLine, wouldRun } from './open-log.js';
@@ -698,7 +699,12 @@ export async function startApp(opts: AppOptions = {}) {
     opts.notifyGroupMs,
   );
   notifier.check(store.data);
+  const deviceNews = new DeviceNews(
+    (n) => hasShell() && emitShell('Notify: ' + JSON.stringify(n)),
+    (ids) => hasShell() && emitShell('Unnotify: ' + JSON.stringify(ids)),
+  );
   relayLink.onChange = () => {
+    deviceNews.check(relayLink.view().devices);
     tell('relay');
     tell('computers');
     void notifier.pushWhenAway();
@@ -1657,8 +1663,10 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/relay\/email\/cancel$/, async () => (relayLink.emailCancel(), relayLink.view())],
     ['POST', /^\/api\/relay\/check$/, async () => (await relayLink.checkRelay(), relayLink.view())],
     ['POST', /^\/api\/relay\/skip$/, async () => (relayLink.skipOffline(), relayLink.view())],
+    ['POST', /^\/api\/relay\/wait$/, async () => (await relayLink.askToWait(), relayLink.view())],
     ['POST', /^\/api\/relay\/start-over$/, async () => (await relayLink.startOver(), relayLink.view())],
     ['POST', /^\/api\/relay\/devices\/([\w-]+)\/(allow|deny)$/, async (m) => (await relayLink.answerDevice(m[1], m[2] === 'allow'), relayLink.view())],
+    ['POST', /^\/api\/relay\/devices\/([\w-]+)\/mine$/, async (m) => (relayLink.knowDevice(m[1]), relayLink.view())],
     ['DELETE', /^\/api\/relay\/account$/, async () => (await relayLink.deleteAccount(), relayLink.view())],
     // Your iPhone joins this account from a QR code in Setup: a single-use 10-minute code, no sign-in on the phone.
     ['POST', /^\/api\/relay\/iphone-code$/, async () => relayLink.createPhoneCode()],
@@ -1735,6 +1743,7 @@ export async function startApp(opts: AppOptions = {}) {
       await remoteAccounts.remove(m[1]);
       return { ok: true };
     }],
+    ['POST', /^\/api\/remote-accounts\/(ra_[\w-]+)\/wait$/, async (m) => remoteAccounts.askToWait(m[1])],
     ['POST', /^\/api\/remote-accounts\/(ra_[\w-]+)\/reconnect$/, async (m) => remoteAccounts.reconnect(m[1])],
   ];
 

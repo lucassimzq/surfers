@@ -1,4 +1,5 @@
 import CryptoKit
+import SwiftUI
 import XCTest
 @testable import Surfers
 
@@ -106,6 +107,11 @@ final class SignUpRelayTests: XCTestCase {
         let mine = try XCTUnwrap((macView["devices"] as? [[String: Any]])?.first { $0["id"] as? String == me })
         XCTAssertEqual(mine["number"] as? String, relay.number, "the Mac sees the number shown on the waiting screen")
 
+        XCTAssertNil(relay.waitUntil)
+        try await relay.askToWait()
+        XCTAssertEqual(try XCTUnwrap(relay.waitUntil).timeIntervalSinceNow, 86_400, accuracy: 60, "in after 24 hours without the Mac")
+        XCTAssertEqual(relay.standing, .waiting)
+
         _ = try await call("POST", "/v1/devices/\(me)/deny", token: mac.token)
         await relay.refreshDevices()
         XCTAssertEqual(relay.standing, .denied)
@@ -113,6 +119,47 @@ final class SignUpRelayTests: XCTestCase {
         XCTAssertFalse(relay.signedIn)
         XCTAssertEqual(relay.standing, .approved)
         _ = try await call("DELETE", "/v1/account", token: mac.token)
+    }
+
+    /// Pictures of getting in without your other device, light and dark. Only with TEST_RUNNER_SURFERS_SHOTS=<folder>.
+    func testShotsOfGettingInWithoutTheOtherDevice() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SURFERS_SHOTS"], !dir.isEmpty else { return }
+        let email = "shots\(Int(Date().timeIntervalSince1970 * 1000))@example.com"
+        let mac = try await otherDevice(email)
+        let store = AppStore()
+        if store.relay.signedIn { await store.relay.signOut() }
+        let sent = try await store.relay.sendCode(to: email)
+        try await store.relay.verify(email: email, code: try XCTUnwrap(sent))
+        guard store.relay.standing == .waiting else { throw XCTSkip("Run the relay with --var DEVICE_APPROVAL:1") }
+        try await shoot(WaitingView(), store, "wait-1", dir)
+        try await shoot(WaitingView(without: true), store, "wait-2", dir)
+        try await store.relay.askToWait()
+        try await shoot(WaitingView(), store, "wait-3", dir)
+        var d = RelayDevice(id: "d", name: "MacBook Air", kind: "mac", publicKey: mac.key, createdAt: Date().timeIntervalSince1970 * 1000, lastSeenAt: nil, push: nil)
+        d.osVersion = "macOS 27.3"
+        d.place = "Kuala Lumpur, MY"
+        d.state = "waiting"
+        d.waitUntil = Date().addingTimeInterval(86_400).timeIntervalSince1970 * 1000
+        try await shoot(ApproveSheet(device: d) {}, store, "wait-4", dir)
+        d.state = "approved"
+        try await shoot(ApproveSheet(device: d) {}, store, "wait-5", dir)
+        await store.relay.signOut()
+        _ = try await call("DELETE", "/v1/account", token: mac.token)
+    }
+
+    private func shoot(_ view: some View, _ store: AppStore, _ name: String, _ dir: String) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let w = UIWindow(windowScene: scene)
+            w.frame = scene.screen.bounds
+            w.overrideUserInterfaceStyle = style
+            w.rootViewController = UIHostingController(rootView: view.environment(store))
+            w.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(1))
+            let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+            try? image.pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name)-\(style == .dark ? "dark" : "light").png"))
+            w.isHidden = true
+        }
     }
 
     /// The Mac's QR code: the phone joins the Mac's account at once, already allowed and knowing the Mac. The code
