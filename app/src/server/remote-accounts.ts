@@ -21,6 +21,8 @@ import { HttpError } from './store.js';
 const inflateRaw = promisify(zlib.inflateRaw);
 const PASS_HEADERS = ['content-type', 'x-surfers-name', 'x-ao-name'];
 const POLL_MS = 2000;
+/** The most an answer may unpack to. The other computer sends at most 25 MB; more than this is not a real answer. */
+const MAX_UNPACKED = 64 * 1024 * 1024;
 
 interface SavedRemoteAccount {
   id: string;
@@ -64,6 +66,45 @@ export function chooseHost(hosts: RemoteHostView[], pickedId?: string | null): R
     [...hosts].sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0))[0] ||
     null
   );
+}
+
+/** The path as the other computer may see it: without `t`, which is this computer's own token (EventSource and <img> send it there). */
+export function pathForHost(rawPath: string): string {
+  const q = rawPath.indexOf('?');
+  if (q < 0) return rawPath;
+  const params = new URLSearchParams(rawPath.slice(q + 1));
+  params.delete('t');
+  const rest = params.toString();
+  return rawPath.slice(0, q) + (rest ? '?' + rest : '');
+}
+
+/** What an answer may be shown as. Anything else only downloads, like this computer's own files. */
+const SHOWN_TYPES = /^(application\/json|application\/pdf|text\/plain|image\/[\w.+-]+)$/;
+
+/**
+ * An answer from the other computer as this one serves it. The window that shows it also holds this computer's token,
+ * so nothing here may run as a page: the other computer picks the bytes and, from a short list, the type; this
+ * computer sets every other header. Never kept by the browser either: nothing of that account is saved here.
+ */
+export function answerFromHost(status: unknown, headers: Record<string, string> | undefined, body: Buffer): LocalAnswer {
+  const fail = (error: string): LocalAnswer => ({ status: 502, headers: { 'content-type': 'application/json' }, body: Buffer.from(JSON.stringify({ error })) });
+  if (typeof status !== 'number' || !Number.isInteger(status) || status < 200 || status > 599) return fail('The other computer sent an answer this one can’t read.');
+  const said = String(headers?.['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const shown = SHOWN_TYPES.test(said);
+  const disposition = String(headers?.['content-disposition'] || '');
+  const name = /filename\*=UTF-8''([\w.%!~*'()-]+)/.exec(disposition)?.[1];
+  const inline = shown && !/^\s*attachment/i.test(disposition);
+  return {
+    status,
+    headers: {
+      'content-type': shown ? (said.startsWith('image/') || said === 'application/pdf' ? said : `${said}; charset=utf-8`) : 'application/octet-stream',
+      ...(disposition || !shown ? { 'content-disposition': (inline ? 'inline' : 'attachment') + (name ? `; filename*=UTF-8''${name}` : '') } : {}),
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+      'cache-control': 'no-store',
+    },
+    body,
+  };
 }
 
 class RemoteAccountLink {
@@ -237,7 +278,9 @@ class RemoteAccountLink {
   }
 
   private emitSse(line: string): void {
-    for (const c of this.sseClients) if (!c.writableEnded) c.write(`data: ${line}\n\n`);
+    // One event is one line: a line break from the other computer must not start another event.
+    const one = line.replace(/[\r\n]+/g, ' ');
+    for (const c of this.sseClients) if (!c.writableEnded) c.write(`data: ${one}\n\n`);
   }
 
   private startHeartbeat(): void {
@@ -275,7 +318,7 @@ class RemoteAccountLink {
     const payload = {
       t: 'req',
       method,
-      path: rawPath,
+      path: pathForHost(rawPath),
       headers: pass,
       body: body && body.length > 0 ? body.toString('base64') : null,
       ts: Date.now(),
@@ -541,17 +584,16 @@ class RemoteAccountLink {
       if (!p || p.hostId !== from) return;
       clearTimeout(p.timer);
       this.pending.delete(id);
-      const headers: Record<string, string> = { ...(msg.headers || {}) };
-      let body: Buffer = msg.body ? Buffer.from(msg.body, 'base64') : Buffer.alloc(0);
-      if (headers['content-encoding'] === 'deflate') {
+      let status: unknown = msg.status;
+      let body: Buffer = typeof msg.body === 'string' ? Buffer.from(msg.body, 'base64') : Buffer.alloc(0);
+      if (msg.headers?.['content-encoding'] === 'deflate') {
         try {
-          body = Buffer.from(await inflateRaw(body));
-          delete headers['content-encoding'];
+          body = Buffer.from(await inflateRaw(body, { maxOutputLength: MAX_UNPACKED }));
         } catch {
-          /* return raw body if inflate fails */
+          status = undefined;
         }
       }
-      p.resolve({ status: typeof msg.status === 'number' ? msg.status : 502, headers, body });
+      p.resolve(answerFromHost(status, msg.headers, body));
       return;
     }
 

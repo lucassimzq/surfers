@@ -7,6 +7,7 @@ import { api, fileUrl, uploadFile } from './api';
 import { isKept, localPreview } from './sent-previews';
 import { useEscape } from './escape';
 import { copyText } from './menu';
+import { getActiveRemote } from './active-remote';
 import { keepDraft, keptDrafts } from './draft-keep';
 import { Icon } from './ui';
 import { SHOW_IN_FINDER, MAC } from './platform';
@@ -46,6 +47,8 @@ const drafts = new Map<string, Draft>(keptDrafts().map(([k, text]) => [k, { text
 // Typing changes the draft on every key: what is kept is written a moment after the last one.
 const keepTimers = new Map<string, ReturnType<typeof setTimeout>>();
 function keepSoon(key: string): void {
+  // A chat on another computer: nothing of that account is saved here, what you typed included.
+  if (getActiveRemote()) return;
   clearTimeout(keepTimers.get(key));
   keepTimers.set(key, setTimeout(() => (keepTimers.delete(key), keepDraft(key, getDraft(key).text)), 400));
 }

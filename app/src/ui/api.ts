@@ -2,6 +2,10 @@
 import type { Attachment, Snapshot } from '../shared/types';
 import { applyDelta, DeltaMismatch, type StateDelta } from './state-apply';
 import { clearLive, takeLive } from './live-text';
+import { getActiveRemote, setActiveRemote } from './active-remote';
+
+// While one is set, API calls, uploads, file URLs and state sync go through this computer's E2E proxy to that account.
+export { getActiveRemote, setActiveRemote };
 
 function readToken(): string {
   const url = new URL(location.href);
@@ -23,22 +27,12 @@ function readToken(): string {
 
 export const token = readToken();
 
-/** When set, API calls, uploads, file URLs and state sync route through this computer's E2E proxy to that remote account. */
-let activeRemoteId: string | null = null;
 const LOCAL_ONLY_API = /^\/api\/(remote-accounts|relay|daemon|app-update|shell)(\/|$)/;
-
-export function getActiveRemote(): string | null {
-  return activeRemoteId;
-}
-
-export function setActiveRemote(id: string | null): void {
-  activeRemoteId = id;
-}
 
 /** Rewrites `/api/...` to `/api/r/<remoteId>/...` while viewing a remote account, leaving local-only management routes untouched. */
 export function apiPath(path: string): string {
-  if (!activeRemoteId || !path.startsWith('/api/') || LOCAL_ONLY_API.test(path)) return path;
-  return `/api/r/${activeRemoteId}` + path.slice(4);
+  if (!getActiveRemote() || !path.startsWith('/api/') || LOCAL_ONLY_API.test(path)) return path;
+  return `/api/r/${getActiveRemote()}` + path.slice(4);
 }
 
 /** Builds a URL with the local auth token in the query string, routed to the active remote account when one is selected. */
@@ -134,7 +128,7 @@ export function subscribe(onChange: () => void, onDown: (down: boolean) => void)
       if (e.data === 'swapping') return void onDown(true);
       if (e.data.startsWith('open ')) return void window.dispatchEvent(new CustomEvent('surfers-open', { detail: JSON.parse(e.data.slice(5)) }));
       // While viewing a remote account, local state/agent/live events don't overwrite the remote view.
-      if (activeRemoteId) return;
+      if (getActiveRemote()) return;
       if (e.data === 'computers') window.dispatchEvent(new CustomEvent('surfers-computers'));
       else if (e.data === 'agents') window.dispatchEvent(new CustomEvent('surfers-agents'));
       else if (e.data === 'accounts') window.dispatchEvent(new CustomEvent('surfers-accounts'));
@@ -146,7 +140,7 @@ export function subscribe(onChange: () => void, onDown: (down: boolean) => void)
     es.onerror = () => {
       onDown(true);
       // What is still being written comes again when the stream opens again.
-      if (!activeRemoteId) clearLive();
+      if (!getActiveRemote()) clearLive();
       es?.close();
       if (!stopped) setTimeout(open, 1500);
     };
@@ -165,7 +159,7 @@ export function subscribeRemote(remoteId: string, onChange: () => void, onOfflin
   const open = () => {
     es = new EventSource(`/api/r/${remoteId}/events?t=` + encodeURIComponent(token));
     es.onmessage = (e) => {
-      if (activeRemoteId !== remoteId) return;
+      if (getActiveRemote() !== remoteId) return;
       if (e.data === 'offline') {
         clearLive();
         onOffline(true);
@@ -219,7 +213,7 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
     frame = timer = 0;
     if (stopped || !snap || snap === shown) return;
     // Only auto-reload on daemon build swap for the local computer, never for a remote host's buildId.
-    if (!activeRemoteId) {
+    if (!getActiveRemote()) {
       const bid = snap.daemon?.buildId;
       if (bid) {
         if (!bootBuildId) bootBuildId = bid;

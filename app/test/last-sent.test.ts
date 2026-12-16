@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getActiveRemote, setActiveRemote } from '../src/ui/active-remote';
 import { lastSent, rememberSent } from '../src/ui/last-sent';
 
 const fakeStore = () => {
@@ -32,5 +33,39 @@ describe('the last message sent from a box', () => {
     expect(lastSent('x', s)).toBe('');
     rememberSent('x', 'works again', s);
     expect(lastSent('x', s)).toBe('works again');
+  });
+});
+
+describe('typing in a chat on another computer', () => {
+  afterEach(() => {
+    setActiveRemote(null);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('keeps nothing on this computer’s disk, and ↑ still brings the last message back', async () => {
+    const disk = fakeStore();
+    vi.stubGlobal('localStorage', disk);
+    vi.stubGlobal('location', { href: 'http://127.0.0.1:4317/' });
+    const { setDraft } = await import('../src/ui/attach');
+    vi.useFakeTimers();
+    setActiveRemote('ra_1');
+    expect(getActiveRemote()).toBe('ra_1');
+    setDraft('lead:theirs', () => ({ text: 'half a personal thought', files: [] }));
+    rememberSent('lead:theirs', 'a personal message');
+    vi.advanceTimersByTime(1000);
+    expect(disk.getItem('surfers-drafts')).toBeNull();
+    expect(disk.getItem('surfers-last-sent')).toBeNull();
+    expect(lastSent('lead:theirs')).toBe('a personal message');
+
+    // Back on this computer, its own chats are kept as before.
+    setActiveRemote(null);
+    setDraft('lead:mine', () => ({ text: 'half a thought', files: [] }));
+    rememberSent('lead:mine', 'hello');
+    vi.advanceTimersByTime(1000);
+    expect(disk.getItem('surfers-drafts')).toContain('half a thought');
+    expect(disk.getItem('surfers-drafts')).not.toContain('personal');
+    expect(disk.getItem('surfers-last-sent')).toContain('hello');
+    expect(disk.getItem('surfers-last-sent')).not.toContain('personal');
   });
 });
