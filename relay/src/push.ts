@@ -151,10 +151,6 @@ async function deliver(env: Env, target: Target, body: string, headers: (jwt: st
   return { ok: false, gone: false, reason: reason || `APNs answered ${res.status}` };
 }
 
-/**
- * Tells the account's phones that a new device wants to join. Written by the relay itself (it already knows the
- * device's name), so it is not sealed and needs no notification extension. Best effort: a failure is only logged.
- */
 /** "Mac", "PC", "iPhone" or "computer": a desktop joins as kind 'mac' on Windows too, and the system it reported says which. */
 export function deviceWord(device: { kind: string; os_version?: string | null }): string {
   if (device.kind === 'iphone') return 'iPhone';
@@ -163,15 +159,23 @@ export function deviceWord(device: { kind: string; os_version?: string | null })
   return os.startsWith('windows') ? 'PC' : os.startsWith('mac') ? 'Mac' : 'computer';
 }
 
+/**
+ * Tells the account's phones that a new device wants to join. Written by the relay itself (it already knows the
+ * device's name), so it is not sealed and needs no notification extension. Best effort: a failure is only logged.
+ */
 export async function askToAllow(env: Env, accountId: string, device: DeviceRow, number: string): Promise<void> {
+  await tellPhones(env, accountId, approvalPayload(device, deviceWord(device), number), `allow-${device.id}`);
+}
+
+/** One plain alert to every phone that is in, except `but`. The same collapse id replaces the one before. */
+export async function tellPhones(env: Env, accountId: string, payload: object, collapse: string, but = ''): Promise<void> {
   if (!env.APNS_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return;
   const phones = await env.DB.prepare(
-    'SELECT id, push_token, push_env FROM devices WHERE account_id = ? AND approved_at IS NOT NULL AND push_token IS NOT NULL AND push_env IS NOT NULL',
+    'SELECT id, push_token, push_env FROM devices WHERE account_id = ? AND id != ? AND approved_at IS NOT NULL AND push_token IS NOT NULL AND push_env IS NOT NULL',
   )
-    .bind(accountId)
+    .bind(accountId, but)
     .all<Target>();
-  const what = deviceWord(device);
-  const body = JSON.stringify(approvalPayload(device, what, number));
+  const body = JSON.stringify(payload);
   const topic = env.APNS_TOPIC || DEFAULT_TOPIC;
   for (const phone of phones.results) {
     try {
@@ -180,7 +184,7 @@ export async function askToAllow(env: Env, accountId: string, device: DeviceRow,
         'apns-topic': topic,
         'apns-push-type': 'alert',
         'apns-priority': '10',
-        'apns-collapse-id': `allow-${device.id}`.slice(0, 64),
+        'apns-collapse-id': collapse.slice(0, 64),
         'content-type': 'application/json',
       }));
     } catch (err) {

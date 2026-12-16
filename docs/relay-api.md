@@ -63,9 +63,16 @@ The relay asks Google for `openid email profile` and Apple for `name email` only
 
 With `DEVICE_APPROVAL=1` on the relay (turned on once apps that can answer are out), the first device of an account is in at once and every later one waits:
 
-- **The new device** gets `waiting_for_approval` and a token that reaches only `GET /v1/me` and `POST /v1/signout` (everything else is `403 waiting_for_approval` or `403 denied`). `GET /v1/me` answers `{ status, account, device, number }` with `status` `waiting`, `approved`, `denied` (show "This Mac wasn't allowed" and Try again: sign out, then sign in again) or `expired` (nobody answered in 30 minutes; same Try again).
+- **The new device** gets `waiting_for_approval` and a token that reaches only `GET /v1/me` and `POST /v1/signout` (everything else is `403 waiting_for_approval` or `403 denied`). `GET /v1/me` answers `{ status, account, device, number }` with `status` `waiting`, `approved`, `denied` (show "This Mac wasn't allowed" and Try again: sign out, then sign in again) or `expired` (nobody answered in time; same Try again).
 - **Devices already in** hear `{"t":"devices"}` on the room and see it in `GET /v1/me` with `state: "waiting"`, `number`, `model` and `place` (a rough place like "Austin, US"). Phones with notifications on also get a plain alert from the relay: `{ aps: { alert: { title: "Allow this Mac?", body }, category: "ALLOW_DEVICE" }, ao: { allow: "<deviceId>" } }`, without `mutable-content`.
 - **Answer** with `POST /v1/devices/:id/allow` or `/deny` → `204`. `404` not on your account, `409` already answered the other way, `410 expired`.
+
+**Without your other device.** Someone who lost or wiped their only device would otherwise never get back in.
+
+- The waiting device calls `POST /v1/me/wait` → `{ waitUntil }` (ms), 24 hours from now. Calling it again answers the same time. `403 denied`, `409 already_allowed` or `already_answered`, `410 expired`, `429 slow_down` past 5 a day per account. A remote server (`computer`) can't: `403 not_for_computers`.
+- Every device in hears `{"t":"devices"}` and sees `waitUntil` on it in `GET /v1/me`; phones get a plain alert ("A new Mac wants in", same category and collapse id as "Allow this Mac?"), and every email the account signs in with gets a message. Allow and deny work as above the whole time, and one deny ends it.
+- Once `waitUntil` has passed, the device is in the next time it calls (any call). It has 7 days to do so, then it is `expired`. Until it calls, it can still be denied.
+- A device that got in this way carries `letInAt`. Phones get "A new Mac got in", and each app shows it once with Remove it and It's mine.
 
 **The number.** `number` = the first two bytes of SHA-256(raw public key), big-endian, mod 100, as two digits. The answering device should work it out from the waiting device's `publicKey` itself rather than trust the relay's `number`, so a relay that swapped the key would show a different number.
 
@@ -75,7 +82,7 @@ Every call below sends `Authorization: Bearer <token>`. A removed device gets `4
 
 | Call | Answer |
 |---|---|
-| `GET /v1/me` | `{ status: "approved", account, device, devices: [...] }`. Each device: `{ id, name, kind, publicKey, createdAt, lastSeenAt, push, state, model, appVersion, osVersion, place }`, plus `number` when `state` is `waiting`. `push` is true once the device signed up for notifications (the token itself is never sent). Only talk to devices whose `state` is `approved`. A device not allowed yet sees only itself (above) |
+| `GET /v1/me` | `{ status: "approved", account, device, devices: [...] }`. Each device: `{ id, name, kind, publicKey, createdAt, lastSeenAt, push, state, model, appVersion, osVersion, place, waitUntil, letInAt }`, plus `number` when `state` is `waiting`. `push` is true once the device signed up for notifications (the token itself is never sent). Only talk to devices whose `state` is `approved`. A device not allowed yet sees only itself (above) |
 | `PUT /v1/me` `{ appVersion?, osVersion?, model?, ais? }` | What Surfers counts about this device. Send at launch and when it changes. `ais` is the names of the AIs connected (`["claude", "codex"]`, up to 12). `204` |
 | `DELETE /v1/account` | Delete the account from any device: every device is signed out (connections close with 4001) and the account, its ways in and its counts are erased. Projects and chats stay on the Mac. `204` |
 | `DELETE /v1/devices/:id` | Remove a device of your account, from any of your devices (the phone can remove the Mac too). Its connection drops at once (close code 4001). `204` |

@@ -1,12 +1,13 @@
 // The relay's front door. Contract: docs/relay-api.md.
 
-import { accountView, authDevice, type AccountRow, type DeviceRow, deviceView, markActive, loginsOf, pairNumber, stateOf, tellRoom, WAIT_MS } from './accounts';
+import { accountView, authDevice, type AccountRow, type DeviceRow, deviceView, markActive, loginsOf, pairNumber, stateOf, tellRoom, WAIT_IS_OVER, waitIsOver } from './accounts';
 import { admin } from './admin';
 import { clearToken, send, setToken } from './push';
 import { appleCallback, appleNative, finish, googleCallback, linkApple, linkFinish, linkStart, providers, start, testPage, unlink } from './auth';
 import { emailStart, emailVerify } from './email';
 import { googleFinish, googleRefresh, googleStart } from './google';
 import { claimPair, createPair, joinPage } from './pair';
+import { letInWhenDue, startWait } from './wait';
 import { deleteWebhook, receiveWebhook, registerWebhook } from './webhooks';
 import { githubAppStatus, githubInstallCallback, githubInstallStart, githubUninstall, receiveGitHubWebhook } from './github-app';
 import { type Env, fail, json, now, readJson } from './util';
@@ -52,12 +53,16 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   // Everything below needs a device token.
   if (!pathname.startsWith('/v1/')) return fail(404, 'not_found');
-  const me = await authDevice(env, req);
-  if (!me) return fail(401, 'signed_out', 'Sign in again.');
+  const found = await authDevice(env, req);
+  if (!found) return fail(401, 'signed_out', 'Sign in again.');
+  const me = await letInWhenDue(env, found);
 
   if (pathname === '/v1/me' && method === 'GET') return whoAmI(env, me);
 
-  // A device that hasn't been allowed yet may only ask how it stands, or give up.
+  // Without your other device: this one gets in after 24 hours unless another says no.
+  if (pathname === '/v1/me/wait' && method === 'POST') return startWait(env, me);
+
+  // A device that hasn't been allowed yet may only ask how it stands, start that wait, or give up.
   if (stateOf(me) !== 'approved') {
     if (pathname === '/v1/signout' && method === 'POST') return signOut(env, me);
     return fail(403, stateOf(me) === 'denied' ? 'denied' : 'waiting_for_approval', 'Allow this device on one already signed in.');
@@ -154,13 +159,15 @@ async function allowOrDeny(env: Env, me: DeviceRow, id: string, allow: boolean):
   if (!target) return fail(404, 'no_such_device');
   const state = stateOf(target);
   if (state === 'approved') return allow ? new Response(null, { status: 204 }) : fail(409, 'already_allowed', 'Remove it instead.');
-  if (state === 'waiting' && target.created_at < now() - WAIT_MS) return fail(410, 'expired', 'That request expired.');
+  if (state === 'waiting' && waitIsOver(target)) return fail(410, 'expired', 'That request expired.');
   if (allow) {
     if (state === 'denied') return fail(409, 'denied', 'That device was refused. It can sign in again to ask again.');
-    await env.DB.prepare('UPDATE devices SET approved_at = ? WHERE id = ?').bind(now(), target.id).run();
+    await env.DB.prepare('UPDATE devices SET approved_at = ?, wait_until = NULL WHERE id = ? AND approved_at IS NULL AND denied_at IS NULL').bind(now(), target.id).run();
     await markActive(env, me.account_id);
   } else {
-    await env.DB.prepare('UPDATE devices SET denied_at = ? WHERE id = ?').bind(now(), target.id).run();
+    const said = await env.DB.prepare('UPDATE devices SET denied_at = ?, wait_until = NULL WHERE id = ? AND approved_at IS NULL').bind(now(), target.id).run();
+    // Its wait ran out a moment before: it's in, so saying no means removing it.
+    if (!said.meta.changes) return fail(409, 'already_allowed', 'It just got in. Remove it instead.');
   }
   await tellRoom(env, me.account_id);
   return new Response(null, { status: 204 });
@@ -217,11 +224,11 @@ async function whoAmI(env: Env, me: DeviceRow): Promise<Response> {
   const accountOut = account ? accountView(account, await loginsOf(env, account.id)) : null;
   if (stateOf(me) !== 'approved') {
     // Nobody answered in time: the app offers to try again.
-    const status = stateOf(me) === 'waiting' && me.created_at < now() - WAIT_MS ? 'expired' : stateOf(me);
+    const status = stateOf(me) === 'waiting' && waitIsOver(me) ? 'expired' : stateOf(me);
     return json({ status, account: accountOut, device: deviceView(me), number: await pairNumber(me.public_key) });
   }
-  const devices = await env.DB.prepare('SELECT * FROM devices WHERE account_id = ? AND denied_at IS NULL AND (approved_at IS NOT NULL OR created_at >= ?) ORDER BY created_at')
-    .bind(me.account_id, now() - WAIT_MS)
+  const devices = await env.DB.prepare('SELECT * FROM devices WHERE account_id = ? AND denied_at IS NULL AND (approved_at IS NOT NULL OR NOT (' + WAIT_IS_OVER + ')) ORDER BY created_at')
+    .bind(me.account_id, now())
     .all<DeviceRow>();
   const list = await Promise.all(
     devices.results.map(async d => ({ ...deviceView(d), ...(stateOf(d) === 'waiting' ? { number: await pairNumber(d.public_key) } : {}) })),

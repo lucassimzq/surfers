@@ -186,6 +186,8 @@ interface Saved {
   waiting?: boolean;
   /** "Use offline" on the welcome: the app works on this Mac alone, and stays that way after a restart until you sign in. */
   local?: boolean;
+  /** Devices that got in without your Allow and that you said are yours ("It's mine"). */
+  mine?: string[];
 }
 interface RelayDevice {
   id: string;
@@ -201,6 +203,10 @@ interface RelayDevice {
   model?: string | null;
   osVersion?: string | null;
   place?: string | null;
+  /** Waiting: when it gets in without your other device, if nobody says no. */
+  waitUntil?: number | null;
+  /** In: it got in that way. */
+  letInAt?: number | null;
 }
 /** What the relay answers when a way in worked (docs/relay-api.md, "Signed in"). */
 interface SignedIn {
@@ -210,6 +216,8 @@ interface SignedIn {
   device?: { id: string };
   message?: string;
 }
+/** How soon to ask again whether you're in: quickly while someone may be about to click Allow, less over a day. */
+export const waitPoll = (until: number | null) => (until && until - Date.now() > 60_000 ? 5000 : POLL_MS);
 const isMethod = (m: string): m is RelayMethod => m === 'apple' || m === 'google' || m === 'email';
 /** A device that may hear from this Mac: allowed on the account (an older relay has no states, so all are). */
 const allowed = (d: RelayDevice) => !d.state || d.state === 'approved';
@@ -261,6 +269,8 @@ export class RelayLink {
   private email: { address: string; testCode?: string } | null = null;
   /** Waiting for another device of yours to allow this Mac: the number both screens show. */
   private waitNumber: string | null = null;
+  /** It gets in by itself at this time if nobody says no (askToWait). */
+  private waitUntil: number | null = null;
   private waitTimer: NodeJS.Timeout | null = null;
   /** Another device said no (denied) or nobody answered in 30 minutes (expired). */
   private refused: 'denied' | 'expired' | null = null;
@@ -378,7 +388,7 @@ export class RelayLink {
       skipped: this.skipped || undefined,
       signingIn: this.signingIn ? { url: this.signingIn.url, method: this.signingIn.method } : undefined,
       email: this.email && !this.token ? { ...this.email } : undefined,
-      waiting: this.waitNumber ? { number: this.waitNumber } : undefined,
+      waiting: this.waitNumber ? { number: this.waitNumber, ...(this.waitUntil ? { until: this.waitUntil } : {}) } : undefined,
       refused: this.refused || undefined,
       account: this.token && a ? { id: a.id, email: a.email, name: a.name, methods: (a.methods || []).filter(isMethod), logins: (a.logins || []).flatMap((l) => (isMethod(l.provider) ? [{ method: l.provider, email: l.email ?? null }] : [])) } : undefined,
       linking: this.linking ? { url: this.linking.url, method: this.linking.method } : undefined,
@@ -396,13 +406,29 @@ export class RelayLink {
               online: d.id === me ? this.connected : allowed(d) && this.online.has(d.id),
               lastSeenAt: d.lastSeenAt,
               push: d.id !== me && !!d.push,
-              ...(d.state === 'waiting' ? { waiting: true, number: pairNumber(d.publicKey) } : {}),
+              ...(d.state === 'waiting' ? { waiting: true, number: pairNumber(d.publicKey), ...(d.waitUntil ? { waitUntil: d.waitUntil } : {}) } : {}),
+              ...(this.gotIn(d) ? { gotIn: true } : {}),
               ...(d.model ? { model: d.model } : {}),
               ...(d.place ? { place: d.place } : {}),
               createdAt: d.createdAt,
             }))
         : [],
     };
+  }
+
+  /** A device got in while this Mac was already on the account, nobody said no, and you haven't said it's yours. */
+  private gotIn(d: RelayDevice): boolean {
+    if (!d.letInAt || d.id === this.saved.deviceId || !allowed(d)) return false;
+    const me = this.devices.find((x) => x.id === this.saved.deviceId);
+    return !!me && d.letInAt > me.createdAt && !this.saved.mine?.includes(d.id);
+  }
+
+  /** "It's mine": no more warnings about this one here. */
+  knowDevice(id: string) {
+    if (!this.devices.some((d) => d.id === id)) throw new HttpError(404, 'That device is gone.');
+    this.saved.mine = [...new Set([...(this.saved.mine || []), id])].filter((x) => this.devices.some((d) => d.id === x));
+    this.save();
+    this.onChange();
   }
 
   /* ───────────── Signing in ───────────── */
@@ -509,8 +535,13 @@ export class RelayLink {
       this.waitTimer = null;
       if (!this.token || this.stopped || !this.waitNumber) return;
       try {
-        const me = (await this.call('GET', '/v1/me')) as { status?: string; account?: Saved['account']; devices?: RelayDevice[] };
+        const me = (await this.call('GET', '/v1/me')) as { status?: string; account?: Saved['account']; device?: RelayDevice; devices?: RelayDevice[] };
         if (!this.waitNumber) return;
+        const until = me.device?.waitUntil ?? null;
+        if (until !== this.waitUntil) {
+          this.waitUntil = until;
+          this.onChange();
+        }
         if (me.account) this.saved.account = me.account;
         if (me.status === 'denied' || me.status === 'expired') {
           this.waitNumber = null;
@@ -528,10 +559,18 @@ export class RelayLink {
       } catch {
         // Offline for a moment, or signed out (call() forgets the sign-in on 401): ask again while still waiting.
       }
-      if (this.token && this.waitNumber) this.waitTimer = setTimeout(() => void ask(), POLL_MS);
+      if (this.token && this.waitNumber) this.waitTimer = setTimeout(() => void ask(), waitPoll(this.waitUntil));
     };
     if (this.waitTimer) clearTimeout(this.waitTimer);
     this.waitTimer = setTimeout(() => void ask(), POLL_MS);
+  }
+
+  /** "I don't have my other device": the relay tells the others, and this one is in after 24 hours if none says no. */
+  async askToWait() {
+    if (!this.token || !this.waitNumber) throw new HttpError(400, `This ${MAC} isn't waiting to be allowed.`);
+    const got = (await this.call('POST', '/v1/me/wait', {})) as { waitUntil?: number };
+    if (this.waitNumber && got.waitUntil) this.waitUntil = got.waitUntil;
+    this.onChange();
   }
 
   /** "Try again" after a refusal, or "Use a different account" while waiting: signs this Mac out, back to the welcome. */
@@ -871,6 +910,7 @@ export class RelayLink {
     this.keyCache.clear();
     this.saved = {};
     this.waitNumber = null;
+    this.waitUntil = null;
     this.refused = null;
     this.reported = '';
     if (this.waitTimer) clearTimeout(this.waitTimer);

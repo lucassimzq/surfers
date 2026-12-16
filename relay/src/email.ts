@@ -142,9 +142,24 @@ export function codeEmail(code: string) {
 /** Cloudflare's answers that mean "not now" rather than "not this address". */
 const BUSY_CODES = new Set(['E_DAILY_LIMIT_EXCEEDED', 'E_RATE_LIMIT_EXCEEDED']);
 
-async function sendCode(env: Env, to: string, code: string, fetcher: typeof fetch = fetch): Promise<'sent' | 'busy' | 'failed'> {
+const sendCode = (env: Env, to: string, code: string) => sendEmail(env, to, codeEmail(code));
+
+/** Writes to every email the account signs in with about something on it. Best effort, and counted in the day's limit. */
+export async function tellEmails(env: Env, accountId: string, mail: { subject: string; lines: string[] }): Promise<void> {
+  if (!env.EMAIL && !env.RESEND_API_KEY) return;
+  const to = await env.DB.prepare('SELECT DISTINCT email FROM identities WHERE account_id = ? AND email IS NOT NULL').bind(accountId).all<{ email: string }>();
+  const plain = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const html = `<div style="font:16px/1.5 -apple-system,system-ui,sans-serif;color:#141518;max-width:420px;margin:0 auto;padding:24px">
+${mail.lines.map(l => `<p style="margin:0 0 12px">${plain(l)}</p>`).join('\n')}</div>`;
+  for (const { email } of to.results) {
+    if (!(await rateLimit(env, 'send:all', dailyLimit(env), DAY))) return console.error('email daily limit reached', dailyLimit(env));
+    await sendEmail(env, email, { subject: mail.subject, text: mail.lines.join('\n\n'), html });
+  }
+}
+
+async function sendEmail(env: Env, to: string, mail: { subject: string; text: string; html: string }, fetcher: typeof fetch = fetch): Promise<'sent' | 'busy' | 'failed'> {
   const from = env.EMAIL_FROM || 'Surfers <hello@heysurfers.com>';
-  const { subject, text, html } = codeEmail(code);
+  const { subject, text, html } = mail;
   try {
     if (env.EMAIL) {
       const m = /^(.*)<([^>]+)>$/.exec(from);

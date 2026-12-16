@@ -69,6 +69,27 @@ final class SignUpTests: XCTestCase {
         XCTAssertEqual(ApproveSheet.joinLine(d, now: now), "MacBook Pro · just now")
     }
 
+    func testWordsForGettingInWithoutYourOtherDevice() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 15, minute: 40))!
+        XCTAssertTrue(JoinWait.dayAndTime(now.addingTimeInterval(3600), now: now).hasPrefix("today at "))
+        XCTAssertTrue(JoinWait.dayAndTime(now.addingTimeInterval(86_400), now: now).hasPrefix("tomorrow at "))
+        XCTAssertEqual(JoinWait.left(now.addingTimeInterval(86_400), now: now), "24 hours left")
+        XCTAssertEqual(JoinWait.left(now.addingTimeInterval(3600), now: now), "1 hour left")
+        XCTAssertEqual(JoinWait.left(now.addingTimeInterval(-5), now: now), "1 minute left")
+
+        var d = RelayDevice(id: "d", name: "Mac", kind: "iphone", publicKey: "k", createdAt: 1, lastSeenAt: nil, push: nil)
+        d.state = "waiting"
+        XCTAssertEqual(ApproveSheet.title(d), "Allow a new iPhone?")
+        d.waitUntil = now.addingTimeInterval(86_400).timeIntervalSince1970 * 1000
+        XCTAssertEqual(ApproveSheet.title(d), "A new iPhone wants in")
+        XCTAssertTrue(ApproveSheet.detail(d, now: now).contains("it gets in tomorrow at "))
+        XCTAssertTrue(ApproveSheet.detail(d, now: now.addingTimeInterval(90_000)).contains("the next time Surfers opens there"))
+        d.state = "approved"
+        XCTAssertEqual(ApproveSheet.title(d), "A new iPhone got in")
+    }
+
     /// The relay's own plain alert when a device asks to join (approvalPayload in relay/src/push.ts).
     func testReadsTheApprovalPush() throws {
         let json = #"{"aps":{"alert":{"title":"Allow this Mac?","body":"“Mac” wants to join your Surfers account. Check the number is 42."},"sound":"default","category":"ALLOW_DEVICE"},"ao":{"allow":"d_9"}}"#
