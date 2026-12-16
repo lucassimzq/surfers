@@ -8,6 +8,10 @@ export const MAX_DEVICES = 20;
 const SEEN_EVERY_MS = 60 * 60 * 1000;
 /** A device waiting to be allowed is dropped after this long; it signs in again to ask again. */
 export const WAIT_MS = 30 * 60 * 1000;
+/** Without your other device: how long the others have to say no before the device is in (wait.ts). */
+export const LONG_WAIT_MS = 24 * 60 * 60 * 1000;
+/** Once that is over, the device has this long to come back and get in. After that it signs in and asks again. */
+export const LET_IN_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface DeviceInput {
   name: string;
@@ -38,11 +42,19 @@ export interface DeviceRow {
   ais?: string | null;
   place?: string | null;
   denied_at?: number | null;
+  /** It asked to get in without your other device: when it's in if nobody says no. */
+  wait_until?: number | null;
+  /** It got in that way, nobody having answered. */
+  let_in_at?: number | null;
 }
 
 /** approved: in. waiting: asked to join, not answered yet. denied: another device said no. */
 export type DeviceState = 'approved' | 'waiting' | 'denied';
 export const stateOf = (d: DeviceRow): DeviceState => (d.approved_at ? 'approved' : d.denied_at ? 'denied' : 'waiting');
+/** A waiting device's request has run out: nobody answered, or it never came back after its long wait. */
+export const waitIsOver = (d: DeviceRow, t = now()) => (d.wait_until ? d.wait_until + LET_IN_FOR_MS : d.created_at + WAIT_MS) < t;
+/** The same in SQL, for a device that isn't in: bind the time. */
+export const WAIT_IS_OVER = `COALESCE(wait_until + ${LET_IN_FOR_MS}, created_at + ${WAIT_MS}) < ?`;
 
 export interface AccountRow {
   id: string;
@@ -225,7 +237,7 @@ export async function addDevice(
   allowed = false,
 ): Promise<{ device: DeviceRow; token: string } | 'too_many_devices'> {
   const t = now();
-  await env.DB.prepare('DELETE FROM devices WHERE account_id = ? AND approved_at IS NULL AND created_at < ?').bind(accountId, t - WAIT_MS).run();
+  await env.DB.prepare('DELETE FROM devices WHERE account_id = ? AND approved_at IS NULL AND ' + WAIT_IS_OVER).bind(accountId, t).run();
   const count = await env.DB.prepare('SELECT COUNT(*) AS n, SUM(approved_at IS NOT NULL) AS approved FROM devices WHERE account_id = ?')
     .bind(accountId)
     .first<{ n: number; approved: number | null }>();
@@ -306,6 +318,8 @@ export function deviceView(d: DeviceRow) {
     appVersion: d.app_version ?? null,
     osVersion: d.os_version ?? null,
     place: d.place ?? null,
+    waitUntil: stateOf(d) === 'waiting' ? d.wait_until ?? null : null,
+    letInAt: d.let_in_at ?? null,
   };
 }
 

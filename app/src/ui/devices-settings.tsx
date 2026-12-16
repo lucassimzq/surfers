@@ -12,6 +12,7 @@ import { APPLE, CountsList, GOOGLE, MAIL, METHOD_NAME, joinLine, openSignIn, rev
 import { Icon, when } from './ui';
 import { Foam } from './surf';
 import { MAC } from './platform';
+import { getsIn } from '../shared/join-wait';
 
 /**
  * Settings, Accounts: the "Your Surfers account" group, above Git accounts. Who you are, how you sign in and Sign out,
@@ -220,11 +221,11 @@ export function DevicesSettings({ ctx, inline }: { ctx: Ctx; inline?: boolean })
               <b>
                 {d.name}
                 {d.kind === 'viewer' && <span className="au-tag">Remote view</span>}
-                {d.waiting ? <span className="au-tag wait">Wants to join</span> : isNew(d) && <span className="au-tag new">New</span>}
+                {d.waiting ? <span className="au-tag wait">Wants to join</span> : (d.gotIn || isNew(d)) && <span className="au-tag new">New</span>}
               </b>
               <span>{line(d, v.connected)}</span>
             </span>
-            {d.waiting && <button className="btn small" onClick={() => reviewDevice(d.id)}>Review</button>}
+            {(d.waiting || d.gotIn) && <button className="btn small" onClick={() => reviewDevice(d.id)}>Review</button>}
             {!d.me && <button className="btn small quiet" onClick={() => remove(d, setV)}>{d.waiting ? "Don't allow" : 'Remove'}</button>}
           </div>
         ))}
@@ -244,7 +245,8 @@ export function DevicesSettings({ ctx, inline }: { ctx: Ctx; inline?: boolean })
 
 function line(d: RelayDeviceView, connected: boolean) {
   if (d.me) return connected ? `This ${MAC}` : `This ${MAC} · connecting`;
-  if (d.waiting) return joinLine(d);
+  if (d.waiting) return d.waitUntil ? `Gets in ${getsIn(d.waitUntil)} unless you say no` : joinLine(d);
+  if (d.gotIn) return 'Got in after 24 hours without your Allow';
   // Notifications need nothing set up: the phone signs up with the relay when you allow them there.
   const suffix = d.kind === 'viewer' ? ' · no local data' : d.push ? ' · Notifications on' : '';
   if (d.online) return <><span className="dv-on" aria-hidden="true" />Connected{suffix}</>;

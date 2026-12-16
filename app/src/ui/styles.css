@@ -2897,6 +2897,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .au-code input:focus { box-shadow: inset 0 0 0 2px var(--focus); }
 .au-match { font-size: 34px; font-weight: 700; letter-spacing: 6px; font-variant-numeric: tabular-nums; line-height: 1; }
 .au-wait { display: flex; gap: 8px; align-items: center; color: var(--ink2); font-size: 14px; }
+.linkbtn.au-without { color: var(--work); font-size: 13px; font-weight: 600; }
+.linkbtn.au-without:hover { color: var(--ink); }
 .au-off { display: flex; align-items: center; gap: 8px; background: var(--sigsoft); color: var(--sigink); font-size: 13px; padding: 7px 14px; border-radius: 999px; }
 .au-back { position: absolute; top: -6px; left: 0; }
 
@@ -3891,7 +3893,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ra-offline-box h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .ra-offline-box p { margin: 0; font-size: 14px; color: var(--ink3); line-height: 1.5; }
 .ra-offline-ic { width: 48px; height: 48px; border-radius: 14px; background: var(--raised); color: var(--ink2); display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
-.ra-wait-num { font-size: 34px; font-weight: 700; letter-spacing: 4px; padding: 10px 22px; border-radius: 14px; background: var(--raised); color: var(--ink); font-variant-numeric: tabular-nums; margin-bottom: 4px; }
 .ra-offline-acts { display: flex; gap: 8px; margin-top: 8px; }
 .ra-backdrop { z-index: 24; }
 .ra-dlg { width: 440px; max-width: calc(100vw - 32px); padding: 20px 22px 22px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); }

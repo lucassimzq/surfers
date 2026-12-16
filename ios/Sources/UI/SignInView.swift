@@ -494,49 +494,132 @@ private struct Wave: View {
 // MARK: Waiting, refused, set up your Mac
 
 /// Signed in, but a device already on the account has to allow this iPhone. Moves on by itself once it's answered.
+/// "I don't have my other device" starts a 24-hour wait your devices can still say no to (the Mac's WaitSteps).
 @MainActor
 struct WaitingView: View {
     @Environment(AppStore.self) private var store
+    @State var without = false
+    @State private var starting = false
+    @State private var failed: String?
 
     var body: some View {
         let number = store.relay.number ?? "--"
         VStack(spacing: 14) {
             Spacer()
             AppAvatar(size: 80)
-            Text("Allow this iPhone on your \(Desktop.word)")
-                .font(.title2.weight(.bold))
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
-            Text("Open Surfers on your \(Desktop.word), or another iPhone you use. Check it shows this number, then allow it.")
-                .foregroundStyle(Theme.ink2)
-                .multilineTextAlignment(.center)
-            Text(number)
-                .font(.system(size: 64, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .padding(.vertical, 12)
-                .accessibilityLabel("Number \(number.map(String.init).joined(separator: " "))")
-            HStack(spacing: 8) {
-                ProgressView()
-                Text("Waiting for your other device…")
-            }
-            .font(.subheadline)
-            .foregroundStyle(Theme.ink2)
-            Spacer()
-            Text("Not nearby? The request waits there for 30 minutes.")
-                .font(.footnote)
-                .foregroundStyle(Theme.ink3)
-            Button("Use a different account") { Task { await store.signOut() } }
-                .font(.footnote.weight(.semibold))
+            if let until = store.relay.waitUntil {
+                title("You'll be in \(JoinWait.dayAndTime(until))")
+                lede("You can close Surfers. To get in sooner, allow this iPhone on your other device. It shows this number.")
+                big(number)
+                TimelineView(.periodic(from: .now, by: 30)) { at in waiting(JoinWait.left(until, now: at.date)) }
+                Spacer()
+            } else if without {
+                title("Get in without it")
+                lede("We'll tell your other devices that this iPhone wants in. If none of them says no in 24 hours, it's in.")
+                if let failed { Text(failed).font(.footnote).foregroundStyle(Theme.del).multilineTextAlignment(.center) }
+                Spacer()
+                Text("\(store.relay.account?.email == nil ? "" : "We'll email you too. ")Found your device? Allow this iPhone on it and you're in right away.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink3)
+                    .multilineTextAlignment(.center)
+                Button { start() } label: {
+                    if starting { ProgressView().tint(Theme.onInk) } else { Text("Start the 24 hours") }
+                }
+                .buttonStyle(BigInkButton())
+                .disabled(starting)
+                Button("Back") { without = false }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.work)
+                    .frame(minHeight: 44)
+            } else {
+                title("Allow this iPhone on your \(Desktop.word)")
+                lede("Open Surfers on your \(Desktop.word), or another iPhone you use. Check it shows this number, then allow it.")
+                big(number)
+                waiting("Waiting for your other device…")
+                Button("I don't have my other device") {
+                    failed = nil
+                    without = true
+                }
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.work)
+                .frame(minHeight: 44)
+                Spacer()
+                Text("Not nearby? The request waits there for 30 minutes.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.ink3)
+            }
+            if !without || store.relay.waitUntil != nil {
+                Button("Use a different account") { Task { await store.signOut() } }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.work)
+            }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()
         .onAppear { store.relay.watchStanding() }
     }
+
+    private func title(_ s: String) -> some View {
+        Text(s).font(.title2.weight(.bold)).multilineTextAlignment(.center).padding(.top, 4)
+    }
+
+    private func lede(_ s: String) -> some View {
+        Text(s).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
+    }
+
+    private func big(_ number: String) -> some View {
+        Text(number)
+            .font(.system(size: 64, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .padding(.vertical, 12)
+            .accessibilityLabel("Number \(number.map(String.init).joined(separator: " "))")
+    }
+
+    private func waiting(_ s: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView()
+            Text(s)
+        }
+        .font(.subheadline)
+        .foregroundStyle(Theme.ink2)
+    }
+
+    private func start() {
+        starting = true
+        failed = nil
+        Task { @MainActor in
+            do { try await store.relay.askToWait() } catch { failed = MacAPI.why(error) }
+            starting = false
+        }
+    }
 }
 
-/// The other device said no, or nobody answered in 30 minutes. Try again signs out, back to the welcome.
+/// Words for a device getting in without your other device, as the Mac's app/src/shared/join-wait.ts.
+enum JoinWait {
+    /// "today at 3:40 PM", "tomorrow at 3:40 PM".
+    static func dayAndTime(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let time = at.formatted(date: .omitted, time: .shortened)
+        if calendar.isDate(at, inSameDayAs: now) { return "today at \(time)" }
+        if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(at, inSameDayAs: next) { return "tomorrow at \(time)" }
+        return "on \(at.formatted(.dateTime.weekday(.wide))) at \(time)"
+    }
+
+    /// "23 hours left", "40 minutes left".
+    static func left(_ at: Date, now: Date = Date()) -> String {
+        let minutes = max(1, Int((at.timeIntervalSince(now) / 60).rounded(.up)))
+        let (n, what) = minutes >= 60 ? (Int((Double(minutes) / 60).rounded()), "hour") : (minutes, "minute")
+        return "\(n) \(what)\(n == 1 ? "" : "s") left"
+    }
+
+    /// The end of "If you do nothing, it gets in …". Past its time, it only has to open Surfers once.
+    static func getsIn(_ until: Double, now: Date = Date()) -> String {
+        let at = Date(timeIntervalSince1970: until / 1000)
+        return at > now ? dayAndTime(at, now: now) : "the next time Surfers opens there"
+    }
+}
+
+/// The other device said no, or nobody answered in time. Try again signs out, back to the welcome.
 @MainActor
 struct RefusedView: View {
     @Environment(AppStore.self) private var store
@@ -549,7 +632,7 @@ struct RefusedView: View {
                 .font(.title2.weight(.bold))
                 .padding(.top, 4)
             Text(store.relay.standing == .expired
-                ? "Nobody answered in 30 minutes. Try again when your \(Desktop.word) is nearby."
+                ? "Nobody answered in time. Try again. If you don't have your other device, you can get in without it."
                 : "Your other device said no. If that was a mistake, try again.")
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
@@ -718,10 +801,11 @@ struct ApproveHost: ViewModifier {
     @State private var openId: String?
 
     func body(content: Content) -> some View {
-        let asking = store.relay.signedIn && store.relay.standing == .approved ? store.relay.asking : []
+        let asking = store.relay.signedIn && store.relay.standing == .approved ? store.relay.asking + store.relay.gotIn : []
         content
-            .onChange(of: asking.map(\.id), initial: true) { _, ids in pick(ids) }
-            .onChange(of: store.reviewDevice) { _, _ in pick(asking.map(\.id)) }
+            .onChange(of: asking.map(Self.news), initial: true) { _, _ in pick(asking) }
+            .onChange(of: store.reviewDevice) { _, _ in pick(asking) }
+            .onChange(of: openId) { _, _ in pick(asking) }
             .sheet(item: Binding(
                 // Answered somewhere else (the Mac), or it gave up: the sheet goes.
                 get: { openId.flatMap { id in asking.first { $0.id == id } } },
@@ -732,16 +816,21 @@ struct ApproveHost: ViewModifier {
             }
     }
 
-    private func pick(_ ids: [String]) {
-        if let want = store.reviewDevice, ids.contains(want) {
+    /// A device that starts its 24 hours, or gets in, is news: the sheet opens for it again.
+    private static func news(_ d: RelayDevice) -> String { d.id + (d.approved ? ":in" : d.waitUntil != nil ? ":wait" : "") }
+
+    private func pick(_ devices: [RelayDevice]) {
+        // What the open sheet says counts as seen, even when it changed while open.
+        if let open = devices.first(where: { $0.id == openId }) { seen.insert(Self.news(open)) }
+        if let want = devices.first(where: { $0.id == store.reviewDevice }) {
             store.reviewDevice = nil
-            seen.insert(want)
-            openId = want
+            seen.insert(Self.news(want))
+            openId = want.id
             return
         }
-        guard openId == nil, let next = ids.first(where: { !seen.contains($0) }) else { return }
-        seen.insert(next)
-        openId = next
+        guard !devices.contains(where: { $0.id == openId }), let next = devices.first(where: { !seen.contains(Self.news($0)) }) else { return }
+        seen.insert(Self.news(next))
+        openId = next.id
     }
 }
 
@@ -758,7 +847,7 @@ struct ApproveSheet: View {
     var body: some View {
         let number = RelayLink.pairNumber(device.publicKey)
         VStack(spacing: 14) {
-            Text("Allow a new \(device.kindName)?")
+            Text(Self.title(device))
                 .font(.title2.weight(.bold))
                 .padding(.top, 28)
             HStack(spacing: 12) {
@@ -775,11 +864,13 @@ struct ApproveSheet: View {
             }
             .padding(14)
             .background(Theme.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
-            Text(number)
-                .font(.system(size: 52, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .accessibilityLabel("Number \(number.map(String.init).joined(separator: " "))")
-            Text("Check your \(device.kindName) shows the same number. Only allow it if it's you.")
+            if !device.approved {
+                Text(number)
+                    .font(.system(size: 52, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .accessibilityLabel("Number \(number.map(String.init).joined(separator: " "))")
+            }
+            Text(Self.detail(device))
                 .font(.subheadline)
                 .foregroundStyle(Theme.ink2)
                 .multilineTextAlignment(.center)
@@ -789,11 +880,11 @@ struct ApproveSheet: View {
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 Button { answer(false) } label: {
-                    if working == false { ProgressView() } else { Text("Don't allow") }
+                    if working == false { ProgressView() } else { Text(device.approved ? "Remove it" : "Don't allow") }
                 }
                 .buttonStyle(BigInkButton(quiet: true))
                 Button { answer(true) } label: {
-                    if working == true { ProgressView().tint(Theme.onInk) } else { Text("Allow") }
+                    if working == true { ProgressView().tint(Theme.onInk) } else { Text(device.approved ? "It's mine" : device.waitUntil != nil ? "Allow now" : "Allow") }
                 }
                 .buttonStyle(BigInkButton())
             }
@@ -804,6 +895,17 @@ struct ApproveSheet: View {
         .presentationDetents([.height(470 * scale), .large])
         .presentationDragIndicator(.visible)
         .screenBackground()
+    }
+
+    static func title(_ d: RelayDevice) -> String {
+        if d.approved { return "A new \(d.kindName) got in" }
+        return d.waitUntil == nil ? "Allow a new \(d.kindName)?" : "A new \(d.kindName) wants in"
+    }
+
+    static func detail(_ d: RelayDevice, now: Date = Date()) -> String {
+        if d.approved { return "It waited 24 hours and nobody said no. If it isn't yours, remove it now." }
+        guard let until = d.waitUntil else { return "Check your \(d.kindName) shows the same number. Only allow it if it's you." }
+        return "It says it doesn't have your other device. If you do nothing, it gets in \(JoinWait.getsIn(until, now: now)). Only allow it if it's you."
     }
 
     /// "MacBook Pro · Austin, US · just now".
@@ -818,8 +920,13 @@ struct ApproveSheet: View {
         failed = nil
         Task { @MainActor in
             do {
-                try await store.relay.answer(device, allow: allow)
-                store.notice = allow ? "Allowed \(device.name)" : nil
+                if device.approved {
+                    if allow { store.relay.know(device) } else { try await store.relay.remove(device) }
+                    store.notice = allow ? nil : "Removed \(device.name)"
+                } else {
+                    try await store.relay.answer(device, allow: allow)
+                    store.notice = allow ? "Allowed \(device.name)" : nil
+                }
                 done()
             } catch {
                 failed = MacAPI.why(error)

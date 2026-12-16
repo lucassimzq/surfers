@@ -2346,6 +2346,15 @@ export interface RelayDeviceView {
   /** A rough place, like "Singapore", from where it signed in. */
   place?: string;
   createdAt?: number;
+  /** It asked to get in without your other device: when it's in if you don't say no. Only while waiting. */
+  waitUntil?: number;
+  /** It got in that way, nobody having said no, and you haven't said on this Mac that it's yours. */
+  gotIn?: boolean;
+}
+/** Waiting for another device of yours: the number both screens show, and when this one gets in without it (asked for). */
+export interface RelayWaitView {
+  number: string;
+  until?: number;
 }
 /** The ways into a Surfers account. */
 export type RelayMethod = 'apple' | 'google' | 'email';
@@ -2379,8 +2388,8 @@ export interface RelayView {
   /** An email code went out; the welcome asks for it. testCode only on a local test relay. */
   email?: { address: string; testCode?: string };
   /** Signed in, but another device of yours must allow this Mac: the number both screens show. */
-  waiting?: { number: string };
-  /** Another device said no, or nobody answered in 30 minutes. */
+  waiting?: RelayWaitView;
+  /** Another device said no, or nobody answered in time. */
   refused?: 'denied' | 'expired';
   account?: { id: string; email: string | null; name: string | null; methods?: RelayMethod[]; logins?: RelayLogin[] };
   /** Settings, "Link": Google or Apple is open in the browser to join this account. */
@@ -2420,7 +2429,7 @@ export interface RemoteAccountView {
   account?: { id: string; email: string | null; name: string | null };
   deviceId?: string;
   connected: boolean;
-  waiting?: { number: string };
+  waiting?: RelayWaitView;
   refused?: 'denied' | 'expired';
   problem?: string;
   hosts: RemoteHostView[];
