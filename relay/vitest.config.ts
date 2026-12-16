@@ -8,7 +8,8 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: './wrangler.jsonc' },
         miniflare: {
-          bindings: { TEST_MIGRATIONS: migrations, ALLOW_TEST_SIGN_IN: '1', ADMIN_PASSWORD: 'admin-test' },
+          // Off unless a test turns it on, whatever wrangler.jsonc says.
+          bindings: { DEVICE_APPROVAL: '', TEST_MIGRATIONS: migrations, ALLOW_TEST_SIGN_IN: '1', ADMIN_PASSWORD: 'admin-test' },
         },
       }),
     ],

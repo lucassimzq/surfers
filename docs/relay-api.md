@@ -61,7 +61,7 @@ The relay asks Google for `openid email profile` and Apple for `name email` only
 
 ## Allowing a new device
 
-With `DEVICE_APPROVAL=1` on the relay (turned on once apps that can answer are out), the first device of an account is in at once and every later one waits:
+With `DEVICE_APPROVAL=1` on the relay (`relay/wrangler.jsonc`), the first device of an account is in at once and every later one waits:
 
 - **The new device** gets `waiting_for_approval` and a token that reaches only `GET /v1/me` and `POST /v1/signout` (everything else is `403 waiting_for_approval` or `403 denied`). `GET /v1/me` answers `{ status, account, device, number }` with `status` `waiting`, `approved`, `denied` (show "This Mac wasn't allowed" and Try again: sign out, then sign in again) or `expired` (nobody answered in time; same Try again).
 - **Devices already in** hear `{"t":"devices"}` on the room and see it in `GET /v1/me` with `state: "waiting"`, `number`, `model` and `place` (a rough place like "Austin, US"). Phones with notifications on also get a plain alert from the relay: `{ aps: { alert: { title: "Allow this Mac?", body }, category: "ALLOW_DEVICE" }, ao: { allow: "<deviceId>" } }`, without `mutable-content`.

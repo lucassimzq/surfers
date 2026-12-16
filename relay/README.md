@@ -77,9 +77,9 @@ In Apple Developer, Certificates, Identifiers & Profiles:
 
 The relay checks Apple's ID token against Apple's published keys and never exchanges the code, so no Apple key file is needed.
 
-## Turning on device approval
+## Device approval
 
-Set `vars.DEVICE_APPROVAL` to `"1"` and deploy, **only once the Mac and iPhone apps that show the Allow dialog are out**: older apps can't allow anyone, so their users would be stuck. Devices already signed in stay in. Someone without their other device gets in after 24 hours if none of their devices says no (`src/wait.ts`); that button is in the apps from 0.2.0, so turn this on when 0.2.0 is out. Locally: `npx wrangler dev --var DEVICE_APPROVAL:1`, never in `.dev.vars` (the tests read it).
+`vars.DEVICE_APPROVAL` is `"1"`: a new device waits until one already on the account allows it. Devices signed in before stay in. Someone without their other device gets in after 24 hours if none of their devices says no (`src/wait.ts`); that button is in the apps from 0.2.0. To switch it off, take the line out and deploy. `make relay-dev` leaves it off unless you pass `APPROVAL=1`; the tests turn it on only where they check it.
 
 ## Instant GitHub PR webhooks
 
