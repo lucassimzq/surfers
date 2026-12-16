@@ -1508,7 +1508,8 @@ export function SandboxScreen({
     if (!running || isRemote || onMyBrowser) return;
     let gone = false;
     api<{ url: string }>('POST', `/api/computers/${id}/screen`).then(
-      (r) => !gone && setUrl(r.url),
+      // Only our own screen page goes in the frame: this address can come from another computer.
+      (r) => !gone && (/^\/sbx\/[\w-]+\//.test(r.url) ? setUrl(r.url) : setError('This screen can’t be shown here.')),
       (e) => !gone && setError((e as Error).message),
     );
     return () => void (gone = true);

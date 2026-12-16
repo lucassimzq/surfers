@@ -356,4 +356,103 @@ describe('remote desktop accounts (two computers)', () => {
     const afterRevoke = await callApp(work, 'GET', `/api/r/${remoteId}/state/window`);
     expect(afterRevoke.status).toBe(404);
   });
+
+  /** Home signed in as the host, Work joined as a viewer and sees it online. */
+  const join = async () => {
+    await home.relayLink.emailStart('personal@example.com');
+    await home.relayLink.emailVerify('482916');
+    await waitFor(async () => home.relayLink.view().connected);
+    await callApp(work, 'POST', '/api/remote-accounts/email/start', { email: 'personal@example.com' });
+    const joined = await callApp(work, 'POST', '/api/remote-accounts/email/verify', { email: 'personal@example.com', code: '482916' });
+    const id = joined.body.id as string;
+    await waitFor(async () => {
+      const r = await callApp(work, 'GET', '/api/remote-accounts');
+      return r.body.accounts?.find((a: { id: string; host?: { online?: boolean } }) => a.id === id)?.host?.online;
+    });
+    return id;
+  };
+
+  it('opens a file of the other computer by its address, without this computer’s token ever leaving it', async () => {
+    const id = await join();
+    const made = await callApp(home, 'POST', '/api/projects', { name: 'Side Project' });
+    const up = await fetch(`http://127.0.0.1:${home.port}/api/projects/${made.body.id}/uploads`, {
+      method: 'POST',
+      headers: { 'x-surfers-token': home.token, 'x-surfers-name': 'notes.png', 'content-type': 'image/png' },
+      body: Buffer.from('89504e470d0a1a0a', 'hex'),
+    });
+    const file = (await up.json()) as { id: string; name: string };
+    const asked: string[] = [];
+    const local = home.relayLink.local;
+    home.relayLink.local = (method, p, headers, body) => (asked.push(p, JSON.stringify(headers)), local(method, p, headers, body));
+
+    const r = await fetch(`http://127.0.0.1:${work.port}/api/r/${id}/projects/${made.body.id}/files/${file.id}/${file.name}?v=2&t=${work.token}`);
+    expect(r.status).toBe(200);
+    expect(Buffer.from(await r.arrayBuffer()).toString('hex')).toBe('89504e470d0a1a0a');
+    expect(r.headers.get('content-type')).toBe('image/png');
+    expect(asked[0]).toContain('v=2');
+    expect(asked.join('\n')).not.toContain(work.token);
+  });
+
+  it('sets the safety headers itself, whatever the other computer answers', async () => {
+    const id = await join();
+    const answerWith = (headers: Record<string, string>, status = 200) => {
+      home.relayLink.local = async () => ({ status, headers, body: Buffer.from('<p>hello</p>') });
+    };
+    const get = () => fetch(`http://127.0.0.1:${work.port}/api/r/${id}/tasks/t_1/files/raw?path=a&t=${work.token}`);
+
+    answerWith({ 'content-type': 'text/html', 'set-cookie': 'a=b', 'access-control-allow-origin': '*', 'content-security-policy': 'default-src *' });
+    let r = await get();
+    expect(r.headers.get('content-type')).toBe('application/octet-stream');
+    expect(r.headers.get('content-disposition')).toMatch(/^attachment/);
+    expect(r.headers.get('set-cookie')).toBeNull();
+    expect(r.headers.get('access-control-allow-origin')).toBeNull();
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(r.headers.get('content-security-policy')).toContain('sandbox');
+    expect(r.headers.get('cache-control')).toBe('no-store');
+
+    // A picture that is also a document keeps its type, locked down like this computer's own files.
+    answerWith({ 'content-type': 'image/svg+xml', 'content-disposition': 'inline' });
+    r = await get();
+    expect(r.headers.get('content-type')).toBe('image/svg+xml');
+    expect(r.headers.get('content-security-policy')).toContain("default-src 'none'");
+
+    // A status or header Node can't send is an error for this one request, not a crash.
+    answerWith({ 'content-type': 'image/png', 'content-disposition': 'inline\r\nx-evil: 1' }, 99);
+    r = await get();
+    expect(r.status).toBe(502);
+    expect(r.headers.get('x-evil')).toBeNull();
+    expect((await callApp(work, 'GET', '/api/remote-accounts')).status).toBe(200);
+  });
+
+  it('cuts a removed device off at once, even when the device list can’t be read again', async () => {
+    await join();
+    const viewer = await waitFor(async () => home.relayLink.view().devices.find((d) => d.kind === 'viewer'));
+    const link = home.relayLink as unknown as { refreshDevices: () => Promise<void>; keyFor: (id: string) => Promise<Buffer | null> };
+    expect(await link.keyFor(viewer.id)).not.toBeNull();
+    link.refreshDevices = async () => undefined;
+    await home.relayLink.removeDevice(viewer.id);
+    expect(home.relayLink.view().devices.some((d) => d.id === viewer.id)).toBe(false);
+    expect(await link.keyFor(viewer.id)).toBeNull();
+  });
+
+  it('passes an event on as one event, even with line breaks in it', async () => {
+    const id = await join();
+    const ctl = new AbortController();
+    const r = await fetch(`http://127.0.0.1:${work.port}/api/r/${id}/events?t=${work.token}`, { signal: ctl.signal });
+    const reader = r.body!.getReader();
+    let got = '';
+    const reading = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        got += Buffer.from(value).toString('utf8');
+      }
+    })().catch(() => undefined);
+    home.relayLink.event('changed\n\ndata: made-up');
+    await waitFor(async () => got.includes('made-up'));
+    ctl.abort();
+    await reading;
+    expect(got).toContain('data: changed data: made-up\n\n');
+    expect(got).not.toContain('\ndata: made-up');
+  });
 });

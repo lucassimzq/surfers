@@ -852,6 +852,11 @@ export class RelayLink {
     if (!this.token) throw new HttpError(400, 'Sign in first.');
     await this.call('DELETE', `/v1/devices/${encodeURIComponent(id)}`);
     if (id === this.saved.deviceId) return this.forget();
+    // Off this computer's own list and its key forgotten now, not only once the list could be read again.
+    this.devices = this.devices.filter((d) => d.id !== id);
+    this.online.delete(id);
+    this.keyCache.delete(id);
+    this.streams.keepOnly(this.online);
     await this.refreshDevices();
   }
 
