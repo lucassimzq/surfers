@@ -5,7 +5,8 @@ import type { BackgroundJob } from '../shared/types.js';
 import { HttpError, newId } from './store.js';
 import { isWin, killTree as killWinTree, spawnShell } from './platform.js';
 
-const MAX_MEM_LINES = 150;
+/** The newest lines of each job kept in memory: as many as readLog ever gives. */
+const MAX_MEM_LINES = 500;
 /** A job with no limit of its own may run this long before its task is asked whether it should go on. */
 export const JOB_MAX_MINUTES = 120;
 /** A job that printed nothing for this long has its task woken once to look at it. */
@@ -168,18 +169,15 @@ export class BackgroundJobs {
     return out;
   }
 
+  /**
+   * The job's newest lines, from memory. The log file can be a moment behind: read as a job ended, it missed the
+   * last lines on a busy disk, and those say what passed or failed.
+   */
   readLog(id: string, tailLines = 120): { job: BackgroundJob; text: string } {
     const entry = this.entries.get(id);
     if (!entry) throw new HttpError(404, 'No such background job');
-    const max = Math.max(10, Math.min(500, Number.isFinite(tailLines) ? tailLines : 120));
-    let text = [...entry.lines, ...(entry.partial ? [entry.partial] : [])].slice(-max).join('\n');
-    if (entry.job.logPath && fs.existsSync(entry.job.logPath)) {
-      try {
-        const raw = fs.readFileSync(entry.job.logPath, 'utf8');
-        const all = raw.split(/\r?\n/);
-        text = all.slice(-max).join('\n');
-      } catch {}
-    }
+    const max = Math.max(10, Math.min(MAX_MEM_LINES, Number.isFinite(tailLines) ? tailLines : 120));
+    const text = [...entry.lines, ...(entry.partial ? [entry.partial] : [])].slice(-max).join('\n');
     return { job: { ...entry.job }, text };
   }
 

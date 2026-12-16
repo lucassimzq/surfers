@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { Writable } from 'node:stream';
+import { describe, it, expect, vi } from 'vitest';
 import { BackgroundJobs } from '../src/server/bg-jobs';
 import type { BackgroundJob } from '../src/shared/types';
 
@@ -43,4 +44,24 @@ describe('background jobs', () => {
     expect(end.status).toBe('stopped');
     expect(end.tail).not.toContain('never');
   }, 30_000);
+
+  it('hands over the last lines when a job ends, even when the disk is slow to take the log', async () => {
+    // A log file that takes nothing for now: what a busy disk looks like at the moment the job ends.
+    const slow = new Writable({ write: () => undefined });
+    const spy = vi.spyOn(fs, 'createWriteStream').mockImplementation((file) => {
+      fs.writeFileSync(file, 'step 1 ok\n');
+      return slow as unknown as fs.WriteStream;
+    });
+    const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-slow-log-'));
+    const slowJobs = new BackgroundJobs();
+    try {
+      const said = new Promise<string>((resolve) => (slowJobs.onExit = (job) => resolve(slowJobs.readLog(job.id).text)));
+      slowJobs.start({ projectId: 'p', taskId: 't', label: 'Tests', command: 'echo "step 1 ok" && echo "all 42 tests passed"', cwd: logDir, logDir });
+      expect(await said).toContain('all 42 tests passed');
+    } finally {
+      spy.mockRestore();
+      slowJobs.stopAll();
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
+  });
 });
