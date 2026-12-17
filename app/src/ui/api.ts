@@ -2,7 +2,7 @@
 import type { Attachment, Snapshot } from '../shared/types';
 import { applyDelta, DeltaMismatch, type StateDelta } from './state-apply';
 import { clearLive, takeLive } from './live-text';
-import { getActiveRemote, setActiveRemote } from './active-remote';
+import { getActiveRemote, getRemoteSignal, setActiveRemote } from './active-remote';
 
 // While one is set, API calls, uploads, file URLs and state sync go through this computer's E2E proxy to that account.
 export { getActiveRemote, setActiveRemote };
@@ -62,11 +62,16 @@ export interface ApiOptions {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function rawApi<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
+async function rawApi<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}, remoteSignal?: AbortSignal): Promise<T> {
   const read = method === 'GET' || method === 'HEAD';
   for (let attempt = 0; ; attempt++) {
-    const ctl = opts.timeoutMs ? new AbortController() : null;
-    const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeoutMs) : undefined;
+    if (remoteSignal?.aborted) throw apiError('Switched accounts.', 0, { aborted: true });
+    const needCtl = !!opts.timeoutMs || !!remoteSignal;
+    const ctl = needCtl ? new AbortController() : null;
+    let timedOut = false;
+    const timer = ctl && opts.timeoutMs ? setTimeout(() => ((timedOut = true), ctl.abort()), opts.timeoutMs) : undefined;
+    const onRemoteAbort = ctl ? () => ctl.abort() : undefined;
+    if (remoteSignal && onRemoteAbort) remoteSignal.addEventListener('abort', onRemoteAbort, { once: true });
     try {
       let r: Response;
       try {
@@ -77,24 +82,28 @@ async function rawApi<T = any>(method: string, path: string, body?: unknown, opt
           ...(ctl ? { signal: ctl.signal } : {}),
         });
       } catch {
-        if (ctl?.signal.aborted) throw apiError(TIMED_OUT, 0, { timeout: true });
-        if (read && attempt < READ_RETRY_MS.length) {
+        if (remoteSignal?.aborted) throw apiError('Switched accounts.', 0, { aborted: true });
+        if (timedOut) throw apiError(TIMED_OUT, 0, { timeout: true });
+        if (read && !remoteSignal && attempt < READ_RETRY_MS.length) {
           await sleep(READ_RETRY_MS[attempt]);
           continue;
         }
         throw apiError(UNREACHABLE, 0, { unreachable: true });
       }
+      if (remoteSignal?.aborted) throw apiError('Switched accounts.', 0, { aborted: true });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw apiError(j.error || 'Something went wrong (' + r.status + ')', r.status, j);
       return j as T;
     } finally {
       clearTimeout(timer);
+      if (remoteSignal && onRemoteAbort) remoteSignal.removeEventListener('abort', onRemoteAbort);
     }
   }
 }
 
 export function api<T = any>(method: string, path: string, body?: unknown, opts: ApiOptions = {}): Promise<T> {
-  return rawApi<T>(method, apiPath(path), body, opts);
+  const full = apiPath(path);
+  return rawApi<T>(method, full, body, opts, full !== path ? getRemoteSignal() : undefined);
 }
 
 /** Always talks to this computer's own sidecar, even while viewing a remote account. */
@@ -108,6 +117,9 @@ function apiError(message: string, status: number, body: Record<string, any>): A
 
 /** True when the request never got an answer: the server is down or restarting, not refusing it. */
 export const isUnreachable = (e: unknown) => !!(e as ApiError | undefined)?.body?.unreachable || !!(e as ApiError | undefined)?.body?.timeout;
+
+/** True when an in-flight remote request was cancelled because the user switched accounts. */
+export const isAborted = (e: unknown) => !!(e as ApiError | undefined)?.body?.aborted;
 
 /** A refused request: its status, and the server's whole reply (some say more than the words, like what a 409 is about). */
 export type ApiError = Error & { status: number; body: Record<string, any> };
@@ -243,13 +255,14 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
         // Nothing yet: a small copy first (each chat's newest messages), so the window draws without waiting for a
         // long history; everything follows right after.
         const since = snap && cursor ? '?since=' + encodeURIComponent(cursor) : snap ? '' : '?recent=' + FIRST_RECENT;
-        // No answer from the small-change route (a server from before it, or a test that serves its own state at
-        // /api/state): the whole state, as the window used to, still keeping every object that didn't change.
-        const d = await api<StateDelta>('GET', '/api/state/window' + since).catch(async (err): Promise<StateDelta> => {
-          // If the remote host is offline (503), surface it cleanly instead of retrying /api/state.
-          if ((err as ApiError)?.body?.offline) throw err;
+        const isRemote = !!getActiveRemote();
+        const opts: ApiOptions = isRemote ? { timeoutMs: since ? 16_000 : 32_000 } : {};
+        // Only fall back to /api/state when /api/state/window returns 404 (a server from before it, or a mock that
+        // only serves /api/state). Never fall back on timeouts, offline/tooOld 503s, or account-switch aborts.
+        const d = await api<StateDelta>('GET', '/api/state/window' + since, undefined, opts).catch(async (err): Promise<StateDelta> => {
+          if ((err as ApiError)?.status !== 404) throw err;
           cursor = null;
-          return { full: true, cursor: '', state: await api<Snapshot>('GET', '/api/state') };
+          return { full: true, cursor: '', state: await api<Snapshot>('GET', '/api/state', undefined, isRemote ? { timeoutMs: 32_000 } : {}) };
         });
         if (stopped || myGen !== gen) return;
         const t = performance.now();
@@ -274,7 +287,7 @@ export function followState(onSnap: (s: Snapshot) => void, onError: (e: Error) =
         soon();
       } while (again && !stopped && myGen === gen);
     } catch (e) {
-      if (myGen === gen) onError(e as Error);
+      if (myGen === gen && !isAborted(e)) onError(e as Error);
     } finally {
       if (myGen === gen) running = null;
     }

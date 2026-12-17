@@ -7,6 +7,8 @@ import path from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
+import { isHostTooOld } from '../src/server/remote-accounts';
+import { resolveRemoteStatus } from '../src/shared/remote-status';
 
 interface FakeRelayDevice {
   id: string;
@@ -18,6 +20,7 @@ interface FakeRelayDevice {
   createdAt: number;
   lastSeenAt: number;
   state: 'approved' | 'waiting' | 'denied';
+  appVersion?: string | null;
   osVersion?: string | null;
   model?: string | null;
   waitUntil?: number;
@@ -80,7 +83,7 @@ async function startFakeRelay() {
       const code = String(b.code || '');
       if (codes.get(email) !== code) return json(400, { error: 'wrong_code', message: 'That code isn’t right.' });
       codes.delete(email);
-      const dev = b.device as { name: string; kind: string; publicKey: string; osVersion?: string; model?: string };
+      const dev = b.device as { name: string; kind: string; publicKey: string; appVersion?: string; osVersion?: string; model?: string };
       const accountId = accountFor(email);
       emails.set(accountId, email);
       const id = 'dev_' + crypto.randomBytes(6).toString('hex');
@@ -95,6 +98,7 @@ async function startFakeRelay() {
         createdAt: Date.now(),
         lastSeenAt: Date.now(),
         state: o.waits ? 'waiting' : 'approved',
+        appVersion: dev.appVersion ?? null,
         osVersion: dev.osVersion ?? null,
         model: dev.model ?? null,
       };
@@ -123,6 +127,7 @@ async function startFakeRelay() {
           createdAt: d.createdAt,
           lastSeenAt: d.lastSeenAt,
           state: d.state,
+          appVersion: d.appVersion ?? null,
           osVersion: d.osVersion,
           model: d.model,
         }));
@@ -222,8 +227,11 @@ describe('remote desktop accounts (two computers)', () => {
   let relay: Awaited<ReturnType<typeof startFakeRelay>>;
   let home: Awaited<ReturnType<typeof startApp>>;
   let work: Awaited<ReturnType<typeof startApp>>;
+  let prevAppVersion: string | undefined;
 
   beforeEach(async () => {
+    prevAppVersion = process.env.SURFERS_APP_VERSION;
+    process.env.SURFERS_APP_VERSION = '0.2.0';
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-remote-acct-'));
     relay = await startFakeRelay();
     home = await startApp({
@@ -249,6 +257,8 @@ describe('remote desktop accounts (two computers)', () => {
   });
 
   afterEach(async () => {
+    if (prevAppVersion === undefined) delete process.env.SURFERS_APP_VERSION;
+    else process.env.SURFERS_APP_VERSION = prevAppVersion;
     await work?.close();
     await home?.close();
     await relay?.close();
@@ -477,5 +487,85 @@ describe('remote desktop accounts (two computers)', () => {
     await reading;
     expect(got).toContain('data: changed data: made-up\n\n');
     expect(got).not.toContain('\ndata: made-up');
+  });
+
+  it('marks a remote account live only after the host actually answers, flags pre-0.2.0 hosts, and cancels hung proxies on abort', async () => {
+    expect(isHostTooOld('0.1.9')).toBe(true);
+    expect(isHostTooOld('0.0.1')).toBe(true);
+    expect(isHostTooOld('0.2.0')).toBe(false);
+    expect(isHostTooOld('0.2.1')).toBe(false);
+    expect(isHostTooOld(null)).toBe(false);
+    expect(isHostTooOld('dev')).toBe(false);
+
+    const id = await join();
+
+    // Before any proxied request succeeds, host is online but NOT yet live.
+    const before = (await callApp(work, 'GET', '/api/remote-accounts')).body.accounts[0];
+    expect(before.host.online).toBe(true);
+    expect(before.live).toBe(false);
+
+    // Once a proxied request succeeds, live becomes true.
+    const state = await callApp(work, 'GET', `/api/r/${id}/state/window`);
+    expect(state.status).toBe(200);
+    const after = (await callApp(work, 'GET', '/api/remote-accounts')).body.accounts[0];
+    expect(after.live).toBe(true);
+
+    // If the host reports an older version (< 0.2.0), proxy fails immediately with tooOld instead of hanging.
+    const homeDev = [...relay.devices.values()].find((d) => d.kind === 'mac')!;
+    homeDev.appVersion = '0.1.9';
+    await callApp(work, 'POST', `/api/remote-accounts/${id}/reconnect`);
+    await waitFor(async () => (await callApp(work, 'GET', '/api/remote-accounts')).body.accounts[0]?.host?.tooOld === true);
+    const tooOldRes = await callApp(work, 'GET', `/api/r/${id}/state/window`);
+    expect(tooOldRes.status).toBe(503);
+    expect(tooOldRes.body.tooOld).toBe(true);
+
+    // Restore modern version, then simulate an unresponsive host (silently drops requests, like an older dev build).
+    homeDev.appVersion = null;
+    await callApp(work, 'POST', `/api/remote-accounts/${id}/reconnect`);
+    await waitFor(async () => {
+      const a = (await callApp(work, 'GET', '/api/remote-accounts')).body.accounts[0];
+      return a?.host?.online && !a?.host?.tooOld;
+    });
+    const prevLocal = home.relayLink.local;
+    home.relayLink.local = () => new Promise(() => undefined); // never answers
+
+    // Client disconnecting (aborting fetch, e.g. switching back to Work) cancels the proxy cleanly right away.
+    const ac = new AbortController();
+    const startMs = Date.now();
+    const abortedReq = fetch(`http://127.0.0.1:${work.port}/api/r/${id}/state/window`, {
+      headers: { 'x-surfers-token': work.token },
+      signal: ac.signal,
+    }).catch(() => 'aborted');
+    setTimeout(() => ac.abort(), 80);
+    expect(await abortedReq).toBe('aborted');
+    expect(Date.now() - startMs).toBeLessThan(2000);
+
+    // Direct proxy timeout returns 504 with timeout + maybeOldVersion.
+    const link = work.remoteAccounts.get(id)!;
+    const timedOut = await link.proxy('GET', '/api/state/window', {}, null, 200);
+    expect(timedOut.status).toBe(504);
+    const timedBody = JSON.parse(timedOut.body.toString('utf8'));
+    expect(timedBody.timeout).toBe(true);
+    expect(timedBody.maybeOldVersion).toBe(true);
+
+    home.relayLink.local = prevLocal;
+  });
+
+  it('resolves all seven remote account UI states unambiguously', () => {
+    const base = {
+      id: 'ra_1',
+      label: 'Personal',
+      muteNotifications: true,
+      connected: true,
+      hosts: [{ id: 'h1', name: 'Home Mac', online: true, lastSeenAt: Date.now() }],
+      host: { id: 'h1', name: 'Home Mac', online: true, lastSeenAt: Date.now() },
+    };
+    expect(resolveRemoteStatus({ ...base, waiting: { number: '42' } }, { hasSnap: false, offline: false, err: null })).toBe('waiting');
+    expect(resolveRemoteStatus({ ...base, refused: 'denied' }, { hasSnap: false, offline: false, err: null })).toBe('refused');
+    expect(resolveRemoteStatus({ ...base, host: { ...base.host, tooOld: true } }, { hasSnap: false, offline: false, err: null })).toBe('too_old');
+    expect(resolveRemoteStatus({ ...base, host: { ...base.host, online: false } }, { hasSnap: false, offline: false, err: null })).toBe('offline');
+    expect(resolveRemoteStatus(base, { hasSnap: false, offline: false, err: null })).toBe('loading');
+    expect(resolveRemoteStatus(base, { hasSnap: false, offline: false, err: { message: 'Timed out', timeout: true } })).toBe('error');
+    expect(resolveRemoteStatus(base, { hasSnap: true, offline: false, err: null })).toBe('live');
   });
 });

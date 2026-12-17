@@ -117,6 +117,9 @@ relay-e2e: build ## Mac and a stand-in iPhone through the relay running from `ma
 join-wait-e2e: build relay/node_modules/.installed ## Getting in without your other device: two computers and a relay of its own, with screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && node test/join-wait-e2e.mjs
 
+remote-accounts-e2e: build relay/node_modules/.installed ## Multiple accounts (Work & Personal): two servers, real relay, sign-in, Allow, switch back/forth, offline, old version & timeout (needs Playwright)
+	cd $(APP) && node test/remote-accounts-e2e.mjs
+
 relay-check: relay/node_modules/.installed ## Typecheck and test the relay
 	cd relay && npm run typecheck && npm test
 

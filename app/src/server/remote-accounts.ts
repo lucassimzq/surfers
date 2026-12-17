@@ -42,6 +42,7 @@ interface RelayDevice {
   lastSeenAt: number | null;
   state?: string;
   model?: string | null;
+  appVersion?: string | null;
   osVersion?: string | null;
 }
 
@@ -54,6 +55,16 @@ interface SignedInResponse {
 }
 
 const allowed = (d: RelayDevice) => !d.state || d.state === 'approved';
+
+/** Remote desktop viewers ('viewer' kind) were added in 0.2.0; older hosts silently drop viewer requests. */
+export function isHostTooOld(version?: string | null): boolean {
+  if (!version) return false;
+  const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?/.exec(version.trim());
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major === 0 && minor < 2;
+}
 
 export function chooseHost(hosts: RemoteHostView[], pickedId?: string | null): RemoteHostView | null {
   if (pickedId) {
@@ -125,11 +136,14 @@ class RemoteAccountLink {
   private refused: 'denied' | 'expired' | null = null;
   private parts = new Parts();
   private keyCache = new Map<string, Buffer>();
-  private pending = new Map<string, { hostId: string; resolve: (v: LocalAnswer) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  private pending = new Map<string, { hostId: string; resolve: (v: LocalAnswer) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; cleanup?: () => void }>();
   private sseClients = new Set<http.ServerResponse>();
   private heartbeat: NodeJS.Timeout | null = null;
   private summary: RemoteAccountSummary | undefined;
   private lastHostOnline = false;
+  /** Set once the selected host has actually answered a proxied request (proves it is live and supports viewer). */
+  private lastAnswerAt: number | null = null;
+  private lastAnswerHostId: string | null = null;
 
   constructor(
     public saved: SavedRemoteAccount,
@@ -232,6 +246,8 @@ class RemoteAccountLink {
         lastSeenAt: d.lastSeenAt,
         osVersion: d.osVersion ?? null,
         model: d.model ?? null,
+        appVersion: d.appVersion ?? null,
+        ...(isHostTooOld(d.appVersion) ? { tooOld: true } : {}),
       }));
   }
 
@@ -239,9 +255,15 @@ class RemoteAccountLink {
     return chooseHost(this.hosts(), this.saved.pickedHostId);
   }
 
+  resetLive(): void {
+    this.lastAnswerAt = null;
+    this.lastAnswerHostId = null;
+  }
+
   view(): RemoteAccountView {
     const hosts = this.hosts();
     const host = chooseHost(hosts, this.saved.pickedHostId);
+    const live = !!host?.online && !host.tooOld && this.lastAnswerAt !== null && this.lastAnswerHostId === host.id;
     return {
       id: this.saved.id,
       label: this.saved.label,
@@ -249,6 +271,7 @@ class RemoteAccountLink {
       account: this.saved.account,
       deviceId: this.saved.deviceId,
       connected: this.connected,
+      live,
       waiting: this.waitNumber ? { number: this.waitNumber, ...(this.waitUntil ? { until: this.waitUntil } : {}) } : undefined,
       refused: this.refused || undefined,
       problem: this.problem || undefined,
@@ -271,7 +294,8 @@ class RemoteAccountLink {
   addEventClient(req: http.IncomingMessage, res: http.ServerResponse): void {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     const host = this.selectedHost();
-    res.write(host?.online ? 'data: changed\n\n' : 'data: offline\n\n');
+    const ready = !!host?.online && !host.tooOld && !this.waitNumber && !this.refused;
+    res.write(ready ? 'data: changed\n\n' : 'data: offline\n\n');
     this.sseClients.add(res);
     req.on('close', () => {
       this.sseClients.delete(res);
@@ -293,7 +317,28 @@ class RemoteAccountLink {
   }
 
   /** Proxies one HTTP request E2E encrypted to the selected remote host computer. */
-  async proxy(method: string, rawPath: string, headers: Record<string, string>, body: Buffer | null, timeoutMs = 45_000): Promise<LocalAnswer> {
+  async proxy(method: string, rawPath: string, headers: Record<string, string>, body: Buffer | null, timeoutMs = 15_000, signal?: AbortSignal): Promise<LocalAnswer> {
+    if (signal?.aborted) {
+      return {
+        status: 499,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ error: 'Request cancelled.', aborted: true })),
+      };
+    }
+    if (this.waitNumber) {
+      return {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ error: 'Waiting for another device to allow this computer.', waiting: true })),
+      };
+    }
+    if (this.refused) {
+      return {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ error: 'Access was not allowed.', refused: this.refused })),
+      };
+    }
     const host = this.selectedHost();
     if (!this.connected || this.ws?.readyState !== WebSocket.OPEN || !host || !host.online || !this.saved.deviceId) {
       const name = host?.name || 'Your remote computer';
@@ -303,12 +348,32 @@ class RemoteAccountLink {
         body: Buffer.from(JSON.stringify({ error: `${name} is offline.`, offline: true, host })),
       };
     }
+    if (host.tooOld) {
+      return {
+        status: 503,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(
+          JSON.stringify({
+            error: `${host.name} is running Surfers ${host.appVersion}. Update it to 0.2.0 or later to connect remotely.`,
+            tooOld: true,
+            host,
+          }),
+        ),
+      };
+    }
     const key = await this.keyFor(host.id);
     if (!key) {
       return {
         status: 503,
         headers: { 'content-type': 'application/json' },
         body: Buffer.from(JSON.stringify({ error: `${host.name} is not reachable right now.`, offline: true, host })),
+      };
+    }
+    if (signal?.aborted) {
+      return {
+        status: 499,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ error: 'Request cancelled.', aborted: true })),
       };
     }
     const reqId = 'rv_' + crypto.randomBytes(10).toString('base64url');
@@ -326,15 +391,37 @@ class RemoteAccountLink {
     };
     const sealed = seal(key, payload, this.saved.deviceId, host.id, reqId);
     return new Promise<LocalAnswer>((resolve, reject) => {
+      const onAbort = () => {
+        const entry = this.pending.get(reqId);
+        if (!entry) return;
+        clearTimeout(entry.timer);
+        this.pending.delete(reqId);
+        entry.cleanup?.();
+        resolve({
+          status: 499,
+          headers: { 'content-type': 'application/json' },
+          body: Buffer.from(JSON.stringify({ error: 'Request cancelled.', aborted: true })),
+        });
+      };
+      const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined;
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => {
         this.pending.delete(reqId);
+        cleanup?.();
         resolve({
           status: 504,
           headers: { 'content-type': 'application/json' },
-          body: Buffer.from(JSON.stringify({ error: `${host.name} took too long to answer.`, timeout: true })),
+          body: Buffer.from(
+            JSON.stringify({
+              error: `${host.name} did not answer in time.`,
+              timeout: true,
+              maybeOldVersion: !host.appVersion || isHostTooOld(host.appVersion),
+              host,
+            }),
+          ),
         });
       }, timeoutMs);
-      this.pending.set(reqId, { hostId: host.id, resolve, reject, timer });
+      this.pending.set(reqId, { hostId: host.id, resolve, reject, timer, cleanup });
       for (const part of split(sealed)) this.send({ t: 'send', to: host.id, id: reqId, data: part });
     });
   }
@@ -441,7 +528,11 @@ class RemoteAccountLink {
   }
 
   private checkHostFlip(): void {
-    const nowOnline = !!this.selectedHost()?.online;
+    const host = this.selectedHost();
+    const nowOnline = !!host?.online;
+    if (!nowOnline || (host && this.lastAnswerHostId && this.lastAnswerHostId !== host.id)) {
+      this.resetLive();
+    }
     if (nowOnline !== this.lastHostOnline) {
       this.lastHostOnline = nowOnline;
       if (nowOnline) {
@@ -454,8 +545,38 @@ class RemoteAccountLink {
     }
   }
 
+  private async checkWaiting(): Promise<void> {
+    if (this.stopped || !this.token || !this.keys) return;
+    try {
+      const me = (await this.call('GET', '/v1/me')) as { status?: string; account?: SavedRemoteAccount['account']; device?: { state?: string; waitUntil?: number | null } };
+      if (this.stopped) return;
+      if (me.account) this.saved.account = me.account;
+      if (me.status === 'waiting_for_approval' || me.device?.state === 'waiting') {
+        this.saved.waiting = true;
+        this.waitNumber = pairNumber(this.keys.publicKey);
+        this.waitUntil = me.device?.waitUntil ?? null;
+        this.refused = null;
+        this.hangUp(false);
+        this.onPersist();
+        this.onChange();
+        this.pollApproval();
+        return;
+      }
+      if (me.status === 'denied' || me.status === 'expired' || me.device?.state === 'denied') {
+        this.saved.waiting = undefined;
+        this.waitNumber = null;
+        this.refused = me.status === 'expired' ? 'expired' : 'denied';
+        this.hangUp(false);
+        this.onPersist();
+        this.onChange();
+      }
+    } catch {
+      /* will retry */
+    }
+  }
+
   private connect(): void {
-    if (!this.token || this.stopped) return;
+    if (!this.token || this.stopped || this.saved.waiting || this.waitNumber) return;
     this.hangUp(false);
     const url = this.base.replace(/^http/, 'ws') + '/v1/connect';
     const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.token}` } });
@@ -467,12 +588,14 @@ class RemoteAccountLink {
     ws.on('message', (raw) => void this.onMessage(String(raw)));
     ws.on('unexpected-response', (_req, res) => {
       if (res.statusCode === 401) void this.handleRevoked();
+      else if (res.statusCode === 403) void this.checkWaiting();
     });
     ws.on('error', () => undefined);
     ws.on('close', (code) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.connected = false;
+      this.resetLive();
       if (this.pinger) clearInterval(this.pinger);
       this.pinger = null;
       this.online.clear();
@@ -485,7 +608,7 @@ class RemoteAccountLink {
         this.onChange();
         return;
       }
-      if (this.token && !this.stopped) {
+      if (this.token && !this.stopped && !this.saved.waiting && !this.waitNumber && !this.refused) {
         this.retry = setTimeout(() => this.connect(), this.backoff);
         this.backoff = Math.min(this.backoff * 2, 30_000);
       }
@@ -499,6 +622,7 @@ class RemoteAccountLink {
     const ws = this.ws;
     this.ws = null;
     this.connected = false;
+    this.resetLive();
     this.failPending('Disconnected from remote account.');
     if (ws) ws.close(1000);
     if (tell) {
@@ -510,6 +634,7 @@ class RemoteAccountLink {
   private failPending(reason: string): void {
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
+      p.cleanup?.();
       p.resolve({ status: 503, headers: { 'content-type': 'application/json' }, body: Buffer.from(JSON.stringify({ error: reason, offline: true })) });
       this.pending.delete(id);
     }
@@ -559,6 +684,7 @@ class RemoteAccountLink {
       const p = this.pending.get(m.id);
       if (p) {
         clearTimeout(p.timer);
+        p.cleanup?.();
         this.pending.delete(m.id);
         const host = this.selectedHost();
         p.resolve({
@@ -597,7 +723,14 @@ class RemoteAccountLink {
       const p = this.pending.get(id);
       if (!p || p.hostId !== from) return;
       clearTimeout(p.timer);
+      p.cleanup?.();
       this.pending.delete(id);
+      if (this.selectedHost()?.id === from) {
+        const wasLive = this.lastAnswerAt !== null && this.lastAnswerHostId === from;
+        this.lastAnswerAt = Date.now();
+        this.lastAnswerHostId = from;
+        if (!wasLive) this.onChange();
+      }
       let status: unknown = msg.status;
       let body: Buffer = typeof msg.body === 'string' ? Buffer.from(msg.body, 'base64') : Buffer.alloc(0);
       if (msg.headers?.['content-encoding'] === 'deflate') {
@@ -798,7 +931,10 @@ export class RemoteAccounts {
       link.saved.label = clean;
     }
     if (typeof patch.muteNotifications === 'boolean') link.saved.muteNotifications = patch.muteNotifications;
-    if (patch.pickedHostId !== undefined) link.saved.pickedHostId = patch.pickedHostId;
+    if (patch.pickedHostId !== undefined && patch.pickedHostId !== link.saved.pickedHostId) {
+      link.saved.pickedHostId = patch.pickedHostId;
+      link.resetLive();
+    }
     this.save();
     this.onChange();
     return link.view();
