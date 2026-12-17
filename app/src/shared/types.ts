@@ -1675,6 +1675,15 @@ export function appUpdateCard(u: AppUpdateState | undefined, mode: AppUpdateMode
  * One main agent as Settings shows it. tone: ok green (ready), need yellow (you have to act), work blue (busy).
  * The app never sees a plan sign-in: each agent program keeps its own.
  */
+/** Who an AI's own program says is signed in (shared/ai-account.ts). Only what it reports: Grok Build names no team. */
+export interface AgentAccount {
+  email?: string;
+  /** The organization (Claude) or workspace (ChatGPT). 'Personal' for a Claude organization of your own. */
+  org?: string;
+  /** "Max plan" */
+  plan?: string;
+}
+
 export interface AgentView {
   id: AgentId;
   /** The program is on this Mac (Codex can be downloaded by the app; Grok and Gemini you install). */
@@ -1726,6 +1735,8 @@ export interface AgentView {
    * picker and Settings offer Sign in right there.
    */
   expired?: 'plan' | 'key';
+  /** On a plan: the account and organization it's signed in with, when its program says. Antigravity CLI doesn't. */
+  account?: AgentAccount;
 }
 
 export interface AgentsView {
@@ -1739,6 +1750,8 @@ export interface ClaudeCodeView {
   path?: string;
   version?: string;
   signedIn: boolean;
+  /** Who is signed in, and in which organization. */
+  account?: AgentAccount;
   /** The app has its own downloaded copy, for Claude on an API key. */
   appCopy?: boolean;
   /** The `claude` file exists on disk but couldn't be executed (e.g. ENOEXEC). */

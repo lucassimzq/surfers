@@ -3,6 +3,7 @@ import { appMessages, perList } from './per-list';
 import type { AgentId, AgentsView, AgentView, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
 import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
+import { accountLine } from '../shared/ai-account';
 import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
@@ -459,7 +460,7 @@ export function SignInCard({ ctx, agent, what, onRetry, alt, className = '', inl
     stage === 'signing'
       ? `${signInWhere(agent)}. This updates by itself when you're done.`
       : stage === 'back'
-      ? what === 'task' ? 'Continue the task from where it stopped?' : 'Send your message again?'
+      ? `${a?.account ? `As ${accountLine(a.account)}. ` : ''}${what === 'task' ? 'Continue the task from where it stopped?' : 'Send your message again?'}`
       : what === 'task'
       ? `This task stopped partway. ${key ? 'Update the key' : 'Sign in again'}, then continue it from here.`
       : `${key ? '' : `${name} asks you to sign in again every so often. `}Your message is saved. ${key ? 'Update the key' : 'Sign in'}, then send it again from here.`;

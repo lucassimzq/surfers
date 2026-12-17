@@ -109,7 +109,7 @@ try {
   await page.waitForFunction(() => /^Connected/.test(document.querySelector('[data-agent-row="codex"] .acct-status')?.textContent || ''), null, { timeout: 5000 });
 
   // Error: sign out, then a sign-in that can't start shows why, with Try again.
-  await fetch(`http://127.0.0.1:${port}/api/agents/codex/sign-in`, { method: 'DELETE', headers: { 'x-surfers-token': 'e2e' } });
+  await fetch(`http://127.0.0.1:${port}/api/agents/codex/sign-out`, { method: 'POST', headers: { 'x-surfers-token': 'e2e' } });
   await page.evaluate(() => window.dispatchEvent(new Event('surfers-agents')));
   await row.getByRole('button', { name: 'Use my plan' }).click();
   fail = 'Codex couldn’t start: it quit before opening your browser.';

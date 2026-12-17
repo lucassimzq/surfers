@@ -7,7 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { cmdQuote, findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
+import { findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project, RemoteAccountSummary } from '../shared/types.js';
 import { isAgent } from '../shared/types.js';
@@ -33,7 +33,8 @@ import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
 import { PlanUsageWatch, askAntigravity, askClaudeCode, fromAntigravity, fromClaude, fromCodex, isUsageAgent, type ClaudeUsageReply } from './plan-usage.js';
 import { fakeSignIn as fakeAiSignIn } from './sign-in-errors.js';
-import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
+import { macSignInScript, windowsSignInScript } from './terminal-script.js';
+import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeSignOut, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
 import { ClaudeUpdateWatch } from './claude-update.js';
 import { AppUpdateWatch, fakeShell, type ShellReport } from './app-update.js';
@@ -303,12 +304,30 @@ export async function startApp(opts: AppOptions = {}) {
     // list moves to the AI's default and says so (Orchestrator.fitModels).
     modelsFile: path.join(dataDir, 'agent-models.json'),
     lostFile: path.join(dataDir, 'sign-ins-lost.json'),
+    claudeForget: () => void (ccStatus = null),
+    claudeSignOut: async () => {
+      if (fakeMode) return void (fakeClaudeAccount.out = true);
+      const bin = await findClaude();
+      if (!bin) return;
+      try {
+        await claudeSignOut(bin);
+      } finally {
+        // An answer from before the sign-out mustn't be the one that's kept.
+        await ccPending?.catch(() => undefined);
+        ccStatus = null;
+      }
+    },
     claudeSignIn: async () => {
+      if (fakeMode) {
+        if (!fakeClaudeAccount.out) fakeClaudeAccount.org++;
+        fakeClaudeAccount.out = false;
+        return;
+      }
       const bin = await findClaude();
       if (!bin) throw new Error(`Claude Code isn't installed on this ${MAC} yet.`);
       if (process.platform !== 'darwin' && !isWin) throw new Error(`Run "${bin} auth login" in a terminal, then try again.`);
       ccStatus = null;
-      await openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
+      return openInTerminal(dataDir, [bin, 'auth', 'login', '--claudeai']);
     },
     onModels: (a) => {
       tell('agents');
@@ -317,6 +336,10 @@ export async function startApp(opts: AppOptions = {}) {
     onConnection: (a) => {
       tell('agents');
       if (isUsageAgent(a)) void usage.refresh(a, true);
+    },
+    onAccount: (a) => {
+      tell('agents');
+      if (isUsageAgent(a)) void usage.switched(a);
     },
     onChange: () => {
       tell('agents');
@@ -340,7 +363,7 @@ export async function startApp(opts: AppOptions = {}) {
       if (st.broken) {
         return { ready: false, plan: false, key, line: st.error || "Claude Code couldn't start · its program file looks incomplete. Try again or reinstall it.", tone: 'need', broken: true, error: st.error };
       }
-      return { ready: st.signedIn, plan: st.signedIn, key, line: !st.path ? 'Not connected · Claude Code isn’t installed' : st.signedIn ? 'Connected · your Pro or Max plan through Claude Code' : 'Not connected · sign in to Claude Code', tone: st.signedIn ? 'ok' : 'need' };
+      return { ready: st.signedIn, plan: st.signedIn, key, line: !st.path ? 'Not connected · Claude Code isn’t installed' : st.signedIn ? 'Connected · your Pro or Max plan through Claude Code' : 'Not connected · sign in to Claude Code', tone: st.signedIn ? 'ok' : 'need', account: st.account };
     },
   });
   orch.agents = agents;
@@ -1112,11 +1135,21 @@ export async function startApp(opts: AppOptions = {}) {
       'DELETE',
       /^\/api\/agents\/(claude|codex|grok|antigravity)\/sign-in$/,
       async (m) => {
-        if (m[1] === 'codex' && openai.signingIn) openai.cancelSignIn();
-        else if (!agents.cancelSignIn(m[1] as 'grok')) {
-          await agents.signOut(m[1] as 'grok');
-          if (m[1] === 'codex' || m[1] === 'antigravity') void usage.refresh(m[1], true);
-        }
+        // Cancel only: a sign-in that finished as you pressed it stays. Signing out is its own request, below.
+        if (m[1] === 'codex') openai.cancelSignIn();
+        else agents.cancelSignIn(m[1] as 'grok');
+        return agents.view();
+      },
+    ],
+    // Signs out of the plan in the AI's own program. Claude Code, Grok Build and Antigravity CLI share that sign-in
+    // with the terminal; the app's Codex keeps its own.
+    [
+      'POST',
+      /^\/api\/agents\/(claude|codex|grok|antigravity)\/sign-out$/,
+      async (m) => {
+        const a = m[1] as 'claude';
+        await agents.signOut(a).catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
+        if (isUsageAgent(a)) void usage.refresh(a, true);
         return agents.view();
       },
     ],
@@ -2398,8 +2431,12 @@ function fakeClaudeUsage(): ClaudeUsageReply {
 
 /** The fake engine's stand-in for your installed Claude Code, so Settings can be tried without one. SURFERS_FAKE_CLAUDE_CODE=signed-out signs it out. */
 let fakeClaudeVersion = '2.5.3';
+/** Who the fake Claude Code is signed in with: signing in again moves to the other organization. */
+const fakeClaudeAccount = { out: false, org: 0 };
 function fakeClaudeCode(): ClaudeCodeView {
-  return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn: process.env.SURFERS_FAKE_CLAUDE_CODE !== 'signed-out' };
+  const signedIn = process.env.SURFERS_FAKE_CLAUDE_CODE !== 'signed-out' && !fakeClaudeAccount.out;
+  const account = [{ org: 'Example Studio', plan: 'Team plan' }, { org: 'Northwind', plan: 'Enterprise plan' }][fakeClaudeAccount.org % 2];
+  return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn, ...(signedIn ? { account: { email: 'sam@example.com', ...account } } : {}) };
 }
 /** On the fake engine a newer version is out until you update, which takes two seconds. */
 const fakeClaudeUpdate = {
@@ -2418,24 +2455,25 @@ const fakeClaudeUpdate = {
 /**
  * macOS: opens Terminal running one command, through a small .command file that deletes itself.
  * Opening a file needs no Automation permission, unlike scripting Terminal.
+ * Answers with the file the command's exit code is written to once it ends (MainAgents.checkEnded reads it).
  */
-async function openInTerminal(dataDir: string, argv: string[]) {
+async function openInTerminal(dataDir: string, argv: string[]): Promise<string> {
   const dir = path.join(dataDir, 'tmp');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const ended = path.join(dir, `sign-in-ended-${crypto.randomBytes(4).toString('hex')}`);
   if (isWin) {
     // Windows: a console window running the same command, from a small .cmd file that deletes itself at the end.
     const file = path.join(dir, `sign-in-${crypto.randomBytes(4).toString('hex')}.cmd`);
-    const line = startLine(argv[0], argv.slice(1));
-    const command = line.verbatim ? line.args[3].slice(1, -1) : [line.file, ...line.args].map((a) => cmdQuote(a)).join(' ');
-    fs.writeFileSync(file, `@echo off\r\n${command}\r\necho.\r\necho You can close this window and go back to Surfers.\r\n(goto) 2>nul & del "%~f0"\r\n`);
-    return void (await new Promise<void>((resolve, reject) =>
+    fs.writeFileSync(file, windowsSignInScript(argv, ended));
+    await new Promise<void>((resolve, reject) =>
       openConsole({ command: `"${file}"` }, (e) => (e ? reject(new HttpError(500, "Couldn't open a console window: " + e.message)) : resolve())),
-    ));
+    );
+    return ended;
   }
   const file = path.join(dir, `claude-sign-in-${crypto.randomBytes(4).toString('hex')}.command`);
-  const q = (a: string) => "'" + a.replace(/'/g, `'\\''`) + "'";
-  fs.writeFileSync(file, `#!/bin/zsh -l\nrm -f ${q(file)}\n${argv.map(q).join(' ')}\necho\necho 'You can close this window and go back to Surfers.'\n`, { mode: 0o700 });
+  fs.writeFileSync(file, macSignInScript(file, argv, ended), { mode: 0o700 });
   await new Promise<void>((resolve, reject) => execFile('open', ['-a', 'Terminal', file], (e) => (e ? reject(new HttpError(500, "Couldn't open Terminal: " + e.message)) : resolve())));
+  return ended;
 }
 
 /**

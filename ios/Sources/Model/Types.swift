@@ -1395,6 +1395,17 @@ struct AgentInfo: Decodable, Hashable, Identifiable {
     @Lenient var modelsError: String? = nil
     /// Its sign-in stopped working: "plan" (expired or revoked) or "key" (the AI refused its API key). Missing on older Macs.
     @Lenient var expired: String? = nil
+    /// Who its plan is signed in with, when the AI's program says. Missing on older Macs.
+    @Lenient var account: AgentAccount? = nil
+}
+
+/// The account and organization (or ChatGPT workspace) an AI is signed in with on the Mac.
+struct AgentAccount: Decodable, Hashable {
+    var email: String?
+    var org: String?
+    var plan: String?
+    /// "you@example.com · Acme · Team plan", as on the Mac.
+    var line: String { [email, org, plan].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") }
 }
 
 struct AgentsView: Decodable {

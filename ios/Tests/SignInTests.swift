@@ -23,6 +23,8 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(SignIn.button("claude", gone), "Sign in on \(Desktop.word)")
         XCTAssertEqual(SignIn.title("claude", try agent(#""ready":true"#)), "You're signed in to Claude again")
         XCTAssertEqual(SignIn.detail("claude", try agent(#""ready":true"#), task: true), "Continue the task from where it stopped?")
+        let back = try agent(#""ready":true,"account":{"email":"sam@example.com","org":"Example Studio","plan":"Team plan"}"#)
+        XCTAssertEqual(SignIn.detail("claude", back, task: false), "As sam@example.com · Example Studio · Team plan. Send your message again?")
         // A refused key is changed on the Mac: no Sign in button.
         let key = try agent(#""ready":true,"expired":"key""#)
         XCTAssertNil(SignIn.button("claude", key))
@@ -32,6 +34,7 @@ final class SignInTests: XCTestCase {
 
     func testOlderMacsLeaveTheNewFieldsOut() throws {
         XCTAssertNil(try agent(#""ready":true"#).expired)
+        XCTAssertNil(try agent(#""ready":true"#).account)
         let q = try JSONDecoder().decode(Question.self, from: Data(#"{"id":"q","kind":"error","text":"Your Claude sign-in expired.","options":["Continue"],"signIn":"claude"}"#.utf8))
         XCTAssertEqual(q.signIn, "claude")
         let b = try JSONDecoder().decode(AgentBlock.self, from: Data(#"{"agent":"codex","why":"signin"}"#.utf8))
