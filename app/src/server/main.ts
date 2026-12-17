@@ -1775,9 +1775,23 @@ export async function startApp(opts: AppOptions = {}) {
         const v = req.headers[k];
         if (typeof v === 'string') fwdHeaders[k] = v;
       }
-      const ans = await link.proxy(req.method || 'GET', innerPath + url.search, fwdHeaders, rawBody);
-      res.writeHead(ans.status, ans.headers);
-      res.end(ans.body);
+      // Uploads and full state snapshots get more headroom; initial recent state & regular calls fail fast so loading never hangs.
+      const isUpload = req.method === 'POST' && /\/uploads$/.test(innerPath);
+      const isFullState = req.method === 'GET' && (innerPath === '/api/state' || (innerPath === '/api/state/window' && !url.search));
+      const timeoutMs = isUpload ? 60_000 : isFullState ? 30_000 : 15_000;
+      const ac = new AbortController();
+      const onClose = () => {
+        if (!res.writableEnded) ac.abort();
+      };
+      res.on('close', onClose);
+      try {
+        const ans = await link.proxy(req.method || 'GET', innerPath + url.search, fwdHeaders, rawBody, timeoutMs, ac.signal);
+        if (res.writableEnded || ac.signal.aborted) return;
+        res.writeHead(ans.status, ans.headers);
+        res.end(ans.body);
+      } finally {
+        res.off('close', onClose);
+      }
       return;
     }
     if (url.pathname === '/api/shell/events') {

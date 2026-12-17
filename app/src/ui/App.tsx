@@ -4,7 +4,7 @@ import { agentLabel } from '../shared/types';
 import { replyText } from '../shared/reply-text';
 import { projectRunning } from '../shared/task-meta';
 import { showInSidebar } from '../shared/active-chats';
-import { api, followState, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
+import { api, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, RowPin, StatusIcon, when } from './ui';
@@ -13,7 +13,7 @@ import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMi
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow } from './groups';
-import { ConnectHost } from './agents';
+import { ConnectHost, resetAgentsForAccount } from './agents';
 import { SideDock } from './side-dock';
 import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
@@ -27,9 +27,9 @@ import { D, EASE, reduced, useExiting, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { heldOrder, latestFirst, latestTasks } from '../shared/order';
 import { recall, remember } from './storage';
-import { PaddleOut } from './surf';
+import { Foam, PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
-import { AccountSwitcher, AddRemoteAccountDialog, RemoteFooterStrip, RemoteOfflineScreen, localAccountLabel, useRemoteAccounts } from './remote-accounts';
+import { AccountSwitcher, AddRemoteAccountDialog, RemoteFooterStrip, RemoteOfflineScreen, localAccountLabel, resolveRemoteStatus, useRemoteAccounts, type RemoteLoadError } from './remote-accounts';
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
 import { chatSeesTasks, leadUnread, rowTasksUnread, taskUnread } from '../shared/unread';
@@ -43,7 +43,7 @@ import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
-import { cmd, keys as shortcut, SHOW_IN_FINDER, drag, altGr } from './platform';
+import { MAC, cmd, keys as shortcut, SHOW_IN_FINDER, drag, altGr } from './platform';
 import { FileViewer, chatFileSource, viewsInApp, type FileSource, type ViewFile } from './file-viewer';
 import { isOwnServerUrl } from '../shared/links';
 
@@ -266,11 +266,13 @@ export function App() {
   const [renaming, setRenaming] = useState<string | null>(null);
   // Your Surfers account: the welcome covers the window until this Mac is signed in (sign-in.tsx).
   const [relayView, setRelayView, relayError] = useRelay();
-  const [remoteAccounts, refreshRemoteAccounts] = useRemoteAccounts();
+  const [remoteAccounts, refreshRemoteAccounts, upsertRemoteAccount] = useRemoteAccounts();
   const [activeRemoteId, setActiveRemoteId] = useState<string | null>(null);
   const [remoteOffline, setRemoteOffline] = useState(false);
+  const [remoteErr, setRemoteErr] = useState<RemoteLoadError | null>(null);
   const [addRemoteOpen, setAddRemoteOpen] = useState(false);
   const localStats = useRef({ needs: 0, working: 0 });
+  const localCache = useRef<{ snap: Snapshot | null; acc: AccountsView | null }>({ snap: null, acc: null });
   const activeRemote = activeRemoteId ? remoteAccounts.find((a) => a.id === activeRemoteId) || null : null;
   const [signSheet, setSignSheet] = useState(false);
   const closeSignSheet = useCallback(() => setSignSheet(false), []);
@@ -336,20 +338,38 @@ export function App() {
   // Only what changed comes from the server, and whatever didn't change keeps its object (api.ts followState, M01).
   const toastRef = useRef(showToast);
   toastRef.current = showToast;
+  const refreshRemoteRef = useRef(refreshRemoteAccounts);
+  refreshRemoteRef.current = refreshRemoteAccounts;
   const feed = useMemo(() => {
     let first = true;
     return followState(
       (next) => {
         if (first) (first = false), preloadScreens();
+        if (!getActiveRemote()) localCache.current.snap = next;
         settleAnswers(openQuestionKeys(next));
         keepSnap(next);
         setSnap(next);
         setLoadErr(null);
         setRemoteOffline(false);
+        setRemoteErr(null);
       },
       (e) => {
-        if ((e as ApiError)?.body?.offline) {
-          setRemoteOffline(true);
+        if (isAborted(e)) return;
+        if (getActiveRemote()) {
+          const b = (e as ApiError)?.body;
+          if (b?.waiting) {
+            void refreshRemoteRef.current();
+            return;
+          }
+          if (b?.tooOld) {
+            setRemoteErr({ message: e.message, tooOld: true });
+            return;
+          }
+          if (b?.offline) {
+            setRemoteOffline(true);
+            return;
+          }
+          setRemoteErr({ message: e.message, timeout: !!b?.timeout, maybeOldVersion: !!b?.maybeOldVersion });
           return;
         }
         setLoadErr(e.message);
@@ -363,28 +383,45 @@ export function App() {
     return () => feed.stop();
   }, [feed]);
   const refresh = feed.now;
-  const refreshAcc = useCallback(async () => setAcc(await api<AccountsView>('GET', '/api/accounts')), []);
+  const refreshAcc = useCallback(async () => {
+    if (getActiveRemote()) return;
+    const next = await localApi<AccountsView>('GET', '/api/accounts');
+    localCache.current.acc = next;
+    if (!getActiveRemote()) setAcc(next);
+  }, []);
 
   const switchAccount = useCallback(
     (nextId: string | null) => {
       if (nextId === activeRemoteId) return;
+      // Abort any hung remote proxy calls synchronously before touching React state, freeing browser connections at once.
       setActiveRemote(nextId);
       setActiveRemoteId(nextId);
       setRemoteOffline(false);
+      setRemoteErr(null);
       setLoadErr(null);
-      setSnap(null);
-      setAcc(null);
+      if (!nextId) {
+        // Restore this computer's last snapshot synchronously so switching back to local never shows a loading screen.
+        if (localCache.current.snap) {
+          keepSnap(localCache.current.snap);
+          setSnap(localCache.current.snap);
+        }
+        if (localCache.current.acc) setAcc(localCache.current.acc);
+      } else {
+        setSnap(null);
+        setAcc(localCache.current.acc ? { ...ACC_PENDING, inApp: localCache.current.acc.inApp } : null);
+      }
       setPid(nextId ? null : recall('surfers-project'));
       setGid(nextId ? null : recall('surfers-group'));
       setTaskId(null);
       setThreadId(null);
       setView('chat');
       setBrowser(false);
+      setModal(null);
       setPanel((p) => (p.open ? { ...p, open: false } : p));
       setGroupPanelOpen(false);
       closeArtifact();
       feed.reset();
-      window.dispatchEvent(new CustomEvent('surfers-agents'));
+      resetAgentsForAccount(!nextId);
       if (!nextId) {
         feed.poke();
         refreshAcc().catch(() => {});
@@ -401,6 +438,12 @@ export function App() {
     }
   }, [activeRemoteId, remoteAccounts, switchAccount, showToast]);
 
+  const remoteStatus = activeRemote ? resolveRemoteStatus(activeRemote, { hasSnap: !!snap, offline: remoteOffline, err: remoteErr }) : null;
+  const remoteReadyKey =
+    activeRemote && !activeRemote.waiting && !activeRemote.refused && activeRemote.host?.online && !activeRemote.host?.tooOld
+      ? `${activeRemote.id}:${activeRemote.host.id}`
+      : '';
+
   // Subscribe to the active remote account's E2E event stream while viewing it.
   useEffect(() => {
     if (!token || !activeRemoteId) return;
@@ -409,16 +452,35 @@ export function App() {
       activeRemoteId,
       () => {
         setRemoteOffline(false);
+        setRemoteErr(null);
         feed.poke();
       },
       (off) => setRemoteOffline(off),
     );
-    refreshAcc().catch(() => {});
-    feed.poke();
     return () => {
       stop();
     };
-  }, [activeRemoteId, feed, refreshAcc]);
+  }, [activeRemoteId, feed]);
+
+  // Fetch remote state & agents once the selected remote account is allowed and its host is online (and not too old).
+  useEffect(() => {
+    if (!token || !remoteReadyKey) return;
+    setRemoteOffline(false);
+    setRemoteErr(null);
+    feed.poke();
+    resetAgentsForAccount(true);
+  }, [remoteReadyKey, feed]);
+
+  // Safety guard so remote loading can never spin forever even if a transport request fails to settle.
+  useEffect(() => {
+    if (remoteStatus !== 'loading' || !activeRemote) return;
+    const hostName = activeRemote.host?.name || activeRemote.label;
+    const maybeOld = !activeRemote.host?.appVersion;
+    const t = window.setTimeout(() => {
+      setRemoteErr((prev) => prev || { message: `${hostName} did not answer in time.`, timeout: true, maybeOldVersion: maybeOld });
+    }, 18_000);
+    return () => clearTimeout(t);
+  }, [remoteStatus, activeRemote?.id, activeRemote?.host?.id, activeRemote?.host?.name, activeRemote?.host?.appVersion, activeRemote?.label]);
 
   // Track local needs/working counts while on local so the switcher shows them when viewing a remote account.
   useEffect(() => {
@@ -856,8 +918,7 @@ export function App() {
   if (relayView && gated(relayView)) return <SignInScreen v={relayView} setV={setRelayView} />;
 
   const snapNow = snap || EMPTY_SNAP;
-  const remoteUnavailable = !!activeRemote && (!!activeRemote.waiting || !!activeRemote.refused || !activeRemote.host?.online || remoteOffline);
-  const remoteLoading = !!activeRemote && !remoteUnavailable && !snap;
+  const remoteNotLive = !!activeRemote && remoteStatus !== 'live';
   const localLabel = localAccountLabel(relayView);
 
   const ctx: Ctx = {
@@ -1244,6 +1305,7 @@ export function App() {
             <AccountSwitcher
               accounts={remoteAccounts}
               activeId={activeRemoteId}
+              activeStatus={remoteStatus}
               localLabel={localLabel}
               localNeeds={localStats.current.needs}
               localWorking={localStats.current.working}
@@ -1252,13 +1314,14 @@ export function App() {
             />
           )}
           <span className="side-bar-sp" />
-          <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} onClick={() => setPalette(true)}>
+          <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} disabled={remoteNotLive} onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
           <button
             className="iconbtn"
             aria-label="New"
             data-tip="New group, crew member, or direct chat"
+            disabled={remoteNotLive}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               const dmItems: MenuItem[] = hiddenCrew.length
@@ -1290,6 +1353,7 @@ export function App() {
           <AccountSwitcher
             accounts={remoteAccounts}
             activeId={activeRemoteId}
+            activeStatus={remoteStatus}
             localLabel={localLabel}
             localNeeds={localStats.current.needs}
             localWorking={localStats.current.working}
@@ -1297,11 +1361,25 @@ export function App() {
             onPick={switchAccount}
           />
         )}
-        {remoteUnavailable ? (
+        {remoteNotLive && activeRemote ? (
           <div className="side-scroll" ref={sideSbw}>
-            <p className="side-empty">
-              Waiting for {activeRemote?.host?.name || activeRemote?.label || 'your remote computer'} to come online. Nothing personal is cached on this computer.
-            </p>
+            {remoteStatus === 'loading' ? (
+              <div className="ra-side-load">
+                <Foam rows={4} label={`Loading ${activeRemote.label}`} />
+              </div>
+            ) : (
+              <p className="side-empty">
+                {remoteStatus === 'waiting'
+                  ? `Allow this ${MAC} on ${activeRemote.label} to view its crew.`
+                  : remoteStatus === 'refused'
+                    ? `This ${MAC} wasn’t allowed on ${activeRemote.label}.`
+                    : remoteStatus === 'too_old'
+                      ? `Update Surfers on ${activeRemote.host?.name || activeRemote.label} to connect.`
+                      : remoteStatus === 'error'
+                        ? `${activeRemote.host?.name || activeRemote.label} didn’t answer.`
+                        : `Waiting for ${activeRemote.host?.name || activeRemote.label} to come online. Nothing personal is cached on this ${MAC}.`}
+              </p>
+            )}
           </div>
         ) : (
           <>
@@ -1317,9 +1395,13 @@ export function App() {
             activeRemote ? (
               <RemoteFooterStrip
                 account={activeRemote}
+                status={remoteStatus || 'offline'}
                 onPickHost={(hostId) =>
                   void localApi('PATCH', `/api/remote-accounts/${activeRemote.id}`, { pickedHostId: hostId })
                     .then(() => {
+                      setRemoteErr(null);
+                      setRemoteOffline(false);
+                      setSnap(null);
                       void refreshRemoteAccounts();
                       feed.reset();
                       feed.poke();
@@ -1365,25 +1447,36 @@ export function App() {
         }}
       />
 
-      {remoteUnavailable && activeRemote ? (
+      {remoteNotLive && activeRemote && remoteStatus === 'loading' ? (
+        <main className="main ra-loading" data-remote-state="loading">
+          <div className="welcome ra-loading-box" style={{ height: '100%', maxWidth: 'none' }}>
+            <PaddleOut lines={[`Connecting to ${activeRemote.host?.name || activeRemote.label}`]} />
+            <button type="button" className="btn small quiet" onClick={() => switchAccount(null)}>Back to {localLabel}</button>
+          </div>
+        </main>
+      ) : remoteNotLive && activeRemote && remoteStatus ? (
         <RemoteOfflineScreen
           account={activeRemote}
+          status={remoteStatus}
+          error={remoteErr}
           localLabel={localLabel}
           onRetry={() => {
+            setRemoteErr(null);
+            setRemoteOffline(false);
             void localApi('POST', `/api/remote-accounts/${activeRemote.id}/reconnect`)
               .then(() => {
-                setRemoteOffline(false);
                 void refreshRemoteAccounts();
+                feed.reset();
                 feed.poke();
               })
-              .catch(() => undefined);
+              .catch(() => {
+                void refreshRemoteAccounts();
+                feed.reset();
+                feed.poke();
+              });
           }}
           onBackLocal={() => switchAccount(null)}
         />
-      ) : remoteLoading ? (
-        <main className="main">
-          <div className="welcome" style={{ height: '100%', maxWidth: 'none' }}><PaddleOut /></div>
-        </main>
       ) : group ? (
         <GroupMain
           ctx={ctx}
@@ -1571,7 +1664,9 @@ export function App() {
           onClose={() => setAddRemoteOpen(false)}
           onAdded={(added) => {
             setAddRemoteOpen(false);
-            void refreshRemoteAccounts().then(() => switchAccount(added.id));
+            upsertRemoteAccount(added);
+            switchAccount(added.id);
+            void refreshRemoteAccounts();
           }}
         />
       )}

@@ -2,7 +2,7 @@ import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from
 import type { AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort, InstallProgress } from '../shared/types';
 import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, menuModels, pickEffort, pickModel } from '../shared/types';
 import type { Ctx } from './App';
-import { api } from './api';
+import { api, getActiveRemote, isAborted } from './api';
 import { useEscape } from './escape';
 import { confirmFirst, copyText, openMenu, toast, toastError } from './menu';
 import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
@@ -42,6 +42,7 @@ const PLAN: Partial<Record<AgentId, { button: string; text: string }>> = {
  * and goes once more after.
  */
 let agentsView: AgentsView | null = null;
+let localAgentsCache: AgentsView | null = null;
 let agentsError: string | null = null;
 let agentUsers = 0;
 let loading: Promise<void> | null = null;
@@ -59,9 +60,23 @@ const agentsChanged = () => {
   if ((!busy || !agentUsers) && pollTimer !== undefined) (clearInterval(pollTimer), (pollTimer = undefined));
 };
 function setAgentsView(v: AgentsView) {
+  if (!getActiveRemote()) localAgentsCache = v;
   agentsView = v;
   agentsError = null;
   agentsChanged();
+}
+export function resetAgentsForAccount(fetchNow = true): void {
+  if (!getActiveRemote()) {
+    agentsView = localAgentsCache;
+    agentsError = null;
+    agentsChanged();
+    if (fetchNow) void loadAgents();
+    return;
+  }
+  agentsView = null;
+  agentsError = null;
+  agentsChanged();
+  if (fetchNow) void loadAgents();
 }
 function loadAgents(): Promise<void> {
   if (loading) {
@@ -69,16 +84,22 @@ function loadAgents(): Promise<void> {
     return loading;
   }
   loading = (async () => {
-    do {
-      again = false;
-      try {
-        setAgentsView(await api<AgentsView>('GET', '/api/agents'));
-      } catch (e) {
-        agentsError = (e as Error).message || "Couldn't load agents";
-        agentsChanged();
-      }
-    } while (again);
-    loading = null;
+    try {
+      do {
+        again = false;
+        const target = getActiveRemote();
+        try {
+          const v = await api<AgentsView>('GET', '/api/agents');
+          if (getActiveRemote() === target) setAgentsView(v);
+        } catch (e) {
+          if (isAborted(e) || getActiveRemote() !== target) continue;
+          agentsError = (e as Error).message || "Couldn't load agents";
+          agentsChanged();
+        }
+      } while (again);
+    } finally {
+      loading = null;
+    }
   })();
   return loading;
 }

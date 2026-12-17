@@ -2419,6 +2419,9 @@ export interface RemoteHostView {
   lastSeenAt: number | null;
   osVersion?: string | null;
   model?: string | null;
+  appVersion?: string | null;
+  /** True when the host reported an older Surfers version (< 0.2.0) that cannot answer remote desktop viewers. */
+  tooOld?: boolean;
 }
 
 /** A second Surfers account signed in on this computer as a remote viewer (runs on another computer). */
@@ -2429,6 +2432,8 @@ export interface RemoteAccountView {
   account?: { id: string; email: string | null; name: string | null };
   deviceId?: string;
   connected: boolean;
+  /** True only when the selected host is online and has actually answered a proxied request in this session. */
+  live?: boolean;
   waiting?: RelayWaitView;
   refused?: 'denied' | 'expired';
   problem?: string;

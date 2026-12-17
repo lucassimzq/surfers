@@ -5,6 +5,8 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { RelayView, RemoteAccountView } from '../shared/types';
+import { resolveRemoteStatus, type RemoteLoadError, type RemoteStatus } from '../shared/remote-status';
+export { resolveRemoteStatus, type RemoteLoadError, type RemoteStatus };
 import { localApi } from './api';
 import { backdropRef } from './backdrop';
 import { useEscape } from './escape';
@@ -23,6 +25,17 @@ export function useRemoteAccounts() {
         .catch(() => undefined),
     [],
   );
+  const upsert = useCallback((added: RemoteAccountView) => {
+    setAccounts((prev) => {
+      const idx = prev.findIndex((a) => a.id === added.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = added;
+        return next;
+      }
+      return [...prev, added];
+    });
+  }, []);
   useEffect(() => {
     void refresh();
     window.addEventListener('surfers-remote-accounts', refresh);
@@ -32,7 +45,7 @@ export function useRemoteAccounts() {
       clearInterval(t);
     };
   }, [refresh]);
-  return [accounts, refresh] as const;
+  return [accounts, refresh, upsert] as const;
 }
 
 /** Opens the "Add remote account" email + OTP dialog from anywhere (switcher popover, Settings → Account). */
@@ -76,6 +89,7 @@ function AccountTile({ letter, remote, offline, lg }: { letter: string; remote?:
 export function AccountSwitcher({
   accounts,
   activeId,
+  activeStatus,
   localLabel,
   localNeeds,
   localWorking,
@@ -84,6 +98,7 @@ export function AccountSwitcher({
 }: {
   accounts: RemoteAccountView[];
   activeId: string | null;
+  activeStatus?: RemoteStatus | null;
   localLabel: string;
   localNeeds: number;
   localWorking: number;
@@ -126,9 +141,10 @@ export function AccountSwitcher({
 
   const active = activeId ? accounts.find((a) => a.id === activeId) || null : null;
   const label = active ? active.label : localLabel;
-  const activeOffline = !!active && !active.host?.online;
+  const activeOffline = !!active && (activeStatus ? activeStatus === 'offline' || activeStatus === 'refused' || activeStatus === 'too_old' || activeStatus === 'error' : !active.host?.online);
 
-  // Yellow dot ONLY when an *inactive* account has something waiting on you (yellow = needs you).
+  // Collapsed rail corner badge: yellow only when another account has something waiting on you (yellow = needs you).
+  // Expanded pill omits the dot so it never looks like a status dot contradicting the active account's footer strip.
   const otherNeeds = active
     ? localNeeds > 0 || accounts.some((a) => a.id !== active.id && (a.summary?.needs || 0) > 0)
     : accounts.some((a) => (a.summary?.needs || 0) > 0);
@@ -165,7 +181,6 @@ export function AccountSwitcher({
         >
           <AccountTile letter={initialOf(label)} remote={!!active} offline={activeOffline} />
           <span className="ra-pill-name">{label}</span>
-          {otherNeeds && <span className="ra-ydot" aria-label="Another account needs you" />}
           <Icon name="chev" size={12} />
         </button>
       )}
@@ -194,19 +209,36 @@ export function AccountSwitcher({
 
           {accounts.map((a, idx) => {
             const isCur = active?.id === a.id;
-            const online = !!a.host?.online;
+            const rowWaiting = !!a.waiting;
+            const rowRefused = !!a.refused;
+            const rowTooOld = !!a.host?.tooOld || (isCur && activeStatus === 'too_old');
+            const rowLoading = isCur && activeStatus === 'loading';
+            const rowError = isCur && activeStatus === 'error';
+            const rowLive = isCur ? activeStatus === 'live' : !!a.live && !!a.host?.online && !rowTooOld;
+            const rowOnline = !!a.host?.online && !rowWaiting && !rowRefused && !rowTooOld;
             const needs = a.summary?.needs || 0;
             const working = a.summary?.working || 0;
-            const hostName = a.host?.name || (a.waiting ? 'Waiting for approval' : 'No computer online');
-            const sub = a.waiting
-              ? `Confirm ${a.waiting.number} on another device`
-              : online
-                ? needs
-                  ? `${hostName} · ${needs} needs you`
-                  : working
-                    ? `${hostName} · ${working} working`
-                    : `${hostName} · Live`
-                : `${hostName} · ${lastSeenLabel(a.host?.lastSeenAt ?? null)}`;
+            const hostName = a.host?.name || (rowWaiting ? 'Waiting for Allow' : 'No computer online');
+            const dotClass = rowLive ? 'ra-gdot' : rowLoading ? 'ra-loaddot' : rowWaiting ? 'ra-ydot' : 'ra-offdot';
+            const sub = rowWaiting
+              ? `Waiting for Allow · ${a.waiting!.number}`
+              : rowRefused
+                ? 'Not allowed'
+                : rowTooOld
+                  ? `${hostName} · Update needed`
+                  : rowLoading
+                    ? `${hostName} · Connecting…`
+                    : rowError
+                      ? `${hostName} · Not answering`
+                      : rowLive
+                        ? needs
+                          ? `${hostName} · ${needs} needs you`
+                          : working
+                            ? `${hostName} · ${working} working`
+                            : `${hostName} · Live`
+                        : rowOnline
+                          ? `${hostName} · Online`
+                          : `${hostName} · ${lastSeenLabel(a.host?.lastSeenAt ?? null)}`;
             return (
               <button
                 key={a.id}
@@ -220,11 +252,11 @@ export function AccountSwitcher({
                   onPick(a.id);
                 }}
               >
-                <AccountTile letter={initialOf(a.label)} remote offline={!online} lg />
+                <AccountTile letter={initialOf(a.label)} remote offline={rowRefused || rowTooOld || rowError || (!rowOnline && !rowWaiting)} lg />
                 <span className="ra-pop-m">
                   <b>{a.label}</b>
                   <small>
-                    <span className={online ? 'ra-gdot' : 'ra-offdot'} aria-hidden="true" />
+                    <span className={dotClass} aria-hidden="true" />
                     <span>{sub}</span>
                   </small>
                 </span>
@@ -257,25 +289,36 @@ export function AccountSwitcher({
 /** Quiet strip above the bottom-left dock when viewing a remote account, showing which computer is running it. */
 export function RemoteFooterStrip({
   account,
+  status,
   onPickHost,
 }: {
   account: RemoteAccountView;
+  status: RemoteStatus;
   onPickHost: (hostId: string) => void;
 }) {
-  const online = !!account.host?.online;
-  const hostName = account.host?.name || (account.waiting ? 'Waiting for approval' : 'Remote computer');
-  const statusText = account.waiting
-    ? `Code ${account.waiting.number}`
-    : online
+  const hostName = account.host?.name || (status === 'waiting' ? account.label : 'Remote computer');
+  const dotClass = status === 'live' ? 'ra-gdot' : status === 'loading' ? 'ra-loaddot' : status === 'waiting' ? 'ra-ydot' : 'ra-offdot';
+  const statusText =
+    status === 'live'
       ? 'Remote · Live'
-      : lastSeenLabel(account.host?.lastSeenAt ?? null);
+      : status === 'loading'
+        ? 'Connecting…'
+        : status === 'waiting'
+          ? 'Waiting for Allow'
+          : status === 'too_old'
+            ? 'Update needed'
+            : status === 'error'
+              ? 'Not answering'
+              : status === 'refused'
+                ? 'Not allowed'
+                : lastSeenLabel(account.host?.lastSeenAt ?? null);
   const canPick = account.hosts.length > 1;
   return (
     <div
       className={'ra-strip' + (canPick ? ' clickable' : '')}
       role={canPick ? 'button' : 'status'}
       tabIndex={canPick ? 0 : undefined}
-      data-remote-strip
+      data-remote-strip={status}
       data-tip={`Chats, files and AI usage run on ${hostName}. Nothing personal is saved on this ${MAC}.`}
       onClick={(e) => {
         if (!canPick) return;
@@ -291,27 +334,31 @@ export function RemoteFooterStrip({
         );
       }}
     >
-      <span className={online ? 'ra-gdot' : 'ra-offdot'} aria-hidden="true" />
+      <span className={dotClass} aria-hidden="true" />
       <b className="ra-strip-name">{hostName}</b>
       <span className="ra-strip-sub">{statusText}</span>
     </div>
   );
 }
 
-/** Shown in the main pane when switched to a remote account whose host computer is asleep, offline, or waiting approval. */
+/** Shown in the main pane when switched to a remote account that isn't live yet (waiting, offline, too old, or timed out). */
 export function RemoteOfflineScreen({
   account,
+  status,
+  error,
   localLabel,
   onRetry,
   onBackLocal,
 }: {
   account: RemoteAccountView;
+  status: RemoteStatus;
+  error?: RemoteLoadError | null;
   localLabel: string;
   onRetry: () => void;
   onBackLocal: () => void;
 }) {
   const [waitError, setWaitError] = useState('');
-  if (account.waiting) {
+  if (status === 'waiting' && account.waiting) {
     return (
       <main className="main ra-offline" data-remote-state="waiting">
         <WaitSteps
@@ -336,7 +383,7 @@ export function RemoteOfflineScreen({
       </main>
     );
   }
-  if (account.refused) {
+  if (status === 'refused') {
     return (
       <main className="main ra-offline" data-remote-state="refused">
         <div className="ra-offline-box">
@@ -351,6 +398,43 @@ export function RemoteOfflineScreen({
     );
   }
   const hostName = account.host?.name || `${account.label} computer`;
+  if (status === 'too_old') {
+    const ver = account.host?.appVersion ? ` (${account.host.appVersion})` : '';
+    return (
+      <main className="main ra-offline" data-remote-state="too_old">
+        <div className="ra-offline-box">
+          <div className="ra-offline-ic"><Icon name="warn" size={22} /></div>
+          <h2>Update Surfers on {hostName}</h2>
+          <p>
+            {hostName} is running an older version of Surfers{ver} that can’t serve remote accounts yet. Update it to 0.2.0 or later, then try again.
+          </p>
+          <div className="ra-offline-acts">
+            <button type="button" className="btn small" onClick={onRetry}>Try again</button>
+            <button type="button" className="btn small quiet" onClick={onBackLocal}>Back to {localLabel}</button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+  if (status === 'error') {
+    return (
+      <main className="main ra-offline" data-remote-state="error">
+        <div className="ra-offline-box">
+          <div className="ra-offline-ic"><Icon name="wifi-off" size={22} /></div>
+          <h2>{hostName} didn’t answer</h2>
+          <p>
+            {error?.maybeOldVersion
+              ? `${hostName} appears online, but didn’t respond. Make sure it’s awake and updated to Surfers 0.2.0 or later, then try again.`
+              : `${error?.message || `Couldn’t load ${account.label} from ${hostName}.`} Make sure it’s awake and Surfers is open there.`}
+          </p>
+          <div className="ra-offline-acts">
+            <button type="button" className="btn small" onClick={onRetry}>Try again</button>
+            <button type="button" className="btn small quiet" onClick={onBackLocal}>Back to {localLabel}</button>
+          </div>
+        </div>
+      </main>
+    );
+  }
   return (
     <main className="main ra-offline" data-remote-state="offline">
       <div className="ra-offline-box">
@@ -438,7 +522,7 @@ export function AddRemoteAccountDialog({
         label: label.trim() || 'Personal',
         muteNotifications: mute,
       });
-      toast(`Connected ${added.label}`);
+      if (!added.waiting) toast(`Connected ${added.label}`);
       onAdded(added);
     } catch (err) {
       setError((err as Error).message || 'That code didn’t work. Try again.');
@@ -609,15 +693,24 @@ export function RemoteAccountsSection({ onOpenAccount }: { onOpenAccount?: (id: 
       </div>
       <div className="group">
         {accounts.map((a) => {
-          const online = !!a.host?.online;
-          const hostName = a.host?.name || (a.waiting ? 'Waiting for approval' : 'No host online');
+          const online = !!a.host?.online && !a.waiting && !a.refused && !a.host?.tooOld;
+          const live = online && !!a.live;
+          const hostName = a.host?.name || (a.waiting ? 'Waiting for Allow' : 'No host online');
           return (
             <div key={a.id} className="grow dv-row" data-remote-row={a.label}>
               <AccountTile letter={initialOf(a.label)} remote offline={!online} lg />
               <span className="frow-name dv-text">
                 <b>{a.label}{a.account?.email ? <span className="faint" style={{ fontWeight: 400, marginLeft: 6 }}>{a.account.email}</span> : null}</b>
                 <span>
-                  {online ? <><span className="dv-on" aria-hidden="true" />{hostName} · Live</> : `${hostName} · ${lastSeenLabel(a.host?.lastSeenAt ?? null)}`}
+                  {a.waiting
+                    ? `Waiting for Allow · ${a.waiting.number}`
+                    : a.host?.tooOld
+                      ? `${hostName} · Update needed`
+                      : live
+                        ? <><span className="dv-on" aria-hidden="true" />{hostName} · Live</>
+                        : online
+                          ? `${hostName} · Online`
+                          : `${hostName} · ${lastSeenLabel(a.host?.lastSeenAt ?? null)}`}
                   {a.muteNotifications ? ' · Notifications muted' : ''}
                 </span>
               </span>
