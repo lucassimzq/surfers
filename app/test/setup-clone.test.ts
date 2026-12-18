@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startApp } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { cloneNodeModules, installedMatches } from '../src/server/worktree-setup';
+import { cloneKeptInstall, cloneNodeModules, installedMatches, keepInstall } from '../src/server/worktree-setup';
 
 /*
  * A new task copy that only needs npm ci gets node_modules cloned from your folder (APFS copy-on-write) when the
@@ -136,6 +137,101 @@ describe.skipIf(process.platform !== 'darwin')('cloneNodeModules', () => {
   });
 });
 
+/*
+ * Your own folder is often behind the task copies (a lock file changed on main, or you pulled without installing),
+ * so cloning from it alone stops working: 62 tasks in a row ran npm ci for about 9 s each. What a task copy's own
+ * npm ci installed is kept, and the next copy with the same lock files is cloned from that.
+ */
+describe.skipIf(process.platform !== 'darwin')('keepInstall and cloneKeptInstall', () => {
+  let tmp: string;
+  let kept: string;
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-kept-'));
+    kept = path.join(tmp, 'kept');
+  });
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  it('sets up the next copy with the same lock files from the first copy that ran npm ci', async () => {
+    const first = path.join(tmp, 'first');
+    npmFolder(first); // as the task copy looks after its own npm ci
+    expect(await keepInstall(kept, first, 'npm ci')).toBe(true);
+    // What the first task does to its packages afterwards never reaches the next one.
+    fs.writeFileSync(path.join(first, 'node_modules', 'left-pad', 'index.js'), 'changed by the task');
+    const next = path.join(tmp, 'next');
+    copyOf(first, next);
+    expect(await cloneKeptInstall(kept, next, 'npm ci')).toMatchObject({ dirs: [''] });
+    expect(fs.readFileSync(path.join(next, 'node_modules', 'left-pad', 'index.js'), 'utf8')).toBe('module.exports = 1;\n');
+    expect(fs.existsSync(path.join(next, 'node_modules', '.package-lock.json'))).toBe(true);
+  });
+
+  it('covers each folder one down, like the setup command', async () => {
+    const first = path.join(tmp, 'first');
+    npmFolder(path.join(first, 'app'));
+    npmFolder(path.join(first, 'relay'));
+    const cmd = '(cd app && npm ci) && (cd relay && npm ci)';
+    expect(await keepInstall(kept, first, cmd)).toBe(true);
+    const next = path.join(tmp, 'next');
+    copyOf(path.join(first, 'app'), path.join(next, 'app'));
+    copyOf(path.join(first, 'relay'), path.join(next, 'relay'));
+    expect((await cloneKeptInstall(kept, next, cmd))?.dirs.sort()).toEqual(['app', 'relay']);
+    expect(fs.existsSync(path.join(next, 'relay', 'node_modules', 'left-pad', 'index.js'))).toBe(true);
+  });
+
+  it('runs the real command when the lock files differ, or it is not a plain npm ci', async () => {
+    const first = path.join(tmp, 'first');
+    npmFolder(first);
+    await keepInstall(kept, first, 'npm ci');
+    // A branch with other packages.
+    const other = path.join(tmp, 'other');
+    copyOf(first, other);
+    fs.writeFileSync(path.join(other, 'package-lock.json'), JSON.stringify({ ...LOCK, name: 'other' }));
+    expect(await cloneKeptInstall(kept, other, 'npm ci')).toBeNull();
+    expect(fs.existsSync(path.join(other, 'node_modules'))).toBe(false);
+    // The same lock with another package.json.
+    const edited = path.join(tmp, 'edited');
+    copyOf(first, edited);
+    fs.writeFileSync(path.join(edited, 'package.json'), JSON.stringify({ ...PKG, scripts: { postinstall: 'node setup.js' } }));
+    expect(await cloneKeptInstall(kept, edited, 'npm ci')).toBeNull();
+    // Your own command, another system, nothing kept yet.
+    const same = path.join(tmp, 'same');
+    copyOf(first, same);
+    expect(await cloneKeptInstall(kept, same, 'npm ci && npm run build')).toBeNull();
+    expect(await cloneKeptInstall(kept, same, 'npm ci', 'linux')).toBeNull();
+    expect(await cloneKeptInstall(path.join(tmp, 'none'), same, 'npm ci')).toBeNull();
+    expect(await keepInstall(kept, first, 'npm ci && npm run build')).toBe(false);
+    expect(await keepInstall(kept, first, 'npm ci', 'linux')).toBe(false);
+    // A project whose own install scripts npm ci would run is kept out by the same check as cloning from your folder.
+    const scripted = path.join(tmp, 'scripted');
+    npmFolder(scripted, { pkg: { ...PKG, scripts: { postinstall: 'node setup.js' } } });
+    await keepInstall(kept, scripted, 'npm ci');
+    const scriptedNext = path.join(tmp, 'scripted-next');
+    copyOf(scripted, scriptedNext);
+    expect(await cloneKeptInstall(kept, scriptedNext, 'npm ci')).toBeNull();
+  });
+
+  it('keeps only the newest two', async () => {
+    const dirs: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const d = path.join(tmp, 'copy' + i);
+      npmFolder(d, { pkg: { ...PKG, version: '1.0.' + i } });
+      expect(await keepInstall(kept, d, 'npm ci')).toBe(true);
+      // Told apart by age: each a minute newer than the one before.
+      const made = fs.readdirSync(kept).find((n) => !dirs.includes(n))!;
+      dirs.push(made);
+      const at = new Date(Date.now() - (5 - i) * 60_000);
+      fs.utimesSync(path.join(kept, made), at, at);
+    }
+    // One more pass tidies with the ages set above.
+    const last = path.join(tmp, 'copy5');
+    npmFolder(last, { pkg: { ...PKG, version: '1.0.5' } });
+    await keepInstall(kept, last, 'npm ci');
+    const left = fs.readdirSync(kept);
+    expect(left).toHaveLength(2);
+    expect(left).not.toContain(dirs[3]);
+    expect(left).toContain(dirs[4]);
+  });
+});
+
 class Spy extends FakeEngine {
   turns: TurnRequest[] = [];
   async run(req: TurnRequest): Promise<TurnResult> {
@@ -181,5 +277,46 @@ describe.skipIf(process.platform !== 'darwin')('a new task copy', { timeout: 30_
     const lines = app.store.data.messages.filter((m) => m.taskId === t.id && m.role === 'system').map((m) => m.text);
     expect(lines.some((l) => /^Set up site without running npm ci: copied node_modules from your folder/.test(l))).toBe(true);
     expect(spy.turns[0].system).toContain('packages are installed: the app copied node_modules');
+  });
+
+  it('is set up from an earlier copy when your folder has no packages installed', async () => {
+    const r = path.join(tmp, 'site');
+    fs.mkdirSync(path.join(r, 'package'), { recursive: true });
+    const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: r });
+    g('init', '-q', '-b', 'main');
+    // One package that installs from a file in the repo, so npm ci needs no network.
+    fs.writeFileSync(path.join(r, 'package', 'package.json'), JSON.stringify({ name: 'dep', version: '1.0.0' }));
+    fs.writeFileSync(path.join(r, 'package', 'index.js'), 'module.exports = 1;\n');
+    execFileSync('tar', ['-czf', 'dep-1.0.0.tgz', 'package'], { cwd: r });
+    fs.rmSync(path.join(r, 'package'), { recursive: true });
+    const integrity = 'sha512-' + crypto.createHash('sha512').update(fs.readFileSync(path.join(r, 'dep-1.0.0.tgz'))).digest('base64');
+    fs.writeFileSync(path.join(r, 'package.json'), JSON.stringify({ name: 'site', version: '1.0.0', dependencies: { dep: 'file:dep-1.0.0.tgz' } }));
+    fs.writeFileSync(
+      path.join(r, 'package-lock.json'),
+      JSON.stringify({ name: 'site', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'site', version: '1.0.0', dependencies: { dep: 'file:dep-1.0.0.tgz' } }, 'node_modules/dep': { version: '1.0.0', resolved: 'file:dep-1.0.0.tgz', integrity } } }),
+    );
+    fs.writeFileSync(path.join(r, '.gitignore'), 'node_modules/\n');
+    g('add', '.');
+    g('commit', '-qm', 'init');
+    const p = await app.orch.createProject({ name: 'site', folders: [r] });
+    const started = async (title: string, turns: number) => {
+      const t = await app.orch.startTask(app.store.project(p.id), { brief: 'do it', title } as any);
+      const end = Date.now() + 25_000;
+      while (spy.turns.length < turns && Date.now() < end) await new Promise((res) => setTimeout(res, 50));
+      return app.store.data.tasks.find((x) => x.id === t.id)!;
+    };
+    // Your folder has no node_modules: the first copy runs the real command.
+    const first = await started('Add search', 1);
+    expect(first.setup).toEqual([expect.objectContaining({ command: 'npm ci', ok: true, running: false })]);
+    expect(first.setup![0].cloned).toBeUndefined();
+    expect(fs.existsSync(path.join(first.worktrees[0].path, 'node_modules', 'dep', 'index.js'))).toBe(true);
+    // The next one doesn't: it gets the first copy's install, before its first turn.
+    const next = await started('Add filters', 2);
+    expect(next.setup).toEqual([expect.objectContaining({ command: 'npm ci', ok: true, cloned: true, running: false })]);
+    expect(fs.readFileSync(path.join(next.worktrees[0].path, 'node_modules', 'dep', 'index.js'), 'utf8')).toBe('module.exports = 1;\n');
+    const lines = app.store.data.messages.filter((m) => m.taskId === next.id && m.role === 'system').map((m) => m.text);
+    expect(lines.some((l) => /^Set up site without running npm ci: copied node_modules from an earlier task copy with the same lock file/.test(l))).toBe(true);
+    expect(spy.turns[1].system).toContain('packages are installed: the app copied node_modules');
+    await app.orch.idle();
   });
 });

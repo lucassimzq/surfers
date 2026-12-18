@@ -3,6 +3,7 @@
  * project's setup command (like npm ci), since a fresh worktree has neither.
  */
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, isOurFolder } from './git.js';
@@ -148,6 +149,91 @@ export async function cloneNodeModules(repo: string, dest: string, command: stri
     done.push(rel);
   }
   return { seconds: Math.round((Date.now() - started) / 100) / 10, dirs: done };
+}
+
+/**
+ * How many kept installs stay: the lock files main has now, and one more (a branch that changes packages, or main
+ * before its last change). Each takes real room once the copy it came from is gone, as much as one node_modules.
+ */
+const KEPT_MAX = 2;
+
+/**
+ * The folder a copy's install is kept in: named by the setup command and each installed folder's package.json and
+ * package-lock.json, so the same files always mean the same folder. Null when the copy isn't an npm-only install.
+ */
+function keptDir(root: string, copy: string, command: string): string | null {
+  if (!command || command !== guessSetup(copy)) return null;
+  const dirs = lockDirs(copy);
+  if (!dirs.length || dirs.some((d) => d.lock !== 'package-lock.json')) return null;
+  const hash = crypto.createHash('sha256').update(command);
+  try {
+    for (const { rel } of dirs) {
+      hash.update('\0' + rel + '\0');
+      hash.update(fs.readFileSync(path.join(copy, rel, 'package.json')));
+      hash.update('\0');
+      hash.update(fs.readFileSync(path.join(copy, rel, 'package-lock.json')));
+    }
+  } catch {
+    return null;
+  }
+  return path.join(root, hash.digest('hex').slice(0, 24));
+}
+
+/**
+ * Keeps what a setup command just installed in a task copy, for the next copy with the same lock files: your own
+ * folder is often a few commits behind the tasks (or its node_modules is), so cloning from it alone stopped working
+ * the day a lock file changed and every task ran npm ci again. A clone (copy-on-write), taken before the task's agent
+ * starts, so nothing the task does later reaches it. Only the newest two are kept. Mac only, npm only, like the clone.
+ */
+export async function keepInstall(root: string, copy: string, command: string, platform = process.platform): Promise<boolean> {
+  if (platform !== 'darwin') return false;
+  const dir = keptDir(root, copy, command);
+  if (!dir) return false;
+  if (fs.existsSync(dir)) return true;
+  const making = `${dir}.making-${process.pid}-${Date.now()}`;
+  try {
+    for (const { rel } of lockDirs(copy)) {
+      fs.mkdirSync(path.join(making, rel), { recursive: true });
+      for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(copy, rel, f), path.join(making, rel, f));
+      if (!(await cloneTree(path.join(copy, rel, 'node_modules'), path.join(making, rel, 'node_modules')))) throw new Error('no clone');
+    }
+    fs.renameSync(making, dir);
+  } catch {
+    fs.rmSync(making, RM_TREE);
+    return false;
+  }
+  // The newest stay; older ones (locks no branch uses any more) go.
+  try {
+    const all = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => ({ at: fs.statSync(path.join(root, d.name)).mtimeMs, dir: path.join(root, d.name) }))
+      .sort((a, b) => b.at - a.at);
+    for (const old of all.slice(KEPT_MAX)) fs.rmSync(old.dir, RM_TREE);
+  } catch {
+    /* tidying can wait for the next one */
+  }
+  return true;
+}
+
+/**
+ * Sets up a task copy from an install kept by keepInstall, when one has exactly these lock files. The same checks as
+ * cloning from your folder (cloneNodeModules), so anything it wouldn't clone still runs the real command.
+ */
+export async function cloneKeptInstall(root: string, copy: string, command: string, platform = process.platform): Promise<CloneResult | null> {
+  if (platform !== 'darwin') return null;
+  const dir = keptDir(root, copy, command);
+  if (!dir || !fs.existsSync(dir)) return null;
+  const r = await cloneNodeModules(dir, copy, command, platform);
+  if (r) {
+    // Used just now: it stays among the newest.
+    try {
+      fs.utimesSync(dir, new Date(), new Date());
+    } catch {
+      /* its age only decides which ones are tidied away */
+    }
+  }
+  return r;
 }
 
 function shellWord(s: string): string {

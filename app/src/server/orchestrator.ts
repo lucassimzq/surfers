@@ -32,7 +32,7 @@ import os from 'node:os';
 import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
 import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
-import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
+import { cloneKeptInstall, cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, keepInstall, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
 import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
@@ -1714,16 +1714,21 @@ export class Orchestrator {
       t.line = 'Setting up its copy: ' + command;
       this.store.changed();
       // npm ci with your folder's lock and a node_modules that matches it: cloned instead (copy-on-write, under a second).
-      const cloned = await cloneNodeModules(w.folderPath, w.path, command).catch(() => null);
+      const yours = await cloneNodeModules(w.folderPath, w.path, command).catch(() => null);
+      // Your folder is behind the copy (or its node_modules is): an earlier copy with these lock files had the same install.
+      const kept = path.join(this.store.dir, 'setup-kept');
+      const cloned = yours || (await cloneKeptInstall(kept, w.path, command).catch(() => null));
       if (cloned) {
         Object.assign(entry, { running: false, ok: true, seconds: Math.round(cloned.seconds), cloned: true });
-        this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Set up ${w.folderName} without running ${command}: copied node_modules from your folder, whose lock file is the same (${cloned.seconds} s)` });
+        this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Set up ${w.folderName} without running ${command}: copied node_modules from ${yours ? 'your folder, whose lock file is the same' : 'an earlier task copy with the same lock file'} (${cloned.seconds} s)` });
         continue;
       }
       const abort = new AbortController();
       this.aborts.set('task:' + t.id, abort);
       const r = await runSetup(command, w.path, abort.signal);
       this.aborts.delete('task:' + t.id);
+      // Kept for the next copy with the same lock files, before this task's agent touches anything.
+      if (r.ok) await keepInstall(kept, w.path, command).catch(() => false);
       Object.assign(entry, { running: false, ok: r.ok, seconds: r.seconds, ...(r.output ? { output: r.output } : {}) });
       this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: r.ok ? `Ran the setup command in ${w.folderName}: ${command} (${duration(r.seconds)})` : `The setup command failed in ${w.folderName}: ${command}. The task was told.` });
     }
