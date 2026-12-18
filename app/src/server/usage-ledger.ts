@@ -59,13 +59,29 @@ export class UsageLedger {
     return [...this.days.values()];
   }
 
+  private writing: Promise<void> = Promise.resolve();
+
   private later() {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      this.save();
+      this.saveAsync();
     }, SAVE_MS);
     this.timer.unref?.();
+  }
+
+  /** Non-blocking atomic write for periodic timer flushes so active turns don't stall on disk I/O. */
+  private saveAsync() {
+    const payload = JSON.stringify({ days: this.rows() });
+    const tmp = this.file + '.tmp';
+    this.writing = this.writing
+      .then(async () => {
+        await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
+        await fs.promises.rename(tmp, this.file);
+      })
+      .catch(() => {
+        // The folder went away (tests clean up): nothing to keep.
+      });
   }
 
   /** Writes now (also on quit). Atomic: a temp file renamed over the old one. */

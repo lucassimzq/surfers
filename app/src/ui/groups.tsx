@@ -17,7 +17,7 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { Avatar, StillFaces } from './avatar';
-import { taskMessages, threadMsgs } from './msg-index';
+import { appMessages, taskMessages, threadMsgs } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
@@ -824,8 +824,8 @@ function GroupSidePanel({
     setCreatingBusy(false);
   };
 
-  const available = ctx.snap.projects.filter((p) => !group.members.includes(p.id));
-  const appGroups = groupAppList(ctx.snap.messages, group.id, members.map((b) => b.id));
+  const available = open || room ? ctx.snap.projects.filter((p) => !group.members.includes(p.id)) : [];
+  const appGroups = open || room ? groupAppList(appMessages(ctx.snap.messages), group.id, members.map((b) => b.id)) : { own: [], crew: [] };
   const apps = [
     ...appGroups.own.map((a) => ({ a, who: group.name })),
     ...appGroups.crew.flatMap(({ botId, apps: list }) =>
@@ -1521,7 +1521,7 @@ function ThreadPills({ ctx, group, members, th, tasks, prs, onComputer }: { ctx:
   const [open, setOpen] = useState<'' | 'artifacts' | 'progress' | 'apps'>('');
   const ref = useOutside(!!open, () => setOpen(''));
   const arts = tasks.flatMap((t) => taskMessages(ctx.snap.messages, t.id)).filter((m) => m.role === 'artifact').sort((a, b) => a.at - b.at);
-  const hasApps = ctx.snap.messages.some((m) => m.role === 'artifact' && m.artifact?.app && !m.groupId && (m.artifact.groupId === group.id || (!m.artifact.groupId && group.members.includes(m.projectId))));
+  const hasApps = appMessages(ctx.snap.messages).some((m) => !m.groupId && (m.artifact!.groupId === group.id || (!m.artifact!.groupId && group.members.includes(m.projectId))));
   const withList = tasks.filter((t) => t.checklist?.length);
   const live = liveComputer(ctx, tasks);
   const withComputer = tasks.map((t) => ctx.snap.projects.find((p) => p.id === t.projectId)).find((p) => p?.computer);

@@ -12,6 +12,8 @@ export interface MsgIndex {
   lead: Map<string, Message[]>;
   /** Group thread id → its messages. */
   thread: Map<string, Message[]>;
+  /** All App artifact messages across the snapshot (avoids scanning every message for Apps pills/panels). */
+  apps: Message[];
 }
 
 const NONE: Message[] = [];
@@ -36,16 +38,18 @@ const add = (map: Map<string, Message[]>, key: string, m: Message) => {
 export function msgIndex(messages: Message[]): MsgIndex {
   let ix = built.get(messages);
   if (ix) return (last = ix);
-  ix = { task: new Map(), lead: new Map(), thread: new Map() };
+  ix = { task: new Map(), lead: new Map(), thread: new Map(), apps: [] };
   for (const m of messages) {
     if (m.taskId) add(ix.task, m.taskId, m);
     else add(ix.lead, m.projectId, m);
     if (m.threadId) add(ix.thread, m.threadId, m);
+    if (m.role === 'artifact' && m.artifact?.app) ix.apps.push(m);
   }
   if (last) {
     keepSame(ix.task, last.task);
     keepSame(ix.lead, last.lead);
     keepSame(ix.thread, last.thread);
+    if (last.apps.length === ix.apps.length && ix.apps.every((m, i) => m === last!.apps[i])) ix.apps = last.apps;
   }
   built.set(messages, ix);
   last = ix;
@@ -58,3 +62,5 @@ export const taskMessages = (messages: Message[], taskId: string): Message[] => 
 export const leadMessages = (messages: Message[], projectId: string): Message[] => msgIndex(messages).lead.get(projectId) || NONE;
 /** A group thread's messages. */
 export const threadMsgs = (messages: Message[], threadId: string): Message[] => msgIndex(messages).thread.get(threadId) || NONE;
+/** All App artifact messages (cached per snapshot). */
+export const appMessages = (messages: Message[]): Message[] => msgIndex(messages).apps;

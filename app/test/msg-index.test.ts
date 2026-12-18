@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../src/shared/types';
-import { leadMessages, msgIndex, taskMessages, threadMsgs } from '../src/ui/msg-index';
+import { appMessages, leadMessages, msgIndex, taskMessages, threadMsgs } from '../src/ui/msg-index';
 
 const msg = (id: string, o: Partial<Message> = {}): Message => ({ id, projectId: 'p1', role: 'assistant', text: id, at: 1, ...o }) as Message;
 
@@ -37,5 +37,13 @@ describe('message index', () => {
     expect(after.lead.get('p2')).toBe(before.lead.get('p2'));
     expect(after.lead.get('p1')).not.toBe(before.lead.get('p1'));
     expect(leadMessages(next, 'p1').map((m) => m.text)).toEqual(['a', 'edited']);
+  });
+
+  it('indexes App artifact messages once per snapshot and preserves identity across non-App edits', () => {
+    const appMsg = msg('app1', { role: 'artifact', artifact: { file: 'a.html', format: 'html', app: true } as any });
+    const withApp = [...all, appMsg];
+    expect(appMessages(withApp)).toEqual([appMsg]);
+    const next = [...withApp, msg('h')];
+    expect(appMessages(next)).toBe(appMessages(withApp));
   });
 });

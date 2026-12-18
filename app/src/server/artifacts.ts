@@ -109,16 +109,15 @@ export function artifactInput(a: { title?: string; content?: string; path?: stri
 export function artifactTool(roots: () => string[], show: (a: ArtifactInput) => Promise<{ app: boolean }>, canWrite: boolean): ToolSpec {
   return {
     name: 'show_artifact',
-    description:
-      `Show the owner something to look at, inside this app: an HTML page (a mock, prototype, app, report, diagram, dashboard or slide), a Markdown document, or an image or PDF. The app keeps a copy and opens it for the owner right away, on their ${MAC} and their phone. HTML runs in a locked-down frame: one self-contained file, CSS and JavaScript inline; scripts, styles and fonts may load from https CDNs; it can't read local files or reach this computer directly. For live data (trackers, dashboards, mini-apps), use the injected window.surfers.data API backed by data_read/data_write so data updates refresh the open artifact automatically without calling show_artifact again. To change the UI itself, call show_artifact again with the same title. A page that keeps its own data is an App: it lives on this bot's page and Apps pill, not just this chat, and showing it again with the same title updates it in place with its data kept. Pages that use window.surfers.data become Apps by themselves; pass kind 'app' when the owner asks to keep a page as an App, and give Apps an icon.`,
+    description: `Show a self-contained HTML page, Markdown doc, image or PDF inside Surfers (${MAC} & phone). Re-calling with the same title updates it in place. Pages using window.surfers.data become Apps automatically; pass kind 'app' + icon to keep other pages as Apps.`,
     shape: {
-      title: z.string().describe('Short name in sentence case, like "Server routing mock"'),
-      content: z.string().optional().describe('The whole HTML page or Markdown document.' + (canWrite ? ' Use this unless the file belongs in the repo.' : '')),
+      title: z.string().describe('Short sentence-case title'),
+      content: z.string().optional().describe('Full HTML or Markdown' + (canWrite ? ' (prefer this unless file belongs in repo)' : '')),
       // A lead writes no files, but can show a PDF or picture already in its folders or the owner's attachments.
-      path: z.string().optional().describe(canWrite ? 'Instead of content: a file you made (.html, .md, an image or .pdf). Use it for a PDF or image you made (in $TMPDIR is fine), or a page the owner asked for in the repo' : "Instead of content: a PDF, image or page already in this bot's folders or the owner's attachments"),
-      format: z.enum(['html', 'markdown']).optional().describe('What content is. Empty guesses from the content.'),
-      kind: z.enum(['app', 'artifact']).optional().describe("'app' for a page the owner comes back to (tracker, log, dashboard) that keeps its data; 'artifact' for something to look at once. Empty: an App when the page uses window.surfers.data or this title is already an App."),
-      icon: z.string().optional().describe('For an App: one emoji for its icon, like 🏄'),
+      path: z.string().optional().describe(canWrite ? 'Instead of content: path to a file you made (.html, .md, image, .pdf)' : "Instead of content: path to a PDF, image or page in the bot's folders or attachments"),
+      format: z.enum(['html', 'markdown']).optional().describe('html or markdown (auto-detected if omitted)'),
+      kind: z.enum(['app', 'artifact']).optional().describe("'app' to keep in Apps pill; 'artifact' for one-off view"),
+      icon: z.string().optional().describe('One emoji icon for an App'),
     },
     run: async (a) => {
       const input = artifactInput(a, roots());

@@ -62,13 +62,20 @@ function shown(p: string): string {
 }
 
 const homeDir = () => unixPath(os.homedir());
-/** The temp folder, by its real name: Windows often hands out the short spelling (C:\Users\JOHNSM~1\…) of the same folder. */
+/** The temp folder, by its real name: Windows often hands out the short spelling (C:\Users\JOHNSM~1\…) of the same folder. Cached per tmpdir + mode. */
+let cachedTemp: { key: string; val: string } | null = null;
 const tempDir = () => {
+  const raw = os.tmpdir();
+  const key = (WIN ? 'w:' : 'p:') + raw;
+  if (cachedTemp && cachedTemp.key === key) return cachedTemp.val;
+  let val: string;
   try {
-    return unixPath(realPath(os.tmpdir()));
+    val = unixPath(realPath(raw));
   } catch {
-    return unixPath(os.tmpdir());
+    val = unixPath(raw);
   }
+  cachedTemp = { key, val };
+  return val;
 };
 
 /** A command's name without its folder, or .exe on Windows. */
