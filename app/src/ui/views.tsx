@@ -49,7 +49,7 @@ import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
-import { dropLive, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
+import { dropLive, splitMarkdownBlocks, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
 import { keys, SHOW_IN_FINDER, MAC, TERMINAL, shortHome, homeExample, drag, isMac } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
@@ -1229,6 +1229,14 @@ function liveLabel(live: LiveMeta, note: Message | undefined): string | undefine
   return note && note.id !== live.replacedBy ? noteLine(note.text) : 'Writing reply';
 }
 
+/** A completed bubble chunk of a streaming reply: parsed once and never re-parsed while later chunks stream in. */
+const FrozenLiveBlock = memo(
+  function FrozenLiveBlock({ text, mentions }: { text: string; mentions?: string[] }) {
+    return <Text text={text} reply mentions={mentions} />;
+  },
+  (a, b) => a.text === b.text && (a.mentions?.join('\n') || '') === (b.mentions?.join('\n') || ''),
+);
+
 /** The words being written (M06), drawn from the live store alone: only this bubble draws again as they come. */
 export function LiveReply({ chatKey, mentions, className = '' }: { chatKey: string; mentions?: string[]; className?: string }) {
   const e = useLive(chatKey);
@@ -1240,7 +1248,16 @@ export function LiveReply({ chatKey, mentions, className = '' }: { chatKey: stri
   // Before paint: the chat keeps its end in view (or your place) as the bubble grows (useStickToBottom).
   useLayoutEffect(() => void ref.current?.closest('.scroll')?.dispatchEvent(new Event('surfers-grew')), [text]);
   if (!e || !text.trim()) return null;
-  return <div ref={ref} className={'reply live-reply' + className} data-live={chatKey} aria-live="off"><Text text={tidyPartial(text)} reply mentions={mentions} /></div>;
+  if (e.replacedBy) {
+    return <div ref={ref} className={'reply live-reply' + className} data-live={chatKey} aria-live="off"><Text text={text} reply mentions={mentions} /></div>;
+  }
+  const { frozen, tail } = splitMarkdownBlocks(text);
+  return (
+    <div ref={ref} className={'reply live-reply' + className} data-live={chatKey} aria-live="off">
+      {frozen.map((chunk, i) => <FrozenLiveBlock key={i} text={chunk} mentions={mentions} />)}
+      {tail.trim() ? <Text text={tidyPartial(tail)} reply mentions={mentions} /> : null}
+    </div>
+  );
 }
 
 const Same = memo(function Same({ id, children }: { id: string; deps: unknown[]; children: ReactNode }) {

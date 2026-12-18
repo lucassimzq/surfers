@@ -32,4 +32,16 @@ describe('turn timing', () => {
     expect(s).toContain('sdk (1 turns)');
     expect(summarize('')).toMatch(/No Turn timing lines yet/);
   });
+
+  it('logs warm turns and counts them in summarize', () => {
+    const lines: string[] = [];
+    const t = new TurnTiming('cli', 'task', (l) => lines.push(l));
+    t.warm();
+    t.saw({ type: 'assistant' });
+    t.end();
+    expect(lines[0]).toMatch(/^Turn timing: cli task warm, first reply \d+ ms$/);
+    const s = summarize(['Turn timing: cli task spawned 40 ms, ready 2000 ms, first reply 4000 ms', 'Turn timing: cli task warm, first reply 1200 ms'].join('\n'));
+    expect(s).toContain('cli (2 turns, 1 warm)');
+    expect(s).toMatch(/first reply\s+p10 1200 ms · median 4000 ms/);
+  });
 });

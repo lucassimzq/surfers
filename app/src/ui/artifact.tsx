@@ -99,8 +99,8 @@ export function ArtifactCard({ m, version = 1, updated, fresh }: {
 
 /** At most this many pages run as live thumbnails at once per pool; the rest wait with the calm placeholder. */
 const POOLS = {
-  card: { max: 3, used: 0, queue: [] as (() => void)[] },
-  pop: { max: 6, used: 0, queue: [] as (() => void)[] },
+  card: { max: 2, used: 0, queue: [] as (() => void)[] },
+  pop: { max: 3, used: 0, queue: [] as (() => void)[] },
 };
 
 /** A live-thumbnail slot while `want` is true. Waits its turn when they're all taken, and frees it when no longer wanted. */
@@ -142,15 +142,24 @@ function useNear(el: RefObject<HTMLElement>): boolean {
   return near;
 }
 
-/** The text of a page or document, read once per file. */
+/** The text of a page or document, cached LRU so big HTML artifacts don't accumulate unbounded in RAM. */
+const TEXT_CACHE_MAX = 40;
 const texts = new Map<string, Promise<string>>();
 function textOf(m: Message, a: Attachment): Promise<string> {
   let p = texts.get(a.id);
-  if (!p) {
-    p = fetch(fileUrl(m.projectId, a)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))));
-    p.catch(() => texts.delete(a.id));
+  if (p) {
+    // Refresh recency for LRU eviction.
+    texts.delete(a.id);
     texts.set(a.id, p);
+    return p;
   }
+  p = fetch(fileUrl(m.projectId, a)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))));
+  p.catch(() => texts.delete(a.id));
+  if (texts.size >= TEXT_CACHE_MAX) {
+    const oldest = texts.keys().next().value;
+    if (oldest !== undefined) texts.delete(oldest);
+  }
+  texts.set(a.id, p);
   return p;
 }
 

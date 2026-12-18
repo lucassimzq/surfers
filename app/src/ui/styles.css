@@ -362,7 +362,7 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 /* chat */
 /* Sized like a calm messenger (owner's pick, 2026-12-04): 15px text on 22px lines, so a one-line bubble is a 36px pill. */
 .bubble { align-self: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); background: var(--ink); color: var(--on-ink); border-radius: 18px; padding: 7px 14px; margin: 4px 0; font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
-.reply { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+.reply { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; contain: layout style; }
 /* Running text stops at 640px to 820px (see --text-w), so lines stay readable in a wide column. Tables and code may use the full width. */
 .reply > :is(p, ul, ol, blockquote, h1, h2, h3, h4, hr, .callout, .next) { max-width: var(--text-w); }
 .reply p { margin: 0 0 16px; } .reply p:last-child { margin: 0; }

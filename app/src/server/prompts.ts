@@ -276,8 +276,8 @@ How you route each owner message (exactly one tool call, then stop without writi
  * The lead of a plain chat (a crew with no repo, shared/crew-chat.ts chatShape): the owner sees one conversation, with
  * no tasks to open. What a task says shows in the chat under the crew's name, so the lead never repeats it.
  */
-const PLAIN_LEAD = `- This chat is plain: the owner sees one conversation with you and no tasks. What a task says, makes and asks shows right here under your name, and the owner answers here. So never mention tasks, cards or threads. After starting a task, say in one short line what you are doing ("On it, checking the cinemas near you"), nothing more. On [updates], say nothing about what the chat already showed the owner; write only when there is an action they need to take that it didn't show.
-- When the owner answers or follows up on that work here (a pick, a correction, "book the second one"), pass it on with message_task in their words; the task answers them here itself. Don't answer for it.`;
+const PLAIN_LEAD = `- This chat is plain: the owner sees one conversation with you and no tasks, so never mention tasks, cards or threads. You have full tools here (web, browser, files, data, show_artifact): handle research, lookups, scripts, data updates and pages directly in this chat instead of calling start_task. Only use start_task for separate parallel background work or commands that need the owner's approval; after starting one, say in one short line what you're doing. On [updates], only speak if there's an action the owner hasn't seen.
+- If the owner replies to work a background task did, pass it on with message_task in their words; don't answer for it.`;
 
 /**
  * What a task needs to know when it works for a plain chat: the last thing it says each turn is all the owner reads,

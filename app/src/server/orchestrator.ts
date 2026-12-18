@@ -1107,25 +1107,58 @@ export class Orchestrator {
     const switched = !!p.leadSessionId && (p.leadSessionAgent || 'claude') !== agent;
     const by = this.stampOf(agent, p.model, p.effort);
     const choices = await this.taskChoices();
+    const plain = chatShape(p) === 'plain';
+    const home = this.leadHome(p);
+    // Plain bots (no git repos) run directly in one session instead of hopping through start_task.
+    // Writable roots are only the bot's private home (when it has no folders) or plain folders the owner marked writable.
+    const plainWriteRoots = plain ? (p.folders.length ? p.folders.filter((f) => !f.isGit && f.canChange).map((f) => f.path) : [home]) : undefined;
+    const readRoots = [home, ...p.folders.map((f) => f.path), this.files.dirOf(p.id)];
     const res = await this.runEngine({ projectId: p.id }, {
       role: 'lead',
+      ...(plain ? { fullTools: true } : {}),
+      ...(plainWriteRoots?.length ? { writeRoots: plainWriteRoots } : {}),
       agent,
       agentKey: await this.agents?.key(agent),
       prompt: switched ? this.recap(p.id, undefined, agent) + prompt : prompt,
       attachments: files,
       sessionId: switched ? undefined : p.leadSessionId,
-      cwd: this.leadHome(p),
+      cwd: home,
       extraDirs: [...p.folders.slice(1).map((f) => f.path), ...this.uploadsDir(p.id)],
       model: p.model,
       effort: p.effort,
-      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
+      system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
       canUseTool: async (name, input) => {
         const priv = toolHit(name, input || {}, this.leadPrivacyScope(p));
         if (priv) return { allow: false, message: privacyRefusal(priv) + ' If the owner asked for it, start a task: it asks them first.' };
+        if (plain) {
+          if (WRITE_TOOLS.includes(name)) {
+            const file = String(input.file_path || input.notebook_path || '');
+            if (!file) return { allow: false, message: 'Say which file to change.' };
+            const abs = path.resolve(home, file);
+            if (plainWriteRoots?.some((r) => inside(r, abs))) return { allow: true };
+            return { allow: false, message: "Only files inside this bot's writable folders can change. Start a task to ask the owner about other folders." };
+          }
+          if (egoSkill(name, input)) return this.egoMode(p) ? { allow: true } : { allow: false, message: EGO_OFF };
+          if (name === 'Bash') {
+            const command = String(input.command || '');
+            const ego = egoCalls(command);
+            if (ego.uses && !this.egoMode(p)) return { allow: false, message: EGO_OFF };
+            if (ego.uses) {
+              const bad = misnamedSpaces(command, p.name)[0];
+              if (bad) return { allow: false, message: `Name the Task Space "${bad.want}" instead of "${bad.name}": every Task Space you open starts with "${spacePrefix(p.name)}", so the owner can tell it's yours. To continue a Space you already have, use its numeric id.` };
+              this.egoSeen.set(p.id, Date.now());
+              if (ego.only) return { allow: true };
+            }
+            if (riskOf(command)) return { allow: false, message: "That command needs the owner's OK first. Start a task for it." };
+            const mode = p.commands || DEFAULT_COMMANDS;
+            if (mode === 'all' || checkCommand(command, p.allowCommands, mode !== 'ask').safe) return { allow: true };
+            return { allow: false, message: "That command needs the owner's OK first. Start a task for it." };
+          }
+        }
         if (READ_TOOLS.includes(name)) return { allow: true };
         const m = this.mcp?.ruleFor(p, 'lead', name);
         if (m) {

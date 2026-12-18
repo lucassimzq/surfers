@@ -175,11 +175,12 @@ export async function startApp(opts: AppOptions = {}) {
   const antigravityEngine = new AcpEngine({ agent: 'antigravity', find: async () => (await findProgram('agy')) || installs.ownAgy(), dataDir, signedIn: () => agySignedIn() }, turnTools, procs);
   // Set once the Claude Code finder below exists.
   let sdkClaudePath: () => Promise<string | undefined> = async () => undefined;
+  const cliEngine = new CliEngine(turnTools, undefined, procs, { max: 4, idleMs: 10 * 60_000 });
   const engine =
     opts.engine ||
     (fakeMode
       ? new FakeEngine()
-      : new AgentRouter({ claude: new ClaudeEngine(new SdkEngine(procs, () => sdkClaudePath()), new CliEngine(turnTools, undefined, procs)), codex: codexEngine, grok: grokEngine, gemini: geminiEngine, antigravity: antigravityEngine }));
+      : new AgentRouter({ claude: new ClaudeEngine(new SdkEngine(procs, () => sdkClaudePath()), cliEngine), codex: codexEngine, grok: grokEngine, gemini: geminiEngine, antigravity: antigravityEngine }));
   const logins: { bitbucket?: string } = {};
   const orch = new Orchestrator(store, engine, secrets, fx);
   orch.gh = 'gh' in opts ? opts.gh : ghRunner();
@@ -2100,6 +2101,7 @@ export async function startApp(opts: AppOptions = {}) {
     claudeUpdates.stop();
     appUpdates.stop();
     // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
+    cliEngine.close();
     procs.stopAll();
     relayLink.stop();
     remoteAccounts.stop();

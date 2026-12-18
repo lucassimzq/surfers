@@ -109,18 +109,36 @@ if (process.env.FAKE_SIGNED_OUT === '1') {
   process.exit(1);
 }
 const cfg = JSON.parse(flag('--mcp-config')).mcpServers.surfers;
-const client = new Client({ name: 'fake-claude', version: '0' });
-await client.connect(new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers } }));
-const tools = (await client.listTools()).tools.map((t) => t.name);
-out({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', name: 'mcp__surfers__remember', input: { text: prompt } }] } });
-const saved = await client.callTool({ name: 'remember', arguments: { text: prompt } });
-const tool = flag('--permission-prompt-tool').replace(/^mcp__surfers__/, '');
-const verdict = JSON.parse((await client.callTool({ name: tool, arguments: { tool_name: 'Bash', input: { command: 'npm test' }, tool_use_id: 't1' } })).content[0].text);
-await client.close();
-out({
-  type: 'assistant',
-  parent_tool_use_id: null,
-  message: { content: [{ type: 'text', text: JSON.stringify({ tools, saved: saved.content[0].text, verdict, apiKey: !!process.env.ANTHROPIC_API_KEY, tmp: [process.env.TMPDIR, process.env.TMP, process.env.TEMP], args, given, files }) }] },
-});
-out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: sessionId });
+async function runTurn(turnPrompt, turnNum) {
+  const client = new Client({ name: 'fake-claude', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers: cfg.headers } }));
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  out({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', name: 'mcp__surfers__remember', input: { text: turnPrompt } }] } });
+  const saved = await client.callTool({ name: 'remember', arguments: { text: turnPrompt } });
+  const tool = flag('--permission-prompt-tool').replace(/^mcp__surfers__/, '');
+  const verdict = JSON.parse((await client.callTool({ name: tool, arguments: { tool_name: 'Bash', input: { command: 'npm test' }, tool_use_id: 't1' } })).content[0].text);
+  await client.close();
+  out({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    message: { content: [{ type: 'text', text: JSON.stringify({ pid: process.pid, turn: turnNum, tools, saved: saved.content[0].text, verdict, apiKey: !!process.env.ANTHROPIC_API_KEY, tmp: [process.env.TMPDIR, process.env.TMP, process.env.TEMP], args, given, files }) }] },
+  });
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: sessionId });
+}
+
+await runTurn(prompt, 1);
+if (process.env.FAKE_MULTI === '1') {
+  let n = 1;
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    const next = JSON.parse(line);
+    if (next.type === 'control_request' && next.request?.subtype === 'interrupt') {
+      out({ type: 'result', subtype: 'interrupted', is_error: true, result: 'Interrupted', session_id: sessionId });
+      break;
+    }
+    if (next.type !== 'user') continue;
+    const nextPrompt = next.message.content.find((c) => c.type === 'text').text;
+    await runTurn(nextPrompt, ++n);
+  }
+}
 rl.close();
