@@ -7,6 +7,7 @@ import { giveFaces } from '../shared/avatars.js';
 import { markOldProgress } from '../shared/progress.js';
 import { markOldQuiet } from '../shared/bot-threads.js';
 import { pickDataDir } from './data-move.js';
+import { archiveColdTasks, compactOldRuns, deleteTaskArchive, fileOlderNotes, pruneDoneTasks, restoreArchivedTask } from './state-compact.js';
 
 /** Where the app keeps its state, worktrees and (off macOS) secrets: the Surfers folder (data-move.ts moves the old one). */
 export function defaultDataDir(): string {
@@ -146,6 +147,12 @@ export class Store {
       trimResolved(this.data);
       this.data.migrated = [...(this.data.migrated || []), 'trim-resolved'];
     }
+    // Projects with large pre-library unsorted note piles (>10) move them into an indexed older-notes.md file once
+    // so every turn stops paying thousands of tokens for them inline.
+    if (!(this.data.migrated || []).includes('file-older-notes')) {
+      fileOlderNotes(this.data);
+      this.data.migrated = [...(this.data.migrated || []), 'file-older-notes'];
+    }
     // Task notes used to wait for Keep. They're kept by themselves now: ones still waiting become kept, marked New.
     for (const n of this.data.notes) if (n.status === 'new') Object.assign(n, { status: 'kept', unseen: true });
     for (const m of this.data.messages) {
@@ -160,6 +167,12 @@ export class Store {
         ph.state = 'done';
         ph.endedAt ??= last;
       }
+    }
+    // Keep hot state.json small: compact >7d finished run logs, prune stale Done worktree lists, and archive >14d Done task chats.
+    const compacted = compactOldRuns(this.data) + pruneDoneTasks(this.data) + archiveColdTasks(this.dir, this.data);
+    if (compacted > 0) {
+      this.dirty = true;
+      this.arm();
     }
   }
 
@@ -511,6 +524,18 @@ export class Store {
     const t = this.data.tasks.find((x) => x.id === id);
     if (!t) throw new HttpError(404, 'No such task');
     return t;
+  }
+
+  /** Restores a cold archived task's messages back into hot state on demand (when opened or messaged). */
+  restoreArchived(taskId: string): boolean {
+    const restored = restoreArchivedTask(this.dir, this.data, taskId);
+    if (restored) this.changed();
+    return restored;
+  }
+
+  /** Deletes an archived task's disk file when the task is removed. */
+  deleteArchive(taskId: string): void {
+    deleteTaskArchive(this.dir, taskId);
   }
 }
 

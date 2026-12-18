@@ -251,7 +251,11 @@ export function handoffMessage(t: Pick<Task, 'id' | 'title'>, request: string, n
 
 // ---------- groups ----------
 
-const memberLine = (b: Project) => `- ${b.name}: ${b.job?.trim() || (b.folders.length ? 'works on ' + b.folders.map((f) => f.name).join(', ') : 'no job written yet')}`;
+const oneLine = (s: string, max = 100) => {
+  const c = s.replace(/\s+/g, ' ').trim();
+  return c.length > max ? c.slice(0, max - 1).trimEnd() + '…' : c;
+};
+const memberLine = (b: Project) => `- ${b.name}: ${b.job?.trim() ? oneLine(b.job) : b.folders.length ? 'works on ' + b.folders.map((f) => f.name).join(', ') : 'no job written yet'}`;
 
 /**
  * The group's router: it only plans and hands out. It never speaks in the thread (only the crew reply; anything it

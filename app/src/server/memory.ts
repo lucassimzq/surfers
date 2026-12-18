@@ -267,7 +267,14 @@ export class MemoryLibrary {
         ? 'Index (library · path: summary):\n' + index.join('\n') + '\nUse read_memory to open a file; search_memory to find something. Open the files that bear on the work before you start it.'
         : 'The library has no files yet.',
     ];
-    if (lib.unsorted.length) parts.push('Older notes, not sorted into files yet:\n' + lib.unsorted.map((n) => `- [${n.id}] ${n.text}`).join('\n'));
+    if (lib.unsorted.length) {
+      // Cap inline unsorted notes so legacy piles never bloat every turn; older ones remain searchable via search_memory.
+      const MAX_INLINE = 12;
+      const shown = lib.unsorted.length > MAX_INLINE ? lib.unsorted.slice(-10) : lib.unsorted;
+      const hidden = lib.unsorted.length - shown.length;
+      const more = hidden ? `\n(${hidden} more older notes omitted — use search_memory to look them up)` : '';
+      parts.push('Older notes, not sorted into files yet:\n' + shown.map((n) => `- [${n.id}] ${n.text}`).join('\n') + more);
+    }
     return '\n\n' + parts.join('\n\n');
   }
 

@@ -2,14 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, CrewNews, PrCheck, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, PlanItem, RoutineGithubEvent, SessionTokens, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, ChecklistItem, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, Routine, RoutineMissedPolicy, RoutineNotifyMode, RoutineSchedule, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
-import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
+import type { AccessKind, CardSent, CrewNews, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, RoutineGithubEvent, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { RoutineManager } from './routines.js';
+import { QueueManager } from './queue-manager.js';
+import { GroupOrchestrator } from './group-orchestrator.js';
 import { SkillLibrary } from './skills.js';
 import { DataStores, type MutateOutcome } from './data-store.js';
 import { isAvatarAccessoryId, isAvatarId, suggestAvatar } from '../shared/avatars.js';
 import { answersFrom, cleanDraft, formShape, messageFor, normalizeSpec, questionsOf } from './forms.js';
-import { AUTOFIX_TRIES, COMMAND_MODES, DEFAULT_COMMANDS, EFFORTS, STATUS_LABEL, type CommandMode, AGENTS, defaultModel, isAgent, isClaudeId, modelName, pickEffort, pickModel, resetLabel, stillOffered, AGENT_IDS, ALL_EFFORTS, findModel } from '../shared/types.js';
+import { ALL_EFFORTS, COMMAND_MODES, DEFAULT_COMMANDS, STATUS_LABEL, type CommandMode, AGENTS, defaultModel, isAgent, isClaudeId, modelName, pickEffort, pickModel, resetLabel, stillOffered, AGENT_IDS, findModel } from '../shared/types.js';
 import { clip } from '../shared/format.js';
 import type { MainAgents } from './agents.js';
 import { type DirtyHint, HttpError, Store, capChanged, newId } from './store.js';
@@ -29,17 +30,16 @@ import type { ComputerAction } from './sandboxes.js';
 import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
-import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
-import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
+import { isWin, linkDir, realPath, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
+import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, folderMB, folderState, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneMatchingDirs, cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
-import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
+import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.js';
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
-import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
-import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
-import { hasDirectChat } from '../shared/active-chats.js';
-import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
+import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
+import { membersOf, threadTitle } from '../shared/groups.js';
+import { type ModelPick, type ModelSource } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
 import { UsageLedger } from './usage-ledger.js';
 import { RunTracker, newRun } from './runs.js';
@@ -50,10 +50,11 @@ import { cleanPath, titleFromPath } from '../shared/memory.js';
 import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from '../shared/reply-text.js';
 import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
-import { prOfTask, prStage } from '../shared/pr-status.js';
+import { prOfTask } from '../shared/pr-status.js';
 import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
-import { HostHints, IN_FLIGHT, RateLimited, dueAt, nextDelay, pool } from './pr-poll.js';
+import { PrWorkspace } from './pr-workspace.js';
+import { HostHints, IN_FLIGHT, dueAt, nextDelay, pool } from './pr-poll.js';
 import type { PrNudge } from './relay-crypto.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
 import { appOwner, botApps, groupApps, isApp } from '../shared/apps.js';
@@ -68,6 +69,38 @@ import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 import { misnamedSpaces, spacePrefix } from './ego-watch.js';
+import {
+  attachedTo,
+  autofixPrompt,
+  changedFiles,
+  cleanChecklist,
+  clearLeftover,
+  copyOutputs,
+  copyPath,
+  day,
+  deleteMergedBranchIn,
+  duration,
+  effortLabel,
+  findFileInRoots,
+  imagesOn,
+  inside,
+  isLink,
+  isTransientError,
+  modelRefused,
+  namesGonePr,
+  noPrWanted,
+  onlyAdded,
+  plainSummary,
+  planLimit,
+  prIgnoreKeys,
+  prLines,
+  prNews,
+  realOr,
+  saveWork,
+  stepAction,
+  writtenFiles,
+} from './orchestrator-helpers.js';
+export { autofixPrompt, cleanChecklist, imagesOn, isTransientError, modelRefused, namesGonePr, noPrWanted, plainSummary, planLimit, prIgnoreKeys, stepAction };
 
 /** The pull request description an agent writes (open_pr, merge, finish's pr, the lead's open_task_pr and merge_task). */
 const PR_SHAPE = {
@@ -117,6 +150,9 @@ type HandoffTurn = { task: Task; started: Task[]; sentBack: boolean; replied: bo
 type ArtifactWhere = { projectId: string; taskId?: string; groupId?: string };
 
 export class Orchestrator {
+  private prWork: PrWorkspace;
+  private queues: QueueManager;
+  private groups: GroupOrchestrator;
   private chains = new Map<string, Promise<unknown>>();
   /** Work started without awaiting it (a thread message finding its bots and starting their tasks), for idle(). */
   private loose = new Set<Promise<unknown>>();
@@ -135,8 +171,6 @@ export class Orchestrator {
   private turnsLeft = new Map<string, number>();
   /** Lead turns queued or running, per project. */
   private leadTurnsLeft = new Map<string, number>();
-  /** Dedup keys for client-retried sends (e.g. phone offline outbox). */
-  private seenKeys = new Set<string>();
   /** Tasks you messaged while they were Ready or Done, and how they were. If the reply changes nothing, they go back to that quietly. */
   private askedAfterReady = new Map<string, AskedAfter>();
   /** QUIET_RESOLVE_MS; tests shorten it. */
@@ -153,12 +187,6 @@ export class Orchestrator {
   private halted = new Map<string, 'stopped' | 'deleted' | 'interjected'>();
   /** Per project, the lead turn running now for a request a task passed on, and what the lead did about it so far. */
   private handoffs = new Map<string, HandoffTurn>();
-  /** Thread tasks a bot asked something with ask_bot: the asking bots hear the answer when the turn ends. */
-  private askedBy = new Map<string, string[]>();
-  /** The models your latest message in each thread picked (words and taps), for the bots it wakes, by thread id. */
-  private ownerPicks = new Map<string, { words: ModelWords; taps: Record<string, ModelPick> }>();
-  /** The coordinator's session totals per thread, to count each turn's tokens. */
-  private coordUse = new Map<string, SessionTokens>();
   private prTimer: NodeJS.Timeout | null = null;
   private scheduleTimer: NodeJS.Timeout | null = null;
   private polling = false;
@@ -216,6 +244,85 @@ export class Orchestrator {
     this.skills = new SkillLibrary(() => this.store.data, () => this.store.changed());
     this.workflows = new Workflows(store.data, () => this.store.changed());
     this.routines = new RoutineManager(store);
+    this.prWork = new PrWorkspace({
+      store: this.store,
+      get data() { return store.data; },
+      isFakeEngine: this.engine.kind === 'fake',
+      hints: this.hints,
+      prChecked: this.prChecked,
+      host: (f, h) => this.host(f, h),
+      branchOf: (t, w) => this.branchOf(t, w),
+      prsOf: (t) => this.prsOf(t),
+      running: (t) => this.running(t),
+      addMessage: (m) => this.addMessage(m),
+      schedulePrs: () => this.schedulePrs(),
+      checkPrsSoon: () => this.checkPrsSoon(),
+      doneBy: (t) => this.doneBy(t),
+      settleBy: (t, how) => this.settleBy(t, how),
+      pruneSteps: (t) => this.pruneSteps(t),
+      queueTurn: (t, fn) => this.queueTurn(t, fn),
+      taskTurn: (t, prompt) => this.taskTurn(t, prompt),
+      waitOnOwner: (t, line) => this.waitOnOwner(t, line),
+    });
+    const self = this;
+    this.queues = new QueueManager({
+      store: this.store,
+      get data() { return store.data; },
+      files: this.files,
+      routines: this.routines,
+      askedAfterReady: this.askedAfterReady,
+      get usage() { return self.usage; },
+      get isDraining() { return self.isDraining; },
+      markMayHaveWaiting: () => { this.mayHaveWaiting = true; },
+      addMessage: (m) => this.addMessage(m),
+      touch: (p, line) => this.touch(p, line),
+      waitingIn: (projectId) => this.waitingIn(projectId),
+      canRun: (p) => this.canRun(p),
+      release: (p) => this.release(p),
+      block: (p, block) => this.block(p, block),
+      offWhy: (p) => this.offWhy(p),
+      queueLead: (p, fn) => this.queueLead(p, fn),
+      leadTurn: (p, text, files, from, delivered) => this.leadTurn(p, text, files, from, delivered),
+      queueTurn: (t, fn) => this.queueTurn(t, fn),
+      reopen: (t, keepBranch) => this.reopen(t, keepBranch),
+      taskTurn: (t, prompt, files, delivered) => this.taskTurn(t, prompt, files, delivered),
+      halt: (key, why) => this.halt(key, why),
+      running: (t) => this.running(t),
+      leadRunning: (p) => this.leadRunning(p),
+      sendLead: (projectId, text, attachments, opts) => this.sendLead(projectId, text, attachments, opts),
+      sendTask: (taskId, text, from, attachments, opts) => this.sendTask(taskId, text, from, attachments, opts),
+      startTask: (p, opts) => this.startTask(p, opts),
+    });
+    this.groups = new GroupOrchestrator({
+      store: this.store,
+      get data() { return store.data; },
+      files: this.files,
+      dataStores: this.dataStores,
+      usageLog: this.usageLog,
+      secrets: this.secrets,
+      aborts: this.aborts,
+      halted: this.halted,
+      get agents() { return self.agents; },
+      addMessage: (m) => this.addMessage(m),
+      enqueuePrompt: (item) => this.enqueuePrompt(item),
+      halt: (key, why) => this.halt(key, why),
+      running: (t) => this.running(t),
+      loosely: (p) => this.loosely(p),
+      queue: (key, fn) => this.queue(key, fn),
+      removeDir: (dir) => this.removeDir(dir),
+      deleteProject: (id) => this.deleteProject(id),
+      modelSources: () => this.modelSources(),
+      modelsFor: (a) => this.modelsFor(a),
+      chooseModel: (a, m, e) => this.chooseModel(a, m, e),
+      stampOf: (a, m, e) => this.stampOf(a, m, e),
+      coordPick: (m, e) => this.coordPick(m, e),
+      runEngine: (where, req) => this.runEngine(where, req),
+      setTaskModel: (id, m, e, a) => this.setTaskModel(id, m, e, a),
+      sendTask: (id, text, from, files) => this.sendTask(id, text, from, files),
+      startTask: (p, opts) => this.startTask(p, opts),
+      stopTask: (id) => this.stopTask(id),
+      resolveTask: (id) => this.resolveTask(id),
+    });
     this.jobs.onChange = () => {
       const list = this.jobs.list();
       if (list.length) this.store.data.jobs = list;
@@ -2482,9 +2589,9 @@ export class Orchestrator {
       ...this.skillTools(this.store.project(t.projectId), t),
       {
         name: 'update_checklist',
-        description: 'Keep the owner\'s "Fixed and left" list for this task: what is done and what is still open. Each call replaces the whole list, so send every item each time. 2 to 8 short items.',
+        description: 'Replace the "Fixed and left" checklist for multi-step work (2–8 short items). Send the full list each call.',
         shape: {
-          items: z.array(z.object({ text: z.string().describe('A few plain words, like "Login button works on Safari"'), done: z.boolean() })).max(12),
+          items: z.array(z.object({ text: z.string().describe('Short plain item'), done: z.boolean() })).max(12),
         },
         run: async (a) => {
           t.checklist = cleanChecklist(a.items);
@@ -2497,49 +2604,49 @@ export class Orchestrator {
       {
         name: 'finish',
         description: t.worktrees.length
-          ? 'Say the task is done, once every item on your list is done. The app commits the change. It stays Ready until its work is merged, then it is Resolved; with nothing to merge it is Resolved right away, unless you made files for the owner or they are still sending changes, then it stays Ready for them.'
-          : 'Say the task is done, once every item on your list is done. It is Resolved right away, unless you made files for the owner or they are still sending changes: then it stays Ready for them to look at.',
+          ? 'Mark the task done once checklist items are complete. Commits changes and marks Ready until merged (or Resolved if nothing to merge and no files/ongoing edits).'
+          : 'Mark the task done once checklist items are complete. Resolves right away unless you created files or the owner is still sending changes.',
         shape: {
-          summary: z.string().describe(t.worktrees.length ? 'One or two plain sentences: what changed, do tests pass' : 'One or two plain sentences: what you found or made, and which file it is in'),
+          summary: z.string().describe(t.worktrees.length ? '1–2 plain sentences: what changed and test status' : '1–2 plain sentences: what you found or made'),
           notes: z
-            .array(z.object({ text: z.string().describe('One short plain sentence'), path: z.string().optional().describe('The memory file it belongs in, from the index, like git/rules.md. A new path makes a new file.') }))
+            .array(z.object({ text: z.string().describe('One short plain sentence'), path: z.string().optional().describe('Memory file path from index, e.g. git/rules.md') }))
             .max(3)
             .optional()
-            .describe('Up to three lasting facts worth remembering for future tasks'),
-          incomplete: z.string().optional().describe('Only if part of the work failed or is missing: one plain sentence on what'),
+            .describe('Up to 3 lasting project facts for future tasks'),
+          incomplete: z.string().optional().describe('If something failed or is missing: one plain sentence'),
           ...(t.worktrees.length
             ? {
-                nothing_to_merge: z.boolean().optional().describe('True when the owner asked for something to look at (a mock, an artifact, a page, a report), not a change to their repo, and the only files you added to a repo are that. Leave it out when the owner wants your files in their repo.'),
-                pr: z.object(PR_SHAPE).optional().describe('When you changed a repo: the pull request description, used whenever one is opened for this task (even by the owner\'s button). Same fields as open_pr.'),
+                nothing_to_merge: z.boolean().optional().describe('True only for look-at deliverables (mock/report/page) not meant to merge into the repo.'),
+                pr: z.object(PR_SHAPE).optional().describe('PR description used when a PR is opened for this task (same fields as open_pr).'),
               }
             : {}),
           waiting_on_owner: z
             .boolean()
             .optional()
-            .describe('True when you only showed a plan, a mock or options and wait for the owner to pick before you build. The task shows Needs you and stays open instead of Ready or Resolved. The owner does not see the summary: put the question and every option in your last reply, in a [!CHOOSE] block.'),
+            .describe('True when waiting on owner pick (plan/mock/options). Put the question and full options in a [!CHOOSE] block in your last reply.'),
           resolve: z
             .boolean()
             .optional()
-            .describe('True only when the owner said the work is done or asked to close the task (like tapping Mark it done): it is Resolved even with files it made. Anything left to merge still keeps it Ready.'),
+            .describe('True only when the owner explicitly said to close/mark done.'),
           ...(t.routineId
             ? {
                 quiet: z
                   .boolean()
                   .optional()
-                  .describe('True when this routine run found nothing new or changed nothing worth buzzing the owner about. Resolves silently in run history.'),
+                  .describe('True when this routine found nothing new; resolves silently.'),
               }
             : {}),
           next_steps: z
             .array(
               z.object({
-                label: z.string().describe('What the owner would say, a few words, like "Merge PR #12" or "Take screenshots"'),
-                line: z.string().optional().describe('One short line on what happens'),
+                label: z.string().describe('Short tappable label, e.g. "Merge PR #12"'),
+                line: z.string().optional().describe('Short line on what happens'),
                 action: z.enum(NEXT_ACTIONS).optional().describe('merge, open_pr, screenshots or other'),
               }),
             )
             .max(3)
             .optional()
-            .describe('Up to three next steps the owner can tap, your recommendation first. A tap sends the label to you as their message.'),
+            .describe('Up to 3 tappable next steps, recommendation first.'),
         },
         run: async (a) => {
           if (a.waiting_on_owner) {
@@ -2576,31 +2683,33 @@ export class Orchestrator {
       },
       {
         name: 'hand_to_lead',
-        description:
-          "Pass something the owner asked you for to the lead when it is outside your brief or your folders (another repo, separate work, needs a new task). The lead decides: starts a task, sends it back to you, or answers the owner. Returns at once; carry on with your own work.",
+        description: 'Pass an out-of-scope owner request (another repo or separate task) to the lead. Returns at once; carry on with your own work.',
         shape: {
-          request: z.string().describe("What the owner asked for, in the owner's words where possible"),
-          context: z.string().optional().describe("Why you aren't doing it yourself (another repo, out of your brief's scope, needs a new task), and anything the lead needs: paths, errors, findings"),
+          request: z.string().describe("Owner's request in their words"),
+          context: z.string().optional().describe('Why it is out of scope plus paths/errors/findings for the lead'),
         },
         run: async (a) => this.handToLead(t, a.request, a.context),
       },
       {
         name: 'switch_model',
-        description:
-          'Only when the owner asks you to switch to another model or AI ("switch to Gemini 4 Neon", "use Sonnet"). It applies from your next turn: say so in one line and end your turn. Moving to another AI starts a new session from a handover of this task.',
+        description: 'Only when asked to switch model or AI. Applies from next turn: confirm in one line and end your turn.',
         shape: {
-          model: z.string().describe('The model or AI the owner named, like "Gemini 4 Neon", "Sonnet 5.5" or "ChatGPT"'),
+          model: z.string().describe('Named model or AI, e.g. "Sonnet 5.5" or "ChatGPT"'),
           effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
-          full_history: z.boolean().optional().describe('Only when the owner asks for the whole conversation to go along. It costs more on every later turn.'),
+          full_history: z.boolean().optional().describe('Only when asked to carry the full conversation (costs more).'),
         },
         run: async (a) => this.switchModelTool(t, a.model, a.effort, a.full_history),
       },
-      {
-        name: 'list_prs',
-        description: 'List the pull requests of this task and their state.',
-        shape: {},
-        run: async () => prLines(this.prsOf(t)),
-      },
+      ...(t.worktrees.length || this.prsOf(t).length
+        ? [
+            {
+              name: 'list_prs',
+              description: 'List pull requests of this task and their state.',
+              shape: {},
+              run: async () => prLines(this.prsOf(t)),
+            } satisfies ToolSpec,
+          ]
+        : []),
       ...this.backgroundJobTools(t),
       ...(t.threadId
         ? [
@@ -3260,6 +3369,7 @@ export class Orchestrator {
 
   sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: { mode?: 'queue' | 'interrupt'; idempotencyKey?: string }): void {
     const t = this.store.task(taskId);
+    if (t.archived) this.store.restoreArchived(taskId);
     const files = this.files.resolve(t.projectId, attachments);
     if (!text.trim() && !files.length) throw new HttpError(400, 'Type a message first');
     if (this.seenIdempotencyKey(opts?.idempotencyKey)) return;
@@ -3586,550 +3696,26 @@ export class Orchestrator {
     return { taskId, summary: t.summary || t.line, repos };
   }
 
-  // ---------- PR workspace ----------
-  // Reads only: never commits, fetches or asks the host on the way, so changes show at once (they used to wait on
-  // linkPrs, saveWork and two fetches). The base is fetched in the background now and then for the next look.
+  // ---------- PR workspace (delegated to pr-workspace.ts) ----------
 
-  /** Where a copy's changes are read: the folder, what they're compared with, and a branch for a copy that's gone or moved on. */
-  private async changeSpot(t: Task, w: Worktree, prBase?: string, branch?: string): Promise<{ cwd: string; base: string; head?: string; baseBranch: string }> {
-    if (w.inPlace) return { cwd: w.path, base: w.baseCommit, baseBranch: w.baseBranch };
-    const baseBranch = prBase || w.baseBranch;
-    if (w.removed) {
-      const head = branch || w.branch || t.branch;
-      return { cwd: w.folderPath, head, baseBranch, base: await forkPoint(w.folderPath, baseBranch, w.baseCommit, head) };
-    }
-    const head = branch && branch !== (await this.branchOf(t, w)) ? branch : undefined;
-    this.fetchBaseSoon(t, w, baseBranch);
-    return { cwd: w.path, head, baseBranch, base: await forkPoint(w.path, baseBranch, w.baseCommit, head) };
-  }
-
-  private fetchedBase = new Map<string, number>();
-  /** Brings origin's base up to date at most every 10 minutes per copy, without waiting, so the next look compares with it. */
-  private fetchBaseSoon(t: Task, w: Worktree, base: string) {
-    const host = this.data.projects.find((p) => p.id === t.projectId)?.folders.find((f) => f.path === w.folderPath)?.host;
-    if (!host || host === 'none' || !base || base === 'HEAD' || this.engine.kind === 'fake') return;
-    const key = w.path + '\0' + base;
-    if (Date.now() - (this.fetchedBase.get(key) ?? 0) < 10 * 60_000) return;
-    this.fetchedBase.set(key, Date.now());
-    void git(w.path, ['fetch', '--quiet', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], 15000).catch(() => undefined);
-  }
-
-  private async repoChanges(t: Task, w: Worktree): Promise<RepoChanges> {
-    const branch = w.inPlace ? undefined : await this.branchOf(t, w);
-    const pr = this.trackedPr(t, w.folderName, branch);
-    const head: RepoChanges = { taskId: t.id, folderName: w.folderName, ...(branch ? { branch } : {}), baseBranch: pr?.base || w.baseBranch, files: [], ...(w.inPlace ? { inPlace: true } : {}), ...(w.removed ? { removed: true } : {}) };
-    if (w.merged) return { ...head, merged: true };
-    const at = await this.changeSpot(t, w, pr?.state === 'open' ? pr.base : undefined);
-    const { files, uncommitted } = await copyChanges(at.cwd, at.base, at.head);
-    const behind = !w.removed && !w.inPlace ? await behindBase(w.path, at.baseBranch).catch(() => ({ commits: 0, files: [] })) : { commits: 0, files: [] };
-    const mine = new Set(files.map((f) => f.path));
-    return {
-      ...head,
-      baseBranch: at.baseBranch,
-      files,
-      ...(uncommitted ? { uncommitted } : {}),
-      ...(behind.commits ? { behind: behind.commits, behindOverlap: behind.files.filter((f) => mine.has(f)) } : {}),
-    };
-  }
-
-  /** GET /api/tasks/:id/changes: the task's changes in each repo, from its copies. */
-  async taskChanges(taskId: string): Promise<TaskChanges> {
-    const t = this.store.task(taskId);
-    const repos = await Promise.all(t.worktrees.map((w) => this.repoChanges(t, w).catch((): RepoChanges => ({ taskId, folderName: w.folderName, baseBranch: w.baseBranch, files: [] }))));
-    return { taskId, repos };
-  }
-
-  /** GET /api/tasks/:id/changes/file: one file's diff in one of the task's copies. */
-  async taskFileDiff(taskId: string, folder: string, file: string): Promise<DiffText> {
-    const t = this.store.task(taskId);
-    const w = t.worktrees.find((x) => x.folderName === folder);
-    if (!w || w.merged) throw new HttpError(404, 'No copy of ' + folder);
-    const branch = w.inPlace ? undefined : await this.branchOf(t, w);
-    const pr = this.trackedPr(t, w.folderName, branch);
-    const at = await this.changeSpot(t, w, pr?.state === 'open' ? pr.base : undefined);
-    return fileDiff(at.cwd, at.base, file, at.head);
-  }
-
-  /** The copy a pull request's branch can be read from on this Mac: its task's, on that branch or with it locally. */
-  private async prSpot(pr: PullRequest): Promise<{ t: Task; w: Worktree; cwd: string; base: string; head?: string; baseBranch: string } | undefined> {
-    if (pr.state === 'merged' || pr.state === 'closed') return undefined;
-    for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
-      const t = this.data.tasks.find((x) => x.id === id);
-      const w = t?.worktrees.find((x) => x.folderName === pr.folderName && !x.merged && !x.inPlace);
-      if (!t || !w) continue;
-      const on = w.removed ? w.branch || t.branch : await this.branchOf(t, w);
-      const cwd = w.removed ? w.folderPath : w.path;
-      if (pr.branch && on !== pr.branch && !(await branchExists(cwd, pr.branch))) continue;
-      return { t, w, ...(await this.changeSpot(t, w, pr.base, pr.branch)) };
-    }
-    return undefined;
-  }
-
-  /**
-   * GET /api/prs/:id/changes: a pull request's files. From its copy while there is one (source 'copy', uncommitted
-   * work included, diffs from /api/prs/:id/file), else from the host with each file's patch (source 'host').
-   */
-  async prChanges(prId: string): Promise<RepoChanges & { source: 'copy' | 'host'; files: HostFile[] }> {
-    const pr = this.prById(prId);
-    const spot = await this.prSpot(pr);
-    if (spot) {
-      const { files, uncommitted } = await copyChanges(spot.cwd, spot.base, spot.head);
-      return { source: 'copy', taskId: spot.t.id, folderName: pr.folderName, branch: pr.branch, baseBranch: spot.baseBranch, files, ...(uncommitted ? { uncommitted } : {}) };
-    }
-    const { folder, api } = await this.prHost(pr);
-    const files = api?.files && pr.number ? await api.files(folder, pr.number) : [];
-    return { source: 'host', taskId: pr.taskId, folderName: pr.folderName, branch: pr.branch, baseBranch: pr.base || '', files, ...(pr.state === 'merged' ? { merged: true } : {}) };
-  }
-
-  /** GET /api/prs/:id/file: one file's diff from the pull request's copy. */
-  async prFileDiff(prId: string, file: string): Promise<DiffText> {
-    const spot = await this.prSpot(this.prById(prId));
-    if (!spot) throw new HttpError(404, `This pull request has no copy on this ${MAC}.`);
-    return fileDiff(spot.cwd, spot.base, file, spot.head);
-  }
-
-  private prById(id: string): PullRequest {
-    const pr = this.data.prs.find((r) => r.id === id);
-    if (!pr) throw new HttpError(404, 'No such pull request');
-    return pr;
-  }
-
-  private async prHost(pr: PullRequest): Promise<{ folder: Folder; api?: HostApi }> {
-    const folder = this.data.projects.find((p) => p.id === pr.projectId)?.folders.find((f) => f.name === pr.folderName);
-    if (!folder) throw new HttpError(404, 'Its repo is no longer in this project.');
-    return { folder, api: await this.host(folder, this.hints[folder.host]).catch(() => undefined) };
-  }
-
-  private prDetailCache = new Map<string, PrDetails>();
-  /** GET /api/prs/:id/details: checks, reviews and comments from the host, kept 15 seconds (fresh=1 asks again). */
-  async prDetails(prId: string, fresh = false): Promise<PrDetails> {
-    const pr = this.prById(prId);
-    const had = this.prDetailCache.get(prId);
-    if (had && !fresh && Date.now() - had.at < 15_000) return had;
-    const empty = { prId, checks: [], reviews: [], comments: [], at: Date.now() };
-    if (!pr.number) return { ...empty, error: 'Not opened yet, so there is nothing on the host to show.' };
-    const { folder, api } = await this.prHost(pr);
-    if (!api?.details) return { ...empty, error: folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in, so checks and reviews can't be read. Sign in under Settings, Accounts." : 'This host has no checks or reviews to show here.' };
-    try {
-      const d: PrDetails = { ...(await api.details(folder, pr.number)), prId, at: Date.now() };
-      this.prDetailCache.set(prId, d);
-      return d;
-    } catch (e) {
-      if (had) return had;
-      return { ...empty, error: e instanceof RateLimited ? 'GitHub asked us to slow down. Try again in a minute.' : (e as Error).message };
-    }
-  }
-
-  /** GET /api/prs/:id/checks: lighter CI-only poll (2 GitHub calls vs 7) for active workspace watching. */
-  async prChecks(prId: string): Promise<{ checks: import('../shared/types.js').PrCheck[]; summary: PullRequest['checks']; at: number }> {
-    const pr = this.prById(prId);
-    const now = Date.now();
-    if (!pr.number) return { checks: [], summary: 'none', at: now };
-    const { folder, api } = await this.prHost(pr);
-    if (!api?.checksOnly) {
-      const d = await this.prDetails(prId, true);
-      return { checks: d.checks, summary: rollupChecks(d.checks), at: d.at };
-    }
-    const r = await api.checksOnly(folder, pr.number, pr.headSha);
-    const summary = rollupChecks(r.checks);
-    const had = this.prDetailCache.get(prId);
-    if (had) this.prDetailCache.set(prId, { ...had, checks: r.checks, at: now });
-    if (pr.state === 'open' && pr.checks !== summary) {
-      pr.checks = summary;
-      if (r.headSha) pr.headSha = r.headSha;
-      pr.updatedAt = now;
-      this.store.changed();
-      void this.evaluateAutoMerge(pr).catch(() => undefined);
-    }
-    return { checks: r.checks, summary, at: now };
-  }
-
-  private autoMerging = new Set<string>();
-
-  /**
-   * POST /api/prs/:id/auto-merge: Hybrid auto-merge. Tries GitHub native auto-merge first (merges even when the Mac
-   * sleeps); falls back cleanly to a Surfers app-side watcher pinned to headSha (works on Bitbucket and GitHub repos
-   * without branch-protection auto-merge).
-   */
-  async enableAutoMerge(prId: string, method: MergeMethod = 'squash'): Promise<{ pr: PullRequest; mode: 'host' | 'app' | 'merged'; note: string }> {
-    const pr = this.prById(prId);
-    if (pr.state !== 'open' || !pr.number) throw new HttpError(400, 'Only open pull requests can use auto-merge.');
-    if (pr.draft) throw new HttpError(400, 'This pull request is still a draft. Mark it ready before enabling auto-merge.');
-    if (pr.mergeable === 'conflicts') throw new HttpError(400, 'This pull request has conflicts. Resolve them first.');
-    const { folder, api } = await this.prHost(pr);
-    if (!api) throw new HttpError(400, folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in. Sign in under Settings, Accounts." : `Not signed in to ${folder.host}.`);
-
-    // Try GitHub's native auto-merge first so it still merges if the Mac goes to sleep.
-    if (api.enableAutoMerge) {
-      const native = await api.enableAutoMerge(folder, pr.number, method).catch((e) => ({ enabled: false, reason: (e as Error).message }));
-      if (native.enabled) {
-        pr.autoMerge = { mode: 'host', method, headSha: pr.headSha, armedAt: Date.now() };
-        pr.updatedAt = Date.now();
-        const note = `Auto-merge enabled on GitHub (${method}) for #${pr.number} — will merge when checks pass, even if your ${MAC} sleeps.`;
-        this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
-        this.store.changed();
-        this.schedulePrs();
-        return { pr, mode: 'host', note };
-      }
-    }
-
-    // Fallback: Surfers app-side watcher (works on Bitbucket and GitHub repos without branch rules).
-    pr.autoMerge = { mode: 'app', method, headSha: pr.headSha, armedAt: Date.now() };
-    pr.updatedAt = Date.now();
-    // If checks already passed and PR is clean right now, merge immediately.
-    if (prStage(pr) === 'ready' && pr.checks === 'pass') {
-      const merged = await this.tryAppAutoMerge(pr);
-      if (merged) {
-        return { pr, mode: 'merged', note: `All checks already passed — merged pull request #${pr.number} (${method}).` };
-      }
-    }
-    const note = `Auto-merge armed in Surfers (${method}) for #${pr.number} — will merge as soon as checks pass while your ${MAC} is awake.`;
-    this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
-    this.store.changed();
-    this.schedulePrs();
-    return { pr, mode: 'app', note };
-  }
-
-  /** DELETE /api/prs/:id/auto-merge: cancels GitHub native or Surfers watcher auto-merge. */
-  async disableAutoMerge(prId: string): Promise<{ ok: true }> {
-    const pr = this.prById(prId);
-    const prev = pr.autoMerge;
-    if (prev?.mode === 'host' && pr.number) {
-      const { folder, api } = await this.prHost(pr).catch(() => ({ folder: undefined, api: undefined }));
-      if (folder && api?.disableAutoMerge) await api.disableAutoMerge(folder, pr.number).catch(() => undefined);
-    }
-    delete pr.autoMerge;
-    pr.updatedAt = Date.now();
-    if (prev && pr.number) {
-      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge cancelled for pull request #${pr.number}.` });
-    }
-    this.store.changed();
-    this.schedulePrs();
-    return { ok: true };
-  }
-
-  /** Evaluates app-side auto-merge safety guardrails and merges when ready. */
-  private async evaluateAutoMerge(pr: PullRequest): Promise<void> {
-    if (pr.state !== 'open') {
-      if (pr.autoMerge) {
-        delete pr.autoMerge;
-        this.store.changed();
-      }
-      return;
-    }
-    const am = pr.autoMerge;
-    if (!am || am.mode !== 'app' || am.paused) return;
-    // Safety guardrail #1: new commits pushed after arming pause auto-merge so unreviewed commits aren't merged.
-    if (am.headSha && pr.headSha && am.headSha !== pr.headSha) {
-      am.paused = 'New commits were pushed after auto-merge was armed.';
-      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${am.paused}` });
-      this.store.changed();
-      return;
-    }
-    // Safety guardrail #2: failed checks or conflicts pause auto-merge and notify.
-    if (pr.checks === 'fail' || pr.mergeable === 'conflicts') {
-      am.paused = pr.checks === 'fail' ? 'A check failed.' : 'Pull request has conflicts.';
-      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${am.paused}` });
-      this.store.changed();
-      return;
-    }
-    // Merge once ready: immediately if checks passed, or after a 30s grace window if the repo has no CI checks.
-    const readyNow = prStage(pr) === 'ready' && (pr.checks === 'pass' || (pr.checks === 'none' && Date.now() - am.armedAt >= 30_000));
-    if (readyNow) await this.tryAppAutoMerge(pr);
-  }
-
-  private async tryAppAutoMerge(pr: PullRequest): Promise<boolean> {
-    const am = pr.autoMerge;
-    if (!am || pr.state !== 'open' || !pr.number || this.autoMerging.has(pr.id)) return false;
-    this.autoMerging.add(pr.id);
-    try {
-      const { folder, api } = await this.prHost(pr);
-      if (!api) return false;
-      await api.mergePr(folder, pr.number, am.method);
-      pr.state = 'merged';
-      delete pr.mergeable;
-      delete pr.autoMerge;
-      pr.updatedAt = Date.now();
-      const msg = `Auto-merged pull request #${pr.number} (${am.method}) after checks passed.`;
-      this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: msg });
-      const p = this.data.projects.find((x) => x.id === pr.projectId);
-      if (p) p.pending.push(`"${pr.title}" ${msg}`);
-      for (const t of this.data.tasks.filter((x) => prOfTask(pr, x.id))) {
-        if (t.id !== pr.taskId) this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: msg });
-        if (t.status === 'done') continue;
-        const how = await this.doneBy(t);
-        if (how) this.settleBy(t, how);
-        else await this.pruneSteps(t);
-      }
-      this.store.changed();
-      return true;
-    } catch (e) {
-      if (pr.autoMerge) {
-        pr.autoMerge.paused = 'Could not auto-merge: ' + (e as Error).message;
-        this.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: `Auto-merge paused on #${pr.number}: ${pr.autoMerge.paused}` });
-        this.store.changed();
-      }
-      return false;
-    } finally {
-      this.autoMerging.delete(pr.id);
-    }
-  }
-
-  /** GET /api/prs/:id/checks/:job/log: the end of a CI job's log, around its first error. */
-  async prCheckLog(prId: string, job: number): Promise<{ text: string }> {
-    const { folder, api } = await this.prHost(this.prById(prId));
-    if (!api?.jobLog) throw new HttpError(400, "This host's logs can't be read here. Open the check on the host.");
-    return { text: await api.jobLog(folder, job) };
-  }
-
-  /** POST /api/prs/:id/checks/:job/rerun: runs a CI job again; the PR's status follows on its next check. */
-  async prRerun(prId: string, job: number): Promise<{ ok: true }> {
-    const pr = this.prById(prId);
-    const { folder, api } = await this.prHost(pr);
-    if (!api?.rerunJob) throw new HttpError(400, "This host's checks can't be re-run from here.");
-    await api.rerunJob(folder, job);
-    this.prDetailCache.delete(prId);
-    setTimeout(() => this.checkPrsSoon(), 5000).unref?.();
-    return { ok: true };
-  }
-
-  /*
-   * Autofix: when a check fails on a pull request a task opened, that task's agent gets a turn with the failing
-   * checks and their logs, fixes the cause in its copy and pushes (open_pr). On unless Settings or the PR's ⋯ menu
-   * turns it off. One try per failing commit, at most AUTOFIX_TRIES in a row; the count starts over when checks pass
-   * or you press Fix checks. It waits for every check to finish, and for a task that is working or waiting on you.
-   */
-  private autofixLooking = new Set<string>();
-
-  /** Autofix is on for this pull request: Settings (on unless turned off) and its own ⋯ menu. */
-  private autofixOn(pr: PullRequest): boolean {
-    return this.data.settings?.prAutofix !== false && !pr.autofixOff;
-  }
-
-  /** The task (and its copy) that can fix a pull request: the one that opened it, else one that pushed to it. */
-  private autofixTask(pr: PullRequest): Task | undefined {
-    for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
-      const t = this.data.tasks.find((x) => x.id === id);
-      if (t && t.status !== 'done' && t.worktrees.some((w) => w.folderName === pr.folderName && !w.merged && !w.removed && !w.inPlace)) return t;
-    }
-    return undefined;
-  }
-
-  /** After each look at a pull request: starts, follows or ends autofix on it. force: Fix checks, from you. */
-  private async considerAutofix(pr: PullRequest, force = false): Promise<boolean> {
-    if (pr.state !== 'open') return false;
-    const af = pr.autofix;
-    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
-    if (pr.checks === 'pass') {
-      if (!af) return false;
-      const t = this.autofixTask(pr);
-      if (t && af.state !== 'stopped') {
-        const line = `${label}: checks pass after ${af.tries === 1 ? 'one autofix try' : af.tries + ' autofix tries'}.`;
-        this.addMessage({ projectId: pr.projectId, taskId: t.id, role: 'system', text: line });
-        // CI is green again: that is when you hear about it (the fix itself didn't ping).
-        if (t.status === 'ready' && !this.running(t)) {
-          t.line = line;
-          t.readyAt = Date.now();
-        }
-      }
-      delete pr.autofix;
-      this.store.changed();
-      return false;
-    }
-    if (pr.checks !== 'fail' || !pr.number || !pr.headSha || (pr.draft && !force)) return false;
-    if (!force) {
-      if (!this.autofixOn(pr)) return false;
-      if (af?.state === 'stopped' || af?.state === 'fixing' || af?.sha === pr.headSha) return false;
-    }
-    if (this.autofixLooking.has(pr.id)) return false;
-    const t = this.autofixTask(pr);
-    if (!t) return false;
-    // Busy, or waiting on your answer: it is tried again on the next look.
-    if (!force && (this.running(t) || t.status === 'needs' || t.question)) return false;
-    const tries = force ? 0 : af?.tries || 0;
-    if (tries >= AUTOFIX_TRIES) {
-      this.stopAutofix(pr, t, `Checks still fail after ${AUTOFIX_TRIES} tries.`);
-      return false;
-    }
-    this.autofixLooking.add(pr.id);
-    try {
-      const { folder, api } = await this.prHost(pr);
-      if (!api) return false;
-      const checks = api.checksOnly ? (await api.checksOnly(folder, pr.number, pr.headSha)).checks : api.details ? (await api.details(folder, pr.number)).checks : [];
-      // Every check has its say first, so one turn sees every failure.
-      if (!force && checks.some((c) => c.state === 'running' || c.state === 'queued')) return false;
-      const failing = checks.filter((c) => c.state === 'fail');
-      if (!failing.length && !force) return false;
-      const logs = await Promise.all(failing.slice(0, 3).map((c) => (c.job && api.jobLog ? api.jobLog(folder, c.job).catch(() => '') : Promise.resolve(''))));
-      const sha = pr.headSha;
-      const names = failing.map((c) => c.name);
-      pr.autofix = { state: 'fixing', tries: tries + 1, sha, failed: names, at: Date.now() };
-      pr.updatedAt = Date.now();
-      const said = `Autofix try ${tries + 1} of ${AUTOFIX_TRIES}: ${names.length ? names.join(', ') + ' failed' : 'checks failed'} on ${label}. Fixing it.`;
-      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: said });
-      t.status = 'working';
-      t.line = 'Fixing CI on ' + label + '.';
-      t.updatedAt = Date.now();
-      this.store.changed();
-      const prompt = autofixPrompt(pr, failing, logs, tries + 1);
-      this.queueTurn(t, async () => {
-        await this.taskTurn(t, prompt);
-        const cur = this.data.prs.find((r) => r.id === pr.id);
-        if (cur?.autofix?.state === 'fixing' && cur.autofix.sha === sha) {
-          const why = replyText(t.summary || t.line || '').trim();
-          this.stopAutofix(cur, t, why ? 'No fix pushed: ' + why : 'No fix was pushed.');
-        } else if (cur?.autofix?.state === 'pushed' && t.readyAt && t.seenAt !== undefined) {
-          // The fix is out, CI runs again: no Ready ping yet. You hear when checks pass, or when autofix stops.
-          t.seenAt = Math.max(t.seenAt, t.readyAt);
-        }
-      });
-      return true;
-    } catch (e) {
-      console.error('[autofix]', pr.id, e);
-      return false;
-    } finally {
-      this.autofixLooking.delete(pr.id);
-    }
-  }
-
-  /** Autofix gave up: the pull request says why, and the task needs you. */
-  private stopAutofix(pr: PullRequest, t: Task | undefined, why: string) {
-    pr.autofix = { ...(pr.autofix || { tries: AUTOFIX_TRIES }), state: 'stopped', why, at: Date.now() };
-    pr.updatedAt = Date.now();
-    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
-    if (t) {
-      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Autofix stopped on ${label}. ${why}` });
-      if (!this.running(t) && t.status !== 'done') this.waitOnOwner(t, `Autofix stopped on ${label}: ${why}`);
-    }
-    this.store.changed();
-  }
-
-  /** A push reached a pull request autofix was working on: CI runs again on the fix. */
-  private autofixPushed(pr: PullRequest) {
-    if (pr.autofix?.state !== 'fixing') return;
-    pr.autofix = { ...pr.autofix, state: 'pushed', at: Date.now() };
-    pr.updatedAt = Date.now();
-  }
-
-  /** POST /api/prs/:id/autofix { off }: turns autofix off or on for one pull request. */
-  setPrAutofix(prId: string, off: boolean): { note: string } {
-    const pr = this.prById(prId);
-    const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
-    if (off) pr.autofixOff = true;
-    else {
-      delete pr.autofixOff;
-      if (pr.autofix?.state === 'stopped') delete pr.autofix;
-    }
-    pr.updatedAt = Date.now();
-    this.store.changed();
-    if (!off) void this.considerAutofix(pr).catch(() => undefined);
-    const global = this.data.settings?.prAutofix === false;
-    return { note: off ? `Autofix is off for ${label}` : global ? `Autofix is on for ${label}, though it is off in Settings` : `Autofix is on for ${label}` };
-  }
-
-  /**
-   * POST /api/prs/:id/fix, the Fix checks button: a try right now with the failing logs, the count started over.
-   * started false: no copy of its branch is left on this Mac, so the caller asks the crew in words instead.
-   */
-  async fixPrNow(prId: string): Promise<{ started: boolean }> {
-    const pr = this.prById(prId);
-    if (pr.autofix?.state === 'fixing') return { started: true };
-    return { started: await this.considerAutofix(pr, true) };
-  }
-
-  /**
-   * POST /api/prs/:id/untrack: Surfers stops following a pull request. It stays on the host as it is; linkPrs won't
-   * pick it up again (prIgnore), until a task opens a pull request from that branch again.
-   */
-  untrackPr(prId: string): { ok: true } {
-    const pr = this.prById(prId);
-    const keys = prIgnoreKeys(pr);
-    this.data.prIgnore = [...new Set([...(this.data.prIgnore || []), ...keys])].slice(-500);
-    this.data.prs = this.data.prs.filter((r) => r !== pr);
-    this.prDetailCache.delete(prId);
-    this.prChecked.delete(prId);
-    for (const id of [pr.taskId, ...(pr.alsoTasks || [])]) {
-      if (this.data.tasks.some((t) => t.id === id)) this.addMessage({ projectId: pr.projectId, taskId: id, role: 'system', text: `Stopped following ${pr.number ? 'pull request #' + pr.number : 'the pushed branch ' + (pr.branch || '')}. It stays on ${pr.host === 'bitbucket' ? 'Bitbucket' : 'GitHub'} as it is.` });
-    }
-    this.store.changed();
-    return { ok: true };
-  }
-
-  private ignoredPr(projectId: string, folderName: string, x: { number?: number; branch?: string }): boolean {
-    const keys = new Set(this.data.prIgnore || []);
-    return (x.number !== undefined && keys.has(`${projectId}:${folderName}#${x.number}`)) || (!!x.branch && keys.has(`${projectId}:${folderName}@${x.branch}`));
-  }
-
-  /** The pull request a task tracks for a repo, from the given branch when there is one (older ones have no branch), open first. */
-  private trackedPr(t: Task, folderName: string, branch?: string): PullRequest | undefined {
-    const mine = this.prsOf(t).filter((r) => r.folderName === folderName && r.state !== 'closed' && (!branch || !r.branch || r.branch === branch));
-    return mine.find((r) => r.state === 'open' || r.state === 'untracked') || mine[0];
-  }
-
-  /**
-   * Picks up pull requests opened outside the Open pull request button, usually by the agent
-   * itself with gh or git push, so Review and the task card know about them. A copy on a branch whose pull request
-   * another task opened (it checked that branch out and pushed to it) tracks that pull request too.
-   */
-  async linkPrs(t: Task): Promise<void> {
-    const p = this.store.project(t.projectId);
-    for (const w of t.worktrees.filter((x) => !x.merged)) {
-      const folder = p.folders.find((f) => f.path === w.folderPath);
-      if (!folder || folder.host === 'none' || folder.host === 'other') continue;
-      if (!w.inPlace) await this.branchOf(t, w);
-      // A task can open more than one pull request from the same repo, one per branch it pushed. Track each of them.
-      // One pushed but never opened by the app (untracked) is looked for too: the agent may have opened, even merged, it with gh.
-      const known = (branch: string) => this.ignoredPr(p.id, w.folderName, { branch }) || this.prsOf(t).some((r) => r.folderName === w.folderName && r.branch === branch && r.state !== 'closed' && r.state !== 'untracked');
-      // Branches the copy is on now (and pushes to): fetched once and shared by worktreeBranches and cross-task tracking.
-      const now = w.removed ? [] : await pushedBranches(w.path);
-      // Your own folder (same-folder tasks) has your whole history, so only its pushed branch counts there.
-      const branches = [...new Set(w.inPlace ? [...now, t.branch] : await worktreeBranches(w.path, [t.branch, w.branch || t.branch], now))].filter((b) => b && b !== w.baseBranch && !known(b));
-      if (!branches.length) continue;
-      const api = await this.host(folder).catch(() => undefined);
-      if (!api) continue;
-      const trackNow = w.inPlace ? [] : now;
-      for (const branch of branches) {
-        const found = await api.findPr(folder, branch).catch(() => undefined);
-        if (!found || this.ignoredPr(p.id, w.folderName, found)) continue;
-        const pushed = this.prsOf(t).find((r) => r.folderName === w.folderName && r.branch === branch && r.state === 'untracked');
-        if (pushed && !this.data.prs.some((r) => r !== pushed && r.projectId === p.id && r.folderName === w.folderName && r.number === found.number)) {
-          Object.assign(pushed, { number: found.number, url: found.url, title: found.title || pushed.title, state: found.state, headSha: found.headSha, base: found.base, draft: found.draft, updatedAt: Date.now() });
-          this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Found pull request #${found.number} for ${branch}${found.state === 'merged' ? ', already merged' : found.state === 'closed' ? ', closed' : ''}. Tracking it.` });
-          this.store.changed();
-          continue;
-        }
-        if (found.state === 'closed') continue;
-        const had = this.data.prs.find((r) => r.projectId === p.id && r.folderName === w.folderName && r.number === found.number);
-        if (had) {
-          if (prOfTask(had, t.id) || !trackNow.includes(branch)) continue;
-          had.alsoTasks = [...(had.alsoTasks || []), t.id];
-          const owner = this.data.tasks.find((x) => x.id === had.taskId);
-          this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Found pull request #${found.number} for ${branch}${owner ? `, opened by "${owner.title}"` : ''}. Tracking it here too.` });
-          this.store.changed();
-          continue;
-        }
-        this.data.prs.push({
-          id: newId('pr'),
-          projectId: p.id,
-          taskId: t.id,
-          folderName: w.folderName,
-          host: folder.host,
-          number: found.number,
-          url: found.url,
-          title: found.title,
-          state: found.state,
-          checks: 'none',
-          headSha: found.headSha,
-          branch,
-          base: found.base,
-          draft: found.draft,
-          updatedAt: Date.now(),
-        });
-        this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Found ${found.draft && found.state === 'open' ? 'draft ' : ''}pull request #${found.number} for ${branch}${found.state === 'merged' ? ', already merged' : ''}. Tracking it.` });
-        this.store.changed();
-      }
-    }
-  }
+  taskChanges(taskId: string): Promise<TaskChanges> { return this.prWork.taskChanges(taskId); }
+  taskFileDiff(taskId: string, folder: string, file: string): Promise<DiffText> { return this.prWork.taskFileDiff(taskId, folder, file); }
+  prChanges(prId: string): Promise<RepoChanges & { source: 'copy' | 'host'; files: HostFile[] }> { return this.prWork.prChanges(prId); }
+  prFileDiff(prId: string, file: string): Promise<DiffText> { return this.prWork.prFileDiff(prId, file); }
+  prDetails(prId: string, fresh = false): Promise<PrDetails> { return this.prWork.prDetails(prId, fresh); }
+  prChecks(prId: string): Promise<{ checks: import('../shared/types.js').PrCheck[]; summary: PullRequest['checks']; at: number }> { return this.prWork.prChecks(prId); }
+  enableAutoMerge(prId: string, method: MergeMethod = 'squash'): Promise<{ pr: PullRequest; mode: 'host' | 'app' | 'merged'; note: string }> { return this.prWork.enableAutoMerge(prId, method); }
+  disableAutoMerge(prId: string): Promise<{ ok: true }> { return this.prWork.disableAutoMerge(prId); }
+  prCheckLog(prId: string, job: number): Promise<{ text: string }> { return this.prWork.prCheckLog(prId, job); }
+  prRerun(prId: string, job: number): Promise<{ ok: true }> { return this.prWork.prRerun(prId, job); }
+  setPrAutofix(prId: string, off: boolean): { note: string } { return this.prWork.setPrAutofix(prId, off); }
+  fixPrNow(prId: string): Promise<{ started: boolean }> { return this.prWork.fixPrNow(prId); }
+  untrackPr(prId: string): { ok: true } { return this.prWork.untrackPr(prId); }
+  linkPrs(t: Task): Promise<void> { return this.prWork.linkPrs(t); }
+  private trackedPr(t: Task, folderName: string, branch?: string): PullRequest | undefined { return this.prWork.trackedPr(t, folderName, branch); }
+  private autofixPushed(pr: PullRequest): void { this.prWork.autofixPushed(pr); }
+  private evaluateAutoMerge(pr: PullRequest): Promise<void> { return this.prWork.evaluateAutoMerge(pr); }
+  private considerAutofix(pr: PullRequest, force = false): Promise<boolean> { return this.prWork.considerAutofix(pr, force); }
 
   async merge(taskId: string): Promise<void> {
     const t = this.store.task(taskId);
@@ -4892,7 +4478,7 @@ export class Orchestrator {
       return true;
     });
     if (matched.length) {
-      for (const pr of matched) this.prDetailCache.delete(pr.id);
+      for (const pr of matched) this.prWork.clearDetailCache(pr.id);
       await pool(matched, IN_FLIGHT, (pr) => this.checkPr(pr, true, false));
       return { checked: matched.length };
     }
@@ -5454,488 +5040,32 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   /** You opened this task or its review. */
   seenTask(id: string): void {
     const t = this.store.task(id);
+    if (t.archived) this.store.restoreArchived(id);
     t.seenAt = Date.now();
     this.store.changed();
   }
 
-  // ---------- queued prompts & interject ----------
+  // ---------- queued prompts & interject (delegated to queue-manager.ts) ----------
 
-  private seenIdempotencyKey(key?: string): boolean {
-    if (!key) return false;
-    if (this.seenKeys.has(key)) return true;
-    this.seenKeys.add(key);
-    if (this.seenKeys.size > 500) {
-      const first = this.seenKeys.values().next().value;
-      if (first !== undefined) this.seenKeys.delete(first);
-    }
-    return false;
-  }
-
-  private enqueuePrompt(item: Omit<QueuedPrompt, 'id' | 'createdAt'>): QueuedPrompt {
-    const q: QueuedPrompt = { ...item, id: newId('qp'), createdAt: Date.now() };
-    (this.data.queued ||= []).push(q);
-    this.store.changed();
-    this.store.keepNow('queued', q);
-    return q;
-  }
-
-  private nextQueued(projectId: string, taskId?: string): QueuedPrompt[] {
-    return (this.data.queued || []).filter((q) => q.projectId === projectId && (q.taskId || undefined) === taskId && q.kind === 'next' && !q.paused);
-  }
-
-  private pauseQueued(projectId: string, taskId?: string): void {
-    let changed = false;
-    for (const q of this.data.queued || []) {
-      if (q.projectId === projectId && (q.taskId || undefined) === taskId && q.kind === 'next' && !q.paused) {
-        q.paused = true;
-        changed = true;
-      }
-    }
-    if (changed) this.store.changed();
-  }
-
-  /** Drains all non-paused 'next' queued items for a lead into one combined follow-up turn. */
-  private drainLeadQueue(p: Project): boolean {
-    const list = this.nextQueued(p.id, undefined);
-    if (!list.length) return false;
-    const ids = new Set(list.map((q) => q.id));
-    this.data.queued = (this.data.queued || []).filter((q) => !ids.has(q.id));
-    let files: AttachedFile[] = [];
-    const msgs: Message[] = [];
-    for (const q of list) {
-      let qFiles: AttachedFile[] = [];
-      try {
-        qFiles = this.files.resolve(p.id, q.attachments || []);
-      } catch {}
-      files = files.concat(qFiles);
-      msgs.push(this.addMessage({ projectId: p.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles) }));
-    }
-    const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
-    this.touch(p, combined || files.map((f) => f.name).join(', '));
-    this.queueLead(p, async () => {
-      const until = this.usage?.limited(p.agent || 'claude');
-      if (until && !this.waitingIn(p.id).length) {
-        for (const m of msgs) m.waiting = true;
-        this.mayHaveWaiting = true;
-        return this.block(p, { agent: p.agent || 'claude', why: 'limit', resetAt: until });
-      }
-      if (this.waitingIn(p.id).length || !(await this.canRun(p))) {
-        for (const m of msgs) m.waiting = true;
-        this.mayHaveWaiting = true;
-        this.store.changed();
-        if (await this.canRun(p)) return this.release(p);
-        return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
-      }
-      await this.leadTurn(p, combined + attachmentNote(files), files, undefined, msgs);
-    });
-    return true;
-  }
-
-  /** Drains all non-paused 'next' queued items for a task into one combined follow-up turn. */
-  private drainTaskQueue(t: Task): boolean {
-    const list = this.nextQueued(t.projectId, t.id);
-    if (!list.length) return false;
-    const ids = new Set(list.map((q) => q.id));
-    this.data.queued = (this.data.queued || []).filter((q) => !ids.has(q.id));
-    let files: AttachedFile[] = [];
-    const msgs: Message[] = [];
-    for (const q of list) {
-      let qFiles: AttachedFile[] = [];
-      try {
-        qFiles = this.files.resolve(t.projectId, q.attachments || []);
-      } catch {}
-      files = files.concat(qFiles);
-      msgs.push(this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles) }));
-    }
-    const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
-    const wasDone = t.status === 'done';
-    const settled = t.status === 'ready' ? t.settled : undefined;
-    if (settled) {
-      this.askedAfterReady.set(t.id, { status: 'ready', line: t.line, settled, reopenedAt: t.reopenedAt });
-      delete t.settled;
-    }
-    t.question = undefined;
-    t.status = 'working';
-    this.store.changed();
-    this.queueTurn(t, async () => {
-      const prefix = wasDone || settled ? await this.reopen(t, !!settled) : '';
-      await this.taskTurn(t, prefix + combined + attachmentNote(files), files, msgs);
-    });
-    return true;
-  }
-
-  private interjectLead(p: Project, text: string, files: AttachedFile[]) {
-    this.halt('lead:' + p.id, 'interjected');
-    this.touch(p, text || files.map((f) => f.name).join(', '));
-    this.queueLead(p, async () => {
-      const msg = this.addMessage({ projectId: p.id, role: 'user', text, delivery: 'queued', ...attachedTo(files) });
-      await this.leadTurn(p, `[The owner interjected while you were working:]\n${text}${attachmentNote(files)}`, files, undefined, [msg]);
-    });
-  }
-
-  private interjectTask(t: Task, text: string, files: AttachedFile[]) {
-    this.halt(t.id, 'interjected');
-    t.question = undefined;
-    t.status = 'working';
-    this.store.changed();
-    this.queueTurn(t, async () => {
-      const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text, delivery: 'queued', ...attachedTo(files) });
-      await this.taskTurn(t, `[The owner interjected while you were working:]\n${text}${attachmentNote(files)}`, files, [msg]);
-    });
-  }
-
-  editQueued(id: string, text: string): QueuedPrompt {
-    const q = (this.data.queued || []).find((x) => x.id === id);
-    if (!q) throw new HttpError(404, 'No such queued message');
-    const clean = text.trim();
-    if (!clean && !(q.attachments?.length)) throw new HttpError(400, 'Type a message first');
-    q.text = clean;
-    this.store.changed();
-    return q;
-  }
-
-  cancelQueued(id: string): { ok: true } {
-    const before = (this.data.queued || []).length;
-    this.data.queued = (this.data.queued || []).filter((x) => x.id !== id);
-    if (this.data.queued.length === before) throw new HttpError(404, 'No such queued message');
-    this.store.changed();
-    return { ok: true };
-  }
-
-  /** Promotes a queued prompt to run right now, interjecting mid-turn if the agent is currently busy. */
-  sendQueuedNow(id: string): { ok: true } {
-    const q = (this.data.queued || []).find((x) => x.id === id);
-    if (!q) throw new HttpError(404, 'No such queued message');
-    this.data.queued = (this.data.queued || []).filter((x) => x.id !== id);
-    this.store.changed();
-    if (q.taskId) {
-      const t = this.store.task(q.taskId);
-      this.sendTask(t.id, q.text, undefined, q.attachments, { mode: 'interrupt' });
-    } else {
-      const p = this.store.project(q.projectId);
-      this.sendLead(p.id, q.text, q.attachments, { mode: 'interrupt' });
-    }
-    return { ok: true };
-  }
-
-  /** Unpauses queued prompts for a chat and drains them immediately if the agent is idle. */
-  resumeQueue(projectId: string, taskId?: string): { ok: true } {
-    const p = this.store.project(projectId);
-    const t = taskId ? this.store.task(taskId) : undefined;
-    let unpaused = false;
-    for (const q of this.data.queued || []) {
-      if (q.projectId === projectId && (q.taskId || undefined) === taskId && (q.paused || q.kind === 'paused')) {
-        q.paused = false;
-        if (q.kind === 'paused') q.kind = 'next';
-        unpaused = true;
-      }
-    }
-    if (unpaused) this.store.changed();
-    if (t) {
-      if (!this.running(t)) this.drainTaskQueue(t);
-    } else if (!this.leadRunning(p)) {
-      this.drainLeadQueue(p);
-    }
-    return { ok: true };
-  }
-
-  /** Schedules a prompt to run at a time, after another task finishes, or saved paused until resumed. */
-  schedulePrompt(input: {
-    projectId: string;
-    taskId?: string;
-    text: string;
-    attachments?: unknown;
-    kind: 'scheduled' | 'after_task' | 'paused';
-    runAt?: number;
-    afterTaskId?: string;
-  }): QueuedPrompt {
-    const p = this.store.project(input.projectId);
-    if (input.taskId) {
-      const t = this.store.task(input.taskId);
-      if (t.projectId !== p.id) throw new HttpError(400, 'Task does not belong to that project');
-    }
-    const files = this.files.resolve(p.id, input.attachments);
-    const clean = String(input.text || '').trim();
-    if (!clean && !files.length) throw new HttpError(400, 'Type a message first');
-    if (input.kind === 'scheduled') {
-      const at = Number(input.runAt);
-      if (!Number.isFinite(at) || at <= 0) throw new HttpError(400, 'Pick a time to run this prompt');
-      const q = this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'scheduled', runAt: at });
-      if (at <= Date.now()) this.checkScheduled();
-      return q;
-    }
-    if (input.kind === 'after_task') {
-      const depId = String(input.afterTaskId || '');
-      const dep = this.data.tasks.find((x) => x.id === depId && x.projectId === p.id);
-      if (!dep) throw new HttpError(404, 'No such task to wait for');
-      const q = this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'after_task', afterTaskId: dep.id });
-      if (dep.status === 'ready' || dep.status === 'done') this.checkScheduled();
-      return q;
-    }
-    return this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'paused', paused: true });
-  }
-
-  /** Fires any due scheduled or after_task queued prompts, plus due recurring routines. Safe to call repeatedly. */
-  checkScheduled(now = Date.now()): void {
-    if (this.isDraining?.()) return;
-    this.checkRoutines(now);
-    const list = this.data.queued || [];
-    if (!list.length) return;
-    const due: QueuedPrompt[] = [];
-    let changed = false;
-    for (const q of list) {
-      if (q.paused) continue;
-      if (q.kind === 'scheduled' && typeof q.runAt === 'number' && q.runAt <= now) {
-        due.push(q);
-      } else if (q.kind === 'after_task' && q.afterTaskId) {
-        const dep = this.data.tasks.find((x) => x.id === q.afterTaskId);
-        if (!dep) {
-          // Dependency task was deleted: park it paused rather than silently dropping the owner's prompt.
-          q.kind = 'paused';
-          q.paused = true;
-          delete q.afterTaskId;
-          changed = true;
-        } else if (dep.status === 'ready' || dep.status === 'done') {
-          due.push(q);
-        }
-      }
-    }
-    if (changed) this.store.changed();
-    if (!due.length) return;
-    const ids = new Set(due.map((q) => q.id));
-    this.data.queued = list.filter((q) => !ids.has(q.id));
-    this.store.changed();
-    for (const q of due) {
-      try {
-        if (q.taskId) {
-          if (this.data.tasks.some((x) => x.id === q.taskId)) this.sendTask(q.taskId, q.text, undefined, q.attachments);
-        } else if (this.data.projects.some((x) => x.id === q.projectId)) {
-          this.sendLead(q.projectId, q.text, q.attachments);
-        }
-      } catch (e) {
-        console.error('[scheduled prompt]', q.id, e);
-      }
-    }
-  }
-
-  private schedulePromptTool(projectId: string, taskId?: string): ToolSpec {
-    return {
-      name: 'schedule_prompt',
-      description:
-        'Schedule a follow-up prompt to run later in this chat: after a delay (in_minutes), at an ISO timestamp (run_at_iso), after another task finishes (after_task_id), or saved paused for the owner to run when ready. Use whenever the owner asks to check something later or run something after another task.',
-      shape: {
-        text: z.string().describe('The prompt to send when triggered'),
-        in_minutes: z.number().positive().optional().describe('Minutes from now to run it, e.g. 30'),
-        run_at_iso: z.string().optional().describe('ISO 8601 timestamp when it should run'),
-        after_task_id: z.string().optional().describe('Task id in this project to wait for until Ready or Resolved'),
-        paused: z.boolean().optional().describe('Save paused in the queue tray without a timer'),
-      },
-      run: async (a) => {
-        if (a.after_task_id) {
-          const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'after_task', afterTaskId: a.after_task_id });
-          const dep = this.data.tasks.find((x) => x.id === a.after_task_id);
-          return `Scheduled (${q.id}): will run after "${dep?.title || a.after_task_id}" finishes.`;
-        }
-        if (a.paused) {
-          const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'paused' });
-          return `Saved paused (${q.id}) in the queue tray.`;
-        }
-        const runAt = typeof a.in_minutes === 'number' ? Date.now() + Math.round(a.in_minutes * 60_000) : a.run_at_iso ? Date.parse(a.run_at_iso) : NaN;
-        if (!Number.isFinite(runAt)) return 'Give in_minutes, run_at_iso, after_task_id, or paused: true.';
-        const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'scheduled', runAt });
-        return `Scheduled (${q.id}) for ${resetLabel(runAt)}.`;
-      },
-    };
-  }
-
-  /** Evaluates all enabled routines and starts tasks for any that are due. */
-  checkRoutines(now = Date.now()): void {
-    const due = this.routines.collectDue(
-      now,
-      (taskId) => {
-        const t = this.data.tasks.find((x) => x.id === taskId);
-        return !!t && (t.status === 'working' || t.status === 'needs');
-      },
-      {
-        limitedUntil: (agent) => this.usage?.limited(agent),
-        isNearLimit: (agent) => {
-          const u = this.data.usage?.[agent];
-          if (!u) return false;
-          if (u.warnUntil && u.warnUntil > now) return true;
-          return (u.session?.pct ?? 0) >= 90 || (u.week?.pct ?? 0) >= 90;
-        },
-      },
-    );
-    for (const item of due) {
-      void this.fireRoutine(item.routine, item.scheduledFor, item.lateByMs).catch((e) => {
-        console.error('[routine]', item.routine.id, e);
-      });
-    }
-  }
-
-  /** Runs a routine immediately (manual "Run now" button), bypassing schedule and quota guards. */
-  async runRoutineNow(id: string): Promise<Task> {
-    const r = this.routines.get(id);
-    return this.fireRoutine(r, Date.now(), 0);
-  }
-
-  /** Fires any enabled GitHub event Loop routines matching a PR state transition. */
-  private fireGithubEvent(projectId: string, pr: PullRequest, event: RoutineGithubEvent): void {
-    const list = this.routines.matchingGithub(projectId, pr.folderName, event);
-    for (const r of list) {
-      if (r.lastTaskId && this.isTaskOpen(r.lastTaskId)) continue;
-      const context = `[GitHub event: ${event} on ${pr.folderName}${pr.number ? ' #' + pr.number : ''}${pr.branch ? ' (' + pr.branch + ')' : ''}${pr.url ? ' · ' + pr.url : ''}]\n\n`;
-      void this.fireRoutine(r, Date.now(), 0, context).catch((e) => console.error('[routine-github]', r.id, e));
-    }
-  }
-
-  /**
-   * Fires a webhook-triggered routine by its secret token (the local endpoint and the Relay both send it).
-   * A routine id alone starts nothing; when the Relay names one, it must be the routine the token belongs to.
-   */
-  async fireWebhook(opts: { token?: string; routineId?: string; event?: string; body?: string }): Promise<{ routineId: string; taskId?: string; skipped?: boolean }> {
-    const byToken = opts.token ? this.routines.findByWebhookToken(opts.token) : undefined;
-    const r = byToken && (!opts.routineId || byToken.id === opts.routineId) ? byToken : undefined;
-    if (!r) throw new HttpError(404, 'No matching enabled webhook routine');
-    if (r.lastTaskId && this.isTaskOpen(r.lastTaskId)) return { routineId: r.id, skipped: true };
-    const snippet = opts.body ? `\nPayload:\n${opts.body.slice(0, 8000)}` : '';
-    const prefix = `[Webhook event${opts.event ? `: ${opts.event}` : ''} received at ${new Date().toISOString()}]${snippet}\n\n`;
-    const t = await this.fireRoutine(r, Date.now(), 0, prefix);
-    return { routineId: r.id, taskId: t.id };
-  }
-
-  private isTaskOpen(taskId: string): boolean {
-    const t = this.data.tasks.find((x) => x.id === taskId);
-    return !!t && (t.status === 'working' || t.status === 'needs');
-  }
-
-  private async fireRoutine(r: Routine, scheduledFor: number, lateByMs: number, eventPrefix = ''): Promise<Task> {
-    const p = this.store.project(r.projectId);
-    const lateNote =
-      !eventPrefix && lateByMs > 5 * 60_000
-        ? `[Scheduled for ${resetLabel(scheduledFor)}; running late at ${resetLabel(Date.now())} after the ${MAC} woke.]\n\n`
-        : '';
-    const t = await this.startTask(p, {
-      title: r.name,
-      brief: eventPrefix + lateNote + r.prompt,
-      routineId: r.id,
-      readOnly: r.readOnly,
-    });
-    this.routines.recordStarted(r.id, t.id, scheduledFor, lateByMs);
-    return t;
-  }
-
-  private routineTools(p: Project): ToolSpec[] {
-    const scheduleShape = {
-      kind: z.enum(['daily', 'weekdays', 'weekly', 'monthly', 'interval']).describe('Recurrence kind'),
-      hour: z.number().int().min(0).max(23).optional().describe('Hour of day (0-23) in local time for daily, weekdays, weekly, monthly'),
-      minute: z.number().int().min(0).max(59).optional().describe('Minute of hour (0-59), defaults to 0'),
-      days_of_week: z.array(z.number().int().min(0).max(6)).optional().describe('For weekly: 0=Sun, 1=Mon ... 6=Sat'),
-      day_of_month: z.number().int().min(1).max(31).optional().describe('For monthly: day of month (1-31)'),
-      every_minutes: z.number().int().min(15).max(10080).optional().describe('For interval: repeat every N minutes (min 15)'),
-      timezone: z.string().optional().describe(`IANA timezone, e.g. Asia/Singapore (defaults to this ${MAC} timezone)`),
-    };
-    const toSchedule = (a: {
-      kind: RoutineSchedule['kind'];
-      hour?: number;
-      minute?: number;
-      days_of_week?: number[];
-      day_of_month?: number;
-      every_minutes?: number;
-      timezone?: string;
-    }): RoutineSchedule => ({
-      kind: a.kind,
-      ...(a.hour !== undefined ? { hour: a.hour } : {}),
-      ...(a.minute !== undefined ? { minute: a.minute } : {}),
-      ...(a.days_of_week ? { daysOfWeek: a.days_of_week } : {}),
-      ...(a.day_of_month !== undefined ? { dayOfMonth: a.day_of_month } : {}),
-      ...(a.every_minutes !== undefined ? { everyMinutes: a.every_minutes } : {}),
-      ...(a.timezone ? { timezone: a.timezone } : {}),
-    });
-
-    return [
-      {
-        name: 'create_routine',
-        description:
-          'Create a recurring routine for this bot or project (e.g. every weekday at 9am, every Monday at 10am, every 4 hours). Each run starts an isolated task with its own clean context. Shows a quiet Routine status line in the chat.',
-        shape: {
-          name: z.string().describe('Short plain title, e.g. "Daily Staff iOS job search"'),
-          prompt: z.string().describe('Clear instructions for what each scheduled run should do'),
-          schedule: z.object(scheduleShape),
-          notify: z.enum(['changes', 'always', 'needs_only']).optional().describe('changes (default: quiet when nothing new), always (briefings), or needs_only'),
-          missed_policy: z.enum(['catch_up', 'skip']).optional().describe('catch_up (run once on wake within 12h) or skip (default for intervals)'),
-          read_only: z.boolean().optional().describe('True to lock runs of this routine to safe/read-only commands'),
-        },
-        run: async (a) => {
-          const r = this.routines.create({
-            projectId: p.id,
-            name: a.name,
-            prompt: a.prompt,
-            schedule: toSchedule(a.schedule),
-            notify: a.notify as RoutineNotifyMode | undefined,
-            missedPolicy: a.missed_policy as RoutineMissedPolicy | undefined,
-            readOnly: a.read_only,
-          });
-          this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatTrigger(r)}`, routine: { routineId: r.id, action: 'created' } });
-          return `Created routine "${r.name}" (${r.id}): ${formatTrigger(r)}.${r.nextRunAt ? ` Next run: ${formatNextRun(r.nextRunAt)}.` : ''}`;
-        },
-      },
-      {
-        name: 'list_routines',
-        description: 'List all routines belonging to this bot or project, with their schedule, status, and next run.',
-        shape: {},
-        run: async () => {
-          const list = this.routines.list(p.id);
-          if (!list.length) return 'No routines set up yet.';
-          return list
-            .map((r) => `${r.id} · ${r.name} · ${formatSchedule(r.schedule)} · ${r.enabled ? `Active (next: ${formatNextRun(r.nextRunAt)})` : `Paused${r.pausedReason ? ` (${r.pausedReason})` : ''}`}`)
-            .join('\n');
-        },
-      },
-      {
-        name: 'update_routine',
-        description: 'Update an existing routine: rename it, change its prompt or schedule, pause or resume it, or adjust notifications.',
-        shape: {
-          routine_id: z.string().describe('The routine id from list_routines'),
-          name: z.string().optional(),
-          prompt: z.string().optional(),
-          schedule: z.object(scheduleShape).optional(),
-          enabled: z.boolean().optional().describe('false to pause, true to resume'),
-          notify: z.enum(['changes', 'always', 'needs_only']).optional(),
-          missed_policy: z.enum(['catch_up', 'skip']).optional(),
-          read_only: z.boolean().optional(),
-        },
-        run: async (a) => {
-          const existing = this.routines.get(a.routine_id);
-          if (existing.projectId !== p.id) throw new Error('That routine belongs to another project');
-          const wasEnabled = existing.enabled;
-          const r = this.routines.update(a.routine_id, {
-            ...(a.name !== undefined ? { name: a.name } : {}),
-            ...(a.prompt !== undefined ? { prompt: a.prompt } : {}),
-            ...(a.schedule ? { schedule: toSchedule(a.schedule) } : {}),
-            ...(a.enabled !== undefined ? { enabled: a.enabled } : {}),
-            ...(a.notify ? { notify: a.notify as RoutineNotifyMode } : {}),
-            ...(a.missed_policy ? { missedPolicy: a.missed_policy as RoutineMissedPolicy } : {}),
-            ...(a.read_only !== undefined ? { readOnly: a.read_only } : {}),
-          });
-          const action = a.enabled === false && wasEnabled ? 'paused' : a.enabled === true && !wasEnabled ? 'resumed' : 'updated';
-          this.addMessage({ projectId: p.id, role: 'routine', text: `${r.name} · ${formatSchedule(r.schedule)}`, routine: { routineId: r.id, action } });
-          return `Updated routine "${r.name}" (${r.id}): ${formatSchedule(r.schedule)} · ${r.enabled ? `Active (next: ${formatNextRun(r.nextRunAt)})` : 'Paused'}.`;
-        },
-      },
-      {
-        name: 'delete_routine',
-        description: 'Delete a routine permanently when the owner asks to remove it.',
-        shape: { routine_id: z.string().describe('The routine id from list_routines') },
-        run: async (a) => {
-          const existing = this.routines.get(a.routine_id);
-          if (existing.projectId !== p.id) throw new Error('That routine belongs to another project');
-          this.routines.remove(a.routine_id);
-          return `Deleted routine "${existing.name}".`;
-        },
-      },
-    ];
-  }
+  private seenIdempotencyKey(key?: string): boolean { return this.queues.seenIdempotencyKey(key); }
+  private enqueuePrompt(item: Omit<QueuedPrompt, 'id' | 'createdAt'>): QueuedPrompt { return this.queues.enqueuePrompt(item); }
+  private pauseQueued(projectId: string, taskId?: string): void { this.queues.pauseQueued(projectId, taskId); }
+  private drainLeadQueue(p: Project): boolean { return this.queues.drainLeadQueue(p); }
+  private drainTaskQueue(t: Task): boolean { return this.queues.drainTaskQueue(t); }
+  private interjectLead(p: Project, text: string, files: AttachedFile[]): void { this.queues.interjectLead(p, text, files); }
+  private interjectTask(t: Task, text: string, files: AttachedFile[]): void { this.queues.interjectTask(t, text, files); }
+  editQueued(id: string, text: string): QueuedPrompt { return this.queues.editQueued(id, text); }
+  cancelQueued(id: string): { ok: true } { return this.queues.cancelQueued(id); }
+  sendQueuedNow(id: string): { ok: true } { return this.queues.sendQueuedNow(id); }
+  resumeQueue(projectId: string, taskId?: string): { ok: true } { return this.queues.resumeQueue(projectId, taskId); }
+  schedulePrompt(input: { projectId: string; taskId?: string; text: string; attachments?: unknown; kind: 'scheduled' | 'after_task' | 'paused'; runAt?: number; afterTaskId?: string }): QueuedPrompt { return this.queues.schedulePrompt(input); }
+  checkScheduled(now = Date.now()): void { this.queues.checkScheduled(now); }
+  private schedulePromptTool(projectId: string, taskId?: string): ToolSpec { return this.queues.schedulePromptTool(projectId, taskId); }
+  checkRoutines(now = Date.now()): void { this.queues.checkRoutines(now); }
+  runRoutineNow(id: string): Promise<Task> { return this.queues.runRoutineNow(id); }
+  private fireGithubEvent(projectId: string, pr: PullRequest, event: RoutineGithubEvent): void { this.queues.fireGithubEvent(projectId, pr, event); }
+  fireWebhook(opts: { token?: string; routineId?: string; event?: string; body?: string }): Promise<{ routineId: string; taskId?: string; skipped?: boolean }> { return this.queues.fireWebhook(opts); }
+  private routineTools(p: Project): ToolSpec[] { return this.queues.routineTools(p); }
 
   // ---------- crew talk ----------
   //
@@ -6046,562 +5176,26 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     return lines.join('\n');
   }
 
-  // ---------- groups ----------
-  //
-  // A group is a chat with several bots. Every message you post starts a thread. When you @mention bots, they get it
-  // straight away; otherwise the group's coordinator (a light model, never shown as a bot) plans steps with one owner
-  // each. A bot's part runs as one of its own tasks, with its folders, apps and memory, and its replies show in the
-  // thread. Bots hand off with ask_bot; a step budget per thread keeps them from going round in circles.
+  // ---------- groups (delegated to group-orchestrator.ts) ----------
 
-  private get groupList(): Group[] {
-    return (this.data.groups ||= []);
-  }
-
-  private get threadList(): Thread[] {
-    return (this.data.threads ||= []);
-  }
-
-  private group(id: string): Group {
-    const g = this.groupList.find((x) => x.id === id);
-    if (!g) throw new HttpError(404, 'No such group');
-    return g;
-  }
-
-  /** True when this id is a group's (its chat takes files the way a bot's does). */
-  hasGroup(id: string): boolean {
-    return this.groupList.some((x) => x.id === id);
-  }
-
-  private thread(id: string): Thread {
-    const th = this.threadList.find((x) => x.id === id);
-    if (!th) throw new HttpError(404, 'No such thread');
-    return th;
-  }
-
-  private cleanMembers(raw: unknown): string[] {
-    if (!Array.isArray(raw)) throw new HttpError(400, 'members is a list of bot ids');
-    const ids = [...new Set(raw.map(String))];
-    for (const id of ids) if (!this.data.projects.some((p) => p.id === id)) throw new HttpError(400, 'Unknown bot');
-    if (!ids.length) throw new HttpError(400, 'Pick at least one bot');
-    return ids;
-  }
-
-  createGroup(input: { name?: string; about?: string; members?: unknown }): Group {
-    const name = String(input.name || '').trim();
-    if (!name) throw new HttpError(400, 'Give the group a name');
-    const g: Group = {
-      id: newId('g'),
-      name: name.slice(0, 80),
-      ...(String(input.about || '').trim() ? { about: String(input.about).trim().slice(0, 500) } : {}),
-      members: this.cleanMembers(input.members),
-      createdAt: Date.now(),
-      lastActivity: Date.now(),
-      lastLine: 'No threads yet',
-      seenAt: Date.now(),
-    };
-    this.groupList.unshift(g);
-    this.store.changed();
-    return g;
-  }
-
-  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean }): Group {
-    const g = this.group(id);
-    if (patch.pinned !== undefined) {
-      if (!patch.pinned) delete g.pinnedAt;
-      else if (!g.pinnedAt) g.pinnedAt = Date.now();
-    }
-    if (patch.name !== undefined) {
-      if (!String(patch.name).trim()) throw new HttpError(400, 'Give the group a name');
-      g.name = String(patch.name).trim().slice(0, 80);
-    }
-    if (patch.about !== undefined) {
-      const a = String(patch.about || '').trim();
-      if (a) g.about = a.slice(0, 500);
-      else delete g.about;
-    }
-    if (patch.members !== undefined) g.members = this.cleanMembers(patch.members);
-    this.store.changed();
-    return g;
-  }
-
-  /**
-   * Deletes the group and its threads. Crew members stay independent unless explicitly listed in `deleteCrew`.
-   * When `keepHidden` is true, former unassigned crew (only in this group, no direct chat) stay tucked away from the sidebar
-   * while remaining reachable in + New, Add crew, and ⌘K.
-   */
-  async deleteGroup(id: string, opts?: { deleteCrew?: string[]; keepHidden?: boolean }): Promise<void> {
-    const g = this.group(id);
-    const formerMembers = [...g.members];
-    const otherGroups = this.groupList.filter((x) => x.id !== g.id);
-    const unassignedIds = new Set<string>();
-    for (const pid of formerMembers) {
-      const p = this.data.projects.find((x) => x.id === pid);
-      if (!p) continue;
-      const inOther = otherGroups.some((o) => o.members.includes(pid));
-      if (!inOther && !hasDirectChat(p, this.data.messages, this.data.tasks)) unassignedIds.add(pid);
-    }
-    const toDelete = new Set((opts?.deleteCrew || []).filter((pid) => formerMembers.includes(pid)));
-
-    for (const th of this.threadList.filter((x) => x.groupId === g.id)) {
-      this.halt('coord:' + th.id, 'deleted');
-      for (const t of this.data.tasks.filter((x) => x.threadId === th.id)) {
-        delete t.threadId;
-        delete t.planItemId;
-      }
-    }
-    this.data.threads = this.threadList.filter((x) => x.groupId !== g.id);
-    this.data.groups = this.groupList.filter((x) => x.id !== g.id);
-    this.data.messages = this.data.messages.filter((m) => m.groupId !== g.id);
-    // The group's Apps go with it: their pages stay as plain artifacts in the chats that made them, without data.
-    for (const m of this.data.messages) if (m.artifact?.groupId === g.id) m.artifact = { ...m.artifact, app: undefined, groupId: undefined };
-    this.dataStores.dropProject(g.id);
-    this.removeDir(path.join(this.store.dir, 'groups', g.id));
-    this.files.remove(g.id);
-
-    for (const pid of toDelete) {
-      if (this.data.projects.some((x) => x.id === pid)) await this.deleteProject(pid);
-    }
-    if (opts?.keepHidden) {
-      for (const pid of unassignedIds) {
-        if (toDelete.has(pid)) continue;
-        const p = this.data.projects.find((x) => x.id === pid);
-        if (p) p.hiddenFromSidebar = true;
-      }
-    }
-    this.store.changed();
-  }
-
-  seenGroup(id: string): void {
-    this.group(id).seenAt = Date.now();
-    delete this.group(id).unread;
-    this.store.changed();
-  }
-
-  seenThread(id: string): void {
-    const th = this.thread(id);
-    th.seenAt = Date.now();
-    this.group(th.groupId).seenAt = Date.now();
-    this.store.changed();
-  }
-
-  /** You posted in a group: a new thread, sent to the bots you @mentioned, or to the coordinator to plan. */
-  postInGroup(groupId: string, text: string, attachments?: unknown, models?: unknown): Thread {
-    const g = this.group(groupId);
-    const files = this.files.resolve(g.id, attachments);
-    const words = String(text || '').trim() || (files.length ? filesLine(files) : '');
-    if (!words) throw new HttpError(400, 'Type a message first');
-    if (!membersOf(g, this.data.projects).length) throw new HttpError(400, 'Add a bot to this group first');
-    const th: Thread = { id: newId('th'), groupId: g.id, title: threadTitle(words, membersOf(g, this.data.projects).map((b) => b.name)), createdAt: Date.now(), lastActivity: Date.now(), lastLine: replyLine(words), seenAt: Date.now(), steps: 0, stepLimit: STEP_LIMIT };
-    this.threadList.push(th);
-    this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'user', text: words, ...attachedTo(files) });
-    this.touchThread(g, th, 'You: ' + words);
-    void this.routeOwner(g, th, words + filesNote(files), true, models);
-    return th;
-  }
-
-  /** You wrote in a thread: to the bots you @mentioned, straight to the one bot working on it, or to the coordinator. */
-  postInThread(threadId: string, text: string, attachments?: unknown, models?: unknown): Message {
-    const th = this.thread(threadId);
-    const g = this.group(th.groupId);
-    const files = this.files.resolve(g.id, attachments);
-    const words = String(text || '').trim() || (files.length ? filesLine(files) : '');
-    if (!words) throw new HttpError(400, 'Type a message first');
-    const msg = this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'user', text: words, ...attachedTo(files) });
-    th.stopped = false;
-    th.seenAt = Date.now();
-    this.touchThread(g, th, 'You: ' + words);
-    void this.routeOwner(g, th, words + filesNote(files), false, models);
-    return msg;
-  }
-
-  private routeOwner(g: Group, th: Thread, text: string, first: boolean, models?: unknown): Promise<void> {
-    return this.loosely(this.routeOwnerInner(g, th, text, first, models));
-  }
-
-  private async routeOwnerInner(g: Group, th: Thread, text: string, first: boolean, models?: unknown) {
-    const members = membersOf(g, this.data.projects);
-    // The model you picked for each bot, by words ("@Dev on Opus") or by a tap on its tag; words win.
-    const words = modelWords(text.replace(FILES_NOTE_RE, ''), members, await this.modelSources());
-    const taps = cleanPicks(models);
-    if (Object.keys(words.picks).length || words.all || Object.keys(taps).length) this.ownerPicks.set(th.id, { words, taps });
-    else this.ownerPicks.delete(th.id);
-    const named = mentionsIn(text, members);
-    if (named.length) {
-      // @all wakes every bot, each told it went to everyone so the ones with nothing to add stay brief.
-      const note = mentionsAll(text, members) ? ALL_NOTE : undefined;
-      for (const id of named) void this.wakeBot(g, th, id, text, undefined, undefined, undefined, note);
-      return;
-    }
-    // One bot in the group: no need for the router. Otherwise it picks who answers, even when one bot is already on the
-    // thread: "Say hi to everyone" in a thread Dev started still goes to the whole crew.
-    if (members.length === 1) return void this.wakeBot(g, th, members[0].id, text);
-    const on = threadTasks(th, this.data.tasks).filter((t) => members.some((b) => b.id === t.projectId));
-    const crew = [...new Map(on.map((t) => [t.projectId, t])).values()].map((t) => `${this.data.projects.find((p) => p.id === t.projectId)?.name} (${STATUS_LABEL[t.status]}: ${clip(t.title, 60)})`);
-    const context = !first && crew.length ? `\n\n(Crew already on this thread: ${crew.join('; ')}.)` : '';
-    this.queueCoord(g, th, (first ? `[new request] ${text}` : `[owner] ${text}`) + context, text);
-  }
-
-  private touchThread(g: Group, th: Thread, line: string) {
-    th.lastActivity = Date.now();
-    th.lastLine = replyLine(line);
-    g.lastActivity = th.lastActivity;
-    g.lastLine = th.lastLine;
-  }
-
-  /** The thread's first message: what the owner asked for. */
-  private threadAsk(th: Thread): string {
-    return this.data.messages.find((m) => m.threadId === th.id && m.role === 'user')?.text || th.title;
-  }
-
-  /**
-   * Gives a bot its part in a thread: starts its task for this thread (or this plan step), or sends the message to the
-   * one it already has. A bot's ask names the bot, so the receiving task knows who wants what.
-   */
-  private wakeBot(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
-    return this.loosely(this.wakeBotInner(g, th, botId, text, from, item, said, note));
-  }
-
-  private async wakeBotInner(g: Group, th: Thread, botId: string, text: string, from?: Project, item?: PlanItem, said?: ModelPick, note?: string): Promise<Task | undefined> {
-    const bot = this.data.projects.find((p) => p.id === botId);
-    if (!bot) return undefined;
-    // Your pick for this bot: your words for it, then the coordinator's reading of them, then words for everyone, then your tap.
-    const mine = this.ownerPicks.get(th.id);
-    const pick = mine?.words.picks[bot.id] || said || item?.model || pickFor(bot.id, mine?.words, mine?.taps);
-    // Files you attached in this thread that this bot hasn't got yet go along, copied into its own uploads.
-    const files = this.files.share(g.id, bot.id, threadMessages(th, this.data.messages).flatMap((m) => (m.role === 'user' && m.attachments) || []));
-    const plain = text.replace(FILES_NOTE_RE, '');
-    const ask = (from ? `[from ${from.name} in the thread] ${plain}` : plain) + (note ? `\n\n(${note})` : '');
-    const open = item ? undefined : threadTasks(th, this.data.tasks).filter((t) => t.projectId === bot.id).pop();
-    if (open) {
-      // A pick moves its open work, only when it comes from you (not another bot's ask) and differs.
-      if (pick && !from && (pick.agent !== (open.agent || 'claude') || (pick.model && pick.model !== open.model) || (pick.effort && pick.effort !== open.effort)))
-        this.setTaskModel(open.id, pick.model || undefined, pick.effort, pick.agent);
-      // Waiting on the owner's answer: the ask waits behind it instead of being taken as the answer.
-      if (open.question || this.running(open)) this.enqueuePrompt({ projectId: open.projectId, taskId: open.id, text: ask, ...attachedTo(files), kind: 'next' });
-      else this.sendTask(open.id, ask, undefined, files);
-      if (from) this.askedBy.set(open.id, [...(this.askedBy.get(open.id) || []), from.id]);
-      return open;
-    }
-    const before = (th.plan || []).filter((i) => item?.after?.includes(i.id) && i.taskId).map((i) => {
-      const t = this.data.tasks.find((x) => x.id === i.taskId);
-      const who = this.data.projects.find((p) => p.id === i.botId)?.name || 'A bot';
-      return `- ${who} did "${i.text}": ${t?.summary || t?.line || 'done'}`;
-    });
-    const root = this.threadAsk(th);
-    const brief = [
-      `The owner wrote in the group "${g.name}":`,
-      `"${root}"`,
-      item ? `\nYour step: ${item.text}` : '',
-      before.length ? `\nWhat was done before your step:\n${before.join('\n')}` : '',
-      from ? `\n${from.name} asks you: ${plain}` : plain !== root ? `\nThen the owner wrote: ${plain}` : '',
-      note ? `\n${note}` : '',
-    ].filter(Boolean).join('\n') + attachmentNote(files);
-    const title = clip(item?.text || (from ? text : th.title), 70);
-    const t = await this.startTask(bot, { title, brief, threadId: th.id, ...(item ? { planItemId: item.id } : {}), ...(pick ? { agent: pick.agent, model: pick.model, ...(pick.effort ? { effort: pick.effort } : {}) } : {}) });
-    if (item) item.taskId = t.id;
-    if (pick) this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'system', text: `${bot.name} started on ${this.stampOf(t.agent || 'claude', t.model, t.effort).label}${t.effort && this.modelsFor(t.agent || 'claude').find((x) => x.id === t.model)?.efforts.length ? ' · ' + (ALL_EFFORTS.find((e) => e.id === t.effort)?.label || t.effort) : ''}.` });
-    if (from) this.askedBy.set(t.id, [from.id]);
-    this.touchThread(g, th, `${bot.name} is on it`);
-    this.store.changed();
-    return t;
-  }
-
-  /** Counts one bot-to-bot step. Past the limit the step is held and the thread asks you whether to keep going. */
-  private takeStep(th: Thread, held: { from?: string; to: string; text: string }): boolean {
-    if (th.steps < th.stepLimit) {
-      th.steps++;
-      this.store.changed({ threads: [th.id] });
-      return true;
-    }
-    (th.held ||= []).push(held);
-    th.question = { text: `The team has used its ${th.stepLimit} steps on this thread. Keep going?`, options: [MORE_STEPS, STOP_STEPS] };
-    this.store.changed();
-    return false;
-  }
-
-  /** Your answer to "keep going?": more steps (and the held asks go out), or stop here. */
-  answerThread(threadId: string, answer: string): Thread {
-    const th = this.thread(threadId);
-    const g = this.group(th.groupId);
-    if (!th.question) throw new HttpError(409, 'Nothing to answer');
-    th.question = undefined;
-    const held = th.held || [];
-    th.held = [];
-    if (answer === STOP_STEPS) {
-      th.stopped = true;
-      this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'system', text: 'Stopped here. Write in the thread to start again.' });
-    } else {
-      th.stepLimit = th.steps + STEP_LIMIT;
-      for (const h of held) {
-        if (!this.takeStep(th, h)) break;
-        void this.wakeBot(g, th, h.to, h.text, h.from ? this.data.projects.find((p) => p.id === h.from) : undefined);
-      }
-    }
-    this.store.changed();
-    return th;
-  }
-
-  /** Stops everything working on a thread: the coordinator and every bot's task in it. */
-  stopThread(threadId: string): void {
-    const th = this.thread(threadId);
-    this.halt('coord:' + th.id, 'stopped');
-    for (const t of threadTasks(th, this.data.tasks)) if (this.running(t)) this.stopTask(t.id);
-    th.stopped = true;
-    th.question = undefined;
-    th.held = [];
-    this.store.changed();
-  }
-
-  /** Mark done, from the thread's ⋯ menu: every bot's part is closed (stopped first if working), the way a task's Mark as resolved is. */
-  async resolveThread(threadId: string): Promise<void> {
-    const th = this.thread(threadId);
-    this.halt('coord:' + th.id, 'stopped');
-    th.question = undefined;
-    th.held = [];
-    th.stopped = true;
-    for (const t of threadTasks(th, this.data.tasks)) await this.resolveTask(t.id);
-    for (const i of th.plan || []) if (i.state !== 'done') i.state = 'done';
-    this.store.changed();
-  }
-
-  /** A bot asked another bot in its thread (ask_bot). */
-  private askBot(t: Task, name: string, ask: string): string {
-    const th = t.threadId ? this.threadList.find((x) => x.id === t.threadId) : undefined;
-    const g = th && this.groupList.find((x) => x.id === th.groupId);
-    if (!th || !g) return 'This task is not in a group thread any more.';
-    const members = membersOf(g, this.data.projects);
-    const want = String(name || '').replace(/^@/, '').trim().toLowerCase().replace(/[-_]+/g, ' ');
-    const target = members.find((b) => b.name.toLowerCase() === want) || members.find((b) => b.name.toLowerCase().startsWith(want));
-    if (!target) return `No bot called "${name}" in this group. The bots: ${members.map((b) => b.name).join(', ')}.`;
-    if (target.id === t.projectId) return 'That is you. Do it yourself.';
-    if (th.stopped) return 'The owner stopped this thread. Finish your own part and stop.';
-    const words = String(ask || '').trim();
-    if (!words) return 'Say what you need from them.';
-    const self = this.store.project(t.projectId);
-    this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, botId: self.id, role: 'assistant', text: `@${target.name} ${words}`, by: this.stampOf(t.agent || 'claude', t.model, t.effort) });
-    this.touchThread(g, th, `${self.name}: @${target.name} ${words}`);
-    if (!this.takeStep(th, { from: self.id, to: target.id, text: words })) return 'Held: this thread used its steps, so the owner decides whether it goes on. Carry on with your own part.';
-    void this.wakeBot(g, th, target.id, words, self);
-    return `Asked ${target.name}. Carry on with your own part; their answer comes back to you here.`;
-  }
-
-  /** owner: your message, which goes to the whole crew if the router hands it to nobody. */
-  private queueCoord(g: Group, th: Thread, prompt: string, owner: string) {
-    th.coordBusy = true;
-    this.store.changed();
-    this.queue('coord:' + th.id, () => this.coordTurn(g, th, prompt, owner));
-  }
-
-  /**
-   * One turn of the group's router on a thread. It never speaks in the thread: only crew reply (owner's pick,
-   * 2026-12-02). It plans or hands your message to one, several or all of the crew; anything it writes is dropped. If
-   * it hands it to nobody (or fails), the whole crew gets it, so you always hear from the crew. Whatever goes wrong,
-   * the thread never stays looking busy.
-   */
-  private async coordTurn(g: Group, th: Thread, prompt: string, owner: string) {
-    const key = 'coord:' + th.id;
-    const routed = { n: 0 };
-    try {
-      if (!this.groupList.includes(g) || !this.threadList.includes(th)) return;
-      th.coordBusy = true;
-      const members = membersOf(g, this.data.projects);
-      const agent: AgentId = this.agents?.default || 'claude';
-      const pick = this.chooseModel(agent, undefined, 'low');
-      const dir = path.join(this.store.dir, 'groups', g.id);
-      fs.mkdirSync(dir, { recursive: true });
-      const abort = new AbortController();
-      this.aborts.set(key, abort);
-      const res = await this.runEngine({ projectId: g.id }, {
-        role: 'lead',
-        agent,
-        agentKey: await this.agents?.key(agent),
-        prompt,
-        attachments: [],
-        sessionId: th.coordSessionId,
-        cwd: dir,
-        extraDirs: [],
-        model: pick.model,
-        effort: pick.effort,
-        system: coordSystem(g, members),
-        tools: this.coordTools(g, th, routed),
-        disallowedTools: [],
-        mcpServers: {},
-        apiKey: await this.secrets.get('claude'),
-        canUseTool: async () => ({ allow: false, message: 'The group only plans and hands out work. The bots do it.' }),
-        // The router has no voice in the thread: only the crew reply.
-        onText: () => undefined,
-        onStep: () => undefined,
-        onTokens: (sessionId, total) => {
-          const used = turnUse(this.coordUse.get(th.id), sessionId, total);
-          th.coordTokens = addUse(th.coordTokens, used);
-          this.usageLog.add(Date.now(), agent, g.id, undefined, used);
-          if (sessionId) this.coordUse.set(th.id, { ...total, sessionId });
-          this.store.changed();
-        },
-        signal: abort.signal,
-      });
-      if (res.sessionId) th.coordSessionId = res.sessionId;
-      const halted = this.halted.get(key);
-      this.halted.delete(key);
-      if (res.error && !halted) console.error('[group turn]', th.id, res.error);
-      if (halted) routed.n = -1;
-    } catch (e) {
-      console.error('[group turn]', th.id, e);
-    } finally {
-      this.aborts.delete(key);
-      th.coordBusy = false;
-      // Handed to nobody, or it failed: your message goes to the whole crew, so someone always answers.
-      // A held step (th.question asks you to keep going) isn't nobody.
-      if (routed.n === 0 && !th.question && this.threadList.includes(th) && this.groupList.includes(g) && !th.stopped) {
-        const members = membersOf(g, this.data.projects);
-        const note = members.length > 1 ? sharedNote(members.map((b) => b.name)) : undefined;
-        for (const b of members) await this.wakeBot(g, th, b.id, owner, undefined, undefined, undefined, note);
-      }
-      this.store.changed();
-      if (this.threadList.includes(th)) this.settleThread(th.id);
-    }
-  }
-
-  /** routed counts the bots it handed work to this turn. */
-  private coordTools(g: Group, th: Thread, routed: { n: number }): ToolSpec[] {
-    const members = () => membersOf(g, this.data.projects);
-    const botNamed = (name: string) => {
-      const want = String(name || '').replace(/^@/, '').trim().toLowerCase();
-      const b = members().find((x) => x.name.toLowerCase() === want) || members().find((x) => x.name.toLowerCase().startsWith(want));
-      if (!b) throw new Error(`No bot called "${name}" in this group. The bots: ${members().map((x) => x.name).join(', ')}.`);
-      return b;
-    };
-    const stepShape = z.object({
-      bot: z.string().describe('The bot that owns this step, by its name'),
-      step: z.string().describe('What it does, in a short line, like "Pricing page with the new Pro tier, as a PR"'),
-      after: z.array(z.number()).optional().describe('Step numbers (from 1) that must be done first. Leave out to start at once.'),
-      model: z.string().optional().describe('Only when the owner named a model for this part, like "Sonnet 5.5" or "ChatGPT". Leave out otherwise.'),
-      effort: z.string().optional().describe('Only when the owner named an effort for this part, like "high".'),
-    });
-    return [
-      {
-        name: 'make_plan',
-        description: 'Plan a new request: the fewest steps that get it done, each owned by one bot. Steps without "after" start at once. Shows as a card in the thread.',
-        shape: { steps: z.array(stepShape).min(1).max(8) },
-        run: async (a) => {
-          if (th.plan?.length) return 'This thread has a plan already. Use add_step for new work.';
-          const items: PlanItem[] = [];
-          for (const [i, s] of (a.steps as { bot: string; step: string; model?: string; effort?: string }[]).entries()) {
-            const model = await this.coordPick(s.model, s.effort);
-            items.push({ id: 'i' + (i + 1), botId: botNamed(s.bot).id, text: String(s.step).trim().slice(0, 200), state: 'todo' as const, ...(model ? { model } : {}) });
-          }
-          a.steps.forEach((s: { after?: number[] }, i: number) => {
-            const after = (s.after || []).filter((n) => n >= 1 && n <= items.length && n !== i + 1).map((n) => 'i' + n);
-            if (after.length) items[i].after = after;
-          });
-          th.plan = items;
-          routed.n += items.length;
-          this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'card', text: 'plan' });
-          this.store.changed();
-          this.settleThread(th.id);
-          return `Planned ${items.length} step${items.length === 1 ? '' : 's'}; the bots are starting. You're done: stop here.`;
-        },
-      },
-      {
-        name: 'add_step',
-        description: 'Add a step to this thread\'s plan for new work the owner asked for. Counts toward the thread\'s step limit.',
-        shape: { step: stepShape },
-        run: async (a) => {
-          const b = botNamed(a.step.bot);
-          const plan = (th.plan ||= []);
-          const model = await this.coordPick(a.step.model, a.step.effort);
-          const item: PlanItem = { id: 'i' + (plan.length + 1), botId: b.id, text: String(a.step.step).trim().slice(0, 200), state: 'todo', ...(model ? { model } : {}) };
-          const after = (a.step.after || []).filter((n: number) => n >= 1 && n <= plan.length).map((n: number) => 'i' + n);
-          if (after.length) item.after = after;
-          if (!this.takeStep(th, { to: b.id, text: item.text })) return 'Held: this thread used its steps; the owner decides whether it goes on.';
-          plan.push(item);
-          routed.n++;
-          if (!this.data.messages.some((m) => m.threadId === th.id && m.role === 'card' && m.text === 'plan')) this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'card', text: 'plan' });
-          this.store.changed();
-          this.settleThread(th.id);
-          return `Added step ${plan.length} for ${b.name}.`;
-        },
-      },
-      {
-        name: 'tell_bots',
-        description: 'Hand the owner\'s message to the bots who should answer it: one, several, or ["all"] for every bot. Each answers in the thread under its own name. Counts toward the thread\'s step limit.',
-        shape: {
-          bots: z.array(z.string()).min(1).describe('Bot names, or ["all"] for every bot in the group'),
-          text: z.string().describe('The owner\'s message, in their words'),
-          model: z.string().optional().describe('Only when the owner named a model, like "Opus 5.5". Leave out otherwise.'),
-          effort: z.string().optional().describe('Only when the owner named an effort, like "high".'),
-        },
-        run: async (a) => {
-          const names = (a.bots as string[]).map((x) => String(x).replace(/^@/, '').trim().toLowerCase());
-          const all = names.some((x) => x === 'all' || x === 'everyone');
-          const list = all ? members() : [...new Map(names.map((x) => botNamed(x)).map((b) => [b.id, b])).values()];
-          const pick = await this.coordPick(a.model, a.effort);
-          const told: string[] = [];
-          const note = list.length > 1 ? sharedNote(list.map((b) => b.name)) : undefined;
-          for (const b of list) {
-            if (!this.takeStep(th, { to: b.id, text: a.text })) break;
-            await this.wakeBot(g, th, b.id, String(a.text), undefined, undefined, pick, note);
-            routed.n++;
-            told.push(b.name);
-          }
-          if (!told.length) return 'Held: this thread used its steps; the owner decides whether it goes on.';
-          return `Told ${told.join(', ')}. You're done: stop here.`;
-        },
-      },
-    ];
-  }
-
-  /**
-   * After any change on a thread's work: marks plan steps done when their task is Ready or Resolved, starts steps whose
-   * earlier steps are done, and marks the plan finished once every step is done.
-   */
-  private settleThread(threadId: string) {
-    const th = this.threadList.find((x) => x.id === threadId);
-    const g = th && this.groupList.find((x) => x.id === th.groupId);
-    if (!th || !g) return;
-    const plan = th.plan || [];
-    for (const i of plan) {
-      const t = i.taskId ? this.data.tasks.find((x) => x.id === i.taskId) : undefined;
-      if (t && i.state !== 'done' && (t.status === 'ready' || t.status === 'done')) i.state = 'done';
-      if (i.taskId && !t && i.state !== 'done') i.state = 'done';
-    }
-    if (!th.stopped) {
-      for (const i of plan) {
-        if (i.state !== 'todo') continue;
-        if ((i.after || []).some((id) => plan.find((x) => x.id === id)?.state !== 'done')) continue;
-        i.state = 'live';
-        void this.wakeBot(g, th, i.botId, i.text, undefined, i);
-      }
-    }
-    // Every step done: each bot already said what it did under its own name, so there is no group summary on top
-    // (only the crew reply in a thread).
-    if (plan.length && plan.every((i) => i.state === 'done')) th.summarized = true;
-    this.store.changed();
-  }
-
-  /** A thread task's turn ended: its reply goes in the thread under its bot and a bot that asked hears back. */
-  private threadReply(t: Task, reply?: Message) {
-    const th = t.threadId ? this.threadList.find((x) => x.id === t.threadId) : undefined;
-    const g = th && this.groupList.find((x) => x.id === th.groupId);
-    if (!th || !g) return;
-    const bot = this.data.projects.find((p) => p.id === t.projectId);
-    if (reply && !reply.progress && reply.text.trim()) {
-      // Bots sometimes mistype another bot's name ("@Surfers Social Murf"); put the real one back.
-      const said = fixMentions(reply.text, membersOf(g, this.data.projects));
-      this.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, botId: t.projectId, role: 'assistant', text: said, ...(reply.by ? { by: reply.by } : {}) });
-      this.touchThread(g, th, `${bot?.name || 'A bot'}: ${said}`);
-      // Bots that asked this one get its answer, unless they're done.
-      const askers = this.askedBy.get(t.id) || [];
-      this.askedBy.delete(t.id);
-      for (const id of askers) {
-        const theirs = threadTasks(th, this.data.tasks).filter((x) => x.projectId === id).pop();
-        if (!theirs || theirs.status === 'done' || !bot) continue;
-        const text = `[from ${bot.name} in the thread] ${said}`;
-        if (theirs.question || this.running(theirs)) this.enqueuePrompt({ projectId: theirs.projectId, taskId: theirs.id, text, kind: 'next' });
-        else this.sendTask(theirs.id, text);
-      }
-    }
-  }
+  private get groupList(): Group[] { return this.groups.groupList; }
+  private get threadList(): Thread[] { return this.groups.threadList; }
+  private group(id: string): Group { return this.groups.group(id); }
+  hasGroup(id: string): boolean { return this.groups.hasGroup(id); }
+  createGroup(input: { name?: string; about?: string; members?: unknown }): Group { return this.groups.createGroup(input); }
+  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean }): Group { return this.groups.updateGroup(id, patch); }
+  deleteGroup(id: string, opts?: { deleteCrew?: string[]; keepHidden?: boolean }): Promise<void> { return this.groups.deleteGroup(id, opts); }
+  seenGroup(id: string): void { this.groups.seenGroup(id); }
+  seenThread(id: string): void { this.groups.seenThread(id); }
+  postInGroup(groupId: string, text: string, attachments?: unknown, models?: unknown): Thread { return this.groups.postInGroup(groupId, text, attachments, models); }
+  postInThread(threadId: string, text: string, attachments?: unknown, models?: unknown): Message { return this.groups.postInThread(threadId, text, attachments, models); }
+  answerThread(threadId: string, answer: string): Thread { return this.groups.answerThread(threadId, answer); }
+  stopThread(threadId: string): void { this.groups.stopThread(threadId); }
+  resolveThread(threadId: string): Promise<void> { return this.groups.resolveThread(threadId); }
+  private askBot(t: Task, name: string, ask: string): string { return this.groups.askBot(t, name, ask); }
+  takeStep(th: Thread, held: { from?: string; to: string; text: string }): boolean { return this.groups.takeStep(th, held); }
+  private settleThread(threadId: string): void { this.groups.settleThread(threadId); }
+  private threadReply(t: Task, reply?: Message): void { this.groups.threadReply(t, reply); }
 
   // ---------- stop and delete ----------
 
@@ -6646,6 +5240,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       if (o.waitingFor === t.id) o.waitingFor = undefined;
     }
     this.data.tasks = this.data.tasks.filter((x) => x.id !== t.id);
+    this.store.deleteArchive(t.id);
     this.data.messages = this.data.messages.filter((m) => m.taskId !== t.id && m.cardTaskId !== t.id);
     if (this.data.queued) this.data.queued = this.data.queued.filter((q) => q.taskId !== t.id);
     // A pull request other tasks track too stays, theirs now.
@@ -7320,372 +5915,4 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     });
     this.chains.set(key, next);
   }
-}
-
-/**
- * Transient provider / network errors that are safe to retry automatically with exponential backoff
- * (5xx, 529 overloaded, connection drops). Never retries auth errors, plan limits, model refusals, or manual stops.
- */
-export function isTransientError(error: string): boolean {
-  if (!error || /^stopped$/i.test(error.trim())) return false;
-  if (/\b(401|403|404|invalid api key|unauthorized|authentication|not logged in|not signed in)\b/i.test(error)) return false;
-  return /\b(500|502|503|504|529)\b|overloaded|service unavailable|bad gateway|internal server error|temporarily unavailable|econnreset|etimedout|econnrefused|enotfound|socket hang up|fetch failed|network error|connection reset|stream ended|unexpected eof/i.test(error);
-}
-
-/**
- * Reads an agent's error as "out of plan usage", and when it ends if it says. The wording each agent uses is
- * matched loosely: Claude Code has said "usage limit reached|<epoch seconds>" and "limit reached ∙ resets 3pm";
- * Codex "You've hit your usage limit … try again in 2 hours"; Gemini "429 RESOURCE_EXHAUSTED" or "quota".
- */
-export function planLimit(error: string, now = Date.now()): { resetAt?: number } | null {
-  if (!/usage limit|plan limit|rate limit|limit reached|hit your (usage )?limit|quota|resource_exhausted|too many requests|\b429\b|out of (credits|usage)/i.test(error)) return null;
-  const epoch = error.match(/\|(\d{10})\b/);
-  if (epoch) return { resetAt: Number(epoch[1]) * 1000 };
-  const iso = error.match(/\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}))\b/);
-  if (iso) {
-    const ms = Date.parse(iso[1]);
-    if (Number.isFinite(ms) && ms > now) return { resetAt: ms };
-  }
-  const sec = error.match(/\b(?:retry[- ]after[:\s]+|in\s+)(\d+)\s*s(?:ec(?:ond)?s?)?\b/i);
-  if (sec) return { resetAt: now + Number(sec[1]) * 1000 };
-  const inN = [...error.matchAll(/\bin\s+(?:(\d+)\s*days?)?\s*(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?/gi)].find((x) => x[1] || x[2] || x[3]);
-  if (inN && (inN[1] || inN[2] || inN[3])) return { resetAt: now + ((Number(inN[1] || 0) * 24 + Number(inN[2] || 0)) * 60 + Number(inN[3] || 0)) * 60_000 };
-  // Clock time like "resets 3pm", "resets at 4:10 PM", "until 10:26 pm".
-  const clock = error.match(/\b(?:resets?(?:\s+at)?|until|at)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
-  if (clock) {
-    let h = Number(clock[1]) % 12;
-    const min = Number(clock[2] || 0);
-    if (clock[3].toLowerCase() === 'pm') h += 12;
-    const d = new Date(now);
-    d.setHours(h, min, 0, 0);
-    if (d.getTime() <= now) d.setDate(d.getDate() + 1);
-    return { resetAt: d.getTime() };
-  }
-  return {};
-}
-
-/**
- * Reads an agent's error as "this model can't be used": Claude Code's "model … not found" or "may not exist or you
- * may not have access", Codex's "model is not supported when using Codex with a ChatGPT account", and the like.
- * Matched loosely; a miss only means the turn's error shows as it is.
- */
-export function modelRefused(error: string): boolean {
-  if (planLimit(error)) return false;
-  return /\bmodel\b[^\n]{0,160}?\b(not supported|isn't supported|is not available|isn't available|not available|does not exist|doesn't exist|may not exist|not found|no access|not have access|not allowed|unsupported|invalid)\b/i.test(error)
-    || /\b(unsupported|unknown|invalid) model\b/i.test(error);
-}
-
-/** The first sentence of a reply as plain text, for a card: no code blocks, backticks, bold or list marks. */
-export function plainSummary(text: string): string {
-  const plain = text
-    .replace(/```[\s\S]*?(```|$)/g, ' ')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/\*\*|__|~~/g, '')
-    .replace(/^\s*(#+|[-*+]|\d+\.)\s+/gm, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const first = plain.split(/(?<=[.!?])\s/)[0] || plain;
-  return first.length > 200 ? first.slice(0, 199).trimEnd() + '…' : first;
-}
-
-/** Files a task wrote in its own folder, skipping your repos (its worktrees) and hidden files. Newest first, at most 20. */
-function writtenFiles(t: Task): { path: string; size: number }[] {
-  const repos = new Set(t.worktrees.map((w) => path.resolve(w.path)));
-  const out: { path: string; size: number; at: number }[] = [];
-  const walk = (dir: string, depth: number) => {
-    let names: fs.Dirent[];
-    try {
-      names = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const d of names) {
-      if (d.name.startsWith('.') || d.name === 'node_modules') continue;
-      const abs = path.join(dir, d.name);
-      if (d.isDirectory()) {
-        if (!repos.has(path.resolve(abs)) && depth < 3) walk(abs, depth + 1);
-      } else if (d.isFile() && out.length < 200) {
-        try {
-          const st = fs.statSync(abs);
-          // Always with forward slashes, as the window and the iPhone split them (Windows reads them back fine).
-          out.push({ path: path.relative(t.dir, abs).split(path.sep).join('/'), size: st.size, at: st.mtimeMs });
-        } catch {}
-      }
-    }
-  };
-  walk(t.dir, 0);
-  return out.sort((a, b) => b.at - a.at).slice(0, 20).map(({ path, size }) => ({ path, size }));
-}
-
-function inside(dir: string, file: string): boolean {
-  if (!file) return false;
-  const abs = path.resolve(dir, file);
-  let real = abs;
-  // Resolve symlinks on the nearest existing parent, so a link cannot point outside.
-  let cur = abs;
-  while (!fs.existsSync(cur) && path.dirname(cur) !== cur) cur = path.dirname(cur);
-  try {
-    real = path.join(realPath(cur), path.relative(cur, abs));
-  } catch {}
-  const root = fs.existsSync(dir) ? realPath(dir) : dir;
-  return real === root || real.startsWith(root + path.sep);
-}
-
-const SKIP_SEARCH_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', '.nuxt', 'target', '.turbo', '.cache', 'vendor', '__pycache__', '.venv', '.surfers', '.ao']);
-
-/** Bounded search inside allowed roots for a relative path or bare filename (e.g. `002_member_presets.sql`). */
-function findFileInRoots(roots: string[], normRel: string): { file: string; displayPath: string; size: number } | null {
-  const want = normRel.replace(/^\/+/, '');
-  const wantSlash = '/' + want;
-  let visited = 0;
-  const MAX_VISITED = 4000;
-  const MAX_DEPTH = 7;
-
-  for (const root of roots) {
-    const queue: { dir: string; prefix: string; depth: number }[] = [{ dir: root, prefix: '', depth: 0 }];
-    while (queue.length && visited < MAX_VISITED) {
-      const cur = queue.shift()!;
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(cur.dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const e of entries) {
-        if (++visited > MAX_VISITED) break;
-        if (e.isSymbolicLink()) continue;
-        const rel = cur.prefix ? `${cur.prefix}/${e.name}` : e.name;
-        const full = path.join(cur.dir, e.name);
-        if (e.isDirectory()) {
-          if (cur.depth < MAX_DEPTH && !SKIP_SEARCH_DIRS.has(e.name)) {
-            queue.push({ dir: full, prefix: rel, depth: cur.depth + 1 });
-          }
-          continue;
-        }
-        if (e.isFile() && (rel === want || rel.endsWith(wantSlash))) {
-          if (!inside(root, full)) continue;
-          try {
-            const st = fs.statSync(full);
-            if (st.isFile()) return { file: full, displayPath: rel, size: st.size };
-          } catch {}
-        }
-      }
-    }
-  }
-  return null;
-}
-
-
-function effortLabel(id: string) {
-  return EFFORTS.find((e) => e.id === id)?.label || id;
-}
-
-/** Deletes a task's branch once it is fully in the base branch, so nothing is lost. Never the branch your folder is on. */
-/** Image making is hidden for now: on only when SURFERS_IMAGES=1 (its tests and e2e set it). */
-export const imagesOn = () => process.env.SURFERS_IMAGES === '1';
-
-async function deleteMergedBranchIn(repo: string, branch: string, base: string) {
-  if (!branch || branch === base) return;
-  const merged = await git(repo, ['merge-base', '--is-ancestor', 'refs/heads/' + branch, 'refs/heads/' + base]).then(() => true, () => false);
-  if (!merged) return;
-  const cur = (await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')).trim();
-  if (cur === branch) return;
-  await git(repo, ['branch', '-D', branch]).catch(() => undefined);
-}
-
-/** A path with links resolved (an old data-folder path goes through the link the move left), or as is. */
-function realOr(p: string): string {
-  try {
-    return realPath(p);
-  } catch {
-    return p;
-  }
-}
-
-/** Where a task's copy of a repo lives: <repo>/.surfers/worktrees/<branch with / as ->, plus -2… if taken. */
-function copyPath(repo: string, branch: string): string {
-  const base = path.join(copyFolders(repo)[0], branch.replace(/\//g, '-'));
-  let dest = base;
-  for (let i = 2; fs.existsSync(dest); i++) dest = base + '-' + i;
-  return dest;
-}
-
-function duration(seconds: number): string {
-  return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's';
-}
-
-function day() {
-  return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-}
-
-function prLines(list: PullRequest[]): string {
-  return list.map((r) => `${r.folderName} ${r.number ? '#' + r.number : ''} · ${r.title} · ${r.state} · checks ${r.checks}${r.mergeable ? ' · mergeable ' + r.mergeable : ''} · ${r.url}`).join('\n') || 'No pull requests yet.';
-}
-
-/** What an autofix turn tells the task's agent: the failing checks, their logs, and how to fix and push. */
-export function autofixPrompt(pr: PullRequest, failing: PrCheck[], logs: string[], attempt: number): string {
-  const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
-  const checks = failing.length
-    ? failing
-        .map((c, i) => {
-          const log = (logs[i] || '').trim();
-          const head = `- ${c.name}${c.summary ? ': ' + c.summary : ''}${c.url ? ` (${c.url})` : ''}`;
-          return log ? `${head}\n  Log around the first error:\n\`\`\`\n${log.length > 6000 ? log.slice(-6000) : log}\n\`\`\`` : head;
-        })
-        .join('\n')
-    : '- The host did not say which check failed. Open the pull request to see.';
-  return [
-    `[Autofix · try ${attempt} of ${AUTOFIX_TRIES}] CI failed on your pull request ${label}${pr.url ? ` (${pr.url})` : ''}, branch ${pr.branch || '?'}, commit ${(pr.headSha || '').slice(0, 7)}.`,
-    '',
-    'Failing checks:',
-    checks,
-    '',
-    `Find what makes these checks fail and fix it in your copy of ${pr.folderName}. Run the failing check locally when you can. Then call open_pr to push the fix to the same pull request, and call finish with one plain sentence on what you fixed.`,
-    "If the failure isn't caused by the code (a flaky test, a CI outage, a missing secret or permission), change nothing: say why in one plain line and call finish. Never skip, disable or loosen tests or checks just to make them pass.",
-  ].join('\n');
-}
-
-function prNews(pr: PullRequest, state: PullRequest['state'], checks: PullRequest['checks']): string {
-  const n = pr.folderName + (pr.number ? ' #' + pr.number : '');
-  if (state === 'merged' && pr.state !== 'merged') return n + ' was merged.';
-  if (state === 'closed' && pr.state !== 'closed') return n + ' was closed without merging.';
-  if (checks === 'fail' && pr.checks !== 'fail') return n + ': a check is failing.';
-  if (checks === 'pass' && pr.checks !== 'pass') return n + ': checks pass.';
-  return '';
-}
-
-/** A group message that is only files: what it reads as in the thread. */
-function filesLine(files: AttachedFile[]): string {
-  return files.length === 1 ? `Sent ${files[0].name}` : `Sent ${files.length} files`;
-}
-
-/** Tells the group's coordinator which files came with your message; the bots get the files themselves. */
-const FILES_NOTE_RE = /\n\n\[Files attached: [^\]]*\]$/;
-function filesNote(files: AttachedFile[]): string {
-  return files.length ? `\n\n[Files attached: ${files.map((f) => f.name).join(', ')}]` : '';
-}
-
-function attachedTo(files: AttachedFile[]): Pick<Message, 'attachments'> {
-  return files.length ? { attachments: files.map(({ id, name, size, mime }) => ({ id, name, size, mime })) } : {};
-}
-
-/** True when every changed file is new: none of them was there when the task started, so nothing of yours was edited or deleted. */
-async function onlyAdded(changed: { w: Worktree; files: ReviewFile[] }[]): Promise<boolean> {
-  for (const { w, files } of changed) {
-    const root = w.removed ? w.folderPath : w.path;
-    const base = w.inPlace ? w.baseCommit : await forkPoint(w.path, w.baseBranch, w.baseCommit);
-    for (const f of files) {
-      const there = await git(root, ['cat-file', '-e', base + ':' + f.path]).then(() => true, () => false);
-      if (there) return false;
-    }
-  }
-  return true;
-}
-
-/** Copies the files a task added to your repos into its own folder, by name, so the report lists them and they outlive its copy. */
-function copyOutputs(t: Task, changed: { w: Worktree; files: ReviewFile[] }[]): number {
-  const used = new Set<string>();
-  let n = 0;
-  for (const { w, files } of changed) {
-    for (const f of files) {
-      const src = path.join(w.path, f.path);
-      const ext = path.extname(f.path);
-      const stem = path.basename(f.path, ext);
-      let name = stem + ext;
-      // Skip names taken in this round and the links to repo copies; a copy from an earlier finish is replaced.
-      for (let i = 2; used.has(name) || isLink(path.join(t.dir, name)); i++) name = `${stem}-${i}${ext}`;
-      used.add(name);
-      try {
-        fs.copyFileSync(src, path.join(t.dir, name));
-        n++;
-      } catch {}
-    }
-  }
-  return n;
-}
-
-function isLink(p: string): boolean {
-  try {
-    return fs.lstatSync(p).isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-
-/**
- * True when the brief or the owner said not to open a pull request ("No PR", "don't open a pull request", "a PR
- * isn't needed"). The latest text that mentions one decides, so a later "now open a PR" wins.
- */
-export function noPrWanted(texts: (string | undefined)[]): boolean {
-  const pr = String.raw`(?:prs?|pull[ -]requests?)`;
-  const mentions = new RegExp(String.raw`\b${pr}\b`, 'i');
-  const verb = String.raw`(?:(?:need|want|have)\s+to\s+)?(?:(?:open|create|make|raise|file|submit|send|need)(?:ing)?\s+)?(?:an?\s+|any\s+|the\s+)?`;
-  const no = new RegExp(
-    String.raw`\b(?:no|don[’']?t|do not|never|without|skip)\s+${verb}${pr}\b|\bno need (?:for|to open) (?:an?\s+)?${pr}\b|\b${pr}\s+(?:is\s+|are\s+)?(?:not needed|isn[’']?t needed|not required|unnecessary)`,
-    'i',
-  );
-  for (let i = texts.length - 1; i >= 0; i--) {
-    const text = texts[i] || '';
-    if (mentions.test(text)) return no.test(text);
-  }
-  return false;
-}
-
-/** A task's changes: only what it did since it left its base branch. */
-async function changedFiles(w: Worktree): Promise<ReviewFile[]> {
-  if (w.inPlace) return workingChanges(w.path, w.baseCommit);
-  if (w.removed) {
-    const branch = w.branch || '';
-    return changedSince(w.folderPath, await forkPoint(w.folderPath, w.baseBranch, w.baseCommit, branch), branch);
-  }
-  return changedSince(w.path, await forkPoint(w.path, w.baseBranch, w.baseCommit));
-}
-
-/** The prIgnore keys that untracking a pull request adds: its number and its branch. */
-export function prIgnoreKeys(pr: Pick<PullRequest, 'projectId' | 'folderName' | 'number' | 'branch'>): string[] {
-  return [...(pr.number !== undefined ? [`${pr.projectId}:${pr.folderName}#${pr.number}`] : []), ...(pr.branch ? [`${pr.projectId}:${pr.folderName}@${pr.branch}`] : [])];
-}
-
-/** Commits what a task left uncommitted in its copy. Never in your own folder, and not in a removed copy. */
-/** Clears what is left of an earlier copy at this path (a folder without its .git), so a new copy can go there. */
-function clearLeftover(dir: string) {
-  if (!fs.existsSync(dir) || ownsGit(dir)) return;
-  try {
-    fs.rmSync(dir, RM_TREE);
-  } catch {
-    // Still held by a program: making the copy says so in its own words.
-  }
-}
-
-async function saveWork(w: Worktree, title: string, who: () => Promise<CommitPerson>): Promise<boolean> {
-  if (w.inPlace || w.removed || w.merged) return false;
-  // A folder left behind without its .git isn't the copy any more: a commit there would land in your own repo.
-  if (!ownsGit(w.path)) return false;
-  return commitAll(w.path, title, who).catch(() => false);
-}
-
-/** A Fixed and left list as sent by the agent: trimmed, no empty lines, at most 12 items of 160 characters. */
-export function cleanChecklist(items: unknown): ChecklistItem[] {
-  if (!Array.isArray(items)) return [];
-  return items
-    .map((x) => ({ text: String(x?.text || '').replace(/\s+/g, ' ').trim().slice(0, 160), done: x?.done === true }))
-    .filter((x) => x.text)
-    .slice(0, 12);
-}
-
-/** What a next step's label asks for, when the agent gave no action: merging, opening a pull request, or something else. */
-export function stepAction(label: string): 'merge' | 'open_pr' | '' {
-  if (/^(merge\b|squash\b)/i.test(label)) return 'merge';
-  if (/\b(open|make|create|raise)\b.*\b(pull request|pr)\b/i.test(label)) return 'open_pr';
-  return '';
-}
-
-/** The label names a pull request ("PR #1", "pull request #1", "#1") that is merged or closed already. */
-export function namesGonePr(label: string, prs: Pick<PullRequest, 'number' | 'state'>[]): boolean {
-  for (const m of label.matchAll(/(?:\bPRs?\s*|\bpull requests?\s*|^|\s)#(\d+)\b/gi)) {
-    const n = Number(m[1]);
-    if (prs.some((r) => r.number === n && (r.state === 'merged' || r.state === 'closed'))) return true;
-  }
-  return false;
 }

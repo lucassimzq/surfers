@@ -1016,6 +1016,8 @@ export interface Tail {
   start: number;
   /** One more part, earlier. */
   more: () => void;
+  /** Re-trims an expanded tail back to the newest part when the owner settles back at the bottom. */
+  trim: () => void;
   /** At least from this message on. */
   reach: (id: string) => void;
   /**
@@ -1085,6 +1087,14 @@ export function useTail(key: string, all: Message[], since?: number): Tail {
     before,
     start,
     more: () => move(live.current.start - TAIL_MORE),
+    trim: () => {
+      const { all, start } = live.current;
+      if (all.length - start <= TAIL_FIRST * 1.5) return;
+      const next = turnStart(all, Math.max(0, all.length - TAIL_FIRST));
+      if (next <= start) return;
+      at.current = { key: at.current.key, first: next > 0 ? all[next].id : '', hint: next, head: all[0]?.id || '' };
+      redraw((n) => n + 1);
+    },
     reach: (id) => {
       const i = placeOf(live.current.all, id);
       if (i >= 0) move(i - 20);
@@ -1134,8 +1144,8 @@ export function useShownFrom(key: string, ids: string[], box: React.RefObject<HT
   let from = firstAt >= 0 ? firstAt : Math.max(0, total - mine.tail);
   const needAt = need ? ids.indexOf(need) : -1;
   if (needAt >= 0 && needAt < from) from = Math.max(0, needAt - 10);
-  const live = useRef({ key, from, total, ids });
-  live.current = { key, from, total, ids };
+  const live = useRef({ key, from, total, ids, need });
+  live.current = { key, from, total, ids, need };
   // Draws at least the newest n items (as they are now) from now on.
   const grow = (n: number) => {
     const { key: k, ids, total, from: was } = live.current;
@@ -1145,12 +1155,39 @@ export function useShownFrom(key: string, ids: string[], box: React.RefObject<HT
   useEffect(() => {
     const el = box.current;
     if (!el) return;
+    const TRIM_OVER = FIRST_ITEMS * 3;
+    const TRIM_IDLE_MS = 1500;
+    let trimTimer = 0;
+    const clearTrim = () => {
+      if (trimTimer) {
+        window.clearTimeout(trimTimer);
+        trimTimer = 0;
+      }
+    };
+    const atBottom = () => el.scrollHeight - el.scrollTop - el.clientHeight < 24;
     const onScroll = () => {
+      clearTrim();
       const { from, total } = live.current;
-      if (el.scrollTop >= el.clientHeight * 1.5) return;
-      if (from > 0) grow(total - from + MORE_ITEMS);
-      // Everything the chat works on is drawn: it takes on an earlier part (useTail).
-      else if (tailNow.current?.start) tailNow.current.more();
+      if (el.scrollTop < el.clientHeight * 1.5) {
+        if (from > 0) grow(total - from + MORE_ITEMS);
+        // Everything the chat works on is drawn: it takes on an earlier part (useTail).
+        else if (tailNow.current?.start) tailNow.current.more();
+        return;
+      }
+      // Settled back at the very bottom after scrolling far up: release offscreen older DOM nodes cleanly.
+      if (atBottom() && total - from > TRIM_OVER) {
+        trimTimer = window.setTimeout(() => {
+          trimTimer = 0;
+          const now = live.current;
+          if (!atBottom() || now.total - now.from <= TRIM_OVER || now.need) return;
+          if (document.querySelector('.findbar') || window.getSelection()?.toString()) return;
+          setS({ key: now.key, first: '', tail: FIRST_ITEMS });
+          tailNow.current?.trim();
+          requestAnimationFrame(() => {
+            el.scrollTop = el.scrollHeight;
+          });
+        }, TRIM_IDLE_MS);
+      }
     };
     const onReveal = (e: Event) => {
       const d = (e as CustomEvent<{ root?: Element; id?: string; query?: string; more?: boolean }>).detail || {};
@@ -1187,6 +1224,7 @@ export function useShownFrom(key: string, ids: string[], box: React.RefObject<HT
     el.addEventListener('pointerdown', onPress, { passive: true });
     window.addEventListener('surfers-reveal', onReveal);
     return () => {
+      clearTrim();
       el.removeEventListener('scroll', onScroll);
       el.removeEventListener('pointerdown', onPress);
       window.removeEventListener('surfers-reveal', onReveal);
