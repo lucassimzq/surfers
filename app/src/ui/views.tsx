@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
 import type { AgentId, AgentsView, AgentView, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
 import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
@@ -77,6 +77,33 @@ const plainKept = new WeakMap<Message[], { key: string; extras: Message[]; out: 
 const madeBy = (chat: Message[]): string[] => perList(chat, 'made-by', () => [...new Set(chat.filter((m) => m.role === 'artifact' && m.taskId).map((m) => m.taskId!))]);
 
 // Memoised, with the window's stable Ctx: opening the side panel or a dialog doesn't render every message again.
+/** Leaf wrapper so streaming live-note tokens (first 160 chars) re-render only the active RunBlock, never the whole Chat/TaskPane. */
+function LiveRunBlock({ chatKey, fallback, fixed, ...props }: { chatKey: string; fallback?: string; fixed?: string } & Omit<Parameters<typeof RunBlock>[0], 'liveNote'>) {
+  const note = useLiveNote(chatKey);
+  const liveNote = fixed !== undefined ? fixed : note ? noteLine(note) : fallback;
+  return <RunBlock {...props} liveNote={liveNote} />;
+}
+
+/** Leaf wrapper so streaming live-note tokens re-render only the Activity row, never the whole Chat/TaskPane. */
+function LiveActivity({
+  chatKey,
+  liveOn,
+  prefixLabel,
+  fallbackNote,
+  fallbackLabel,
+  ...props
+}: {
+  chatKey: string;
+  liveOn: boolean;
+  prefixLabel?: string;
+  fallbackNote?: string;
+  fallbackLabel: string;
+} & Omit<Parameters<typeof Activity>[0], 'label' | 'note' | 'growing'>) {
+  const note = useLiveNote(chatKey);
+  const label = prefixLabel ?? (note ? noteLine(note) : fallbackNote ?? fallbackLabel);
+  return <Activity {...props} label={label} note={(!!fallbackNote || !!note) && !liveOn} growing={!!note && !liveOn} />;
+}
+
 export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; project: Project; newSince?: number }) {
   countDraw('chat:' + project.id);
   // Your messages on their way show at the end at once (pending-send.ts).
@@ -98,7 +125,6 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
   // The reply being written (M06), until the chat draws the message it became.
   const live = useLiveBubble(chatKey, msgs);
-  const liveNote = useLiveNote(chatKey);
   // The "N new" line sits above the first reply you hadn't seen when you opened the chat.
   // Once you write back, you have read them, so the line goes.
   const firstNewAt = newSince === undefined ? -1 : msgs.findIndex((m) => m.role === 'assistant' && m.at > newSince);
@@ -154,7 +180,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} onContinue={m.resume && m.id === resumeId && !project.leadBusy ? () => void ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text: 'Continue where you left off.' })) : undefined} />;
-    if (m.role === 'run') return m.run ? <RunBlock key={m.id} run={m.run} project={project} liveNote={m.run.live ? (liveNote ? noteLine(liveNote) : prog.live ? noteLine(prog.live.text) : undefined) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : null;
+    if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} project={project} fallback={prog.live ? noteLine(prog.live.text) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} run={m.run} project={project} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
     if (m.role === 'memory') return m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
     if (m.role === 'data') return m.dataChange ? <DataLine key={m.id} ctx={ctx} m={m} fresh={!!fresh(m.id)} /> : null;
@@ -220,7 +246,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.role === 'talk') return [...base, project, crewFaces];
     if (m.role === 'run') {
       const n = prog.notes.get(m.id);
-      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? liveNote : '', m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', ownFace];
+      return [...base, n?.length, n?.[n.length - 1], m.run?.live ? prog.live?.id : '', m.run?.live ? prog.live?.text : '', ownFace];
     }
     if (m.role === 'artifact') return [...base, arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id)];
     if (m.role === 'assistant') {
@@ -260,13 +286,15 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           }).flat()}
           {live.on && <LiveReply chatKey={chatKey} />}
           {working && (
-            <Activity
+            <LiveActivity
+              chatKey={chatKey}
+              liveOn={live.on}
+              prefixLabel={liveLabel(live, prog.live)}
+              fallbackNote={prog.live ? noteLine(prog.live.text) : undefined}
+              fallbackLabel={project.leadStep || 'Thinking'}
               project={project}
               agent={project.agent || 'claude'}
               health={project.leadHealth}
-              label={liveLabel(live, prog.live) ?? (liveNote ? noteLine(liveNote) : prog.live ? noteLine(prog.live.text) : project.leadStep || 'Thinking')}
-              note={(!!prog.live || !!liveNote) && !live.on}
-              growing={!!liveNote && !live.on}
               onRetry={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/retry`))}
               onSwitch={(a) => void switchTo(ctx, project, a)}
             />
@@ -1633,7 +1661,6 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
   // The reply being written (M06), until the chat draws the message it became.
   const writing = useLiveBubble('task:' + taskId, msgs);
-  const writingNote = useLiveNote('task:' + taskId);
   const lastReply = lastReplyId(msgs);
   const { box, away, jumpToBottom } = useStickToBottom(taskId, lastSentId(msgs), '', !!t?.busy);
   useScrollbarWidth(box);
@@ -1653,7 +1680,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? writingNote : '', m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1682,7 +1709,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? <RunBlock key={m.id} run={m.run} project={project} waiting={!!t.question} liveNote={m.run.live ? (t.question ? 'Waiting for your answer' : stepInRun ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : undefined)) : undefined} notes={prog.notes.get(m.id)} /> : null
+                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} project={project} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} run={m.run} project={project} waiting={!!t.question} notes={prog.notes.get(m.id)} />) : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
@@ -1708,13 +1735,15 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             {reviewsInThread(t) && !answeredSince(t, msgs) && (t.status === 'ready' || t.status === 'done') && t.report && <TaskReport ctx={ctx} task={t} />}
             {writing.on && <LiveReply chatKey={'task:' + t.id} />}
             {live && (!writing.on || (t.liveHealth && t.liveHealth.phase !== 'active')) && (
-              <Activity
+              <LiveActivity
+                chatKey={'task:' + taskId}
+                liveOn={writing.on}
+                prefixLabel={t.appStep ? t.appStep + '…' : liveLabel(writing, prog.live)}
+                fallbackNote={prog.live ? noteLine(prog.live.text) : undefined}
+                fallbackLabel="Thinking"
                 project={project}
                 agent={t.agent || 'claude'}
                 health={t.liveHealth}
-                label={t.appStep ? t.appStep + '…' : liveLabel(writing, prog.live) ?? (writingNote ? noteLine(writingNote) : prog.live ? noteLine(prog.live.text) : 'Thinking')}
-                note={(!!prog.live || !!writingNote) && !writing.on}
-                growing={!!writingNote && !writing.on}
                 onRetry={() => void ctx.run(() => api('POST', `/api/tasks/${t.id}/retry`))}
                 onSwitch={(a) => void ctx.run(async () => {
                   await api('PATCH', `/api/tasks/${t.id}`, { agent: a });
@@ -1790,6 +1819,12 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
   const t = ctx.snap.tasks.find((x) => x.id === taskId);
   const project = t ? ctx.snap.projects.find((p) => p.id === t.projectId) : undefined;
   const showComputer = !!(computer && project);
+  const onComputerRef = useRef(onComputer);
+  onComputerRef.current = onComputer;
+  const openTaskComputer = useCallback(() => {
+    closeArtifactFor('task:' + taskId);
+    onComputerRef.current?.(true);
+  }, [taskId]);
   useEffect(() => () => closeArtifactFor('task:' + taskId), [taskId]);
   useEscape(showComputer, () => {
     onComputer?.(false);
@@ -1849,7 +1884,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
       {showComputer ? (
         <PanelComputer ctx={ctx} bot={project} tasks={[t]} onLarge={onLargeComputer} />
       ) : (
-        <TaskPane ctx={stable} taskId={t.id} onComputer={project?.computer ? () => (closeArtifactFor('task:' + t.id), onComputer?.(true)) : undefined} />
+        <TaskPane ctx={stable} taskId={t.id} onComputer={project?.computer ? openTaskComputer : undefined} />
       )}
       </aside>
     </>
@@ -2278,7 +2313,7 @@ function ColHead({ c, n, as: Tag }: { c: TaskStatus; n: number; as: 'h2' | 'h3' 
 
 /** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. The sidebar's task rows use it too. */
 export function CardMeta({ ctx, t, now, prIcon }: { ctx: Ctx; t: Task; now: number; prIcon?: boolean }) {
-  const m = taskMeta(t, { prs: ctx.snap.prs, msgs: ctx.snap.messages, now });
+  const m = taskMeta(t, { prs: ctx.snap.prs, msgs: taskMessages(ctx.snap.messages, t.id), now });
   if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{prIcon && <Icon name="git-pull-request" size={12} className="bpr-ic" />}{m.pr.text}</span>;
   if (m.icon) return <span className="bmeta" data-tip={m.tip} aria-label={m.tip + ' · ' + m.text}><Icon name={m.icon} size={13} className={'bmeta-ic ic-' + m.icon} /><span className="bmeta-t">{m.text}</span></span>;
   return <span className="bmeta" title={m.text}>{m.text}</span>;
@@ -2297,14 +2332,31 @@ function useColumns(ctx: Ctx, project: Project) {
   return { tasks, cols, now, showAll: () => setAll(true) };
 }
 
-/** The time now, updated each minute, for "· 12m" on working cards. */
+let minuteVal = Date.now();
+const minuteSubs = new Set<() => void>();
+let minuteTimer: ReturnType<typeof setInterval> | null = null;
+function subMinute(fn: () => void) {
+  minuteSubs.add(fn);
+  if (!minuteTimer) {
+    minuteVal = Date.now();
+    minuteTimer = setInterval(() => {
+      minuteVal = Date.now();
+      for (const s of minuteSubs) s();
+    }, 60_000);
+  }
+  return () => {
+    minuteSubs.delete(fn);
+    if (!minuteSubs.size && minuteTimer) {
+      clearInterval(minuteTimer);
+      minuteTimer = null;
+    }
+  };
+}
+const getMinute = () => minuteVal;
+
+/** The time now, updated each minute via one shared timer across the app, for "· 12m" on working cards. */
 export function useMinute() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(id);
-  }, []);
-  return now;
+  return useSyncExternalStore(subMinute, getMinute, getMinute);
 }
 
 export function Board({ ctx, project }: { ctx: Ctx; project: Project }) {

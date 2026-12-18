@@ -16,36 +16,34 @@ const value = z.union([z.string(), z.number(), z.boolean(), z.array(z.string()),
 
 /** The ask_form tool's input. Descriptions are what the agent reads. */
 export const formShape = {
-  title: z.string().describe('What the form is for, in a few words, like "A few details before I fill the forms"'),
-  intro: z.string().optional().describe('Optional one sentence shown under the title'),
+  title: z.string().describe('Short form title'),
+  intro: z.string().optional().describe('Optional one-line intro'),
   sections: z
     .array(
       z.object({
-        title: z.string().describe('Short group name, like "Contact" or "Pay and timing". Each section is one step the owner pages through.'),
+        title: z.string().describe('Section step title'),
         questions: z.array(
           z.object({
-            id: z.string().describe('Short unique key, like "phone". The answer comes back under it.'),
-            label: z.string().describe('The question as a short label, like "Phone number"'),
-            type: z.enum(FORM_FIELDS).describe(
-              'text: one line. long: a paragraph. choice: pick one of options. multi: pick any of options. yesno. number. money: an amount or range in currency. phone. address: street, city, state, postcode. duration: a number of days, weeks or months. date.',
-            ),
-            help: z.string().optional().describe('One short line: why you ask, or the format you need'),
-            options: z.array(z.string()).optional().describe('choice and multi only'),
-            other: z.boolean().optional().describe('choice and multi: also offer "Other" with a text box'),
-            recommended: z.string().optional().describe('choice: the option you recommend'),
-            guess: value.optional().describe('Your guess, only when you have real grounds (something the owner said or a file you read). Never invent personal facts. Shape follows the type: string, string[] for multi, boolean for yesno, number, {min,max} for money, {amount,unit} for duration, {street,city,state,postcode} for address.'),
-            guess_source: z.string().optional().describe('Where the guess came from, like "from your CV". Required with guess.'),
-            suggestions: z.array(z.object({ label: z.string(), value })).max(4).optional().describe('Tap-to-fill values for things you should not guess, like a posted pay band'),
+            id: z.string().describe('Unique key (answers return under it)'),
+            label: z.string().describe('Short question label'),
+            type: z.enum(FORM_FIELDS).describe('text|long|choice|multi|yesno|number|money|phone|address|duration|date'),
+            help: z.string().optional().describe('Short helper line'),
+            options: z.array(z.string()).optional().describe('choice/multi options'),
+            other: z.boolean().optional().describe('choice/multi: add "Other" text input'),
+            recommended: z.string().optional().describe('choice: recommended option'),
+            guess: value.optional().describe('Pre-fill only from real evidence (never invent); matches type shape'),
+            guess_source: z.string().optional().describe('Source of guess (required with guess)'),
+            suggestions: z.array(z.object({ label: z.string(), value })).max(4).optional().describe('Tap-to-fill suggestions'),
             optional: z.boolean().optional(),
-            prefer_not: z.boolean().optional().describe('Offer "Prefer not to say". Only where declining is reasonable, like pronouns or current salary.'),
-            currency: z.string().optional().describe('money: currency code, like NZD'),
-            per: z.enum(['year', 'month', 'either']).optional().describe('money: per year, per month, or let the owner pick'),
-            followup: z.string().optional().describe('yesno: a question shown in a text box when the answer is Yes, like "Who, and where?"'),
+            prefer_not: z.boolean().optional().describe('Offer "Prefer not to say"'),
+            currency: z.string().optional().describe('money: ISO currency code'),
+            per: z.enum(['year', 'month', 'either']).optional().describe('money period'),
+            followup: z.string().optional().describe('yesno: follow-up text prompt when Yes'),
           }),
         ),
       }),
     )
-    .describe('Two to six questions per section'),
+    .describe('2–6 questions per section'),
 };
 
 type RawSpec = z.infer<z.ZodObject<typeof formShape>>;

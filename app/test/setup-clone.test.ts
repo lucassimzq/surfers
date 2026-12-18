@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startApp } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { cloneNodeModules, installedMatches } from '../src/server/worktree-setup';
+import { cloneMatchingDirs, cloneNodeModules, installedMatches } from '../src/server/worktree-setup';
 
 /*
  * A new task copy that only needs npm ci gets node_modules cloned from your folder (APFS copy-on-write) when the
@@ -86,6 +86,11 @@ describe.skipIf(process.platform !== 'darwin')('cloneNodeModules', () => {
     fs.writeFileSync(path.join(dest, 'relay', 'package-lock.json'), '{}');
     expect(await cloneNodeModules(repo, dest, cmd)).toBeNull();
     expect(fs.existsSync(path.join(dest, 'app', 'node_modules'))).toBe(false);
+    // Partial cloning clones matching sibling folders (app) and leaves only the changed folder (relay) for npm ci.
+    const partial = await cloneMatchingDirs(repo, dest, cmd);
+    expect(partial).toMatchObject({ cloned: ['app'], remainingCommand: '(cd relay && npm ci)' });
+    expect(fs.existsSync(path.join(dest, 'app', 'node_modules', 'left-pad', 'index.js'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'relay', 'node_modules'))).toBe(false);
   });
 
   it('runs npm ci in an npm workspaces repo, whose packages have node_modules of their own (review)', async () => {

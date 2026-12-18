@@ -80,12 +80,30 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   const projects = new Map(data.projects.map((p) => [p.id, p]));
   const routines = new Map((data.routines || []).map((r) => [r.id, r]));
   const forms = new Map<string, Message>();
+  const openLeadForms = new Map<string, Message[]>();
+  const leadSignIn = new Map<string, Message>();
   // Per chat, the last message from you or the agent: a reply ending in a choice card needs you until you write.
   const last = new Map<string, Message>();
   for (const m of data.messages) {
     // Progress notes and quiet replies never notify: only the answer counts as the agent's last word.
     if (m.role === 'user' || (m.role === 'assistant' && !m.progress && !m.quiet)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
-    if (m.role === 'form') forms.set(m.id, m);
+    if (m.role === 'form') {
+      forms.set(m.id, m);
+      if (!m.taskId && m.form?.status === 'open') {
+        const list = openLeadForms.get(m.projectId);
+        if (list) list.push(m);
+        else openLeadForms.set(m.projectId, [m]);
+      }
+    }
+    if (!m.taskId && m.blocked?.why === 'signin' && !leadSignIn.has(m.projectId)) leadSignIn.set(m.projectId, m);
+  }
+  const lateJobsByTask = new Map<string, NonNullable<Snapshot['jobs']>>();
+  for (const j of data.jobs || []) {
+    if (j.status === 'running' && j.lateToldAt) {
+      const list = lateJobsByTask.get(j.taskId);
+      if (list) list.push(j);
+      else lateJobsByTask.set(j.taskId, [j]);
+    }
   }
   const base = (p: Project) => ({ projectId: p.id, projectName: p.name, sender: { name: p.name, avatar: avatarOf(p) } });
 
@@ -107,9 +125,9 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
     // Its AI has said nothing for ten minutes and no command is running: it may never answer. Retry or stop it.
     if (t.liveHealth?.long && !q) out.push({ ...task, key: `stalled:${t.id}:${t.liveHealth.since}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: no response for 10 minutes. Retry it or stop it.' });
     // A background job ran past its limit: the task was asked to look, and you hear of it once, until you open the task.
-    for (const j of data.jobs || []) {
-      if (j.taskId === t.id && j.status === 'running' && j.lateToldAt && (t.seenAt ?? 0) < j.lateToldAt) {
-        out.push({ ...task, key: `job:${j.id}:late`, kind: 'needs', category: 'NEEDS', body: 'Still running after ' + hours(j.lateToldAt - j.startedAt) + ': ' + shorten(j.label, 80) });
+    for (const j of lateJobsByTask.get(t.id) || []) {
+      if ((t.seenAt ?? 0) < j.lateToldAt!) {
+        out.push({ ...task, key: `job:${j.id}:late`, kind: 'needs', category: 'NEEDS', body: 'Still running after ' + hours(j.lateToldAt! - j.startedAt) + ': ' + shorten(j.label, 80) });
       }
     }
     const routine = t.routineId ? routines.get(t.routineId) : undefined;
@@ -142,10 +160,10 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
 
   for (const p of data.projects) {
     const lead = { ...base(p), title: p.name, chat: 'p:' + p.id };
-    const open = data.messages.filter((m) => m.role === 'form' && m.projectId === p.id && !m.taskId && m.form?.status === 'open');
+    const open = openLeadForms.get(p.id) || [];
     for (const m of open) out.push({ ...lead, key: `needs:form:${m.id}`, kind: 'needs', category: 'NEEDS', askId: m.id, body: 'Needs you: ' + shorten(m.form!.spec.title) });
     // Its AI's sign-in expired: your message waits for you to sign in again. Once per card, not per message.
-    const signIn = data.messages.find((x) => x.projectId === p.id && !x.taskId && x.blocked?.why === 'signin');
+    const signIn = leadSignIn.get(p.id);
     if (signIn) out.push({ ...lead, key: `needs:signin:${signIn.id}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: ' + shorten(signIn.text) });
     if (p.leadHealth?.long) out.push({ ...lead, key: `stalled:${p.id}:${p.leadHealth.since}`, kind: 'needs', category: 'NEEDS', body: 'Needs you: no response for 10 minutes. Retry it or stop it.' });
     const m = last.get('p:' + p.id);

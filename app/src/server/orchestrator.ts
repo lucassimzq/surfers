@@ -32,10 +32,10 @@ import os from 'node:os';
 import { isWin, linkDir, realPath, RM_TREE, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
 import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, copyChanges, workingChanges, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, fileDiff, folderMB, folderState, forkPoint, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, pushedBranches, worktreeBranches, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
-import { cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
+import { cloneMatchingDirs, cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, rollupChecks, type HostApi, type MergeMethod } from './hosts.js';
-import { type GhRun, ghFetch, ghToken } from './gh-cli.js';
-import { cleanCommitAs, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
+import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.js';
+import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, coordSystem, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { ALL_NOTE, MORE_STEPS, sharedNote, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
 import { hasDirectChat } from '../shared/active-chats.js';
@@ -840,10 +840,12 @@ export class Orchestrator {
       const until = this.usage?.limited(p.agent || 'claude');
       if (until && !this.waitingIn(p.id).length) {
         msg.waiting = true;
+        this.mayHaveWaiting = true;
         return this.block(p, { agent: p.agent || 'claude', why: 'limit', resetAt: until });
       }
       if (this.waitingIn(p.id).length || !(await this.canRun(p))) {
         msg.waiting = true;
+        this.mayHaveWaiting = true;
         this.store.changed();
         if (await this.canRun(p)) return this.release(p);
         return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
@@ -854,8 +856,14 @@ export class Orchestrator {
 
   // ---------- messages waiting for an AI ----------
 
+  /** False once a pass confirms no project has waiting messages or held handoffs; avoids O(P*M) scans every 3s while idle. */
+  private mayHaveWaiting = true;
+  /** Cached realPath() lookups for touchesYourFolder so every Bash call doesn't hit fs.realpathSync repeatedly. */
+  private realPathCache = new Map<string, string>();
+
   /** Your lead-chat messages kept because the project's AI couldn't take them yet, oldest first. */
   private waitingIn(projectId: string): Message[] {
+    if (!this.mayHaveWaiting) return [];
     return this.data.messages.filter((m) => m.projectId === projectId && !m.taskId && m.role === 'user' && m.waiting);
   }
 
@@ -878,6 +886,7 @@ export class Orchestrator {
    * The chat offers the AIs you have connected, and sends the message by itself once one can take it.
    */
   private block(p: Project, b: AgentBlock) {
+    this.mayHaveWaiting = true;
     this.data.messages = this.data.messages.filter((m) => !(m.projectId === p.id && !m.taskId && m.blocked));
     const name = AGENTS[b.agent].label;
     // Requests tasks passed on wait with it: the card says so, and each task's 'Passed to …' line shows the wait.
@@ -989,8 +998,17 @@ export class Orchestrator {
    * or its plan limit ended. Cheap when nothing waits; main calls it when agents change and every few seconds.
    */
   async checkWaiting(): Promise<void> {
+    if (!this.mayHaveWaiting) return;
+    // Build waiting projects in one O(M) pass instead of O(P*M) per-project filters every 3 seconds.
+    const waitingByProject = new Set<string>();
+    for (const m of this.data.messages) {
+      if (m.waiting && !m.taskId && m.role === 'user') waitingByProject.add(m.projectId);
+    }
+    let anyWaiting = waitingByProject.size > 0;
     for (const p of this.data.projects) {
-      if ((!this.waitingIn(p.id).length && !p.heldHandoffs?.length) || this.leadRunning(p)) continue;
+      const hasHeld = !!p.heldHandoffs?.length;
+      if (hasHeld) anyWaiting = true;
+      if ((!waitingByProject.has(p.id) && !hasHeld) || this.leadRunning(p)) continue;
       const b = this.leadBlocked(p);
       const agent = p.agent || 'claude';
       // Requests waiting with no card (an older build, or the card went): say why again instead of sending into the wall.
@@ -1010,6 +1028,7 @@ export class Orchestrator {
         if (this.waitingIn(p.id).length || p.heldHandoffs?.length) await this.release(p);
       });
     }
+    if (!anyWaiting) this.mayHaveWaiting = false;
   }
 
   /** Try again: sends what is waiting now, or aborts a stalled lead turn and retries. */
@@ -1103,7 +1122,7 @@ export class Orchestrator {
       tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)], false), ...this.imageTools(p, { projectId: p.id }, [this.leadHome(p), ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? computerTools(computer, this.leadHome(p), [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id)]).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name)) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
-      apiKey: await this.secrets.get('claude'),
+      apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
       canUseTool: async (name, input) => {
         const priv = toolHit(name, input || {}, this.leadPrivacyScope(p));
         if (priv) return { allow: false, message: privacyRefusal(priv) + ' If the owner asked for it, start a task: it asks them first.' };
@@ -1142,7 +1161,8 @@ export class Orchestrator {
         p.leadTokens = addUse(p.leadTokens, used);
         this.usageLog.add(Date.now(), agent, p.id, undefined, used);
         p.leadSessionTokens = sessionId ? { ...total, sessionId } : undefined;
-        this.store.changed();
+        const runMsgId = this.runMessages.get(run);
+        this.store.changed({ projects: [p.id], ...(runMsgId ? { messages: [runMsgId] } : {}) });
       },
       onContext: (n) => (p.leadContext = n),
       onWindow: (n) => (p.leadModelWindow = n),
@@ -1621,24 +1641,24 @@ export class Orchestrator {
 
   private async startCopies(t: Task, p: Project, repos: Project['folders'], inPlace: boolean, branch: string): Promise<Task> {
     try {
-      for (const f of repos) {
-        if (inPlace) {
-          const st = await folderState(f.path);
-          const baseCommit = (await git(f.path, ['rev-parse', 'HEAD'])).trim();
-          t.worktrees.push({ folderPath: f.path, folderName: f.name, path: f.path, baseBranch: st.branch, baseCommit, merged: false, inPlace: true });
+      const made = await Promise.all(
+        repos.map(async (f) => {
+          if (inPlace) {
+            const [st, baseCommit] = await Promise.all([folderState(f.path), git(f.path, ['rev-parse', 'HEAD']).then((s) => s.trim())]);
+            const link = path.join(t.dir, f.name);
+            if (!fs.existsSync(link)) linkDir(f.path, link);
+            return { folderPath: f.path, folderName: f.name, path: f.path, baseBranch: st.branch, baseCommit, merged: false, inPlace: true };
+          }
+          await ensureExcluded(f.path);
+          const dest = copyPath(f.path, branch);
+          const [leftOut, base] = await Promise.all([uncommittedTop(f.path), addWorktree(f.path, dest, branch)]);
+          // The task's folder keeps one entry per repo, pointing at its copy, so the agent sees them side by side.
           const link = path.join(t.dir, f.name);
-          if (!fs.existsSync(link)) linkDir(f.path, link);
-          continue;
-        }
-        await ensureExcluded(f.path);
-        const dest = copyPath(f.path, branch);
-        const leftOut = await uncommittedTop(f.path);
-        const base = await addWorktree(f.path, dest, branch);
-        t.worktrees.push({ folderPath: f.path, folderName: f.name, path: dest, ...base, merged: false, branch, ...(leftOut.length ? { leftOut } : {}) });
-        // The task's folder keeps one entry per repo, pointing at its copy, so the agent sees them side by side.
-        const link = path.join(t.dir, f.name);
-        if (!fs.existsSync(link)) linkDir(dest, link);
-      }
+          if (!fs.existsSync(link)) linkDir(dest, link);
+          return { folderPath: f.path, folderName: f.name, path: dest, ...base, merged: false, branch, ...(leftOut.length ? { leftOut } : {}) };
+        }),
+      );
+      t.worktrees.push(...made);
     } catch (e) {
       this.setQuestion(t, { kind: 'error', text: 'Could not make its own copy: ' + (e as Error).message, options: [] });
       this.store.changed();
@@ -1695,39 +1715,54 @@ export class Orchestrator {
 
   /** Copies git-ignored files (like .env) into each new copy and runs the project's setup command there. */
   private async prepareCopies(t: Task) {
+    if (t.readOnly) return;
     const p = this.store.project(t.projectId);
     const list = t.worktrees.filter((w) => !w.inPlace && !w.removed);
     if (!list.length) return;
     t.setup = [];
-    for (const w of list) {
-      const patterns = p.copyFiles ?? (await ignoredEnvFiles(w.folderPath));
-      let copied: string[] = [];
-      try {
-        copied = copyInto(w.folderPath, w.path, patterns);
-      } catch {
-        /* a file that can't be read stays out */
-      }
-      const command = (p.setup?.[w.folderPath] ?? guessSetup(w.folderPath)).trim();
-      const entry = { folderName: w.folderName, copied, ...(command ? { command, running: true } : {}) };
-      t.setup.push(entry);
-      if (!command) continue;
-      t.line = 'Setting up its copy: ' + command;
-      this.store.changed();
-      // npm ci with your folder's lock and a node_modules that matches it: cloned instead (copy-on-write, under a second).
-      const cloned = await cloneNodeModules(w.folderPath, w.path, command).catch(() => null);
-      if (cloned) {
-        Object.assign(entry, { running: false, ok: true, seconds: Math.round(cloned.seconds), cloned: true });
-        this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Set up ${w.folderName} without running ${command}: copied node_modules from your folder, whose lock file is the same (${cloned.seconds} s)` });
-        continue;
-      }
-      const abort = new AbortController();
-      this.aborts.set('task:' + t.id, abort);
-      const r = await runSetup(command, w.path, abort.signal);
+    const abort = new AbortController();
+    this.aborts.set('task:' + t.id, abort);
+    try {
+      await Promise.all(
+        list.map(async (w) => {
+          const patterns = p.copyFiles ?? (await ignoredEnvFiles(w.folderPath));
+          let copied: string[] = [];
+          try {
+            copied = copyInto(w.folderPath, w.path, patterns);
+          } catch {
+            /* a file that can't be read stays out */
+          }
+          const command = (p.setup?.[w.folderPath] ?? guessSetup(w.folderPath)).trim();
+          const entry = { folderName: w.folderName, copied, ...(command ? { command, running: true } : {}) };
+          t.setup!.push(entry);
+          if (!command) return;
+          t.line = 'Setting up its copy: ' + command;
+          this.store.changed({ tasks: [t.id] });
+          // npm ci with your folder's lock and a node_modules that matches it: cloned instead (copy-on-write, under a second).
+          const cloned = await cloneNodeModules(w.folderPath, w.path, command).catch(() => null);
+          if (cloned) {
+            Object.assign(entry, { running: false, ok: true, seconds: Math.round(cloned.seconds), cloned: true });
+            this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Set up ${w.folderName} without running ${command}: copied node_modules from your folder, whose lock file is the same (${cloned.seconds} s)` });
+            return;
+          }
+          // Multi-folder repos: clone whichever sibling folders match and only run npm ci in the rest.
+          const partial = await cloneMatchingDirs(w.folderPath, w.path, command).catch(() => null);
+          const runCmd = partial ? partial.remainingCommand : command;
+          if (!runCmd && partial) {
+            Object.assign(entry, { running: false, ok: true, seconds: Math.round(partial.seconds), cloned: true });
+            this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Set up ${w.folderName} without running ${command}: copied node_modules from your folder (${partial.seconds} s)` });
+            return;
+          }
+          const r = await runSetup(runCmd, w.path, abort.signal);
+          Object.assign(entry, { running: false, ok: r.ok, seconds: r.seconds, ...(r.output ? { output: r.output } : {}) });
+          const note = partial ? ` (cloned ${partial.cloned.join(', ')})` : '';
+          this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: r.ok ? `Ran the setup command in ${w.folderName}: ${runCmd}${note} (${duration(r.seconds)})` : `The setup command failed in ${w.folderName}: ${runCmd}. The task was told.` });
+        }),
+      );
+    } finally {
       this.aborts.delete('task:' + t.id);
-      Object.assign(entry, { running: false, ok: r.ok, seconds: r.seconds, ...(r.output ? { output: r.output } : {}) });
-      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: r.ok ? `Ran the setup command in ${w.folderName}: ${command} (${duration(r.seconds)})` : `The setup command failed in ${w.folderName}: ${command}. The task was told.` });
     }
-    this.store.changed();
+    this.store.changed({ tasks: [t.id] });
   }
 
   /** Every place a task may change files: its own folder and its copies (or your folders, for a task working straight in them). */
@@ -1787,9 +1822,17 @@ export class Orchestrator {
     const home = os.homedir();
     const forms = (x: string) => {
       const out = new Set([x]);
-      try {
-        out.add(realPath(x));
-      } catch {}
+      let real = this.realPathCache.get(x);
+      if (real === undefined) {
+        try {
+          real = realPath(x);
+          if (this.realPathCache.size > 500) this.realPathCache.clear();
+          this.realPathCache.set(x, real);
+        } catch {
+          real = '';
+        }
+      }
+      if (real) out.add(real);
       for (const v of [...out]) if (home && v.startsWith(home + path.sep)) (out.add('~' + v.slice(home.length)), out.add('~' + v.slice(home.length).split(path.sep).join('/')));
       // Windows: the same folder is also written C:/Users/me/repo and, in Git Bash, /c/Users/me/repo.
       if (isWin) for (const v of [...out]) for (const w of winSpellings(v)) out.add(w);
@@ -1912,7 +1955,7 @@ export class Orchestrator {
       ],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'task')) || {},
-      apiKey: await this.secrets.get('claude'),
+      apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
       canUseTool: (name, input) => this.taskPermission(t, name, input),
       permissionMode: p.commands === 'auto' ? 'auto' : 'default',
       preCheck: (name, input) => this.taskRule(t, name, input),
@@ -1955,7 +1998,8 @@ export class Orchestrator {
         t.tokens = addUse(t.tokens, used);
         this.usageLog.add(Date.now(), agent, t.projectId, t.id, used);
         t.sessionTokens = sessionId ? { ...total, sessionId } : undefined;
-        this.store.changed();
+        const runMsgId = this.runMessages.get(run);
+        this.store.changed({ tasks: [t.id], ...(runMsgId ? { messages: [runMsgId] } : {}) });
       },
       onContext: (n) => (t.context = n),
       onWindow: (n) => (t.modelWindow = n),
@@ -2724,13 +2768,20 @@ export class Orchestrator {
     const before = t.readyAt;
     let files = 0;
     const changed: { w: Worktree; files: ReviewFile[] }[] = [];
+    const changedByWorktree = new Map<Worktree, ReviewFile[]>();
     // Each part of settling shows as the task's live line, so you see what the app does before it says Ready.
     const repos = t.worktrees.some((w) => !w.inPlace && !w.removed);
     const step = <T,>(words: string, work: () => Promise<T>) => (repos ? this.appStep(t, words, work) : work());
     await step('Saving the work', async () => {
-      for (const w of t.worktrees) {
-        await saveWork(w, t.title, () => this.whoOf(t.projectId));
-        const list = await changedFiles(w).catch(() => []);
+      const results = await Promise.all(
+        t.worktrees.map(async (w) => {
+          await saveWork(w, t.title, () => this.whoOf(t.projectId));
+          const list = await changedFiles(w).catch(() => []);
+          return { w, list };
+        }),
+      );
+      for (const { w, list } of results) {
+        changedByWorktree.set(w, list);
         files += list.length;
         if (list.length) changed.push({ w, files: list });
       }
@@ -2758,7 +2809,7 @@ export class Orchestrator {
       files = 0;
     }
     t.hasChanges = files > 0 || hasPr;
-    const left = outputs ? { prs: [], repos: [] } : await step(t.status === 'ready' || t.status === 'done' ? 'Wrapping up' : 'Marking it ready', () => this.unmerged(t));
+    const left = outputs ? { prs: [], repos: [] } : await step(t.status === 'ready' || t.status === 'done' ? 'Wrapping up' : 'Marking it ready', () => this.unmerged(t, false, changedByWorktree));
     const toMerge = left.prs.length > 0 || left.repos.length > 0;
     const made = writtenFiles(t);
     // Nothing to merge, but not finished for the owner either: files it made for them to look at or keep, or work
@@ -2813,7 +2864,7 @@ export class Orchestrator {
    * closedDrops, a repo whose pull request was closed counts as dropped. A task working straight in your folder has
    * its changes there already.
    */
-  private async unmerged(t: Task, closedDrops = false): Promise<{ prs: PullRequest[]; repos: Worktree[] }> {
+  private async unmerged(t: Task, closedDrops = false, precomputed?: Map<Worktree, ReviewFile[]>): Promise<{ prs: PullRequest[]; repos: Worktree[] }> {
     const prs = this.prsOf(t);
     const open = prs.filter((r) => r.state === 'open' || r.state === 'untracked');
     const repos: Worktree[] = [];
@@ -2821,7 +2872,8 @@ export class Orchestrator {
       if (w.merged || w.inPlace) continue;
       const branch = await this.branchOf(t, w);
       if (prs.some((r) => r.folderName === w.folderName && (!r.branch || r.branch === branch) && (r.state !== 'closed' || closedDrops))) continue;
-      if ((await changedFiles(w).catch(() => [])).length) repos.push(w);
+      const list = precomputed?.get(w) ?? (await changedFiles(w).catch(() => []));
+      if (list.length) repos.push(w);
     }
     return { prs: open, repos };
   }
@@ -3995,13 +4047,14 @@ export class Orchestrator {
       // A task can open more than one pull request from the same repo, one per branch it pushed. Track each of them.
       // One pushed but never opened by the app (untracked) is looked for too: the agent may have opened, even merged, it with gh.
       const known = (branch: string) => this.ignoredPr(p.id, w.folderName, { branch }) || this.prsOf(t).some((r) => r.folderName === w.folderName && r.branch === branch && r.state !== 'closed' && r.state !== 'untracked');
+      // Branches the copy is on now (and pushes to): fetched once and shared by worktreeBranches and cross-task tracking.
+      const now = w.removed ? [] : await pushedBranches(w.path);
       // Your own folder (same-folder tasks) has your whole history, so only its pushed branch counts there.
-      const branches = [...new Set(w.inPlace ? [...(await pushedBranches(w.path)), t.branch] : await worktreeBranches(w.path, [t.branch, w.branch || t.branch]))].filter((b) => b && b !== w.baseBranch && !known(b));
+      const branches = [...new Set(w.inPlace ? [...now, t.branch] : await worktreeBranches(w.path, [t.branch, w.branch || t.branch], now))].filter((b) => b && b !== w.baseBranch && !known(b));
       if (!branches.length) continue;
       const api = await this.host(folder).catch(() => undefined);
       if (!api) continue;
-      // Branches the copy is on now (and pushes to): only these make another task's pull request this one's too.
-      const now = w.inPlace || w.removed ? [] : await pushedBranches(w.path);
+      const trackNow = w.inPlace ? [] : now;
       for (const branch of branches) {
         const found = await api.findPr(folder, branch).catch(() => undefined);
         if (!found || this.ignoredPr(p.id, w.folderName, found)) continue;
@@ -4015,7 +4068,7 @@ export class Orchestrator {
         if (found.state === 'closed') continue;
         const had = this.data.prs.find((r) => r.projectId === p.id && r.folderName === w.folderName && r.number === found.number);
         if (had) {
-          if (prOfTask(had, t.id) || !now.includes(branch)) continue;
+          if (prOfTask(had, t.id) || !trackNow.includes(branch)) continue;
           had.alsoTasks = [...(had.alsoTasks || []), t.id];
           const owner = this.data.tasks.find((x) => x.id === had.taskId);
           this.addMessage({ projectId: p.id, taskId: t.id, role: 'system', text: `Found pull request #${found.number} for ${branch}${owner ? `, opened by "${owner.title}"` : ''}. Tracking it here too.` });
@@ -4665,7 +4718,7 @@ export class Orchestrator {
     if (this.meCache && Date.now() - this.meCache.at < 600_000) return this.meCache.me;
     let me: GitHubMe | undefined;
     // The fake engine (demo and tests) never calls GitHub.
-    if (this.gh && this.engine.kind !== 'fake') me = await new GitHub('gh', ghFetch(this.gh)).me().catch(() => undefined);
+    if (this.gh && this.engine.kind !== 'fake') me = await new GitHub('gh', isRealGh(this.gh) ? ghPooledFetch(this.gh, this.fx) : ghFetch(this.gh)).me().catch(() => undefined);
     this.meCache = { at: Date.now(), me };
     return me;
   }
@@ -4705,7 +4758,8 @@ export class Orchestrator {
     if (v.use === 'git') delete p.commitAs;
     else p.commitAs = v;
     delete p.commitRefused;
-    this.store.changed();
+    clearGitPersonCache();
+    this.store.changed({ projects: [p.id] });
     return this.commitAsView(projectId);
   }
 
@@ -5429,10 +5483,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       const until = this.usage?.limited(p.agent || 'claude');
       if (until && !this.waitingIn(p.id).length) {
         for (const m of msgs) m.waiting = true;
+        this.mayHaveWaiting = true;
         return this.block(p, { agent: p.agent || 'claude', why: 'limit', resetAt: until });
       }
       if (this.waitingIn(p.id).length || !(await this.canRun(p))) {
         for (const m of msgs) m.waiting = true;
+        this.mayHaveWaiting = true;
         this.store.changed();
         if (await this.canRun(p)) return this.release(p);
         return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
@@ -6788,7 +6844,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     // You wrote while the agent is still at work (an answer to its question, say): its live steps move
     // below your message and carry on there, so what it does next reads in order.
     if (m.role === 'user') {
-      const i = this.data.messages.findIndex((x) => x.role === 'run' && x.run?.live && x.projectId === m.projectId && x.taskId === m.taskId);
+      let i = -1;
+      for (let k = this.data.messages.length - 1; k >= 0; k--) {
+        const x = this.data.messages[k];
+        if (x.role === 'run' && x.run?.live && x.projectId === m.projectId && x.taskId === m.taskId) {
+          i = k;
+          break;
+        }
+      }
       if (i >= 0) {
         const [live] = this.data.messages.splice(i, 1);
         this.data.messages.push(msg, live);
@@ -6801,8 +6864,16 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     // form) goes above its live run, so the run stays the chat's last item. After the run, it turned on the chat's
     // second working line under the run's own, often with the same words, until the agent's next step.
     if (QUIET_ROLES.has(m.role) && !m.groupId && !m.threadId) {
-      const i = this.data.messages.findIndex((x) => x.role === 'run' && x.run?.live && x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '') && !x.groupId && !x.threadId);
-      const later = i >= 0 && this.data.messages.slice(i + 1).some((x) => x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '') && (x.role === 'user' || x.role === 'assistant'));
+      let i = -1;
+      let later = false;
+      for (let k = this.data.messages.length - 1; k >= 0; k--) {
+        const x = this.data.messages[k];
+        if (x.role === 'run' && x.run?.live && x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '') && !x.groupId && !x.threadId) {
+          i = k;
+          break;
+        }
+        if (x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '') && (x.role === 'user' || x.role === 'assistant')) later = true;
+      }
       // Words written after the run stay before what follows them: only a run that is still last is kept last.
       if (i >= 0 && !later) {
         this.data.messages.splice(i, 0, msg);
@@ -6829,8 +6900,17 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   private endRun(tracker: RunTracker, cut?: Run['cut']) {
     const id = this.runMessages.get(tracker);
     this.runMessages.delete(tracker);
-    if (!tracker.end(cut)) this.data.messages = this.data.messages.filter((m) => m.id !== id);
-    this.store.changed();
+    const keep = tracker.end(cut);
+    if (!keep && id) {
+      // Scan from the end: live runs are almost always near the tail of messages.
+      for (let i = this.data.messages.length - 1; i >= 0; i--) {
+        if (this.data.messages[i].id === id) {
+          this.data.messages.splice(i, 1);
+          break;
+        }
+      }
+    }
+    this.store.changed(id ? { messages: [id] } : undefined);
   }
 
   /** Ends the runs still going in one chat, after a turn failed in a way the turn itself could not handle. */
@@ -6905,13 +6985,14 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       if (!t) return;
       if (health) t.liveHealth = health;
       else delete t.liveHealth;
+      this.store.changed({ tasks: [t.id] });
     } else {
       const p = this.data.projects.find((x) => x.id === where.projectId);
       if (!p) return;
       if (health) p.leadHealth = health;
       else delete p.leadHealth;
+      this.store.changed({ projects: [p.id] });
     }
-    this.store.changed();
   }
 
   /**
@@ -6942,7 +7023,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
             const p = this.data.projects.find((x) => x.id === where.projectId);
             if (p && (!p.leadStep || p.leadStep === 'Thinking' || p.leadStep === 'Writing reply')) {
               p.leadStep = detail;
-              this.store.changed();
+              this.store.changed({ projects: [p.id] });
             }
           }
         };
@@ -7065,9 +7146,10 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     }
   }
 
-  /** Every run in a project with git folders commits as its Commits as: set in the environment, told in the brief, changeable by a tool. */
+  /** Every task run in a project with git folders commits as its Commits as: set in the environment, told in the brief, changeable by a tool. */
   private async withCommitAs(p: Project, req: TurnRequest): Promise<TurnRequest> {
-    if (!p.folders.some((f) => f.isGit)) return req;
+    // Leads never edit files or run git commands, so skip git config spawns, commit brief and tool injection on lead turns.
+    if (req.role === 'lead' || !p.folders.some((f) => f.isGit)) return req;
     const v = await this.commitAsView(p.id).catch(() => undefined);
     if (!v) return req;
     const who = { name: v.current.name, email: v.current.email };

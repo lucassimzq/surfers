@@ -106,6 +106,28 @@ export interface CloneResult {
   dirs: string[];
 }
 
+/** Whether a single npm folder's node_modules in `repo` can be APFS-cloned into `dest` instead of running `npm ci`. */
+function canCloneDir(repo: string, dest: string, rel: string): boolean {
+  const src = path.join(repo, rel);
+  const out = path.join(dest, rel);
+  if (!sameFile(path.join(src, 'package.json'), path.join(out, 'package.json'))) return false;
+  if (!sameFile(path.join(src, 'package-lock.json'), path.join(out, 'package-lock.json'))) return false;
+  if (fs.existsSync(path.join(out, 'node_modules'))) return false;
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'));
+    if (NPM_CI_SCRIPTS.some((k) => pkg?.scripts?.[k])) return false;
+    // Workspaces: npm ci also installs into each package's own node_modules, which a clone of the root one misses.
+    if (pkg?.workspaces) return false;
+    const lock = JSON.parse(fs.readFileSync(path.join(src, 'package-lock.json'), 'utf8'));
+    if (Object.keys(lock?.packages || {}).some((k) => k !== '' && !k.startsWith('node_modules/'))) return false;
+    const hidden = JSON.parse(fs.readFileSync(path.join(src, 'node_modules', '.package-lock.json'), 'utf8'));
+    if (!installedMatches(lock, hidden)) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 /**
  * The quick way to set up a task copy that only needs npm ci: when every folder the guessed command would install in
  * uses npm without workspaces (everything installs under its own node_modules), has the same package.json and
@@ -119,35 +141,44 @@ export async function cloneNodeModules(repo: string, dest: string, command: stri
   if (platform !== 'darwin' || !command || command !== guessSetup(repo)) return null;
   const dirs = lockDirs(repo);
   if (!dirs.length || dirs.some((d) => d.lock !== 'package-lock.json')) return null;
-  for (const { rel } of dirs) {
-    const src = path.join(repo, rel);
-    const out = path.join(dest, rel);
-    if (!sameFile(path.join(src, 'package.json'), path.join(out, 'package.json'))) return null;
-    if (!sameFile(path.join(src, 'package-lock.json'), path.join(out, 'package-lock.json'))) return null;
-    if (fs.existsSync(path.join(out, 'node_modules'))) return null;
-    try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'));
-      if (NPM_CI_SCRIPTS.some((k) => pkg?.scripts?.[k])) return null;
-      // Workspaces: npm ci also installs into each package's own node_modules, which a clone of the root one misses.
-      if (pkg?.workspaces) return null;
-      const lock = JSON.parse(fs.readFileSync(path.join(src, 'package-lock.json'), 'utf8'));
-      if (Object.keys(lock?.packages || {}).some((k) => k !== '' && !k.startsWith('node_modules/'))) return null;
-      const hidden = JSON.parse(fs.readFileSync(path.join(src, 'node_modules', '.package-lock.json'), 'utf8'));
-      if (!installedMatches(lock, hidden)) return null;
-    } catch {
-      return null;
-    }
-  }
+  for (const { rel } of dirs) if (!canCloneDir(repo, dest, rel)) return null;
   const started = Date.now();
-  const done: string[] = [];
-  for (const { rel } of dirs) {
-    if (!(await cloneTree(path.join(repo, rel, 'node_modules'), path.join(dest, rel, 'node_modules')))) {
-      for (const d of done) fs.rmSync(path.join(dest, d, 'node_modules'), RM_TREE);
-      return null;
-    }
-    done.push(rel);
+  const ok = await Promise.all(dirs.map(({ rel }) => cloneTree(path.join(repo, rel, 'node_modules'), path.join(dest, rel, 'node_modules'))));
+  if (ok.some((x) => !x)) {
+    for (let i = 0; i < dirs.length; i++) if (ok[i]) fs.rmSync(path.join(dest, dirs[i].rel, 'node_modules'), RM_TREE);
+    return null;
   }
-  return { seconds: Math.round((Date.now() - started) / 100) / 10, dirs: done };
+  return { seconds: Math.round((Date.now() - started) / 100) / 10, dirs: dirs.map((d) => d.rel) };
+}
+
+export interface PartialCloneResult {
+  seconds: number;
+  cloned: string[];
+  remainingCommand: string;
+}
+
+/**
+ * Per-folder APFS cloning for multi-folder guessed setup commands (like `(cd app && npm ci) && (cd relay && npm ci)`):
+ * clones whichever npm folders match and returns a setup command for only the remaining folders, avoiding a full
+ * reinstall of already-matching packages when one sibling folder's lock or node_modules differs.
+ */
+export async function cloneMatchingDirs(repo: string, dest: string, command: string, platform = process.platform): Promise<PartialCloneResult | null> {
+  if (platform !== 'darwin' || !command || command !== guessSetup(repo)) return null;
+  const dirs = lockDirs(repo);
+  if (dirs.length < 2) return null;
+  const eligible = dirs.filter((d) => d.lock === 'package-lock.json' && canCloneDir(repo, dest, d.rel));
+  if (!eligible.length) return null;
+  const started = Date.now();
+  const ok = await Promise.all(eligible.map(({ rel }) => cloneTree(path.join(repo, rel, 'node_modules'), path.join(dest, rel, 'node_modules'))));
+  const cloned = new Set<string>();
+  for (let i = 0; i < eligible.length; i++) if (ok[i]) cloned.add(eligible[i].rel);
+  if (!cloned.size) return null;
+  const cmdExe = isWin && !gitBash();
+  const remaining = dirs
+    .filter((d) => !cloned.has(d.rel))
+    .map(({ rel, cmd }) => (!rel ? cmd : cmdExe ? `pushd "${rel}" && ${cmd} && popd` : `(cd ${shellWord(rel)} && ${cmd})`))
+    .join(' && ');
+  return { seconds: Math.round((Date.now() - started) / 100) / 10, cloned: [...cloned], remainingCommand: remaining };
 }
 
 function shellWord(s: string): string {

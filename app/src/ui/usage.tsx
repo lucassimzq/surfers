@@ -1,15 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { AGENTS, fullestWindow, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
 import type { Ctx } from './App';
 
-/** The time now, again every 30 seconds, so a warning or limit goes away by itself when its time passes. */
+let nowVal = Date.now();
+const nowSubs = new Set<() => void>();
+let nowTimer: ReturnType<typeof setInterval> | null = null;
+function subNow(fn: () => void) {
+  nowSubs.add(fn);
+  if (!nowTimer) {
+    nowVal = Date.now();
+    nowTimer = setInterval(() => {
+      nowVal = Date.now();
+      for (const s of nowSubs) s();
+    }, 30_000);
+  }
+  return () => {
+    nowSubs.delete(fn);
+    if (!nowSubs.size && nowTimer) {
+      clearInterval(nowTimer);
+      nowTimer = null;
+    }
+  };
+}
+const getNow = () => nowVal;
+
+/** The time now, again every 30 seconds (one shared timer across the app), so a warning or limit clears itself. */
 export function useNow(): number {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, []);
-  return now;
+  return useSyncExternalStore(subNow, getNow, getNow);
 }
 
 /** A 16px ring, `ink` on `edge`: how full the window is. Never yellow, which only means needs you. */

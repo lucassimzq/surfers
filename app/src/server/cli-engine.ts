@@ -238,8 +238,16 @@ async function runWithRetry(
   return { ...res, bin };
 }
 
-/** Finds your `claude`: the usual install places first, then your login shell's PATH. Prefers runnable files over broken ones. */
-export async function findClaude(): Promise<string | undefined> {
+const CLAUDE_PATH_TTL = 5 * 60_000;
+let claudeCache: { env: string; at: number; path: string | undefined } | null = null;
+let claudeInFlight: Promise<string | undefined> | null = null;
+
+/** Clears the cached `claude` path (called after updates or spawn failures). */
+export function forgetClaude(): void {
+  claudeCache = null;
+}
+
+async function findClaudeUncached(): Promise<string | undefined> {
   let fallback: string | undefined;
   for (const c of candidates()) {
     if (!isExecutable(c)) continue;
@@ -256,6 +264,27 @@ export async function findClaude(): Promise<string | undefined> {
     fallback ||= p;
   }
   return fallback;
+}
+
+/** Finds your `claude`: the usual install places first, then your login shell's PATH. Cached for 5m; prefers runnable files over broken ones. */
+export async function findClaude(): Promise<string | undefined> {
+  const env = process.env.SURFERS_CLAUDE_PATH || '';
+  if (claudeCache && claudeCache.env === env && Date.now() - claudeCache.at < CLAUDE_PATH_TTL) {
+    if (!claudeCache.path || isExecutable(claudeCache.path)) return claudeCache.path;
+    claudeCache = null;
+  }
+  if (!claudeInFlight) {
+    claudeInFlight = findClaudeUncached()
+      .then((found) => {
+        // Don't cache misses for 5m: the user may install Claude Code moments later.
+        if (found) claudeCache = { env, at: Date.now(), path: found };
+        return found;
+      })
+      .finally(() => {
+        claudeInFlight = null;
+      });
+  }
+  return claudeInFlight;
 }
 
 /**
@@ -462,6 +491,7 @@ export async function updateClaudeCode(find = findClaude, opts: { retryDelayMs?:
     return { error: "The app can't tell how Claude Code was installed. Update it the way you installed it." };
   }
   updateCache = null;
+  forgetClaude();
   if (r.spawnError) return { error: friendlySpawnError(r.spawnError) };
   // Resolve the path fresh after the update (installers can move or replace the binary) and retry briefly if settling.
   const afterRes = await runWithRetry(find, ['--version'], { retryDelayMs: opts.retryDelayMs });
@@ -486,9 +516,26 @@ export function friendlyError(text: string): string {
   return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Claude Code stopped without saying why.';
 }
 
+/** Scoped allow rules for file tools inside a task's own writable folders, avoiding HTTP approve hops for safe worktree edits/reads. */
+function scopedToolAllows(req: TurnRequest): string[] {
+  if (req.role !== 'task' || !req.writeRoots?.length || isWin) return [];
+  const tools = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit'];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of req.writeRoots) {
+    const abs = path.resolve(raw).replace(/\/+$/, '');
+    if (!abs.startsWith('/') || abs.includes(',') || seen.has(abs)) continue;
+    seen.add(abs);
+    // Claude Code path patterns use // for filesystem-root absolute paths.
+    const pat = `/${abs}/**`;
+    for (const t of tools) out.push(`${t}(${pat})`);
+  }
+  return out;
+}
+
 /** The command line for one turn. Only documented flags; nothing that changes how Claude Code signs in. */
 export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { url: string; headers: Record<string, string> }): string[] {
-  const appTools = req.tools.map((t) => `mcp__${TOOLS_SERVER}__${t.name}`);
+  const allowed = [...req.tools.map((t) => `mcp__${TOOLS_SERVER}__${t.name}`), ...scopedToolAllows(req)];
   const args = [
     '-p',
     '--output-format', 'stream-json',
@@ -510,7 +557,7 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
   ];
   if (req.sessionId) args.push('--resume', req.sessionId);
   for (const d of req.extraDirs) args.push('--add-dir', d);
-  if (appTools.length) args.push('--allowedTools', appTools.join(','));
+  if (allowed.length) args.push('--allowedTools', allowed.join(','));
   if (req.disallowedTools?.length) args.push('--disallowedTools', req.disallowedTools.join(','));
   // Summarized thinking, shown inside the phases of a run, as with the Agent SDK. In auto mode the app's own rules
   // run first, through an HTTP hook to the turn's endpoint (turn-tools.ts).
@@ -606,6 +653,7 @@ export class CliEngine implements Engine {
         child = spawnBin(bin, args, spawnOpts);
       } catch (e) {
         if (!isRetryableSpawn(e)) return { sessionId, error: friendlySpawnError(e) };
+        forgetClaude();
         await new Promise((r) => setTimeout(r, 300));
         const fresh = (await this.find()) || bin;
         try {

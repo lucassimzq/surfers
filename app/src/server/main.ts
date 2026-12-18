@@ -799,6 +799,7 @@ export async function startApp(opts: AppOptions = {}) {
   orch.isDraining = () => daemon.isDraining();
   if (buildId || persistentDaemon) store.data.daemon = daemon.getState();
 
+  relayLink.summarySupplier = summaryOfState;
   store.onChange(() => {
     daemon.checkDrain();
     if (pending) return;
@@ -806,7 +807,7 @@ export async function startApp(opts: AppOptions = {}) {
       pending = null;
       tell('changed');
       notifier.check(store.data);
-      relayLink.pushSummary(summaryOfState());
+      if (relayLink.hasViewers()) relayLink.pushSummary(summaryOfState());
     }, 60);
   });
 

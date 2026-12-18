@@ -52,6 +52,19 @@ describe('cliArgs', () => {
     expect(a.join(' ')).not.toMatch(/api.?key|bare|oauth|token/i);
   });
 
+  it('allows file reads and edits inside task writeRoots natively to skip HTTP approve hops', () => {
+    const a = cliArgs(request({ role: 'task', writeRoots: ['/work/copy', '/scratch/t1'] }), { mcpServers: {} });
+    const allowed = a[a.indexOf('--allowedTools') + 1].split(',');
+    expect(allowed).toContain('mcp__surfers__remember');
+    if (process.platform !== 'win32') {
+      expect(allowed).toContain('Edit(//work/copy/**)');
+      expect(allowed).toContain('Write(//work/copy/**)');
+      expect(allowed).toContain('Read(//scratch/t1/**)');
+    }
+    const lead = cliArgs(request({ role: 'lead', writeRoots: ['/work/copy'] }), { mcpServers: {} });
+    expect(lead[lead.indexOf('--allowedTools') + 1]).toBe('mcp__surfers__remember');
+  });
+
   it('adds the pre-check hook only when asked', () => {
     const plain = JSON.parse(cliArgs(request(), {}).at(-1)!);
     expect(plain).toEqual({ showThinkingSummaries: true, attribution: { commit: '', pr: '' } });

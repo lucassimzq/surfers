@@ -326,7 +326,7 @@ export function GroupAppsPill({ messages, groupId, members, chatOf, open, onTogg
 }) {
   const [shown, closing] = usePresence(open, 100);
   const ids = members.map((b) => b.id).join(' ');
-  const { own, crew } = useMemo(() => groupAppList(messages, groupId, ids ? ids.split(' ') : []), [messages, groupId, ids]);
+  const { own, crew } = useMemo(() => groupAppList(appMessages(messages), groupId, ids ? ids.split(' ') : []), [messages, groupId, ids]);
   const all = [...own, ...crew.flatMap((c) => c.apps)];
   if (!all.length) return null;
   const nameOf = (id: string) => members.find((b) => b.id === id)?.name || '';

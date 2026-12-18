@@ -261,18 +261,21 @@ export async function pushedBranches(worktree: string): Promise<string[]> {
 /**
  * Every branch this worktree has been on that was pushed, from its own HEAD log (each worktree keeps one),
  * plus the branch it is on now. A task that switches branches to open a second pull request still has the first one found.
+ * Pass `prePushed` if the caller already fetched `pushedBranches(worktree)` to avoid duplicate git spawns.
  */
-export async function worktreeBranches(worktree: string, extra: string[] = []): Promise<string[]> {
-  const log = (await git(worktree, ['reflog', '--format=%gs', 'HEAD']).catch(() => '')).split('\n');
+export async function worktreeBranches(worktree: string, extra: string[] = [], prePushed?: string[]): Promise<string[]> {
+  const [logText, now] = await Promise.all([
+    git(worktree, ['reflog', '--format=%gs', 'HEAD']).catch(() => ''),
+    prePushed ? Promise.resolve(prePushed) : pushedBranches(worktree),
+  ]);
+  const log = logText.split('\n');
   const seen = log.map((l) => /^checkout: moving from .+ to (.+)$/.exec(l.trim())?.[1]).filter((b): b is string => !!b && !/^[0-9a-f]{7,40}$/.test(b));
-  const now = await pushedBranches(worktree);
-  const pushed: string[] = [];
-  for (const b of new Set([...seen, ...extra])) {
-    if (now.includes(b)) continue;
-    // Only branches that reached the remote can have a pull request, so the host isn't asked about the rest.
-    if (await git(worktree, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/' + b]).then(() => true, () => false)) pushed.push(b);
-  }
-  return [...now, ...pushed];
+  const candidates = [...new Set([...seen, ...extra])].filter((b) => !now.includes(b));
+  // Only branches that reached the remote can have a pull request, so the host isn't asked about the rest.
+  const checks = await Promise.all(
+    candidates.map((b) => git(worktree, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/' + b]).then(() => b, () => null)),
+  );
+  return [...now, ...checks.filter((b): b is string => !!b)];
 }
 
 /**

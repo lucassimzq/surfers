@@ -28,15 +28,29 @@ export function isNoreply(email: string): boolean {
   return /@users\.noreply\.github\.com$/i.test(email.trim());
 }
 
-/** git config user.name and user.email as git sees them in a folder (its own settings, then your global ones). */
+const GIT_PERSON_TTL = 60_000;
+const personCache = new Map<string, { at: number; val: CommitPerson }>();
+
+/** Clears the cached git user.name/user.email lookup (all or for one folder). */
+export function clearGitPersonCache(dir?: string): void {
+  if (dir) personCache.delete(dir);
+  else personCache.clear();
+}
+
+/** git config user.name and user.email as git sees them in a folder (its own settings, then your global ones). Cached 60s. */
 export async function gitPerson(dir: string | undefined): Promise<CommitPerson> {
-  const get = (key: string) =>
-    git(dir || os.homedir(), ['config', '--get', key]).then(
+  const key = dir || os.homedir();
+  const hit = personCache.get(key);
+  if (hit && Date.now() - hit.at < GIT_PERSON_TTL) return hit.val;
+  const get = (k: string) =>
+    git(key, ['config', '--get', k]).then(
       (s) => s.trim(),
       () => '',
     );
   const [name, email] = await Promise.all([get('user.name'), get('user.email')]);
-  return { name, email };
+  const val = { name, email };
+  personCache.set(key, { at: Date.now(), val });
+  return val;
 }
 
 /** A simple email check: something@something.something, no spaces or angle brackets. */

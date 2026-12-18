@@ -59,12 +59,12 @@ export function watchTooltips(): () => void {
   let active: Element | null = null;
   let shown = false;
   let timer: number | undefined;
-  let raf = 0;
+  let liveness: number | undefined;
   let obs: MutationObserver | null = null;
 
   const stopTrack = () => {
-    if (raf) cancelAnimationFrame(raf);
-    raf = 0;
+    if (liveness !== undefined) clearInterval(liveness);
+    liveness = undefined;
   };
 
   const stopObs = () => {
@@ -85,13 +85,19 @@ export function watchTooltips(): () => void {
     }
   };
 
-  const track = () => {
-    if (!shown || !active) return;
-    const text = tipText(active);
-    if (!text) return hide();
-    if (bubble.textContent !== text) bubble.textContent = text;
-    if (!place(bubble, active)) return hide();
-    raf = requestAnimationFrame(track);
+  // Lightweight disconnect/visibility check while shown (replaces a 60–120 Hz rAF loop).
+  const startTrack = () => {
+    stopTrack();
+    liveness = window.setInterval(() => {
+      if (!shown || !active) return stopTrack();
+      if (!active.isConnected) return hide();
+      const text = tipText(active);
+      if (!text) return hide();
+      if (bubble.textContent !== text) {
+        bubble.textContent = text;
+        if (!place(bubble, active)) return hide();
+      }
+    }, 250);
   };
 
   const showNow = (el: Element, instant = false) => {
@@ -107,8 +113,7 @@ export function watchTooltips(): () => void {
       void bubble.offsetWidth;
       bubble.style.transition = '';
     }
-    stopTrack();
-    raf = requestAnimationFrame(track);
+    startTrack();
   };
 
   const watchAnchor = (el: Element) => {

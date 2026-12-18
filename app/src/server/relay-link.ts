@@ -1044,11 +1044,18 @@ export class RelayLink {
         await this.refreshDevices();
         void this.refreshGitHubApp();
         void this.report();
-        if (this.lastSummary) this.pushSummary(this.lastSummary, true);
-      } else if (joined.length && this.lastSummary) {
-        for (const id of joined) {
-          const d = this.devices.find((x) => x.id === id && allowed(x));
-          if (d?.kind === 'viewer') void this.sealTo(id, { t: 'summary', ...this.lastSummary });
+        if (this.hasViewers()) {
+          const sum = this.summarySupplier?.() || this.lastSummary;
+          if (sum) this.pushSummary(sum, true);
+        }
+      } else if (joined.length) {
+        const viewers = joined.filter((id) => this.devices.some((x) => x.id === id && allowed(x) && x.kind === 'viewer'));
+        if (viewers.length) {
+          const sum = this.summarySupplier?.() || this.lastSummary;
+          if (sum) {
+            this.lastSummary = sum;
+            for (const id of viewers) void this.sealTo(id, { t: 'summary', ...sum });
+          }
         }
       }
       return this.onChange();
@@ -1231,12 +1238,29 @@ export class RelayLink {
     for (const part of split(seal(key, inside, me, to, id))) this.send({ t: 'send', to, id, data: part });
   }
 
+  /** True when at least one allowed desktop viewer is currently online (avoids scanning state when none are listening). */
+  hasViewers(): boolean {
+    if (!this.connected || !this.keys) return false;
+    const me = this.saved.deviceId;
+    for (const id of this.online) {
+      if (id === me) continue;
+      if (this.devices.some((x) => x.id === id && allowed(x) && x.kind === 'viewer')) return true;
+    }
+    return false;
+  }
+
+  /** Optional lazy summary supplier, used when a viewer connects after summary pushes were skipped while idle. */
+  summarySupplier?: () => RemoteAccountSummary;
+
   /** Tells your other connected devices that something changed ("changed", "computers", "agents", "data:..."). */
   event(what: string) {
     if (!this.connected || !this.keys) return;
     const me = this.saved.deviceId!;
     for (const to of this.online) {
       if (to === me) continue;
+      const dev = this.devices.find((x) => x.id === to);
+      // Remote sandbox computer nodes don't consume state change events.
+      if (dev?.kind === 'computer') continue;
       void this.keyFor(to).then((key) => {
         if (!key) return;
         const id = 'e' + crypto.randomBytes(6).toString('base64url');
@@ -1261,15 +1285,16 @@ export class RelayLink {
   }
 
   /** Forwards throttled live reply text deltas to connected desktop viewers only (never to iPhone). */
-  pushLive(ev: { key?: string; done?: boolean } & Record<string, unknown>) {
+  pushLive(ev: { key?: string; done?: boolean; end?: boolean; clear?: boolean; replacedBy?: string } & Record<string, unknown>) {
     if (!this.connected || !this.keys) return;
     const me = this.saved.deviceId;
     const viewers = [...this.online].filter((id) => id !== me && this.devices.some((x) => x.id === id && allowed(x) && x.kind === 'viewer'));
     if (!viewers.length) return;
     const k = String(ev.key || '');
     const now = Date.now();
-    if (!ev.done && k && now - (this.lastLiveSent.get(k) || 0) < 150) return;
-    if (ev.done && k) this.lastLiveSent.delete(k);
+    const final = Boolean(ev.done || ev.end || ev.clear || ev.replacedBy);
+    if (!final && k && now - (this.lastLiveSent.get(k) || 0) < 150) return;
+    if (final && k) this.lastLiveSent.delete(k);
     else if (k) this.lastLiveSent.set(k, now);
     for (const to of viewers) void this.sealTo(to, { t: 'live', ev });
   }
