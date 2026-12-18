@@ -28,6 +28,8 @@ export type PreCheck = { decision: 'allow' } | { decision: 'deny'; message: stri
 
 export interface TurnRequest {
   role: 'lead' | 'task';
+  /** Give a lead turn the full built-in tool set (plain chats without repos run directly instead of hopping to a task). */
+  fullTools?: boolean;
   /** Who runs the turn. Missing means Claude. */
   agent?: AgentId;
   /** The API key for a non-Claude agent (OpenAI, xAI or Gemini), when you saved one. Plan sign-ins stay inside the agent's own program. */

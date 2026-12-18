@@ -24,7 +24,7 @@ import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
-import { APPROVE_TOOL, type TurnToolServer } from './turn-tools.js';
+import { APPROVE_TOOL, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
@@ -516,9 +516,9 @@ export function friendlyError(text: string): string {
   return text.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 400) || 'Claude Code stopped without saying why.';
 }
 
-/** Scoped allow rules for file tools inside a task's own writable folders, avoiding HTTP approve hops for safe worktree edits/reads. */
+/** Scoped allow rules for file tools inside a turn's own writable folders, avoiding HTTP approve hops for safe edits/reads. */
 function scopedToolAllows(req: TurnRequest): string[] {
-  if (req.role !== 'task' || !req.writeRoots?.length || isWin) return [];
+  if ((req.role !== 'task' && !req.fullTools) || !req.writeRoots?.length || isWin) return [];
   const tools = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit'];
   const out: string[] = [];
   const seen = new Set<string>();
@@ -549,7 +549,7 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
     '--append-system-prompt', req.system,
     // Only the repos' own CLAUDE.md and settings, not your global ones, so global allow rules can't skip the app's checks.
     '--setting-sources', 'project',
-    '--tools', req.role === 'lead' ? LEAD_TOOLS.join(',') : 'default',
+    '--tools', req.role === 'lead' && !req.fullTools ? LEAD_TOOLS.join(',') : 'default',
     '--mcp-config', JSON.stringify(mcpConfig),
     '--strict-mcp-config',
     '--permission-prompt-tool', `mcp__${TOOLS_SERVER}__${APPROVE_TOOL}`,
@@ -590,14 +590,101 @@ export function argsViaFiles(args: string[], dir: string): string[] {
   return out;
 }
 
+export interface WarmPoolOptions {
+  /** Maximum idle warm `claude` processes kept alive across sessions (0 disables pooling). */
+  max?: number;
+  /** How long an idle warm process stays alive before eviction (ms). */
+  idleMs?: number;
+}
+
+const IDLE_TOOLS: TurnTools = {
+  tools: [],
+  canUseTool: async () => ({ allow: false, message: 'No active turn.' }),
+  server: TOOLS_SERVER,
+};
+
+interface WarmSlot {
+  sessionId: string;
+  fingerprint: string;
+  child: ChildProcess;
+  rl: readline.Interface;
+  turn: TurnToolHandle;
+  argDir?: string;
+  stderr: string[];
+  busy: boolean;
+  dead: boolean;
+  disposed: boolean;
+  lastUsed: number;
+  idleTimer?: NodeJS.Timeout;
+  onLine?: (line: string) => void;
+  onClose?: (code: number | null, err?: Error) => void;
+}
+
+function slotFingerprint(bin: string, req: TurnRequest): string {
+  const env = Object.entries(req.env || {}).sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify({
+    bin,
+    role: req.role,
+    fullTools: !!req.fullTools,
+    cwd: req.cwd,
+    model: req.model || '',
+    effort: req.effort,
+    permissionMode: req.permissionMode === 'auto' ? 'auto' : 'default',
+    hasPreCheck: !!(req.permissionMode === 'auto' && req.preCheck),
+    extraDirs: req.extraDirs,
+    writeRoots: req.writeRoots || [],
+    disallowedTools: req.disallowedTools || [],
+    tools: req.tools.map((t) => t.name),
+    mcpServers: req.mcpServers || {},
+    env,
+  });
+}
+
+function turnToolsFor(req: TurnRequest): TurnTools {
+  const auto = req.permissionMode === 'auto' && !!req.preCheck;
+  return {
+    tools: req.tools,
+    canUseTool: req.canUseTool,
+    preCheck: auto ? req.preCheck : undefined,
+    server: TOOLS_SERVER,
+    dropped: (name) => req.onToolDropped?.(name),
+  };
+}
+
+function userLine(req: TurnRequest): string {
+  // One user message, with any small images first.
+  const images = (req.attachments || []).filter(inlineImage);
+  const content: any[] = images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: fs.readFileSync(f.path).toString('base64') } }));
+  content.push({ type: 'text', text: req.prompt });
+  return JSON.stringify({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }) + '\n';
+}
+
 export class CliEngine implements Engine {
   kind = 'sdk' as const;
+  private pool = new Map<string, WarmSlot>();
+  private warmMax: number;
+  private warmIdleMs: number;
 
   constructor(
     private tools: TurnToolServer,
     private find = findClaude,
     private procs?: AgentProcesses,
-  ) {}
+    warm?: WarmPoolOptions,
+  ) {
+    this.warmMax = Math.max(0, warm?.max ?? 0);
+    this.warmIdleMs = Math.max(100, warm?.idleMs ?? 10 * 60_000);
+  }
+
+  /** Number of warm Claude Code processes currently held in the pool. */
+  get poolSize(): number {
+    return this.pool.size;
+  }
+
+  /** Stops every pooled warm process and clears their temp files and MCP turn keys. */
+  close(): void {
+    for (const slot of [...this.pool.values()]) this.disposeSlot(slot);
+    this.pool.clear();
+  }
 
   async run(req: TurnRequest): Promise<TurnResult> {
     const r = await this.once(req);
@@ -606,15 +693,232 @@ export class CliEngine implements Engine {
     return r;
   }
 
+  private disposeSlot(slot: WarmSlot): void {
+    if (slot.disposed) return;
+    slot.disposed = true;
+    slot.dead = true;
+    slot.busy = false;
+    slot.onLine = undefined;
+    slot.onClose = undefined;
+    if (slot.idleTimer) {
+      clearTimeout(slot.idleTimer);
+      slot.idleTimer = undefined;
+    }
+    if (slot.sessionId && this.pool.get(slot.sessionId) === slot) {
+      this.pool.delete(slot.sessionId);
+    }
+    try {
+      slot.rl.close();
+    } catch {
+      // ignore
+    }
+    try {
+      if (slot.child.stdin && !slot.child.stdin.destroyed && slot.child.stdin.writable) slot.child.stdin.end();
+    } catch {
+      // ignore
+    }
+    if (slot.child.exitCode === null) killTree(slot.child);
+    slot.turn.close();
+    // These files carry the turn's key: cleared on every system, even when Windows holds them a moment longer (clearTemp).
+    if (slot.argDir) clearTemp(slot.argDir);
+  }
+
+  private parkSlot(slot: WarmSlot, sessionId: string): void {
+    if (slot.disposed || slot.dead || slot.child.exitCode !== null || !sessionId || this.warmMax <= 0) {
+      this.disposeSlot(slot);
+      return;
+    }
+    slot.onLine = undefined;
+    slot.onClose = undefined;
+    slot.turn.swap(IDLE_TOOLS);
+    slot.busy = false;
+    slot.lastUsed = Date.now();
+    if (slot.sessionId && slot.sessionId !== sessionId && this.pool.get(slot.sessionId) === slot) {
+      this.pool.delete(slot.sessionId);
+    }
+    const prev = this.pool.get(sessionId);
+    if (prev && prev !== slot) this.disposeSlot(prev);
+    slot.sessionId = sessionId;
+    this.pool.set(sessionId, slot);
+    if (slot.idleTimer) clearTimeout(slot.idleTimer);
+    slot.idleTimer = setTimeout(() => {
+      if (!slot.busy) this.disposeSlot(slot);
+    }, this.warmIdleMs);
+    slot.idleTimer.unref?.();
+    this.evictOverflow();
+  }
+
+  private evictOverflow(): void {
+    while (this.pool.size > this.warmMax) {
+      let oldest: WarmSlot | undefined;
+      for (const s of this.pool.values()) {
+        if (s.busy) continue;
+        if (!oldest || s.lastUsed < oldest.lastUsed) oldest = s;
+      }
+      if (!oldest) break;
+      this.disposeSlot(oldest);
+    }
+  }
+
+  private async runOnSlot(
+    slot: WarmSlot,
+    req: TurnRequest,
+    isWarm: boolean,
+    timing: TurnTiming,
+  ): Promise<{ result: TurnResult; staleWarm?: boolean }> {
+    let sessionId = req.sessionId || slot.sessionId || undefined;
+    let errorText = '';
+    let signIn = false;
+    let gotResult = false;
+    let lost = false;
+    let sawOutput = false;
+    let closeCode: number | null = null;
+    slot.stderr.length = 0;
+
+    let killTimer: NodeJS.Timeout | null = null;
+    const stop = () => {
+      // Try a clean control_request interrupt first so Claude Code flushes its session before exiting; fall back to SIGTERM.
+      try {
+        if (!slot.child.stdin!.destroyed && slot.child.stdin!.writable) {
+          slot.child.stdin!.write(JSON.stringify({ type: 'control_request', request_id: `int-${Date.now()}`, request: { subtype: 'interrupt' } }) + '\n');
+        }
+      } catch {
+        // Fall through to SIGTERM.
+      }
+      killTimer = setTimeout(() => {
+        if (slot.child.exitCode === null) killTree(slot.child);
+      }, 1500);
+      killTimer.unref?.();
+    };
+    req.signal.addEventListener('abort', stop, { once: true });
+
+    let keepParked = false;
+    let staleWarm = false;
+    try {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          slot.onLine = undefined;
+          slot.onClose = undefined;
+          resolve();
+        };
+
+        slot.onLine = (line) => {
+          if (!line.trim()) return;
+          let m: any;
+          try {
+            m = JSON.parse(line);
+          } catch {
+            return;
+          }
+          sawOutput = true;
+          if (typeof m.session_id === 'string' && m.session_id) sessionId = m.session_id;
+          timing.saw(m);
+          // "You've hit your limit" and "Please run /login" aren't replies: the app says them itself, with a card.
+          if (m.type === 'assistant' && m.error === 'authentication_failed') signIn = true;
+          if (!(m.type === 'assistant' && (m.error === 'rate_limit' || m.error === 'authentication_failed'))) forwardMessage(m, req);
+          if (m.type === 'rate_limit_event') req.onRateLimit?.(m.rate_limit_info);
+          if (m.type === 'result') {
+            gotResult = true;
+            if (m.subtype !== 'success') errorText = 'The run stopped: ' + String(m.subtype).replace(/_/g, ' ');
+            if (m.subtype !== 'success' && lostSession(m)) lost = true;
+            else if (m.is_error) {
+              if (isSignInError(String(m.result || ''))) signIn = true;
+              errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
+            }
+            const canPark = this.warmMax > 0 && !req.signal.aborted && !lost && !signIn && !errorText && !slot.dead && slot.child.exitCode === null && !!sessionId;
+            if (canPark) {
+              keepParked = true;
+              finish();
+            } else {
+              try {
+                slot.child.stdin?.end();
+              } catch {
+                // ignore
+              }
+            }
+          }
+        };
+
+        slot.onClose = (code, err) => {
+          closeCode = code;
+          if (err && !errorText) errorText = friendlySpawnError(err);
+          finish();
+        };
+
+        if (req.signal.aborted) {
+          stop();
+          finish();
+          return;
+        }
+        try {
+          slot.child.stdin!.write(userLine(req));
+        } catch (e) {
+          if (!isWarm) errorText = friendlySpawnError(e);
+          finish();
+        }
+      });
+
+      if (isWarm && !gotResult && !sawOutput && !req.signal.aborted) {
+        staleWarm = true;
+        return { result: { sessionId }, staleWarm: true };
+      }
+      if (req.signal.aborted) return { result: { sessionId, error: 'Stopped' } };
+      if (lost) return { result: { lost: true, error: errorText } };
+      if (signIn) return { result: { sessionId, error: SIGN_IN_HINT, signIn: true } };
+      if (errorText) return { result: { sessionId, error: errorText } };
+      const said = slot.stderr.join('') || `Claude Code exited (code ${closeCode}).`;
+      if (!gotResult) return { result: { sessionId, error: friendlyError(said), ...(isSignInError(said) ? { signIn: true } : {}) } };
+      return { result: { sessionId } };
+    } finally {
+      if (!staleWarm) timing.end();
+      if (killTimer) clearTimeout(killTimer);
+      req.signal.removeEventListener('abort', stop);
+      if (keepParked && sessionId) {
+        this.parkSlot(slot, sessionId);
+      } else {
+        this.disposeSlot(slot);
+      }
+    }
+  }
+
   private async once(req: TurnRequest): Promise<TurnResult> {
     const bin = await this.find();
     if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
+    const fp = slotFingerprint(bin, req);
+
+    // Warm pool lookup: reuse an already-running Claude Code process for the same session and launch config.
+    if (this.warmMax > 0 && req.sessionId) {
+      const cached = this.pool.get(req.sessionId);
+      if (cached && !cached.busy) {
+        const alive = !cached.dead && !cached.disposed && cached.child.exitCode === null && !cached.child.killed && !!cached.child.stdin?.writable;
+        if (alive && cached.fingerprint === fp) {
+          if (cached.idleTimer) {
+            clearTimeout(cached.idleTimer);
+            cached.idleTimer = undefined;
+          }
+          cached.busy = true;
+          cached.lastUsed = Date.now();
+          cached.turn.swap(turnToolsFor(req));
+          const timing = new TurnTiming('cli', req.role);
+          timing.warm();
+          const out = await this.runOnSlot(cached, req, true, timing);
+          if (!out.staleWarm) return out.result;
+          // Parked process closed before accepting the turn: fall through cleanly to a cold spawn.
+        } else {
+          this.disposeSlot(cached);
+        }
+      }
+    }
+
     const auto = req.permissionMode === 'auto' && !!req.preCheck;
-    const turn = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, preCheck: auto ? req.preCheck : undefined, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) });
+    const turn = this.tools.open(turnToolsFor(req));
     const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers, timeout: 24 * 60 * 60 * 1000 } } };
     let args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
     // The long values go in files of this turn's own, in a folder only you can open (mkdtemp makes it 0700), removed
-    // when the turn ends: they hold the turn's key and MCP secrets, which must not sit on a command line.
+    // when the turn ends (or when a pooled process is evicted): they hold the turn's key and MCP secrets, which must not sit on a command line.
     let argDir: string | undefined;
     try {
       argDir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-turn-'));
@@ -623,112 +927,68 @@ export class CliEngine implements Engine {
       // No temp folder: try with the plain command line.
     }
 
-    let sessionId = req.sessionId;
     const timing = new TurnTiming('cli', req.role);
-    let errorText = '';
-    let signIn = false;
-    let gotResult = false;
-    let lost = false;
-    const stderr: string[] = [];
-    let child: ChildProcess | undefined;
-    let killTimer: NodeJS.Timeout | null = null;
-    const stop = () => {
-      if (!child) return;
-      // Try a clean control_request interrupt first so Claude Code flushes its session before exiting; fall back to SIGTERM.
-      try {
-        if (!child.stdin!.destroyed && child.stdin!.writable) {
-          child.stdin!.write(JSON.stringify({ type: 'control_request', request_id: `int-${Date.now()}`, request: { subtype: 'interrupt' } }) + '\n');
-        }
-      } catch {
-        // Fall through to SIGTERM.
-      }
-      killTimer = setTimeout(() => {
-        if (child && child.exitCode === null) killTree(child);
-      }, 1500);
-      killTimer.unref?.();
-    };
+    const spawnOpts = { cwd: req.cwd, env: claudeEnv(req.env), stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'] };
+    let child: ChildProcess;
     try {
-      const spawnOpts = { cwd: req.cwd, env: claudeEnv(req.env), stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'] };
+      child = spawnBin(bin, args, spawnOpts);
+    } catch (e) {
+      if (!isRetryableSpawn(e)) {
+        turn.close();
+        if (argDir) clearTemp(argDir);
+        return { sessionId: req.sessionId, error: friendlySpawnError(e) };
+      }
+      forgetClaude();
+      await new Promise((r) => setTimeout(r, 300));
+      const fresh = (await this.find()) || bin;
       try {
-        child = spawnBin(bin, args, spawnOpts);
-      } catch (e) {
-        if (!isRetryableSpawn(e)) return { sessionId, error: friendlySpawnError(e) };
-        forgetClaude();
-        await new Promise((r) => setTimeout(r, 300));
-        const fresh = (await this.find()) || bin;
-        try {
-          child = spawnBin(fresh, args, spawnOpts);
-        } catch (e2) {
-          return { sessionId, error: friendlySpawnError(e2) };
-        }
+        child = spawnBin(fresh, args, spawnOpts);
+      } catch (e2) {
+        turn.close();
+        if (argDir) clearTemp(argDir);
+        return { sessionId: req.sessionId, error: friendlySpawnError(e2) };
       }
-      timing.spawned();
-      this.procs?.track(child.pid);
-      child.on('exit', () => this.procs?.untrack(child?.pid));
-      req.signal.addEventListener('abort', stop, { once: true });
-      child.stderr!.setEncoding('utf8');
-      child.stderr!.on('data', (s: string) => {
-        stderr.push(s);
-        if (stderr.length > 50) stderr.shift();
-      });
-      child.stdin!.on('error', () => undefined); // the process may exit before reading everything
-
-      // One user message, with any small images first. Input stays open until the result, like the Agent SDK.
-      const images = (req.attachments || []).filter(inlineImage);
-      const content: any[] = images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: fs.readFileSync(f.path).toString('base64') } }));
-      content.push({ type: 'text', text: req.prompt });
-      child.stdin!.write(JSON.stringify({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }) + '\n');
-
-      const exited = new Promise<number | null>((resolve) => {
-        child!.on('error', (e) => {
-          errorText = friendlySpawnError(e);
-          resolve(null);
-        });
-        child!.on('close', (code) => resolve(code));
-      });
-      const lines = readline.createInterface({ input: child.stdout! });
-      for await (const line of lines) {
-        if (!line.trim()) continue;
-        let m: any;
-        try {
-          m = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (typeof m.session_id === 'string' && m.session_id) sessionId = m.session_id;
-        timing.saw(m);
-        // "You've hit your limit" and "Please run /login" aren't replies: the app says them itself, with a card.
-        if (m.type === 'assistant' && m.error === 'authentication_failed') signIn = true;
-        if (!(m.type === 'assistant' && (m.error === 'rate_limit' || m.error === 'authentication_failed'))) forwardMessage(m, req);
-        if (m.type === 'rate_limit_event') req.onRateLimit?.(m.rate_limit_info);
-        if (m.type === 'result') {
-          gotResult = true;
-          child.stdin!.end();
-          if (m.subtype !== 'success') errorText = 'The run stopped: ' + String(m.subtype).replace(/_/g, ' ');
-          if (m.subtype !== 'success' && lostSession(m)) lost = true;
-          else if (m.is_error) {
-            if (isSignInError(String(m.result || ''))) signIn = true;
-            errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
-          }
-        }
-      }
-      const code = await exited;
-      if (req.signal.aborted) return { sessionId, error: 'Stopped' };
-      if (lost) return { lost: true, error: errorText };
-      if (signIn) return { sessionId, error: SIGN_IN_HINT, signIn: true };
-      if (errorText) return { sessionId, error: errorText };
-      const said = stderr.join('') || `Claude Code exited (code ${code}).`;
-      if (!gotResult) return { sessionId, error: friendlyError(said), ...(isSignInError(said) ? { signIn: true } : {}) };
-      return { sessionId };
-    } finally {
-      timing.end();
-      if (killTimer) clearTimeout(killTimer);
-      req.signal.removeEventListener('abort', stop);
-      if (child && child.exitCode === null) killTree(child);
-      turn.close();
-      // These files carry the turn's key: cleared on every system, even when Windows holds them a moment longer (clearTemp).
-      if (argDir) clearTemp(argDir);
     }
+
+    timing.spawned();
+    this.procs?.track(child.pid);
+    child.on('exit', () => this.procs?.untrack(child.pid));
+
+    const rl = readline.createInterface({ input: child.stdout! });
+    const slot: WarmSlot = {
+      sessionId: req.sessionId || '',
+      fingerprint: fp,
+      child,
+      rl,
+      turn,
+      argDir,
+      stderr: [],
+      busy: true,
+      dead: false,
+      disposed: false,
+      lastUsed: Date.now(),
+    };
+
+    child.stderr!.setEncoding('utf8');
+    child.stderr!.on('data', (s: string) => {
+      slot.stderr.push(s);
+      if (slot.stderr.length > 50) slot.stderr.shift();
+    });
+    child.stdin!.on('error', () => undefined); // the process may exit before reading everything
+    rl.on('line', (line) => slot.onLine?.(line));
+    child.on('error', (e) => {
+      slot.dead = true;
+      if (slot.onClose) slot.onClose(null, e);
+      else this.disposeSlot(slot);
+    });
+    child.on('close', (code) => {
+      slot.dead = true;
+      if (slot.onClose) slot.onClose(code);
+      else this.disposeSlot(slot);
+    });
+
+    const out = await this.runOnSlot(slot, req, false, timing);
+    return out.result;
   }
 }
 
@@ -741,5 +1001,8 @@ export class ClaudeEngine implements Engine {
   ) {}
   run(req: TurnRequest): Promise<TurnResult> {
     return req.claudeVia === 'claude-code' ? this.cli.run(req) : this.sdk.run(req);
+  }
+  close(): void {
+    if (this.cli instanceof CliEngine) this.cli.close();
   }
 }

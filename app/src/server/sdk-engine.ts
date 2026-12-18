@@ -139,7 +139,7 @@ export class SdkEngine implements Engine {
           // No "Co-Authored-By: Claude" or "Generated with Claude Code" in commits and pull requests.
           settings: NO_ATTRIBUTION,
           systemPrompt: { type: 'preset', preset: 'claude_code', append: req.system },
-          tools: req.role === 'lead' ? LEAD_TOOLS : { type: 'preset', preset: 'claude_code' },
+          tools: req.role === 'lead' && !req.fullTools ? LEAD_TOOLS : { type: 'preset', preset: 'claude_code' },
           // Only the app's own server and the ones you switched on in Settings: never a repo's .mcp.json or ~/.claude.
           mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: server },
           strictMcpConfig: true,

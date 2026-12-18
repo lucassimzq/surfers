@@ -12,6 +12,8 @@ import { chatSeesTasks, leadUnread, projectUnread, rowTasksUnread } from '../src
 import { thingsOf } from '../src/server/notify';
 import type { Message, Project, Task } from '../src/shared/types';
 import { leadSystem, plainTaskRules } from '../src/server/prompts';
+import { cliArgs } from '../src/server/cli-engine';
+import type { Engine, TurnRequest } from '../src/server/engine';
 
 const msg = (id: string, role: Message['role'], text = '', extra: Partial<Message> = {}): Message => ({ id, projectId: 'p', role, text, at: 0, ...extra }) as Message;
 const task = (id: string, extra: Partial<Task> = {}): Task => ({ id, projectId: 'p', title: id, status: 'working', ...extra }) as Task;
@@ -309,5 +311,86 @@ describe('crew news on the server', () => {
     orch.data.tasks.push(run);
     orch.setQuestion(run, { kind: 'question', text: 'Sign in?', options: [] });
     expect(orch.data.messages.some((m: Message) => m.news)).toBe(false);
+  });
+});
+
+describe('direct single-session execution for plain bots', () => {
+  let tmp = '';
+  let app: Awaited<ReturnType<typeof startApp>>;
+  const captured: TurnRequest[] = [];
+  const spyEngine: Engine = {
+    kind: 'fake',
+    async run(req) {
+      captured.push(req);
+      req.onText('Done directly.');
+      return { sessionId: 's-direct' };
+    },
+  };
+  const api = async (method: string, url: string, body?: unknown) => {
+    const r = await fetch(`http://127.0.0.1:${app.port}${url}`, {
+      method,
+      headers: { 'x-ao-token': 'tok', ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return r.json();
+  };
+
+  beforeEach(async () => {
+    captured.length = 0;
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-plain-direct-'));
+    const data = path.join(tmp, 'data');
+    app = await startApp({ dataDir: data, port: 0, engine: spyEngine, secrets: new FileSecrets(data), token: 'tok' });
+  });
+  afterEach(async () => {
+    await app.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('gives plain bots fullTools, writable home permissions, and safe Bash while blocking protected folders and destructive commands', async () => {
+    const p = await api('POST', '/api/projects', { name: 'Car Guy', kind: 'bot', job: 'Car advice' });
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'compare two cars' });
+    await app.orch.idle();
+    const req = captured[0];
+    expect(req.role).toBe('lead');
+    expect(req.fullTools).toBe(true);
+    expect(req.writeRoots).toEqual([req.cwd]);
+    expect(req.system).toContain('directly in this chat instead of calling start_task');
+    const args = cliArgs(req, { mcpServers: {} });
+    expect(args[args.indexOf('--tools') + 1]).toBe('default');
+
+    // Inside its home folder: Write allowed. Outside: refused.
+    expect(await req.canUseTool('Write', { file_path: path.join(req.cwd, 'notes.md') })).toEqual({ allow: true });
+    expect((await req.canUseTool('Write', { file_path: path.join(tmp, 'elsewhere.md') })).allow).toBe(false);
+    // Safe Bash allowed; destructive Bash refused; macOS protected Downloads refused.
+    expect(await req.canUseTool('Bash', { command: 'ls' })).toEqual({ allow: true });
+    expect((await req.canUseTool('Bash', { command: 'rm -rf /' })).allow).toBe(false);
+    expect((await req.canUseTool('Read', { file_path: path.join(os.homedir(), 'Downloads', 'secret.pdf') })).allow).toBe(false);
+  });
+
+  it('keeps read-only plain folders non-writable and repo leads restricted', async () => {
+    const roDir = path.join(tmp, 'docs');
+    fs.mkdirSync(roDir);
+    const plainRo = await api('POST', '/api/projects', { name: 'Reader', folders: [roDir] });
+    await api('POST', `/api/projects/${plainRo.id}/messages`, { text: 'check docs' });
+    await app.orch.idle();
+    const roReq = captured[0];
+    expect(roReq.fullTools).toBe(true);
+    expect(roReq.writeRoots).toBeUndefined();
+    expect((await roReq.canUseTool('Write', { file_path: path.join(roDir, 'a.md') })).allow).toBe(false);
+
+    const repo = path.join(tmp, 'repo');
+    fs.mkdirSync(repo);
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo });
+    const work = await api('POST', '/api/projects', { name: 'Dev', folders: [repo] });
+    await api('POST', `/api/projects/${work.id}/messages`, { text: 'check repo' });
+    await app.orch.idle();
+    const workReq = captured[1];
+    expect(workReq.fullTools).toBeUndefined();
+    expect((await workReq.canUseTool('Write', { file_path: path.join(repo, 'a.ts') })).allow).toBe(false);
+    expect((await workReq.canUseTool('Bash', { command: 'ls' })).allow).toBe(false);
+    const args = cliArgs(workReq, { mcpServers: {} });
+    expect(args[args.indexOf('--tools') + 1]).toContain('Read');
+    expect(args[args.indexOf('--tools') + 1]).not.toBe('default');
   });
 });

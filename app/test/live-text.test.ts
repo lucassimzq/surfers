@@ -13,7 +13,7 @@ import { FakeEngine, forwardMessage, type TurnRequest } from '../src/server/engi
 import { startApp } from '../src/server/main';
 import { FileSecrets } from '../src/server/secrets';
 import type { LiveText } from '../src/shared/types';
-import { liveNow, takeLive, tidyPartial } from '../src/ui/live-text';
+import { liveNow, splitMarkdownBlocks, takeLive, tidyPartial } from '../src/ui/live-text';
 import type { Engine, TurnRequest as Req } from '../src/server/engine';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -303,5 +303,58 @@ describe('half-written Markdown', () => {
     expect(tidyPartial('Run `npm te')).toBe('Run `npm te`');
     expect(tidyPartial('```\nx\n```\nthen **b')).toBe('```\nx\n```\nthen **b**');
     expect(tidyPartial('All **done**.')).toBe('All **done**.');
+  });
+
+  it('freezes completed reply bubble chunks during streaming without breaking open code fences', () => {
+    // Short single-bubble reply: nothing frozen.
+    expect(splitMarkdownBlocks('First paragraph.\n\nSecond paragraph.')).toEqual({
+      frozen: [],
+      tail: 'First paragraph.\n\nSecond paragraph.',
+    });
+
+    // A heading starts a new bubble, freezing the previous chunk.
+    const withHeading = 'Intro text.\n\n## Details\n\nStreaming now...';
+    expect(splitMarkdownBlocks(withHeading)).toEqual({
+      frozen: ['Intro text.'],
+      tail: '## Details\n\nStreaming now...',
+    });
+
+    // Blank lines inside an open code fence must stay together in tail.
+    const openFence = 'Intro text.\n\n```ts\nconst a = 1;\n\nconst b = 2;';
+    expect(splitMarkdownBlocks(openFence)).toEqual({
+      frozen: [],
+      tail: openFence,
+    });
+
+    // A wide/long code fence gets its own bubble, freezing the intro and itself once followed by more text.
+    const wideCode = '```ts\n' + 'const veryLongLineOfCode = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";\n' + '```';
+    const afterWide = `Intro.\n\n${wideCode}\n\nNext paragraph streaming`;
+    expect(splitMarkdownBlocks(afterWide)).toEqual({
+      frozen: ['Intro.', wideCode],
+      tail: 'Next paragraph streaming',
+    });
+
+    // A table gets its own chunk, freezing earlier text.
+    const table = '| A | B |\n| --- | --- |\n| 1 | 2 |';
+    expect(splitMarkdownBlocks(`Summary.\n\n${table}\n\nAfter table`)).toEqual({
+      frozen: ['Summary.', table],
+      tail: 'After table',
+    });
+
+    // 3+ blocks totaling >= 700 chars freeze before the next paragraph (mirrors replyBubbles).
+    const p1 = 'a'.repeat(260);
+    const p2 = 'b'.repeat(260);
+    const p3 = 'c'.repeat(260);
+    expect(splitMarkdownBlocks(`${p1}\n\n${p2}\n\n${p3}\n\nStreaming para 4`)).toEqual({
+      frozen: [`${p1}\n\n${p2}\n\n${p3}`],
+      tail: 'Streaming para 4',
+    });
+
+    // Callouts and choice blocks stand alone.
+    const warn = '> [!WARNING] Careful\n> Watch this.';
+    expect(splitMarkdownBlocks(`Intro.\n\n${warn}\n\nClosing`)).toEqual({
+      frozen: ['Intro.', warn],
+      tail: 'Closing',
+    });
   });
 });

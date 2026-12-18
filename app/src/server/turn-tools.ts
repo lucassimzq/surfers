@@ -39,6 +39,15 @@ export interface TurnTools {
 /** How often a waiting call says it is still there. Well under the five minutes a CLI waits in silence. */
 export const KEEP_ALIVE_MS = 15_000;
 
+export interface TurnToolHandle {
+  url: string;
+  preCheckUrl: string;
+  headers: Record<string, string>;
+  /** Replaces the active turn's tool handlers on the same endpoint (used when reusing a warm Claude Code process). */
+  swap(next: TurnTools): void;
+  close(): void;
+}
+
 export class TurnToolServer {
   readonly secret = crypto.randomBytes(24).toString('hex');
   /** Set once the app's HTTP server is listening. */
@@ -48,7 +57,7 @@ export class TurnToolServer {
   keepAliveMs = KEEP_ALIVE_MS;
 
   /** Registers a turn's tools. Call the returned function when the turn ends. */
-  open(t: TurnTools): { url: string; preCheckUrl: string; headers: Record<string, string>; close(): void } {
+  open(t: TurnTools): TurnToolHandle {
     if (!this.base) throw new Error('The app server is not listening yet');
     const key = crypto.randomBytes(32).toString('hex');
     this.turns.set(key, t);
@@ -56,6 +65,9 @@ export class TurnToolServer {
       url: `${this.base}/surfers-tools/${key}`,
       preCheckUrl: `${this.base}/surfers-tools/${key}/pre-check`,
       headers: { 'x-surfers-tools': this.secret },
+      swap: (next: TurnTools) => {
+        if (this.turns.has(key)) this.turns.set(key, next);
+      },
       close: () => void this.turns.delete(key),
     };
   }

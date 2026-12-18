@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 export class TurnTiming {
   private start = performance.now();
+  private reused = false;
   private spawnedAt?: number;
   private readyAt?: number;
   private firstAt?: number;
@@ -27,6 +28,11 @@ export class TurnTiming {
     this.spawnedAt ??= performance.now() - this.start;
   }
 
+  /** Marks this turn as reusing an already-running warm process (no cold spawn or MCP handshake). */
+  warm() {
+    this.reused = true;
+  }
+
   /** Each message from Claude Code's stream. */
   saw(m: { type?: string; subtype?: string }) {
     if (m.type === 'system' && m.subtype === 'init') this.readyAt ??= performance.now() - this.start;
@@ -38,7 +44,7 @@ export class TurnTiming {
     if (this.done) return;
     this.done = true;
     const part = (name: string, ms?: number) => (ms === undefined ? '' : `${name} ${Math.round(ms)} ms`);
-    const parts = [part('spawned', this.spawnedAt), part('ready', this.readyAt), part('first reply', this.firstAt)].filter(Boolean);
+    const parts = [this.reused ? 'warm' : part('spawned', this.spawnedAt), part('ready', this.readyAt), part('first reply', this.firstAt)].filter(Boolean);
     if (parts.length) this.log(`Turn timing: ${this.engine} ${this.role} ${parts.join(', ')}`);
   }
 }
@@ -47,23 +53,32 @@ const LINE = /Turn timing: (\w+) (\w+) (.*)$/;
 
 /** Medians and slow ends per engine from a log's Turn timing lines. */
 export function summarize(text: string): string {
-  const groups = new Map<string, Record<string, number[]>>();
+  const groups = new Map<string, { stats: Record<string, number[]>; turns: number; warm: number }>();
   for (const l of text.split('\n')) {
     const m = LINE.exec(l);
     if (!m) continue;
-    const g = groups.get(m[1]) || {};
-    groups.set(m[1], g);
+    let g = groups.get(m[1]);
+    if (!g) {
+      g = { stats: {}, turns: 0, warm: 0 };
+      groups.set(m[1], g);
+    }
+    g.turns++;
     for (const p of m[3].split(', ')) {
-      const x = /^(.+) (\d+) ms$/.exec(p.trim());
-      if (x) (g[x[1]] ||= []).push(Number(x[2]));
+      const t = p.trim();
+      if (t === 'warm') {
+        g.warm++;
+        continue;
+      }
+      const x = /^(.+) (\d+) ms$/.exec(t);
+      if (x) (g.stats[x[1]] ||= []).push(Number(x[2]));
     }
   }
   if (!groups.size) return 'No Turn timing lines yet. Send a message to a crew member on Claude, then look again.';
   const q = (a: number[], f: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * f))];
   const out: string[] = [];
   for (const [engine, g] of groups) {
-    out.push(`${engine} (${(g['spawned'] || g['ready'] || g['first reply'] || []).length} turns)`);
-    for (const k of ['spawned', 'ready', 'first reply']) if (g[k]?.length) out.push(`  ${k.padEnd(12)} p10 ${q(g[k], 0.1)} ms · median ${q(g[k], 0.5)} ms · p90 ${q(g[k], 0.9)} ms`);
+    out.push(`${engine} (${g.turns} turns${g.warm ? `, ${g.warm} warm` : ''})`);
+    for (const k of ['spawned', 'ready', 'first reply']) if (g.stats[k]?.length) out.push(`  ${k.padEnd(12)} p10 ${q(g.stats[k], 0.1)} ms · median ${q(g.stats[k], 0.5)} ms · p90 ${q(g.stats[k], 0.9)} ms`);
   }
   return out.join('\n');
 }

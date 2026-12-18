@@ -211,6 +211,68 @@ describe('CliEngine with a stand-in claude', () => {
     t.close();
     expect(r.status).toBe(401);
   });
+
+  it('reuses a warm process across turns of the same session, swaps tool handlers, recycles on config changes, and cleans up on close', async () => {
+    const warmEngine = new CliEngine(tt, async () => FAKE, undefined, { max: 2, idleMs: 60_000 });
+    try {
+      const r1 = request({ prompt: 'turn one', env: { FAKE_MULTI: '1' } });
+      const res1 = await warmEngine.run(r1);
+      expect(res1).toEqual({ sessionId: 'fake-session-1' });
+      const seen1 = JSON.parse(r1.texts[0]);
+      expect(seen1.turn).toBe(1);
+      expect(r1.saved).toEqual(['turn one']);
+      expect(warmEngine.poolSize).toBe(1);
+
+      // Second turn on the same session reuses the exact same warm process and invokes the new turn's tool handlers.
+      const r2 = request({ sessionId: 'fake-session-1', prompt: 'turn two', env: { FAKE_MULTI: '1' } });
+      const res2 = await warmEngine.run(r2);
+      expect(res2).toEqual({ sessionId: 'fake-session-1' });
+      const seen2 = JSON.parse(r2.texts[0]);
+      expect(seen2.pid).toBe(seen1.pid);
+      expect(seen2.turn).toBe(2);
+      expect(r2.saved).toEqual(['turn two']);
+      expect(r1.saved).toEqual(['turn one']);
+
+      // Changing a launch option (effort) recycles the slot with a fresh process.
+      const r3 = request({ sessionId: 'fake-session-1', effort: 'high', prompt: 'turn three', env: { FAKE_MULTI: '1' } });
+      const res3 = await warmEngine.run(r3);
+      expect(res3).toEqual({ sessionId: 'fake-session-1' });
+      const seen3 = JSON.parse(r3.texts[0]);
+      expect(seen3.pid).not.toBe(seen1.pid);
+      expect(seen3.turn).toBe(1);
+      expect(warmEngine.poolSize).toBe(1);
+
+      // LRU eviction respects the pool max (2).
+      await warmEngine.run(request({ sessionId: 'sess-b', prompt: 'b', env: { FAKE_MULTI: '1' } }));
+      await warmEngine.run(request({ sessionId: 'sess-c', prompt: 'c', env: { FAKE_MULTI: '1' } }));
+      expect(warmEngine.poolSize).toBe(2);
+    } finally {
+      warmEngine.close();
+    }
+    expect(warmEngine.poolSize).toBe(0);
+    expect(tt.size).toBe(0);
+  });
+
+  it('evicts idle warm slots after idleMs and falls back cleanly if a warm process exits early', async () => {
+    const shortEngine = new CliEngine(tt, async () => FAKE, undefined, { max: 2, idleMs: 120 });
+    try {
+      const r1 = request({ sessionId: 'idle-sess', prompt: 'hi', env: { FAKE_MULTI: '1' } });
+      await shortEngine.run(r1);
+      expect(shortEngine.poolSize).toBe(1);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(shortEngine.poolSize).toBe(0);
+      expect(tt.size).toBe(0);
+
+      // Single-turn binary (no FAKE_MULTI): exits right after turn 1, so turn 2 falls back transparently to a cold spawn.
+      const r2 = request({ sessionId: 'one-shot', prompt: 'first' });
+      expect(await shortEngine.run(r2)).toEqual({ sessionId: 'one-shot' });
+      const r3 = request({ sessionId: 'one-shot', prompt: 'second' });
+      expect(await shortEngine.run(r3)).toEqual({ sessionId: 'one-shot' });
+      expect(r3.saved).toEqual(['second']);
+    } finally {
+      shortEngine.close();
+    }
+  });
 });
 
 describe('claudeCodeStatus', () => {
