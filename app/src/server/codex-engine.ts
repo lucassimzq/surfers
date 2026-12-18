@@ -13,7 +13,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentModel, Effort } from '../shared/types.js';
+import type { AgentAccount, AgentModel, Effort } from '../shared/types.js';
+import { codexAccount } from '../shared/ai-account.js';
 import { ALL_EFFORTS } from '../shared/types.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { inlineImage } from './attachments.js';
@@ -129,6 +130,20 @@ export class CodexEngine implements Engine {
     const rpc = await this.open(codexAuthArgs(), this.host.home);
     try {
       return codexModels(await rpc.request('model/list', { includeHidden: false, limit: 100 }, 30_000));
+    } finally {
+      rpc.stop();
+    }
+  }
+
+  /** The ChatGPT account and workspace Codex is signed in with, as last read. */
+  account?: AgentAccount;
+
+  /** Asks Codex who is signed in. */
+  async readAccount(): Promise<AgentAccount | undefined> {
+    if (!this.host.codexPath()) return undefined;
+    const rpc = await this.open(codexAuthArgs(), this.host.home);
+    try {
+      return (this.account = codexAccount(await rpc.request('account/read', {}, 30_000)));
     } finally {
       rpc.stop();
     }

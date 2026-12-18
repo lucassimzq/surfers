@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort, InstallProgress } from '../shared/types';
+import type { AgentAccount, AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort, InstallProgress } from '../shared/types';
 import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, menuModels, pickEffort, pickModel } from '../shared/types';
+import { accountLine, sameAccount, signInAgainWords, signOutWords, workingOn, type SignInWords } from '../shared/ai-account';
 import type { Ctx } from './App';
 import { api, getActiveRemote, isAborted } from './api';
 import { useEscape } from './escape';
@@ -60,6 +61,7 @@ const agentsChanged = () => {
   if ((!busy || !agentUsers) && pollTimer !== undefined) (clearInterval(pollTimer), (pollTimer = undefined));
 };
 function setAgentsView(v: AgentsView) {
+  saySignedIn(v);
   if (!getActiveRemote()) localAgentsCache = v;
   agentsView = v;
   agentsError = null;
@@ -142,6 +144,41 @@ export async function signInAgain(id: AgentId): Promise<void> {
   setAgentsView(await api<AgentsView>('POST', `/api/agents/${id}/sign-in-again`));
   window.dispatchEvent(new Event('surfers-agents'));
 }
+
+/**
+ * Sign-ins started here on an AI that was already signed in, and who it was. When one is over, say who it is now: the
+ * browser goes by whoever is signed in there, so it can come back with the same account or organization you wanted to leave.
+ */
+const switching = new Map<AgentId, { from?: AgentAccount; until: number }>();
+function saySignedIn(v: AgentsView) {
+  for (const [id, s] of switching) {
+    const a = v.agents.find((x) => x.id === id);
+    if (!a || a.waiting === 'sign-in') continue;
+    // ChatGPT's account is read just after its sign-in ends, so it comes with a later look.
+    if (a.plan && !a.account && id === 'codex' && Date.now() < s.until) continue;
+    switching.delete(id);
+    if (!a.plan || !a.account || Date.now() > s.until) continue;
+    const name = agentLabel(id);
+    if (s.from && sameAccount(s.from, a.account)) toast(`${name} is still signed in as ${accountLine(a.account)}. To change it, switch account in your browser first.`);
+    else toast(`${name} is now signed in as ${accountLine(a.account)}`);
+  }
+}
+
+/** Signs in again on purpose, to change account or organization. */
+async function changeAccount(a: AgentView): Promise<void> {
+  const v = await api<AgentsView>('POST', `/api/agents/${a.id}/sign-in-again`);
+  switching.set(a.id, { from: a.account, until: Date.now() + 10 * 60_000 });
+  setAgentsView(v);
+}
+
+/** The words of a sign-in question, one short paragraph each. */
+const Lines = ({ w }: { w: SignInWords }) => (
+  <span className="ag-ask">
+    {w.lines.map((l) => (
+      <span key={l}>{l}</span>
+    ))}
+  </span>
+);
 
 /** "Sign in to Claude", or "Update API key" when what stopped working is a key. */
 export function signInWord(a: Pick<AgentView, 'id' | 'expired'> | undefined, id: AgentId): string {
@@ -324,7 +361,7 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
   const install = () => act(() => api('POST', `/api/agents/${a.id}/install`));
   const reinstall = () => act(() => api('POST', `/api/agents/${a.id}/install`, { program: true }));
   const upgrade = () => act(() => api('POST', `/api/agents/${a.id}/install`, { upgrade: true }));
-  const cancel = () => act(() => api('DELETE', `/api/agents/${a.id}/sign-in`));
+  const cancel = () => (switching.delete(a.id), act(() => api('DELETE', `/api/agents/${a.id}/sign-in`)));
   const claudeVia = ctx.acc.claude.via;
   const menu = (x: number, y: number, el: HTMLElement | null) => {
     const items: Parameters<typeof openMenu>[2] = [];
@@ -332,19 +369,27 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
     if (a.upgrade && a.waiting !== 'install') items.push({ label: a.upgrade.label, run: () => void upgrade() });
     if (a.canPlan && a.canKey) items.push({ label: a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'Use an API key instead…' : 'Use my plan instead…', run: () => onConnect(a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'key' : 'plan') });
     if (a.id === 'claude' && claudeVia === 'api-key' && a.key) items.push({ label: 'Change API key…', run: () => onConnect('key') });
-    if ((a.plan && a.id !== 'claude') || a.key) items.push('-');
-    if (a.plan && a.id !== 'claude') items.push({ label: 'Sign out…', danger: true, run: signOut });
+    if (a.plan) items.push({ label: 'Sign in again or switch account…', run: signInOther });
+    if (a.plan || a.key) items.push('-');
+    if (a.plan) items.push({ label: 'Sign out…', danger: true, run: signOut });
     if (a.key) items.push({ label: 'Delete API key…', danger: true, run: removeKey });
     openMenu(x, y, items, el);
   };
-  const signOut = () =>
+  const signOut = () => {
+    // Claude's key isn't used while it's set to your plan, so signing out of the plan leaves it waiting.
+    const w = signOutWords(a.id, workingOn(ctx.snap, a.id), { hasKey: a.key && a.id !== 'claude', images: a.id === 'codex' && !!ctx.acc.images });
     confirmFirst({
-      title: `Sign out of ${name}?`,
-      body: <>Crew members on {name} stop until you sign in again or add an API key.{a.id === 'codex' && ctx.acc.images ? ' Images through ChatGPT stop too.' : ''}</>,
+      title: w.title,
+      body: <Lines w={w} />,
       action: 'Sign out',
-      run: () => act(() => api('DELETE', `/api/agents/${a.id}/sign-in`)),
+      run: async () => setAgentsView(await api<AgentsView>('POST', `/api/agents/${a.id}/sign-out`)),
       done: `Signed out of ${name}`,
     });
+  };
+  const signInOther = () => {
+    const w = signInAgainWords(a.id, workingOn(ctx.snap, a.id), { terminal: TERMINAL });
+    confirmFirst({ title: w.title, body: <Lines w={w} />, action: 'Sign in again', calm: true, run: () => changeAccount(a) });
+  };
   const removeKey = () => {
     const k = KEY_NAME[a.id];
     const sharedGemini = a.id === 'gemini' || a.id === 'antigravity';
@@ -449,6 +494,8 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   // Claude Code on this Mac, for Claude's plan: installed? signed in? Waiting for Terminal?
   const [cc, setCc] = useState<ClaudeCodeView | null>(null);
   const [ccWait, setCcWait] = useState<'' | 'sign-in' | 'install'>('');
+  // Claude Code is signed in, but you asked for another account: its row says when that sign-in is over.
+  const [other, setOther] = useState(false);
   const help = KEY_HELP[a.id];
   const wasReady = useState(a.ready)[0];
   useEscape(true, onClose);
@@ -468,6 +515,11 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
       if (a.plan && !claude) landed();
     } else if (a.ready && !wasReady) done();
   }, [a.ready, a.plan]);
+  useEffect(() => {
+    if (!other || starting || a.waiting === 'sign-in') return;
+    setOther(false);
+    if (a.plan) landed();
+  }, [other, starting, a.waiting]);
   // The connected sheet closes by itself; Done closes it sooner.
   useEffect(() => {
     if (!connected) return;
@@ -526,7 +578,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   const stage = connectStage({
     connected,
     starting,
-    waiting: claude ? (ccWait === 'sign-in' ? 'sign-in' : undefined) : a.waiting,
+    waiting: claude ? (ccWait === 'sign-in' || (other && a.waiting === 'sign-in') ? 'sign-in' : undefined) : a.waiting,
     downloading,
     error: err || (pick === 'plan' ? a.error : undefined),
   });
@@ -580,13 +632,32 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
       setStarting(false);
     }
   };
+  const signInElse = async () => {
+    if (!canStart(stage)) return;
+    if (risk) localStorage.setItem(planRiskSeenKey(a.id), '1');
+    setErr('');
+    setStarting(true);
+    setStarted(true);
+    try {
+      await api('POST', '/api/accounts/claude/via', { via: 'claude-code' });
+      await ctx.refreshAcc();
+      await changeAccount({ ...a, account: cc?.account });
+      setOther(true);
+    } catch (e) {
+      setErr((e as Error).message || 'Something went wrong.');
+    } finally {
+      setStarting(false);
+    }
+  };
   const cancelSignIn = () => {
     setStarted(false);
-    if (claude) setCcWait('');
+    switching.delete(a.id);
+    setOther(false);
+    if (claude && !other) setCcWait('');
     else void go(() => api('DELETE', `/api/agents/${a.id}/sign-in`));
   };
   const keyName = help.keyName || help.maker + ' API key';
-  const planText = claude && cc?.signedIn ? `Claude Code on this ${MAC} is already signed in. Crew members on Claude use your plan from now on.` : PLAN[a.id]?.text;
+  const planText = claude && cc?.signedIn ? `Claude Code on this ${MAC} is signed in${cc.account ? ` as ${accountLine(cc.account)}` : ' already'}. Crew members on Claude use that plan from now on.` : PLAN[a.id]?.text;
   const onPlan = pick === 'plan';
   const risk = PLAN_RISK[a.id];
   const [riskSeen] = useState(() => !!risk && localStorage.getItem(planRiskSeenKey(a.id)) === '1');
@@ -649,6 +720,12 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
             </div>
           ) : (
             <p style={{ fontSize: 13, margin: 0 }}>Paste a {keyName}. It's billed by {help.maker} and saved in {vault('your Mac’s Keychain')}.{a.id === 'gemini' && ' Google no longer lets Gemini CLI use a Google AI Pro or Ultra plan, so a key is the only way here. Antigravity can use your plan.'}{a.id === 'antigravity' && ' It’s the same key Gemini uses.'}</p>
+          )}
+          {claude && onPlan && !showInstall && cc?.signedIn && stage !== 'starting' && (
+            <div className="ag-other">
+              <button type="button" className="ag-link" onClick={() => void signInElse()} data-sign-in-other>Sign in with another account or organization</button>
+              <span className="faint">Also changes the account Claude Code uses in the terminal.</span>
+            </div>
           )}
           {showRisk && (
             <div className="ag-risk" role="note" data-plan-risk>

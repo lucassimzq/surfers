@@ -12,8 +12,9 @@ import { installDirs, isWin, pathDirs, programFile, startLine, MAC, TERMINAL, re
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentId, AgentModel, AgentsView, AgentView } from '../shared/types.js';
+import type { AgentAccount, AgentId, AgentModel, AgentsView, AgentView } from '../shared/types.js';
 import { AGENTS, AGENT_IDS, DEFAULT_AGENT, isAgent } from '../shared/types.js';
+import { accountLine, grokAccount, sameAccount } from '../shared/ai-account.js';
 import type { AcpEngine } from './acp-engine.js';
 import { agyForget, agySignedIn } from './antigravity.js';
 import { friendlySpawnError, isEnoexec } from './cli-engine.js';
@@ -199,7 +200,7 @@ export function grokSignedIn(env = process.env): boolean {
   return fs.existsSync(path.join(home, 'auth.json'));
 }
 
-let grokAuthCache: { bin: string; at: number; ok: boolean } | undefined;
+let grokAuthCache: { bin: string; at: number; ok: boolean; account?: AgentAccount } | undefined;
 let grokAuthPending: { bin: string; p: Promise<boolean> } | undefined;
 
 /** Drops the cached `grok whoami` answer so the next check asks fresh (after sign-in, sign-out or upgrade). */
@@ -207,6 +208,9 @@ export function grokAuthForget(): void {
   grokAuthCache = undefined;
   grokAuthPending = undefined;
 }
+
+/** Who `grok whoami` last said is signed in. Legacy v1 isn't asked, so it's unknown there. */
+export const grokWho = (): AgentAccount | undefined => grokAuthCache?.account;
 
 /**
  * Signed in to Grok with a plan: Unified 2.0 (`agent-host`) keeps its own sign-in separate from legacy
@@ -227,7 +231,7 @@ export async function grokPlanSignedIn(bin?: string, quick = false, env = proces
       const ok = /unknown (?:sub)?command|unrecognized/i.test(out)
         ? grokSignedIn(env)
         : !!out && !/not logged in|not authenticated|not signed in|unauthenticated/i.test(out);
-      grokAuthCache = { bin, at: Date.now(), ok };
+      grokAuthCache = { bin, at: Date.now(), ok, account: ok ? grokAccount(out) : undefined };
       return ok;
     })
     .finally(() => {
@@ -276,15 +280,18 @@ export interface AgentDeps {
   grok?: AcpEngine;
   gemini?: AcpEngine;
   antigravity?: AcpEngine;
-  /** Runs a command in a Terminal window you can see (Grok's sign-in). */
-  terminal(argv: string[]): Promise<void>;
+  /**
+   * Runs a command in a Terminal window you can see (Grok's sign-in). Resolves once it's open, to the file its exit
+   * code is written to when it ends: how a second sign-in is told from the one you already had.
+   */
+  terminal(argv: string[]): Promise<string | void>;
   /** Installs missing programs in the background (Claude Code, Grok Build, Gemini CLI), with progress. */
   installs?: ProgramInstalls;
   /**
    * Claude's own status, from Accounts. quick: before a turn, where a sign-in seen in the last few seconds is
    * good enough (a stale one fails the turn with its own error); Settings always asks fresh.
    */
-  claude(quick?: boolean): Promise<{ ready: boolean; line: string; tone: AgentView['tone']; plan: boolean; key: boolean; waiting?: 'install'; progress?: number; since?: number; retry?: boolean; broken?: boolean; error?: string }>;
+  claude(quick?: boolean): Promise<{ ready: boolean; line: string; tone: AgentView['tone']; plan: boolean; key: boolean; waiting?: 'install'; progress?: number; since?: number; retry?: boolean; broken?: boolean; error?: string; account?: AgentAccount }>;
   /** Starts the app's own download of Claude Code, for Claude on an API key. */
   claudeDownload?(): Promise<void>;
   find?: (name: string) => Promise<string | undefined>;
@@ -306,7 +313,13 @@ export interface AgentDeps {
   /** An agent's background status changed (sign-in finished/failed, or a models check finished with an error). */
   onChange?(a: AgentId): void;
   /** Opens Claude Code's own sign-in (`claude auth login`, in Terminal). Sign in again from the chat uses it. */
-  claudeSignIn?(): Promise<void>;
+  claudeSignIn?(): Promise<string | void>;
+  /** Signs Claude Code out (`claude auth logout`). */
+  claudeSignOut?(): Promise<void>;
+  /** Claude Code's sign-in changed: the next look asks it again instead of using a recent answer. */
+  claudeForget?(): void;
+  /** A plan is signed in with another account or organization than before: its models and usage are another plan's. */
+  onAccount?(a: AgentId): void;
   /** Where sign-ins that stopped working are kept between launches (sign-ins-lost.json). */
   lostFile?: string;
 }
@@ -328,7 +341,15 @@ function readLost(file: string | undefined): Map<AgentId, LostSignIn> {
 }
 
 export class MainAgents {
-  private waiting = new Map<AgentId, { what: 'sign-in' | 'install'; until: number }>();
+  private waiting = new Map<AgentId, { what: 'sign-in' | 'install'; until: number; ended?: string; again?: boolean }>();
+  /** Who each plan is signed in with, as last seen. Kept in memory only. */
+  private accounts = new Map<AgentId, AgentAccount>();
+  /** ChatGPT: a sign-in started here, so who is signed in is asked again once it's over. */
+  private codexReread = false;
+  private codexReading = false;
+  private codexReadAt = 0;
+  /** When you signed out here: work still ending then isn't a sign-in that expired. */
+  private outAt = new Map<AgentId, number>();
   private models: Map<AgentId, AgentModels>;
   /** How each agent is connected now, as last looked at. */
   private via = new Map<AgentId, ModelsVia>();
@@ -341,7 +362,7 @@ export class MainAgents {
   /** Agents whose last model ask failed with an auth error: paused until sign-in, connection change, or manual Refresh. */
   private authStopped = new Set<AgentId>();
   /** Fake mode (SURFERS_ENGINE=fake): Grok can be "signed in" without anything real (installs.fakeInstalled for installed). */
-  private fakeState = { grokPlan: false, agyPlan: false };
+  private fakeState = { grokPlan: false, agyPlan: false, codexOrg: 0 };
   /** Antigravity's sign-in in your browser, while it runs (Cancel stops it), and why the last one failed. */
   private agySignIn?: AbortController;
   private agyError?: string;
@@ -391,12 +412,14 @@ export class MainAgents {
   private connected(a: AgentId, via: ModelsVia, unsure = false) {
     const prev = this.via.get(a);
     this.via.set(a, via);
+    const justOut = Date.now() - (this.outAt.get(a) || 0) < 60_000;
+    if (via && !justOut) this.outAt.delete(a);
     const changed = prev !== undefined && prev !== via;
     const got = this.models.get(a);
     // A plan sign-in that went away by itself (not Sign out here, which sets via first): it expired or was revoked.
     // Seen live (plan, then nothing) or across a restart (the saved list was read on the plan). Not while the
     // program is missing, installing or broken: that says nothing about the sign-in.
-    if (!via && !unsure && (prev ?? got?.via) === 'plan' && !this.lost.has(a)) this.signInFailed(a, 'plan');
+    if (!via && !unsure && !justOut && (prev ?? got?.via) === 'plan' && !this.lost.has(a)) this.signInFailed(a, 'plan');
     // Signed in again: seen go from nothing to connected (or, after a restart, a sign-in with no saved list, which
     // is dropped when it goes). A turn that works clears it too (signInWorked).
     if (via && this.lost.get(a)?.via === 'plan' && (prev === '' || (prev === undefined && !got))) this.clearLost(a);
@@ -436,8 +459,55 @@ export class MainAgents {
     return (await this.d.secrets.get(KEY_OF[a])) || undefined;
   }
 
-  private wait(a: AgentId, what: 'sign-in' | 'install') {
-    this.waiting.set(a, { what, until: Date.now() + 10 * 60 * 1000 });
+  /** `ended`: the file the Terminal command writes when it's over. Signed in already, only that says it's done. */
+  private wait(a: AgentId, what: 'sign-in' | 'install', ended?: string | void) {
+    this.waiting.set(a, { what, until: Date.now() + 10 * 60 * 1000, ...(ended ? { ended, again: this.via.get(a) === 'plan' } : {}) });
+  }
+
+  /** The sign-in in Terminal ended (done, or given up there): look at the program afresh. */
+  private checkEnded(a: AgentId) {
+    const w = this.waiting.get(a);
+    if (!w?.ended) return;
+    let code: string;
+    try {
+      code = fs.readFileSync(w.ended, 'utf8').trim();
+    } catch {
+      return; // still going
+    }
+    if (!code) return;
+    fs.rmSync(w.ended, { force: true });
+    this.waiting.delete(a);
+    if (a === 'claude') this.d.claudeForget?.();
+    if (a === 'grok') grokAuthForget();
+    if (code === '0') this.clearLost(a);
+  }
+
+  /**
+   * Notes who a plan is signed in with. Another account or organization is another plan: its models are asked
+   * again, and what the old one had used no longer counts.
+   */
+  private who(a: AgentId, now: AgentAccount | undefined): { account?: AgentAccount } {
+    if (!now) return {};
+    const was = this.accounts.get(a);
+    this.accounts.set(a, now);
+    if (was && !sameAccount(was, now)) {
+      this.d.onAccount?.(a);
+      void this.refreshModels(a, true).catch(() => undefined);
+    }
+    return { account: now };
+  }
+
+  /** Asks Codex who is signed in, in the background. The row shows it on the next look. */
+  private readCodexAccount() {
+    const c = this.d.codex;
+    // At most once a minute, so one that can't answer isn't started on every look.
+    if (!c || this.codexReading || Date.now() - this.codexReadAt < 60_000) return;
+    this.codexReading = true;
+    this.codexReadAt = Date.now();
+    c.readAccount()
+      .then((acct) => acct && this.d.onChange?.('codex'))
+      .catch((e) => console.log(`[agents] couldn't read the ChatGPT account: ${(e as Error).message}`))
+      .finally(() => (this.codexReading = false));
   }
 
   private waitingFor(a: AgentId): 'sign-in' | 'install' | undefined {
@@ -511,6 +581,7 @@ export class MainAgents {
 
   private async row(a: AgentId, quick = false): Promise<AgentView> {
     const key = !!(await this.key(a));
+    this.checkEnded(a);
     const shown = (via: ModelsVia, unsure = false) => {
       this.connected(a, via, unsure);
       const models = this.menuModelsOf(a, via);
@@ -523,9 +594,10 @@ export class MainAgents {
     const setup = this.d.installs?.state(a);
     if (a === 'claude') {
       const c = await this.d.claude(quick);
-      const out: AgentView = { ...shown(c.ready ? (c.plan ? 'plan' : 'key') : '', !!(c.broken || c.waiting || c.error)), installed: true, plan: c.plan, key: c.key, ready: c.ready, line: c.line, tone: c.tone, canPlan: true, canKey: true, waiting: c.waiting, retry: c.retry, broken: c.broken, error: c.error };
+      const out: AgentView = { ...shown(c.ready ? (c.plan ? 'plan' : 'key') : '', !!(c.broken || c.waiting || c.error)), installed: true, plan: c.plan, key: c.key, ready: c.ready, line: c.line, tone: c.tone, canPlan: true, canKey: true, waiting: c.waiting, retry: c.retry, broken: c.broken, error: c.error, ...this.who(a, c.plan ? c.account : undefined) };
+      if (out.account && out.tone === 'ok') out.line = `Connected · ${accountLine(out.account)}`;
       // Sign in again from the chat: Claude Code's sign-in is open in Terminal until it reports signed in again.
-      if (c.ready && !this.lost.has(a)) this.clearWait(a, 'sign-in');
+      if (c.ready && !this.lost.has(a) && !this.waiting.get(a)?.again) this.clearWait(a, 'sign-in');
       if (!c.waiting && this.waitingFor(a) === 'sign-in') Object.assign(out, { waiting: 'sign-in', line: `Finish signing in, in ${TERMINAL}`, tone: 'work' });
       if (c.ready || !setup) return c.waiting === 'install' ? { ...out, progress: { percent: c.progress, since: c.since } } : out;
       return { ...out, ...this.setupLine(a, setup), setup, ...progressOf(setup) };
@@ -535,20 +607,30 @@ export class MainAgents {
       const installed = v.codex.state === 'ready';
       const ready = v.chatgpt || key;
       const base = shown(v.chatgpt ? 'plan' : key ? 'key' : '', !installed || v.signIn?.status === 'waiting');
+      const codex = this.d.codex;
+      const busy = v.signIn?.status === 'waiting';
+      if (this.codexReread && !busy) {
+        this.codexReread = false;
+        this.codexReadAt = 0;
+        if (codex) codex.account = undefined;
+      }
+      if (v.chatgpt && !busy && !this.d.fake && !codex?.account) this.readCodexAccount();
+      const who = this.who(a, !v.chatgpt || busy ? undefined : this.d.fake ? { email: 'sam@example.com', org: ['Example Studio', 'Northwind'][this.fakeState.codexOrg % 2], plan: 'Plus plan' } : codex?.account);
       let line: string, tone: AgentView['tone'];
       if (v.signIn?.status === 'waiting') (line = 'Finish signing in, in your browser'), (tone = 'work');
       else if (v.codex.state === 'installing') (line = `Downloading Codex… ${v.codex.progress ?? 0}%`), (tone = 'work');
-      else if (v.chatgpt) (line = 'Connected · your ChatGPT plan through Codex'), (tone = 'ok');
+      else if (v.chatgpt) (line = `Connected · ${accountLine(who.account) || 'your ChatGPT plan through Codex'}`), (tone = 'ok');
       else if (key) (line = 'Connected · OpenAI API key, billed per use'), (tone = 'ok');
       else (line = v.signIn?.error || (installed ? `Not connected · Codex is on this ${MAC}` : 'Not connected · downloads Codex when you connect')), (tone = v.signIn?.error ? 'need' : '');
-      return { ...base, installed, plan: v.chatgpt, ready, line, tone, canPlan: true, canKey: true, waiting: v.signIn?.status === 'waiting' ? 'sign-in' : v.codex.state === 'installing' ? 'install' : undefined, ...(v.signIn?.status !== 'waiting' && v.codex.state === 'installing' ? { progress: { percent: v.codex.progress ?? 0, since: v.codex.since } } : {}), error: v.signIn?.status === 'error' ? v.signIn.error : undefined };
+      return { ...base, ...who, installed, plan: v.chatgpt, ready, line, tone, canPlan: true, canKey: true, waiting: v.signIn?.status === 'waiting' ? 'sign-in' : v.codex.state === 'installing' ? 'install' : undefined, ...(v.signIn?.status !== 'waiting' && v.codex.state === 'installing' ? { progress: { percent: v.codex.progress ?? 0, since: v.codex.since } } : {}), error: v.signIn?.status === 'error' ? v.signIn.error : undefined };
     }
     if (a === 'grok') {
       const bin = this.d.fake ? (this.d.installs?.fakeInstalled('grok') ? '/fake/grok' : undefined) : await this.find('grok');
       const plan = this.d.fake ? this.fakeState.grokPlan : await grokPlanSignedIn(bin, quick);
-      if (plan) this.clearWait(a, 'sign-in');
+      if (plan && !this.waiting.get(a)?.again) this.clearWait(a, 'sign-in');
       const waiting = this.waitingFor(a);
       const base = shown(!bin ? '' : plan ? 'plan' : key ? 'key' : '', !bin || waiting === 'sign-in');
+      const who = this.who(a, plan && !waiting ? (this.d.fake ? { email: 'sam@example.com' } : grokWho()) : undefined);
       const version = bin ? (this.d.fake ? (process.env.SURFERS_FAKE_GROK_LEGACY === '1' && !this.d.installs?.fakeIsUpgraded('grok') ? '1.0.104' : '2.0.0') : grokVersion(bin)) : undefined;
       const legacy = isLegacyGrokVersion(version);
       const upgrade = legacy ? { label: 'Upgrade to Unified', note: `Grok CLI ${version} is on the legacy channel. Upgrade to Unified Grok Build (2.0) for multi-provider models.` } : undefined;
@@ -557,10 +639,11 @@ export class MainAgents {
       }
       let line: string, tone: AgentView['tone'];
       if (!bin) (line = 'Not connected · installs Grok Build when you connect'), (tone = '');
-      else if (plan) (line = 'Connected · your Grok Build, SuperGrok or X Premium+ plan'), (tone = 'ok');
+      else if (plan && waiting === 'sign-in') (line = `Finish signing in, in ${TERMINAL}`), (tone = 'work');
+      else if (plan) (line = `Connected · ${who.account ? `${accountLine(who.account)} · your Grok plan` : 'your Grok Build, SuperGrok or X Premium+ plan'}`), (tone = 'ok');
       else if (key) (line = 'Connected · xAI API key, billed per use'), (tone = 'ok');
       else (line = waiting === 'sign-in' ? `Finish signing in, in ${TERMINAL}` : `Not connected · Grok Build is on this ${MAC}`), (tone = waiting === 'sign-in' ? 'work' : '');
-      return { ...base, installed: !!bin, version, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting, ...(upgrade ? { upgrade } : {}) };
+      return { ...base, ...who, installed: !!bin, version, plan, ready: !!bin && (plan || key), line, tone, canPlan: true, canKey: true, waiting, ...(upgrade ? { upgrade } : {}) };
     }
     if (a === 'antigravity') return this.antigravityRow(key, shown, setup);
     const bin = this.d.fake ? (process.env.SURFERS_FAKE_GEMINI !== 'missing' || this.d.installs?.fakeInstalled('gemini') ? '/fake/gemini' : undefined) : (await this.find('gemini')) || this.d.installs?.ownGemini();
@@ -596,7 +679,7 @@ export class MainAgents {
   }
 
   /** Antigravity's Google sign-in, in the background: agy opens your browser; the row shows it waiting. */
-  private startAgySignIn() {
+  private startAgySignIn(outFirst: boolean) {
     this.agySignIn?.abort();
     const ctl = new AbortController();
     this.agySignIn = ctl;
@@ -620,7 +703,12 @@ export class MainAgents {
       return;
     }
     if (!this.d.antigravity) throw new Error('Antigravity can’t sign in here.');
-    this.d.antigravity.signIn(ctl.signal).then(
+    const agy = this.d.antigravity;
+    // Still signed in, agy would go on with the account it has instead of asking: so it's signed out first.
+    (outFirst ? agy.signOut().then(agyForget) : Promise.resolve()).then(() => {
+      if (ctl.signal.aborted) throw new Error('Stopped');
+      return agy.signIn(ctl.signal);
+    }).then(
       () => done(),
       (e) => done(ctl.signal.aborted ? undefined : `Couldn’t sign in · ${(e as Error).message}`),
     );
@@ -668,16 +756,23 @@ export class MainAgents {
     if (this.lost.has(a) && a !== 'claude') this.resigning.add(a);
     this.failStreak.delete(a);
     // Runs in the background: it may download Codex first. The row shows progress and any error.
-    if (a === 'codex') return void this.d.openai.startSignIn().catch(() => undefined);
+    if (a === 'codex') {
+      this.codexReread = true;
+      if (this.d.fake && (await this.d.openai.chatgptSignedIn())) this.fakeState.codexOrg++;
+      return void this.d.openai.startSignIn().catch(() => undefined);
+    }
     if (a === 'antigravity') {
       if (!(await this.agyBin())) throw new Error('Install Antigravity CLI first.');
-      return this.startAgySignIn();
+      return this.startAgySignIn(this.d.fake ? false : await agySignedIn(undefined, true));
     }
     if (a === 'grok') {
       grokAuthForget();
       if (this.d.fake) {
         this.wait(a, 'sign-in');
+        this.waiting.get(a)!.again = true;
         setTimeout(() => {
+          if (!this.waiting.has(a)) return; // cancelled
+          this.clearWait(a, 'sign-in');
           this.fakeState.grokPlan = true;
           void this.one('grok').catch(() => undefined);
           this.d.onChange?.('grok');
@@ -686,13 +781,13 @@ export class MainAgents {
       }
       const bin = await this.find('grok');
       if (!bin) throw new Error('Install Grok Build first.');
-      this.wait(a, 'sign-in');
-      return this.d.terminal([bin, 'login']);
+      this.wait(a, 'sign-in', await this.d.terminal([bin, 'login']));
+      return;
     }
     throw new Error(a === 'gemini' ? 'Gemini only works with an API key here. Google doesn’t allow other apps to use a Google sign-in.' : 'Sign in to Claude Code from Settings, Accounts.');
   }
 
-  /** Stops waiting on a sign-in in Terminal (Cancel). False when none was waiting, so the caller signs out instead. */
+  /** Stops waiting on a sign-in (Cancel). False when none was waiting. Never signs you out. */
   cancelSignIn(a: AgentId): boolean {
     if (a === 'antigravity') {
       if (!this.agySignIn) return false;
@@ -705,14 +800,32 @@ export class MainAgents {
     return true;
   }
 
+  /** Signs out of the plan, in the agent's own program. A sign-in still waiting is stopped too. */
   async signOut(a: AgentId): Promise<void> {
+    this.cancelSignIn(a);
+    this.resigning.delete(a);
     this.signedOut(a);
-    if (a === 'codex') return this.d.openai.signOut();
+    await this.programSignOut(a);
+    // A look that started before this may have seen it signed in still.
+    this.signedOut(a);
+    this.accounts.delete(a);
+  }
+
+  private async programSignOut(a: AgentId): Promise<void> {
+    if (a === 'claude') {
+      if (!this.d.claudeSignOut) throw new Error('Nothing to sign out of.');
+      return this.d.claudeSignOut();
+    }
+    if (a === 'codex') {
+      if (this.d.codex) this.d.codex.account = undefined;
+      return this.d.openai.signOut();
+    }
     if (a === 'grok') {
       grokAuthForget();
       if (this.d.fake) return void (this.fakeState.grokPlan = false);
       const bin = await this.find('grok');
       if (bin) await sh(bin, ['logout'], 15_000);
+      grokAuthForget();
       return;
     }
     if (a === 'antigravity') {
@@ -883,6 +996,8 @@ export class MainAgents {
    * The row says Sign-in expired until you sign in again; model asks wait for that too.
    */
   signInFailed(a: AgentId, via?: 'plan' | 'key') {
+    // Work that was still going when you signed out: that's the sign-out, not an expired sign-in.
+    if (this.outAt.has(a) && !this.via.get(a)) return;
     const was = this.lost.get(a);
     const how = via || (this.via.get(a) === 'key' ? 'key' : 'plan');
     if (was?.via === how) return;
@@ -910,6 +1025,7 @@ export class MainAgents {
   /** You signed out here (or removed the key): not connected any more, which isn't an expired sign-in. */
   signedOut(a: AgentId) {
     this.via.set(a, '');
+    this.outAt.set(a, Date.now());
     if (this.lost.delete(a)) this.saveLost();
   }
 
@@ -925,16 +1041,19 @@ export class MainAgents {
     this.failStreak.delete(a);
     if (this.d.fake) {
       this.wait(a, 'sign-in');
+      this.waiting.get(a)!.again = true;
       setTimeout(() => {
+        if (!this.waiting.has(a)) return; // cancelled
         fakeSignIn.expired.delete(a);
+        this.clearWait(a, 'sign-in');
+        void this.d.claudeSignIn?.();
         this.clearLost(a);
         this.d.onChange?.(a);
       }, Number(process.env.SURFERS_FAKE_SIGNIN_MS) || 1500);
       return;
     }
     if (!this.d.claudeSignIn) throw new Error('Sign in to Claude Code from Settings > AI.');
-    await this.d.claudeSignIn();
-    this.wait(a, 'sign-in');
+    this.wait(a, 'sign-in', await this.d.claudeSignIn());
     this.d.onChange?.(a);
   }
 

@@ -19,6 +19,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { ClaudeCodeUpdateView, ClaudeCodeView, ClaudeInstall } from '../shared/types.js';
 import { compareVersions } from '../shared/types.js';
+import { claudeAccount } from '../shared/ai-account.js';
 import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
@@ -276,13 +277,20 @@ export async function claudeCodeStatus(find = findClaude, opts: { retryDelayMs?:
   const version = v.out.trim().split(/\s+/)[0] || undefined;
   try {
     const st = JSON.parse(s.out);
-    return { path: usedBin, version, signedIn: st.loggedIn === true };
+    const account = claudeAccount(st);
+    return { path: usedBin, version, signedIn: st.loggedIn === true, ...(account ? { account } : {}) };
   } catch {
     return { path: usedBin, version, signedIn: false, error: "Couldn't read Claude Code's sign-in status. Update Claude Code, then check again." };
   }
 }
 
 export { compareVersions };
+
+/** Signs Claude Code out with its own `claude auth logout`: in the terminal too, since it's the same sign-in. */
+export async function claudeSignOut(bin: string): Promise<void> {
+  const r = await runOnce(bin, ['auth', 'logout'], 30_000);
+  if (r.code !== 0) throw new Error(`Claude Code couldn’t sign out. ${(r.err || r.out).trim().split(/\r?\n/).pop()?.slice(0, 200) || 'Try again.'}`);
+}
 
 /** `claude --version`'s number, like 2.1.327. */
 export async function claudeVersion(bin: string): Promise<string | undefined> {

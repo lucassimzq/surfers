@@ -19,6 +19,7 @@ function setup(file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-a
     secrets: { get: async (n: string) => (n === 'openai' && s.key ? 'sk-x' : null) },
     openai: { view: async () => ({ chatgpt: s.chatgpt, codex: { state: 'ready' } }), codexPath: () => '/fake/codex' },
     codex: {
+      readAccount: async () => undefined,
       models: async () => {
         s.asks++;
         if (s.fail) throw new Error('offline');
@@ -257,6 +258,7 @@ describe("ChatGPT's models in MainAgents", () => {
       openai: { view: async () => ({ chatgpt: false, codex: { state: 'missing' } }), codexPath: () => undefined },
       antigravity: {
         signIn: () => new Promise<void>((r) => (finishSignIn = r)),
+        signOut: async () => undefined,
         models: async () => agyModels,
       },
       terminal: async () => undefined,

@@ -347,6 +347,12 @@ export class PlanUsageWatch {
     return p;
   }
 
+  /** Another account or organization is signed in: the old one's numbers (and its limit) aren't this one's. */
+  switched(agent: UsageAgent): Promise<void> {
+    if (this.of(agent)) this.set(agent, undefined);
+    return this.refresh(agent, true);
+  }
+
   /** A Claude rate_limit_event from a turn. */
   claudeEvent(info: RateLimitInfo) {
     if (!info || typeof info !== 'object') return;

@@ -35,8 +35,20 @@ if (args[0] === 'doctor') {
   console.log('Claude Code doctor\n\nRunning: native (9.9.9)\nAuto-updates: enabled\nAuto-update channel: stable\n');
   process.exit(0);
 }
+if (args[0] === 'auth' && args[1] === 'logout') {
+  if (process.env.FAKE_LOGOUT === 'fail') {
+    console.error('Keychain is locked');
+    process.exit(1);
+  }
+  (await import('node:fs')).rmSync(process.env.FAKE_AUTH_FILE, { force: true });
+  process.exit(0);
+}
 if (args[0] === 'auth' && args[1] === 'status') {
-  console.log(JSON.stringify({ loggedIn: process.env.FAKE_SIGNED_OUT !== '1', authMethod: 'claude.ai' }));
+  // FAKE_AUTH_FILE: the account it's signed in with, which `auth logout` deletes.
+  const { existsSync, readFileSync } = await import('node:fs');
+  const f = process.env.FAKE_AUTH_FILE;
+  if (f) console.log(existsSync(f) ? readFileSync(f, 'utf8') : JSON.stringify({ loggedIn: false }));
+  else console.log(JSON.stringify({ loggedIn: process.env.FAKE_SIGNED_OUT !== '1', authMethod: 'claude.ai' }));
   process.exit(0);
 }
 const flag = (n) => args[args.indexOf(n) + 1];

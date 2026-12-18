@@ -34,7 +34,9 @@ enum SignIn {
             let place = agent == "claude" || agent == "grok" ? "Terminal" : "the browser"
             return "It's open in \(place) on your \(desk). This updates by itself when you're done."
         case .back:
-            return task ? "Continue the task from where it stopped?" : "Send your message again?"
+            // Who it's signed in as now: the browser can come back with another account or organization than you meant.
+            let who = a?.account.map(\.line) ?? ""
+            return (who.isEmpty ? "" : "As \(who). ") + (task ? "Continue the task from where it stopped?" : "Send your message again?")
         case .expired:
             if isKey(agent, a) { return task ? "This task stopped partway. Update the key on your \(desk), then continue it here." : "Your message is saved. Update the key on your \(desk), then send it again here." }
             return task ? "This task stopped partway. Sign in again, then continue it here." : "Your message is saved. Sign in again, then send it again here."

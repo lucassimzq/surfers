@@ -67,7 +67,7 @@ describe('main agents', () => {
       expect(codex(await api('POST', '/api/agents/codex/sign-in'))).toMatchObject({ waiting: 'sign-in', line: 'Finish signing in, in your browser' });
       await until(async () => codex(await api('GET', '/api/agents')).plan);
       process.env.SURFERS_FAKE_CODEX_SIGNIN = 'fail';
-      await api('DELETE', '/api/agents/codex/sign-in');
+      await api('POST', '/api/agents/codex/sign-out');
       await api('POST', '/api/agents/codex/sign-in');
       await until(async () => !!codex(await api('GET', '/api/agents')).error);
       const failed = codex(await api('GET', '/api/agents'));
@@ -131,8 +131,9 @@ describe('main agents', () => {
       expect(agy(await api('POST', '/api/agents/antigravity/sign-in')).error).toBeUndefined();
       await until(async () => agy(await api('GET', '/api/agents')).plan);
       expect(agy(await api('GET', '/api/agents'))).toMatchObject({ ready: true, tone: 'ok', line: 'Connected · your Google AI plan through Antigravity CLI', models: [{ id: 'gemini-4-neon' }, { id: 'claude-opus-5-5' }] });
-      // DELETE with nothing waiting signs out.
-      expect(agy(await api('DELETE', '/api/agents/antigravity/sign-in'))).toMatchObject({ plan: false, ready: false });
+      // Cancel with nothing waiting changes nothing; Sign out signs out.
+      expect(agy(await api('DELETE', '/api/agents/antigravity/sign-in'))).toMatchObject({ plan: true, ready: true });
+      expect(agy(await api('POST', '/api/agents/antigravity/sign-out'))).toMatchObject({ plan: false, ready: false });
     } finally {
       delete process.env.SURFERS_FAKE_INSTALL_MS;
       delete process.env.SURFERS_FAKE_SIGNIN_MS;
@@ -319,6 +320,7 @@ describe('main agents', () => {
     expect(allowed('POST', '/api/agents/default')).toBe(true);
     expect(allowed('POST', '/api/agents/antigravity/models')).toBe(true);
     expect(allowed('POST', '/api/agents/grok/sign-in')).toBe(false);
+    expect(allowed('POST', '/api/agents/claude/sign-out')).toBe(false);
     expect(allowed('POST', '/api/agents/grok/install')).toBe(false);
     expect(allowed('POST', '/api/accounts')).toBe(false);
   });

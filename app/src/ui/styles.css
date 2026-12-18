@@ -1921,6 +1921,9 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .ag-cmd { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 10px; border-radius: 10px; background: var(--hover); }
 .ag-cmd code { flex: 1; min-width: 0; font: 12px/1.45 var(--mono); color: var(--ink); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .ag-cmd .btn { flex: none; background: var(--bg); }
+.ag-other { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.ag-ask { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+[data-agent-row] .ag-line { overflow-wrap: anywhere; }
 .ag-link { align-self: flex-start; border: 0; padding: 0; background: none; color: var(--ink2); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .ag-link:hover { color: var(--ink); }
 .ag-installed { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--add); animation: fade var(--d2) var(--e-out); }
