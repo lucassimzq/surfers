@@ -344,9 +344,10 @@ function dpapi(op: 'seal' | 'open', value: string): Promise<string> {
   });
 }
 
-/** The Keychain on a Mac, Windows' data protection on Windows, and a plain file elsewhere (development only). */
+/** The Keychain on a Mac, Windows' data protection on Windows, and a plain file elsewhere (or in tests). */
 export function makeSecrets(dataDir: string): Secrets {
-  if (process.env.SURFERS_FILE_SECRETS) return new FileSecrets(dataDir);
+  // Never touch the developer's login Keychain from Vitest runs (tests that want KeychainSecrets use a temp keychain).
+  if (process.env.SURFERS_FILE_SECRETS || process.env.VITEST) return new FileSecrets(dataDir);
   if (process.platform === 'darwin') return new KeychainSecrets();
   if (process.platform === 'win32') return new WindowsSecrets(dataDir);
   return new FileSecrets(dataDir);
