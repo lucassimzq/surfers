@@ -2053,21 +2053,6 @@ export async function startApp(opts: AppOptions = {}) {
   ownOrigin = `http://127.0.0.1:${port}`;
   // No window asked for the state (a server on its own): the chores run a little later anyway.
   if (opts.deferChores) setTimeout(() => runChores(0), 10_000).unref();
-  const runtimeFile = path.join(dataDir, 'runtime.json');
-  try {
-    fs.writeFileSync(
-      runtimeFile,
-      JSON.stringify({
-        port,
-        token,
-        pid: process.pid,
-        ...(buildId ? { buildId } : {}),
-        ...(persistentDaemon ? { persistent: true } : {}),
-      }),
-      { mode: 0o600 },
-    );
-  } catch {}
-  if (persistentDaemon && buildId) cleanOldDaemonBuilds(dataDir, [buildId]);
   mcp.relay = { base: `http://127.0.0.1:${port}/mcp-relay`, secret: relaySecret };
   turnTools.base = `http://127.0.0.1:${port}`;
   // Auto-resume any tasks interrupted by a planned restart (forced daemon swap or app update).
@@ -2085,8 +2070,24 @@ export async function startApp(opts: AppOptions = {}) {
     return { status: r.status, headers: out, body: Buffer.from(await r.arrayBuffer()) };
   };
   relayLink.pushSummary(summaryOfState(), true);
-  void relayLink.start();
+  // Load saved relay credentials before writing runtime.json so the window's first /api/relay sees signedIn immediately.
+  await relayLink.start();
   void remoteAccounts.start();
+  const runtimeFile = path.join(dataDir, 'runtime.json');
+  try {
+    fs.writeFileSync(
+      runtimeFile,
+      JSON.stringify({
+        port,
+        token,
+        pid: process.pid,
+        ...(buildId ? { buildId } : {}),
+        ...(persistentDaemon ? { persistent: true } : {}),
+      }),
+      { mode: 0o600 },
+    );
+  } catch {}
+  if (persistentDaemon && buildId) cleanOldDaemonBuilds(dataDir, [buildId]);
   closeApp = async () => {
     if (dockTimer) clearTimeout(dockTimer);
     daemon.stop();
