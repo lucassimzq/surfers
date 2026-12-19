@@ -212,7 +212,7 @@ try {
 
   // ---------- a task ----------
   await leadBox.fill('Fix the login button on Safari'); await leadBox.press('Enter');
-  // The task shows as a row in the crew's reply.
+  // The task shows as a card in the crew's reply.
   const card = page.locator('.wrow').first();
   await card.locator('.sicon[aria-label="Ready"]').waitFor({ timeout: 30000 });
   const task = (await call('GET', '/api/state')).tasks[0];

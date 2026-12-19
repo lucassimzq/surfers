@@ -112,7 +112,10 @@ try {
   const c1 = page.locator('nav.choose[aria-label="1 · Open task?"]').last();
   const c2 = page.locator('nav.choose[aria-label="2 · Crew reply bubbles?"]').last();
   await c2.locator('.choice').nth(2).waitFor();
-  await c2.scrollIntoViewIfNeeded();
+  // The reply can re-render once as it settles, so the card may be swapped for a fresh node mid-scroll.
+  for (let i = 0; ; i++) {
+    try { await c2.scrollIntoViewIfNeeded({ timeout: 3000 }); break; } catch (e) { if (i >= 3) throw e; await page.waitForTimeout(200); }
+  }
   assert.equal(await page.locator('.choose-send').count(), 0, 'no Send button before a pick');
   const bubblesBefore = await page.locator('.bubble').count();
   await c1.locator('.choice').nth(0).click();
@@ -169,11 +172,10 @@ try {
     await page.screenshot({ path: path.join(shots, `choices-two-sent-${scheme}.png`) });
   }
 
-  // The Tasks pill carries its icon, like the others.
+  // No Tasks pill (owner, 2026-12-19): the work is a card in the chat, and the pills keep their icons.
   await send('build a login page');
-  const tasks = page.locator('.pills .pill[aria-label*="open task"]');
-  await tasks.waitFor();
-  assert.equal(await tasks.locator('svg').count(), 1);
+  await page.locator('.wcard').first().waitFor();
+  assert.equal(await page.locator('.pills .pill[aria-label*="open task"]').count(), 0, 'no Tasks pill');
   assert.equal(await pill.locator('svg').count(), 1);
   await page.waitForTimeout(800);
   await page.locator('.pills').first().screenshot({ path: path.join(shots, 'pills-dark.png') });

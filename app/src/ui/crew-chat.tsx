@@ -1,12 +1,16 @@
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import type { CardSent, Message, Project, Task } from '../shared/types';
 import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
 import { taskMessages } from './msg-index';
-import { taskPrs } from './task-prs';
+import { prLabel, taskPrs } from './task-prs';
 import { onMenu } from './menu';
 import { api } from './api';
-import { Icon, StatusIcon, Text } from './ui';
+import { Icon, PrDot, PrWords, StatusIcon, Text } from './ui';
+import { mergeAsk, mergeable, sendToTask } from './job';
+import { setReplyTo, useReplyTo } from './job-state';
+import { openPrWorkspace } from './pr-workspace';
+import { toast } from './menu';
 import { CardMeta, QuestionBody, taskMenu, useMinute } from './views';
 import { OverlapLine } from './copy-ui';
 import { countsOf } from './threads';
@@ -53,25 +57,66 @@ function RowLine({ ctx, t, asking }: { ctx: Ctx; t: Task; asking: boolean }) {
   return <span className="wrow-ln" title={said}><span className="wrow-said">{said}</span></span>;
 }
 
-/** One piece of work the crew started, as a row that changes in place. A click opens it in the chat's place. */
+/**
+ * One piece of work the crew started, as a card that changes in place: where it's at, what it has ticked off, and its
+ * pull request with Changes and Merge. A click opens the job's talk in the chat's place; Changes opens it with the diff
+ * beside the talk; Reply lets you write to it from this chat's own message box.
+ */
 function WorkRow({ ctx, t, asking, sent }: { ctx: Ctx; t: Task; asking: boolean; sent?: CardSent }) {
   const open = ctx.taskId === t.id;
   const mine = taskMessages(ctx.snap.messages, t.id);
   const said = mine.filter((m) => m.role === 'assistant' && !m.progress).length;
   const fresh = taskUnread(t) && !open;
-  const c = countsOf([t], mine, taskPrs(ctx.snap, t.id));
+  const prs = taskPrs(ctx.snap, t.id);
+  const c = countsOf([t], mine, prs);
   const bar = t.status === 'working' && c.total > 0 ? Math.round((c.done / c.total) * 100) : -1;
+  // A card opens its job straight into the talk; Changes opens it with the diff beside the talk.
   const openIt = () => !window.getSelection()?.toString() && ctx.openTask(t.id);
+  const changes = () => (ctx.openTask(t.id), openPrWorkspace('task:' + t.id));
+  const list = t.checklist || [];
+  const shown = list.length > 4 ? [...list.filter((x) => !x.done).slice(0, 2), ...list.filter((x) => x.done).slice(-2)].slice(0, 4) : list;
+  const pr = prs.find((p) => p.state === 'open') || prs.find((p) => p.state === 'untracked') || prs.find((p) => p.state === 'merged');
+  const changed = t.worktrees.reduce((n, w) => n + (w.merged ? 0 : w.changed?.length || 0), 0);
+  const toMerge = t.status !== 'done' ? mergeable(prs) : undefined;
+  const replying = useReplyTo(t.projectId) === t.id;
+  const stop = (f: () => void) => (e: MouseEvent) => (e.stopPropagation(), f());
   return (
-    <div className={'wrow ' + t.status + (open ? ' open' : '')} data-task={t.id} data-thread={t.title} role="button" tabIndex={0} onClick={openIt} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
+    <div className={'wrow wcard ' + t.status + (open ? ' open' : '') + (replying ? ' replying' : '')} data-task={t.id} data-thread={t.title} role="button" tabIndex={0} onClick={openIt} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
       <span className="wrow-ic"><StatusIcon status={t.status} /></span>
       <span className="wrow-t">
         {sent && <span className={'sent-tag' + (sent === 'reopened' ? ' reopened' : '')}>{sent === 'reopened' ? 'Reopened' : 'Sent'}</span>}
         {t.title}
       </span>
-      <span className={'wrow-n' + (fresh ? ' fresh' : '')}>{fresh && <i aria-label="New" />}{said ? plural(said, 'reply', 'replies') : 'Open'}</span>
+      <span className={'wrow-n' + (fresh ? ' fresh' : '')}>
+        {fresh && <i aria-label="New" />}
+        {said ? plural(said, 'reply', 'replies') : ''}
+        <button type="button" className="wcard-reply" aria-label={'Reply to ' + t.title} data-tip="Reply from here" onClick={stop(() => setReplyTo(t.projectId, replying ? '' : t.id))}>
+          <Icon name="corner-down-right" size={13} sw={1.8} />
+        </button>
+      </span>
       <RowLine ctx={ctx} t={t} asking={asking} />
       {bar >= 0 && <span className="wrow-bar" role="progressbar" aria-valuenow={c.done} aria-valuemax={c.total} aria-label={`${c.done} of ${c.total} done`}><i style={{ width: bar + '%' }} /></span>}
+      {shown.length > 0 && (
+        <ul className="wcard-list" aria-label="Fixed and left">
+          {shown.map((x, i) => (
+            <li key={i} className={x.done ? 'done' : undefined}>
+              <span className="wcard-mark" aria-label={x.done ? 'Done' : 'Open'}>{x.done ? <Icon name="check" size={12} sw={2.2} /> : <i />}</span>
+              <span>{x.text}</span>
+            </li>
+          ))}
+          {list.length > shown.length && <li className="more">{list.length - shown.length} more</li>}
+        </ul>
+      )}
+      {(pr || changed > 0) && (
+        <span className="wcard-foot" onClick={(e) => e.stopPropagation()}>
+          {pr ? <PrDot pr={pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
+          <span className="wcard-foot-t">
+            {pr ? <><span className="mono">{prLabel(pr)}</span> · <PrWords pr={pr} /></> : `${plural(changed, 'file')} changed · no pull request yet`}
+          </span>
+          <button type="button" className="btn small" onClick={changes}><Icon name="file" size={13} />Changes</button>
+          {toMerge && <button type="button" className="btn small primary" onClick={() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge'))}><Icon name="merged" size={13} />Merge</button>}
+        </span>
+      )}
       <span className="wrow-ov" onClick={(e) => e.stopPropagation()}><OverlapLine ctx={ctx} task={t} /></span>
     </div>
   );

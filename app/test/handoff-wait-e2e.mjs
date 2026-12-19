@@ -115,7 +115,8 @@ try {
   await shoot('lead-card', page);
 
   // The task: its waiting card says until when and offers the lead on Gemini.
-  await page.getByText(task.title).first().click();
+  // Its card in the crew's chat (the sidebar lists no tasks) opens its talk.
+  await page.locator('.wcard', { hasText: task.title }).first().click();
   const wait = page.locator('.handoff-wait');
   await wait.waitFor();
   const words = await wait.innerText();

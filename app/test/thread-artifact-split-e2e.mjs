@@ -77,7 +77,10 @@ try {
   const card = panel.locator('.artifact-card', { hasText: 'Server routing mock' }).first();
   await card.waitFor({ timeout: 20000 });
 
-  // A fresh artifact auto-opens beside the thread, promoting the thread to the left without hiding it.
+  // A fresh artifact never opens by itself. Opened from its card and minimized, it sits beside the thread, promoting
+  // the thread to the left without hiding it.
+  await card.click();
+  await page.getByRole('button', { name: /Minimize/ }).click();
   const split = page.locator('.aw.aw-split[aria-label="Server routing mock"]');
   await split.waitFor();
   await page.waitForTimeout(320);

@@ -1,3 +1,4 @@
+import { FLOATS_CLOSE, closeFloats } from './backdrop';
 import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -340,11 +341,20 @@ export function useOutside(open: boolean, close: () => void) {
       e.stopPropagation();
       close();
     };
+    // One floating thing at a time: opening this one closes the others, and a dialog coming up closes this one.
+    closeFloats(ref.current);
+    const others = (e: Event) => {
+      const from = (e as CustomEvent<Element | null>).detail;
+      if (from && (from === ref.current || ref.current?.contains(from))) return;
+      close();
+    };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', key);
+    window.addEventListener(FLOATS_CLOSE, others);
     return () => {
       document.removeEventListener('mousedown', down);
       document.removeEventListener('keydown', key);
+      window.removeEventListener(FLOATS_CLOSE, others);
     };
   }, [open, close]);
   return ref;

@@ -1,6 +1,6 @@
 // The artifact viewer on the fake engine in Chromium: slides into the resizable right split panel without stealing
 // focus from the chat composer, switches to draggable/resizable Picture in Picture, takes pinned notes and sends them
-// as one message, goes true full screen (over the whole window), swaps in v2, and closes on Esc. Pressing a card opens
+// as one message, goes full screen (over the chat area, the sidebar kept), swaps in v2, and closes on Esc. Pressing a card opens
 // it full screen first: Minimize (or Esc) drops it to the split panel, and the next Esc closes it.
 // Run: npm run build && node test/artifact-window-e2e.mjs   (or make artifact-window-e2e)
 import assert from 'node:assert/strict';
@@ -42,15 +42,29 @@ try {
   await box.click();
   await page.keyboard.type('still typing');
 
-  // A fresh artifact slides into the right split panel beside the chat without stealing focus.
+  // A fresh artifact never opens by itself (owner, 2026-12-19): its card lands in the chat and typing goes on.
+  const card0 = page.locator('.artifact-card', { hasText: 'Server routing mock' }).first();
+  await card0.waitFor({ timeout: 20000 });
+  await page.waitForTimeout(800);
+  assert.equal(await page.locator('.aw').count(), 0, 'nothing popped open');
+  await page.keyboard.type(' smoothly');
+  assert.equal(await box.innerText(), 'still typing smoothly', 'composer kept focus while the artifact arrived');
+  await box.fill('');
+
+  // A click opens it filling the chat area, with the sidebar kept; Minimize puts it in the split panel.
+  await card0.click();
+  const full0 = page.locator('.aw.aw-full[aria-label="Server routing mock"]');
+  await full0.waitFor();
+  await page.waitForTimeout(300);
+  const fullBox0 = await full0.boundingBox();
+  const sideRect = await page.locator('.side').boundingBox();
+  assert.ok(Math.abs(fullBox0.x - (sideRect.x + sideRect.width)) <= 1, `full screen starts where the sidebar ends: ${fullBox0.x} vs ${sideRect.x + sideRect.width}`);
+  await full0.getByRole('button', { name: /Minimize/ }).click();
   const split = page.locator('.aw.aw-split[aria-label="Server routing mock"]');
   await split.waitFor();
   assert.equal(await page.locator('.fv-dim').count(), 0, 'no dimmed viewer');
   assert.equal(await split.locator('text=Source').count(), 0, 'no Source switch');
   await page.locator('.artifact-card.showing').waitFor();
-  await page.keyboard.type(' smoothly');
-  assert.equal(await box.innerText(), 'still typing smoothly', 'composer kept focus while split panel opened');
-  await box.fill('');
 
   // Split panel sits to the right of the chat sheet and is resizable via its gutter.
   const mainBox = await page.locator('.main').boundingBox();
@@ -135,7 +149,9 @@ try {
   await full.waitFor();
   await page.waitForTimeout(250);
   const fullBox = await full.boundingBox();
-  assert.ok(fullBox.x === 0 && fullBox.y === 0 && fullBox.width === 1280 && fullBox.height === 820, `true full screen: ${JSON.stringify(fullBox)}`);
+  // It fills the chat area right of the sidebar, so you're still in the app (owner, 2026-12-19).
+  const sideNow = await page.locator('.side').boundingBox();
+  assert.ok(Math.abs(fullBox.x - (sideNow.x + sideNow.width)) <= 1 && fullBox.y === 0 && Math.abs(fullBox.x + fullBox.width - 1280) <= 0.5 && fullBox.height === 820, `full screen fills the chat area: ${JSON.stringify(fullBox)}`);
   await page.keyboard.press('Escape');
   await split.waitFor();
 
@@ -155,7 +171,7 @@ try {
   await full.waitFor();
   await page.waitForTimeout(300);
   const fb = await full.boundingBox();
-  assert.ok(fb.x === 0 && fb.y === 0 && fb.width === 1280 && fb.height === 820, `press opens full screen: ${JSON.stringify(fb)}`);
+  assert.ok(Math.abs(fb.x - (sideNow.x + sideNow.width)) <= 1 && fb.y === 0 && fb.height === 820, `press opens it over the chat area: ${JSON.stringify(fb)}`);
   const min = full.getByRole('button', { name: 'Minimize' });
   assert.equal(await min.innerText(), 'Minimize');
   assert.equal(await full.getByRole('button', { name: 'Full screen' }).count(), 0, 'no expand icon in full screen');

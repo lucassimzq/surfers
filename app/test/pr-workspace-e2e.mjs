@@ -112,19 +112,20 @@ try {
     await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
     await page.locator('.task-panel').waitFor();
 
-    // One pill for pull requests; the old Changes pill is gone.
-    const pill = page.locator('.task-panel .pills').getByRole('button', { name: 'Pull requests' });
-    await pill.waitFor();
-    assert.equal(await page.locator('.task-panel .pills').getByRole('button', { name: 'Changes' }).count(), 0, 'no separate Changes pill');
-    await pill.click();
+    // A job's pull requests and changes open beside its talk from the round Changes button in its header (owner,
+    // 2026-12-19): no PRs pill in the task.
+    assert.equal(await page.locator('.task-panel .pills').getByRole('button', { name: 'Pull requests' }).count(), 0, 'no PRs pill in a task');
+    const changesBtn = page.locator('.task-panel .g-phead').getByRole('button', { name: 'Changes' });
+    await changesBtn.click();
     const ws = page.locator('.aw.prw.aw-split');
     await ws.waitFor();
     assert.equal(await page.locator('.fv-dim').count(), 0, 'no sheet over the window');
-    // Beside the chat: the task panel moves left, the workspace on its right (measured once the slide settles).
+    assert.equal(await changesBtn.getAttribute('aria-pressed'), 'true', 'Changes shows pressed');
+    // Beside the talk: the task panel moves left, the workspace on its right (measured once the slide settles).
     await page.waitForTimeout(500);
     const panelBox = await page.locator('.g-panel.g-promoted').boundingBox();
     const wsBox = await ws.boundingBox();
-    assert.ok(wsBox.x >= panelBox.x + panelBox.width - 1, 'workspace sits right of the chat');
+    assert.ok(wsBox.x >= panelBox.x + panelBox.width - 1, 'workspace sits right of the talk');
 
     // Tabs: rich 2-line pills (title + repo #number) for 2–4 entries: open PR, local relay work, merged PR last.
     await ws.getByRole('tab', { name: /relay · not in a PR/ }).waitFor();
@@ -175,14 +176,28 @@ try {
     await page.waitForTimeout(200);
     assert.equal(untracked.length, 1, 'untrack asked');
 
-    // Full screen, then Esc back, then the pill closes it.
-    await ws.getByRole('button', { name: 'Full screen' }).click();
-    await page.locator('.aw.prw.aw-full').waitFor();
-    await page.waitForTimeout(400);
-    if (scheme === 'dark') await page.screenshot({ path: path.join(shots, 'prw-full-dark.png') });
-    await page.keyboard.press('Escape');
-    await page.locator('.aw.prw.aw-split').waitFor();
-    await pill.click();
+    // A note on a line goes to the crew with the others, in one message.
+    await ws.getByRole('tab', { name: /surfers #231/ }).click();
+    await ws.getByRole('tab', { name: /^Files/ }).click();
+    await ws.getByRole('option', { name: /diff\.ts/ }).click();
+    const line = ws.locator('.df-line.add', { hasText: 'readCopy' }).first();
+    await line.click();
+    await ws.locator('.df-notebox textarea').fill('Cache this read');
+    await ws.getByRole('button', { name: 'Add note' }).click();
+    await ws.locator('.df-pin', { hasText: 'Cache this read' }).waitFor();
+    const tray = page.locator('.task-panel .notes-tray');
+    await tray.locator('text=1 note on the changes').waitFor();
+    if (scheme === 'dark') await page.screenshot({ path: path.join(shots, 'prw-note-dark.png') });
+    await tray.getByRole('button', { name: 'Send note' }).click();
+    await tray.waitFor({ state: 'detached' });
+    let sent = false;
+    for (let i = 0; i < 25 && !sent; i++) {
+      sent = (await call('GET', '/api/state')).messages.some((m) => m.taskId === task.id && m.role === 'user' && /diff\.ts, line \d+[\s\S]*Cache this read/.test(m.text));
+      if (!sent) await page.waitForTimeout(400);
+    }
+    assert.ok(sent, 'the note went to the task as one message');
+    // Changes again hides it.
+    await changesBtn.click();
     await page.locator('.aw.prw').waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
     await ctx.close();

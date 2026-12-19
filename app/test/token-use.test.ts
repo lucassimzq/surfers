@@ -51,7 +51,9 @@ describe('the session size limit', () => {
     await o.idle();
     await o.startTask(o.data.projects[0], { title: 'Look into it', brief: 'Look into it' });
     await o.idle();
-    const [lead, task] = engine.seen;
+    // A lead turn that says nothing is sent back once (silent-turn.ts), so find each turn by its role.
+    const lead = engine.seen.find((r) => r.role === 'lead')!;
+    const task = engine.seen.find((r) => r.role === 'task')!;
     expect(lead.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('150000');
     expect(task.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('500000');
     expect(task.env?.TMPDIR).toBeTruthy();

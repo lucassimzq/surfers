@@ -10,13 +10,6 @@ import { openArtifact, useOpenArtifactId } from './artifact-window';
 import { Glide, usePresence } from './motion';
 import { Icon, Text, when } from './ui';
 
-/** When this window opened. Artifacts from before then never open by themselves. */
-const STARTED = Date.now();
-/** Artifacts this window has already opened by itself (or chose not to), so coming back to a chat never reopens one. */
-const handled = new Set<string>();
-/** An artifact opens by itself only while it's this new. */
-const FRESH_FOR = 20_000;
-
 const KIND_ICON: Record<string, string> = { html: 'page', image: 'image', pdf: 'file-text' };
 
 /** "just now", "5 min ago", then the time or day. */
@@ -29,8 +22,7 @@ function ago(at: number): string {
 
 /**
  * A page, document or picture an agent showed you, as a preview card in the chat: a picture of its top, then its
- * kind, title and version. The whole card opens the viewer. A new one opens by itself when its chat is on screen,
- * unless something else is already open over the window. An older version (`updated`) is one quiet line instead.
+ * kind, title and version. The whole card opens the viewer. An older version (`updated`) is one quiet line instead.
  */
 export function ArtifactCard({ m, version = 1, updated, fresh }: {
   m: Message;
@@ -43,13 +35,8 @@ export function ArtifactCard({ m, version = 1, updated, fresh }: {
   const a = m.attachments?.[0];
   const showing = useOpenArtifactId() === m.id;
   const show = () => openArtifact(m);
-  useEffect(() => {
-    if (!a || handled.has(m.id)) return;
-    handled.add(m.id);
-    const panelFocused = !!document.activeElement?.closest('.panel.open');
-    const blocked = document.visibilityState !== 'visible' || document.querySelector('.fv-dim, [aria-modal="true"]') || panelFocused;
-    if (m.at >= STARTED - 2000 && Date.now() - m.at < FRESH_FOR && !m.artifact?.old && !updated && !blocked) openArtifact(m, undefined, 'auto');
-  }, [m.id]);
+  // A new one never opens by itself (owner, 2026-12-19): it popped over half the window while you typed. The card
+  // is in the chat; a click opens it.
   if (!a) return null;
   const app = isApp(m);
   const kind = fileKind(a.name);

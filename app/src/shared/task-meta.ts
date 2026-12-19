@@ -250,3 +250,18 @@ export function jobQuietMs(job: { status: string; startedAt: number; lastOutputA
   const quiet = now - (job.lastOutputAt ?? job.startedAt);
   return quiet >= JOB_QUIET_SHOWN_MS ? quiet : 0;
 }
+
+/**
+ * A crew's sidebar line while it has work going (the sidebar lists who you talk to, never task rows): how many things
+ * it works on, and how many need you or are ready. Empty when it has none.
+ */
+export function workSummary(tasks: Pick<Task, 'status'>[]): string {
+  const working = tasks.filter((t) => t.status === 'working').length;
+  const needs = tasks.filter((t) => t.status === 'needs').length;
+  const ready = tasks.filter((t) => t.status === 'ready').length;
+  const parts: string[] = [];
+  if (needs) parts.push(needs === 1 ? '1 needs you' : `${needs} need you`);
+  if (working) parts.push(`Working on ${working} ${working === 1 ? 'thing' : 'things'}`);
+  if (ready) parts.push(`${ready} ready`);
+  return parts.join(' · ');
+}
