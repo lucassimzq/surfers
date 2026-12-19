@@ -219,8 +219,6 @@ try {
   scene.taskId = task.id;
   scene.task = exchanges({ taskId: task.id });
   await card.click();
-  // A job opens at Overview; the talk with it, and its Next card, are under Talk.
-  await page.getByRole('tab', { name: 'Talk' }).click();
   await page.locator('nav.next-card.open').waitFor();
   await page.waitForTimeout(600);
   const taskBox = page.locator('[aria-label="Task"] [role="textbox"]');

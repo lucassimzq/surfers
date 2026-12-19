@@ -15,6 +15,7 @@ import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
 import { SideDock } from './side-dock';
+import { JobStrip, openJobs } from './job';
 import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
 import type { SettingsSection } from './settings';
@@ -1516,7 +1517,7 @@ export function App() {
         </main>
       ) : (
         <>
-          <main className={'main' + (focusTask ? ' g-main-away' : '')} aria-hidden={!!focusTask || undefined}>
+          <main className={'main' + (focusTask ? ' g-main-away' : '') + (!browser && view === 'chat' && openJobs(ctx, project).length ? ' has-jobs' : '')} aria-hidden={!!focusTask || undefined}>
             <Head
               ctx={ctx}
               project={project}
@@ -1529,6 +1530,8 @@ export function App() {
               menu={() => projectMenu(project, true)}
               live={!browser && livePcTask ? { bot: project, onOpen: () => ctx.openTask(livePcTask.id, { computer: true }) } : undefined}
             />
+            {/* The crew's jobs as tabs, one click away from its chat and from each other (job.tsx). */}
+            {!browser && view === 'chat' && <JobStrip ctx={ctx} project={project} />}
             {browser ? (
               <section className="col" aria-label="Sandbox">
                 <ComputerPane ctx={ctx} project={project} large onLarge={() => showPanel('computer')} onClose={() => setBrowser(false)} />

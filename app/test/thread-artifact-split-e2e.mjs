@@ -169,8 +169,6 @@ try {
   await taskReplies.click();
   const taskPanel = page.locator('.g-panel.task-panel');
   await taskPanel.waitFor();
-  // A job opens at Overview; what it showed is in Talk.
-  await taskPanel.getByRole('tab', { name: 'Talk' }).click();
   const taskCard = taskPanel.locator('.artifact-card', { hasText: 'Server routing mock' }).first();
   await taskCard.waitFor({ timeout: 20000 });
 

@@ -306,14 +306,9 @@ export function PrWorkspaceHost(props: { ctx: Ctx; chat: string; prs: PullReques
   return <Workspace {...props} mode={o.mode === 'full' ? 'full' : 'split'} />;
 }
 
-/** A job's Changes view: its pull requests and local changes in the job page itself, not beside a chat. */
-export function JobChanges(props: { ctx: Ctx; task: Task; prs: PullRequest[]; ask: AskCrew }) {
-  return <Workspace ctx={props.ctx} chat={'job:' + props.task.id} prs={props.prs} tasks={[props.task]} ask={props.ask} mode="inline" />;
-}
-
 const SPLIT_KEY = 'surfers.prSplitW';
 
-function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; scopeLabel?: string; tasks: Task[]; ask: AskCrew; mode: 'split' | 'full' | 'inline' }) {
+function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; scopeLabel?: string; tasks: Task[]; ask: AskCrew; mode: 'split' | 'full' }) {
   const win = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
@@ -383,7 +378,6 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
 
   useEscape(true, (e) => {
     if (popOpen) return setPopOpen(false), true;
-    if (mode === 'inline') return false;
     const t = e.target as HTMLElement | null;
     if (mode === 'full') return setArtifactMode('split'), true;
     const typing = !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
@@ -443,9 +437,8 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
   };
 
   const panel = (
-    <div ref={win} className={mode === 'inline' ? 'prw prw-inline' : 'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
-      {/* In a job's Changes, one entry needs no row of its own: its pane says what it is. */}
-      {!(mode === 'inline' && navMode === 'single' && entries.length) && <div className="prw-top" data-tauri-drag-region={mode === 'full' ? drag('deep') : undefined} ref={popRef}>
+    <div ref={win} className={'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
+      <div className="prw-top" data-tauri-drag-region={mode === 'full' ? drag('deep') : undefined} ref={popRef}>
         {!entries.length ? (
           <div className="prw-tabs"><span className="faint prw-none">{local.loading ? 'Looking…' : 'No pull requests or changes yet'}</span></div>
         ) : navMode === 'single' ? (
@@ -566,17 +559,13 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
         <button className="iconbtn" aria-label="Check now" data-tip="Check pull requests now" onClick={() => void ctx.run(() => api('POST', '/api/prs/refresh'))}>
           <Icon name="reload" size={15} />
         </button>
-        {mode !== 'inline' && (
-          <>
-            <button className="iconbtn" aria-label={mode === 'full' ? 'Exit full screen' : 'Full screen'} data-tip={mode === 'full' ? 'Exit full screen  Esc' : 'Full screen'} onClick={() => setArtifactMode(mode === 'full' ? 'split' : 'full')}>
-              <Icon name={mode === 'full' ? 'collapse' : 'expand'} size={15} />
-            </button>
-            <button className="iconbtn" aria-label="Close" data-tip="Close  Esc" onClick={closeArtifact}>
-              <Icon name="close" size={16} />
-            </button>
-          </>
-        )}
-      </div>}
+        <button className="iconbtn" aria-label={mode === 'full' ? 'Exit full screen' : 'Full screen'} data-tip={mode === 'full' ? 'Exit full screen  Esc' : 'Full screen'} onClick={() => setArtifactMode(mode === 'full' ? 'split' : 'full')}>
+          <Icon name={mode === 'full' ? 'collapse' : 'expand'} size={15} />
+        </button>
+        <button className="iconbtn" aria-label="Close" data-tip="Close  Esc" onClick={closeArtifact}>
+          <Icon name="close" size={16} />
+        </button>
+      </div>
       {entry ? (
         entry.kind === 'pr' ? (
           <PrPane key={entry.key} ctx={ctx} pr={entry.pr} ask={ask} task={ctx.snap.tasks.find((t) => t.id === entry.pr.taskId)} showTask={multiTask} />
@@ -589,7 +578,6 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
     </div>
   );
 
-  if (mode === 'inline') return panel;
   const slot = mode === 'split' ? document.getElementById('artifact-split-slot') : null;
   return (
     <>

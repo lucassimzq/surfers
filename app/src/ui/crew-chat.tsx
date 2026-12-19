@@ -8,7 +8,8 @@ import { onMenu } from './menu';
 import { api } from './api';
 import { Icon, PrDot, PrWords, StatusIcon, Text } from './ui';
 import { mergeAsk, mergeable, sendToTask } from './job';
-import { setJobTab, setReplyTo, useReplyTo, type JobTab } from './job-state';
+import { setReplyTo, useReplyTo } from './job-state';
+import { openPrWorkspace } from './pr-workspace';
 import { toast } from './menu';
 import { CardMeta, QuestionBody, taskMenu, useMinute } from './views';
 import { OverlapLine } from './copy-ui';
@@ -58,8 +59,8 @@ function RowLine({ ctx, t, asking }: { ctx: Ctx; t: Task; asking: boolean }) {
 
 /**
  * One piece of work the crew started, as a card that changes in place: where it's at, what it has ticked off, and its
- * pull request with Changes and Merge. A click opens the job in the chat's place (job.tsx), at Overview; Changes opens
- * it at its diff; Reply lets you write to it from this chat's own message box.
+ * pull request with Changes and Merge. A click opens the job's talk in the chat's place; Changes opens it with the diff
+ * beside the talk; Reply lets you write to it from this chat's own message box.
  */
 function WorkRow({ ctx, t, asking, sent }: { ctx: Ctx; t: Task; asking: boolean; sent?: CardSent }) {
   const open = ctx.taskId === t.id;
@@ -69,8 +70,9 @@ function WorkRow({ ctx, t, asking, sent }: { ctx: Ctx; t: Task; asking: boolean;
   const prs = taskPrs(ctx.snap, t.id);
   const c = countsOf([t], mine, prs);
   const bar = t.status === 'working' && c.total > 0 ? Math.round((c.done / c.total) * 100) : -1;
-  const go = (tab: JobTab) => (setJobTab(t.id, tab), ctx.openTask(t.id));
-  const openIt = () => !window.getSelection()?.toString() && go('overview');
+  // A card opens its job straight into the talk; Changes opens it with the diff beside the talk.
+  const openIt = () => !window.getSelection()?.toString() && ctx.openTask(t.id);
+  const changes = () => (ctx.openTask(t.id), openPrWorkspace('task:' + t.id));
   const list = t.checklist || [];
   const shown = list.length > 4 ? [...list.filter((x) => !x.done).slice(0, 2), ...list.filter((x) => x.done).slice(-2)].slice(0, 4) : list;
   const pr = prs.find((p) => p.state === 'open') || prs.find((p) => p.state === 'untracked') || prs.find((p) => p.state === 'merged');
@@ -109,9 +111,9 @@ function WorkRow({ ctx, t, asking, sent }: { ctx: Ctx; t: Task; asking: boolean;
         <span className="wcard-foot" onClick={(e) => e.stopPropagation()}>
           {pr ? <PrDot pr={pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
           <span className="wcard-foot-t">
-            {pr ? <><span className="mono">{prLabel(pr)}</span> · <PrWords pr={pr} /></> : `${plural(changed, 'file')} changed, not in a pull request yet`}
+            {pr ? <><span className="mono">{prLabel(pr)}</span> · <PrWords pr={pr} /></> : `${plural(changed, 'file')} changed · no pull request yet`}
           </span>
-          <button type="button" className="btn small" onClick={() => go('changes')}><Icon name="file" size={13} />Changes</button>
+          <button type="button" className="btn small" onClick={changes}><Icon name="file" size={13} />Changes</button>
           {toMerge && <button type="button" className="btn small primary" onClick={() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge'))}><Icon name="merged" size={13} />Merge</button>}
         </span>
       )}

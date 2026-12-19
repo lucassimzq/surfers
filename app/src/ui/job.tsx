@@ -1,26 +1,25 @@
-import type { Message, Project, PullRequest, Task } from '../shared/types';
-import { STATUS_LABEL } from '../shared/types';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Project, PullRequest, Task } from '../shared/types';
 import type { Ctx } from './App';
 import { api } from './api';
-import { Icon, PrDot, PrWords, StatusIcon, Text } from './ui';
+import { Icon, StatusIcon, useOutside } from './ui';
 import { prLabel } from './task-prs';
 import { prStage } from '../shared/pr-status';
 import { mergeBlocked } from './pr-ask';
-import { ChecklistCard, NextCard } from './task-cards';
-import { nextCardPlace } from '../shared/next-steps';
 import { replyText } from '../shared/reply-text';
 import { shimmerTitle } from '../shared/task-meta';
 import { stepLine } from './workflows';
-import { QuestionBody } from './views';
-import { clearNotes, notesMessage, setJobTab, useNotes, type JobTab } from './job-state';
+import { clearNotes, hideJob, notesMessage, useJobTabMemory, useNotes } from './job-state';
 import { toast } from './menu';
+import { useEscape } from './escape';
+import { ProjectAvatar } from './avatar';
+import { plainTask } from '../shared/crew-chat';
+import { pickTabs } from '../shared/job-tabs';
 
 /*
- * A job (a task) opened from its card in the chat: one page in the chat's place with three views.
- * - Overview: where it's at in words, the question it waits on, what it has done, its pull requests, what's next.
- * - Changes: the diff (pr-workspace.tsx JobChanges), where a click on a line leaves a note.
- * - Talk: everything you and the crew said in it.
- * The message box stays under all three, so you can always answer it.
+ * A crew's jobs (its tasks), as tabs under the header (owner's pick 2026-12-19, "Job tabs with 20 jobs"): Chat first,
+ * then the jobs that fit (shared/job-tabs.ts decides which), and the rest behind +N, which opens the full list with
+ * search. A job opens straight into its talk; its Changes open beside it (the PR workspace).
  */
 
 /** The pull request a Merge button merges: the task's one open, mergeable pull request. */
@@ -42,92 +41,118 @@ export function liveLine(t: Task): string {
   return replyText(t.summary || '') || 'Resolved';
 }
 
-/** The three views, as round capsules under the job's header. */
-export function JobTabs({ t, tab, files, talkNew }: { t: Task; tab: JobTab; files: number; talkNew: boolean }) {
-  const code = t.worktrees.length > 0;
-  const items: { id: JobTab; label: string; extra?: string }[] = [
-    { id: 'overview', label: 'Overview' },
-    ...(code ? [{ id: 'changes' as const, label: 'Changes', extra: files ? String(files) : undefined }] : []),
-    { id: 'talk', label: 'Talk' },
-  ];
+/** A crew's open jobs: not Resolved, not a group thread's, and only in a crew with a repo. */
+export function openJobs(ctx: Ctx, project: Project): Task[] {
+  return ctx.snap.tasks.filter((t) => t.projectId === project.id && t.status !== 'done' && !t.threadId && !plainTask(t, project));
+}
+
+const TAB_W = 160;
+const PAD_W = 28;
+const CHAT_W = 92;
+const MORE_W = 64;
+
+/** The job tabs under a crew's header, in its chat and in each of its jobs. Nothing shows while it has no open jobs. */
+export function JobStrip({ ctx, project }: { ctx: Ctx; project: Project }) {
+  const jobs = openJobs(ctx, project);
+  const mem = useJobTabMemory(project.id);
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [open, setOpen] = useState(false);
+  const ref = useOutside(open, () => setOpen(false));
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, [jobs.length > 0]);
+  const fit = Math.max(1, Math.floor((width - PAD_W - CHAT_W - MORE_W) / TAB_W));
+  const { shown, hidden } = useMemo(() => pickTabs(jobs, { current: ctx.taskId || '', recent: mem.recent, closed: mem.hidden, fit }), [jobs, ctx.taskId, mem, fit]);
+  if (!jobs.length) return null;
+  const go = (id: string | null) => (setOpen(false), ctx.openTask(id));
   return (
-    <div className="job-tabs" role="tablist" aria-label="Job">
-      {items.map((x) => (
-        <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} className={'job-tab' + (tab === x.id ? ' on' : '')} onClick={() => setJobTab(t.id, x.id)}>
-          {x.label}
-          {x.extra && <span className="job-tab-n">{x.extra}</span>}
-          {x.id === 'talk' && talkNew && tab !== 'talk' && <i className="job-tab-dot" aria-label="New" />}
-        </button>
-      ))}
+    <div className="job-strip" ref={box} role="tablist" aria-label={`${project.name}'s jobs`}>
+      <button type="button" role="tab" aria-selected={!ctx.taskId} className={'job-tab chat' + (!ctx.taskId ? ' on' : '')} onClick={() => go(null)}>
+        <ProjectAvatar project={project} size={18} />
+        <span>Chat</span>
+      </button>
+      {shown.map((t) => {
+        const on = ctx.taskId === t.id;
+        return (
+          <button key={t.id} type="button" role="tab" aria-selected={on} className={'job-tab' + (on ? ' on' : '')} data-job={t.id} title={t.title} onClick={() => !on && go(t.id)}>
+            <StatusIcon status={t.status} />
+            <span className="job-tab-t">{t.title}</span>
+            {on && (
+              <span
+                role="button"
+                tabIndex={-1}
+                className="job-tab-x"
+                aria-label={`Close the ${t.title} tab`}
+                data-tip="Close tab (the job carries on)"
+                onClick={(e) => (e.stopPropagation(), hideJob(project.id, t.id), go(null))}
+              >
+                <Icon name="close" size={11} sw={2} />
+              </span>
+            )}
+          </button>
+        );
+      })}
+      <span className="job-strip-sp" />
+      {hidden.length > 0 && (
+        <div className="job-more-wrap" ref={ref}>
+          <button type="button" className={'job-more' + (open ? ' on' : '')} aria-expanded={open} aria-label={`${hidden.length} more jobs`} data-tip="All jobs" onClick={() => setOpen((o) => !o)}>
+            +{hidden.length}
+            {hidden.some((t) => t.status === 'needs') && <i className="job-more-dot" aria-label="One needs you" />}
+          </button>
+          {open && <AllJobs ctx={ctx} jobs={jobs} tabbed={new Set(shown.map((t) => t.id))} onPick={go} onClose={() => setOpen(false)} />}
+        </div>
+      )}
     </div>
   );
 }
 
-/** The job's Overview. */
-export function JobOverview({ ctx, t, project, prs, msgs, onComputer }: { ctx: Ctx; t: Task; project?: Project; prs: PullRequest[]; msgs: Message[]; onComputer?: () => void }) {
-  const send = (text: string) => void sendToTask(ctx, t, text);
-  let last: Message | undefined;
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const m = msgs[i];
-    if (m.role === 'assistant' && !m.progress && m.text.trim()) {
-      last = m;
-      break;
-    }
-  }
-  const next = nextCardPlace(t, msgs);
-  const live = t.status === 'working';
+const DAY = 24 * 60 * 60 * 1000;
+const GROUPS: [Task['status'], string][] = [['needs', 'Needs you'], ['working', 'Working'], ['ready', 'Ready']];
+
+/** Every open job of the crew, behind +N: search, then Needs you, Working and Ready (Ready ones over a day old fold away). */
+function AllJobs({ ctx, jobs, tabbed, onPick, onClose }: { ctx: Ctx; jobs: Task[]; tabbed: Set<string>; onPick: (id: string) => void; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [older, setOlder] = useState(false);
+  useEscape(true, () => (onClose(), true));
+  const words = q.trim().toLowerCase();
+  const hits = words ? jobs.filter((t) => (t.title + ' ' + (t.line || '')).toLowerCase().includes(words)) : jobs;
+  const now = Date.now();
   return (
-    <div className="chatcol job-ov">
-      <section className={'job-hero ' + t.status} aria-label="Where it's at">
-        <span className="job-hero-ic"><StatusIcon status={t.status} /></span>
-        <span className="job-hero-t">
-          <b>{STATUS_LABEL[t.status]}</b>
-          <span className={live ? 'live' : ''}>{liveLine(t)}</span>
-        </span>
-      </section>
-      {t.question && t.question.kind !== 'form' && (
-        <section className="job-sec job-ask" aria-label="It asks">
-          <QuestionBody ctx={ctx} task={t} onComputer={onComputer} />
-        </section>
-      )}
-      {prs.filter((p) => p.state !== 'closed').length > 0 && (
-        <section className="job-sec" aria-label="Pull requests">
-          <h3>Pull request{prs.length > 1 ? 's' : ''}</h3>
-          {prs.filter((p) => p.state !== 'closed').map((p) => {
-            const can = p.state === 'open' && !mergeBlocked(prStage(p)) && prStage(p) !== 'run';
-            return (
-              <div key={p.id} className="job-pr">
-                <PrDot pr={p} />
-                <span className="job-pr-t">
-                  <b>{p.title || prLabel(p)}</b>
-                  <span><span className="mono">{prLabel(p)}</span> · <PrWords pr={p} /></span>
-                </span>
-                <button type="button" className="btn small" onClick={() => setJobTab(t.id, 'changes')}><Icon name="file" size={13} />Changes</button>
-                {can && <button type="button" className="btn small primary" onClick={() => (send(mergeAsk(p)), toast('Asked the crew to merge'))}><Icon name="merged" size={13} />Merge</button>}
-              </div>
-            );
-          })}
-        </section>
-      )}
-      {next && t.nextSteps && t.nextSteps.length > 0 && (
-        <section className="job-sec job-next">
-          <NextCard steps={t.nextSteps} place={next} onPick={send} />
-        </section>
-      )}
-      <ChecklistCard task={t} />
-      {last && (
-        <section className="job-sec job-last" aria-label="Latest from the crew">
-          <h3>
-            Latest from {project?.name || 'the crew'}
-            <button type="button" className="job-link" onClick={() => setJobTab(t.id, 'talk')}>See the whole talk</button>
-          </h3>
-          <div className="reply"><Text text={last.text} reply onLink={(u, w) => ctx.openLink(t.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: t.projectId, taskId: t.id, href, action })} /></div>
-        </section>
-      )}
-      <section className="job-sec job-brief" aria-label="What you asked">
-        <h3>What it was asked</h3>
-        <p>{t.brief}</p>
-      </section>
+    <div className="job-all" role="dialog" aria-label="All jobs">
+      <label className="job-all-search">
+        <Icon name="search" size={14} />
+        <input autoFocus value={q} placeholder={`Search ${jobs.length} jobs`} aria-label="Search jobs" onChange={(e) => setQ(e.target.value)} />
+      </label>
+      <div className="job-all-list">
+        {GROUPS.map(([s, label]) => {
+          const list = hits.filter((t) => t.status === s).sort((a, b) => b.updatedAt - a.updatedAt);
+          if (!list.length) return null;
+          const fresh = s === 'ready' && !words && !older ? list.filter((t) => now - t.updatedAt < DAY) : list;
+          const folded = list.length - fresh.length;
+          return (
+            <div key={s} className="job-all-grp">
+              <div className="job-all-gh"><span>{label}</span><span>{list.length}</span></div>
+              {fresh.map((t) => (
+                <button key={t.id} type="button" className={'job-all-row' + (ctx.taskId === t.id ? ' on' : '')} onClick={() => onPick(t.id)}>
+                  <StatusIcon status={t.status} />
+                  <span className="job-all-t">
+                    <b>{t.title}{tabbed.has(t.id) && <small> · in tabs</small>}</b>
+                    <span>{liveLine(t)}</span>
+                  </span>
+                </button>
+              ))}
+              {folded > 0 && <button type="button" className="job-all-fold" onClick={() => setOlder(true)}>Show {folded} older</button>}
+            </div>
+          );
+        })}
+        {!hits.length && <div className="job-all-none">No jobs match.</div>}
+      </div>
     </div>
   );
 }

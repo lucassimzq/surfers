@@ -112,13 +112,20 @@ try {
     await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
     await page.locator('.task-panel').waitFor();
 
-    // A job's pull requests and changes are its Changes view (owner, 2026-12-19): no PRs pill in the task.
+    // A job's pull requests and changes open beside its talk from the round Changes button in its header (owner,
+    // 2026-12-19): no PRs pill in the task.
     assert.equal(await page.locator('.task-panel .pills').getByRole('button', { name: 'Pull requests' }).count(), 0, 'no PRs pill in a task');
-    await page.locator('.task-panel .job-tabs').getByRole('tab', { name: /^Changes/ }).click();
-    const ws = page.locator('.task-panel .prw.prw-inline');
+    const changesBtn = page.locator('.task-panel .g-phead').getByRole('button', { name: 'Changes' });
+    await changesBtn.click();
+    const ws = page.locator('.aw.prw.aw-split');
     await ws.waitFor();
     assert.equal(await page.locator('.fv-dim').count(), 0, 'no sheet over the window');
-    assert.equal(await page.locator('.aw.prw').count(), 0, 'nothing opens beside the job');
+    assert.equal(await changesBtn.getAttribute('aria-pressed'), 'true', 'Changes shows pressed');
+    // Beside the talk: the task panel moves left, the workspace on its right (measured once the slide settles).
+    await page.waitForTimeout(500);
+    const panelBox = await page.locator('.g-panel.g-promoted').boundingBox();
+    const wsBox = await ws.boundingBox();
+    assert.ok(wsBox.x >= panelBox.x + panelBox.width - 1, 'workspace sits right of the talk');
 
     // Tabs: rich 2-line pills (title + repo #number) for 2–4 entries: open PR, local relay work, merged PR last.
     await ws.getByRole('tab', { name: /relay · not in a PR/ }).waitFor();
@@ -189,6 +196,9 @@ try {
       if (!sent) await page.waitForTimeout(400);
     }
     assert.ok(sent, 'the note went to the task as one message');
+    // Changes again hides it.
+    await changesBtn.click();
+    await page.locator('.aw.prw').waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
     await ctx.close();
   }

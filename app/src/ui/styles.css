@@ -3491,7 +3491,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .findbar input { flex: 1; min-width: 0; margin-left: 6px; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; }
 .findbar-n { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; padding: 0 4px; white-space: nowrap; }
 .findbar-n.none { color: var(--del); }
-.findbar .iconbtn { width: 26px; height: 26px; border-radius: 10px; }
+.findbar .iconbtn { width: 26px; height: 26px; border-radius: 999px; }
 .findbar .iconbtn:disabled { opacity: .35; pointer-events: none; }
 ::highlight(surfers-find) { background-color: color-mix(in srgb, var(--ink) 18%, transparent); }
 ::highlight(surfers-find-now) { background-color: var(--wait); color: var(--ink); }
@@ -3935,7 +3935,14 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* Round means clickable: buttons are capsules, icon buttons are circles. */
 .btn, .btn.small, .prw-sp, .prw-mini, .prw-switcher, .prw-tab, .prw-wrap-btn { border-radius: 999px; }
-.iconbtn { border-radius: 999px; }
+/* Icon buttons sit in a round fill at rest, one tone above their ground, and step up one tone on hover (owner, after
+   trying the build: a circle only on hover didn't read as a button). Pressed ones (Changes open) are ink. */
+.iconbtn { border-radius: 999px; background: var(--raised); }
+.iconbtn:hover { background: var(--hover); }
+.iconbtn.on, .iconbtn[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
+/* The message box's + sits on the box's own raised fill, so its circle is one more step up. */
+.attach { background: var(--hover); }
+.attach:hover:not(:disabled), .plus-btn.open { background: color-mix(in srgb, var(--ink) 16%, var(--raised)); }
 
 /* The work card: one raised card per piece of work, under the crew's reply. */
 .reply > .ab.work { background: none; padding: 0; gap: 8px; width: min(var(--card-w, 560px), 100%); }
@@ -3959,7 +3966,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .wcard-foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); cursor: default; }
 .wcard-foot-t { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wcard-foot .btn { display: inline-flex; align-items: center; gap: 5px; }
-.wcard-foot .btn:not(.primary), .job-pr .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
+.wcard-foot .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
 .btn.primary { background: var(--ink); color: var(--on-ink); }
 
 /* Replying to a job from the crew's chat. */
@@ -3968,39 +3975,46 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .reply-chip b { color: var(--ink); font-weight: 600; }
 .reply-chip .iconbtn { width: 24px; height: 24px; }
 
-/* The job page: three round tabs under its header. */
-.job-tabs { flex: none; display: flex; justify-content: center; gap: 4px; padding: 0 16px 10px; }
-.job-tab { position: relative; height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 560; cursor: pointer; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+/* Job tabs (owner's pick 2026-12-19): Chat, then the crew's jobs that fit, then +N for the full list (job.tsx). In the
+   crew's chat the strip floats under the header and the messages scroll up under both; in a job it sits in the flow. */
+.job-strip { flex: none; position: relative; z-index: 10; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 14px 8px; min-width: 0; }
+.main > .job-strip { position: absolute; top: var(--top-r); left: 0; right: 0; }
+/* The strip floats (it takes no room), so the messages still pull up by the header alone; they start below the strip,
+   and fade from clear just under the strip's tabs to full over 70px. */
+.main.has-jobs > .col > .chatbody > .scroll { --fade-s: 66px; --fade-t: 70px; scroll-padding-top: calc(var(--head-h) + 44px); }
+.main.has-jobs > .col > .chatbody > .scroll > .chatcol { padding-top: calc(var(--head-h) + 64px); }
+.job-tab { flex: 0 1 auto; min-width: 130px; max-width: 200px; height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 520; cursor: pointer; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.job-tab.chat { flex: none; min-width: 0; padding-left: 9px; }
 .job-tab:hover { background: var(--raised); color: var(--ink); }
-.job-tab.on { background: var(--raised); color: var(--ink); }
-.job-tab-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-.job-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--work); }
+.job-tab.on { background: var(--hover); color: var(--ink); font-weight: 600; cursor: default; }
+.job-tab .sicon, .job-tab .avatar { flex: none; }
+.job-tab-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-tab-x { flex: none; width: 18px; height: 18px; margin-right: -6px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink3); cursor: pointer; }
+.job-tab-x:hover { background: var(--hover); color: var(--ink); }
+.job-strip-sp { flex: 1; min-width: 0; }
+.job-more-wrap { position: relative; flex: none; }
+.job-more { height: 34px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.job-more:hover, .job-more.on { background: var(--hover); }
+.job-more-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
+.job-all { position: absolute; top: calc(100% + 6px); right: 0; width: 380px; max-height: min(560px, 70vh); display: flex; flex-direction: column; border-radius: 18px; background: var(--sheet); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .28); z-index: 22; overflow: hidden; animation: rise-up var(--d2) var(--e-out); transform-origin: top right; }
+.job-all-search { display: flex; align-items: center; gap: 8px; margin: 10px; height: 36px; padding: 0 12px; border-radius: 999px; background: var(--raised); color: var(--ink3); }
+.job-all-search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font-size: 13px; }
+.job-all-list { overflow-y: auto; padding: 0 8px 8px; }
+.job-all-gh { display: flex; justify-content: space-between; padding: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--ink3); }
+.job-all-row { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 7px 10px; border: 0; border-radius: 12px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.job-all-row .sicon { margin-top: 2px; flex: none; }
+.job-all-row:hover, .job-all-row.on { background: var(--raised); }
+.job-all-t { min-width: 0; display: flex; flex-direction: column; }
+.job-all-t b { font-size: 13px; font-weight: 600; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-all-t b small { font-size: 12px; font-weight: 500; color: var(--ink3); }
+.job-all-t > span { font-size: 12px; line-height: 16px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-all-fold { border: 0; background: none; padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--work); cursor: pointer; }
+.job-all-none { padding: 16px 10px; font-size: 13px; color: var(--ink3); }
+.task-panel .g-back.iconbtn { width: 34px; height: 34px; max-width: none; margin: 0; padding: 0; gap: 0; justify-content: center; background: var(--raised); color: var(--ink2); }
+.task-panel .g-back.iconbtn:hover { background: var(--hover); color: var(--ink); }
+.task-panel .g-phead .head-end { gap: 6px; }
+.task-panel .g-phead .head-end .iconbtn { width: 34px; height: 34px; }
 .job-merge { display: inline-flex; align-items: center; gap: 6px; height: 32px; margin-right: 4px; }
-.task-focus .scroll[hidden] { display: none; }
-.job-scroll > .chatcol.job-ov { padding-top: 12px; padding-bottom: 24px; gap: 14px; }
-.job-hero { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px; border-radius: 16px; background: var(--raised); }
-.job-hero.needs { background: var(--sigsoft); }
-.job-hero-ic { flex: none; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
-.job-hero-t { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.job-hero-t b { font-size: 16px; line-height: 22px; }
-.job-hero-t span { font-size: 14px; line-height: 20px; color: var(--ink2); }
-.job-hero-t span.live { animation: surfers-shimmer 2s ease-in-out infinite; }
-.job-hero.needs .job-hero-t span { color: var(--sigink); }
-.job-sec { display: flex; flex-direction: column; gap: 8px; }
-.job-sec h3 { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink3); }
-.job-ask { padding: 14px 16px; border-radius: 16px; background: var(--sigsoft); color: var(--sigink); }
-.job-pr { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--raised); }
-.job-pr .btn { display: inline-flex; align-items: center; gap: 5px; }
-.job-pr-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 13px; line-height: 18px; color: var(--ink2); }
-.job-pr-t b { font-size: 14px; line-height: 20px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.job-last .reply { align-items: stretch; }
-.job-link { border: 0; background: none; padding: 0; color: var(--work); font-size: 13px; font-weight: 560; cursor: pointer; }
-.job-brief p { margin: 0; font-size: 14px; line-height: 20px; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.job-ov .checklist { margin: 0; }
-/* Changes: the diff fills the page above the message box. */
-.job-changes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.prw.prw-inline { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
-.prw.prw-inline .prw-top { min-height: 44px; border-bottom: 0; }
 
 /* Notes on lines of the changes. */
 .df-line.notable { cursor: pointer; }

@@ -54,9 +54,8 @@ try {
 
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
-  // Work is a card in the crew's chat (no task rows in the sidebar); its messages are under Talk.
+  // Work is a card in the crew's chat (no task rows in the sidebar); a click opens its talk.
   await page.locator('.wcard', { hasText: 'API keys' }).first().click();
-  await page.getByRole('tab', { name: 'Talk' }).click();
   const sc = page.locator('.task-focus .scroll');
   await sc.waitFor();
   await page.waitForTimeout(800);
