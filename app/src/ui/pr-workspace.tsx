@@ -14,6 +14,7 @@ import { Icon, PrDot, PrWords, Text } from './ui';
 import { openCopyInEditor, prLabel } from './task-prs';
 import { FINDER, SHOW_IN_FINDER, MAC, drag } from './platform';
 import { ASKED_MS, mergeBlocked } from './pr-ask';
+import { addNote, dropNote, useNotes, type LineNote } from './job-state';
 
 /*
  * The PR workspace: every pull request of a task (or a bot's chat, or a group thread) beside the chat, in the
@@ -93,8 +94,12 @@ const ASKED = 'Asked the crew…';
 
 // ---------- diff ----------
 
-function DiffCode({ path, diff, comments, onAsk, flash, wrap = true }: { path: string; diff: DiffText; comments: PrComment[]; onAsk?: (c: PrComment) => void; flash?: number; wrap?: boolean }) {
+function DiffCode({ path, diff, comments, onAsk, flash, wrap = true, noteTask }: { path: string; diff: DiffText; comments: PrComment[]; onAsk?: (c: PrComment) => void; flash?: number; wrap?: boolean; noteTask?: string }) {
   const lines = useMemo(() => parseUnifiedDiff(diff.diff), [diff.diff]);
+  // Notes you leave on lines (job-state.ts): click a line, write, Add note. They go to the crew together.
+  const allNotes = useNotes(noteTask);
+  const mine = allNotes.filter((n) => n.path === path);
+  const [editing, setEditing] = useState<number | null>(null);
   const [coloured, setColoured] = useState<(string | null)[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -128,20 +133,65 @@ function DiffCode({ path, diff, comments, onAsk, flash, wrap = true }: { path: s
               <span className="df-tx">{l.text}</span>
             </div>
           );
+        const at = l.newNo ?? l.oldNo ?? 0;
+        const pins = noteTask ? mine.filter((n) => n.line === at && n.code === l.text) : [];
+        const noting = !!noteTask && editing === i;
         return (
           <div key={i}>
-            <div className={'df-line ' + l.kind + (zebraRow(l, i) ? ' z' : '') + (flash !== undefined && l.newNo === flash ? ' flash' : '')} data-new={l.newNo}>
+            <div className={'df-line ' + l.kind + (zebraRow(l, i) ? ' z' : '') + (flash !== undefined && l.newNo === flash ? ' flash' : '') + (noteTask ? ' notable' : '') + (noting || pins.length ? ' noted' : '')} data-new={l.newNo} onClick={noteTask ? () => !window.getSelection()?.toString() && setEditing(noting ? null : i) : undefined}>
               <span className="df-ln">{l.oldNo ?? ''}</span>
               <span className="df-ln">{l.newNo ?? ''}</span>
-              <span className="df-sg">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
+              <span className="df-sg">
+                {noteTask && <span className="df-note-plus" aria-hidden="true"><Icon name="plus" size={12} sw={2.2} /></span>}
+                <span className="df-sg-c">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
+              </span>
               {coloured && coloured[i] != null ? <span className="df-tx" dangerouslySetInnerHTML={{ __html: coloured[i] || '&nbsp;' }} /> : <span className="df-tx">{l.text || ' '}</span>}
             </div>
             {notes.map((c) => <LineComment key={c.id} c={c} onAsk={onAsk} />)}
+            {pins.map((n) => <NotePin key={n.id} n={n} no={allNotes.indexOf(n) + 1} onDrop={() => dropNote(noteTask!, n.id)} />)}
+            {noting && <NoteBox line={at} onCancel={() => setEditing(null)} onAdd={(body) => (addNote(noteTask!, { path, line: at, code: l.text, body }), setEditing(null))} />}
           </div>
         );
       })}
       {comments.filter((c) => !placed.has(c.id)).map((c) => <LineComment key={c.id} c={c} onAsk={onAsk} lost />)}
       {diff.truncated && <div className="df-empty">Cut at 160 KB. Open it in VS Code to see all of it.</div>}
+    </div>
+  );
+}
+
+/** A note you left on a line, numbered as it will be sent. */
+function NotePin({ n, no, onDrop }: { n: LineNote; no: number; onDrop: () => void }) {
+  return (
+    <div className="df-pin">
+      <span className="df-pin-no" aria-label={`Note ${no}`}>{no}</span>
+      <span className="df-pin-b">{n.body}</span>
+      <button type="button" className="iconbtn df-pin-x" aria-label="Remove note" data-tip="Remove note" onClick={onDrop}><Icon name="close" size={13} /></button>
+    </div>
+  );
+}
+
+/** Writing a note on a line: Enter adds it (Shift+Enter for a new line), Esc cancels. */
+function NoteBox({ line, onAdd, onCancel }: { line: number; onAdd: (body: string) => void; onCancel: () => void }) {
+  const [v, setV] = useState('');
+  const add = () => v.trim() && onAdd(v.trim());
+  return (
+    <div className="df-notebox" onClick={(e) => e.stopPropagation()}>
+      <textarea
+        autoFocus
+        rows={2}
+        value={v}
+        placeholder={`What should change on line ${line}?`}
+        aria-label={`Note on line ${line}`}
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), add());
+          if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), onCancel());
+        }}
+      />
+      <div className="df-notebox-acts">
+        <button type="button" className="btn small quiet" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn small primary" disabled={!v.trim()} onClick={add}>Add note</button>
+      </div>
     </div>
   );
 }
@@ -256,9 +306,14 @@ export function PrWorkspaceHost(props: { ctx: Ctx; chat: string; prs: PullReques
   return <Workspace {...props} mode={o.mode === 'full' ? 'full' : 'split'} />;
 }
 
+/** A job's Changes view: its pull requests and local changes in the job page itself, not beside a chat. */
+export function JobChanges(props: { ctx: Ctx; task: Task; prs: PullRequest[]; ask: AskCrew }) {
+  return <Workspace ctx={props.ctx} chat={'job:' + props.task.id} prs={props.prs} tasks={[props.task]} ask={props.ask} mode="inline" />;
+}
+
 const SPLIT_KEY = 'surfers.prSplitW';
 
-function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; scopeLabel?: string; tasks: Task[]; ask: AskCrew; mode: 'split' | 'full' }) {
+function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { ctx: Ctx; chat: string; prs: PullRequest[]; allPrs?: PullRequest[]; scopeLabel?: string; tasks: Task[]; ask: AskCrew; mode: 'split' | 'full' | 'inline' }) {
   const win = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
@@ -328,6 +383,7 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
 
   useEscape(true, (e) => {
     if (popOpen) return setPopOpen(false), true;
+    if (mode === 'inline') return false;
     const t = e.target as HTMLElement | null;
     if (mode === 'full') return setArtifactMode('split'), true;
     const typing = !!t?.closest?.('input, textarea, select, [contenteditable="true"]');
@@ -387,8 +443,9 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
   };
 
   const panel = (
-    <div ref={win} className={'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
-      <div className="prw-top" data-tauri-drag-region={mode === 'full' ? drag('deep') : undefined} ref={popRef}>
+    <div ref={win} className={mode === 'inline' ? 'prw prw-inline' : 'aw prw ' + (mode === 'split' ? 'aw-split' : 'aw-full')} role="region" aria-label="Pull requests" tabIndex={-1} style={mode === 'split' ? { width } : undefined}>
+      {/* In a job's Changes, one entry needs no row of its own: its pane says what it is. */}
+      {!(mode === 'inline' && navMode === 'single' && entries.length) && <div className="prw-top" data-tauri-drag-region={mode === 'full' ? drag('deep') : undefined} ref={popRef}>
         {!entries.length ? (
           <div className="prw-tabs"><span className="faint prw-none">{local.loading ? 'Looking…' : 'No pull requests or changes yet'}</span></div>
         ) : navMode === 'single' ? (
@@ -509,13 +566,17 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
         <button className="iconbtn" aria-label="Check now" data-tip="Check pull requests now" onClick={() => void ctx.run(() => api('POST', '/api/prs/refresh'))}>
           <Icon name="reload" size={15} />
         </button>
-        <button className="iconbtn" aria-label={mode === 'full' ? 'Exit full screen' : 'Full screen'} data-tip={mode === 'full' ? 'Exit full screen  Esc' : 'Full screen'} onClick={() => setArtifactMode(mode === 'full' ? 'split' : 'full')}>
-          <Icon name={mode === 'full' ? 'collapse' : 'expand'} size={15} />
-        </button>
-        <button className="iconbtn" aria-label="Close" data-tip="Close  Esc" onClick={closeArtifact}>
-          <Icon name="close" size={16} />
-        </button>
-      </div>
+        {mode !== 'inline' && (
+          <>
+            <button className="iconbtn" aria-label={mode === 'full' ? 'Exit full screen' : 'Full screen'} data-tip={mode === 'full' ? 'Exit full screen  Esc' : 'Full screen'} onClick={() => setArtifactMode(mode === 'full' ? 'split' : 'full')}>
+              <Icon name={mode === 'full' ? 'collapse' : 'expand'} size={15} />
+            </button>
+            <button className="iconbtn" aria-label="Close" data-tip="Close  Esc" onClick={closeArtifact}>
+              <Icon name="close" size={16} />
+            </button>
+          </>
+        )}
+      </div>}
       {entry ? (
         entry.kind === 'pr' ? (
           <PrPane key={entry.key} ctx={ctx} pr={entry.pr} ask={ask} task={ctx.snap.tasks.find((t) => t.id === entry.pr.taskId)} showTask={multiTask} />
@@ -528,6 +589,7 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
     </div>
   );
 
+  if (mode === 'inline') return panel;
   const slot = mode === 'split' ? document.getElementById('artifact-split-slot') : null;
   return (
     <>
@@ -852,6 +914,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
             onAsk={askAnswer}
             show={showFile}
             note={changes.data?.uncommitted ? `${changes.data.uncommitted} not committed yet` : undefined}
+            noteTask={pr.state !== 'merged' && task ? task.id : undefined}
           />
         )}
         {tab === 'reviews' && <Reviews d={d} loading={!d && !!pr.number} onAsk={askAnswer} onShow={(c) => (setShowFile({ path: c.path!, line: c.line, n: Date.now() }), setSub('files'))} />}
@@ -989,7 +1052,7 @@ function Reviews({ d, loading, onAsk, onShow }: { d?: PrDetails; loading: boolea
 
 // ---------- files ----------
 
-function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, show, note }: {
+function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, show, note, noteTask }: {
   files: ChangeFile[];
   loading: boolean;
   error?: string;
@@ -1000,6 +1063,8 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
   onAsk?: (c: PrComment) => void;
   show?: { path: string; line?: number; n: number } | null;
   note?: string;
+  /** The task notes on lines go to; without one, lines can't take notes. */
+  noteTask?: string;
 }) {
   const [pick, setPick] = useState<string>(show?.path || '');
   const [wrap, setWrap] = useState<boolean>(() => localStorage.getItem(DIFF_WRAP_KEY) !== '0');
@@ -1095,7 +1160,7 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
                 {diff.error ? (
                   <div className="df-empty">{diff.error}</div>
                 ) : diff.data && diff.key?.startsWith(`f:${file.path}|`) ? (
-                  <DiffCode path={file.path} diff={diff.data} comments={comments.filter((c) => c.path === file.path)} onAsk={onAsk} flash={show?.path === file.path ? show.line : undefined} wrap={wrap} />
+                  <DiffCode path={file.path} diff={diff.data} comments={comments.filter((c) => c.path === file.path)} onAsk={onAsk} flash={show?.path === file.path ? show.line : undefined} wrap={wrap} noteTask={noteTask} />
                 ) : (
                   <div className="df-empty">Loading…</div>
                 )}
@@ -1159,6 +1224,7 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
           diffOf={(f) => api<DiffText>('GET', `/api/tasks/${task.id}/changes/file?folder=${encodeURIComponent(repo.folderName)}&path=${encodeURIComponent(f.path)}`)}
           sig={repo.files.map((f) => f.path + f.added + f.removed).join(',')}
           comments={[]}
+          noteTask={task.id}
         />
       </div>
     </div>

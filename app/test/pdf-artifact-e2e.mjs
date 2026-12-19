@@ -41,9 +41,13 @@ try {
     const box = page.getByRole('textbox', { name: 'Message ' + name });
     await box.fill('make a PDF called "Q3 report"'); await box.press('Enter');
 
-    // The lead's PDF opens beside the chat, and its first page really draws (not a blank frame or a download).
+    // The lead's PDF opens from its card (never by itself), beside the chat after Minimize, and its first page really
+    // draws (not a blank frame or a download).
+    await page.locator('.artifact-card', { hasText: 'Q3 report' }).first().click({ timeout: 15000 });
     const win = page.locator('.aw[aria-label="Q3 report"]');
     await win.waitFor({ timeout: 15000 });
+    await win.getByRole('button', { name: /Minimize/ }).click();
+    await page.locator('.aw.aw-split[aria-label="Q3 report"]').waitFor();
     const first = win.locator('.pdf-pg[data-page="1"] canvas');
     await first.waitFor({ timeout: 15000 });
     const inked = await first.evaluate((c) => {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AccountsView, Group, Project, RemoteAccountView, Snapshot, Task } from '../shared/types';
 import { agentLabel } from '../shared/types';
 import { replyText } from '../shared/reply-text';
-import { projectRunning } from '../shared/task-meta';
+import { projectRunning, workSummary } from '../shared/task-meta';
 import { showInSidebar } from '../shared/active-chats';
 import { api, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
@@ -22,7 +22,7 @@ import { ComputerPane } from './pane';
 import { Head, SidePanel, panelTabs, type PanelTab } from './frame';
 import { closeArtifact, openArtifact, useOpenArtifact, useOpenArtifactId } from './artifact-window';
 import { AppIcon } from './artifact';
-import { botApps, type BotApp } from '../shared/apps';
+import type { BotApp } from '../shared/apps';
 import { D, EASE, reduced, useExiting, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { heldOrder, latestFirst, latestTasks } from '../shared/order';
@@ -37,7 +37,7 @@ import { chatShape, plainTask } from '../shared/crew-chat';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
 import { leadMessages } from './msg-index';
-import { appMessages, perList } from './per-list';
+import { perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
 import { focusOpenBox } from './box-focus';
@@ -183,6 +183,10 @@ export function App() {
   useEffect(() => {
     remember(SIDE_W_KEY, sideW === SIDE_DEFAULT_W ? null : String(sideW));
   }, [sideW]);
+  // A full screen artifact or PR fills the chat area only, so it starts where the sidebar ends.
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--side-x', (sideCollapsed ? SIDE_RAIL_W : sideW) + 'px');
+  }, [sideCollapsed, sideW]);
   useEffect(() => {
     remember(SIDE_FOLD_KEY, sideCollapsed ? '1' : null);
   }, [sideCollapsed]);
@@ -1149,7 +1153,8 @@ export function App() {
   const row = (p: Project) => {
     const open = !group && project?.id === p.id;
     return (
-      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={open ? subs(p) : []} subRow={subRow} apps={open ? botApps(appMessages(snapNow.messages), p.id) : []} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
+      // The sidebar lists who you talk to, never their tasks or Apps (owner, 2026-12-19): work shows as cards in the chat.
+      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={[]} subRow={subRow} apps={[]} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
         {head(p, open)}
       </ProjectRow>
     );
@@ -1163,7 +1168,9 @@ export function App() {
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
-    const subLine = blockedLine(p) || replyText(p.lastLine);
+    // While it has work going, the line says how much (and what waits on you); otherwise its last words.
+    const work = chatShape(p) === 'plain' ? '' : workSummary(subs(p));
+    const subLine = blockedLine(p) || work || replyText(p.lastLine);
     const needNow = needs(p);
     const tipText = sideCollapsed
       ? `${p.name}${needNow ? ' · Needs you' : fresh > 0 ? ` · ${fresh} new` : subLine ? ' · ' + subLine.slice(0, 48) : ''}`
@@ -1172,7 +1179,7 @@ export function App() {
       <>
         <RowTag
           className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
-          aria-current={open && !focusTask ? 'page' : undefined}
+          aria-current={open ? 'page' : undefined}
           aria-label={sideCollapsed ? p.name : undefined}
           data-tip={tipText}
           {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}

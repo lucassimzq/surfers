@@ -14,7 +14,7 @@ import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, t
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
-import { Glide, reduced, useAutoHeight, usePresence } from './motion';
+import { reduced, useAutoHeight, usePresence } from './motion';
 import { RunBlock, runShowsAtEnd } from './runs';
 import { leadUnread } from '../shared/unread';
 import { MadeImage, SentFiles } from './attach';
@@ -25,8 +25,10 @@ import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor } from './artifact-window';
 import { OverlapLine } from './copy-ui';
-import { PrsListPill, PrsPill, hasChanges, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
-import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
+import { PrsListPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
+import { JobChanges, PrWorkspaceHost } from './pr-workspace';
+import { JobOverview, JobTabs, NotesTray, mergeAsk, mergeable, sendToTask } from './job';
+import { setJobTab, setReplyTo, useJobTab, useReplyTo, type JobTab } from './job-state';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { nextCardPlace } from '../shared/next-steps';
@@ -42,7 +44,7 @@ import { CountPills, ComputerCard, PanelComputer, RepliesLine, countsOf, useComp
 import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
-import { chatShape, crewHeads, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, plainTask, withExtras } from '../shared/crew-chat';
+import { chatShape, crewHeads, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, withExtras } from '../shared/crew-chat';
 import { CrewFace, LooseWork, NewsReply, RunDigest, RunMessage, WorkRows } from './crew-chat';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
@@ -108,6 +110,10 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   countDraw('chat:' + project.id);
   // Your messages on their way show at the end at once (pending-send.ts).
   const chatKey = 'lead:' + project.id;
+  // Reply on a work card: this box writes to that job until you send or cancel (job-state.ts).
+  const replyId = useReplyTo(project.id);
+  const replyTask = replyId ? ctx.snap.tasks.find((x) => x.id === replyId) : undefined;
+  useEscape(!!replyTask, () => (setReplyTo(project.id, ''), true));
   const sending = usePendingSends(chatKey, ctx.snap);
   // A turn that only started tasks keeps its reply (the crew answering you, with the work's rows in it), but not its
   // "Worked for …" row or notes (Message.quiet, shared/crew-chat.ts).
@@ -314,8 +320,15 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           onCancel={(id) => void ctx.run(() => api('DELETE', `/api/queued/${id}`)).then((ok) => ok && toast('Removed from queue'))}
           onResume={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/queue/resume`))}
         />
+        {replyTask && (
+          <div className="reply-chip" role="status">
+            <Icon name="corner-down-right" size={13} sw={1.8} />
+            <span>Replying to <b>{replyTask.title}</b></span>
+            <button type="button" className="iconbtn" aria-label="Stop replying" data-tip="Stop replying  Esc" onClick={() => setReplyTo(project.id, '')}><Icon name="close" size={13} /></button>
+          </div>
+        )}
         <Composer
-          placeholder={project.leadBusy ? 'Type a follow-up (queues next)' : 'Message ' + project.name}
+          placeholder={replyTask ? 'Reply to ' + replyTask.title : project.leadBusy ? 'Type a follow-up (queues next)' : 'Message ' + project.name}
           draftKey={'lead:' + project.id}
           projectId={project.id}
           mentions={crewMentionables(ctx, project.id)}
@@ -324,6 +337,10 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           onStop={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/stop`))}
           next={leadNext(ctx, project)}
           onSend={(text, attachments) => {
+            if (replyTask) {
+              setReplyTo(project.id, '');
+              return ctx.run(() => api('POST', `/api/tasks/${replyTask.id}/messages`, { text, attachments })).then((ok) => (ok && toast('Sent to ' + replyTask.title), ok));
+            }
             const go = () => ctx.run(() => api('POST', `/api/projects/${project.id}/messages`, { text, attachments }));
             // While it works, a message waits in the queue above the box instead, so nothing shows in the chat yet.
             return project.leadBusy ? go() : sendShown(ctx.snap, chatKey, text, attachments, go);
@@ -1594,7 +1611,6 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
   return (
     <div className="pills" ref={ref}>
       <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />
-      <PrsPill ctx={ctx} task={task} />
       {hasComputer && (
         <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
           {livePc && <span className="g-livedot" aria-hidden="true" />}
@@ -1608,33 +1624,16 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
 }
 
 function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Message[] }) {
-  const [open, setOpen] = useState<'' | 'tasks' | 'artifacts' | 'apps'>('');
+  // No Tasks pill (owner, 2026-12-19): the work is the cards in this chat, and the crew's sidebar line counts it.
+  const [open, setOpen] = useState<'' | 'artifacts' | 'apps'>('');
   const ref = useOutside(!!open, () => setOpen(''));
-  const [shown, closing] = usePresence(open, 100);
   // A bot's work for a group thread shows in that thread only.
   const going = ctx.snap.tasks.filter((t) => t.projectId === project.id && t.status !== 'done' && !t.threadId);
-  // Nor does the pill list work that lives in a plain chat (a crew with no repo): there is no task to open.
-  const tasks = going.filter((t) => !plainTask(t, project));
   const prs = projectDirectPrs(ctx.snap, project.id);
   useComputerExpiry(going);
   const livePc = !!project.computer && going.some((t) => usingComputer(t));
-  const needs = tasks.some((t) => t.status === 'needs');
   return (
     <div className="pills" ref={ref}>
-      {tasks.length > 0 && (
-        <button
-          className="pill"
-          aria-expanded={open === 'tasks'}
-          onClick={() => setOpen(open === 'tasks' ? '' : 'tasks')}
-          aria-label={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}${needs ? ', one needs you' : ''}`}
-          data-tip={`${tasks.length} open ${tasks.length === 1 ? 'task' : 'tasks'}`}
-        >
-          <Icon name="square-kanban" size={14} />
-          <b>{tasks.length}</b>
-          <span className="pill-word">{tasks.length === 1 ? 'task' : 'tasks'}</span>
-          {needs && <span className="dot" style={{ width: 7, height: 7 }} aria-hidden="true" />}
-        </button>
-      )}
       <PrsListPill prs={prs} chat={'lead:' + project.id} />
       {project.computer && (
         <button className="pill pill-ic" data-computer-pill onClick={() => ctx.openBrowser()} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
@@ -1644,18 +1643,6 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
       )}
       <AppsPill messages={ctx.snap.messages} projectId={project.id} chat={'lead:' + project.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />
       <ArtifactsPill msgs={msgs} open={open === 'artifacts'} onToggle={() => setOpen(open === 'artifacts' ? '' : 'artifacts')} onClose={() => setOpen('')} />
-      {shown === 'tasks' && (
-        <Glide items=".poprow" className={'pop' + (closing ? ' closing' : '')} role="group" aria-label="Open tasks">
-          <div className="prlist-head"><span>Open tasks</span></div>
-          {tasks.length === 0 && <div className="empty-pop">No open tasks.</div>}
-          {tasks.map((t) => (
-            <button key={t.id} className="poprow" onClick={() => (setOpen(''), ctx.openTask(t.id))} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
-              <span className="t"><b>{t.title}</b><span>{replyText(t.line)}</span></span>
-              <StatusIcon status={t.status} />
-            </button>
-          ))}
-        </Glide>
-      )}
     </div>
   );
 }
@@ -1704,7 +1691,7 @@ export function BackButton({ ctx, project, leadNew, onBack, toChat }: { ctx: Ctx
 }
 
 /** An open task takes the lead's place in the sheet; its back button and title live in the header (frame.tsx). */
-export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ctx: Ctx; taskId: string; onComputer?: () => void }) {
+export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer, tab = 'talk' }: { ctx: Ctx; taskId: string; onComputer?: () => void; tab?: JobTab }) {
   countDraw('task:' + taskId);
   const t = ctx.snap.tasks.find((x) => x.id === taskId);
   useComputerExpiry(t ? [t] : []);
@@ -1717,7 +1704,8 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // The reply being written (M06), until the chat draws the message it became.
   const writing = useLiveBubble('task:' + taskId, msgs);
   const lastReply = lastReplyId(msgs);
-  const { box, away, jumpToBottom } = useStickToBottom(taskId, lastSentId(msgs), '', !!t?.busy);
+  // Talk is drawn only while it shows, so it counts as opening the chat again (to its newest message, watched anew).
+  const { box, away, jumpToBottom } = useStickToBottom(tab === 'talk' ? taskId : taskId + ':' + tab, lastSentId(msgs), '', !!t?.busy);
   useScrollbarWidth(box);
   const hasRuns = msgs.some((m) => m.role === 'run');
   const artMsgs = withEarlier(tail.before, msgs);
@@ -1748,10 +1736,21 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const stepInRun = runAtEnd && t.appStep ? t.appStep + '…' : undefined;
   const live = t.busy && !t.question && (!runAtEnd || taskHealthAlert) && project;
   return (
-    <section className="col task-focus" aria-label="Task">
+    <section className={'col task-focus job-' + tab} aria-label="Task">
       <div className="chatbody">
-        <div ref={box} className="scroll">
-          <div className="chatcol feed" style={{ gap: 14 }}>
+        {tab === 'overview' && (
+          <div className="scroll job-scroll">
+            <JobOverview ctx={ctx} t={t} project={project} prs={prs} msgs={msgs} onComputer={onComputer} />
+          </div>
+        )}
+        {tab === 'changes' && (
+          <div className="job-changes">
+            <JobChanges ctx={ctx} task={t} prs={prs} ask={(taskId, text) => ctx.run(() => api('POST', `/api/tasks/${taskId}/messages`, { text }))} />
+          </div>
+        )}
+        <div ref={box} className="scroll" hidden={tab !== 'talk'}>
+          {/* Only the view on screen is drawn: Overview has its own question and Next card. */}
+          {tab === 'talk' && <div className="chatcol feed" style={{ gap: 14 }}>
             <StillFaces>
             <BriefCard taskId={t.id} text={t.brief} from={project?.name} />
             {t.workflow && <TaskSteps ctx={ctx} task={t} />}
@@ -1783,7 +1782,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) setJobTab(t.id, 'changes'); else ctx.openLink(m.projectId, u, w, true); }} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
@@ -1810,10 +1809,11 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
             {t.appStep && !live && <div className="reply app-step-row"><AppStepLine step={t.appStep} /></div>}
             {project?.computer && usingComputer(t) && onComputer && <ComputerCard bot={project} onOpen={onComputer} />}
             </StillFaces>
-          </div>
+          </div>}
         </div>
         <div className="dock">
-          <JumpDown show={away} onClick={jumpToBottom} />
+          <JumpDown show={away && tab === 'talk'} onClick={jumpToBottom} />
+          <NotesTray ctx={ctx} t={t} />
           <TaskPills ctx={ctx} task={t} msgs={artMsgs} onComputer={onComputer} />
           <QueueTray
             items={(ctx.snap.queued || []).filter((q) => q.taskId === t.id)}
@@ -1885,11 +1885,15 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     onComputer?.(false);
     return true;
   });
+  const tab = useJobTab(taskId);
   if (!t) return null;
   const agent = t.agent || 'claude';
+  const prs = taskPrs(ctx.snap, t.id);
+  const toMerge = t.status !== 'done' ? mergeable(prs) : undefined;
+  const files = t.worktrees.reduce((n, w) => n + (w.merged ? 0 : w.changed?.length || 0), 0);
   return (
     <>
-      <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
+      <aside className={'g-panel task-panel g-promoted' + (showComputer ? '' : ' has-tabs')} aria-label={'Task: ' + t.title}>
         {/* Like its crew's chat header: Back on the left, a centred pill that opens the side panel, More on the right. */}
         <header className="g-phead" data-tauri-drag-region={drag('deep')}>
         <div className="head-side">
@@ -1918,6 +1922,11 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
           {!showComputer && <span className="head-at">{'· ' + STATUS_LABEL[t.status]}</span>}
         </button>
         <div className="head-side head-end">
+        {!showComputer && toMerge && (
+          <button type="button" className="btn small primary job-merge" data-tip={'Asks the crew to merge ' + prLabel(toMerge)} onClick={() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge'))}>
+            <Icon name="merged" size={14} />Merge
+          </button>
+        )}
         {t.status !== 'done' && (
           <button
             className="iconbtn"
@@ -1936,10 +1945,11 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
         )}
         </div>
       </header>
+      {!showComputer && <JobTabs t={t} tab={tab} files={files} talkNew={taskUnread(t)} />}
       {showComputer ? (
         <PanelComputer ctx={ctx} bot={project} tasks={[t]} onLarge={onLargeComputer} />
       ) : (
-        <TaskPane ctx={stable} taskId={t.id} onComputer={project?.computer ? openTaskComputer : undefined} />
+        <TaskPane ctx={stable} taskId={t.id} tab={tab} onComputer={project?.computer ? openTaskComputer : undefined} />
       )}
       </aside>
     </>

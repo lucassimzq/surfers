@@ -63,6 +63,19 @@ function apply(): void {
 export function backdropRef(el: HTMLElement | null): void {
   // On the way out the element is still in the page when React lets go of it, so look again once it has gone.
   if (!el) return queueMicrotask(apply);
-  if (!stack.some((s) => s.el === el)) stack.push({ el, from: seen.find((x) => x.isConnected && !el.contains(x)) || null });
+  if (!stack.some((s) => s.el === el)) {
+    stack.push({ el, from: seen.find((x) => x.isConnected && !el.contains(x)) || null });
+    // Only one floating thing at a time: a dialog coming up closes any popover still open (useOutside in ui.tsx).
+    closeFloats();
+  }
   apply();
+}
+
+/**
+ * Asks every open popover to close (useOutside listens), so one floating thing shows at a time. `from` is the popover
+ * that is opening: the ones it sits inside (a menu's own submenu) stay open.
+ */
+export const FLOATS_CLOSE = 'surfers-floats-close';
+export function closeFloats(from?: Element | null): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(FLOATS_CLOSE, { detail: from || null }));
 }

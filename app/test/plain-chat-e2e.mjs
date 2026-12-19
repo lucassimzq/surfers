@@ -145,9 +145,9 @@ try {
     return { back: mid(document.querySelector('.task-panel .g-back')), pill: mid(pill), icon: mid(pill.querySelector('.sicon')), title: mid(pill.querySelector('b')) };
   });
   assert.ok(Math.abs(headGeo.back - headGeo.pill) <= 0.5 && Math.abs(headGeo.icon - headGeo.pill) <= 0.5, `the task header is on one line (${JSON.stringify(headGeo)})`);
-  // The sidebar marks the task, not the crew, as where you are.
-  assert.equal(await page.locator('.side .srow[aria-current="page"]').count(), 1, 'the task\'s row is current');
-  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 0, 'the crew\'s row is not');
+  // The sidebar lists crews, never tasks: the crew stays marked as where you are.
+  assert.equal(await page.locator('.side .srow').count(), 0, 'no task rows in the sidebar');
+  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1, 'the crew\'s row is current');
   await shoot('work-task-open');
   // The crew's name in the sidebar goes back to its chat; so do Back and Esc.
   await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
@@ -155,7 +155,7 @@ try {
   assert.equal(await page.locator('.main.g-main-away').count(), 0, 'the crew\'s chat is back');
   assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1);
   await shoot('work-chat');
-  await page.locator('.side .srow').first().click();
+  await page.locator('.crew-chat .wrow').first().click();
   await taskPane.waitFor({ timeout: 5000 });
   await page.locator('.g-back').click();
   await taskPane.waitFor({ state: 'detached', timeout: 5000 });
@@ -165,7 +165,7 @@ try {
   await page.keyboard.press('Escape');
   await taskPane.waitFor({ state: 'detached', timeout: 5000 });
   // The side panel sits beside an open task, as it does beside the chat.
-  await page.locator('.side .srow').first().click();
+  await page.locator('.crew-chat .wrow').first().click();
   await taskPane.waitFor({ timeout: 5000 });
   await page.locator('.task-pill').click();
   await page.getByRole('tab', { name: 'Details' }).waitFor({ timeout: 5000 });

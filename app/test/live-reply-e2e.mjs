@@ -222,6 +222,7 @@ try {
   await page.locator('[aria-label="Task"]').waitFor({ timeout: 5000 }).catch(() => {});
   if (!(await page.locator('[aria-label="Task"]').count())) await page.locator('.task-card, [data-task]').first().click().catch(() => {});
   await page.locator('[aria-label="Task"]').waitFor({ timeout: 5000 });
+  await page.getByRole('tab', { name: 'Talk' }).click();
   await call('POST', `/api/tasks/${task.id}/messages`, { text: 'long answer about the task' });
   res.taskLive = await page.locator('[aria-label="Task"] .live-reply').waitFor({ timeout: 10_000 }).then(() => true, () => false);
   await page.locator('[aria-label="Task"] .reply[data-msg]').filter({ hasText: LAST_LINE }).waitFor({ timeout: 20_000 });

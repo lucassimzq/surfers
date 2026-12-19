@@ -85,6 +85,9 @@ try {
 
   // 5. An HTML artifact in the split panel: click it, ⌘F searches the page inside its frame.
   await box.fill('make an artifact'); await box.press('Enter');
+  // Artifacts never open by themselves: open its card, then Minimize to the split panel.
+  await page.locator('.artifact-card').last().click({ timeout: 20000 });
+  await page.getByRole('button', { name: /Minimize/ }).click();
   const split = page.locator('.aw.aw-split');
   await split.waitFor();
   const frame = split.locator('iframe.fv-page');

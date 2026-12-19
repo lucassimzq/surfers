@@ -42,7 +42,9 @@ try {
   const made = await r.text();
   assert.ok(r.ok, made);
   const pid = JSON.parse(made).id;
-  scene.tasks.push({ id: 'wt1', projectId: pid, title: 'API keys', brief: 'Add API keys', agent: 'claude', model: '', effort: 'high', status: 'ready', busy: false, line: '', steps: [], branch: 'fix/keys', dir: '', folders: [], worktrees: [], allowShell: false, createdAt: T0, updatedAt: T0 });
+  scene.tasks.push({ id: 'wt1', projectId: pid, title: 'API keys', brief: 'Add API keys', agent: 'claude', model: '', effort: 'high', status: 'ready', busy: false, line: '', steps: [], branch: 'fix/keys', dir: '', folders: [], worktrees: [], allowShell: false, createdAt: T0, updatedAt: T0, fromMessageId: 'wl1' });
+  // Your message in the crew's chat that started it: the job's card hangs under it.
+  scene.messages.push({ id: 'wl1', projectId: pid, role: 'user', text: 'Add API keys', at: T0 - 60e3 }, { id: 'wc1', projectId: pid, role: 'card', text: '', cardTaskId: 'wt1', at: T0 - 30e3 });
   const msg = (role, text) => ({ id: 'wm' + ++n, projectId: pid, taskId: 'wt1', role, text, at: T0 + n * 60e3 });
   for (let i = 0; i < 10; i++) {
     scene.messages.push(msg('user', `Question ${i}`));
@@ -52,7 +54,9 @@ try {
 
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
-  await page.locator('.srow', { hasText: 'API keys' }).first().click();
+  // Work is a card in the crew's chat (no task rows in the sidebar); its messages are under Talk.
+  await page.locator('.wcard', { hasText: 'API keys' }).first().click();
+  await page.getByRole('tab', { name: 'Talk' }).click();
   const sc = page.locator('.task-focus .scroll');
   await sc.waitFor();
   await page.waitForTimeout(800);

@@ -69,7 +69,8 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #08080A; --raised: #17171A; --hover: #212126; --line: #1C1C21; --card: #19191D; --edge: #2A2A30;
+    /* Tone steps, not lines (owner, 2026-12-19, from Grok): ground #0E0E10, chat sheet #141416, raised #1E1E21. */
+    --bg: #0E0E10; --raised: #1E1E21; --hover: #28282C; --line: #1C1C1F; --card: #1E1E21; --edge: #2C2C31;
     --ink: #F3F3F5; --ink2: #A1A2AA; --ink3: #80828C; --ink4: #63656E; --on-ink: #0B0B0D;
     --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6; --sea-deep: #2A5F8A; --foam: #E8F4FF;
@@ -77,10 +78,10 @@
     --ai-claude: #338CED; --ai-codex: #E76624; --ai-antigravity: #00A888; --ai-grok: #9887EF; --ai-gemini: #E24D8B;
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
     --shadow: 0 0 0 1px var(--edge), 0 18px 44px rgba(0, 0, 0, 0.55);
-    --ground: #08080A; /* bg */
-    --sheet: #0B0B0D; /* chat sheet, as .main below */
-    --crew: #26262B;
-    --divider: #1E1E23;
+    --ground: #0E0E10; /* bg */
+    --sheet: #141416; /* chat sheet, as .main below */
+    --crew: #232327;
+    --divider: #18181B;
     --sb-thumb: color-mix(in srgb, var(--ink3) 22%, transparent);
   }
 }
@@ -93,7 +94,7 @@
   .main, .aw.aw-split, .g-panel { --bg: #FFFFFF; }
 }
 @media (prefers-color-scheme: dark) {
-  .main, .aw.aw-split, .g-panel { --bg: #0B0B0D; --raised: #19191D; --hover: #242429; --line: #1E1E23; --card: #1E1E23; --edge: #2B2B31; }
+  .main, .aw.aw-split, .g-panel { --bg: #141416; --raised: #1E1E21; --hover: #28282C; --line: #1C1C1F; --card: #222226; --edge: #2E2E34; }
 }
 /* end style tokens */
 * { box-sizing: border-box; }
@@ -2520,7 +2521,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
    - Split panel (.aw-split): a resizable pane on the right of .main, on the same surface, split by a 1px divider;
      the .aw-gutter drag zone sits over that line and takes no room of its own.
    - Picture in picture (.aw-pip): floats over .chatbody; drag by the header and resize from any side or corner.
-   - Full screen (.aw-full): covers the entire app window edge-to-edge. */
+   - Full screen (.aw-full): fills the chat area, right of the sidebar (owner, 2026-12-19: "I'm still in the app").
+     App.tsx keeps the sidebar's width in --side-x on the root. */
 .aw-split-slot { display: contents; }
 .aw-gutter, .split-gutter { flex: 0 0 8px; width: 8px; margin: 0 -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
 .aw-gutter::after, .split-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: 0; transition: opacity var(--d1), height var(--d1); }
@@ -2531,7 +2533,7 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .aw.aw-split { flex: none; border-left: 1px solid var(--divider); animation: aw-split-in var(--d3) var(--e-out); }
 @keyframes aw-split-in { from { opacity: 0; transform: translateX(16px); } }
 .aw.aw-pip { position: absolute; z-index: 6; border-radius: 16px; box-shadow: var(--shadow); animation: win-in var(--d3) var(--e-out); transition: right var(--d2) var(--e-out), top var(--d2) var(--e-out), width var(--d2) var(--e-out), height var(--d2) var(--e-out); }
-.aw.aw-full { position: fixed; inset: 0; z-index: 25; border-radius: 0; animation: aw-full-in var(--d2) var(--e-out); }
+.aw.aw-full { position: fixed; inset: 0 0 0 var(--side-x, 0px); z-index: 25; border-radius: 0; border-left: 1px solid var(--divider); background: var(--sheet); animation: aw-full-in var(--d2) var(--e-out); }
 @keyframes aw-full-in { from { opacity: 0; transform: scale(.985); } }
 .aw.moving { transition: none; user-select: none; -webkit-user-select: none; }
 .aw.moving iframe { pointer-events: none; }
@@ -2540,7 +2542,7 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .aw.aw-pip.moving .aw-head { cursor: grabbing; }
 /* Full screen runs under the traffic lights. They span x 16–76 and are centred 23px down (see --top-h), so the header
    is the --top-h band (centred level with them) and starts 14px after the green light instead of touching it. */
-.aw.aw-full .aw-head { background: var(--ground); padding: 0 14px 0 90px; }
+.aw.aw-full .aw-head { height: var(--top-r); background: var(--sheet); padding: 0 14px; }
 /* Split, the artifact sits right of the sidebar, so its header shares the right-hand band's line (--top-r). */
 .aw.aw-split .aw-head { height: var(--top-r); }
 /* Windows has its own title bar above the page, with no traffic lights to leave room for. */
@@ -2570,7 +2572,7 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .aw-foot { flex: none; padding: 10px 10px 10px; }
 /* Beside the chat, the reply box keeps the chat message box's bottom edge (the chat's dock pads 22px). */
 .aw.aw-split .aw-foot { padding-bottom: 22px; }
-.aw.aw-full .aw-foot { background: var(--ground); padding: 10px 20px 14px; }
+.aw.aw-full .aw-foot { background: var(--sheet); padding: 10px 20px 22px; }
 .aw-foot-in { display: flex; flex-direction: column; gap: 8px; }
 .aw.aw-full .aw-foot-in { width: min(760px, 100%); margin: 0 auto; }
 .aw-last { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 13px; color: var(--ink2); white-space: nowrap; overflow: hidden; }
@@ -3501,7 +3503,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
    Diffs keep the .df-* line styles. Amber (wait) is checks running; red is failing; purple is merged; green is ready. */
 .prw { background: var(--bg); }
 .prw-top { position: relative; flex: none; min-height: var(--top-r); display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-.aw.aw-full .prw-top { min-height: var(--top-h); background: var(--ground); padding-left: 90px; }
+.aw.aw-full .prw-top { min-height: var(--top-r); background: var(--sheet); padding-left: 14px; }
 .not-mac .aw.aw-full .prw-top { padding-left: 14px; }
 .prw-top .iconbtn { width: 28px; height: 28px; flex: none; }
 .prw-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; font-weight: 560; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3926,3 +3928,105 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ra-inline-in:focus { border-color: var(--ink2); }
 .ra-set-badge { display: flex; align-items: center; gap: 7px; padding: 7px 10px; margin: 0 6px 6px; border-radius: 10px; background: var(--raised); font-size: 12px; color: var(--ink2); }
 .ra-set-badge b { color: var(--ink); font-weight: 580; }
+
+/* ---------- Just conversations (owner's pick, 2026-12-19) ----------
+   Work shows as one live card in the crew's chat (crew-chat.tsx WorkRow); a click opens the job page in the chat's
+   place with Overview, Changes and Talk (job.tsx). Depth comes from tone steps; everything you can click is round. */
+
+/* Round means clickable: buttons are capsules, icon buttons are circles. */
+.btn, .btn.small, .prw-sp, .prw-mini, .prw-switcher, .prw-tab, .prw-wrap-btn { border-radius: 999px; }
+.iconbtn { border-radius: 999px; }
+
+/* The work card: one raised card per piece of work, under the crew's reply. */
+.reply > .ab.work { background: none; padding: 0; gap: 8px; width: min(var(--card-w, 560px), 100%); }
+.reply > .ab.work:has(+ .ab), .reply > .ab + .ab.work { border-radius: 0; }
+.wrow.wcard { background: var(--crew); border-radius: 16px; padding: 12px 14px; row-gap: 4px; }
+.ab .wrow.wcard:hover, .ab .wrow.wcard.open { background: color-mix(in srgb, var(--ink) 5%, var(--crew)); }
+.wrow.wcard.needs { background: color-mix(in srgb, var(--signal) 10%, var(--crew)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--signal) 40%, transparent); }
+.wrow.wcard.replying { box-shadow: inset 0 0 0 2px var(--work); }
+.wcard .wrow-n { min-height: 20px; }
+.wcard-reply { width: 26px; height: 26px; margin: -3px -6px -3px 0; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity var(--d1) var(--e-out), background-color var(--d1) var(--e-out); }
+.wcard:hover .wcard-reply, .wcard:focus-within .wcard-reply, .wcard.replying .wcard-reply { opacity: 1; }
+.wcard-reply:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
+.wcard.replying .wcard-reply { color: var(--work); }
+.wcard-list { grid-column: 2 / -1; list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; line-height: 18px; color: var(--ink2); }
+.wcard-list li { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.wcard-list li > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wcard-list li.done { color: var(--ink3); }
+.wcard-list li.more { padding-left: 21px; color: var(--ink3); }
+.wcard-mark { flex: none; width: 14px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--add); }
+.wcard-mark i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.wcard-foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ink) 8%, transparent); cursor: default; }
+.wcard-foot-t { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wcard-foot .btn { display: inline-flex; align-items: center; gap: 5px; }
+.wcard-foot .btn:not(.primary), .job-pr .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
+.btn.primary { background: var(--ink); color: var(--on-ink); }
+
+/* Replying to a job from the crew's chat. */
+.reply-chip { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; height: 30px; padding: 0 4px 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--work) 14%, var(--raised)); color: var(--ink2); font-size: 13px; }
+.reply-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-chip b { color: var(--ink); font-weight: 600; }
+.reply-chip .iconbtn { width: 24px; height: 24px; }
+
+/* The job page: three round tabs under its header. */
+.job-tabs { flex: none; display: flex; justify-content: center; gap: 4px; padding: 0 16px 10px; }
+.job-tab { position: relative; height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 560; cursor: pointer; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.job-tab:hover { background: var(--raised); color: var(--ink); }
+.job-tab.on { background: var(--raised); color: var(--ink); }
+.job-tab-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.job-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--work); }
+.job-merge { display: inline-flex; align-items: center; gap: 6px; height: 32px; margin-right: 4px; }
+.task-focus .scroll[hidden] { display: none; }
+.job-scroll > .chatcol.job-ov { padding-top: 12px; padding-bottom: 24px; gap: 14px; }
+.job-hero { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px; border-radius: 16px; background: var(--raised); }
+.job-hero.needs { background: var(--sigsoft); }
+.job-hero-ic { flex: none; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
+.job-hero-t { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.job-hero-t b { font-size: 16px; line-height: 22px; }
+.job-hero-t span { font-size: 14px; line-height: 20px; color: var(--ink2); }
+.job-hero-t span.live { animation: surfers-shimmer 2s ease-in-out infinite; }
+.job-hero.needs .job-hero-t span { color: var(--sigink); }
+.job-sec { display: flex; flex-direction: column; gap: 8px; }
+.job-sec h3 { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink3); }
+.job-ask { padding: 14px 16px; border-radius: 16px; background: var(--sigsoft); color: var(--sigink); }
+.job-pr { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--raised); }
+.job-pr .btn { display: inline-flex; align-items: center; gap: 5px; }
+.job-pr-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 13px; line-height: 18px; color: var(--ink2); }
+.job-pr-t b { font-size: 14px; line-height: 20px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-last .reply { align-items: stretch; }
+.job-link { border: 0; background: none; padding: 0; color: var(--work); font-size: 13px; font-weight: 560; cursor: pointer; }
+.job-brief p { margin: 0; font-size: 14px; line-height: 20px; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.job-ov .checklist { margin: 0; }
+/* Changes: the diff fills the page above the message box. */
+.job-changes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.prw.prw-inline { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+.prw.prw-inline .prw-top { min-height: 44px; border-bottom: 0; }
+
+/* Notes on lines of the changes. */
+.df-line.notable { cursor: pointer; }
+.df-sg { position: relative; }
+.df-note-plus { position: absolute; left: -9px; top: 1px; width: 18px; height: 18px; border-radius: 999px; background: var(--work); color: var(--paper); display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity var(--d1) var(--e-out); }
+.df-line.notable:hover .df-note-plus { opacity: 1; }
+.df-line.notable:hover .df-sg-c { opacity: 0; }
+.df-line.noted { box-shadow: inset 3px 0 0 var(--work); }
+.df-pin { display: flex; align-items: flex-start; gap: 8px; margin: 4px 12px 6px 66px; max-width: 560px; padding: 8px 6px 8px 10px; border-radius: 14px; background: color-mix(in srgb, var(--work) 12%, var(--raised)); font-family: var(--font); font-size: 13px; line-height: 18px; white-space: normal; }
+.df-pin-no { flex: none; width: 18px; height: 18px; border-radius: 999px; background: var(--work); color: var(--paper); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.df-pin-b { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.df-pin-x { width: 22px; height: 22px; margin: -2px 0; }
+.df-notebox { margin: 4px 12px 8px 66px; max-width: 560px; padding: 8px; border-radius: 16px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--edge); font-family: var(--font); white-space: normal; display: flex; flex-direction: column; gap: 6px; }
+.df-notebox textarea { width: 100%; min-height: 44px; resize: vertical; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 14px; line-height: 20px; padding: 4px 6px; }
+.df-notebox-acts { display: flex; justify-content: flex-end; gap: 6px; }
+.notes-tray { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 999px; background: color-mix(in srgb, var(--work) 14%, var(--raised)); color: var(--ink); font-size: 13px; }
+.notes-tray > svg { color: var(--work); flex: none; }
+.notes-tray-t { flex: 1; min-width: 0; font-weight: 560; }
+
+/* Bottom left is you. */
+.me-btn { flex: 1; min-width: 0; height: 44px; display: inline-flex; align-items: center; gap: 10px; padding: 0 10px 0 7px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; transition: background-color var(--d1) var(--e-out); }
+.me-btn:hover, .me-btn.open { background: var(--raised); }
+.me-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.me-t b { font-size: 14px; line-height: 18px; font-weight: 600; }
+.me-t small { font-size: 12px; line-height: 16px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me-btn.near .me-t small { color: var(--waitink); }
+.me-btn.limited .me-t small { color: var(--del); }
+.side.collapsed .me-btn { flex: none; width: 44px; padding: 0; justify-content: center; }
+.side.collapsed .me-btn .me-t, .side.collapsed .me-btn .ring { display: none; }

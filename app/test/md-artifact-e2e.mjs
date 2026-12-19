@@ -69,9 +69,13 @@ try {
     const box = page.getByRole('textbox', { name: 'Message ' + name });
     await box.fill('make a Markdown doc called "Launch plan"'); await box.press('Enter');
 
-    // It opens by itself beside the chat, as a document.
+    // It never opens by itself: its card opens it, as a document.
+    await page.locator('.artifact-card', { hasText: 'Launch plan' }).first().click({ timeout: 15000 });
     const win = page.locator('.aw[aria-label="Launch plan"]');
     await win.waitFor({ timeout: 15000 });
+    // A press opens it over the chat area; Minimize puts it beside the chat.
+    await win.getByRole('button', { name: /Minimize/ }).click();
+    await page.locator('.aw.aw-split[aria-label="Launch plan"]').waitFor();
     const doc = win.locator('.fv-md.md-doc');
     await doc.locator('pre .sx-kw').first().waitFor({ timeout: 10000 });
     await page.waitForFunction(() => [...document.querySelectorAll('.aw .md-doc img')].every((i) => i.complete && i.naturalWidth > 0));

@@ -49,6 +49,7 @@ try {
 
   // In the task: the Fixed and left card under the brief, and the Next card under the final reply. No Ready box, no Mark done.
   await card.click();
+  await page.getByRole('tab', { name: 'Talk' }).click();
   const list = page.locator('section.checklist');
   await list.waitFor();
   assert.equal(await list.locator('li.done').count(), 3);

@@ -169,11 +169,10 @@ try {
     await page.screenshot({ path: path.join(shots, `choices-two-sent-${scheme}.png`) });
   }
 
-  // The Tasks pill carries its icon, like the others.
+  // No Tasks pill (owner, 2026-12-19): the work is a card in the chat, and the pills keep their icons.
   await send('build a login page');
-  const tasks = page.locator('.pills .pill[aria-label*="open task"]');
-  await tasks.waitFor();
-  assert.equal(await tasks.locator('svg').count(), 1);
+  await page.locator('.wcard').first().waitFor();
+  assert.equal(await page.locator('.pills .pill[aria-label*="open task"]').count(), 0, 'no Tasks pill');
   assert.equal(await pill.locator('svg').count(), 1);
   await page.waitForTimeout(800);
   await page.locator('.pills').first().screenshot({ path: path.join(shots, 'pills-dark.png') });

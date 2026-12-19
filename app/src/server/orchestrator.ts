@@ -37,6 +37,7 @@ import { cloneMatchingDirs, cloneNodeModules, copyInto, guessSetup, ignoredEnvFi
 import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.js';
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
+import { noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { membersOf, threadTitle } from '../shared/groups.js';
 import { type ModelPick, type ModelSource } from '../shared/model-words.js';
@@ -183,6 +184,8 @@ export class Orchestrator {
   private idleSince = new Map<string, number>();
   /** For those tasks, during their turn: how things looked when the turn started. */
   private lookBefore = new Map<string, string>();
+  /** Crews whose last turn ended without a word and was sent back once (silent-turn.ts). */
+  private silentOnce = new Set<string>();
   /** Tasks or leads you stopped, deleted, or interjected mid-turn, so their turn ends cleanly. */
   private halted = new Map<string, 'stopped' | 'deleted' | 'interjected'>();
   /** Per project, the lead turn running now for a request a task passed on, and what the lead did about it so far. */
@@ -1220,6 +1223,8 @@ export class Orchestrator {
     // Writable roots are only the bot's private home (when it has no folders) or plain folders the owner marked writable.
     const plainWriteRoots = plain ? (p.folders.length ? p.folders.filter((f) => !f.isGit && f.canChange).map((f) => f.path) : [home]) : undefined;
     const readRoots = [home, ...p.folders.map((f) => f.path), this.files.dirOf(p.id)];
+    // What the app turned away this turn, and why: a turn that then ends without a word is sent back with these.
+    const refused: string[] = [];
     const res = await this.runEngine({ projectId: p.id }, {
       role: 'lead',
       ...(plain ? { fullTools: true } : {}),
@@ -1238,7 +1243,7 @@ export class Orchestrator {
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
-      canUseTool: async (name, input) => {
+      canUseTool: noteRefusals(refused, async (name, input) => {
         const priv = toolHit(name, input || {}, this.leadPrivacyScope(p));
         if (priv) return { allow: false, message: privacyRefusal(priv) + ' If the owner asked for it, start a task: it asks them first.' };
         if (plain) {
@@ -1274,7 +1279,7 @@ export class Orchestrator {
           return { allow: false, message: `${m.tool} needs the owner's OK each time, and the lead cannot ask. Start a task for it.` };
         }
         return { allow: false, message: 'The lead does not edit files or run commands. Start a task for that.' };
-      },
+      }),
       onText: (t) => {
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
@@ -1362,13 +1367,37 @@ export class Orchestrator {
       } else {
         this.addMessage({ projectId: p.id, role: 'system', text: res.error });
       }
+    } else if (!halted && !handoff && !this.saidSince(p, before)) {
+      // Turn ended without a word to you (an AI that stops after its tools were turned away, say). Never left
+      // hanging: it is sent back once with what was refused; if it is silent again, the chat says so and offers Continue.
+      if (!this.silentOnce.has(p.id)) {
+        this.silentOnce.add(p.id);
+        this.queueLead(p, async () => {
+          if (!this.data.projects.includes(p)) return;
+          await this.leadTurn(p, silentTurnPrompt(refused));
+        });
+      } else {
+        this.silentOnce.delete(p.id);
+        this.addMessage({ projectId: p.id, role: 'system', text: silentTurnLine(p.name, refused), resume: true });
+      }
+      this.drainLeadQueue(p);
     } else if (!halted) {
+      this.silentOnce.delete(p.id);
       // Turn ended normally: drain any non-paused 'next' queued follow-ups as one combined turn.
       this.drainLeadQueue(p);
     }
     p.leadBusy = this.leadTurnQueued(p);
     p.leadStep = '';
     this.store.changed();
+  }
+
+  /** Whether a lead turn left anything for you since `before`: words, a page, a form, a picture, a question or new work. */
+  private saidSince(p: Project, before: { messages: Set<string>; tasks: Set<string> }): boolean {
+    for (const m of this.data.messages) {
+      if (m.projectId !== p.id || m.taskId || m.threadId || before.messages.has(m.id)) continue;
+      if (m.role === 'assistant' ? !!m.text.trim() && !m.progress : m.role !== 'user' && m.role !== 'run') return true;
+    }
+    return this.data.tasks.some((t) => t.projectId === p.id && !before.tasks.has(t.id));
   }
 
   /** The ids of a lead's chat and tasks as a turn starts (quietIfOnlyStarted). */

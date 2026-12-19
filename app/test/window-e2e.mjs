@@ -28,7 +28,7 @@ const res = {};
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
     // The failed answer is asked again by itself: the usage pill at the bottom of the sidebar then names the fake engine.
-    await page.locator('.usage-dock-t', { hasText: 'Fake engine' }).waitFor({ timeout: 20000 }).then(() => (res.retried = true), () => (res.retried = false));
+    await page.locator('.me-t small', { hasText: 'Fake engine' }).waitFor({ timeout: 20000 }).then(() => (res.retried = true), () => (res.retried = false));
     const before = calls;
     await page.evaluate(() => window.__event('accounts'));
     await page.waitForTimeout(800);

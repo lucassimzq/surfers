@@ -143,6 +143,7 @@ part('rows', async () => {
     // The thread strip no longer repeats PRs (threads.tsx CountPills); the PR dot in the task chat still follows it.
     sc.conflicts = true; await changed();
     await page.locator(`${lead} :is(.wrow, .task-card .card-title)`).last().evaluate((el) => el.click());
+    await page.getByRole('tab', { name: 'Talk' }).click();
     await page.locator('[aria-label="Task"] .reply .pr-dot').first().waitFor({ timeout: 5000 });
     r.dot = { conflicts: await cls('[aria-label="Task"] .reply .pr-dot') };
     sc.conflicts = false; sc.checks = 'pass'; await changed();
@@ -315,7 +316,7 @@ part('focus', async () => {
     r.afterSideToChat = (await chatBox.innerText()).includes('qq');
     r.afterSideToTask = (await taskBox.innerText()).includes('qq');
     // Clicked in the task, then the sidebar: typing goes back to the task.
-    await page.locator('[aria-label="Task"] .feed').first().click({ position: { x: 20, y: 20 } });
+    await page.locator('[aria-label="Task"] :is(.feed, .job-ov)').first().click({ position: { x: 20, y: 20 } });
     await sideEmpty();
     await page.keyboard.type('ww');
     await page.waitForTimeout(300);
