@@ -509,6 +509,8 @@ export interface Task {
   settled?: { kind: 'merged' | 'closed' | 'finished'; at: number };
   /** It was resolved by itself after its quiet days, so no Resolved notification. */
   autoResolved?: boolean;
+  /** True while this resolved task's message history lives on disk under archive/<id>.json (restored on open). */
+  archived?: boolean;
   /** When you last opened it. Ready after this means an unread badge. */
   seenAt?: number;
   /** What the task left behind when it finished, shown at the end of its thread. */
@@ -1008,8 +1010,10 @@ export interface Attachment {
 export interface RunPhase {
   title: string;
   state: 'done' | 'live' | 'todo';
-  /** Tool steps, like "Read engine.ts". */
+  /** Tool steps, like "Read engine.ts". Compacted to [] on older finished runs (stepCount keeps the total). */
   steps: string[];
+  /** Preserved count of steps after older finished runs are compacted. */
+  stepCount?: number;
   /** Claude's summarized thinking during this phase. */
   thinking?: string;
   /** True for groups the app made because the agent set no plan. */

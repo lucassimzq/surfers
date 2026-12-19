@@ -145,6 +145,7 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }:
             }
             const isOpen = open.has(i);
             const took = p.startedAt && p.endedAt ? duration(p.endedAt - p.startedAt) : '';
+            const stepsCount = p.steps.length || p.stepCount || 0;
             const hasBody = p.steps.length > 0 || !!p.thinking;
             return (
               <div key={i} className={'run-ph is-' + p.state}>
@@ -153,8 +154,8 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }:
                   <span className="run-label">{p.auto && p.state === 'live' ? LIVE_TITLE[p.title] || p.title : p.title}</span>
                   {p.state === 'done' && (
                     <span className="run-meta">
-                      {p.steps.length ? `${p.steps.length} ${p.steps.length === 1 ? 'step' : 'steps'}` : ''}
-                      {p.steps.length && took ? ' · ' : ''}
+                      {stepsCount ? `${stepsCount} ${stepsCount === 1 ? 'step' : 'steps'}` : ''}
+                      {stepsCount && took ? ' · ' : ''}
                       {took}
                     </span>
                   )}
