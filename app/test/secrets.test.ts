@@ -3,7 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { KeychainSecrets, WindowsSecrets, keychainProblem, splitValue } from '../src/server/secrets.js';
+import { FileSecrets, KeychainSecrets, WindowsSecrets, keychainProblem, makeSecrets, splitValue } from '../src/server/secrets.js';
+
+describe('makeSecrets', () => {
+  it('uses FileSecrets under Vitest so tests never touch the login Keychain', () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-makesec-'));
+    try {
+      expect(makeSecrets(d)).toBeInstanceOf(FileSecrets);
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('splitValue', () => {
   it('keeps every part under the limit once quoted, and joins back to the value', () => {

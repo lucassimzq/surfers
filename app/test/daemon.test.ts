@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DaemonController, cleanOldDaemonBuilds, consumeRestartIntent, writeRestartIntent, type StagedBuild } from '../src/server/daemon.js';
 import { FakeEngine } from '../src/server/engine.js';
 import { startApp } from '../src/server/main.js';
+import { FileSecrets } from '../src/server/secrets.js';
 import { Store } from '../src/server/store.js';
 
 const tmpDirs: string[] = [];
@@ -129,6 +130,7 @@ describe('daemon HTTP API and planned-restart auto-resume', () => {
       dataDir: dir,
       port: 0,
       engine: new FakeEngine(),
+      secrets: new FileSecrets(dir),
       noMcpCheck: true,
       signInRequired: false,
       buildId: 'build-1',
@@ -204,6 +206,7 @@ describe('daemon HTTP API and planned-restart auto-resume', () => {
       dataDir: dir,
       port: 0,
       engine: new FakeEngine(),
+      secrets: new FileSecrets(dir),
       noMcpCheck: true,
       signInRequired: false,
       buildId: 'build-2',

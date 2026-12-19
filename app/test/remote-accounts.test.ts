@@ -7,6 +7,7 @@ import path from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
+import { FileSecrets } from '../src/server/secrets';
 import { isHostTooOld } from '../src/server/remote-accounts';
 import { resolveRemoteStatus } from '../src/shared/remote-status';
 
@@ -234,22 +235,24 @@ describe('remote desktop accounts (two computers)', () => {
     process.env.SURFERS_APP_VERSION = '0.2.0';
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-remote-acct-'));
     relay = await startFakeRelay();
+    const homeDir = path.join(root, 'home');
+    const workDir = path.join(root, 'work');
     home = await startApp({
-      dataDir: path.join(root, 'home'),
+      dataDir: homeDir,
       port: 0,
       token: 'home-tok',
       engine: new FakeEngine(),
-      fileSecrets: true,
+      secrets: new FileSecrets(homeDir),
       relayUrl: relay.url,
       signInRequired: false,
       deferChores: true,
     });
     work = await startApp({
-      dataDir: path.join(root, 'work'),
+      dataDir: workDir,
       port: 0,
       token: 'work-tok',
       engine: new FakeEngine(),
-      fileSecrets: true,
+      secrets: new FileSecrets(workDir),
       relayUrl: relay.url,
       signInRequired: false,
       deferChores: true,

@@ -741,6 +741,32 @@ describe('signing up', () => {
     await expect(api('DELETE', '/api/relay/logins/google')).rejects.toThrow();
   });
 
+  it('loads saved credentials before startApp resolves and notifies listeners immediately', { timeout: 20_000 }, async () => {
+    await signIn();
+    await app.close();
+    const dataDir = path.join(tmp, 'data');
+    const link = new RelayLink(dataDir, new FileSecrets(dataDir), 'http://127.0.0.1:9');
+    let changes = 0;
+    link.onChange = () => changes++;
+    await link.start();
+    try {
+      expect(link.view().signedIn).toBe(true);
+      expect(changes).toBeGreaterThan(0);
+    } finally {
+      link.stop();
+    }
+    const restarted = await startApp({
+      dataDir,
+      port: 0,
+      engine: new FakeEngine(),
+      secrets: new FileSecrets(dataDir),
+      relayUrl: 'http://127.0.0.1:9',
+      noMcpCheck: true,
+    });
+    app = restarted;
+    expect(restarted.relayLink.view().signedIn).toBe(true);
+  });
+
   it('works out the same number as the relay', () => {
     const keys = newKeyPair();
     const h = crypto.createHash('sha256').update(Buffer.from(keys.publicKey, 'base64url')).digest();

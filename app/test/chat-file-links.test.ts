@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { isAnchorLink, isFileLink, isMailtoLink, isOwnServerUrl, isWebLink, markdownUrlTransform } from '../src/shared/links';
+import { FakeEngine } from '../src/server/engine';
 import { startApp } from '../src/server/main';
+import { FileSecrets } from '../src/server/secrets';
 
 // ui.tsx reads the page address and storage when it loads; give it stand-ins.
 vi.hoisted(() => {
@@ -148,7 +150,7 @@ describe('chat file server routes and /api/open guard', () => {
     const secretFile = path.join(outsideDir, 'secret.txt');
     fs.writeFileSync(secretFile, 'do not leak\n');
 
-    const app = await startApp({ port: 0, dataDir, fakeEngine: true });
+    const app = await startApp({ port: 0, dataDir, engine: new FakeEngine(), secrets: new FileSecrets(dataDir) });
     apps.push(app);
     const headers = { 'x-surfers-token': app.token, 'content-type': 'application/json' };
     const req = (method: string, p: string, body?: unknown) =>

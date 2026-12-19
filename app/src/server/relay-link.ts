@@ -337,6 +337,7 @@ export class RelayLink {
     this.token = token;
     this.keys = { publicKey, privateKey };
     if (this.saved.waiting) return this.wait();
+    this.onChange();
     this.connect();
   }
 
