@@ -230,13 +230,20 @@ export function RepoAttachPicker({
 const botDraft: { name: string; job: string; picked: AvatarId | null } = { name: '', job: '', picked: null };
 const groupDraft: { name: string; about: string; members: string[] } = { name: '', about: '', members: [] };
 
-export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing?: boolean; onClose: () => void; onCreated: (p: Project) => void }) {
+export function NewBot({ ctx, project, closing, onClose, onCreated }: {
+  ctx: Ctx;
+  /** Opened from Projects: the same crew member, asked for with its code folder first, since a repo is what makes it a project. */
+  project?: boolean;
+  closing?: boolean;
+  onClose: () => void;
+  onCreated: (p: Project) => void;
+}) {
   const [name, setName] = useState(botDraft.name);
   const [job, setJob] = useState(botDraft.job);
   const [faces, setFaces] = useState(false);
   const [more, setMore] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
-  const [reposOpen, setReposOpen] = useState(false);
+  const [reposOpen, setReposOpen] = useState(!!project);
   const [folders, setFolders] = useState<Folder[]>([]);
   const agents = useAgents();
   const [pick, setPick] = useState<{ agent: AgentId; model: string; effort: Effort } | null>(null);
@@ -273,8 +280,8 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
     setBusy(false);
   };
   return (
-    <Dialog label="New crew member" onClose={onClose} closing={closing}>
-      <h1>New crew member</h1>
+    <Dialog label={project ? 'New project' : 'New crew member'} onClose={onClose} closing={closing}>
+      <h1>{project ? 'New project' : 'New crew member'}</h1>
       <div className="nb-face">
         <button type="button" className="nb-face-btn" aria-label="Change face" aria-expanded={faces} onClick={() => setFaces(!faces)}>
           <Avatar id={avatar} size={56} bump={avatar} />
@@ -288,19 +295,19 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
       <div className="group">
         <div className="grow nb-field">
           <label className="lbl" htmlFor="np-name">Name</label>
-          <input id="np-name" autoFocus placeholder="Surfers finance" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void create()} />
+          <input id="np-name" autoFocus placeholder={project ? 'Surfers app' : 'Surfers finance'} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void create()} />
         </div>
         <div className="grow nb-field nb-job">
           <label className="lbl" htmlFor="np-job">What should it do? <span className="faint">· optional</span></label>
-          <textarea id="np-job" rows={3} placeholder="Keep the books for Surfers: sort expenses each month and chase missing receipts." value={job} onChange={(e) => setJob(e.target.value)} />
+          <textarea id="np-job" rows={3} placeholder={project ? 'Build and look after the Surfers app: fix bugs, add features and open pull requests.' : 'Keep the books for Surfers: sort expenses each month and chase missing receipts.'} value={job} onChange={(e) => setJob(e.target.value)} />
         </div>
       </div>
       <div className="group">
         <div className="grow">
           <Icon name="folder" size={16} sw={1.4} />
           <span className="frow-name">
-            <b>Folders or git repos</b>
-            <span>{folders.length ? folders.map((f) => f.name).join(', ') : 'Optional. Attach a repo now or let it ask later'}</span>
+            <b>{project ? 'Code folder' : 'Folders or git repos'}</b>
+            <span>{folders.length ? folders.map((f) => f.name).join(', ') : project ? 'Add its git repo. Without one it joins Crews' : 'Optional. Attach a repo now or let it ask later'}</span>
           </span>
           <button type="button" className="btn small quiet" aria-expanded={reposOpen} onClick={() => setReposOpen(!reposOpen)}>
             {reposOpen ? 'Done' : folders.length ? 'Edit' : 'Add'}
@@ -329,7 +336,7 @@ export function NewBot({ ctx, closing, onClose, onCreated }: { ctx: Ctx; closing
         <button className="btn quiet" onClick={onClose}>Cancel</button>
         {/* Greyed out until it has a name: the tip says so, since nothing else on the form does. */}
         <span className="tip-wrap" data-tip={!name.trim() ? 'Give it a name first' : undefined}>
-          <button className="btn" disabled={!name.trim() || busy} onClick={() => void create()}>Add to crew</button>
+          <button className="btn" disabled={!name.trim() || busy} onClick={() => void create()}>{project ? 'Add project' : 'Add to crew'}</button>
         </span>
       </div>
     </Dialog>

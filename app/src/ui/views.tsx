@@ -27,8 +27,8 @@ import { ArtifactWindow, closeArtifactFor } from './artifact-window';
 import { OverlapLine } from './copy-ui';
 import { PrsListPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace, togglePrWorkspace, usePrWorkspaceOpen } from './pr-workspace';
-import { JobStrip, NotesTray, mergeAsk, mergeable, sendToTask } from './job';
-import { setReplyTo, touchJob, useReplyTo } from './job-state';
+import { NotesTray, mergeAsk, mergeable, sendToTask } from './job';
+import { setReplyTo, useReplyTo } from './job-state';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
 import { nextCardPlace } from '../shared/next-steps';
@@ -1873,10 +1873,6 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     onComputer?.(false);
     return true;
   });
-  // Opening a job puts it first among the crew's recent ones, so it keeps its tab (job-state.ts).
-  useEffect(() => {
-    if (t) touchJob(t.projectId, t.id);
-  }, [taskId]);
   const changesOpen = usePrWorkspaceOpen('task:' + taskId);
   if (!t) return null;
   const agent = t.agent || 'claude';
@@ -1948,7 +1944,6 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
         )}
         </div>
       </header>
-      {!showComputer && project && <JobStrip ctx={ctx} project={project} />}
       {showComputer ? (
         <PanelComputer ctx={ctx} bot={project} tasks={[t]} onLarge={onLargeComputer} />
       ) : (

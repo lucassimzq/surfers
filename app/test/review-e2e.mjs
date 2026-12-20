@@ -246,8 +246,9 @@ part('groups', async () => {
       const click = (sel) => page.evaluate((sel) => { const b = document.querySelector(sel); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }, sel);
       const opens = [];
       for (let i = 0; i < 3; i++) {
-        await page.getByRole('button', { name: /^KL\b/ }).first().click(); await page.waitForTimeout(400);
-        opens.push(await page.evaluate(() => { const b = [...document.querySelectorAll('.side button')].find((x) => x.textContent?.includes('Crew room')); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }));
+        // KL is a project and the group lives in Crews: the rail's Crews button opens the group (the only chat there).
+        await page.locator('.rail-btn[data-space="projects"]').click(); await page.waitForTimeout(400);
+        opens.push(await page.evaluate(() => { const b = document.querySelector('.rail-btn[data-space="crews"]'); const t = performance.now(); b.click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(performance.now() - t))))); }));
         await page.waitForTimeout(600);
       }
       const feedPosts = await page.locator('.g-feed > .g-post').count();

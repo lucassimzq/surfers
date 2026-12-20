@@ -50,7 +50,7 @@
      box's own background would paint over; nothing is rounded or inset. Adjust it here. */
   /* Keyboard focus, everywhere: a ring around buttons and rows, the same colour as a border on text fields. */
   --focus: var(--work);
-  --side-w: 260px; --panel-w: clamp(320px, 28vw, 400px);
+  --side-w: 352px; --panel-w: clamp(320px, 28vw, 400px);
   /* The top band: the traffic lights (src-tauri/src/main.rs: red light 16px from the left and 16px from the top, 14px
      lights, so centred 23px down and spanning x 16-76) and the sidebar's buttons centre on one line, 23px down, in a
      46px band. Full screen artifact and PR headers run under the lights, so they use it too. */
@@ -131,7 +131,31 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 
 /* frame */
 .app { display: flex; height: 100%; background: var(--ground); }
-.side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px; user-select: none; min-height: 0; }
+/* The sidebar is a rail and a list (owner's pick 2026-12-20, "Crews and Projects"). The rail (92px, SIDE_RAIL_W in
+   App.tsx: 16 + the traffic lights' 60 + 16, so the lights sit centred over its buttons, both centred at x 46) picks
+   Crews or Projects and is always there. The list beside it shows that space, and the dock sits under the list.
+   Folded (drag the edge under 150px or press ⌘\) the list goes and the dock drops under the rail. One grid, so the
+   fold is CSS alone and shows live while you drag. */
+.side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; min-height: 0; display: grid; grid-template-columns: 92px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; user-select: none; }
+.rail { grid-column: 1; grid-row: 1 / span 2; min-height: 0; display: flex; flex-direction: column; align-items: center; }
+/* The traffic lights' band. The first button starts 8px under it, level with the first row's face in the list. */
+.rail-top { flex: none; align-self: stretch; height: var(--top-h); }
+.not-mac .rail-top { height: 40px; }
+.rail-tabs { flex: none; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
+.rail-btn { position: relative; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink3); display: flex; align-items: center; justify-content: center; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.rail-btn:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); color: var(--ink); }
+.rail-btn[aria-pressed='true'] { background: var(--raised); color: var(--ink); }
+.rail-btn:disabled { opacity: .45; pointer-events: none; }
+/* What waits in the space you aren't in: yellow when something there needs you, else how much is new. */
+.rail-dot, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
+.rail-dot { top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
+.rail-nb { top: -1px; right: -3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.rail-btn:hover :is(.rail-dot, .rail-nb) { box-shadow: 0 0 0 2px color-mix(in srgb, var(--raised) 60%, var(--bg)); }
+/* Folded, the account switcher is the rail's third button: the same 40px circle, 6px under the other two. */
+.rail .ra-sw-wrap { margin-top: 6px; }
+.rail .ra-rail-btn { width: 40px; height: 40px; margin: 0; }
+.side-col { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding-right: 12px; }
+.side-foot { grid-column: 2; grid-row: 2; min-width: 0; padding: 10px 12px 12px 0; }
 .side-gutter { flex: 0 0 8px; width: 8px; margin: 0 -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
 .side-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: 0; transition: opacity var(--d1), height var(--d1), background-color var(--d1); }
 .side-gutter:hover::after, .side-gutter:focus-visible::after, .side-gutter.dragging::after { opacity: .65; height: 48px; }
@@ -139,24 +163,11 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .side-gutter:focus-visible { outline: none; }
 .side-gutter:focus-visible::after { background: var(--focus); opacity: 1; }
 .prow-av { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; }
-.av-dot, .av-nb, .av-run { display: none; position: absolute; pointer-events: none; }
-.av-dot { top: -1px; right: -1px; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 2px var(--bg); }
-.av-nb { top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
-.av-run { bottom: 0; right: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--add); box-shadow: 0 0 0 2px var(--bg); }
-.prow[aria-current='page'] :is(.av-dot, .av-nb, .av-run) { box-shadow: 0 0 0 2px var(--raised); }
 
-/* Avatar-only collapsed sidebar rail (drag left past 150px or press ⌘\). 92px (SIDE_RAIL_W in App.tsx) = 16 + the
-   traffic lights' 60 + 16, so the lights sit centred over the avatars (both centred at x 46). */
-.side.collapsed { padding: 0 8px 10px; align-items: center; }
-.side.collapsed .side-bar { justify-content: center; padding: 0; }
-.side.collapsed .side-bar .iconbtn { display: none; }
-.side.collapsed .side-scroll { width: 100%; margin: 0; padding: 2px 0; align-items: center; }
-.side.collapsed .psec, .side.collapsed .plist { align-items: center; width: 100%; }
-.side.collapsed .plist { gap: 4px; }
-.side.collapsed .pgroup { width: auto; align-items: center; }
-.side.collapsed .prow { width: 52px; height: 52px; padding: 0; justify-content: center; border-radius: 14px; }
-.side.collapsed .prow-main, .side.collapsed .subs, .side.collapsed .side-empty { display: none; }
-.side.collapsed :is(.av-dot, .av-nb, .av-run) { display: block; }
+/* Folded: the list is gone, the rail stays, and the dock sits under the rail as icons. */
+.side.collapsed .side-col { display: none; }
+.side.collapsed .rail { grid-row: 1; }
+.side.collapsed .side-foot { grid-column: 1; padding: 0 8px 12px; }
 .side.collapsed .side-dock { width: 100%; align-items: center; }
 .side.collapsed .act-strip { width: 42px; min-height: 34px; padding: 0; justify-content: center; gap: 0; }
 .side.collapsed .act-strip :is(.act-faces, .act-lbl, .act-chev, .su-left) { display: none; }
@@ -170,13 +181,15 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .side.collapsed .side-status { width: 34px; height: 34px; padding: 0; justify-content: center; }
 .side.collapsed .side-status > span:not(.dot) { display: none; }
 .side-top { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px 0 10px; font-weight: 600; font-size: 14px; color: var(--ink2); }
-/* Top of the sidebar: search and new on the right. In the Mac app the window has no title bar, so the traffic lights
-   sit on the left of this row and its empty space drags the window. The 34px buttons sit level with the traffic lights
-   (centred 23px down, see --top-h); the row is only as tall as the band and cancels the sidebar's gap, so the first
-   heading sits close under it instead of leaving an empty band. */
-.side-bar { flex: none; height: var(--top-h); margin-bottom: -10px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: calc(var(--top-h) / 2 - 17px) 2px 0; }
+/* Top of the list: its name on the left, search and new on the right. In the Mac app the window has no title bar, so
+   this row's empty space drags the window (the traffic lights sit over the rail beside it). The 34px buttons sit level
+   with the traffic lights (centred 23px down, see --top-h); the row is only as tall as the band and cancels the list's
+   gap, so the first heading sits close under it instead of leaving an empty band. */
+.side-bar { flex: none; height: var(--top-h); margin-bottom: -10px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: calc(var(--top-h) / 2 - 17px) 0 0 2px; }
 .side-bar .iconbtn { width: 34px; height: 34px; }
-/* A Mac's window buttons sit over the top of the sidebar, so the row leaves them room. Windows has its own title bar above the page. */
+/* Which list this is, Crews or Projects. It starts where the rows' faces start (8px in) and is as tall as the buttons. */
+.side-title { flex: 0 1 auto; min-width: 0; padding-left: 6px; font-size: 16px; font-weight: 600; line-height: 34px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Windows has its own title bar above the page, so the row is shorter there. */
 .not-mac .side-bar { height: 40px; padding-top: 6px; }
 .side-bar .iconbtn[data-menu='open'] { outline: 0; background: var(--raised); color: var(--ink); }
 /* Calmer lists (owner's pick 2026-12-15, after Grok Bot's list): 4px between rows, and the last line and the time one
@@ -216,33 +229,29 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
   .prow:hover:has(.prow-pinbtn) .prow-when { visibility: hidden; }
 }
 .prow:has(.prow-pinbtn:active) { transform: none; }
-.side.collapsed .prow-pinbtn { display: none; }
 /* Pinned (owner's pick 2026-12-15): its own block above the list, with a small heading. It stays put while the rest
    scrolls under it; with many pins it takes at most half the sidebar and scrolls by itself. */
 .side-pins { flex: none; max-height: 50%; overflow-y: auto; overscroll-behavior: none; margin: 0 -4px -4px; padding: 0 4px; }
-.side-pins::after { content: ''; display: block; height: 1px; margin: 6px 10px 0; background: var(--line); }
-.side-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 4px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink3); }
+.side-pins::after { content: ''; display: block; height: 1px; margin: 6px 10px 0 8px; background: var(--line); }
+.side-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 4px 8px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink3); }
 /* The keys that open the pins, shown while the pointer is on the block. */
 .side-h-keys { font-weight: 500; color: var(--ink4); opacity: 0; transition: opacity var(--d1); }
 .side-pins:hover .side-h-keys { opacity: 1; }
-.side.collapsed .side-pins { width: 100%; margin: 0 0 -4px; padding: 2px 0 0; }
-.side.collapsed .side-h { display: none; }
-.side.collapsed .side-pins::after { margin: 6px 12px 0; }
 .newline { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--ink3); margin: 4px 0 -2px; user-select: none; }
 .newline::before, .newline::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .side-scroll { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; margin: 0 -4px; padding: 0 4px; }
 /* The list's scroll bar takes 8px of layout once the list is long enough to scroll, which made its rows 8px narrower
-   than the pinned ones above them (and shifted the folded sidebar's faces 4px off the dock's). Both blocks now always
+   than the pinned ones above them. Both blocks now always
    keep that room (overflow-y: scroll; WebKit doesn't keep a scrollbar-gutter for styled scroll bars), out in the
    sidebar's own right padding, so every row is the same width whether or not anything scrolls. --sbw is the scroll
    bar's real width, measured in App.tsx: 8px in the Mac app, 0 where scroll bars float over the page. */
 .side-scroll, .side-pins { overflow-y: scroll; margin-right: calc(-4px - var(--sbw, 0px)); }
-.side.collapsed .side-scroll, .side.collapsed .side-pins { width: calc(100% + var(--sbw, 0px)); margin-right: calc(0px - var(--sbw, 0px)); }
 .psec { display: flex; flex-direction: column; gap: 6px; }
-.side-empty { margin: 0; padding: 0 12px; font-size: 13px; color: var(--ink3); }
+/* What an empty list says. It starts where the list's name and the rows' faces start (8px in), 8px under the top row. */
+.side-empty { margin: 0; padding: 8px 10px 0 8px; font-size: 13px; color: var(--ink3); }
 .pgroup { display: flex; flex-direction: column; }
 .plist { overflow: visible; }
-/* Sub sessions under the open project or bot, joined by a thin rail. */
+/* A project's jobs under its heading. */
 .subs { position: relative; display: flex; flex-direction: column; margin: 0 0 4px; }
 /* A task under its crew (option C, 2026-12-03): no tree line and a small indent, the status icon in front, the title
    with its time (or a new-reply dot), and the board's line under it. The face above already says whose tasks they are. */
@@ -252,19 +261,33 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .srow[aria-current='page'] { background: var(--raised); color: var(--ink); }
 /* The open task's row (owner's pick 2026-12-08, C1): a blue-tinted fill and a 3px rail, so you can tell at a glance you
    are inside a task and not the crew's chat (whose row lets go of its highlight while a task is open). */
-.srow:not(.app-row)[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); font-weight: 560; }
-.srow:not(.app-row)[aria-current='page']::before { content: ''; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
-/* Folded to faces, the task rows are hidden, so the crew's face keeps its highlight while one of its tasks is open. */
-.side.collapsed .pgroup:has(.srow[aria-current='page']) > .prow { background: var(--raised); }
-.srow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.srow-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.srow[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); font-weight: 560; }
+.srow[aria-current='page']::before { content: ''; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
+/* A job under its project in Projects (owner's pick 2026-12-20): one line, its status and its title. The status sits
+   in a 24px box under the project's 24px face, and the title starts where the project's name starts. Rows don't slide
+   in: the whole list is drawn again on every press of the rail, and a list that grows as you arrive reads as a jump. */
+.srow.job { align-items: center; height: 32px; min-height: 0; padding: 0 10px 0 36px; animation: none; }
+.srow.job > .sicon { width: 24px; margin-top: 0; }
+/* The line that opens a project's resolved jobs, and "Show all" under them. */
+.srow.job.fold { color: var(--ink3); }
+.srow.job.fold > svg:last-child { flex: none; color: var(--ink4); }
+.srow.job.more { padding-left: 68px; color: var(--ink3); }
+.srow.job:is(.fold, .more):hover { color: var(--ink); }
+/* A project's heading: fold, face, name, then what is new in its chat. Folded, it also counts its open jobs. */
+.pgroup.proj { margin-bottom: 6px; }
+.pgroup.proj > .subs { margin: 2px 0 0; }
+.pgroup.proj > .subs + .subs { margin-top: 0; }
+.prow.proj-head { gap: 8px; height: 38px; padding: 0 10px 0 8px; }
+/* The name with its muted mark right after it, as on a crew's row; what is new sits at the far end. */
+.proj-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.proj-name .prow-name { flex: 0 1 auto; min-width: 0; }
+.proj-name input.rename { margin: -1px -4px; font-size: 14px; font-weight: 530; }
+.proj-fold { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--ink3); }
+.proj-fold:hover { background: var(--hover); color: var(--ink); }
+.prow:has(.proj-fold:active) { transform: none; }
+.proj-count { flex: none; font-size: 12px; line-height: 16px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srow:has(.nb) .srow-name { color: var(--ink); font-weight: 560; }
-.srow-when { flex: none; font-size: 11px; color: var(--ink3); }
-.srow-new { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--work); }
-.srow .bmeta { font-size: 11px; line-height: 15px; }
-.srow .bmeta.bpr { padding: 0; background: none; font-weight: 500; display: inline-flex; align-items: center; gap: 3px; }
-.srow.app-row { align-items: center; }
 .grow textarea { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none; resize: none; field-sizing: content; min-height: 3lh; max-height: 50vh; font: inherit; line-height: 1.45; }
 #ps-job { min-height: 6lh; }
 .iconbtn { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; flex: none; }
@@ -1441,7 +1464,7 @@ button.set-li:hover { background: var(--hover); }
 }
 .prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .srow:active, .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
 .btn:not(:disabled):active, .pill:active, .panel-tabs button:active, .linkbtn:active, .toast-undo:active { transform: scale(.97); transition-duration: 60ms; }
-.iconbtn:active, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
+.iconbtn:active, .rail-btn:active, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
 .ctx-menu button, .mact button, .toast-undo, button.ps-row { transition: transform var(--d1) var(--e-out); }
 .send { transition: transform var(--d1) var(--e-out), opacity var(--d2) var(--e-io); }
 
@@ -3257,8 +3280,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .app-tag { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; margin-bottom: 2px; padding: 1px 6px; border-radius: 10px; font-size: 11px !important; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--app) !important; background: var(--appsoft); }
 .app-pill > svg { color: var(--app); }
 .app-who { margin-left: auto; padding-left: 10px; font-size: 12px; color: var(--ink3); white-space: nowrap; }
-.srow.app-row { gap: 8px; }
-.srow.app-row .app-ic { margin-left: -2px; }
 :root { --app: var(--sx-type); --appsoft: color-mix(in srgb, var(--sx-type) 18%, var(--bg)); }
 .aw-head > .app-ic { margin-right: 2px; }
 .g-model-sheet .ps-row { border-radius: 10px; }
@@ -3857,8 +3878,10 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 
 /* Remote accounts (work & personal across two computers). */
 .side-bar-sp { flex: 1; min-width: 0; }
-.side-bar:has(.ra-sw-wrap) { align-items: center; margin: 0 -8px -10px; padding: 0 4px 0 72px; }
-.not-mac .side-bar:has(.ra-sw-wrap) { margin: 0 -8px -10px; padding: 6px 4px 0 8px; }
+.side-bar:has(.ra-sw-wrap) { align-items: center; margin: 0 0 -10px; padding: 0 0 0 8px; }
+.not-mac .side-bar:has(.ra-sw-wrap) { margin: 0 0 -10px; padding: 6px 0 0 8px; }
+/* The account pill names whose crew this is, so it takes the list name's place. */
+.side-bar:has(.ra-sw-wrap) .side-title { display: none; }
 .side-bar:has(.ra-sw-wrap) .iconbtn { width: 28px; height: 28px; }
 .ra-sw-wrap { position: relative; min-width: 0; flex-shrink: 1; display: flex; align-items: center; }
 .ra-pill { height: 28px; max-width: 120px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); padding: 0 7px 0 4px; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 580; cursor: pointer; min-width: 0; }
@@ -3872,7 +3895,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ra-gdot { width: 7px; height: 7px; border-radius: 50%; background: var(--add); flex: none; }
 .ra-loaddot { width: 7px; height: 7px; border-radius: 50%; background: var(--work); flex: none; animation: cm-pulse 1.4s ease-in-out infinite; }
 .ra-offdot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink4); flex: none; }
-.ra-side-load { padding: 14px 12px; }
+.ra-side-load { padding: 14px 10px 14px 8px; }
 .ra-loading-box { justify-content: center; gap: 6px; }
 .ra-loading-box .paddle { margin: 0; padding-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) { .ra-loaddot { animation: none; } }
@@ -3975,41 +3998,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .reply-chip b { color: var(--ink); font-weight: 600; }
 .reply-chip .iconbtn { width: 24px; height: 24px; }
 
-/* Job tabs (owner's pick 2026-12-19): Chat, then the crew's jobs that fit, then +N for the full list (job.tsx). In the
-   crew's chat the strip floats under the header and the messages scroll up under both; in a job it sits in the flow. */
-.job-strip { flex: none; position: relative; z-index: 10; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 14px 8px; min-width: 0; }
-.main > .job-strip { position: absolute; top: var(--top-r); left: 0; right: 0; }
-/* The strip floats (it takes no room), so the messages still pull up by the header alone; they start below the strip,
-   and fade from clear just under the strip's tabs to full over 70px. */
-.main.has-jobs > .col > .chatbody > .scroll { --fade-s: 66px; --fade-t: 70px; scroll-padding-top: calc(var(--head-h) + 44px); }
-.main.has-jobs > .col > .chatbody > .scroll > .chatcol { padding-top: calc(var(--head-h) + 64px); }
-.job-tab { flex: 0 1 auto; min-width: 130px; max-width: 200px; height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 13px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 520; cursor: pointer; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
-.job-tab.chat { flex: none; min-width: 0; padding-left: 9px; }
-.job-tab:hover { background: var(--raised); color: var(--ink); }
-.job-tab.on { background: var(--hover); color: var(--ink); font-weight: 600; cursor: default; }
-.job-tab .sicon, .job-tab .avatar { flex: none; }
-.job-tab-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job-tab-x { flex: none; width: 18px; height: 18px; margin-right: -6px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink3); cursor: pointer; }
-.job-tab-x:hover { background: var(--hover); color: var(--ink); }
-.job-strip-sp { flex: 1; min-width: 0; }
-.job-more-wrap { position: relative; flex: none; }
-.job-more { height: 34px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
-.job-more:hover, .job-more.on { background: var(--hover); }
-.job-more-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
-.job-all { position: absolute; top: calc(100% + 6px); right: 0; width: 380px; max-height: min(560px, 70vh); display: flex; flex-direction: column; border-radius: 18px; background: var(--sheet); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .28); z-index: 22; overflow: hidden; animation: rise-up var(--d2) var(--e-out); transform-origin: top right; }
-.job-all-search { display: flex; align-items: center; gap: 8px; margin: 10px; height: 36px; padding: 0 12px; border-radius: 999px; background: var(--raised); color: var(--ink3); }
-.job-all-search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font-size: 13px; }
-.job-all-list { overflow-y: auto; padding: 0 8px 8px; }
-.job-all-gh { display: flex; justify-content: space-between; padding: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--ink3); }
-.job-all-row { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 7px 10px; border: 0; border-radius: 12px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
-.job-all-row .sicon { margin-top: 2px; flex: none; }
-.job-all-row:hover, .job-all-row.on { background: var(--raised); }
-.job-all-t { min-width: 0; display: flex; flex-direction: column; }
-.job-all-t b { font-size: 13px; font-weight: 600; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.job-all-t b small { font-size: 12px; font-weight: 500; color: var(--ink3); }
-.job-all-t > span { font-size: 12px; line-height: 16px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.job-all-fold { border: 0; background: none; padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--work); cursor: pointer; }
-.job-all-none { padding: 16px 10px; font-size: 13px; color: var(--ink3); }
 .task-panel .g-back.iconbtn { width: 34px; height: 34px; max-width: none; margin: 0; padding: 0; gap: 0; justify-content: center; background: var(--raised); color: var(--ink2); }
 .task-panel .g-back.iconbtn:hover { background: var(--hover); color: var(--ink); }
 .task-panel .g-phead .head-end { gap: 6px; }
@@ -4035,7 +4023,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .notes-tray-t { flex: 1; min-width: 0; font-weight: 560; }
 
 /* Bottom left is you. */
-.me-btn { flex: 1; min-width: 0; height: 44px; display: inline-flex; align-items: center; gap: 10px; padding: 0 10px 0 7px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; transition: background-color var(--d1) var(--e-out); }
+.me-btn { flex: 1; min-width: 0; height: 44px; display: inline-flex; align-items: center; gap: 10px; padding: 0 10px 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; transition: background-color var(--d1) var(--e-out); }
 .me-btn:hover, .me-btn.open { background: var(--raised); }
 .me-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .me-t b { font-size: 14px; line-height: 18px; font-weight: 600; }

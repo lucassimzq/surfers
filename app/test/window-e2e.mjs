@@ -24,7 +24,8 @@ const res = {};
   try {
     await page.keyboard.press('Meta+n');
     await page.waitForTimeout(600);
-    res.newWhileSlow = await page.locator('[role=dialog][aria-label="New crew member"]').count();
+    // The open crew has a repo, so the window is in Projects and ⌘N offers a new project.
+    res.newWhileSlow = await page.locator('[role=dialog][aria-label="New project"]').count();
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
     // The failed answer is asked again by itself: the usage pill at the bottom of the sidebar then names the fake engine.

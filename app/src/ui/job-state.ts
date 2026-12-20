@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 /*
  * An open job (a task) on the Mac: the notes you left on lines of its changes that haven't been sent yet (shared by
- * the diff and the message box), replying to a job from its crew's chat, and the job tabs' memory.
+ * the diff and the message box), and replying to a job from its crew's chat.
  */
 
 /** A note on one line of a job's changes. */
@@ -57,47 +57,4 @@ export function setReplyTo(projectId: string, taskId: string) {
 
 export function useReplyTo(projectId: string): string {
   return useSyncExternalStore(subReplies, () => replies.get(projectId) || '');
-}
-
-/*
- * Job tabs (owner's pick, 2026-12-19): which jobs you opened lately and which tabs you closed, per crew, kept on this
- * Mac so the tabs come back the same after a restart.
- */
-const TABS_KEY = 'surfers-job-tabs';
-type TabMemory = Record<string, { recent: string[]; hidden: string[] }>;
-const readTabs = (): TabMemory => {
-  try {
-    const v = JSON.parse(localStorage.getItem(TABS_KEY) || '{}');
-    return v && typeof v === 'object' ? v : {};
-  } catch {
-    return {};
-  }
-};
-let tabMem: TabMemory = typeof localStorage === 'undefined' ? {} : readTabs();
-const tabMemSubs = new Set<() => void>();
-const subTabMem = (f: () => void) => (tabMemSubs.add(f), () => void tabMemSubs.delete(f));
-const saveTabs = (next: TabMemory) => {
-  tabMem = next;
-  try {
-    localStorage.setItem(TABS_KEY, JSON.stringify(next));
-  } catch {}
-  tabMemSubs.forEach((f) => f());
-};
-const NO_TABS = { recent: [] as string[], hidden: [] as string[] };
-
-/** You opened a job: it goes first among the recent ones and gets its tab back if you had closed it. */
-export function touchJob(projectId: string, taskId: string) {
-  const m = tabMem[projectId] || NO_TABS;
-  if (m.recent[0] === taskId && !m.hidden.includes(taskId)) return;
-  saveTabs({ ...tabMem, [projectId]: { recent: [taskId, ...m.recent.filter((x) => x !== taskId)].slice(0, 30), hidden: m.hidden.filter((x) => x !== taskId) } });
-}
-
-/** You closed a job's tab: it moves behind +N. The job itself carries on. */
-export function hideJob(projectId: string, taskId: string) {
-  const m = tabMem[projectId] || NO_TABS;
-  saveTabs({ ...tabMem, [projectId]: { recent: m.recent.filter((x) => x !== taskId), hidden: [taskId, ...m.hidden.filter((x) => x !== taskId)].slice(0, 100) } });
-}
-
-export function useJobTabMemory(projectId: string): { recent: string[]; hidden: string[] } {
-  return useSyncExternalStore(subTabMem, () => tabMem[projectId] || NO_TABS);
 }

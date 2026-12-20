@@ -62,6 +62,8 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
 
   // ---------- 1. Group thread + split artifact ----------
+  // The group lives in Crews; its one crew member has a repo, so the window opens in Projects.
+  await page.locator('.rail-btn[data-space="crews"]').click();
   await page.locator('[data-group="Team"]').click();
   const groupBox = page.getByRole('textbox', { name: /Message Team/ });
   await groupBox.waitFor();
@@ -158,6 +160,8 @@ try {
   assert.equal(await page.locator('.main.g-main-away').count(), 0, 'main chat visible after Back');
 
   // ---------- 2. Crew task thread + split artifact ----------
+  // Builder has a repo, so it is in Projects.
+  await page.locator('.rail-btn[data-space="projects"]').click();
   await page.getByRole('button', { name: /^Builder\b/ }).first().click();
   const builderBox = page.getByRole('textbox', { name: 'Message Builder' });
   await builderBox.waitFor();
