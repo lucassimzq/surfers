@@ -27,7 +27,7 @@ DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
 .PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e handoff-wait-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
-	install build typecheck test sidecar mac-tools
+	install build typecheck test sidecar mac-tools build-app build-app-dev build-check build-shots
 
 help:
 	@awk 'BEGIN {FS = ":.*## "} \
@@ -95,6 +95,28 @@ app-stop: mac-tools ## Quit Surfers and stop the background daemon
 app-debug: mac-tools build ## Debug build in this terminal, with the server's output shown here
 	OUT="$$($(APP)/src-tauri/scripts/build.sh debug)" && EXE="$$(echo "$$OUT" | tail -1)" && test -n "$$EXE" && STOP_DAEMON=1 sh scripts/app-quit.sh && "$$EXE"
 
+##@ Surfers Build (Rust + GPUI coding cockpit, build-app/; see docs/surfers-build-gpui.md)
+
+BUILD_APP := build-app
+BUILD_BUNDLE := $(BUILD_APP)/target/release/Surfers Build.app
+BUILD_VERSION = $(APP_VERSION)
+
+build-app: mac-tools sidecar $(NODE_BIN) ## Build Surfers Build.app with its own copy of the daemon (opens surfers-build:// links)
+	cd $(BUILD_APP) && cargo build --release --workspace --bins
+	sh $(BUILD_APP)/scripts/bundle-macos.sh "$(BUILD_APP)/target/release" "$(BUILD_BUNDLE)" "$(SIDECAR)" "$(NODE_BIN)" "$(BUILD_VERSION)"
+	@test -x "$(BUILD_BUNDLE)/Contents/MacOS/surfers-build" && test -x "$(BUILD_BUNDLE)/Contents/MacOS/surfers-build-preview" || { echo "Surfers Build.app is missing a program"; exit 1; }
+	@echo "Built: $(BUILD_BUNDLE)"
+
+build-app-dev: build ## Run Surfers Build from source: attaches to the running Surfers daemon, or starts app/dist (SURFERS_ENGINE=fake for a demo)
+	cd $(BUILD_APP) && cargo build --workspace --bins && ./target/debug/surfers-build
+
+build-check: ## Format check, build and test Surfers Build (Rust workspace, reads app/test/fixtures/daemon)
+	cd $(BUILD_APP) && cargo fmt --all --check && cargo build --workspace --all-targets && cargo test --workspace
+
+build-shots: build ## Pictures of Surfers Build's window for design checks: make build-shots SHOTS=<folder> [STEPS=main,palette,checks,newjob,run] [THEME=dark]
+	@test -n "$(SHOTS)" || { echo "Say where: make build-shots SHOTS=<folder>"; exit 1; }
+	cd $(BUILD_APP) && cargo build --features shots -p surfers-build && SURFERS_BUILD_SHOTS="$(abspath $(SHOTS))" SURFERS_BUILD_SHOTS_QUIT=1 $(if $(STEPS),SURFERS_BUILD_SHOT_STEPS="$(STEPS)") $(if $(THEME),SURFERS_BUILD_THEME="$(THEME)") ./target/debug/surfers-build
+
 ##@ Browser version (no Mac app)
 
 start: build ## Build, run, and open it in your browser
@@ -153,7 +175,7 @@ relay/.dev.vars:
 
 ##@ Checks
 
-check: typecheck test relay-check style-check ## Typecheck and tests (app and relay), run before pushing
+check: typecheck test relay-check style-check build-check ## Typecheck and tests (app, relay and Surfers Build), run before pushing
 
 style-check: ## Fail if styles.css uses a font size, radius or hex colour outside the design scale
 	node scripts/style-scale-check.mjs
@@ -320,7 +342,7 @@ icons-refresh: ## Make this Mac show the current icon: forget every other Surfer
 	sh $(APP)/src-tauri/scripts/icon-refresh.sh "$${KEEP:-/Applications/Surfers.app}"
 
 clean: ## Remove build output and installed packages
-	rm -rf $(APP)/dist $(APP)/node_modules $(SIDECAR) $(APP)/src-tauri/target relay/node_modules relay/.wrangler
+	rm -rf $(APP)/dist $(APP)/node_modules $(SIDECAR) $(APP)/src-tauri/target $(BUILD_APP)/target relay/node_modules relay/.wrangler
 
 # Steps the commands above run for you. They still work on their own.
 

@@ -10,7 +10,7 @@
     "dev:ui": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/main.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.contract.json",
     "test": "vitest run"
   },
   "dependencies": {

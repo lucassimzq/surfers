@@ -569,7 +569,8 @@ describe('your iPhone through the relay', () => {
       threadId: p.id,
       // The bot it's from, so the phone shows it as a message with the bot's face.
       sender: { name: 'KL', avatar: s.projects.find((x: any) => x.id === p.id).avatar },
-      surfers: { kind: 'ready', projectId: p.id, taskId: s.tasks[0].id, id: `ready:${s.tasks[0].id}:${s.tasks[0].readyAt}` },
+      // space tells the phone which app the note belongs to: this crew works in a git repo, so it's a Surfers Build job.
+      surfers: { kind: 'ready', projectId: p.id, taskId: s.tasks[0].id, id: `ready:${s.tasks[0].id}:${s.tasks[0].readyAt}`, space: 'build' },
     });
     // Opened on the Mac: the phone is told to take it away.
     await api('POST', `/api/tasks/${s.tasks[0].id}/seen`);

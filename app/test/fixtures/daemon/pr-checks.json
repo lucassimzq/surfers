@@ -1,0 +1,20 @@
+{
+  "checks": [
+    {
+      "id": "c1",
+      "name": "App",
+      "app": "GitHub Actions",
+      "state": "pass",
+      "job": 101
+    },
+    {
+      "id": "c2",
+      "name": "Surfers Build",
+      "app": "GitHub Actions",
+      "state": "running",
+      "job": 102
+    }
+  ],
+  "summary": "pending",
+  "at": 1766217660000
+}

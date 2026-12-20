@@ -1,0 +1,18 @@
+{
+  "note": "Keys Surfers Build's Rust client (build-app/crates/daemon-client) reads as required, per object. Every other field is optional there. daemon-contract.test.ts checks the running daemon always sends these; fixtures.rs checks serde needs no more.",
+  "runtime": ["port", "token", "pid"],
+  "stateDelta": ["full", "cursor"],
+  "project": ["id", "name", "folders", "leadBusy", "createdAt", "lastActivity", "lastLine"],
+  "folder": ["path", "name", "isGit"],
+  "task": ["id", "projectId", "title", "status", "busy", "branch", "createdAt", "updatedAt"],
+  "message": ["id", "projectId", "role", "text", "at"],
+  "pr": ["id", "projectId", "taskId", "url", "title", "state", "checks", "updatedAt"],
+  "job": ["id", "projectId", "taskId", "label", "command", "status", "startedAt"],
+  "group": ["id", "name", "members"],
+  "live": ["key", "turn", "text"],
+  "taskChanges": ["taskId", "repos"],
+  "repoChanges": ["folderName", "baseBranch", "files"],
+  "changeFile": ["path", "added", "removed"],
+  "diffText": ["diff"],
+  "prCheck": ["id", "name", "state"]
+}

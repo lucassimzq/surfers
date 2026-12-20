@@ -127,10 +127,18 @@ export interface FolderList {
  */
 export type ProjectKind = 'project' | 'bot';
 
+/**
+ * Which app shows it (shared/space.ts): Surfers, the personal messenger, or Surfers Build, the coding cockpit
+ * (build-app/). Both attach to the same daemon. Missing means spaceOf()'s guess from its folders.
+ */
+export type Space = 'personal' | 'build';
+
 export interface Project {
   id: string;
   /** Missing on projects made before bots existed: read it as 'project'. */
   kind?: ProjectKind;
+  /** Which app lists it. Missing: 'build' when it has a git repo, else 'personal' (spaceOf in shared/space.ts). */
+  space?: Space;
   name: string;
   /** What the bot is for, in the owner's words (or saved by the bot once the owner agreed). Sent to it every turn. */
   job?: string;
@@ -799,6 +807,8 @@ export interface Group {
   name: string;
   /** What the group is for, in your words. Optional. */
   about?: string;
+  /** Which app lists it. Missing: 'build' only when every crew in it is (spaceOfGroup in shared/space.ts). */
+  space?: Space;
   /** The bots in it, by project id, in the order you picked them. */
   members: string[];
   createdAt: number;

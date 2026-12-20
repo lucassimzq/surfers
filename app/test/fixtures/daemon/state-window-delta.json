@@ -1,0 +1,108 @@
+{
+  "full": false,
+  "cursor": "e1:8",
+  "collections": {
+    "tasks": {
+      "upsert": [
+        {
+          "id": "t_gpui",
+          "projectId": "p_build",
+          "title": "Build Surfers Build in GPUI",
+          "brief": "Bootstrap build-app/",
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "high",
+          "status": "needs",
+          "busy": false,
+          "line": "Needs you: Run cargo build?",
+          "steps": [
+            "Edit diff.rs"
+          ],
+          "branch": "feature/surfers-build-app-rust-gpui",
+          "dir": "/Users/me/Library/Application Support/Surfers/tasks/t_gpui",
+          "folders": [
+            "/Users/me/code/surfers"
+          ],
+          "worktrees": [
+            {
+              "folderPath": "/Users/me/code/surfers",
+              "folderName": "surfers",
+              "path": "/Users/me/code/surfers/.surfers/worktrees/feature-surfers-build-app-rust-gpui",
+              "baseBranch": "main",
+              "baseCommit": "6af5399",
+              "merged": false,
+              "changed": [
+                "build-app/Cargo.toml"
+              ]
+            }
+          ],
+          "allowShell": false,
+          "createdAt": 1766217600000,
+          "updatedAt": 1766217660000,
+          "checklist": [
+            {
+              "text": "Daemon space contract",
+              "done": true
+            },
+            {
+              "text": "Three-pane cockpit",
+              "done": false
+            }
+          ],
+          "nextSteps": [
+            {
+              "label": "Open PR",
+              "recommended": true
+            },
+            {
+              "label": "Take screenshots"
+            }
+          ],
+          "question": {
+            "id": "q_1",
+            "kind": "permission",
+            "text": "Run cargo build?",
+            "options": [
+              "Allow",
+              "Always allow",
+              "Deny"
+            ],
+            "detail": "cargo build -p surfers-build"
+          },
+          "hasChanges": true
+        }
+      ]
+    },
+    "messages": {
+      "upsert": [
+        {
+          "id": "m_done",
+          "projectId": "p_build",
+          "taskId": "t_gpui",
+          "role": "assistant",
+          "text": "Built it.",
+          "at": 1766217609000
+        }
+      ],
+      "moveToEnd": [
+        "m_run"
+      ]
+    },
+    "jobs": {
+      "remove": [
+        "j_build"
+      ]
+    }
+  },
+  "values": {
+    "daemon": {
+      "buildId": "b_fixture",
+      "persistent": true
+    }
+  },
+  "sizes": {
+    "tasks": 1,
+    "messages": 5,
+    "jobs": 0
+  }
+}

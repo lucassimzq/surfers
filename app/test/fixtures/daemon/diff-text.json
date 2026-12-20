@@ -1,0 +1,3 @@
+{
+  "diff": "diff --git a/Makefile b/Makefile\nindex 1111111..2222222 100644\n--- a/Makefile\n+++ b/Makefile\n@@ -153,3 +153,4 @@ check: typecheck test relay-check style-check\n ##@ Checks\n-check: typecheck test relay-check style-check\n+check: typecheck test relay-check style-check build-check\n+build-check: ## Check and test Surfers Build\n style-check:\n"
+}

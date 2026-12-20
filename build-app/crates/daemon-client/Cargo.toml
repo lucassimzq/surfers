@@ -1,0 +1,16 @@
+[package]
+name = "daemon-client"
+description = "Surfers Build's client for the shared Surfers daemon: runtime.json, HTTP, SSE and state deltas. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq = { workspace = true, features = ["json"] }
+anyhow.workspace = true
+
+[lints]
+workspace = true

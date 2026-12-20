@@ -19,6 +19,7 @@ import type {
 import { ALL_EFFORTS, STATUS_LABEL } from '../shared/types.js';
 import { hasDirectChat } from '../shared/active-chats.js';
 import { clip } from '../shared/format.js';
+import { isSpace } from '../shared/space.js';
 import { ALL_NOTE, MORE_STEPS, STEP_LIMIT, STOP_STEPS, fixMentions, membersOf, mentionsAll, mentionsIn, sharedNote, threadMessages, threadTasks, threadTitle } from '../shared/groups.js';
 import { cleanPicks, modelWords, pickFor, type ModelPick, type ModelSource, type ModelWords } from '../shared/model-words.js';
 import { replyLine } from '../shared/reply-text.js';
@@ -129,8 +130,13 @@ export class GroupOrchestrator {
     return g;
   }
 
-  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean }): Group {
+  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean; space?: string | null }): Group {
     const g = this.group(id);
+    if (patch.space !== undefined) {
+      if (patch.space === null || patch.space === '') delete g.space;
+      else if (isSpace(patch.space)) g.space = patch.space;
+      else throw new HttpError(400, "space is 'personal' or 'build'");
+    }
     if (patch.pinned !== undefined) {
       if (!patch.pinned) delete g.pinnedAt;
       else if (!g.pinnedAt) g.pinnedAt = Date.now();

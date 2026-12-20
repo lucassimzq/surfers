@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import type { PushSink } from './notify.js';
 import type { RelayLink } from './relay-link.js';
+import type { Space } from '../shared/space.js';
 
 /** What a notification says, as notify.ts builds it. */
 export interface PushNote {
@@ -21,6 +22,10 @@ export interface PushNote {
   /** Who it's from: the crew member's name and cat (shared/avatars.ts). The phone shows it as a message from them,
    * with their face on the left and the app icon as a small badge. */
   sender?: { name: string; avatar: string };
+  /** Which app opens it (shared/space.ts): Surfers or Surfers Build. Missing reads as 'personal'. */
+  space?: Space;
+  /** Where a click goes in that app, like surfers-build://task/<id>. */
+  open?: string;
 }
 
 /** The sealed part keeps well under Apple's 4 KB: titles are cut, and a long clear list goes in several pushes. */
@@ -39,7 +44,7 @@ export function alertInside(n: PushNote) {
     threadId: n.projectId,
     ...(n.sender ? { sender: { name: cut(n.sender.name), avatar: n.sender.avatar } } : {}),
     // Under "surfers" (phones from before the rename read "ao", so the iPhone app updates first).
-    surfers: { kind: n.kind, projectId: n.projectId, ...(n.taskId ? { taskId: n.taskId } : {}), ...(n.askId ? { askId: n.askId } : {}), id: n.id },
+    surfers: { kind: n.kind, projectId: n.projectId, ...(n.space ? { space: n.space } : {}), ...(n.taskId ? { taskId: n.taskId } : {}), ...(n.askId ? { askId: n.askId } : {}), id: n.id },
   };
 }
 

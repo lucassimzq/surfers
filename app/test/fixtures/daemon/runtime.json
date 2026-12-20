@@ -1,0 +1,7 @@
+{
+  "port": 4317,
+  "token": "tok_fixture",
+  "pid": 4242,
+  "buildId": "b_fixture",
+  "persistent": true
+}

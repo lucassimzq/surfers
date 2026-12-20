@@ -62,6 +62,7 @@ import { type GhRun, ghFetch, ghPath, ghRunner, ghToken, listGitHubRepos } from 
 import { RELAY_PATH, relay } from './mcp-relay.js';
 import { SBX_PATH, proxyHttp, proxyUpgrade, refuse, screenPath } from './sandbox-proxy.js';
 import type { ComputersView, SandboxImage } from '../shared/types.js';
+import { noteApp, type Space } from '../shared/space.js';
 import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
 import { RelayPush } from './phone-push.js';
 import { awayFromMac } from './away.js';
@@ -405,13 +406,25 @@ export async function startApp(opts: AppOptions = {}) {
   });
   // Re-attachable shell channel: writes to stdout when started with SURFERS_PARENT_PIPE=1, and broadcasts over
   // /api/shell/events SSE when running as a persistent background daemon (SURFERS_DAEMON=1).
-  const shellClients = new Set<http.ServerResponse>();
+  // Each attached shell says which app it is (/api/shell/events?app=build for Surfers Build; Surfers sends none), so
+  // a notification goes to the app its crew lives in (noteApp in shared/space.ts), or to the other when only one is open.
+  const shellClients = new Map<http.ServerResponse, Space>();
   const pipeShell = process.env.SURFERS_PARENT_PIPE === '1';
   const persistentDaemon = opts.persistent ?? process.env.SURFERS_DAEMON === '1';
   const hasShell = () => pipeShell || persistentDaemon || shellClients.size > 0;
   const emitShell = (line: string) => {
     if (pipeShell) process.stdout.write(line + '\n');
-    for (const c of shellClients) if (!c.writableEnded) c.write(`data: ${line}\n\n`);
+    for (const c of shellClients.keys()) if (!c.writableEnded) c.write(`data: ${line}\n\n`);
+  };
+  /** A notification to the one app that should show it. */
+  const notifyShell = (n: { space?: Space }) => {
+    const attached = new Set<Space>(shellClients.values());
+    if (pipeShell) attached.add('personal');
+    const to = noteApp(n.space, attached);
+    if (!to) return;
+    const line = 'Notify: ' + JSON.stringify(n);
+    if (pipeShell && to === 'personal') process.stdout.write(line + '\n');
+    for (const [c, app] of shellClients) if (app === to && !c.writableEnded) c.write(`data: ${line}\n\n`);
   };
 
   usage.notify = (title, body) => {
@@ -691,7 +704,7 @@ export async function startApp(opts: AppOptions = {}) {
   // A comment line now and then, so an open event stream isn't dropped as idle.
   const heartbeat = setInterval(() => {
     for (const c of clients) if (!c.writableEnded) c.write(': ping\n\n');
-    for (const c of shellClients) if (!c.writableEnded) c.write(': ping\n\n');
+    for (const c of shellClients.keys()) if (!c.writableEnded) c.write(': ping\n\n');
   }, 20_000);
   let pending: NodeJS.Timeout | null = null;
   // The Mac app reads "Badge: <n>" and puts it on the Dock icon: the number of things that need you.
@@ -713,7 +726,7 @@ export async function startApp(opts: AppOptions = {}) {
   const push = new RelayPush(relayLink);
   const notifier = new Notifier(
     {
-      show: (n) => hasShell() && emitShell('Notify: ' + JSON.stringify(n)),
+      show: (n) => hasShell() && notifyShell(n),
       hide: (ids) => hasShell() && emitShell('Unnotify: ' + JSON.stringify(ids)),
       badge: () => tellDock(),
       ...opts.notify,
@@ -1832,7 +1845,7 @@ export async function startApp(opts: AppOptions = {}) {
     if (url.pathname === '/api/shell/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write(`data: Badge: ${notifier.badge}\n\n`);
-      shellClients.add(res);
+      shellClients.set(res, url.searchParams.get('app') === 'build' ? 'build' : 'personal');
       req.on('close', () => {
         shellClients.delete(res);
       });
@@ -2109,7 +2122,7 @@ export async function startApp(opts: AppOptions = {}) {
     githubSignIn.cancel();
     mcp.oauth.stop();
     for (const c of clients) c.end();
-    for (const c of shellClients) c.end();
+    for (const c of shellClients.keys()) c.end();
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
     store.close();

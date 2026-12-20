@@ -1,0 +1,6 @@
+data: Badge: 1
+
+data: Notify: {"id":"needs:t_gpui:q_1","kind":"needs","category":"NEEDS_PERMISSION","projectId":"p_build","taskId":"t_gpui","askId":"q_1","title":"Build Surfers Build in GPUI","body":"Needs you: cargo build -p surfers-build","space":"build","open":"surfers-build://task/t_gpui"}
+
+data: Unnotify: ["needs:t_gpui:q_1"]
+

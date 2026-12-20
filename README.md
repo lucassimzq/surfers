@@ -10,6 +10,7 @@ It runs on your own AI plan or key: Claude (Claude Code sign-in or API key), Cha
 |---|---|
 | [app/](app/README.md) | The Mac app: a local Node server with a web UI, inside a Tauri window |
 | [ios/](ios/README.md) | The iPhone app (SwiftUI) |
+| [build-app/](build-app/README.md) | Surfers Build: the coding cockpit for Mac and Windows, in Rust + GPUI, on the same local daemon |
 | [relay/](relay/README.md) | The relay on Cloudflare: sign-in, devices and an end-to-end sealed channel between the Mac and the iPhone, plus push notifications |
 | [docs/](docs/) | Spec, screens, architecture, decisions, the phone and relay APIs |
 | [design/](design/) | The colour tokens and the app icon |
@@ -23,7 +24,15 @@ make app-dev     # build Surfers.app and open it (keeps active agents running; F
 make app-stop    # quit Surfers and stop the background daemon
 make start       # or run it in your browser
 make demo        # the same on a fake engine: no AI plan, no agent calls
-make check       # typecheck, tests, and the style scale (app and relay)
+make check       # typecheck, tests, and the style scale (app, relay and Surfers Build)
+```
+
+Surfers Build, the coding cockpit ([build-app/](build-app/README.md)), shares the same daemon, sign-ins and plan usage:
+
+```sh
+make build-app-dev   # run it from source: attaches to the running Surfers daemon, or starts one from app/dist
+make build-app       # build Surfers Build.app, with its own copy of the daemon and the surfers-build:// link
+make build-check     # format check, build and tests of the Rust workspace
 ```
 
 The iPhone app: `make -C ios dev` opens it in Xcode, `make phone TEAM=<your team id>` installs it on your iPhone. Run `make` to list every command.
@@ -45,6 +54,7 @@ Pass `-InstallStartup` after pairing to auto-start it in your interactive deskto
 | [DESIGN.md](DESIGN.md) | The look: rules, colours, type, components |
 | [docs/architecture.md](docs/architecture.md) | How it's built |
 | [docs/decisions.md](docs/decisions.md) | Decisions so far, and what's still open |
+| [docs/surfers-build-gpui.md](docs/surfers-build-gpui.md) | The two apps, Surfers and Surfers Build, on one shared daemon |
 | [docs/phone-api.md](docs/phone-api.md), [docs/relay-api.md](docs/relay-api.md) | The contracts between the Mac, the iPhone and the relay |
 | [docs/token-usage.md](docs/token-usage.md) | Where the tokens go, and how the app keeps them down |
 | [AGENTS.md](AGENTS.md) | Ground rules for a coding agent working in this repo |

@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/daemon-client", "crates/surfers-build", "crates/preview"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false }
+anyhow = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# make build-check fails on these instead of only warning.
+[workspace.lints.rust]
+unused = { level = "deny", priority = -1 }
+deprecated = "deny"

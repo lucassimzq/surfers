@@ -14,6 +14,7 @@ import { ALL_EFFORTS, COMMAND_MODES, DEFAULT_COMMANDS, STATUS_LABEL, type Comman
 import { clip } from '../shared/format.js';
 import type { MainAgents } from './agents.js';
 import { type DirtyHint, HttpError, Store, capChanged, newId } from './store.js';
+import { isSpace } from '../shared/space.js';
 import type { Engine, Permission, PreCheck, ToolSpec, TurnRequest, TurnResult } from './engine.js';
 import type { Recorder } from './recorder.js';
 import type { PlanUsageWatch } from './plan-usage.js';
@@ -752,8 +753,14 @@ export class Orchestrator {
     return next;
   }
 
-  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; browserSites?: string[]; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean }): Promise<Project> {
+  async updateProject(id: string, patch: { name?: string; job?: string; folders?: string[]; removeAnyway?: boolean; canChange?: Record<string, boolean>; agent?: string; model?: string; effort?: string; computer?: string | null; browserSites?: string[]; mcp?: string[]; commands?: string; allowCommands?: string[]; images?: boolean; madeBy?: string | null; avatar?: string; avatarAccessory?: string | null; workIn?: string; setup?: Record<string, string | null>; copyFiles?: string[] | null; keepMergedBranches?: boolean; workflow?: string | null; hiddenFromSidebar?: boolean; pinned?: boolean; muted?: boolean; space?: string | null }): Promise<Project> {
     const p = this.store.project(id);
+    // Which app lists it (shared/space.ts); null goes back to the guess from its folders.
+    if (patch.space !== undefined) {
+      if (patch.space === null || patch.space === '') delete p.space;
+      else if (isSpace(patch.space)) p.space = patch.space;
+      else throw new HttpError(400, "space is 'personal' or 'build'");
+    }
     if (patch.pinned !== undefined) {
       if (!patch.pinned) delete p.pinnedAt;
       else if (!p.pinnedAt) p.pinnedAt = Date.now();
@@ -5212,7 +5219,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   private group(id: string): Group { return this.groups.group(id); }
   hasGroup(id: string): boolean { return this.groups.hasGroup(id); }
   createGroup(input: { name?: string; about?: string; members?: unknown }): Group { return this.groups.createGroup(input); }
-  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean }): Group { return this.groups.updateGroup(id, patch); }
+  updateGroup(id: string, patch: { name?: string; about?: string; members?: unknown; pinned?: boolean; space?: string | null }): Group { return this.groups.updateGroup(id, patch); }
   deleteGroup(id: string, opts?: { deleteCrew?: string[]; keepHidden?: boolean }): Promise<void> { return this.groups.deleteGroup(id, opts); }
   seenGroup(id: string): void { this.groups.seenGroup(id); }
   seenThread(id: string): void { this.groups.seenThread(id); }

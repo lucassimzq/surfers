@@ -1,0 +1,250 @@
+{
+  "full": true,
+  "cursor": "e1:7",
+  "state": {
+    "projects": [
+      {
+        "id": "p_build",
+        "kind": "bot",
+        "name": "Surfers Dev",
+        "job": "Work on every surfers request",
+        "face": "k",
+        "avatar": "tuxedo",
+        "folders": [
+          {
+            "path": "/Users/me/code/surfers",
+            "name": "surfers",
+            "isGit": true,
+            "host": "github",
+            "owner": "heysurfers",
+            "repo": "surfers"
+          }
+        ],
+        "agent": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "leadBusy": false,
+        "pending": [],
+        "createdAt": 1766217600000,
+        "lastActivity": 1766217660000,
+        "lastLine": "Working on 1 thing",
+        "space": "build"
+      },
+      {
+        "id": "p_life",
+        "kind": "bot",
+        "name": "Spending Tracker",
+        "face": "r",
+        "folders": [],
+        "model": "",
+        "effort": "medium",
+        "leadBusy": false,
+        "pending": [],
+        "createdAt": 1766217600000,
+        "lastActivity": 1766217600000,
+        "lastLine": "Nothing running"
+      }
+    ],
+    "tasks": [
+      {
+        "id": "t_gpui",
+        "projectId": "p_build",
+        "title": "Build Surfers Build in GPUI",
+        "brief": "Bootstrap build-app/",
+        "agent": "claude",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "status": "working",
+        "busy": true,
+        "line": "Writing the diff view",
+        "steps": [
+          "Edit diff.rs"
+        ],
+        "branch": "feature/surfers-build-app-rust-gpui",
+        "dir": "/Users/me/Library/Application Support/Surfers/tasks/t_gpui",
+        "folders": [
+          "/Users/me/code/surfers"
+        ],
+        "worktrees": [
+          {
+            "folderPath": "/Users/me/code/surfers",
+            "folderName": "surfers",
+            "path": "/Users/me/code/surfers/.surfers/worktrees/feature-surfers-build-app-rust-gpui",
+            "baseBranch": "main",
+            "baseCommit": "6af5399",
+            "merged": false,
+            "changed": [
+              "build-app/Cargo.toml"
+            ]
+          }
+        ],
+        "allowShell": false,
+        "createdAt": 1766217600000,
+        "updatedAt": 1766217660000,
+        "checklist": [
+          {
+            "text": "Daemon space contract",
+            "done": true
+          },
+          {
+            "text": "Three-pane cockpit",
+            "done": false
+          }
+        ],
+        "nextSteps": [
+          {
+            "label": "Open PR",
+            "recommended": true
+          },
+          {
+            "label": "Take screenshots"
+          }
+        ],
+        "question": {
+          "id": "q_1",
+          "kind": "permission",
+          "text": "Run cargo build?",
+          "options": [
+            "Allow",
+            "Always allow",
+            "Deny"
+          ],
+          "detail": "cargo build -p surfers-build"
+        },
+        "hasChanges": true
+      }
+    ],
+    "messages": [
+      {
+        "id": "m_user",
+        "projectId": "p_build",
+        "taskId": "t_gpui",
+        "role": "user",
+        "text": "Build the cockpit",
+        "at": 1766217600000,
+        "delivery": "read"
+      },
+      {
+        "id": "m_run",
+        "projectId": "p_build",
+        "taskId": "t_gpui",
+        "role": "run",
+        "text": "",
+        "at": 1766217601000,
+        "run": {
+          "live": true,
+          "startedAt": 1766217601000,
+          "phases": [
+            {
+              "title": "Reading the daemon",
+              "state": "done",
+              "steps": [
+                "Read main.ts",
+                "Read state-delta.ts"
+              ]
+            },
+            {
+              "title": "Building it",
+              "state": "live",
+              "steps": [
+                "Edit main.rs"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "m_reply",
+        "projectId": "p_build",
+        "taskId": "t_gpui",
+        "role": "assistant",
+        "text": "Pick one:\n\n> [!CHOOSE] Which layout?\n> - A · Three panes (recommended)\n> - B · Two panes",
+        "at": 1766217602000,
+        "by": {
+          "agent": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
+      },
+      {
+        "id": "m_art",
+        "projectId": "p_build",
+        "taskId": "t_gpui",
+        "role": "artifact",
+        "text": "Cockpit mock",
+        "at": 1766217603000,
+        "attachments": [
+          {
+            "id": "f_mock",
+            "name": "cockpit.html",
+            "size": 2048,
+            "mime": "text/html"
+          }
+        ],
+        "artifact": {}
+      }
+    ],
+    "prs": [
+      {
+        "id": "pr_134",
+        "projectId": "p_build",
+        "taskId": "t_gpui",
+        "folderName": "surfers",
+        "host": "github",
+        "number": 134,
+        "url": "https://github.com/heysurfers/surfers/pull/134",
+        "title": "Build Surfers Build in GPUI",
+        "state": "open",
+        "checks": "pass",
+        "branch": "feature/surfers-build-app-rust-gpui",
+        "base": "main",
+        "mergeable": "clean",
+        "updatedAt": 1766217660000
+      }
+    ],
+    "notes": [],
+    "jobs": [
+      {
+        "id": "j_build",
+        "projectId": "p_build",
+        "taskId": "t_gpui",
+        "label": "cargo build",
+        "command": "cargo build -p surfers-build",
+        "cwd": "build-app",
+        "status": "running",
+        "startedAt": 1766217605000,
+        "tail": "   Compiling gpui v0.3.0\n   Compiling surfers-build v0.1.0"
+      }
+    ],
+    "groups": [
+      {
+        "id": "g_team",
+        "name": "Surfers team",
+        "members": [
+          "p_build"
+        ],
+        "createdAt": 1766217600000,
+        "lastActivity": 1766217600000,
+        "lastLine": "No threads yet"
+      }
+    ],
+    "threads": [],
+    "usage": {
+      "claude": {
+        "session": {
+          "pct": 42,
+          "resetsAt": 1766221200000
+        },
+        "week": {
+          "pct": 18,
+          "resetsAt": 1766736000000
+        },
+        "checkedAt": 1766217600000
+      }
+    },
+    "daemon": {
+      "buildId": "b_fixture",
+      "persistent": true
+    }
+  }
+}

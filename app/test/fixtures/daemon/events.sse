@@ -1,0 +1,14 @@
+data: changed
+
+data: live {"key":"task:t_gpui","turn":"lt1","text":"Writing the"}
+
+data: live {"key":"task:t_gpui","turn":"lt1","text":"Writing the diff view now.","replacedBy":"m_done"}
+
+data: live {"key":"lead:p_build","turn":"lt2","text":"","clear":true}
+
+data: data:p_build
+
+data: agents
+
+: ping
+

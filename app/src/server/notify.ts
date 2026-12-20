@@ -21,6 +21,7 @@ import { chooseQuestion, replyLines, replyText } from '../shared/reply-text.js';
 import { taskUnread } from '../shared/unread.js';
 import type { PushNote } from './phone-push.js';
 import { avatarOf } from '../shared/avatars.js';
+import { buildProjectLink, buildTaskLink, spaceOf } from '../shared/space.js';
 
 export const GROUP_MS = 2500;
 export const AWAY_CHECK_MS = 60_000;
@@ -105,12 +106,12 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
       else lateJobsByTask.set(j.taskId, [j]);
     }
   }
-  const base = (p: Project) => ({ projectId: p.id, projectName: p.name, sender: { name: p.name, avatar: avatarOf(p) } });
+  const base = (p: Project) => ({ projectId: p.id, projectName: p.name, sender: { name: p.name, avatar: avatarOf(p) }, space: spaceOf(p) });
 
   for (const t of data.tasks) {
     const p = projects.get(t.projectId);
     if (!p) continue;
-    const task = { ...base(p), taskId: t.id, title: t.title, chat: 't:' + t.id };
+    const task = { ...base(p), taskId: t.id, title: t.title, chat: 't:' + t.id, ...(spaceOf(p) === 'build' ? { open: buildTaskLink(t.id) } : {}) };
     const q = t.question;
     if (q && t.status !== 'done') {
       const what = q.kind === 'permission' ? q.detail || q.text : q.kind === 'form' ? forms.get(q.formId || '')?.form?.spec.title || q.text : q.text;
@@ -159,7 +160,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   }
 
   for (const p of data.projects) {
-    const lead = { ...base(p), title: p.name, chat: 'p:' + p.id };
+    const lead = { ...base(p), title: p.name, chat: 'p:' + p.id, ...(spaceOf(p) === 'build' ? { open: buildProjectLink(p.id) } : {}) };
     const open = openLeadForms.get(p.id) || [];
     for (const m of open) out.push({ ...lead, key: `needs:form:${m.id}`, kind: 'needs', category: 'NEEDS', askId: m.id, body: 'Needs you: ' + shorten(m.form!.spec.title) });
     // Its AI's sign-in expired: your message waits for you to sign in again. Once per card, not per message.
@@ -296,7 +297,7 @@ export class Notifier {
     } else {
       const kind = things.some((t) => t.kind === 'needs') ? 'needs' : things.some((t) => t.kind === 'ready') ? 'ready' : 'done';
       // Several at once get no buttons: Allow or Merge would be a guess about which one.
-      note = { id: `group:${projectId}:${Date.now().toString(36)}`, kind, category: kind === 'needs' ? 'NEEDS' : 'DONE', projectId, title: things[0].projectName, body: groupBody(things), ...(things[0].sender ? { sender: things[0].sender } : {}) };
+      note = { id: `group:${projectId}:${Date.now().toString(36)}`, kind, category: kind === 'needs' ? 'NEEDS' : 'DONE', projectId, title: things[0].projectName, body: groupBody(things), ...(things[0].sender ? { sender: things[0].sender } : {}), ...(things[0].space ? { space: things[0].space } : {}) };
     }
     this.shown.set(note.id, { note, covers: new Set(things.map((t) => t.key)), pushed: false });
     for (const t of things) this.byThing.set(t.key, note.id);
