@@ -52,9 +52,13 @@ struct HomeView: View {
     /// The path was just set by a notification: it opens exactly that screen, not the task last open there.
     @State private var followed = false
     @State private var router = HomeRouter()
+    /// Which of Home's lists is showing: Crews or Projects (kept on this phone), or Search on iOS 26.
+    @State private var tab = HomeTab.crews
+    @AppStorage("surfers-space") private var spaceRaw = Space.crews.rawValue
     /// The placeholder rows have shown for a few seconds with no state: a load that failed is said now (HomeLoadFailed).
     @State private var waited = false
     @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.colorScheme) private var scheme
 
     struct TasksOf: Identifiable { let id: String }
 
@@ -65,47 +69,7 @@ struct HomeView: View {
 
     var body: some View {
         let _ = router.bind(path: $path, tasksOf: $tasksOf)
-        NavigationStack(path: $path) {
-            home
-                .screenBackground()
-                .topFade()
-                .modifier(HomeSearch(query: $query, searching: $searching))
-                .toolbar {
-                    // Our own glass circle, the same size as +'s: the toolbar's own glass hugged the face as a wide capsule.
-                    ToolbarItem(placement: .topBarLeading) { youMenu }.ownBackground()
-                    ToolbarItem(placement: .topBarTrailing) {
-                        // Always opens: out of reach, or with nobody to group yet, its rows say why they wait. Greyed
-                        // out with no word, it looked broken.
-                        Menu {
-                            if store.reach == .live {
-                                newRows(live: true)
-                            } else {
-                                Section(HomeWords.needsDesktop(store.macName, connecting: store.reach == .connecting)) { newRows(live: false) }
-                            }
-                        } label: {
-                            CentredSymbol("plus", size: 17, weight: .semibold)
-                        }
-                        .tint(Theme.ink)
-                        .accessibilityLabel("New")
-                    }
-                }
-            .navigationDestination(for: Route.self) { route in
-                switch route {
-                // Under the screen on top (a notification's task opens on its bot's chat): built after it (ProjectView).
-                case .project(let id): ProjectView(id: id, covered: path.last != route)
-                case .task(let id): TaskView(id: id)
-                case .sandbox(let id): SandboxScreen(projectId: id)
-                case .group(let id): GroupView(id: id)
-                case .thread(let id): ThreadView(id: id)
-                case .board:
-                    GlobalBoardView(filter: $boardFilter) { task in
-                        path = store.path(toTask: task.id, project: task.projectId)
-                    }
-                    .screenBackground()
-                    .topFade()
-                    .navigationBarTitleDisplayMode(.inline)
-                }
-            }
+        home
             .sheet(isPresented: $showMac) { SettingsSheet() }
             .sheet(isPresented: Binding(get: { searching && !HomeSearch.inline }, set: { searching = $0 })) {
                 SearchSheet { go($0) }
@@ -131,8 +95,7 @@ struct HomeView: View {
             .confirmationDialog("Sign out of this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await store.signOut() } }
             }
-        }
-        // On the stack itself, not its root: values set inside the stack don't reach pushed screens, so a project's
+        // Outside the stacks, not on a root: values set inside a stack don't reach pushed screens, so a project's
         // Board sheet couldn't open a task.
         // The same three closures every time Home draws (HomeRouter): made here anew, they read as changed, and every
         // row of the chat underneath that reads one (MessageRow) drew again on each push and each Back.
@@ -148,8 +111,17 @@ struct HomeView: View {
         .task { await AppDelegate.start() }
         // What you shared to Surfers from other apps since it was last open.
         .task { await store.sendShared() }
-        .onAppear { follow() }
+        .onAppear {
+            tab = HomeTab(Space(rawValue: spaceRaw) ?? .crews)
+            follow()
+        }
+        .onChange(of: tab) { _, now in
+            // The list you were in is kept; Search is a visit, so leaving it comes back to that list.
+            if let space = now.space { spaceRaw = space.rawValue }
+        }
         .onChange(of: path) { old, new in
+            // Whatever opens (a row, a notification, a search result), Home is on its list when you come back.
+            if old.isEmpty, let space = space(of: new.first) { tab = HomeTab(space) }
             // Close the keyboard before the next screen slides in. Left up, UIKit brings it back when you swipe back
             // but SwiftUI doesn't lift the screen for it, so it covers the group or chat and its message box.
             Keyboard.close()
@@ -181,17 +153,124 @@ struct HomeView: View {
         .disabled(!live || store.live.projects.isEmpty)
     }
 
-    /// Home's list, or Search's results over it while you search (iOS 26: the field is at the bottom of Home itself).
+    /// Home's two lists behind Apple's own tab bar (owner's pick 2026-12-22: Crews and Projects, icons only). On
+    /// iOS 26 Search is the bar's round button on the right, and its field and results take Home over while you
+    /// search; earlier iOS keeps the floating Search pill over each list, which opens Search as a sheet.
     @ViewBuilder private var home: some View {
-        if HomeSearch.inline && (searching || !query.isEmpty) {
-            SearchResults(query: query, scope: $scope) { route, message in
-                store.focusMessage = message
-                searching = false
-                query = ""
-                go(route)
+        if #available(iOS 26, *) {
+            // The tab bar is the root and each tab has a stack of its own: inside one outer stack the bar never
+            // turns into the search field. Pushed screens hide the bar (stack).
+            TabView(selection: $tab) {
+                Tab(value: HomeTab.crews) { stack(.crews) { list(.crews) } } label: { tabIcon(.crews) }
+                Tab(value: HomeTab.projects) { stack(.projects) { list(.projects) } } label: { tabIcon(.projects) }
+                Tab(value: HomeTab.search, role: .search) {
+                    stack(.search) { results.searchable(text: $query, prompt: SearchSheet.prompt) }
+                }
             }
+            // Picking the Search tab turns the tab bar into the field, with the keyboard up. The field is the
+            // system's to open: asking for it as well (searchable's isPresented) is refused with "already borrowed".
+            .tabViewSearchActivation(.searchTabSelection)
+            .tint(Theme.ink)
         } else {
-            chatsBody
+            stack(nil) {
+                TabView(selection: $tab) {
+                    list(.crews).tabItem { tabIcon(.crews) }.tag(HomeTab.crews)
+                    list(.projects).tabItem { tabIcon(.projects) }.tag(HomeTab.projects)
+                }
+                .tint(Theme.ink)
+            }
+        }
+    }
+
+    /// Home's one path, as the tab showing sees it: the other tabs' stacks stay at their root.
+    private func path(in t: HomeTab?) -> Binding<[Route]> {
+        guard let t else { return $path }
+        return Binding(get: { tab == t ? path : [] }, set: { if tab == t { path = $0 } })
+    }
+
+    /// A navigation stack with Home's top bar and the screens it opens. On iOS 26 each tab has one; before that
+    /// one holds the whole tab view.
+    private func stack<Root: View>(_ t: HomeTab?, @ViewBuilder root: () -> Root) -> some View {
+        NavigationStack(path: path(in: t)) {
+            root()
+                .screenBackground()
+                .toolbar {
+                    // Our own glass circle, the same size as +'s: the toolbar's own glass hugged the face as a wide capsule.
+                    ToolbarItem(placement: .topBarLeading) { youMenu }.ownBackground()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        // Always opens: out of reach, or with nobody to group yet, its rows say why they wait. Greyed
+                        // out with no word, it looked broken.
+                        Menu {
+                            if store.reach == .live {
+                                newRows(live: true)
+                            } else {
+                                Section(HomeWords.needsDesktop(store.macName, connecting: store.reach == .connecting)) { newRows(live: false) }
+                            }
+                        } label: {
+                            CentredSymbol("plus", size: 17, weight: .semibold)
+                        }
+                        .tint(Theme.ink)
+                        .accessibilityLabel("New")
+                    }
+                }
+                .navigationDestination(for: Route.self) { route in
+                    Group {
+                        switch route {
+                        // Under the screen on top (a notification's task opens on its bot's chat): built after it (ProjectView).
+                        case .project(let id): ProjectView(id: id, covered: path.last != route)
+                        case .task(let id): TaskView(id: id)
+                        case .sandbox(let id): SandboxScreen(projectId: id)
+                        case .group(let id): GroupView(id: id)
+                        case .thread(let id): ThreadView(id: id)
+                        case .board:
+                            GlobalBoardView(filter: $boardFilter) { task in
+                                path = store.path(toTask: task.id, project: task.projectId)
+                            }
+                            .screenBackground()
+                            .topFade()
+                            .navigationBarTitleDisplayMode(.inline)
+                        }
+                    }
+                    .toolbar(.hidden, for: .tabBar)
+                }
+        }
+    }
+
+    /// A tab's icon with no word under it; VoiceOver still says which list it is. Projects carries a yellow dot
+    /// while one of its jobs waits on you and you are in Crews (the Mac's yellow dot on its switch). The dot is drawn
+    /// into the icon: the tab bar's own badge is red, and yellow is the one colour that means Needs you.
+    @ViewBuilder private func tabIcon(_ space: Space) -> some View {
+        if space == .projects, tab != .projects, projectsNeed {
+            Image(uiImage: HomeTab.dotted(space.symbol, dark: scheme == .dark)).accessibilityLabel("\(space.label), needs you")
+        } else {
+            Image(systemName: space.symbol).accessibilityLabel(space.label)
+        }
+    }
+
+    /// Whether a job in Projects waits on you.
+    private var projectsNeed: Bool {
+        store.needsYou.contains { Spaces.of(store.project($0.projectId)) == .projects }
+    }
+
+    /// Search's results, in the tab bar's Search tab.
+    private var results: some View {
+        SearchResults(query: query, scope: $scope) { route, message in
+            store.focusMessage = message
+            searching = false
+            query = ""
+            tab = HomeTab(Space(rawValue: spaceRaw) ?? .crews)
+            go(route)
+        }
+        .topFade()
+    }
+
+    /// The list a route belongs to: a crew's or a job's by its crew, a group's is Crews.
+    private func space(of route: Route?) -> Space? {
+        switch route {
+        case .project(let id), .sandbox(let id): return store.project(id).map { Spaces.of($0) }
+        case .task(let id): return store.task(id).flatMap { store.project($0.projectId) }.map { Spaces.of($0) }
+        case .group, .thread: return .crews
+        case .board, nil: return nil
         }
     }
 
@@ -235,15 +314,17 @@ struct HomeView: View {
 
     /// A List, for the rows' sideways swipes (Pin, Mark as read, Mute): only the system's own list has them, with
     /// the feel people know from Messages. Everything else in it is drawn as it was in a plain scroll view (homeRow).
-    private var chatsBody: some View {
+    private func list(_ space: Space) -> some View {
         let _ = Redraws.note("HomeChats")
         let gap: CGFloat = 26
-        let order = store.loaded ? store.sideRows.map(\.id) : []
+        let rows = store.loaded ? Spaces.rows(store.sideRows, in: space) : []
+        let order = rows.map(\.id)
         return List {
             Color.clear.frame(height: 12).noScrollToTop().homeRow()
             // With nothing kept and the Mac asleep, MacAsleep below says it once: no blank headline above it.
-            if store.loaded || store.reach != .down { hero.padding(.bottom, gap).homeRow() }
-            if !store.needsYou.isEmpty {
+            // The headline and the yellow cards are Crews': Projects shows what needs you on its own job lines.
+            if space == .crews, store.loaded || store.reach != .down { hero.padding(.bottom, gap).homeRow() }
+            if space == .crews, !store.needsYou.isEmpty {
                 NeedsYouCards(open: { path = store.path(toTask: $0.id, project: $0.projectId) })
                     .padding(.bottom, gap)
                     .homeRow()
@@ -267,9 +348,8 @@ struct HomeView: View {
             if !store.loaded && store.reach == .down {
                 MacAsleep().homeRow()
             }
-            if store.loaded {
-                // One list, one row per chat: pinned first, then latest worked on top, matching the Mac's sidebar.
-                let rows = store.sideRows
+            if store.loaded, space == .crews {
+                // One row per chat: pinned first, then latest worked on top, matching the Mac's Crews list.
                 if !rows.isEmpty {
                     LatestRows(rows: rows)
                 }
@@ -277,11 +357,24 @@ struct HomeView: View {
                     HomeEmpty(new: { making = $0 }).padding(.top, rows.isEmpty ? 0 : gap).homeRow()
                 }
             }
+            if store.loaded, space == .projects {
+                let projects = rows.compactMap { row -> Project? in
+                    if case .bot(let p) = row { return p }
+                    return nil
+                }
+                if projects.isEmpty {
+                    ProjectsEmpty().homeRow()
+                } else {
+                    ProjectsRows(projects: projects) { path = store.path(toTask: $0.id, project: $0.projectId) }
+                }
+            }
             Color.clear.frame(height: 12).homeRow()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 1)
+        .topFade()
+        .modifier(HomeSearch(searching: $searching))
         .surfRefresh { await store.refresh() }
         .animation(.easeOut(duration: 0.25), value: store.loaded)
         .animation(.easeOut(duration: 0.25), value: HomeWords.showsLoadFailure(failed: store.loadFailed, waited: waited))
@@ -1079,10 +1172,42 @@ private struct GlassCircle: ViewModifier {
     }
 }
 
-/// Search at the bottom of Home. iOS 26 has Apple's own Liquid Glass search field down there, and the results show
-/// on Home itself. Earlier iOS gets a floating pill of our own that opens Search as a sheet.
+/// Which of Home's tabs is showing.
+enum HomeTab: Hashable {
+    case crews, projects, search
+
+    init(_ space: Space) { self = space == .crews ? .crews : .projects }
+
+    /// The list it shows; nil for Search.
+    var space: Space? {
+        switch self {
+        case .crews: return .crews
+        case .projects: return .projects
+        case .search: return nil
+        }
+    }
+
+    /// A tab icon with the Needs you dot at its top right, as one picture in its own colours (the tab bar tints a
+    /// plain symbol whole, and its own badge is red and can't be recoloured on iOS 26).
+    @MainActor static func dotted(_ symbol: String, dark: Bool) -> UIImage {
+        let ink = UIColor(Theme.ink).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+        let glyph = (UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 23, weight: .medium)) ?? UIImage())
+            .withTintColor(ink, renderingMode: .alwaysOriginal)
+        let dot: CGFloat = 8
+        // Room on both sides, so the glyph stays in the middle of its tab with the dot hanging off its corner.
+        let size = CGSize(width: glyph.size.width + dot * 2, height: glyph.size.height + dot)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            glyph.draw(at: CGPoint(x: dot, y: dot / 2))
+            UIColor(Theme.signal).setFill()
+            UIBezierPath(ovalIn: CGRect(x: size.width - dot - 1, y: 0, width: dot, height: dot)).fill()
+        }.withRenderingMode(.alwaysOriginal)
+    }
+}
+
+/// Search on Home. On iOS 26 it is the tab bar's own round Search button (HomeView.home), and the results show on
+/// Home itself, so this adds nothing. Earlier iOS gets a floating pill of our own over each list, which opens Search
+/// as a sheet.
 struct HomeSearch: ViewModifier {
-    @Binding var query: String
     @Binding var searching: Bool
 
     static var inline: Bool { if #available(iOS 26, *) { true } else { false } }
@@ -1090,8 +1215,6 @@ struct HomeSearch: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
             content
-                .searchable(text: $query, isPresented: $searching, prompt: SearchSheet.prompt)
-                .toolbar { DefaultToolbarItem(kind: .search, placement: .bottomBar) }
         } else {
             content.safeAreaInset(edge: .bottom) {
                 Button { searching = true } label: {
