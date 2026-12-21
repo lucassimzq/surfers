@@ -126,9 +126,13 @@ const OPENED_KEY = 'surfers-opened';
 const SIDE_W_KEY = 'surfers-side-w';
 const SIDE_FOLD_KEY = 'surfers-side-collapsed';
 const SIDE_DEFAULT_W = 260;
-// The rail on the far left (Crews and Projects): 16 + the traffic lights (60) + 16, so the lights sit centred over its
-// buttons. It is always there; the list beside it (SIDE_MIN_W to SIDE_MAX_W wide) is what folds away. See .rail in styles.css.
+// Crews and Projects are picked on the sidebar's left edge. Unfolded, that edge is SIDE_EDGE_W wide and holds a mini
+// capsule that grows into the two buttons when pointed at (owner's pick 2026-12-21). Folded, the list (SIDE_MIN_W to
+// SIDE_MAX_W wide) goes and the edge is a SIDE_RAIL_W rail: 16 + the traffic lights (60) + 16, so the lights sit
+// centred over its buttons. See .rail in styles.css.
 const SIDE_RAIL_W = 92;
+const SIDE_EDGE_W = 24;
+const sideTotal = (collapsed: boolean, list: number) => (collapsed ? SIDE_RAIL_W : SIDE_EDGE_W + list);
 const SIDE_MIN_W = 200;
 const SIDE_MAX_W = 380;
 // Dragging the list narrower than this folds it; dragging the folded edge out past SIDE_SNAP_EXPAND brings it back.
@@ -218,7 +222,7 @@ export function App() {
   }, [sideW]);
   // A full screen artifact or PR fills the chat area only, so it starts where the sidebar ends.
   useLayoutEffect(() => {
-    document.documentElement.style.setProperty('--side-x', (sideCollapsed ? SIDE_RAIL_W : SIDE_RAIL_W + sideW) + 'px');
+    document.documentElement.style.setProperty('--side-x', sideTotal(sideCollapsed, sideW) + 'px');
   }, [sideCollapsed, sideW]);
   useEffect(() => {
     remember(SIDE_FOLD_KEY, sideCollapsed ? '1' : null);
@@ -242,18 +246,18 @@ export function App() {
       // The width goes on the sidebar itself and the side panels (the only things that read it) while you drag, not
       // on the whole window: every element in the window would be restyled on each move (5 ms a step, against 0.8).
       const sized = [...appEl.querySelectorAll<HTMLElement>('.side, .panel')];
-      const setW = (list: number) => sized.forEach((el) => el.style.setProperty('--side-w', SIDE_RAIL_W + list + 'px'));
+      const setW = (folded: boolean, list: number) => sized.forEach((el) => el.style.setProperty('--side-w', sideTotal(folded, list) + 'px'));
       const onMove = (ev: PointerEvent) => {
         const raw = startW + (ev.clientX - startX);
         const snap = wasCollapsed ? raw < SIDE_SNAP_EXPAND : raw < SIDE_SNAP_COLLAPSE;
         nextCollapsed = snap;
         setSideSnapZone(snap);
         if (snap) {
-          setW(0);
+          setW(true, 0);
           appEl.querySelector<HTMLElement>('.side')?.classList.add('collapsed');
         } else {
           nextW = clampSideW(raw);
-          setW(nextW);
+          setW(false, nextW);
           appEl.querySelector<HTMLElement>('.side')?.classList.remove('collapsed');
         }
       };
@@ -1534,11 +1538,11 @@ export function App() {
     <div
       ref={appRef}
       className={'app' + (sideDragging ? ' side-dragging' : '') + (sideSnapZone ? ' side-snap' : '')}
-      style={{ '--side-w': (sideCollapsed ? SIDE_RAIL_W : SIDE_RAIL_W + sideW) + 'px' } as React.CSSProperties}
+      style={{ '--side-w': sideTotal(sideCollapsed, sideW) + 'px' } as React.CSSProperties}
     >
       <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
-        {/* The rail: Crews and Projects. In the Mac app the traffic lights sit over its top, and that empty space drags the window. */}
-        <div className="rail">
+        {/* Crews and Projects: a mini capsule on the edge that grows into these two buttons when pointed at, and a plain rail of them when the list is folded. */}
+        <div className="rail" data-space={space}>
           <div className="rail-top" data-tauri-drag-region={drag('deep')} />
           <div className="rail-tabs" role="group" aria-label="Crews and Projects">
             {SPACES.map((s) => {
@@ -1553,7 +1557,9 @@ export function App() {
                   aria-pressed={on}
                   aria-label={SPACE_LABEL[s] + says}
                   data-tip={SPACE_LABEL[s] + says}
+                  data-tip-pos="right"
                   data-space={s}
+                  data-mark={mark?.waiting ? 'waiting' : mark?.fresh ? 'fresh' : undefined}
                   disabled={remoteNotLive}
                   onClick={() => goSpace(s)}
                 >
@@ -1565,7 +1571,7 @@ export function App() {
           </div>
           {sideCollapsed && accountSwitcher(true)}
         </div>
-        {/* The list beside the rail. ⌘\ or a drag folds it away; the rail and the dock stay. */}
+        {/* The list. ⌘\ or a drag folds it away; the rail and the dock stay. */}
         <div className="side-col">
           <div className="side-bar" data-tauri-drag-region={drag('deep')}>
             {!sideCollapsed && accountSwitcher(false)}
@@ -1627,9 +1633,9 @@ export function App() {
         role="separator"
         aria-orientation="vertical"
         aria-label={`Resize sidebar. Drag to resize, drag left to fold the list away, double-click to reset, or press ${shortcut('⌘\\')}`}
-        aria-valuenow={sideCollapsed ? SIDE_RAIL_W : SIDE_RAIL_W + sideW}
+        aria-valuenow={sideTotal(sideCollapsed, sideW)}
         aria-valuemin={SIDE_RAIL_W}
-        aria-valuemax={SIDE_RAIL_W + SIDE_MAX_W}
+        aria-valuemax={SIDE_EDGE_W + SIDE_MAX_W}
         tabIndex={0}
         onPointerDown={startSideResize}
         onDoubleClick={() => {

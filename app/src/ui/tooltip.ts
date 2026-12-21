@@ -27,7 +27,8 @@ function visibleAnchor(el: Element): DOMRect | null {
   return r;
 }
 
-/** Places the bubble above or below `el`, flipping if it would leave the viewport and clamping horizontally. */
+/** Places the bubble above or below `el`, flipping if it would leave the viewport and clamping horizontally.
+ * data-tip-pos="right" puts it beside `el` instead (stacked buttons, where a bubble below would cover the next one). */
 function place(bubble: HTMLDivElement, el: Element): boolean {
   const r = visibleAnchor(el);
   if (!r) return false;
@@ -35,6 +36,11 @@ function place(bubble: HTMLDivElement, el: Element): boolean {
   const h = bubble.offsetHeight;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  if (el.getAttribute('data-tip-pos') === 'right' && r.right + GAP + w <= vw - PAD) {
+    const y = Math.max(PAD, Math.min(r.top + r.height / 2 - h / 2, vh - h - PAD));
+    bubble.style.transform = `translate3d(${Math.round(r.right + GAP)}px, ${Math.round(y)}px, 0)`;
+    return true;
+  }
   const preferTop = el.getAttribute('data-tip-pos') === 'top' || !!el.closest(PREFER_TOP);
   const fitsBelow = r.bottom + GAP + h <= vh - PAD;
   const fitsAbove = r.top - GAP - h >= PAD;
