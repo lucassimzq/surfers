@@ -217,14 +217,12 @@ try {
   assert.equal(calm.line, calm.ink3, 'the last line is ink3');
   assert.equal(calm.when, calm.ink4, 'the time is ink4');
 
-  // ---- Folded sidebar: the pins first, no heading. ----
+  // ---- Folded sidebar: the list goes; the rail and the dock stay on one centre line. ----
   await page.keyboard.press(`${MOD}+\\`);
   await wait(500);
-  assert.equal(await page.locator('.side-h').evaluate((el) => getComputedStyle(el).display), 'none');
-  const firstFaces = await page.locator('.side .prow').evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute('aria-label')));
-  assert.deepEqual(firstFaces, ['Bravo', 'Launch', 'Kilo']);
-  const railX = await page.locator('.side .prow').evaluateAll((els) => [...new Set(els.map((e) => Math.round((e.getBoundingClientRect().left + e.getBoundingClientRect().right) * 50) / 100))]);
-  assert.equal(railX.length, 1, `pinned and other faces share one centre line in the folded sidebar (${railX})`);
+  assert.equal(await page.locator('.side-col').evaluate((el) => getComputedStyle(el).display), 'none');
+  const railX = await page.locator('.side .rail-btn').evaluateAll((els) => [...new Set(els.map((e) => Math.round((e.getBoundingClientRect().left + e.getBoundingClientRect().right) * 50) / 100))]);
+  assert.equal(railX.length, 1, `the rail's buttons share one centre line (${railX})`);
   const gearX = await page.locator('.side .side-gear').evaluate((el) => Math.round((el.getBoundingClientRect().left + el.getBoundingClientRect().right) * 50) / 100);
   assert.equal(railX[0], gearX, 'and it is the centre line of the Settings gear under them');
   await shoot('folded');

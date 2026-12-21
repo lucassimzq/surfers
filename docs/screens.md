@@ -4,7 +4,7 @@ The agreed screens (1 to 5), plus four that started as proposals (6 to 9).
 
 Every app screen shares the same frame (decided 2026-11-21, "Cleaner Mac layout" in decisions.md; details in DESIGN.md, Layout).
 
-- **Sidebar** (300px, darker ground): window controls, search and + (new project or bot), bots and projects, and at the bottom one status line (how many things are working, or plan usage) and a gear for Settings (⌘,). A task row says the same status word as everywhere else (Ready, not Review) and a number badge for unread.
+- **Sidebar** (darker ground): a small capsule with two dots on the left edge that grows into two round buttons, Crews and Projects, when you point at it, then that space's list: its name, search and +, and at the bottom one status line (how many things are working, or plan usage) and a gear for Settings (⌘,). Crews lists who you talk to (crew with no repo, and groups). Projects lists each crew that has a repo as a heading you can fold, with its jobs under it, one line each: the status mark used everywhere else and the title, with a number badge for unread. The other list's dot turns yellow when something there needs you, or blue when something is new. ⌘\ folds the list away and leaves a rail with the two buttons.
 - **Project row**: avatar, name, time of last activity, last line. A yellow dot means that project needs you. The open project's row is one step lighter. Pinned chats come first under a Pinned heading that stays put (pin with the button that takes the time's place under the pointer, open with ⌘1 to ⌘9); the rest are latest worked first.
 - **Sheet**: the chat sits on a lighter, flat sheet flush to the window, with one 1px line against the sidebar. No line under the header.
 - **Header**: one pill in the middle: the avatar and the name (in a task, the task name and its status icon). Click it, or ⌘I, to open the side panel. When you are somewhere other than the chat, a back button (arrow + project avatar) sits on the left. In a task that isn't Resolved, a quiet ⋯ on the right opens a menu with Mark as resolved (a Working task asks "Stop and resolve?" first).
@@ -26,7 +26,7 @@ The lead chat of the open project. This is where the app opens.
 
 ## 2 Task (full window)
 
-Opens when you click a task (a card, the Tasks pill, the panel's Board, or its row in the sidebar). The task takes the lead chat's place on the sheet. The sidebar still lists every task with its status icon and badges.
+Opens when you click a task (a card, the Tasks pill, the panel's Board, or its row under its project in Projects). The task takes the lead chat's place on the sheet. Projects still lists the project's jobs, with this one marked.
 
 | Element | Behavior |
 |---|---|

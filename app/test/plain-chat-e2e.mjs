@@ -51,7 +51,10 @@ try {
     throw new Error('the work never finished');
   };
 
+  // The rail picks the list: Crews (crew with no repo, and groups) or Projects (crew with a repo).
+  const rail = (space) => page.locator(`.rail-btn[data-space="${space}"]`);
   // ---- A crew with no repo: a plain chat. ----
+  await rail('crews').click();
   await page.getByRole('button', { name: /^Movie\b/ }).first().click();
   const box = page.getByRole('textbox', { name: 'Message Movie' });
   await box.waitFor();
@@ -100,7 +103,8 @@ try {
   await page.locator('.head-pill').click();
   await shoot('plain-done');
 
-  // ---- A crew with a repo: tasks, as before. ----
+  // ---- A crew with a repo: a project, with tasks as before. ----
+  await rail('projects').click();
   await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
   const box2 = page.getByRole('textbox', { name: 'Message Midway Dev' });
   await box2.waitFor();
@@ -145,9 +149,10 @@ try {
     return { back: mid(document.querySelector('.task-panel .g-back')), pill: mid(pill), icon: mid(pill.querySelector('.sicon')), title: mid(pill.querySelector('b')) };
   });
   assert.ok(Math.abs(headGeo.back - headGeo.pill) <= 0.5 && Math.abs(headGeo.icon - headGeo.pill) <= 0.5, `the task header is on one line (${JSON.stringify(headGeo)})`);
-  // The sidebar lists crews, never tasks: the crew stays marked as where you are.
-  assert.equal(await page.locator('.side .srow').count(), 0, 'no task rows in the sidebar');
-  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1, 'the crew\'s row is current');
+  // In Projects the job sits under its project, one line, and it is the row marked as where you are.
+  assert.equal(await page.locator('.side .srow.job[data-job]').count(), 1, 'the job is listed under its project');
+  assert.equal(await page.locator('.side .srow.job[aria-current="page"]').count(), 1, 'the job\'s row is current');
+  assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 0, 'the project\'s heading lets go while its job is open');
   await shoot('work-task-open');
   // The crew's name in the sidebar goes back to its chat; so do Back and Esc.
   await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
@@ -171,10 +176,13 @@ try {
   await page.getByRole('tab', { name: 'Details' }).waitFor({ timeout: 5000 });
   assert.equal(await taskPane.count(), 1, 'the task stays open beside Details');
   await shoot('work-task-details');
-  // Going to another crew and back by its name lands in the crew's chat, not in the task that was open.
+  // Going to Crews and back with the rail lands in the job you left; the project's name opens its chat.
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: /^Movie\b/ }).first().click();
+  await rail('crews').click();
+  await page.getByRole('textbox', { name: 'Message Movie' }).waitFor({ timeout: 5000 });
   await taskPane.waitFor({ state: 'detached', timeout: 5000 });
+  await rail('projects').click();
+  await taskPane.waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
   await page.getByRole('textbox', { name: 'Message Midway Dev' }).waitFor({ timeout: 5000 });
   assert.equal(await taskPane.count(), 0, 'a crew\'s name opens its chat');

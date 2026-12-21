@@ -2,31 +2,29 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AccountsView, Group, Project, RemoteAccountView, Snapshot, Task } from '../shared/types';
 import { agentLabel } from '../shared/types';
 import { replyText } from '../shared/reply-text';
-import { projectRunning, workSummary } from '../shared/task-meta';
+import { projectRunning } from '../shared/task-meta';
 import { showInSidebar } from '../shared/active-chats';
 import { api, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, RowPin, StatusIcon, when } from './ui';
 import { AppAvatar, ProjectAvatar } from './avatar';
-import { Board, CardMeta, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
+import { Board, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
-import { GroupMain, GroupRow } from './groups';
+import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
 import { SideDock } from './side-dock';
-import { JobStrip, openJobs } from './job';
 import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
 import type { SettingsSection } from './settings';
 import { ComputerPane } from './pane';
 import { Head, SidePanel, panelTabs, type PanelTab } from './frame';
-import { closeArtifact, openArtifact, useOpenArtifact, useOpenArtifactId } from './artifact-window';
-import { AppIcon } from './artifact';
-import type { BotApp } from '../shared/apps';
+import { closeArtifact, useOpenArtifact } from './artifact-window';
 import { D, EASE, reduced, useExiting, usePresence } from './motion';
 import { LatestList } from './latest-list';
-import { heldOrder, latestFirst, latestTasks } from '../shared/order';
+import { heldOrder, latestFirst } from '../shared/order';
+import { RESOLVED_SHOWN, SPACES, SPACE_LABEL, projectJobs, resolvedJobs, spaceOf, type Space } from '../shared/spaces';
 import { recall, remember } from './storage';
 import { Foam, PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
@@ -128,11 +126,32 @@ const OPENED_KEY = 'surfers-opened';
 const SIDE_W_KEY = 'surfers-side-w';
 const SIDE_FOLD_KEY = 'surfers-side-collapsed';
 const SIDE_DEFAULT_W = 260;
-const SIDE_RAIL_W = 92; // 16 + the traffic lights (60) + 16, see .side.collapsed in styles.css
+// Crews and Projects are picked on the sidebar's left edge. Unfolded, that edge is SIDE_EDGE_W wide and holds a mini
+// capsule that grows into the two buttons when pointed at (owner's pick 2026-12-21). Folded, the list (SIDE_MIN_W to
+// SIDE_MAX_W wide) goes and the edge is a SIDE_RAIL_W rail: 16 + the traffic lights (60) + 16, so the lights sit
+// centred over its buttons. See .rail in styles.css.
+const SIDE_RAIL_W = 92;
+const SIDE_EDGE_W = 24;
+const sideTotal = (collapsed: boolean, list: number) => (collapsed ? SIDE_RAIL_W : SIDE_EDGE_W + list);
 const SIDE_MIN_W = 200;
 const SIDE_MAX_W = 380;
+// Dragging the list narrower than this folds it; dragging the folded edge out past SIDE_SNAP_EXPAND brings it back.
 const SIDE_SNAP_COLLAPSE = 150;
-const SIDE_SNAP_EXPAND = 128;
+const SIDE_SNAP_EXPAND = 36;
+const SPACE_KEY = 'surfers-space';
+const SPACE_LAST_KEY = 'surfers-space-last';
+const FOLDED_KEY = 'surfers-projects-folded';
+
+/** What was open last in Crews and in Projects, so the rail brings you back to it. */
+type SpaceLast = Partial<Record<Space, { gid?: string; pid?: string; open?: string | null }>>;
+function readJson<T>(key: string, empty: T): T {
+  try {
+    const v = JSON.parse(recall(key) || 'null');
+    return v && typeof v === 'object' ? (v as T) : empty;
+  } catch {
+    return empty;
+  }
+}
 
 function clampSideW(w: number): number {
   return Math.max(SIDE_MIN_W, Math.min(SIDE_MAX_W, Math.round(w)));
@@ -167,10 +186,10 @@ export function App() {
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: (recall('surfers-panel-tab') as PanelTab | null) || 'details' }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
-  // Resizable & snap-to-collapse avatar-only sidebar (⌘\ toggles, drag edge resizes 200–380px or snaps <150px to the 92px rail).
+  // The list beside the rail: drag its edge to resize it (200–380px), drag it under 150px or press ⌘\ to fold it away.
   const appRef = useRef<HTMLDivElement>(null);
-  // The sidebar list's scroll bar width, as --sbw on the sidebar: its two blocks (Pinned and the list) give that room
-  // up from the sidebar's right padding (styles.css), so their rows line up whether or not either one scrolls.
+  // The sidebar list's scroll bar width, as --sbw on the list's column: its two blocks (Pinned and the list) give that room
+  // up from the column's right padding (styles.css), so their rows line up whether or not either one scrolls.
   const sideSbw = useCallback((el: HTMLDivElement | null) => {
     if (el?.parentElement) el.parentElement.style.setProperty('--sbw', `${el.offsetWidth - el.clientWidth}px`);
   }, []);
@@ -180,13 +199,30 @@ export function App() {
   });
   const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => recall(SIDE_FOLD_KEY) === '1');
   const [sideDragging, setSideDragging] = useState(false);
+  // Crews or Projects, picked on the rail. It follows whatever opens, so a search hit or a notification lands in the
+  // right list; what was open last in each is kept, so the rail brings you back to it. That memory is per account
+  // (this computer's is kept for the next launch; another computer's lasts while the window is open).
+  const [space, setSpace] = useState<Space>(() => (recall(SPACE_KEY) === 'projects' ? 'projects' : 'crews'));
+  const spaceLast = useRef<Record<string, SpaceLast>>({ local: readJson<SpaceLast>(SPACE_LAST_KEY, {}) });
+  // Projects whose jobs you folded away, and the ones whose resolved jobs you opened ('all' once you asked for every one).
+  const [folded, setFolded] = useState<string[]>(() => {
+    const v = readJson<string[]>(FOLDED_KEY, []);
+    return Array.isArray(v) ? v : [];
+  });
+  const [resolvedOpen, setResolvedOpen] = useState<Record<string, 'some' | 'all'>>({});
+  useEffect(() => {
+    remember(SPACE_KEY, space === 'crews' ? null : space);
+  }, [space]);
+  useEffect(() => {
+    remember(FOLDED_KEY, folded.length ? JSON.stringify(folded) : null);
+  }, [folded]);
   const [sideSnapZone, setSideSnapZone] = useState(false);
   useEffect(() => {
     remember(SIDE_W_KEY, sideW === SIDE_DEFAULT_W ? null : String(sideW));
   }, [sideW]);
   // A full screen artifact or PR fills the chat area only, so it starts where the sidebar ends.
   useLayoutEffect(() => {
-    document.documentElement.style.setProperty('--side-x', (sideCollapsed ? SIDE_RAIL_W : sideW) + 'px');
+    document.documentElement.style.setProperty('--side-x', sideTotal(sideCollapsed, sideW) + 'px');
   }, [sideCollapsed, sideW]);
   useEffect(() => {
     remember(SIDE_FOLD_KEY, sideCollapsed ? '1' : null);
@@ -203,25 +239,25 @@ export function App() {
       e.preventDefault();
       const startX = e.clientX;
       const wasCollapsed = sideCollapsed;
-      const startW = wasCollapsed ? SIDE_RAIL_W : sideW;
+      const startW = wasCollapsed ? 0 : sideW;
       let nextCollapsed = wasCollapsed;
       let nextW = sideW;
       setSideDragging(true);
       // The width goes on the sidebar itself and the side panels (the only things that read it) while you drag, not
       // on the whole window: every element in the window would be restyled on each move (5 ms a step, against 0.8).
       const sized = [...appEl.querySelectorAll<HTMLElement>('.side, .panel')];
-      const setW = (px: number) => sized.forEach((el) => el.style.setProperty('--side-w', px + 'px'));
+      const setW = (folded: boolean, list: number) => sized.forEach((el) => el.style.setProperty('--side-w', sideTotal(folded, list) + 'px'));
       const onMove = (ev: PointerEvent) => {
         const raw = startW + (ev.clientX - startX);
         const snap = wasCollapsed ? raw < SIDE_SNAP_EXPAND : raw < SIDE_SNAP_COLLAPSE;
         nextCollapsed = snap;
         setSideSnapZone(snap);
         if (snap) {
-          setW(SIDE_RAIL_W);
+          setW(true, 0);
           appEl.querySelector<HTMLElement>('.side')?.classList.add('collapsed');
         } else {
           nextW = clampSideW(raw);
-          setW(nextW);
+          setW(false, nextW);
           appEl.querySelector<HTMLElement>('.side')?.classList.remove('collapsed');
         }
       };
@@ -555,7 +591,8 @@ export function App() {
   const inSidebar = (p: Project, open: string | null | undefined) => !!snap && showInSidebar(p, { groups: snap.groups, tasks: snap.tasks, messages: leadMessages(snap.messages, p.id) }, open);
   const visibleDefault = snap ? projects.filter((p) => inSidebar(p, null)) : projects;
   const group = gid ? groups.find((g) => g.id === gid) || null : null;
-  const project = projects.find((p) => p.id === pid) || visibleDefault[0] || (!groups.length ? projects[0] : null) || null;
+  // With nothing picked (first launch, or the open one was deleted), the first one in the list you are looking at.
+  const project = projects.find((p) => p.id === pid) || visibleDefault.find((p) => spaceOf(p) === space) || visibleDefault[0] || (!groups.length ? projects[0] : null) || null;
   useEffect(() => {
     if (!snap) return;
     // If no group is open and no direct chat is visible/selected, land on the first group rather than a hidden group-only crew member.
@@ -618,6 +655,21 @@ export function App() {
     else delete opened.current[at];
     remember(OPENED_KEY, JSON.stringify(opened.current));
   }, [gid, pid, threadId, taskId]);
+  // The rail follows what opens: a different chat, or the same crew moving between spaces (it got or lost its repo).
+  // Not every change inside the open chat, so a space you went to look at stays on screen while it is empty.
+  const openSpace: Space | null = !snap ? null : group ? 'crews' : project ? spaceOf(project) : null;
+  const openAt = group ? group.id : project?.id;
+  // Before paint, so the window never shows one space's list beside the other space's chat, not even for a frame.
+  useLayoutEffect(() => {
+    if (openSpace && openAt) setSpace(openSpace);
+  }, [openSpace, openAt]);
+  // And it remembers what was open in each space, for this account.
+  const lastKey = activeRemoteId || 'local';
+  useEffect(() => {
+    if (!openSpace || !openAt) return;
+    spaceLast.current[lastKey] = { ...spaceLast.current[lastKey], [openSpace]: group ? { gid: openAt, open: threadId } : { pid: openAt, open: taskId } };
+    if (lastKey === 'local') remember(SPACE_LAST_KEY, JSON.stringify(spaceLast.current.local));
+  }, [lastKey, openSpace, openAt, !!group, threadId, taskId]);
   // The panel opens at a tab; the same tab again closes it. The sandbox can't show twice, so its tab takes it back from large.
   const showPanel = (tab: PanelTab) => {
     if (tab === 'computer') setBrowser(false);
@@ -896,8 +948,8 @@ export function App() {
   const chatCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => leadScope(s, scopePid), [scopePid]));
   const scopeTask = taskId || '';
   const taskCtx = useScopedCtx(stableCtx, useCallback((s: Snapshot) => taskScope(s, scopeTask), [scopeTask]));
-  // For "· 12m" on a working task's line under its crew in the sidebar.
-  const now = useMinute();
+  // Redraws the sidebar each minute, so the times on its rows ("12m") keep up.
+  useMinute();
 
   if (!token) {
     return (
@@ -1015,19 +1067,19 @@ export function App() {
   };
   ctxRef.current = ctx;
   // A task waiting on you, or a form the lead or bot asked that you haven't sent.
-  const needs = (p: Project) =>
-    snapNow.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) ||
+  const leadNeeds = (p: Project) =>
     perList(leadMessages(snapNow.messages, p.id), 'needs', () => leadMessages(snapNow.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
+  const needs = (p: Project) => snapNow.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) || leadNeeds(p);
   // A message waiting for an AI says so in the sidebar, in place of the last line.
   const blockedLine = (p: Project) => {
     const b = perList(leadMessages(snapNow.messages, p.id), 'blocked', () => leadMessages(snapNow.messages, p.id).find((m) => m.blocked))?.blocked;
     return b ? (b.why === 'off' ? 'Connect an AI' : b.why === 'signin' ? `${agentLabel(b.agent)} sign-in expired` : b.why === 'error' ? `${agentLabel(b.agent)} stopped` : `${agentLabel(b.agent)} hit its usage limit`) : '';
   };
-  // Sub sessions shown under the open project or bot: everything not done yet, oldest first.
-  // A bot's work for a group thread stays hidden: it shows in the thread.
-  // A plain chat (a crew with no repo) shows no task rows: its work lives in the chat.
-  // Latest active on top (latestTasks); ProjectRow holds the order while you point at the list.
-  const subs = (p: Project) => (chatShape(p) === 'plain' ? [] : latestTasks(snapNow.tasks.filter((t) => t.projectId === p.id && t.status !== 'done' && !t.threadId)));
+  // A project's jobs, listed under it in Projects: what needs you, then working, then ready (projectJobs), with the
+  // resolved ones folded into one line. A bot's work for a group thread stays hidden: it shows in the thread. A crew
+  // with no repo has no jobs to list: its work lives in its chat.
+  const tasksOf = (p: Project) => (chatShape(p) === 'plain' ? [] : snapNow.tasks.filter((t) => t.projectId === p.id && !t.threadId));
+  const subs = (p: Project) => projectJobs(tasksOf(p));
 
   // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
   const busy = (p: Project) => projectRunning(p, snapNow.tasks);
@@ -1054,10 +1106,13 @@ export function App() {
     const wasOpen = !group && project?.id === p.id;
     void run(() => api('PATCH', `/api/projects/${p.id}`, { hiddenFromSidebar: true }));
     if (wasOpen) {
-      const nextGroup = groups[0];
-      const nextProj = projects.find((x) => x.id !== p.id && inSidebar(x, null));
+      // Stay in the list you were in: the next project after hiding a project, a group or crew after hiding a crew.
+      const others = projects.filter((x) => x.id !== p.id && inSidebar(x, null));
+      const nextGroup = spaceOf(p) === 'crews' ? groups[0] : undefined;
+      const nextProj = others.find((x) => spaceOf(x) === spaceOf(p)) || (groups.length ? undefined : others[0]);
       if (nextGroup) pickGroup(nextGroup);
       else if (nextProj) pick(nextProj);
+      else if (groups[0]) pickGroup(groups[0]);
       else {
         setPid(null);
         remember('surfers-project', '');
@@ -1082,7 +1137,7 @@ export function App() {
     return [
       ...(!isOpen ? [{ label: 'Open', run: () => pick(p) }, '-' as const] : []),
       { label: 'Rename…', run: () => setRenaming(p.id) },
-      { label: 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showPanel('details')) },
+      { label: spaceOf(p) === 'projects' ? 'Project settings…' : 'Crew member settings…', key: shortcut('⌘I'), run: () => (pick(p), showPanel('details')) },
       ...(show.length ? ['-' as const, ...show] : []),
       '-',
       { label: p.pinnedAt ? 'Unpin' : 'Pin to top', run: () => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt })) },
@@ -1092,7 +1147,7 @@ export function App() {
       { label: 'Stop all work', disabled: !busy(p), run: () => void run(() => api('POST', `/api/projects/${p.id}/stop`)).then((ok) => ok && showToast(`Stopped ${p.name}’s work`)) },
       { label: 'Hide from sidebar', run: () => hideProject(p) },
       '-',
-      { label: 'Delete crew member…', key: shortcut('⌘⌫'), danger: true, run: () => del(p) },
+      { label: spaceOf(p) === 'projects' ? 'Delete project…' : 'Delete crew member…', key: shortcut('⌘⌫'), danger: true, run: () => del(p) },
     ];
   };
   const delKey = (fn: () => void) => (e: React.KeyboardEvent) => {
@@ -1102,25 +1157,22 @@ export function App() {
     }
   };
 
-  const subRow = (t: Task, leaving = false) => (
+  // A job under its project: one line, its status and its title (owner's pick 2026-12-20). What it is doing, what it
+  // asks and its pull request show once it is open; the tip carries the status word for when the dot isn't enough.
+  const jobRow = (t: Task, leaving = false) => (
     <button
       key={t.id}
-      className={'srow' + (leaving ? ' leaving' : '')}
+      className={'srow job' + (leaving ? ' leaving' : '')}
       aria-current={taskId === t.id ? 'page' : undefined}
+      data-job={t.id}
       onClick={() => ctx.openTask(t.id)}
       onContextMenu={onMenu(() => taskMenu(ctx, t))}
       onKeyDown={delKey(() => deleteTask(ctx, t))}
       tabIndex={leaving ? -1 : undefined}
     >
-      {/* Option C of the denser rows mock (2026-12-03): no tree line, status in front, and a second line with what it's doing, asks, its PR, or how it ended. */}
       <StatusIcon status={t.status} />
-      <span className="srow-main">
-        <span className="srow-top">
-          <span className="srow-name">{t.title}</span>
-          {taskUnread(t) && taskId !== t.id ? <span className="nb" aria-label="1 new">1</span> : (t.status === 'needs' || t.status === 'ready') && <span className="srow-when">{when(t.updatedAt)}</span>}
-        </span>
-        <CardMeta ctx={ctx} t={t} now={now} prIcon />
-      </span>
+      <span className="srow-name">{t.title}</span>
+      {taskUnread(t) && taskId !== t.id && <span className="nb" aria-label="1 new">1</span>}
     </button>
   );
 
@@ -1154,13 +1206,13 @@ export function App() {
   const row = (p: Project) => {
     const open = !group && project?.id === p.id;
     return (
-      // The sidebar lists who you talk to, never their tasks or Apps (owner, 2026-12-19): work shows as cards in the chat.
-      <ProjectRow key={p.id} label={'Sub sessions of ' + p.name} kids={[]} subRow={subRow} apps={[]} onApp={(a) => (pick(p), openArtifact(a.m, 'lead:' + p.id))}>
+      // Crews lists who you talk to, never their tasks or Apps (owner, 2026-12-19): work shows as cards in the chat.
+      <div key={p.id} className="pgroup">
         {head(p, open)}
-      </ProjectRow>
+      </div>
     );
   };
-  // Open project: its tasks show their own badges on the sub rows, so the row counts lead replies only.
+  // A crew's row in Crews, and what the rail counts as new: the open chat counts its own new replies only.
   // A plain chat (no repo) has no task to open, so its tasks never count here (rowTasksUnread).
   const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snapNow.tasks));
   // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
@@ -1169,25 +1221,17 @@ export function App() {
     const fresh = rowNew(p, open);
     // While you rename it, the row is not a button, so typing a space doesn't open it.
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
-    // While it has work going, the line says how much (and what waits on you); otherwise its last words.
-    const work = chatShape(p) === 'plain' ? '' : workSummary(subs(p));
-    const subLine = blockedLine(p) || work || replyText(p.lastLine);
+    const subLine = blockedLine(p) || replyText(p.lastLine);
     const needNow = needs(p);
-    const tipText = sideCollapsed
-      ? `${p.name}${needNow ? ' · Needs you' : fresh > 0 ? ` · ${fresh} new` : subLine ? ' · ' + subLine.slice(0, 48) : ''}`
-      : undefined;
     return (
       <>
         <RowTag
           className={'prow' + (fresh || marked(p, open) ? ' has-new' : '')}
           aria-current={open ? 'page' : undefined}
-          aria-label={sideCollapsed ? p.name : undefined}
-          data-tip={tipText}
           {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: delKey(() => del(p)) })}
         >
           <span className="prow-av">
             <ProjectAvatar project={p} size={40} running={busy(p)} />
-            {needNow ? <span className="av-dot" aria-hidden="true" /> : fresh > 0 ? <span className="av-nb" aria-hidden="true">{fresh > 99 ? '99+' : fresh}</span> : null}
           </span>
           <span className="prow-main">
             <span className="prow-top">
@@ -1217,29 +1261,64 @@ export function App() {
     );
   };
 
-  // Active Chats sidebar (Model 1): all groups + active direct chats (hides 0-DM group-only crew and tucked-away DMs).
+  // Everything you can open, latest worked first (pinned ones first): all groups and the crew with a chat of their
+  // own (Model 1 hides 0-DM group-only crew and tucked-away DMs). Then split by where it lives: Crews is groups and
+  // crew with no repo, Projects is crew with a repo (shared/spaces.ts).
   const openDirectId = !group ? project?.id : null;
   const visibleProjects = projects.filter((p) => inSidebar(p, openDirectId));
-  const hiddenCrew = projects.filter((p) => !visibleProjects.includes(p));
+  const hiddenHere = projects.filter((p) => !visibleProjects.includes(p) && spaceOf(p) === space);
   const sideItems = latestFirst<Project | Group>(groups, visibleProjects).map((x) => ({
     id: x.id,
     p: visibleProjects.find((y) => y.id === x.id),
     g: groups.find((y) => y.id === x.id),
   }));
-  const openItem = (x: (typeof sideItems)[number]) => (x.g ? pickGroup(x.g) : x.p ? pick(x.p) : undefined);
-  // Pinned chats have their own block above the list (owner's pick 2026-12-15); latestFirst already put them first, in pin order.
-  const pinnedItems = sideItems.filter((x) => !!(x.g || x.p)?.pinnedAt);
-  const restItems = sideItems.filter((x) => !(x.g || x.p)?.pinnedAt);
+  type SideItem = (typeof sideItems)[number];
+  const inSpace = (x: SideItem, s: Space) => (x.p ? spaceOf(x.p) === s : s === 'crews');
+  const crewItems = sideItems.filter((x) => inSpace(x, 'crews'));
+  const projectItems = sideItems.filter((x) => inSpace(x, 'projects'));
+  const listItems = space === 'crews' ? crewItems : projectItems;
+  const openItem = (x: SideItem) => (x.g ? pickGroup(x.g) : x.p ? pick(x.p) : undefined);
+  const isPinned = (x: SideItem) => !!(x.g || x.p)?.pinnedAt;
+  // Pinned chats have their own block above the Crews list (owner's pick 2026-12-15); latestFirst already put them
+  // first, in pin order. In Projects a pinned project simply stays on top.
+  const pinnedItems = crewItems.filter(isPinned);
+  const restItems = crewItems.filter((x) => !isPinned(x));
+  const groupNeeds = (g: Group) => (snapNow.threads || []).some((th) => th.groupId === g.id && threadStatus(th, snapNow.tasks) === 'needs');
+  // What the rail says about the space you aren't in: how many of its chats wait on you, and how much is new there.
+  const spaceMark = (s: Space) => {
+    const items = s === 'crews' ? crewItems : projectItems;
+    const waiting = items.filter((x) => (x.p ? needs(x.p) : !!x.g && groupNeeds(x.g))).length;
+    const fresh = items.reduce(
+      (n, x) => n + (x.p ? rowNew(x.p, !group && project?.id === x.p.id) : x.g && group?.id !== x.g.id ? unreadIn(x.g, (snapNow.threads || []).filter((th) => th.groupId === x.g!.id), snapNow.messages) : 0),
+      0,
+    );
+    return { waiting, fresh };
+  };
+  // The rail: show that space's list and go back to what you had open there (or its first chat). With the list
+  // folded away, a press also brings the list back, so the press is never invisible.
+  const goSpace = (s: Space) => {
+    setSideCollapsed(false);
+    setSpace(s);
+    if (openSpace === s) return;
+    const last = spaceLast.current[lastKey]?.[s];
+    const g = s === 'crews' && last?.gid ? groups.find((x) => x.id === last.gid) : undefined;
+    if (g) return pickGroup(g, last?.open && (snapNow.threads || []).some((th) => th.id === last.open) ? last.open : null);
+    const p = last?.pid ? visibleProjects.find((x) => x.id === last.pid && spaceOf(x) === s) : undefined;
+    if (p) return pick(p, last?.open && snapNow.tasks.some((t) => t.id === last.open && t.projectId === p.id) ? last.open : null);
+    const first = (s === 'crews' ? crewItems : projectItems)[0];
+    if (first) openItem(first);
+  };
   nav.current = {
+    // ⌘1 to ⌘9 open the Pinned block's chats from either space; the numbers are the ones that block shows.
     pin: (at) => {
       const x = pinnedItems[at];
       if (x) openItem(x);
       else if (!pinnedItems.length) showToast(`Nothing pinned yet. Pin a chat to open it with ${shortcut('⌘1')}`);
     },
     step: (by) => {
-      if (!sideItems.length) return;
-      const at = sideItems.findIndex((x) => x.id === (group ? group.id : project?.id));
-      const next = sideItems[at < 0 ? 0 : (at + by + sideItems.length) % sideItems.length];
+      if (!listItems.length) return;
+      const at = listItems.findIndex((x) => x.id === (group ? group.id : project?.id));
+      const next = listItems[at < 0 ? 0 : (at + by + listItems.length) % listItems.length];
       if (next) openItem(next);
     },
     needs: () => {
@@ -1249,7 +1328,7 @@ export function App() {
       for (const x of sideItems) {
         if (x.p) {
           const p = x.p;
-          if (perList(leadMessages(snapNow.messages, p.id), 'needs', () => leadMessages(snapNow.messages, p.id).some((m) => (m.role === 'form' && m.form?.status === 'open') || !!m.blocked))) spots.push({ key: p.id, go: () => pick(p) });
+          if (leadNeeds(p)) spots.push({ key: p.id, go: () => pick(p, null) });
           for (const t of snapNow.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
         } else if (x.g) {
           const g = x.g;
@@ -1262,14 +1341,13 @@ export function App() {
       spots[(at + 1) % spots.length].go();
     },
   };
-  const sideRow = (x: (typeof sideItems)[number]) =>
+  const sideRow = (x: SideItem) =>
     x.g ? (
       <GroupRow
         key={x.id}
         ctx={ctx}
         group={x.g}
         open={group?.id === x.g.id}
-        collapsed={sideCollapsed}
         onOpen={() => pickGroup(x.g!)}
         onMenu={() => groupMenu(x.g!, group?.id === x.g!.id)}
         onPin={() => void run(() => api('PATCH', `/api/groups/${x.g!.id}`, { pinned: !x.g!.pinnedAt }))}
@@ -1288,153 +1366,276 @@ export function App() {
       <LatestList items={pinnedItems} row={sideRow} />
     </div>
   );
-  const sections = (
+  const crewList = (
     <div className="psec">
       {restItems.length > 0 ? (
         <LatestList items={restItems} row={sideRow} />
-      ) : sideItems.length > 0 ? null : projects.length > 0 ? (
-        <p className="side-empty">No active chats in your sidebar. Click + or press {shortcut('⌘K')} to start a group or message any crew member.</p>
+      ) : crewItems.length > 0 ? null : hiddenHere.length > 0 ? (
+        <p className="side-empty">No active chats here. Click + or press {shortcut('⌘K')} to start a group or message any crew member.</p>
       ) : (
         <p className="side-empty">Add a crew member or create a group to get started.</p>
       )}
     </div>
   );
 
+  // A project in the Projects list (owner's pick 2026-12-20): its name is a heading you can fold, and its jobs sit
+  // under it, one line each. The name opens the project's own chat, where new jobs start.
+  const toggleFold = (id: string) => setFolded((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
+  const projectBlock = (p: Project) => {
+    const open = !group && project?.id === p.id;
+    const isFolded = folded.includes(p.id);
+    const jobs = subs(p);
+    const resolved = resolvedJobs(tasksOf(p));
+    const showing = resolvedOpen[p.id];
+    const shownResolved = !showing ? [] : showing === 'all' ? resolved : resolved.slice(0, RESOLVED_SHOWN);
+    // Its jobs carry their own badges and dots, so the heading counts its chat's replies only. Folded, the jobs are
+    // out of sight, so the heading speaks for them too.
+    const fresh = (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p)) + (isFolded ? rowTasksUnread(p, snapNow.tasks) : 0);
+    const needNow = isFolded ? needs(p) : leadNeeds(p);
+    const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
+    const foldKey = (e: React.KeyboardEvent) => {
+      if ((e.key === 'ArrowLeft' && !isFolded) || (e.key === 'ArrowRight' && isFolded)) {
+        e.preventDefault();
+        toggleFold(p.id);
+      } else delKey(() => del(p))(e);
+    };
+    return (
+      <div className="pgroup proj" data-project={p.name}>
+        <RowTag
+          className={'prow proj-head' + (fresh || marked(p, open) ? ' has-new' : '')}
+          aria-current={open && (!focusTask || isFolded) ? 'page' : undefined}
+          {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: foldKey })}
+        >
+          <span
+            className="proj-fold"
+            aria-hidden="true"
+            data-tip={isFolded ? 'Show jobs' : 'Hide jobs'}
+            onClick={(e) => {
+              // The heading under it must not open.
+              e.preventDefault();
+              e.stopPropagation();
+              toggleFold(p.id);
+            }}
+          >
+            <Icon name={isFolded ? 'fwd' : 'chev'} size={14} />
+          </span>
+          <ProjectAvatar project={p} size={24} running={busy(p)} />
+          <span className="proj-name">
+            {renaming === p.id ? (
+              <RenameField
+                name={p.name}
+                onDone={(name) => {
+                  setRenaming(null);
+                  if (name && name !== p.name) void run(() => api('PATCH', `/api/projects/${p.id}`, { name }));
+                }}
+              />
+            ) : (
+              <span className="prow-name">{p.name}</span>
+            )}
+            {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
+          </span>
+          {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
+          {needNow && <span className="dot" aria-label="Needs you" />}
+          {isFolded && jobs.length > 0 && <span className="proj-count" aria-label={jobs.length === 1 ? '1 open job' : `${jobs.length} open jobs`}>{jobs.length}</span>}
+        </RowTag>
+        {!isFolded && <JobRows label={'Jobs of ' + p.name} kids={jobs} row={jobRow} />}
+        {!isFolded && resolved.length > 0 && (
+          <div className="subs" aria-label={'Resolved jobs of ' + p.name}>
+            <button
+              type="button"
+              className="srow job fold"
+              aria-expanded={!!showing}
+              aria-label={`Resolved jobs, ${resolved.length}`}
+              onClick={() =>
+                setResolvedOpen((o) => {
+                  const { [p.id]: was, ...rest } = o;
+                  return was ? rest : { ...rest, [p.id]: 'some' };
+                })
+              }
+            >
+              <StatusIcon status="done" />
+              <span className="srow-name">Resolved</span>
+              <span className="proj-count">{resolved.length}</span>
+              <Icon name={showing ? 'chev' : 'fwd'} size={12} />
+            </button>
+            {shownResolved.map((t) => jobRow(t))}
+            {showing === 'some' && resolved.length > RESOLVED_SHOWN && (
+              <button type="button" className="srow job more" onClick={() => setResolvedOpen((o) => ({ ...o, [p.id]: 'all' }))}>
+                <span className="srow-name">Show all {resolved.length}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+  const projectList = (
+    <div className="psec">
+      {projectItems.length > 0 ? (
+        <LatestList items={projectItems} row={(x) => projectBlock(x.p!)} />
+      ) : hiddenHere.length > 0 ? (
+        <p className="side-empty">No projects in your sidebar. Click + or press {shortcut('⌘K')} to open one.</p>
+      ) : (
+        <p className="side-empty">No projects yet. Click + to add one: give it a code folder and its jobs show here.</p>
+      )}
+    </div>
+  );
+  const dock = (
+    <div className="side-foot">
+      <SideDock
+        ctx={ctx}
+        top={
+          activeRemote ? (
+            <RemoteFooterStrip
+              account={activeRemote}
+              status={remoteStatus || 'offline'}
+              onPickHost={(hostId) =>
+                void localApi('PATCH', `/api/remote-accounts/${activeRemote.id}`, { pickedHostId: hostId })
+                  .then(() => {
+                    setRemoteErr(null);
+                    setRemoteOffline(false);
+                    setSnap(null);
+                    void refreshRemoteAccounts();
+                    feed.reset();
+                    feed.poke();
+                  })
+                  .catch((e) => showToast((e as Error).message, { error: true }))
+              }
+            />
+          ) : (
+            <SetupRing ctx={ctx} relay={relayView} />
+          )
+        }
+        down={down}
+        onSettings={() => setModal('settings')}
+        onOpenGroup={(g, th) => pickGroup(g, th)}
+        onOpenProject={(p, tId) => pick(p, tId)}
+      />
+    </div>
+  );
+  const accountSwitcher = (collapsed: boolean) => (
+    <AccountSwitcher
+      accounts={remoteAccounts}
+      activeId={activeRemoteId}
+      activeStatus={remoteStatus}
+      localLabel={localLabel}
+      localNeeds={localStats.current.needs}
+      localWorking={localStats.current.working}
+      collapsed={collapsed}
+      onPick={switchAccount}
+    />
+  );
+  const newMenu = (): MenuItem[] => {
+    const more: MenuItem[] = hiddenHere.length
+      ? ['-', { head: space === 'projects' ? 'Open project' : 'Message crew' }, ...hiddenHere.slice(0, 8).map((p) => ({ label: p.name, run: () => pick(p) }))]
+      : [];
+    return space === 'projects'
+      ? [{ label: 'New project', key: shortcut('⌘N'), run: () => setModal('newbot') }, ...more]
+      : [{ label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') }, { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') }, ...more];
+  };
+
   return (
     <div
       ref={appRef}
       className={'app' + (sideDragging ? ' side-dragging' : '') + (sideSnapZone ? ' side-snap' : '')}
-      style={{ '--side-w': (sideCollapsed ? SIDE_RAIL_W : sideW) + 'px' } as React.CSSProperties}
+      style={{ '--side-w': sideTotal(sideCollapsed, sideW) + 'px' } as React.CSSProperties}
     >
-      <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label="Active chats">
-        {/* The window's top edge. In the Mac app the traffic lights sit on its left, and empty space drags the window. */}
-        <div className="side-bar" data-tauri-drag-region={drag('deep')}>
-          {!sideCollapsed && (
-            <AccountSwitcher
-              accounts={remoteAccounts}
-              activeId={activeRemoteId}
-              activeStatus={remoteStatus}
-              localLabel={localLabel}
-              localNeeds={localStats.current.needs}
-              localWorking={localStats.current.working}
-              collapsed={false}
-              onPick={switchAccount}
-            />
-          )}
-          <span className="side-bar-sp" />
-          <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} disabled={remoteNotLive} onClick={() => setPalette(true)}>
-            <Icon name="search" />
-          </button>
-          <button
-            className="iconbtn"
-            aria-label="New"
-            data-tip="New group, crew member, or direct chat"
-            disabled={remoteNotLive}
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              const dmItems: MenuItem[] = hiddenCrew.length
-                ? [
-                    '-',
-                    { head: 'Message crew' },
-                    ...hiddenCrew.slice(0, 8).map((p) => ({
-                      label: p.name,
-                      run: () => pick(p),
-                    })),
-                  ]
-                : [];
-              openMenu(
-                r.left,
-                r.bottom + 6,
-                [
-                  { label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') },
-                  { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') },
-                  ...dmItems,
-                ],
-                e.currentTarget,
+      <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
+        {/* Crews and Projects: a mini capsule on the edge that grows into these two buttons when pointed at, and a plain rail of them when the list is folded. */}
+        <div className="rail" data-space={space}>
+          <div className="rail-top" data-tauri-drag-region={drag('deep')} />
+          <div className="rail-tabs" role="group" aria-label="Crews and Projects">
+            {SPACES.map((s) => {
+              const on = space === s;
+              const mark = on ? null : spaceMark(s);
+              const says = mark?.waiting ? ` · ${mark.waiting === 1 ? '1 needs you' : mark.waiting + ' need you'}` : mark?.fresh ? ` · ${mark.fresh} new` : '';
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  className="rail-btn"
+                  aria-pressed={on}
+                  aria-label={SPACE_LABEL[s] + says}
+                  data-tip={SPACE_LABEL[s] + says}
+                  data-tip-pos="right"
+                  data-space={s}
+                  data-mark={mark?.waiting ? 'waiting' : mark?.fresh ? 'fresh' : undefined}
+                  disabled={remoteNotLive}
+                  onClick={() => goSpace(s)}
+                >
+                  <Icon name={s === 'crews' ? 'message-square' : 'git-branch'} size={20} />
+                  {mark?.waiting ? <span className="rail-dot" aria-hidden="true" /> : mark?.fresh ? <span className="rail-nb" aria-hidden="true">{mark.fresh > 99 ? '99+' : mark.fresh}</span> : null}
+                </button>
               );
-            }}
-          >
-            <Icon name="plus" />
-          </button>
-        </div>
-        {sideCollapsed && (
-          <AccountSwitcher
-            accounts={remoteAccounts}
-            activeId={activeRemoteId}
-            activeStatus={remoteStatus}
-            localLabel={localLabel}
-            localNeeds={localStats.current.needs}
-            localWorking={localStats.current.working}
-            collapsed
-            onPick={switchAccount}
-          />
-        )}
-        {remoteNotLive && activeRemote ? (
-          <div className="side-scroll" ref={sideSbw}>
-            {remoteStatus === 'loading' ? (
-              <div className="ra-side-load">
-                <Foam rows={4} label={`Loading ${activeRemote.label}`} />
-              </div>
-            ) : (
-              <p className="side-empty">
-                {remoteStatus === 'waiting'
-                  ? `Allow this ${MAC} on ${activeRemote.label} to view its crew.`
-                  : remoteStatus === 'refused'
-                    ? `This ${MAC} wasn’t allowed on ${activeRemote.label}.`
-                    : remoteStatus === 'too_old'
-                      ? `Update Surfers on ${activeRemote.host?.name || activeRemote.label} to connect.`
-                      : remoteStatus === 'error'
-                        ? `${activeRemote.host?.name || activeRemote.label} didn’t answer.`
-                        : `Waiting for ${activeRemote.host?.name || activeRemote.label} to come online. Nothing personal is cached on this ${MAC}.`}
-              </p>
-            )}
+            })}
           </div>
-        ) : (
-          <>
-            {pins}
+          {sideCollapsed && accountSwitcher(true)}
+        </div>
+        {/* The list. ⌘\ or a drag folds it away; the rail and the dock stay. */}
+        <div className="side-col">
+          <div className="side-bar" data-tauri-drag-region={drag('deep')}>
+            {!sideCollapsed && accountSwitcher(false)}
+            <span className="side-title">{SPACE_LABEL[space]}</span>
+            <span className="side-bar-sp" />
+            <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} disabled={remoteNotLive} onClick={() => setPalette(true)}>
+              <Icon name="search" />
+            </button>
+            <button
+              className="iconbtn"
+              aria-label="New"
+              data-tip={space === 'projects' ? 'New project' : 'New group, crew member, or direct chat'}
+              disabled={remoteNotLive}
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                openMenu(r.left, r.bottom + 6, newMenu(), e.currentTarget);
+              }}
+            >
+              <Icon name="plus" />
+            </button>
+          </div>
+          {remoteNotLive && activeRemote ? (
             <div className="side-scroll" ref={sideSbw}>
-              {sections}
+              {remoteStatus === 'loading' ? (
+                <div className="ra-side-load">
+                  <Foam rows={4} label={`Loading ${activeRemote.label}`} />
+                </div>
+              ) : (
+                <p className="side-empty">
+                  {remoteStatus === 'waiting'
+                    ? `Allow this ${MAC} on ${activeRemote.label} to view its crew.`
+                    : remoteStatus === 'refused'
+                      ? `This ${MAC} wasn’t allowed on ${activeRemote.label}.`
+                      : remoteStatus === 'too_old'
+                        ? `Update Surfers on ${activeRemote.host?.name || activeRemote.label} to connect.`
+                        : remoteStatus === 'error'
+                          ? `${activeRemote.host?.name || activeRemote.label} didn’t answer.`
+                          : `Waiting for ${activeRemote.host?.name || activeRemote.label} to come online. Nothing personal is cached on this ${MAC}.`}
+                </p>
+              )}
             </div>
-          </>
-        )}
-        <SideDock
-          ctx={ctx}
-          top={
-            activeRemote ? (
-              <RemoteFooterStrip
-                account={activeRemote}
-                status={remoteStatus || 'offline'}
-                onPickHost={(hostId) =>
-                  void localApi('PATCH', `/api/remote-accounts/${activeRemote.id}`, { pickedHostId: hostId })
-                    .then(() => {
-                      setRemoteErr(null);
-                      setRemoteOffline(false);
-                      setSnap(null);
-                      void refreshRemoteAccounts();
-                      feed.reset();
-                      feed.poke();
-                    })
-                    .catch((e) => showToast((e as Error).message, { error: true }))
-                }
-              />
-            ) : (
-              <SetupRing ctx={ctx} relay={relayView} />
-            )
-          }
-          down={down}
-          onSettings={() => setModal('settings')}
-          onOpenGroup={(g, th) => pickGroup(g, th)}
-          onOpenProject={(p, tId) => pick(p, tId)}
-        />
+          ) : space === 'projects' ? (
+            <div className="side-scroll" ref={sideSbw}>
+              {projectList}
+            </div>
+          ) : (
+            <>
+              {pins}
+              <div className="side-scroll" ref={sideSbw}>
+                {crewList}
+              </div>
+            </>
+          )}
+        </div>
+        {dock}
       </nav>
       <div
         className={'side-gutter' + (sideDragging ? ' dragging' : '') + (sideSnapZone ? ' snap' : '')}
         role="separator"
         aria-orientation="vertical"
-        aria-label={`Resize sidebar. Drag to resize, drag left to collapse to avatars, double-click to reset, or press ${shortcut('⌘\\')}`}
-        aria-valuenow={sideCollapsed ? SIDE_RAIL_W : sideW}
+        aria-label={`Resize sidebar. Drag to resize, drag left to fold the list away, double-click to reset, or press ${shortcut('⌘\\')}`}
+        aria-valuenow={sideTotal(sideCollapsed, sideW)}
         aria-valuemin={SIDE_RAIL_W}
-        aria-valuemax={SIDE_MAX_W}
+        aria-valuemax={SIDE_EDGE_W + SIDE_MAX_W}
         tabIndex={0}
         onPointerDown={startSideResize}
         onDoubleClick={() => {
@@ -1517,7 +1718,7 @@ export function App() {
         </main>
       ) : (
         <>
-          <main className={'main' + (focusTask ? ' g-main-away' : '') + (!browser && view === 'chat' && openJobs(ctx, project).length ? ' has-jobs' : '')} aria-hidden={!!focusTask || undefined}>
+          <main className={'main' + (focusTask ? ' g-main-away' : '')} aria-hidden={!!focusTask || undefined}>
             <Head
               ctx={ctx}
               project={project}
@@ -1530,8 +1731,6 @@ export function App() {
               menu={() => projectMenu(project, true)}
               live={!browser && livePcTask ? { bot: project, onOpen: () => ctx.openTask(livePcTask.id, { computer: true }) } : undefined}
             />
-            {/* The crew's jobs as tabs, one click away from its chat and from each other (job.tsx). */}
-            {!browser && view === 'chat' && <JobStrip ctx={ctx} project={project} />}
             {browser ? (
               <section className="col" aria-label="Sandbox">
                 <ComputerPane ctx={ctx} project={project} large onLarge={() => showPanel('computer')} onClose={() => setBrowser(false)} />
@@ -1590,6 +1789,7 @@ export function App() {
       {shownModal === 'newbot' && (
         <NewBot
           ctx={ctx}
+          project={space === 'projects' && !!project}
           closing={modalClosing}
           onClose={() => setModal(null)}
           onCreated={(p) => {
@@ -1747,21 +1947,11 @@ function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismi
   );
 }
 
-/** A project or bot in the sidebar, with its sub sessions opening and closing under it. */
-/** Apps a bot's open row shows before "N more". */
-const SIDE_APPS = 3;
-
-function ProjectRow({ label, kids, subRow, apps, onApp, children }: {
-  label: string;
-  kids: Task[];
-  subRow: (t: Task, leaving?: boolean) => JSX.Element;
-  /** The open bot's Apps, newest first; a row opens it in the bot's chat. */
-  apps: BotApp[];
-  onApp: (a: BotApp) => void;
-  children: React.ReactNode;
-}) {
-  // While the pointer is on the task rows (or you tab through them) they keep their places, so a row never moves under a
-  // click; the latest-active order comes back once you leave.
+/**
+ * A project's open jobs under its heading. While the pointer is on them (or you tab through them) they keep their
+ * places, so a row never moves under a click; the list's own order comes back once you leave.
+ */
+function JobRows({ label, kids, row }: { label: string; kids: Task[]; row: (t: Task, leaving?: boolean) => JSX.Element }) {
   const [hover, setHover] = useState(false);
   const [keys, setKeys] = useState(false);
   const held = hover || keys;
@@ -1769,39 +1959,17 @@ function ProjectRow({ label, kids, subRow, apps, onApp, children }: {
   const ordered = held ? heldOrder(shownIds.current, kids) : kids;
   shownIds.current = ordered.map((t) => t.id);
   const rows = useExiting(ordered, (t) => t.id);
-  const [all, setAll] = useState(false);
-  const openId = useOpenArtifactId();
-  const shown = all ? apps : apps.slice(0, SIDE_APPS);
+  if (!rows.length) return null;
   return (
-    <div className="pgroup">
-      {children}
-      {rows.length > 0 && (
-        <div
-          className="subs"
-          aria-label={label}
-          onPointerEnter={() => setHover(true)}
-          onPointerLeave={() => setHover(false)}
-          onFocus={(e) => setKeys(e.target.matches(':focus-visible'))}
-          onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setKeys(false)}
-        >
-          {rows.map((r) => subRow(r.item, r.leaving))}
-        </div>
-      )}
-      {apps.length > 0 && (
-        <div className="subs" aria-label="Apps">
-          {shown.map((a) => (
-            <button key={a.m.text} className="srow app-row" aria-current={openId === a.m.id ? 'page' : undefined} onClick={() => onApp(a)}>
-              <AppIcon title={a.m.text} icon={a.icon} size={20} />
-              <span className="srow-name">{a.m.text}</span>
-            </button>
-          ))}
-          {apps.length > shown.length && (
-            <button className="srow app-row faint" onClick={() => setAll(true)}>
-              <span className="srow-name">{apps.length - shown.length} more Apps</span>
-            </button>
-          )}
-        </div>
-      )}
+    <div
+      className="subs"
+      aria-label={label}
+      onPointerEnter={() => setHover(true)}
+      onPointerLeave={() => setHover(false)}
+      onFocus={(e) => setKeys(e.target.matches(':focus-visible'))}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setKeys(false)}
+    >
+      {rows.map((r) => row(r.item, r.leaving))}
     </div>
   );
 }

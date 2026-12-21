@@ -124,6 +124,8 @@ try {
     }],
     ['group', async () => {
       await closeArtifact();
+      // Groups live in Crews; the crews above all have a repo, so the window is in Projects until the rail is pressed.
+      await page.locator('.rail-btn[data-space="crews"]').click();
       await page.getByRole('button', { name: /^Launch\b/ }).first().click();
       const gbox = page.getByRole('textbox', { name: /Message Launch/ });
       await gbox.fill('@Gus how is the login fix going?'); await gbox.press('Enter');
