@@ -80,7 +80,6 @@ import {
   copyPath,
   day,
   deleteMergedBranchIn,
-  duration,
   effortLabel,
   findFileInRoots,
   imagesOn,
@@ -137,7 +136,12 @@ const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite'
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
 const ALLOW_FOR_TASK = 'Allow for this task';
 /** Added to a task's [updates] line when the crew's chat already told the owner (Orchestrator.crewNews). */
-const TOLD = ' The chat already told the owner this in your name, so don\'t repeat it unless they ask.';
+const TOLD = ' The chat\'s updates card already shows the owner this; the detail is in the task, so don\'t repeat it unless they ask.';
+/** A task\'s news as the lead hears it: one line, never a whole summary (owner, 2026-12-21: the lead carries high-level information only). */
+const brief = (text: string | undefined, max = 240): string => {
+  const line = replyText(text || '');
+  return line.length > max ? line.slice(0, max - 1).trimEnd() + '…' : line;
+};
 /** Marker resolved into a permission waiter when the owner types a reply instead of clicking Allow/Deny. */
 const OWNER_REPLY_PREFIX = '__ao_owner_reply__:';
 /** What a question's call gets back when nobody takes its answer any more (dropWaiter). Not Allow, so an OK reads as no. */
@@ -1918,14 +1922,13 @@ export class Orchestrator {
           const partial = await cloneMatchingDirs(w.folderPath, w.path, command).catch(() => null);
           const runCmd = partial ? partial.remainingCommand : command;
           if (!runCmd && partial) {
+            // A setup that went fine says nothing in the job's talk (owner, 2026-12-21: technical noise); its entry keeps the record.
             Object.assign(entry, { running: false, ok: true, seconds: Math.round(partial.seconds), cloned: true });
-            this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Set up ${w.folderName} without running ${command}: copied node_modules from your folder (${partial.seconds} s)` });
             return;
           }
           const r = await runSetup(runCmd, w.path, abort.signal);
           Object.assign(entry, { running: false, ok: r.ok, seconds: r.seconds, ...(r.output ? { output: r.output } : {}) });
-          const note = partial ? ` (cloned ${partial.cloned.join(', ')})` : '';
-          this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: r.ok ? `Ran the setup command in ${w.folderName}: ${runCmd}${note} (${duration(r.seconds)})` : `The setup command failed in ${w.folderName}: ${runCmd}. The task was told.` });
+          if (!r.ok) this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `The setup command failed in ${w.folderName}: ${runCmd}. The task was told.` });
         }),
       );
     } finally {
@@ -2411,7 +2414,7 @@ export class Orchestrator {
     t.updatedAt = Date.now();
     const p = this.store.project(t.projectId);
     const told = this.crewNews(t, 'ask', what, 'pick');
-    p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${replyText(what)}${told ? TOLD : ''}`);
+    p.pending.push(`Task "${t.title}" (${t.id}) waits for the owner's pick: ${brief(what)}${told ? TOLD : ''}`);
     this.touch(p, t.title + ': ' + replyText(what), t);
     this.store.changed();
   }
@@ -3021,7 +3024,7 @@ export class Orchestrator {
     const said = replyText(t.summary);
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
     if (t.routineId) this.routines.recordFinished(t.routineId, t.id, 'ready', said);
-    p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${replyText(t.summary)}${told ? TOLD : ''}`);
+    p.pending.push(`Task "${t.title}" (${t.id}) is ready: ${brief(t.summary)}${told ? TOLD : ''}`);
     this.touch(p, t.title + ' is ready', t);
     this.store.changed();
     this.checkScheduled();

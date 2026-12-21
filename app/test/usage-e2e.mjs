@@ -44,7 +44,7 @@ try {
 
   // Before any turn: Details has no Usage row.
   await page.locator('.head-pill').click();
-  await page.getByRole('tab', { name: 'Details' }).click();
+  await page.locator('.pn-setup-btn').click();
   await page.locator('[data-ps-more="memory"]').waitFor();
   assert.equal(await row.count(), 0, 'no Usage row before anything was used');
 

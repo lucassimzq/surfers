@@ -5,9 +5,13 @@ import type { Message, Project, Task } from './types.js';
  * A crew's own chat reads like a friend talking to you (owner's pick 2026-12-07, "B + C mix"):
  * - The crew's reply to you always shows, with its face, and the work it started sits inside that reply as rows that
  *   change in place (status, live step, question, done). Your bubble carries no thread stubs any more.
- * - It writes again only when that work is done or waits on you: Message.news, posted by the server.
- * - Routine runs speak as the crew: a run with news is a message of its own, a quiet one says nothing and folds into
- *   one digest per day, drawn where that day's last quiet run is.
+ * - It writes again only when that work is done or waits on you: Message.news, posted by the server. In a work chat
+ *   (a crew with a repo) the news between two messages of yours folds into one updates card (owner's pick 2026-12-21,
+ *   "the lead carries high-level information only"): one line per job at its latest state, drawn where the newest news
+ *   is. What the job asked or did in full lives in the job.
+ * - Routine runs speak as the crew: a run with news is a message of its own, quiet ones say nothing and fold into one
+ *   digest for as long as nothing else is said in between (days of "nothing new" are one line, 2026-12-21), drawn
+ *   where the last of them is.
  * Mirrored on the phone in Sources/Model/CrewChat.swift: keep both in step.
  */
 export interface CrewChat {
@@ -15,13 +19,34 @@ export interface CrewChat {
   rows: Map<string, Task[]>;
   /** Your message → tasks with no reply of the crew to sit in. They show in a crew bubble of their own after it. */
   loose: Map<string, Task[]>;
-  /** The card of a day's last quiet routine run → that day's quiet runs, oldest first. The digest draws there. */
+  /** The card of the last quiet routine run in a row of them → those runs, oldest first. The digest draws there. */
   digest: Map<string, Task[]>;
   /** Quiet routine run cards drawn inside a digest instead of on their own. */
   folded: Set<string>;
   /** Task id → its 'ask' news message that still waits on you. The task's row points down to it instead of asking twice. */
   asking: Map<string, string>;
+  /** Work chats: the newest news message of a burst (the news after one message of yours) → that burst's updates card. */
+  updates: Map<string, UpdateLine[]>;
+  /** Work chats: news folded into an updates card. Only the card's own message draws, as the card. */
+  newsFolded: Set<string>;
 }
+
+/** One job on an updates card: the newest thing it said in the burst, and its ask while that still waits on you. */
+export interface UpdateLine {
+  task: Task;
+  /** When it last spoke in the burst. */
+  at: number;
+  /** What it last said (a question, or a summary the job itself keeps in full). */
+  text: string;
+  /** Its 'ask' news message, while the job still waits on that question. */
+  ask?: string;
+}
+
+/** Where a job's line sits on an updates card: what waits on you first, then work, then what's ready, then what's over. */
+const UPDATE_ORDER: Record<string, number> = { needs: 0, working: 1, ready: 2, done: 3 };
+
+/** What ends a row of quiet routine runs: anything said or shown in between, not the app's own quiet bookkeeping. */
+const breaksQuiet = (m: Message): boolean => !hushed(m) && m.role !== 'memory' && m.role !== 'data';
 
 /** A routine run that finished with nothing new (finish quiet: true): it never speaks up on its own. */
 export const quietRun = (t: Task | undefined): boolean => !!t && !!t.routineId && !!t.quiet && t.status === 'done';
@@ -45,8 +70,8 @@ export function stillAsks(m: Message, t: Task | undefined): boolean {
  * How a crew chat draws its work, routine runs and news. msgs: the chat as drawn (quiet run rows already left out),
  * threads: botThreads for the same list.
  */
-export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, dayOf: (at: number) => string = localDay): CrewChat {
-  const out: CrewChat = { rows: new Map(), loose: new Map(), digest: new Map(), folded: new Set(), asking: new Map() };
+export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, shape: ChatShape = 'work'): CrewChat {
+  const out: CrewChat = { rows: new Map(), loose: new Map(), digest: new Map(), folded: new Set(), asking: new Map(), updates: new Map(), newsFolded: new Set() };
   const byId = new Map(tasks.map((t) => [t.id, t]));
   // The crew's last reply to each message of yours, before your next one. News and replies to a task's request aren't
   // that reply: they are about other work.
@@ -61,18 +86,19 @@ export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, da
     if (reply) out.rows.set(reply, [...(out.rows.get(reply) || []), ...list]);
     else out.loose.set(id, list);
   }
-  // Quiet routine runs, a day at a time, drawn once where the day's last one is.
-  const days = new Map<string, { card: string; runs: Task[] }>();
+  // Quiet routine runs in a row (nothing else said between them, whatever the day), drawn once where the last one is.
+  let row: { card: string; runs: Task[] } | null = null;
   for (const m of msgs) {
     const t = m.cardTaskId ? byId.get(m.cardTaskId) : undefined;
-    if (!isRunCard(m, t) || !quietRun(t)) continue;
+    if (!isRunCard(m, t) || !quietRun(t)) {
+      if (row && breaksQuiet(m)) ((out.digest.set(row.card, row.runs)), (row = null));
+      continue;
+    }
     out.folded.add(m.id);
-    const key = dayOf(m.at);
-    const day = days.get(key);
-    if (day) ((day.card = m.id), day.runs.push(t!));
-    else days.set(key, { card: m.id, runs: [t!] });
+    if (row) ((row.card = m.id), row.runs.push(t!));
+    else row = { card: m.id, runs: [t!] };
   }
-  for (const d of days.values()) out.digest.set(d.card, d.runs);
+  if (row) out.digest.set(row.card, row.runs);
   // The newest 'ask' of each task, while the task still waits on it.
   for (const m of msgs) {
     if (m.news?.kind !== 'ask' || !m.fromTask) continue;
@@ -80,18 +106,48 @@ export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, da
     if (stillAsks(m, t)) out.asking.set(t!.id, m.id);
     else out.asking.delete(m.fromTask.id);
   }
+  // A work chat's news, a burst at a time: one card where the burst's newest news is, one line per job.
+  if (shape === 'work') {
+    let burst: Message[] = [];
+    const flush = () => {
+      if (!burst.length) return;
+      const jobs = new Map<string, UpdateLine>();
+      for (const m of burst) {
+        out.newsFolded.add(m.id);
+        const t = byId.get(m.fromTask!.id);
+        if (!t) continue;
+        const line: UpdateLine = { task: t, at: m.at, text: m.text };
+        const ask = m.news!.kind === 'ask' ? m.id : jobs.get(t.id)?.ask;
+        if (ask && out.asking.get(t.id) === ask) line.ask = ask;
+        jobs.set(t.id, line);
+      }
+      const lines = [...jobs.values()].sort((a, b) => (UPDATE_ORDER[a.task.status] ?? 9) - (UPDATE_ORDER[b.task.status] ?? 9) || a.at - b.at);
+      if (lines.length) out.updates.set(burst[burst.length - 1].id, lines);
+      burst = [];
+    };
+    for (const m of msgs) {
+      if (m.role === 'user' && !m.taskId) flush();
+      else if (m.news && m.fromTask) burst.push(m);
+    }
+    flush();
+  }
   return out;
 }
 
+/** What an updates card says on top: "Updates · 3 jobs". */
+export const updatesTitle = (lines: UpdateLine[]): string => `Updates · ${lines.length} ${lines.length === 1 ? 'job' : 'jobs'}`;
+
 /**
  * What a quiet routine digest says on top: "4 quiet checks, nothing new". One routine says its own name, as a
- * friend would ("Daily email check ran 3 times, nothing new").
+ * friend would ("Daily email check ran 3 times, nothing new"); runs over several days say so ("…for 3 days").
  */
-export function digestLine(runs: Task[], routineName: (id: string) => string | undefined): string {
+export function digestLine(runs: Task[], routineName: (id: string) => string | undefined, dayOf: (at: number) => string = localDay): string {
   const names = [...new Set(runs.map((t) => t.routineId!))];
+  const days = new Set(runs.map((t) => dayOf(t.createdAt || 0))).size;
   if (names.length === 1) {
     const name = routineName(names[0]) || runs[0].title;
-    return runs.length === 1 ? `${name}: nothing new.` : `${name} ran ${runs.length} times, nothing new.`;
+    if (runs.length === 1) return `${name}: nothing new.`;
+    return days > 1 && days === runs.length ? `${name}: nothing new for ${days} days.` : `${name} ran ${runs.length} times, nothing new.`;
   }
   return `${runs.length} routine runs, nothing new.`;
 }
@@ -135,6 +191,8 @@ export function crewHeads(order: Message[], crew: CrewChat, tasks: Task[], hidde
     }
     const t = m.cardTaskId ? byId.get(m.cardTaskId) : undefined;
     if (hidden.has(m.id)) return;
+    // News folded into an updates card says nothing by itself: the card does, where it draws.
+    if (crew.newsFolded.has(m.id) && !crew.updates.has(m.id)) return;
     const says = (m.role === 'assistant' && !m.progress && !!m.text.trim()) || (isRunCard(m, t) && (!crew.folded.has(m.id) || crew.digest.has(m.id)));
     if (!says) return;
     if (open) heads.add(m.id);

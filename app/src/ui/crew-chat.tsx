@@ -1,5 +1,6 @@
 import type { KeyboardEvent, MouseEvent } from 'react';
 import type { CardSent, Message, Project, Task } from '../shared/types';
+import type { UpdateLine } from '../shared/crew-chat';
 import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
 import { taskMessages } from './msg-index';
@@ -19,7 +20,7 @@ import { replyText } from '../shared/reply-text';
 import { shimmerTitle } from '../shared/task-meta';
 import { stepLine } from './workflows';
 import { timeOf } from '../shared/format';
-import { digestLine, lastSaid, runSaid } from '../shared/crew-chat';
+import { digestLine, lastSaid, runSaid, updatesTitle } from '../shared/crew-chat';
 import { prOfTask } from '../shared/pr-status';
 
 /*
@@ -42,7 +43,8 @@ export function CrewFace({ project }: { project: Project }) {
 function RowLine({ ctx, t, asking }: { ctx: Ctx; t: Task; asking: boolean }) {
   const now = useMinute();
   if (t.status === 'needs') {
-    if (asking) return <span className="wrow-ln ask">Waiting on your answer below</span>;
+    // Its question is on the updates card below, and in full in the job.
+    if (asking) return <span className="wrow-ln ask">{replyText(t.line || 'Waiting on you')}</span>;
     if (t.question) return <span className="wrow-q" onClick={(e) => e.stopPropagation()}><QuestionBody ctx={ctx} task={t} /></span>;
     return <span className="wrow-ln ask">{replyText(t.line || 'Waiting on you')}</span>;
   }
@@ -210,6 +212,44 @@ export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink, 
           {steps.map((s) => <button key={s.label} type="button" onClick={() => send(s.label)} data-tip={s.line}>{s.label}</button>)}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A work chat's news since your last message, as one card (shared/crew-chat.ts updates): one line per job at its latest
+ * state. A job that asks says its question in one line with Open; one with a pull request to merge has Merge; the rest
+ * read the board's own line (PR, live step, how it ended). A click opens the job, where the detail is.
+ */
+export function UpdatesCard({ ctx, project, m, lines, face, fresh }: { ctx: Ctx; project: Project; m: Message; lines: UpdateLine[]; face: boolean; fresh: boolean }) {
+  const now = useMinute();
+  return (
+    <div className={'reply news updates' + (face ? ' crew-head' : '') + (fresh ? ' fresh' : '')} data-msg={m.id} data-updates>
+      {face && <CrewFace project={project} />}
+      <div className="ab upd-card">
+        <div className="upd-head"><span>{updatesTitle(lines)}</span><span className="upd-at">{timeOf(lines.reduce((a, l) => Math.max(a, l.at), 0))}</span></div>
+        {lines.map((l) => <UpdateRow key={l.task.id} ctx={ctx} line={l} now={now} />)}
+      </div>
+    </div>
+  );
+}
+
+function UpdateRow({ ctx, line, now }: { ctx: Ctx; line: UpdateLine; now: number }) {
+  const t = ctx.snap.tasks.find((x) => x.id === line.task.id) || line.task;
+  const prs = taskPrs(ctx.snap, t.id);
+  const toMerge = t.status !== 'done' && !line.ask ? mergeable(prs) : undefined;
+  const openIt = () => !window.getSelection()?.toString() && ctx.openTask(t.id);
+  const stop = (f: () => void) => (e: MouseEvent) => (e.stopPropagation(), f());
+  const fresh = taskUnread(t) && ctx.taskId !== t.id;
+  return (
+    <div className={'upd-row ' + t.status} data-task={t.id} role="button" tabIndex={0} onClick={openIt} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
+      <span className="upd-ic"><StatusIcon status={t.status} /></span>
+      <span className="upd-t">
+        <b>{fresh && <i className="upd-new" aria-label="New" />}<span>{t.title}</span></b>
+        {line.ask ? <span className="upd-ln ask" title={replyText(line.text)}>{replyText(line.text)}</span> : <span className="upd-ln"><CardMeta ctx={ctx} t={t} now={now} prIcon /></span>}
+      </span>
+      {line.ask && <button type="button" className="btn small" onClick={stop(openIt)}>Open</button>}
+      {toMerge && <button type="button" className="btn small primary" onClick={stop(() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge')))}><Icon name="merged" size={13} />Merge</button>}
     </div>
   );
 }

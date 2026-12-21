@@ -84,14 +84,16 @@ try {
     ['model menu, all AIs', async () => { await page.locator('.model-pop [data-models-all]').click(); await page.locator('.model-pop [data-model-ai="claude"]').waitFor(); }],
     ['+ menu', async () => { await esc(); await page.locator('.main .composer [data-plus]').click(); await page.locator('.plus-pop').waitFor(); }],
     ['usage dock', async () => { await esc(); await page.locator('[data-usage-dock]').click(); await page.locator('.usage-dock-pop').waitFor(); }],
-    ...['Details', 'Board', 'Computer'].map((tab) => [`side panel, ${tab}`, async () => {
+    ['side panel', async () => {
       await esc();
-      if (!(await page.getByRole('tab', { name: tab }).count())) { await page.locator('.head-pill').first().click(); }
-      await page.getByRole('tab', { name: tab }).click();
+      if (!(await page.locator('#side-panel.open').count())) await page.locator('.head-pill').first().click();
       await page.waitForTimeout(500);
-    }]),
+    }],
+    ['side panel, Setup', async () => {
+      if ((await page.locator('.pn-setup-btn').getAttribute('aria-expanded')) !== 'true') await page.locator('.pn-setup-btn').click();
+      await page.waitForTimeout(500);
+    }],
     ['side panel, Memory', async () => {
-      await page.getByRole('tab', { name: 'Details' }).click();
       await page.locator('[data-ps-more="memory"]').click();
       await page.waitForTimeout(600);
     }],
