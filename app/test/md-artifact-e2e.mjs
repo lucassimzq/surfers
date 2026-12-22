@@ -43,7 +43,7 @@ const look = (doc) => doc.evaluate((el) => {
 
 const checkLook = (l, where) => {
   assert.equal(l.reply, false, `${where}: not drawn as a chat reply`);
-  assert.ok(l.h1.size >= l.body * 1.5 && l.h1.weight >= 700, `${where}: h1 is a title (${JSON.stringify(l.h1)})`);
+  assert.ok(l.h1.size >= l.body * 1.5 && l.h1.weight >= 600, `${where}: h1 is a title (${JSON.stringify(l.h1)})`);
   assert.ok(l.h2.size > l.h3.size && l.h3.size > l.body, `${where}: headings step down h1 > h2 > h3 > text`);
   assert.equal(l.h1.colour, l.h2.colour, `${where}: headings are ink, not grey`);
   assert.ok(l.coloured.includes('sx-kw') && l.coloured.includes('sx-com') && l.coloured.includes('sx-str'), `${where}: code is coloured (${l.coloured})`);
@@ -105,7 +105,7 @@ try {
       const strays = [...el.querySelectorAll('img')].filter((i) => getComputedStyle(i).position === 'absolute');
       return { h1: parseFloat(h1.fontSize), p: parseFloat(p.fontSize), h1w: parseInt(h1.fontWeight), strays: strays.length };
     });
-    assert.ok(c.h1 > c.p * 1.5 && c.h1w >= 700, `card ${scheme}: heading reads as a title (${JSON.stringify(c)})`);
+    assert.ok(c.h1 > c.p * 1.5 && c.h1w >= 600, `card ${scheme}: heading reads as a title (${JSON.stringify(c)})`);
     assert.equal(c.strays, 0, `card ${scheme}: no picture laid over the text`);
     await card.screenshot({ path: path.join(shots, `md-card-${scheme}.png`) });
     assert.deepEqual(errors, [], 'no page errors');

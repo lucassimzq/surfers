@@ -108,11 +108,13 @@ struct ProjectHead: View {
 /// no time, no preview (owner's pick 2026-12-20). A job with something new keeps ink and carries the count.
 @MainActor
 struct JobRow: View {
+    @Environment(AppStore.self) private var store
     let task: AgentTask
     var tap: () -> Void
 
     var body: some View {
-        let new = Unread.task(task)
+        let count = store.index.task(task.id).new
+        let new = count > 0
         let done = task.status == "done"
         Button(action: tap) {
             HStack(spacing: ProjectsLook.gap) {
@@ -122,7 +124,7 @@ struct JobRow: View {
                     .foregroundStyle(new ? Theme.ink : done ? Theme.ink3 : Theme.ink2)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if new { UnreadBadge(count: 1) }
+                if new { UnreadBadge(count: count) }
             }
             .frame(minHeight: ProjectsLook.job)
             .padding(.leading, ProjectsLook.faceX)
@@ -131,7 +133,7 @@ struct JobRow: View {
         }
         .buttonStyle(RowPress())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(task.title), \(Words.status(task.status))\(new ? ", new" : "")")
+        .accessibilityLabel("\(task.title), \(Words.status(task.status))\(new ? ", \(count) new" : "")")
         .accessibilityAddTraits(.isButton)
     }
 }

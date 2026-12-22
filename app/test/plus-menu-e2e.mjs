@@ -46,13 +46,10 @@ async function run(mode) {
     const composer = page.locator('.main .composer');
     const plus = composer.locator('[data-plus]');
     const modelChip = composer.locator('[data-composer-model]');
-    const dockUsage = page.locator('[data-usage-dock]');
 
-    // Wait for fake plan usage to load in the bottom-left dock.
-    await page.waitForFunction(() => {
-      const el = document.querySelector('[data-usage-dock]');
-      return el && /(%|Back at)/.test(el.textContent || '');
-    }, { timeout: 20000 });
+    // Wait for fake plan usage to load: the ring by the model name. The bottom left says nothing about plans.
+    await composer.locator('[data-model-usage-ring="claude"]').waitFor({ timeout: 20000 });
+    assert.equal(/%|Back at|Claude/.test(await page.locator('.side-foot').innerText()), false, 'no plan usage at the bottom left');
 
     // One line: compact 42px box with pixel-exact centering of +, model chip, Send, and their icons.
     const [pb, mb, sb, cb, pSvg, sSvg] = await Promise.all([
@@ -75,32 +72,27 @@ async function run(mode) {
     assert.ok(Math.abs(centerX(sSvg) - centerX(sb)) <= 0.5 && Math.abs(centerY(sSvg) - centerY(sb)) <= 0.5, 'Send icon centered in Send button');
     assert.equal(await composer.locator('[data-plus-ring]').count(), 0, 'no usage ring around +');
 
-    const dockText = (await dockUsage.innerText()).trim();
     const chipRing = modelChip.locator('[data-model-usage-ring="claude"]');
     await chipRing.waitFor();
     const ringBox = await chipRing.boundingBox();
     assert.ok(Math.abs(centerY(ringBox) - centerY(mb)) <= 0.5, `14px usage ring vertically centered in model chip (${centerY(ringBox)} vs ${centerY(mb)})`);
     const chipPct = Number(await chipRing.getAttribute('data-pct'));
     if (!mode) {
-      assert.match(dockText, /61%/, 'bottom-left dock shows the fuller window (61%)');
       assert.equal(chipPct, 61, 'model chip ring shows fuller window (61%)');
       assert.equal(await modelChip.evaluate((el) => el.classList.contains('tone-close') || el.classList.contains('tone-limit')), false, 'no warning/limit tint while fine');
       assert.equal(await page.locator('[data-limit-strip]').count(), 0, 'no limit strip when not limited');
     } else if (mode === 'close') {
-      assert.match(dockText, /92%/, 'bottom-left dock shows 92% when close');
       assert.equal(chipPct, 92, 'model chip ring shows 92% when close');
       assert.equal(await modelChip.evaluate((el) => el.classList.contains('tone-close')), true, 'model chip wears close warning tint');
-      assert.equal(await dockUsage.evaluate((el) => el.classList.contains('near')), true);
       assert.equal(await page.locator('[data-limit-strip]').count(), 0, 'no limit strip when close');
     } else {
-      assert.match(dockText, /Back at/, 'bottom-left dock shows reset time when limited');
       assert.equal(chipPct, 100, 'model chip ring is full (100%) when limited');
       assert.equal(await modelChip.evaluate((el) => el.classList.contains('tone-limit')), true, 'model chip wears limit tint');
       const strip = page.locator('[data-limit-strip="claude"]');
       await strip.waitFor();
-      assert.match(await strip.innerText(), /Claude limit reached/);
-      // Clicking "Switch model" opens the model menu directly.
-      await strip.getByRole('button', { name: 'Switch model' }).click();
+      assert.match(await strip.innerText(), /Claude ran out\. This carries on by itself at /);
+      // "Use another AI" opens the model menu directly.
+      await strip.getByRole('button', { name: 'Use another AI' }).click();
       await composer.locator('.model-pop').waitFor();
       await page.keyboard.press('Escape');
       await composer.locator('.model-pop').waitFor({ state: 'detached' });
@@ -146,11 +138,9 @@ async function run(mode) {
     await page.keyboard.press('Escape');
     await models.waitFor({ state: 'detached' });
 
-    // Bottom-left dock Usage → opens Settings straight on the Usage tab.
-    await dockUsage.click();
-    const dockPop = page.locator('.usage-dock-pop');
-    await dockPop.waitFor();
-    await dockPop.getByRole('button', { name: /Usage/ }).click();
+    // Every plan is in Settings, Usage.
+    await page.locator('.side-gear').click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Usage' }).click();
     await page.locator('[data-usage-card="claude"]').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.setwin').waitFor({ state: 'detached' });

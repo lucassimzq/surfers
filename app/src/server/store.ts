@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Message, Snapshot } from '../shared/types.js';
 import { giveFaces } from '../shared/avatars.js';
+import { taskUnread } from '../shared/unread.js';
 import { markOldProgress } from '../shared/progress.js';
 import { markOldQuiet } from '../shared/bot-threads.js';
 import { pickDataDir } from './data-move.js';
@@ -146,6 +147,12 @@ export class Store {
     if (!(this.data.migrated || []).includes('trim-resolved')) {
       trimResolved(this.data);
       this.data.migrated = [...(this.data.migrated || []), 'trim-resolved'];
+    }
+    // Jobs count every reply you haven't seen now (taskNew). Opening a job used to be noted only when it was Ready, so an
+    // old one would come up with a number for replies you read long ago: they start from now, or from its Ready mark.
+    if (!(this.data.migrated || []).includes('job-counts')) {
+      for (const t of this.data.tasks) t.seenAt = taskUnread(t) ? Math.max(t.seenAt!, t.readyAt! - 1) : now;
+      this.data.migrated = [...(this.data.migrated || []), 'job-counts'];
     }
     // Projects with large pre-library unsorted note piles (>10) move them into an indexed older-notes.md file once
     // so every turn stops paying thousands of tokens for them inline.

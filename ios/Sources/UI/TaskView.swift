@@ -240,6 +240,8 @@ struct TaskView: View {
                 if let t = store.task(id) { store.seen(task: t) }
             }
             .onChange(of: task.readyAt) { store.seen(task: task) }
+            // A reply that comes in while you look at the job is seen as it lands.
+            .onChange(of: store.index.task(id).new) { if store.onScreen == "t:" + id { store.seen(task: task) } }
     }
 
     /// The end of a finished task's thread: what it left behind. Files open in the viewer.
@@ -581,7 +583,7 @@ struct BackToLead: View {
     @MainActor static func news(_ store: AppStore, _ task: AgentTask) -> (count: Int, needs: Bool, shows: Bool) {
         let slice = store.index.project(task.projectId)
         let others = slice.ownTasks.filter { $0.id != task.id }
-        let count = slice.leadUnread + others.filter { Unread.task($0) }.count
+        let count = slice.leadUnread + others.reduce(0) { $0 + store.index.task($1.id).new }
         let needs = others.contains { $0.status == "needs" }
         return (count, needs, count > 0 || needs)
     }

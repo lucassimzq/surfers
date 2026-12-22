@@ -144,8 +144,8 @@ export function LimitStrip({ ctx, agent, onSwitch }: { ctx: Ctx; agent: AgentId;
   if (!usage || usageState(usage, now) !== 'limited' || !usage.limitedUntil) return null;
   return (
     <div className="composer-limit" role="status" data-limit-strip={agent}>
-      <span><b>{AGENTS[agent].label} limit reached</b> · Picks up at {resetLabel(usage.limitedUntil, now)}, or switch model.</span>
-      <button type="button" className="linkbtn" onClick={onSwitch}>Switch model</button>
+      <span><b>{AGENTS[agent].label} ran out.</b> This carries on by itself at {resetLabel(usage.limitedUntil, now)}.</span>
+      <button type="button" className="btn small quiet" onClick={onSwitch}>Use another AI</button>
     </div>
   );
 }

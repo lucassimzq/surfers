@@ -1358,14 +1358,14 @@ final class AppStore {
     }
 
     func seen(task: AgentTask) {
-        guard Unread.task(task), let api else { return }
+        guard index.task(task.id).new > 0 || Unread.task(task), let api else { return }
         Task { try? await api.send("POST", "/api/tasks/\(task.id)/seen") }
     }
 
-    /// Mark as read on a Home row: the crew member's chat and every finished task of its you haven't opened.
+    /// Mark as read on a Home row: the crew member's chat and every task of its with something new.
     func markRead(project: Project) {
         seen(project: project)
-        for t in index.project(project.id).ownTasks where Unread.task(t) { seen(task: t) }
+        for t in index.project(project.id).ownTasks { seen(task: t) }
     }
 
     /// Mark as read on a group's Home row: the group and its threads with something new.

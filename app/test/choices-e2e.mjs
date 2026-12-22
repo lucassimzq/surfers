@@ -174,7 +174,7 @@ try {
 
   // No Tasks pill (owner, 2026-12-19): the work is a card in the chat, and the pills keep their icons.
   await send('build a login page');
-  await page.locator('.wcard').first().waitFor();
+  await page.locator('.crew-chat .wrow').first().waitFor();
   assert.equal(await page.locator('.pills .pill[aria-label*="open task"]').count(), 0, 'no Tasks pill');
   assert.equal(await pill.locator('svg').count(), 1);
   await page.waitForTimeout(800);

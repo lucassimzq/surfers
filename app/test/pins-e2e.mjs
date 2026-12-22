@@ -216,11 +216,11 @@ try {
     const cs = (sel) => getComputedStyle(document.querySelector(sel));
     const root = getComputedStyle(document.querySelector('.side'));
     const probe = (v) => { const d = document.createElement('i'); d.style.color = `var(${v})`; document.querySelector('.side').append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
-    return { gap: cs('.side-scroll .plist').rowGap, line: cs('.side-scroll .prow:not(.has-new):not([aria-current]) .prow-line').color, when: cs('.side-scroll .prow:not(.has-new) .prow-when').color, ink3: probe('--ink3'), ink4: probe('--ink4'), ok: !!root };
+    return { gap: cs('.side-scroll .plist').rowGap, line: cs('.side-scroll .prow:not(.has-new):not([aria-current]) .prow-line').color, when: cs('.side-scroll .prow:not(.has-new) .prow-when').color, ink3: probe('--ink3'), ok: !!root };
   });
   assert.equal(calm.gap, '4px');
   assert.equal(calm.line, calm.ink3, 'the last line is ink3');
-  assert.equal(calm.when, calm.ink4, 'the time is ink4');
+  assert.equal(calm.when, calm.ink3, 'the time is ink3, dark enough to read at 11px');
 
   // ---- Folded sidebar: the list goes; the rail and the dock stay on one centre line. ----
   await page.keyboard.press(`${MOD}+\\`);

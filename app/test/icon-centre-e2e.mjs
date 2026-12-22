@@ -71,7 +71,7 @@ try {
   await until(async () => !(await get('/api/state')).projects?.find((p) => p.name === 'Art')?.leadBusy, 40000);
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   await box.waitFor();
-  await page.waitForFunction(() => /(%|Back at)/.test(document.querySelector('[data-usage-dock]')?.textContent || ''), null, { timeout: 30000 });
+  await page.locator('[data-model-usage-ring]').first().waitFor({ timeout: 30000 });
   await page.waitForTimeout(800);
 
   const esc = async () => { await page.keyboard.press('Escape'); await page.waitForTimeout(250); };
@@ -83,7 +83,6 @@ try {
     ['model menu', async () => { await page.locator('.main .composer [data-composer-model]').click(); await page.locator('.model-pop').waitFor(); }],
     ['model menu, all AIs', async () => { await page.locator('.model-pop [data-models-all]').click(); await page.locator('.model-pop [data-model-ai="claude"]').waitFor(); }],
     ['+ menu', async () => { await esc(); await page.locator('.main .composer [data-plus]').click(); await page.locator('.plus-pop').waitFor(); }],
-    ['usage dock', async () => { await esc(); await page.locator('[data-usage-dock]').click(); await page.locator('.usage-dock-pop').waitFor(); }],
     ['side panel', async () => {
       await esc();
       if (!(await page.locator('#side-panel.open').count())) await page.locator('.head-pill').first().click();

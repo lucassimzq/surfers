@@ -5,8 +5,8 @@ import { chatShape, plainSaid } from './crew-chat.js';
  * Unread badges: finished work you haven't looked at yet.
  * A lead (or bot) reply counts once per reply, even when it came in several text blocks. Progress notes and quiet
  * replies (a turn that only started tasks) don't count.
- * A task counts once it is Ready and you haven't opened it since.
- * "Needs you" is not counted: it has its own yellow dot.
+ * A job (a task of a project) counts every reply, form and question you haven't seen (taskNew), whatever its status.
+ * Its yellow dot still says that it needs you; the number says how much is new.
  */
 export function leadUnread(p: Project, messages: Message[]): number {
   const seen = p.seenAt ?? Infinity;
@@ -35,13 +35,41 @@ export function taskUnread(t: Task): boolean {
 }
 
 /**
- * Its finished tasks that count on its row. A bot's work for a group thread counts in the group (its thread's
+ * How much is new in a job since you last opened it (owner's pick, 2026-12-22): each finished reply counts once, even in
+ * several text blocks, and so does each form it opened. Progress notes never count, and while its turn runs, what it
+ * wrote this turn waits until the turn ends (it may still turn out to be a note). A question, or turning Ready, counts
+ * as one when no reply says so already. messages: its own, or any list with them in it.
+ */
+export function taskNew(t: Task, messages: Message[]): number {
+  if (t.status === 'done' || t.quiet) return 0;
+  const seen = t.seenAt ?? Infinity;
+  let from = Infinity;
+  if (t.busy) for (const m of messages) if (m.taskId === t.id && m.run?.live) from = Math.min(from, m.run.startedAt);
+  let n = 0;
+  let speaking = false;
+  for (const m of messages) {
+    if (m.taskId !== t.id || m.progress || m.quiet) continue;
+    if (m.role === 'form' && m.form?.status === 'open') {
+      if (m.at > seen) n++;
+      speaking = false;
+    } else if (m.role === 'assistant') {
+      if (m.at <= seen || m.at >= from) continue;
+      if (!speaking) n++;
+      speaking = true;
+    } else if (m.role === 'user' || m.role === 'run') speaking = false;
+  }
+  const asks = t.status === 'needs' && t.updatedAt > seen;
+  return Math.max(n, asks || taskUnread(t) ? 1 : 0);
+}
+
+/**
+ * What is new in its jobs, for its row. A bot's work for a group thread counts in the group (its thread's
  * replies), not on the bot. A plain chat (a crew with no repo) has no task to open: what its work said counts as a
  * reply (leadUnread), so its tasks never do, or their "1" would stay with nothing that clears it.
  */
-export function rowTasksUnread(p: Project, tasks: Task[]): number {
+export function rowTasksUnread(p: Project, tasks: Task[], newIn: (t: Task) => number): number {
   if (chatShape(p) === 'plain') return 0;
-  return tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t)).length;
+  return tasks.reduce((n, t) => n + (t.projectId === p.id && !t.threadId ? newIn(t) : 0), 0);
 }
 
 /**
@@ -53,9 +81,9 @@ export function chatSeesTasks(p: Project, tasks: Task[]): Task[] {
   return tasks.filter((t) => t.projectId === p.id && !t.threadId && taskUnread(t));
 }
 
-/** Everything new in one project or bot: lead replies plus finished tasks. */
+/** Everything new in one project or bot: lead replies plus what is new in its jobs. */
 export function projectUnread(p: Project, snap: Pick<Snapshot, 'messages' | 'tasks'>): number {
-  return leadUnread(p, snap.messages) + rowTasksUnread(p, snap.tasks);
+  return leadUnread(p, snap.messages) + rowTasksUnread(p, snap.tasks, (t) => taskNew(t, snap.messages));
 }
 
 /** The Mac Dock count: everything new across all projects and bots. */

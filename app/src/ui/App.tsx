@@ -7,7 +7,7 @@ import { showInSidebar } from '../shared/active-chats';
 import { api, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
-import { Icon, RowPin, StatusIcon, when } from './ui';
+import { Badge, Icon, JobMark, RowPin, when } from './ui';
 import { AppAvatar, ProjectAvatar } from './avatar';
 import { Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
@@ -28,14 +28,14 @@ import { RESOLVED_SHOWN, SPACES, SPACE_LABEL, projectJobs, resolvedJobs, spaceOf
 import { recall, remember } from './storage';
 import { Foam, PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
-import { AccountSwitcher, AddRemoteAccountDialog, RemoteFooterStrip, RemoteOfflineScreen, localAccountLabel, resolveRemoteStatus, useRemoteAccounts, type RemoteLoadError } from './remote-accounts';
+import { AccountSwitcher, AddRemoteAccountDialog, RemoteOfflineScreen, localAccountLabel, resolveRemoteStatus, useRemoteAccounts, type RemoteLoadError } from './remote-accounts';
 import { SetupRing, SetupScreen } from './setup';
 import { showSetupScreen } from '../shared/setup';
-import { chatSeesTasks, leadUnread, rowTasksUnread, taskUnread } from '../shared/unread';
+import { chatSeesTasks, leadUnread, rowTasksUnread, taskNew } from '../shared/unread';
 import { chatShape, plainTask } from '../shared/crew-chat';
 import { threadStatus, usingComputer } from '../shared/groups';
 import { useComputerExpiry } from './threads';
-import { leadMessages } from './msg-index';
+import { leadMessages, taskMessages } from './msg-index';
 import { perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
@@ -125,18 +125,16 @@ const EMPTY_SNAP: Snapshot = {
 const OPENED_KEY = 'surfers-opened';
 const SIDE_W_KEY = 'surfers-side-w';
 const SIDE_FOLD_KEY = 'surfers-side-collapsed';
-const SIDE_DEFAULT_W = 260;
-// Crews and Projects are picked on the sidebar's left edge. Unfolded, that edge is SIDE_EDGE_W wide and holds a mini
-// capsule that grows into the two buttons when pointed at (owner's pick 2026-12-21). Folded, the list (SIDE_MIN_W to
-// SIDE_MAX_W wide) goes and the edge is a SIDE_RAIL_W rail: 16 + the traffic lights (60) + 16, so the lights sit
-// centred over its buttons. See .rail in styles.css.
-const SIDE_RAIL_W = 92;
-const SIDE_EDGE_W = 24;
-const sideTotal = (collapsed: boolean, list: number) => (collapsed ? SIDE_RAIL_W : SIDE_EDGE_W + list);
-const SIDE_MIN_W = 200;
-const SIDE_MAX_W = 380;
-// Dragging the list narrower than this folds it; dragging the folded edge out past SIDE_SNAP_EXPAND brings it back.
-const SIDE_SNAP_COLLAPSE = 150;
+// The sidebar is one column (owner's pick, 2026-12-22): Crews and Projects are picked in its top row, right after the
+// traffic lights. Folded, it is a SIDE_RAIL_W rail: 20 + the traffic lights (60) + 20, with that switch, the account and
+// Settings on one centre line under them. SIDE_MIN_W fits the lights, the switch, Search and New.
+const SIDE_DEFAULT_W = 284;
+const SIDE_RAIL_W = 100;
+const sideTotal = (collapsed: boolean, w: number) => (collapsed ? SIDE_RAIL_W : w);
+const SIDE_MIN_W = 272;
+const SIDE_MAX_W = 404;
+// Dragging the sidebar narrower than this folds it; dragging the folded edge out past SIDE_SNAP_EXPAND brings it back.
+const SIDE_SNAP_COLLAPSE = 190;
 const SIDE_SNAP_EXPAND = 36;
 const SPACE_KEY = 'surfers-space';
 const SPACE_LAST_KEY = 'surfers-space-last';
@@ -186,7 +184,7 @@ export function App() {
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: panelPlace(recall('surfers-panel-tab')) }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
-  // The list beside the rail: drag its edge to resize it (200–380px), drag it under 150px or press ⌘\ to fold it away.
+  // The sidebar: drag its edge to resize it (272–404px), drag it under 190px or press ⌘\ to fold it to a rail.
   const appRef = useRef<HTMLDivElement>(null);
   // The sidebar list's scroll bar width, as --sbw on the list's column: its two blocks (Pinned and the list) give that room
   // up from the column's right padding (styles.css), so their rows line up whether or not either one scrolls.
@@ -195,7 +193,7 @@ export function App() {
   }, []);
   const [sideW, setSideW] = useState<number>(() => {
     const saved = Number(recall(SIDE_W_KEY));
-    return saved >= SIDE_MIN_W && saved <= SIDE_MAX_W ? Math.round(saved) : SIDE_DEFAULT_W;
+    return saved > 0 ? clampSideW(saved) : SIDE_DEFAULT_W;
   });
   const [sideCollapsed, setSideCollapsed] = useState<boolean>(() => recall(SIDE_FOLD_KEY) === '1');
   const [sideDragging, setSideDragging] = useState(false);
@@ -655,7 +653,7 @@ export function App() {
     else delete opened.current[at];
     remember(OPENED_KEY, JSON.stringify(opened.current));
   }, [gid, pid, threadId, taskId]);
-  // The rail follows what opens: a different chat, or the same crew moving between spaces (it got or lost its repo).
+  // The switch follows what opens: a different chat, or the same crew moving between spaces (it got or lost its repo).
   // Not every change inside the open chat, so a space you went to look at stays on screen while it is empty.
   const openSpace: Space | null = !snap ? null : group ? 'crews' : project ? spaceOf(project) : null;
   const openAt = group ? group.id : project?.id;
@@ -846,6 +844,11 @@ export function App() {
   // The same list seen at the same time gives the same count: worked out once per list, not on every redraw.
   const unreadOf = (p: Project) => perList(leadMessages(snap!.messages, p.id), `unread:${p.seenAt}:${!!p.leadBusy}`, () => leadUnread(p, leadMessages(snap!.messages, p.id)));
   const leadNew = project && snap ? unreadOf(project) : 0;
+  // What is new in a job since you last opened it (shared/unread.ts taskNew).
+  const jobNew = (t: Task) => {
+    const mine = taskMessages(snap!.messages, t.id);
+    return perList(mine, `new:${t.id}:${t.seenAt}:${t.status}:${t.readyAt}:${t.busy}:${t.updatedAt}`, () => taskNew(t, mine));
+  };
   // A plain chat's finished tasks: looking at the chat sees them (it is where their work shows).
   const chatTasksNew = project && snap ? chatSeesTasks(project, snap.tasks).length : 0;
   // The "N new" line marks where unread replies start. It is set when you arrive at a chat, not for replies that come in while you watch.
@@ -868,7 +871,7 @@ export function App() {
   useEffect(() => {
     if (!snap || !looking || !taskId) return;
     const t = snap.tasks.find((x) => x.id === taskId);
-    if (t && taskUnread(t)) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
+    if (t && jobNew(t)) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
   }, [snap, looking, taskId]);
   // Coming back to the window checks open pull requests now (one may have merged meanwhile), at most every 15 seconds.
   const prsChecked = useRef(0);
@@ -1173,9 +1176,9 @@ export function App() {
       onKeyDown={delKey(() => deleteTask(ctx, t))}
       tabIndex={leaving ? -1 : undefined}
     >
-      <StatusIcon status={t.status} />
+      <JobMark t={t} usage={snapNow.usage} />
       <span className="srow-name" data-cut="">{t.title}</span>
-      {taskUnread(t) && taskId !== t.id && <span className="nb" aria-label="1 new">1</span>}
+      {jobNew(t) > 0 && !(taskId === t.id && looking) && <Badge n={jobNew(t)} />}
     </button>
   );
 
@@ -1217,7 +1220,7 @@ export function App() {
   };
   // A crew's row in Crews, and what the rail counts as new: the open chat counts its own new replies only.
   // A plain chat (no repo) has no task to open, so its tasks never count here (rowTasksUnread).
-  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snapNow.tasks));
+  const rowNew = (p: Project, open: boolean) => (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p) + rowTasksUnread(p, snapNow.tasks, jobNew));
   // Marked unread by you: shows until you open it again. On the open row it shows too, so the mark is seen to land.
   const marked = (x: { unread?: boolean }, _open: boolean) => !!x.unread;
   const head = (p: Project, open: boolean) => {
@@ -1382,7 +1385,8 @@ export function App() {
   );
 
   // A project in the Projects list (owner's pick 2026-12-20): its name is a heading you can fold, and its jobs sit
-  // under it, one line each. The name opens the project's own chat, where new jobs start.
+  // under it, one line each, with how much is new in each (2026-12-22). The name opens the project's own chat, where new
+  // jobs start. The fold shows at the row's end when you point at it (or ← and →); folded, the row counts for its jobs.
   const toggleFold = (id: string) => setFolded((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
   const projectBlock = (p: Project) => {
     const open = !group && project?.id === p.id;
@@ -1393,7 +1397,7 @@ export function App() {
     const shownResolved = !showing ? [] : showing === 'all' ? resolved : resolved.slice(0, RESOLVED_SHOWN);
     // Its jobs carry their own badges and dots, so the heading counts its chat's replies only. Folded, the jobs are
     // out of sight, so the heading speaks for them too.
-    const fresh = (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p)) + (isFolded ? rowTasksUnread(p, snapNow.tasks) : 0);
+    const fresh = (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p)) + (isFolded ? rowTasksUnread(p, snapNow.tasks, jobNew) : 0);
     const needNow = isFolded ? needs(p) : leadNeeds(p);
     const RowTag = (renaming === p.id ? 'div' : 'button') as 'button';
     const foldKey = (e: React.KeyboardEvent) => {
@@ -1409,20 +1413,7 @@ export function App() {
           aria-current={open && (!focusTask || isFolded) ? 'page' : undefined}
           {...(renaming === p.id ? {} : { onClick: () => pick(p, null), onContextMenu: onMenu(() => projectMenu(p, open)), onKeyDown: foldKey })}
         >
-          <span
-            className="proj-fold"
-            aria-hidden="true"
-            data-tip={isFolded ? 'Show jobs' : 'Hide jobs'}
-            onClick={(e) => {
-              // The heading under it must not open.
-              e.preventDefault();
-              e.stopPropagation();
-              toggleFold(p.id);
-            }}
-          >
-            <Icon name={isFolded ? 'fwd' : 'chev'} size={14} />
-          </span>
-          <ProjectAvatar project={p} size={24} running={busy(p)} />
+          <ProjectAvatar project={p} size={24} running={isFolded && busy(p)} />
           <span className="proj-name">
             {renaming === p.id ? (
               <RenameField
@@ -1437,12 +1428,26 @@ export function App() {
             )}
             {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
           </span>
-          {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
+          {isFolded && jobs.length > 0 && <span className="proj-count">{jobs.length === 1 ? '1 job' : `${jobs.length} jobs`}</span>}
           {needNow && <span className="dot" aria-label="Needs you" />}
-          {isFolded && jobs.length > 0 && <span className="proj-count" aria-label={jobs.length === 1 ? '1 open job' : `${jobs.length} open jobs`}>{jobs.length}</span>}
+          {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
+          <span
+            className="proj-fold"
+            aria-hidden="true"
+            data-tip={isFolded ? 'Show jobs' : 'Hide jobs'}
+            onClick={(e) => {
+              // The heading under it must not open.
+              e.preventDefault();
+              e.stopPropagation();
+              toggleFold(p.id);
+            }}
+          >
+            <Icon name={isFolded ? 'fwd' : 'chev'} size={16} />
+          </span>
         </RowTag>
         {!isFolded && <JobRows label={'Jobs of ' + p.name} kids={jobs} row={jobRow} />}
-        {!isFolded && resolved.length > 0 && (
+        {/* Resolved jobs only under the project you are in: a line per project said nothing you act on. */}
+        {!isFolded && open && resolved.length > 0 && (
           <div className="subs" aria-label={'Resolved jobs of ' + p.name}>
             <button
               type="button"
@@ -1456,10 +1461,8 @@ export function App() {
                 })
               }
             >
-              <StatusIcon status="done" />
-              <span className="srow-name">Resolved</span>
-              <span className="proj-count">{resolved.length}</span>
-              <Icon name={showing ? 'chev' : 'fwd'} size={12} />
+              <span className="srow-name">{resolved.length} resolved</span>
+              <Icon name={showing ? 'chev' : 'fwd'} size={16} />
             </button>
             {shownResolved.map((t) => jobRow(t))}
             {showing === 'some' && resolved.length > RESOLVED_SHOWN && (
@@ -1487,13 +1490,19 @@ export function App() {
     <div className="side-foot">
       <SideDock
         ctx={ctx}
-        top={
-          activeRemote ? (
-            <RemoteFooterStrip
-              account={activeRemote}
-              status={remoteStatus || 'offline'}
-              onPickHost={(hostId) =>
-                void localApi('PATCH', `/api/remote-accounts/${activeRemote.id}`, { pickedHostId: hostId })
+        top={activeRemote ? null : <SetupRing ctx={ctx} relay={relayView} />}
+        account={
+          remoteAccounts.length > 0 && (
+            <AccountSwitcher
+              accounts={remoteAccounts}
+              activeId={activeRemoteId}
+              activeStatus={remoteStatus}
+              localLabel={localLabel}
+              localNeeds={localStats.current.needs}
+              localWorking={localStats.current.working}
+              onPick={switchAccount}
+              onPickHost={(id, hostId) =>
+                void localApi('PATCH', `/api/remote-accounts/${id}`, { pickedHostId: hostId })
                   .then(() => {
                     setRemoteErr(null);
                     setRemoteOffline(false);
@@ -1505,28 +1514,12 @@ export function App() {
                   .catch((e) => showToast((e as Error).message, { error: true }))
               }
             />
-          ) : (
-            <SetupRing ctx={ctx} relay={relayView} />
           )
         }
         down={down}
         onSettings={() => setModal('settings')}
-        onOpenGroup={(g, th) => pickGroup(g, th)}
-        onOpenProject={(p, tId) => pick(p, tId)}
       />
     </div>
-  );
-  const accountSwitcher = (collapsed: boolean) => (
-    <AccountSwitcher
-      accounts={remoteAccounts}
-      activeId={activeRemoteId}
-      activeStatus={remoteStatus}
-      localLabel={localLabel}
-      localNeeds={localStats.current.needs}
-      localWorking={localStats.current.working}
-      collapsed={collapsed}
-      onPick={switchAccount}
-    />
   );
   const newMenu = (): MenuItem[] => {
     const more: MenuItem[] = hiddenHere.length
@@ -1544,42 +1537,35 @@ export function App() {
       style={{ '--side-w': sideTotal(sideCollapsed, sideW) + 'px' } as React.CSSProperties}
     >
       <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
-        {/* Crews and Projects: a mini capsule on the edge that grows into these two buttons when pointed at, and a plain rail of them when the list is folded. */}
-        <div className="rail" data-space={space}>
-          <div className="rail-top" data-tauri-drag-region={drag('deep')} />
-          <div className="rail-tabs" role="group" aria-label="Crews and Projects">
-            {SPACES.map((s) => {
-              const on = space === s;
-              const mark = on ? null : spaceMark(s);
-              const says = mark?.waiting ? ` · ${mark.waiting === 1 ? '1 needs you' : mark.waiting + ' need you'}` : mark?.fresh ? ` · ${mark.fresh} new` : '';
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  className="rail-btn"
-                  aria-pressed={on}
-                  aria-label={SPACE_LABEL[s] + says}
-                  data-tip={SPACE_LABEL[s] + says}
-                  data-tip-pos="right"
-                  data-space={s}
-                  data-mark={mark?.waiting ? 'waiting' : mark?.fresh ? 'fresh' : undefined}
-                  disabled={remoteNotLive}
-                  onClick={() => goSpace(s)}
-                >
-                  <Icon name={s === 'crews' ? 'message-square' : 'git-branch'} size={20} />
-                  {mark?.waiting ? <span className="rail-dot" aria-hidden="true" /> : mark?.fresh ? <span className="rail-nb" aria-hidden="true">{mark.fresh > 99 ? '99+' : mark.fresh}</span> : null}
-                </button>
-              );
-            })}
-          </div>
-          {sideCollapsed && accountSwitcher(true)}
+        {/* Crews and Projects, in the top row right after the traffic lights; folded, the same switch stands on end under
+            them. One element, placed by CSS, so it moves live while you drag the edge. */}
+        <div className="rail-tabs" data-space={space} role="group" aria-label="Crews and Projects">
+          {SPACES.map((s) => {
+            const on = space === s;
+            const mark = on ? null : spaceMark(s);
+            const says = !mark ? '' : (mark.fresh ? ` · ${mark.fresh} new` : '') + (mark.waiting ? ` · ${mark.waiting === 1 ? '1 needs you' : mark.waiting + ' need you'}` : '');
+            return (
+              <button
+                key={s}
+                type="button"
+                className="rail-btn"
+                aria-pressed={on}
+                aria-label={SPACE_LABEL[s] + says}
+                data-tip={SPACE_LABEL[s] + says}
+                data-space={s}
+                data-mark={mark?.fresh ? 'fresh' : mark?.waiting ? 'waiting' : undefined}
+                disabled={remoteNotLive}
+                onClick={() => goSpace(s)}
+              >
+                <Icon name={s === 'crews' ? 'message-square' : 'git-branch'} size={16} />
+                {mark?.fresh ? <span className="rail-nb" aria-hidden="true">{mark.fresh > 99 ? '99+' : mark.fresh}</span> : mark?.waiting ? <span className="rail-dot" aria-hidden="true" /> : null}
+              </button>
+            );
+          })}
         </div>
-        {/* The list. ⌘\ or a drag folds it away; the rail and the dock stay. */}
+        {/* The list. ⌘\ or a drag folds it away; the switch and the dock stay. */}
         <div className="side-col">
           <div className="side-bar" data-tauri-drag-region={drag('deep')}>
-            {!sideCollapsed && accountSwitcher(false)}
-            <span className="side-title">{SPACE_LABEL[space]}</span>
-            <span className="side-bar-sp" />
             <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} disabled={remoteNotLive} onClick={() => setPalette(true)}>
               <Icon name="search" />
             </button>
@@ -1638,7 +1624,7 @@ export function App() {
         aria-label={`Resize sidebar. Drag to resize, drag left to fold the list away, double-click to reset, or press ${shortcut('⌘\\')}`}
         aria-valuenow={sideTotal(sideCollapsed, sideW)}
         aria-valuemin={SIDE_RAIL_W}
-        aria-valuemax={SIDE_EDGE_W + SIDE_MAX_W}
+        aria-valuemax={SIDE_MAX_W}
         tabIndex={0}
         onPointerDown={startSideResize}
         onDoubleClick={() => {
@@ -1662,7 +1648,7 @@ export function App() {
       {remoteNotLive && activeRemote && remoteStatus === 'loading' ? (
         <main className="main ra-loading" data-remote-state="loading">
           <div className="welcome ra-loading-box" style={{ height: '100%', maxWidth: 'none' }}>
-            <PaddleOut lines={[`Connecting to ${activeRemote.host?.name || activeRemote.label}`]} />
+            <PaddleOut line={`Connecting to ${activeRemote.host?.name || activeRemote.label}`} />
             <button type="button" className="btn small quiet" onClick={() => switchAccount(null)}>Back to {localLabel}</button>
           </div>
         </main>
@@ -1999,15 +1985,6 @@ function RenameField({ name, onDone }: { name: string; onDone: (name: string | n
         if (e.key === 'Escape') finish(false);
       }}
     />
-  );
-}
-
-/** The unread count on a row. Neutral ink, because yellow only means "needs you". */
-function Badge({ n }: { n: number }) {
-  return (
-    <span key={n} className="nb" aria-label={n === 1 ? '1 new' : n + ' new'}>
-      {n > 99 ? '99+' : n}
-    </span>
   );
 }
 

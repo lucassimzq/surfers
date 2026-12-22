@@ -310,7 +310,7 @@ struct BoardCard: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Mark \(task.title) as resolved")
                 }
-                if Unread.task(task) { UnreadBadge(count: 1) }
+                if store.index.task(task.id).new > 0 { UnreadBadge(count: store.index.task(task.id).new) }
             }
         }
         .padding(.horizontal, 14)

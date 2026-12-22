@@ -230,7 +230,11 @@ describe('PlanUsageWatch', () => {
       antigravity: async () => fromAntigravity({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 0.8 }] }] } } }),
     });
     const told: string[] = [];
-    watch.notify = (title) => told.push(title);
+    const bodies: string[] = [];
+    watch.notify = (title, body) => (told.push(title), bodies.push(body));
+    // Two jobs run on Claude; the ones on another AI, over, or waiting on you don't wait for its reset.
+    const job = (id: string, more: object) => ({ id, projectId: 'p', title: id, status: 'working', ...more }) as never;
+    store.data.tasks.push(job('a', { agent: 'claude' }), job('b', {}), job('c', { agent: 'codex' }), job('d', { agent: 'claude', status: 'ready' }), job('e', { agent: 'claude', question: { id: 'q' } }));
     await watch.refreshAll(true);
     expect(store.data.usage?.claude).toBeUndefined();
     expect(store.data.usage?.codex?.session?.pct).toBe(5);
@@ -241,7 +245,8 @@ describe('PlanUsageWatch', () => {
     expect(watch.limited('codex')).toBeUndefined();
     await watch.refresh('claude', true);
     expect(watch.limited('claude')).toBeUndefined();
-    expect(told).toEqual(['Claude limit reached', 'Claude limit reset']);
+    expect(told).toEqual(['Claude ran out', 'Claude is back']);
+    expect(bodies[0]).toMatch(/^2 jobs wait until .+, then carry on by themselves\.$/);
     watch.stop();
     store.close();
   });

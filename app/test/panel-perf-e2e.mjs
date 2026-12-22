@@ -104,7 +104,8 @@ try {
   await page.locator('.task-card, .wrow').first().waitFor();
   await page.waitForTimeout(1200);
   // The server sends a change or two in the first seconds (the project's folder looked at): a new state renders the
-  // chat, which is not the panel's doing. Measure once the state has been quiet for 2 s.
+  // chat, which is not the panel's doing. Measure once the state has been quiet for 2 s;
+  // the server's own update every 15 s can still land in a slide, so `slide` leaves its redraw out.
   for (let i = 0; i < 40 && Date.now() - lastState < 2000; i++) await page.waitForTimeout(250);
   console.log(`quiet ${Date.now() - lastState} ms after the last state, ${states} states so far`);
   if (process.env.CSS) await page.addStyleTag({ content: process.env.CSS }); // for trying things out
@@ -112,7 +113,12 @@ try {
   const sc = page.locator('[aria-label="Chat"] .scroll').first();
 
   // One slide: click the pill, then record every frame for a while. The first delta is the click to the first frame.
-  const slide = (label) => page.evaluate(async (label) => {
+  const slide = async (label) => {
+    const before = states;
+    const r = await slideOnce(label);
+    return { ...r, renders: Math.max(0, r.renders - (states - before)) };
+  };
+  const slideOnce = (label) => page.evaluate(async (label) => {
     const el = document.querySelector('[aria-label="Chat"] .scroll');
     const top = el.getBoundingClientRect().top;
     const rows = [...el.firstElementChild.children];

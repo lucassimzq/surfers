@@ -167,9 +167,9 @@ try {
   await workPage.locator('.backdrop').waitFor({ state: 'detached', timeout: 5_000 });
   const waitNum = (await workPage.locator('.au-match').innerText()).trim();
   ok(/^\d\d$/.test(waitNum), `Personal shows Waiting for Allow with 2-digit number (${waitNum})`);
-  ok((await workPage.locator('[data-remote-strip="waiting"]').innerText()).includes('Waiting for Allow'), 'footer strip says Waiting for Allow (not Live)');
+  ok((await workPage.locator('[data-account-line="waiting"]').innerText()).includes('Waiting for Allow'), 'account line says Waiting for Allow (not Live)');
   ok(!(await workPage.locator('.side-scroll').innerText()).includes('Add a crew member'), 'sidebar does not show empty-crew text while waiting');
-  ok((await workPage.locator('.ra-pill .ra-ydot').count()) === 0, 'switcher pill has no contradictory yellow dot next to Personal');
+  ok((await workPage.locator('.me-btn .ra-rail-dot').count()) === 0, 'switcher pill has no contradictory yellow dot next to Personal');
   await shot('1-waiting', workPage);
 
   // Also check dark theme in waiting state.
@@ -198,8 +198,8 @@ try {
   await workPage.locator('[data-account-switcher]').first().click();
   await workPage.locator('[data-switch-account]').nth(1).click();
   await workPage.locator('.side-scroll').getByText('Home Crew').waitFor({ timeout: 15_000 });
-  await workPage.locator('[data-remote-strip="live"]').waitFor({ timeout: 15_000 });
-  ok((await workPage.locator('[data-remote-strip="live"]').innerText()).includes('Remote · Live'), 'Personal loaded Home Crew and footer says Remote · Live');
+  await workPage.locator('[data-account-line="live"]').waitFor({ timeout: 15_000 });
+  ok((await workPage.locator('[data-account-line="live"]').innerText()).includes(' · Live'), 'Personal loaded Home Crew and account line says  · Live');
   await workPage.waitForTimeout(250);
   await shot('2-live', workPage);
   await checkIcons('live light', workPage);
@@ -217,15 +217,15 @@ try {
     await workPage.locator('[data-account-switcher]').first().click();
     await workPage.locator('[data-switch-account]').nth(1).click();
     await workPage.locator('.side-scroll').getByText('Home Crew').waitFor({ timeout: 10_000 });
-    await workPage.locator('[data-remote-strip="live"]').waitFor({ timeout: 10_000 });
+    await workPage.locator('[data-account-line="live"]').waitFor({ timeout: 10_000 });
     ok(true, `round-trip ${i}: Personal reloaded cleanly`);
   }
 
   // 4. Personal Mac goes offline -> Work shows Offline screen, never "Remote · Live" or empty-crew text, Back to Work is instant.
   await personal.stop();
   await workPage.locator('[data-remote-state="offline"]').waitFor({ timeout: 15_000 });
-  ok((await workPage.locator('[data-remote-strip="offline"]').count()) === 1, 'footer strip reflects offline state');
-  ok(!(await workPage.locator('[data-remote-strip]').innerText()).includes('Live'), 'footer strip never says Live while offline');
+  ok((await workPage.locator('[data-account-line="offline"]').count()) === 1, 'account line reflects offline state');
+  ok(!(await workPage.locator('[data-account-line]').innerText()).includes('Live'), 'account line never says Live while offline');
   ok(!(await workPage.locator('.side-scroll').innerText()).includes('Add a crew member'), 'sidebar hides empty-crew text while offline');
   await shot('3-offline', workPage);
   await workPage.getByRole('button', { name: /^Back to / }).click();
@@ -244,7 +244,7 @@ try {
   await workPage.locator('[data-account-switcher]').first().click();
   await workPage.locator('[data-switch-account]').nth(1).click();
   await workPage.locator('[data-remote-state="too_old"]').waitFor({ timeout: 10_000 });
-  ok((await workPage.locator('[data-remote-strip="too_old"]').innerText()).includes('Update needed'), 'footer strip says Update needed for 0.1.0 host');
+  ok((await workPage.locator('[data-account-line="too_old"]').innerText()).includes('Update needed'), 'account line says Update needed for 0.1.0 host');
   ok((await workPage.locator('[data-remote-state="too_old"]').innerText()).includes('0.1.0'), 'main pane tells user to update 0.1.0 host');
   await workPage.waitForTimeout(250);
   await shot('4-too-old', workPage);
@@ -266,7 +266,7 @@ try {
   await workPage.locator('[data-remote-state="loading"]').waitFor({ timeout: 5_000 });
   ok((await workPage.locator('.side-scroll .foam').count()) === 1, 'sidebar shows Foam skeleton while loading (not empty-crew text)');
   ok(!(await workPage.locator('.side-scroll').innerText()).includes('Add a crew member'), 'empty-crew text never shows while loading');
-  ok((await workPage.locator('[data-remote-strip="loading"]').innerText()).includes('Connecting'), 'footer says Connecting… (never Remote · Live before data arrives)');
+  ok((await workPage.locator('[data-account-line="loading"]').innerText()).includes('Connecting'), 'account line says Connecting… (never Remote · Live before data arrives)');
   await workPage.waitForTimeout(700);
   await shot('5-loading', workPage);
 
@@ -279,7 +279,7 @@ try {
   await workPage.locator('[data-switch-account]').nth(1).click();
   await workPage.locator('[data-remote-state="loading"]').waitFor({ timeout: 5_000 });
   await workPage.locator('[data-remote-state="error"]').waitFor({ timeout: 22_000 });
-  ok((await workPage.locator('[data-remote-strip="error"]').innerText()).includes('Not answering'), 'footer says Not answering after timeout');
+  ok((await workPage.locator('[data-account-line="error"]').innerText()).includes('Not answering'), 'account line says Not answering after timeout');
   ok((await workPage.locator('[data-remote-state="error"]').getByRole('button', { name: 'Try again' }).count()) === 1, 'timeout screen offers Try again');
   ok((await workPage.locator('[data-remote-state="error"]').getByRole('button', { name: /^Back to / }).count()) === 1, 'timeout screen offers Back to Work');
   await shot('6-timeout', workPage);

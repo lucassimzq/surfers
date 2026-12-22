@@ -1,6 +1,7 @@
 // Fails when app/src/ui/styles.css drifts off the design scale.
 // Type: 11, 12, 13, 14, 15, 16, 18, 19, 24, 34 (DESIGN.md, plus the badge, answer line, document title and welcome sizes).
 // Radius: 0, 10, 12, 14, 16, 18, 20, 22, 999, or 50% (DESIGN.md's eight corners; 0 and 50% are square and circle).
+// Weight: 400, 500, 600 (three are enough to tell a title from a line; in-betweens like 540 and 580 read as mistakes).
 // Hex colours belong in the token block above "end style tokens".
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,6 +24,8 @@ const seenFonts = new Set();
 for (const m of body.matchAll(/font-size:\s*([0-9.]+)px/g)) seenFonts.add(Number(m[1]));
 for (const m of body.matchAll(/(^|[^-\w])font:\s*([^;{}]*?)([0-9.]+)px/g)) seenFonts.add(Number(m[3]));
 for (const n of seenFonts) if (!fonts.has(n)) problems.push(`font size ${n}px is outside the scale`);
+
+for (const n of new Set([...body.matchAll(/font-weight:\s*(\d+)/g)].map((m) => Number(m[1])))) if (![400, 500, 600].includes(n)) problems.push(`font weight ${n} is not 400, 500 or 600`);
 
 const seenRadii = new Set();
 for (const m of body.matchAll(/border(?:-[a-z]+)*-radius:\s*([^;]+);/g)) {
