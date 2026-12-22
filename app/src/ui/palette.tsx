@@ -7,6 +7,7 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { panelTabs, type PanelTab } from './frame';
+import { chatShape } from '../shared/crew-chat';
 import { GroupFace } from './groups';
 import { AgentMark, connectAgent, useAgents } from './agents';
 import { Icon, StatusIcon, when } from './ui';
@@ -78,9 +79,8 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
         });
       }
       const goTab: Record<PanelTab, { label: string; words: string; icon: string }> = {
-        details: { label: 'Crew member settings', words: 'open view tab details', icon: 'settings' },
-        board: { label: 'Board', words: 'open view tab tasks', icon: 'board' },
-        computer: { label: 'Computer', words: 'open view tab sandbox browser', icon: 'screen' },
+        computer: { label: 'Computer', words: 'open view panel sandbox browser screen routines', icon: 'screen' },
+        details: { label: project && chatShape(project) === 'work' ? 'Project settings' : 'Crew member settings', words: 'open view panel setup details settings folders memory usage', icon: 'settings' },
       };
       out.push({ id: 'view-chat', group: 'Go to', label: 'Chat', words: 'open view tab', icon: <Icon name="chat" size={16} />, run: () => onView('chat') });
       for (const t of panelTabs(project || undefined)) {
@@ -116,7 +116,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     key('details', 'Open or close Details', keys('⌘I'), 'side panel crew member group settings info', () => press('i', 'KeyI', document.body));
     if (project) {
       const n = panelTabs(project).length;
-      key('tabs', 'Side panel tabs, in order', `${keys('⌥⌘1')} – ${keys('⌥⌘' + n)}`, 'details board computer panel switch', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true, [cmdKey]: true, bubbles: true }))));
+      key('tabs', 'Side panel: computer, then setup', `${keys('⌥⌘1')} – ${keys('⌥⌘' + n)}`, 'details setup computer panel switch', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Digit1', altKey: true, [cmdKey]: true, bubbles: true }))));
     }
     key('attach', 'Attach files', keys('⌘U'), 'upload file image paperclip', () => press('u', 'KeyU'));
     key('again', 'Open Find, then step to the next or previous match', `${keys('⌘G')} · ${keys('⇧⌘G')}`, 'search step result', () => press('f', 'KeyF'));
@@ -239,7 +239,7 @@ function findThings(ctx: Ctx, words: string[], onOpen: (p: Project, at?: OpenAt)
     const g = groups.find((y) => y.id === x.id);
     const p = byId.get(x.id);
     if (g) out.push({ id: 'g-' + g.id, group: 'Pinned', label: g.name, hay: '', hint: `${g.members.length} crew`, icon: <GroupFace ctx={ctx} group={g} size={20} />, run: () => onOpenGroup(g) });
-    else if (p) out.push({ id: 'p-' + p.id, group: 'Pinned', label: p.name, hay: '', hint: 'Direct chat', icon: <ProjectAvatar project={p} size={20} />, run: () => onOpen(p) });
+    else if (p) out.push({ id: 'p-' + p.id, group: 'Pinned', label: p.name, hay: '', hint: chatShape(p) === 'work' ? 'Project' : 'Direct chat', icon: <ProjectAvatar project={p} size={20} />, run: () => onOpen(p) });
   }
   const unpinned = <T extends { pinnedAt?: number }>(list: T[]) => (words.length ? list : list.filter((x) => !x.pinnedAt));
   const recentGroups = unpinned([...groups].sort((a, b) => b.lastActivity - a.lastActivity));
@@ -257,7 +257,8 @@ function findThings(ctx: Ctx, words: string[], onOpen: (p: Project, at?: OpenAt)
   const recent = unpinned([...projects].sort((a, b) => b.lastActivity - a.lastActivity));
   for (const p of words.length ? recent.filter((p) => has(p.name + ' ' + (p.job || ''))) : recent.slice(0, 6)) {
     const inGroup = groups.find((g) => g.members.includes(p.id));
-    const hint = inGroup ? `DM · in ${inGroup.name}` : 'Direct chat';
+    // A crew with a repo is a project (the sidebar's Projects list); the rest are chats with a crew member.
+    const hint = chatShape(p) === 'work' ? 'Project' : inGroup ? `DM · in ${inGroup.name}` : 'Direct chat';
     out.push({ id: 'p-' + p.id, group: 'Crew', label: p.name, hay: '', hint, icon: <ProjectAvatar project={p} size={20} />, run: () => onOpen(p) });
   }
   if (!words.length) return out;

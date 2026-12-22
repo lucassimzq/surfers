@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { appMessages, perList } from './per-list';
-import type { AgentId, AgentsView, AgentView, CardSent, Effort, Message, Project, RunHealth, Task, TaskStatus } from '../shared/types';
+import type { AgentId, AgentsView, AgentView, CardSent, Effort, Message, Project, RunHealth, Task } from '../shared/types';
 import { AGENTS, AGENT_IDS, ALL_EFFORTS, DEFAULT_COMMANDS, STATUS_LABEL, agentLabel, defaultModel, menuModels, modelName, pickEffort } from '../shared/types';
 import { AppAvatar, Avatar, ProjectAvatar, StillFaces } from './avatar';
 import { accountLine } from '../shared/ai-account';
@@ -45,7 +45,7 @@ import { computerKey, startComputerHandoff, useComputers } from './computers';
 import { taskUnread } from '../shared/unread';
 import { askedBy, botThreads, placeOf, sentKey } from '../shared/bot-threads';
 import { chatShape, crewHeads, crewChat, hushed, isRunCard, plainExtras, plainSaid, plainSteps, withExtras } from '../shared/crew-chat';
-import { CrewFace, LooseWork, NewsReply, RunDigest, RunMessage, WorkRows } from './crew-chat';
+import { CrewFace, LooseWork, NewsReply, RunDigest, RunMessage, UpdatesCard, WorkRows } from './crew-chat';
 import { usingComputer } from '../shared/groups';
 import { useEscape } from './escape';
 import { sendAnswer, usePendingAnswer } from './pending-answer';
@@ -162,7 +162,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
   const mineTasks = ctx.snap.tasks.filter((t) => t.projectId === project.id);
   const threads = botThreads(msgs, mineTasks);
   // Like a friend talking: the work sits in the crew's reply, its news and routine runs speak as the crew (crew-chat.ts).
-  const crew = crewChat(msgs, mineTasks, threads);
+  const crew = crewChat(msgs, mineTasks, threads, plain ? 'plain' : 'work');
   const sentOf = (userId: string) => (t: Task) => threads.sent.get(sentKey(userId, t.id));
   // The crew's face goes on the first thing it says after you (or after a gap in time), as in a chat with a friend.
   const heads = crewHeads(arts.order.slice(from), crew, mineTasks, threads.hidden, (m, i) => !!stampBefore(arts.order, from + i) || m.id === lineBefore);
@@ -224,6 +224,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
         </div>
       );
     }
+    // A work chat's news is one updates card per burst, drawn where its newest news is; the rest draw nothing.
+    if (m.news && m.fromTask && crew.newsFolded.has(m.id)) {
+      const lines = crew.updates.get(m.id);
+      return lines ? <UpdatesCard key={m.id} ctx={ctx} project={project} m={m} lines={lines} face={heads.has(m.id)} fresh={!!fresh(m.id)} /> : null;
+    }
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} plain={plain} />;
     const onNext = m.id === lastReply ? sendStep : undefined;
     const work = crew.rows.get(m.id);
@@ -259,7 +264,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       const work = crew.rows.get(m.id);
       const host = work ? askedBy(msgs, m.id)?.id || '' : '';
       const about = m.fromTask ? ctx.snap.tasks.find((x) => x.id === m.fromTask!.id) : undefined;
-      const news = m.news && m.fromTask ? [crew.asking.get(m.fromTask.id) === m.id, newsLatest.get(m.fromTask.id) === m.id, ...tasksOf(about ? [about] : [])] : [];
+      const card = crew.updates.get(m.id);
+      const news = m.news && m.fromTask ? [crew.asking.get(m.fromTask.id) === m.id, newsLatest.get(m.fromTask.id) === m.id, crew.newsFolded.has(m.id), ...tasksOf(about ? [about] : []), ...(card ? [card.map((l) => [l.task.id, l.at, l.ask || ''].join(':')).join('|'), ...tasksOf(card.map((l) => l.task))] : [])] : [];
       return [...base, m.id === lastReply, JSON.stringify(choiceOf(msgs, m) ?? null), !!threadAction(m), about ?? null, head, ownFace, ...tasksOf(work), ...asks(work), ...(work || []).map((t) => threads.sent.get(sentKey(host, t.id))), ...news];
     }
     // System lines read the crew member only for Continue; the cards that show it (blocked, access) take it whole.
@@ -283,13 +289,21 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
           <StillFaces>
           {msgs.length === 0 && <Starters ctx={ctx} project={project} />}
           {/* One flat keyed list, so an artifact moving to the end of its turn keeps its state (an open viewer stays open). */}
-          {arts.order.slice(from).flatMap((m, j) => {
-            const i = from + j;
-            const stamp = stampBefore(arts.order, i);
-            const line = m.id === lineBefore ? <div key={'new-' + m.id} className="newline" role="separator">{newCount} new</div> : null;
-            const item = msgItem(m);
-            return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, line, item && <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
-          }).flat()}
+          {(() => {
+            // A time stamp over something that draws nothing (news folded into a card, a quiet run in a digest) moves
+            // down to the next thing that draws, unless that one has its own.
+            let carry = '';
+            return arts.order.slice(from).flatMap((m, j) => {
+              const i = from + j;
+              const line = m.id === lineBefore ? <div key={'new-' + m.id} className="newline" role="separator">{newCount} new</div> : null;
+              const item = msgItem(m);
+              const own = stampBefore(arts.order, i);
+              if (!item) return ((carry = own || carry), [line]);
+              const stamp = own || carry;
+              carry = '';
+              return [stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null, line, <Same key={m.id} id={m.id} deps={depsOf(m)}>{item}</Same>];
+            }).flat();
+          })()}
           {live.on && <LiveReply chatKey={chatKey} />}
           {working && (
             <LiveActivity
@@ -1615,6 +1629,7 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
         <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
           {livePc && <span className="g-livedot" aria-hidden="true" />}
           <Icon name="monitor" size={14} />
+          <span className="pill-word">Computer</span>
         </button>
       )}
       {hasApps && <AppsPill messages={ctx.snap.messages} projectId={task.projectId} chat={'task:' + task.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />}
@@ -1639,6 +1654,7 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
         <button className="pill pill-ic" data-computer-pill onClick={() => ctx.openBrowser()} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
           {livePc && <span className="g-livedot" aria-hidden="true" />}
           <Icon name="monitor" size={14} />
+          <span className="pill-word">Computer</span>
         </button>
       )}
       <AppsPill messages={ctx.snap.messages} projectId={project.id} chat={'lead:' + project.id} open={open === 'apps'} onToggle={() => setOpen(open === 'apps' ? '' : 'apps')} onClose={() => setOpen('')} />
@@ -2357,22 +2373,7 @@ function taskNext(ctx: Ctx, task: Task): NextControls {
   return nextControls(ctx, agent, task.model, task.effort, `/api/tasks/${task.id}`, note);
 }
 
-// ---------- board ----------
-
-const COLS: TaskStatus[] = ['working', 'needs', 'ready', 'done'];
-/** Resolved tasks shown before "Show all N". */
-const RESOLVED_SHOWN = 10;
-
-/** A column's head: the status icon, the word in 600, the count in ink3. */
-function ColHead({ c, n, as: Tag }: { c: TaskStatus; n: number; as: 'h2' | 'h3' }) {
-  return (
-    <Tag className="col-head">
-      <StatusIcon status={c} bare />
-      {STATUS_LABEL[c]}
-      <span>{n}</span>
-    </Tag>
-  );
-}
+// ---------- the board's card line ----------
 
 /** A board card's one line in ink3: what it's doing, what it asks, its pull request, or how it ended. The sidebar's task rows use it too. */
 export function CardMeta({ ctx, t, now, prIcon }: { ctx: Ctx; t: Task; now: number; prIcon?: boolean }) {
@@ -2380,19 +2381,6 @@ export function CardMeta({ ctx, t, now, prIcon }: { ctx: Ctx; t: Task; now: numb
   if (m.pr) return <span className={'bmeta bpr pr-' + m.pr.tone}>{prIcon && <Icon name="git-pull-request" size={12} className="bpr-ic" />}{m.pr.text}</span>;
   if (m.icon) return <span className="bmeta" data-tip={m.tip} aria-label={m.tip + ' · ' + m.text}><Icon name={m.icon} size={13} className={'bmeta-ic ic-' + m.icon} /><span className="bmeta-t">{m.text}</span></span>;
   return <span className="bmeta" title={m.text}>{m.text}</span>;
-}
-
-/** The board's tasks by column, newest first. Resolved keeps the 10 newest until you ask for all. */
-function useColumns(ctx: Ctx, project: Project) {
-  const [all, setAll] = useState(false);
-  const now = useMinute();
-  const tasks = ctx.snap.tasks.filter((t) => t.projectId === project.id && !t.threadId).sort((a, b) => b.updatedAt - a.updatedAt);
-  const cols = COLS.map((c) => {
-    const list = tasks.filter((t) => t.status === c);
-    const cut = c === 'done' && !all && list.length > RESOLVED_SHOWN;
-    return { c, n: list.length, list: cut ? list.slice(0, RESOLVED_SHOWN) : list, more: cut ? list.length : 0 };
-  });
-  return { tasks, cols, now, showAll: () => setAll(true) };
 }
 
 let minuteVal = Date.now();
@@ -2421,75 +2409,6 @@ const getMinute = () => minuteVal;
 export function useMinute() {
   return useSyncExternalStore(subMinute, getMinute, getMinute);
 }
-
-export function Board({ ctx, project }: { ctx: Ctx; project: Project }) {
-  const { tasks, cols, now, showAll } = useColumns(ctx, project);
-  if (tasks.length === 0) return <BoardEmpty ctx={ctx} project={project} />;
-  return (
-    <div className="scroll" style={{ overflowX: 'auto' }}>
-      <div className="board">
-        {cols.map(({ c, n, list, more }) => (
-          <section key={c} className="bcol" aria-label={STATUS_LABEL[c]}>
-            <ColHead c={c} n={n} as="h2" />
-            {list.map((t) => (
-              <button key={t.id} className={'bcard' + (c === 'done' ? ' done' : '')} onClick={() => ctx.openTask(t.id)} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
-                <b>{t.title}</b>
-                <CardMeta ctx={ctx} t={t} now={now} />
-              </button>
-            ))}
-            {more > 0 && <button className="linkbtn quiet show-all" onClick={showAll}>Show all {more}</button>}
-          </section>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** The board as a short list for the side panel: grouped by status, newest first. A click opens the task. */
-export function BoardList({ ctx, project, onFull }: { ctx: Ctx; project: Project; onFull: () => void }) {
-  const { tasks, cols, now, showAll } = useColumns(ctx, project);
-  if (tasks.length === 0) return <p className="pn-empty">No tasks yet. {project.folders.some((f) => f.isGit) ? 'Ask for a change in the chat; each one runs as a task and shows up here.' : 'When work needs its own run, the crew member starts a task and it shows up here.'}</p>;
-  return (
-    <div className="pn-list">
-      {cols.map(({ c, n, list, more }) =>
-        !n ? null : (
-          <div key={c} className="pn-grp" role="group" aria-label={STATUS_LABEL[c]}>
-            <ColHead c={c} n={n} as="h3" />
-            {list.map((t) => (
-              <button key={t.id} className={'pn-row' + (c === 'done' ? ' done' : '')} aria-current={ctx.taskId === t.id ? 'page' : undefined} onClick={() => ctx.openTask(t.id)} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
-                <b>{t.title}</b>
-                <CardMeta ctx={ctx} t={t} now={now} />
-              </button>
-            ))}
-            {more > 0 && <button className="linkbtn quiet show-all" onClick={showAll}>Show all {more}</button>}
-          </div>
-        ),
-      )}
-      <button className="linkbtn pn-more" onClick={onFull}>Open full board</button>
-    </div>
-  );
-}
-
-/** No tasks yet: says where tasks come from, shows what one looks like, and goes back to the chat. */
-function BoardEmpty({ ctx, project }: { ctx: Ctx; project: Project }) {
-  const bot = !project.folders.some((f) => f.isGit);
-  return (
-    <div className="scroll">
-      <div className="board-empty">
-        <ProjectAvatar project={project} size={64} />
-        <h2>No tasks yet</h2>
-        <p className="muted">{bot ? 'When a job needs its own run, the crew member starts a task and it shows up here.' : 'Ask for a change in Chat. Each change runs as a task on its own copy of your code, and shows up here.'}</p>
-        <div className="bcard example" aria-hidden="true">
-          <b>{bot ? 'Check new listings' : 'Fix the login button on Safari'}</b>
-          <span className="bmeta">Example · {bot ? 'Reading listings · 4m' : 'Ready'}</span>
-        </div>
-        <button className="btn" onClick={ctx.openChat}>Ask in Chat</button>
-      </div>
-    </div>
-  );
-}
-
-// ---------- right-click menus ----------
 
 /** The menu for a task, wherever it shows: sidebar, chat card, Board, Tasks popover. */
 export function taskMenu(ctx: Ctx, t: Task, plain = false): MenuItem[] {

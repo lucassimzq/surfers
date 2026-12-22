@@ -51,17 +51,18 @@ struct ChatLook: Equatable, Sendable {
     /// `threadsUnder`: in a bot's own chat, the tasks hanging under your messages.
     /// `before`: the chat as it was at the last update, with its look. Then only the turns from the change on are laid
     /// out again and the rest is kept (`tail`), so a reply streaming into a long chat costs a few turns, not the chat.
-    /// `tasks`: in a bot's own chat, its own tasks, for where its work and routine runs go (CrewChat).
-    static func make(_ raw: [Message], busy: Bool, threadsUnder: [String: [String]]? = nil, tasks: [AgentTask]? = nil, from before: Before? = nil) -> ChatLook {
+    /// `tasks`: in a bot's own chat, its own tasks, for where its work and routine runs go (CrewChat). `shape`: its
+    /// chat's shape (CrewChat.chatShape), since only a work chat folds its news into updates cards.
+    static func make(_ raw: [Message], busy: Bool, threadsUnder: [String: [String]]? = nil, tasks: [AgentTask]? = nil, shape: CrewChat.Shape = .work, from before: Before? = nil) -> ChatLook {
         var look = laid(raw, busy: busy, threadsUnder: threadsUnder, from: before)
-        look.crew = tasks.map { crew(raw, look: look, tasks: $0, under: threadsUnder ?? [:], before: before) }
+        look.crew = tasks.map { crew(raw, look: look, tasks: $0, under: threadsUnder ?? [:], shape: shape, before: before) }
         return look
     }
 
     /// The bot chat's CrewChat layout for a look made from `raw`. Worked out on the whole chat every time: a quiet
-    /// routine run today moves the day's digest, which a look made from the changed turns on wouldn't see.
-    static func crew(_ raw: [Message], look: ChatLook, tasks: [AgentTask], under: [String: [String]], before: Before? = nil) -> CrewChat.Layout {
-        CrewChat.look(raw, rows: look.rows, stamps: look.stamps, tasks: tasks, under: under, before: before?.look.crew, same: before.map { sameFromTop(raw, $0) } ?? 0)
+    /// routine run moves the digest of its row, which a look made from the changed turns on wouldn't see.
+    static func crew(_ raw: [Message], look: ChatLook, tasks: [AgentTask], under: [String: [String]], shape: CrewChat.Shape = .work, before: Before? = nil) -> CrewChat.Layout {
+        CrewChat.look(raw, rows: look.rows, stamps: look.stamps, tasks: tasks, under: under, shape: shape, before: before?.look.crew, same: before.map { sameFromTop(raw, $0) } ?? 0)
     }
 
     /// How many messages from the top are the same as at the last change (Facts.changedFrom when the index knows it).

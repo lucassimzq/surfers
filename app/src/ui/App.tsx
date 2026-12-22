@@ -9,7 +9,7 @@ import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
 import { Icon, RowPin, StatusIcon, when } from './ui';
 import { AppAvatar, ProjectAvatar } from './avatar';
-import { Board, Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
+import { Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
@@ -19,7 +19,7 @@ import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
 import type { SettingsSection } from './settings';
 import { ComputerPane } from './pane';
-import { Head, SidePanel, panelTabs, type PanelTab } from './frame';
+import { Head, SidePanel, panelPlace, panelTabs, type PanelTab } from './frame';
 import { closeArtifact, useOpenArtifact } from './artifact-window';
 import { D, EASE, reduced, useExiting, usePresence } from './motion';
 import { LatestList } from './latest-list';
@@ -52,7 +52,7 @@ const Settings = lazyScreen(() => import('./settings').then((m) => m.Settings));
 const Inspector = lazyScreen(() => import('./inspector').then((m) => m.Inspector));
 const SkillsView = lazyScreen(() => import('./skills').then((m) => m.SkillsView));
 
-export type View = 'chat' | 'board' | 'memory' | 'skills' | 'settings';
+export type View = 'chat' | 'memory' | 'skills' | 'settings';
 
 export interface Ctx {
   snap: Snapshot;
@@ -175,7 +175,7 @@ export function App() {
   // The thread open in each group and the task open in each bot, so coming back to one opens it as you left it.
   const opened = useRef<Record<string, string>>(openedOnMac());
   const [threadId, setThreadId] = useState<string | null>(() => (gid && opened.current[gid]) || null);
-  // What fills the sheet besides the chat: the full Board or Memory, opened from the side panel.
+  // What fills the sheet besides the chat: Memory or Skills, opened from the side panel.
   const [view, setView] = useState<Exclude<View, 'settings'>>('chat');
   const [taskId, setTaskId] = useState<string | null>(() => (!gid && pid && opened.current[pid]) || null);
   // Task panel showing its crew's computer screen (holds the taskId it was opened for, mirroring GroupMain).
@@ -183,7 +183,7 @@ export function App() {
   // The sandbox lives in the side panel's Computer tab; Open large shows it in the chat's place.
   const [browser, setBrowser] = useState(false);
   // The side panel: open or closed and its tab, kept for the window rather than per chat.
-  const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: (recall('surfers-panel-tab') as PanelTab | null) || 'details' }));
+  const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: panelPlace(recall('surfers-panel-tab')) }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
   // The list beside the rail: drag its edge to resize it (200–380px), drag it under 150px or press ⌘\ to fold it away.
@@ -1165,13 +1165,16 @@ export function App() {
       className={'srow job' + (leaving ? ' leaving' : '')}
       aria-current={taskId === t.id ? 'page' : undefined}
       data-job={t.id}
+      data-tip={t.title}
+      data-tip-cut=""
+      data-tip-pos="right"
       onClick={() => ctx.openTask(t.id)}
       onContextMenu={onMenu(() => taskMenu(ctx, t))}
       onKeyDown={delKey(() => deleteTask(ctx, t))}
       tabIndex={leaving ? -1 : undefined}
     >
       <StatusIcon status={t.status} />
-      <span className="srow-name">{t.title}</span>
+      <span className="srow-name" data-cut="">{t.title}</span>
       {taskUnread(t) && taskId !== t.id && <span className="nb" aria-label="1 new">1</span>}
     </button>
   );
@@ -1726,7 +1729,7 @@ export function App() {
               where={browser ? 'Computer' : view === 'chat' ? undefined : view.charAt(0).toUpperCase() + view.slice(1)}
               leadNew={leadNew}
               panelOpen={panel.open}
-              onPill={() => (panel.open ? closePanel() : showPanel('details'))}
+              onPill={() => (panel.open ? closePanel() : showPanel(panel.tab))}
               onBack={browser || view !== 'chat' ? ctx.openChat : undefined}
               menu={() => projectMenu(project, true)}
               live={!browser && livePcTask ? { bot: project, onOpen: () => ctx.openTask(livePcTask.id, { computer: true }) } : undefined}
@@ -1738,7 +1741,6 @@ export function App() {
             ) : (
               <section className="col" aria-label={view === 'chat' ? 'Chat' : view}>
                 {view === 'chat' && <Chat ctx={chatCtx!} project={project} newSince={newSince?.pid === project.id ? newSince.at : undefined} />}
-                {view === 'board' && <Board ctx={ctx} project={project} />}
                 {view === 'memory' && <Memory ctx={ctx} project={project} want={memWant} onCurrent={setMemOpen} />}
                 {view === 'skills' && <SkillsView ctx={ctx} project={project} want={skillWant} onCurrent={setSkillOpen} />}
               </section>
@@ -1752,7 +1754,7 @@ export function App() {
               taskId={focusTask}
               computer={taskComputerFor === focusTask}
               panelOpen={panel.open}
-              onPill={() => (panel.open ? closePanel() : showPanel('details'))}
+              onPill={() => (panel.open ? closePanel() : showPanel(panel.tab))}
               onComputer={(on) => (on && closeArtifact(), setTaskComputerFor(on ? focusTask : null))}
               onLargeComputer={() => (setTaskComputerFor(null), setBrowser(true))}
               onClose={() => (closeArtifact(), setTaskComputerFor(null), setTaskId(null))}
@@ -1767,7 +1769,6 @@ export function App() {
             tab={panel.tab}
             onTab={(tab) => showPanel(tab)}
             onClose={closePanel}
-            onFullBoard={() => (setTaskId(null), setBrowser(false), setView('board'), setPanel((p) => ({ ...p, open: false })))}
             onMemoryFile={(id) => {
               setMemWant((w) => ({ id, n: (w?.n || 0) + 1 }));
               ctx.openMemory();

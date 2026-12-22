@@ -674,12 +674,13 @@ final class StateIndex {
             let msgs = chatMessages[key] ?? []
             // A bot's own chat lays out its work, news and routine runs from its tasks too (CrewChat).
             let crewTasks = key.hasPrefix("p:") ? ownTasksByProject[id] ?? [] : nil
+            let shape = CrewChat.chatShape(projectsById[id])
             lookBusy[key] = busy
             // Nothing it is made from changed: the look before, as it is. Its tasks can change without its messages
             // (a routine run gone quiet, a question answered), so the bot chat's layout is worked out again.
             if let old, let look = old.chatLooks[key], old.lookBusy[key] == busy, let was = old.chatMessages[key], Facts.sameList(was, msgs),
                (key.hasPrefix("p:") ? old.chatThreads[key] ?? [:] : nil) == under {
-                let crew = crewTasks.map { ChatLook.crew(msgs, look: look, tasks: $0, under: under ?? [:], before: ChatLook.Before(raw: msgs, look: look, threadsUnder: under, differs: msgs.count)) }
+                let crew = crewTasks.map { ChatLook.crew(msgs, look: look, tasks: $0, under: under ?? [:], shape: shape, before: ChatLook.Before(raw: msgs, look: look, threadsUnder: under, differs: msgs.count)) }
                 if crew == look.crew {
                     chatLooks[key] = look
                     looksKept.insert(key)
@@ -694,7 +695,7 @@ final class StateIndex {
             if let old, let look = old.chatLooks[key], let raw = old.chatMessages[key] {
                 before = ChatLook.Before(raw: raw, look: look, threadsUnder: key.hasPrefix("p:") ? old.chatThreads[key] ?? [:] : nil, differs: facts.changedFrom[key])
             }
-            chatLooks[key] = ChatLook.make(msgs, busy: busy, threadsUnder: under, tasks: crewTasks, from: before)
+            chatLooks[key] = ChatLook.make(msgs, busy: busy, threadsUnder: under, tasks: crewTasks, shape: shape, from: before)
         }
 
         // Unseen notes by project (matches MemorySummary)

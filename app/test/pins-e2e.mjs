@@ -84,14 +84,15 @@ try {
     return {
       display: getComputedStyle(pin).display, whenShown: getComputedStyle(when).visibility, height: r.height, size: [p.width, p.height],
       dx: s.left + s.width / 2 - (p.left + p.width / 2), dy: s.top + s.height / 2 - (p.top + p.height / 2),
-      overTime: Math.abs(p.right - w.right) <= 4 && Math.abs(p.top + p.height / 2 - (name.top + name.height / 2)) <= 0.5, inside: p.top >= r.top && p.bottom <= r.bottom && p.right <= r.right,
+      // The pin's button is S 28 around the same centre as the old 24, so its edge sits 2px further out.
+      overTime: Math.abs(p.right - w.right) <= 6 && Math.abs(p.top + p.height / 2 - (name.top + name.height / 2)) <= 0.5, inside: p.top >= r.top && p.bottom <= r.bottom && p.right <= r.right,
       whole: [p.left, p.top, s.left, s.top].every((v) => Math.abs(v - Math.round(v)) < 0.01), tip: pin.getAttribute('data-tip'),
     };
   });
   assert.equal(hovered.display, 'flex', 'the pin shows while the pointer is on the row');
   assert.equal(hovered.whenShown, 'hidden', 'the time gives way to the pin');
   assert.equal(hovered.height, before.height, 'the row keeps its height');
-  assert.deepEqual(hovered.size, [24, 24]);
+  assert.deepEqual(hovered.size, [28, 28], 'the pin is an S button');
   assert.ok(Math.abs(hovered.dx) < 0.01 && Math.abs(hovered.dy) < 0.01, `the pin's box is centred in its button (off by ${hovered.dx}, ${hovered.dy})`);
   assert.ok(hovered.whole, 'the pin and its button sit on whole pixels');
   assert.ok(hovered.overTime && hovered.inside, 'the pin sits in the time\'s corner, on the middle of the name\'s line, inside the row');
@@ -183,8 +184,12 @@ try {
   assert.ok(!(await page.locator('#side-panel').evaluate((el) => el.classList.contains('open'))), '⌘1 no longer opens the side panel');
   await page.keyboard.press(`Alt+${MOD}+Digit1`);
   await until(() => page.locator('#side-panel').evaluate((el) => el.classList.contains('open')), '⌥⌘1 opens the side panel');
-  assert.equal(await page.locator('#side-panel [role=tab][aria-selected=true]').getAttribute('id'), 'pn-tab-details');
-  assert.match(await page.locator('#pn-tab-details').getAttribute('data-tip'), /⌥⌘1|Ctrl\+Alt\+1/);
+  // One page (2026-12-21): ⌥⌘1 is the computer with Setup folded, ⌥⌘2 opens Setup.
+  assert.equal(await page.locator('#side-panel .pn-setup-btn').getAttribute('aria-expanded'), 'false');
+  await page.keyboard.press(`Alt+${MOD}+Digit2`);
+  await until(async () => (await page.locator('#side-panel .pn-setup-btn').getAttribute('aria-expanded')) === 'true', '⌥⌘2 opens Setup');
+  await page.keyboard.press(`Alt+${MOD}+Digit1`);
+  await until(async () => (await page.locator('#side-panel .pn-setup-btn').getAttribute('aria-expanded')) === 'false', '⌥⌘1 folds Setup again');
   await page.keyboard.press(`Alt+${MOD}+Digit1`);
   await until(async () => !(await page.locator('#side-panel').evaluate((el) => el.classList.contains('open'))), '⌥⌘1 again closes it');
   // The keys are named in the heading while the pointer is on the block.

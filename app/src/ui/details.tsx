@@ -39,6 +39,13 @@ const SkillsList = lazyScreen(() => import('./skills').then((m) => m.SkillsList)
 
 const patchProject = (ctx: Ctx, id: string, b: object) => ctx.run(() => api('PATCH', `/api/projects/${id}`, b));
 
+/** Setup's one-line summary on its folded row: what it holds that you might look at (memory, usage). */
+export function setupLine(ctx: Ctx, project: Project): string {
+  const use = usageOf(project, undefined);
+  const mem = memoryLabel(ctx, project);
+  return [mem === 'Nothing yet' ? '' : mem.replace(/ (files?|notes?)$/, ' memory $1'), use ? usageLabel(use.tokens) : ''].filter(Boolean).join(' · ') || 'What it does, agent, folders';
+}
+
 /** The panel's top: the live avatar (click to change it, the picker opens under it), the name (click to edit) and one quiet line. */
 export function PanelId({ ctx, project, line }: { ctx: Ctx; project: Project; line: string }) {
   const [picking, setPicking] = useState(false);
@@ -55,7 +62,7 @@ export function PanelId({ ctx, project, line }: { ctx: Ctx; project: Project; li
         aria-expanded={picking}
         onClick={() => setPicking((o) => !o)}
       >
-        <ProjectAvatar project={project} size={72} bump={`${id}:${acc}`} />
+        <ProjectAvatar project={project} size={40} bump={`${id}:${acc}`} />
         <span className="pn-av-hint" aria-hidden="true">{picking ? 'Done' : 'Change'}</span>
       </button>
       {shown && (
@@ -73,8 +80,10 @@ export function PanelId({ ctx, project, line }: { ctx: Ctx; project: Project; li
           </div>
         </div>
       )}
-      <NameField ctx={ctx} project={project} />
-      <span className="faint">{line}</span>
+      <div className="pn-id-t">
+        <NameField ctx={ctx} project={project} />
+        <span className="faint">{line}</span>
+      </div>
     </div>
   );
 }
@@ -168,6 +177,7 @@ export function ProjectSettings({
   onMemoryFile,
   skillCurrent,
   onSkill,
+  onPage,
 }: {
   ctx: Ctx;
   project: Project;
@@ -176,6 +186,8 @@ export function ProjectSettings({
   onMemoryFile: (id: string) => void;
   skillCurrent?: string;
   onSkill?: (id: string) => void;
+  /** Told when a page opens or closes, so the panel can give it the whole page. */
+  onPage?: (open: boolean) => void;
 }) {
   const [page, setPage] = useState<Page | null>(null);
   const [advanced, setAdvanced] = useState(false);
@@ -183,6 +195,7 @@ export function ProjectSettings({
   // The task open in the chat, when it is one of this project's: Usage is about it. Else about the lead or the bot.
   const use = usageOf(project, ctx.snap.tasks.find((t) => t.id === ctx.taskId && t.projectId === project.id));
   const activePage = page && !(page === 'usage' && !use) ? page : null;
+  useEffect(() => onPage?.(!!activePage), [!!activePage]);
   // Esc steps back to Details wherever focus is: the clicked row is gone once its page opens, so focus is often on
   // the page itself. A field outside the panel (the message box) is left to the panel's own Esc, which leaves it first.
   useEscape(!!activePage, (e) => {
@@ -191,7 +204,7 @@ export function ProjectSettings({
     const field = (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]');
     if (field && !panel.contains(field)) return false;
     if (field) {
-      panel.querySelector<HTMLElement>('.ps-back, [role=tab][aria-selected=true]')?.focus();
+      panel.querySelector<HTMLElement>('.ps-back, .pn-setup-btn')?.focus();
       return true;
     }
     setPage(null);
@@ -208,7 +221,7 @@ export function ProjectSettings({
     const lost = !document.activeElement || document.activeElement === document.body || !!panel?.contains(document.activeElement);
     if (!panel || !lost) return;
     if (activePage) panel.querySelector<HTMLElement>('.ps-back')?.focus({ preventScroll: true });
-    else if (was) (panel.querySelector<HTMLElement>(`[data-ps-more="${was}"]`) || panel.querySelector<HTMLElement>('[role=tab][aria-selected=true]'))?.focus({ preventScroll: true });
+    else if (was) (panel.querySelector<HTMLElement>(`[data-ps-more="${was}"]`) || panel.querySelector<HTMLElement>('.pn-setup-btn'))?.focus({ preventScroll: true });
   }, [activePage]);
   if (activePage)
     return (
@@ -315,7 +328,7 @@ export function ProjectSettings({
           </div>
         )}
       </div>
-      <button className="ps-delete" onClick={onDelete}>Delete crew member…</button>
+      <button className="ps-delete" onClick={onDelete}>{repos ? 'Delete project…' : 'Delete crew member…'}</button>
     </div>
   );
 }

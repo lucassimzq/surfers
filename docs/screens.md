@@ -8,7 +8,7 @@ Every app screen shares the same frame (decided 2026-11-21, "Cleaner Mac layout"
 - **Project row**: avatar, name, time of last activity, last line. A yellow dot means that project needs you. The open project's row is one step lighter. Pinned chats come first under a Pinned heading that stays put (pin with the button that takes the time's place under the pointer, open with ⌘1 to ⌘9); the rest are latest worked first.
 - **Sheet**: the chat sits on a lighter, flat sheet flush to the window, with one 1px line against the sidebar. No line under the header.
 - **Header**: one pill in the middle: the avatar and the name (in a task, the task name and its status icon). Click it, or ⌘I, to open the side panel. When you are somewhere other than the chat, a back button (arrow + project avatar) sits on the left. In a task that isn't Resolved, a quiet ⋯ on the right opens a menu with Mark as resolved (a Working task asks "Stop and resolve?" first).
-- **Side panel**: full height on the right, on the sidebar's ground. Avatar, name, a quiet line, then tabs: Details (the project or bot settings, with Memory as one of its rows), Board, Computer (the sandbox's live screen; Take control lets your clicks through, Open large shows it in the chat's place). Esc closes it. It stays open or closed, on its last tab, as you move between chats.
+- **Side panel**: full height on the right, on the sidebar's ground, one page (2026-12-21): a one-line header (the face, the name, Project or Crew member and its folders), the computer with its routines (Take control lets your clicks through, Open large shows it in the chat's place), then Setup as one folded row with what it holds (memory, usage); open, Setup is the project or bot settings, with Memory as one of its rows. ⌥⌘1 is the computer, ⌥⌘2 and ⌘I open Setup. Esc closes it. It stays open or closed, with Setup open or folded, as you move between chats.
 
 ## 1 Home
 
@@ -26,7 +26,7 @@ The lead chat of the open project. This is where the app opens.
 
 ## 2 Task (full window)
 
-Opens when you click a task (a card, the Tasks pill, the panel's Board, or its row under its project in Projects). The task takes the lead chat's place on the sheet. Projects still lists the project's jobs, with this one marked.
+Opens when you click a task (a card, a line of an updates card, or its row under its project in Projects). The task takes the lead chat's place on the sheet. Projects still lists the project's jobs, with this one marked.
 
 | Element | Behavior |
 |---|---|
@@ -48,15 +48,7 @@ Removed on 2026-11-20 at the owner's ask. The Ready box that replaced it (Open p
 
 ## 4 Board
 
-The side panel's Board tab lists every task of the project grouped Working, Needs you, Ready, Resolved; a click opens the task. "Open full board" shows the columns below in the chat's place (the pill reads "· Board", the back button returns to the chat).
-
-| Element | Behavior |
-|---|---|
-| Column head | Status icon, the word, the count |
-| Card | Title (up to 2 lines) and one short meta line: what it's doing and for how long, the question, the pull request, or how and when it ended. No status pill. Click to open the task |
-| Resolved cards | Outline only, so finished work recedes. The 10 newest, then "Show all N" |
-
-Not designed yet: dragging cards, starting an idea from the board, filtering.
+Gone (2026-12-21): the Projects list in the sidebar lists each project's jobs by status, so the side panel has no Board tab and there is no full board view.
 
 ## 5 Memory
 
@@ -96,7 +88,7 @@ Seven sections: General (About is here, including updates), AI (connected AIs an
 
 **Usage** (since 2026-11-22): one row in the first list, after Sandbox (and Job for a bot), once the agent has reported any usage. Its value is one cost at API prices, like $5.57. It is about the task open in the chat when there is one, else about the lead or the bot. It opens a page: the cost and "What this task has used so far, at API prices. Your plan counts usage its own way.", three rows (Read again from its session, Added to its session, Written by the agent) in tokens, then Session: a bar and "Holds 137k tokens now. It summarises its older work before it reaches 500k, to stay quick and cheap." (500k for a task, 150k for the lead or a bot, or the model's own window when smaller) Nothing about usage shows in the chat.
 
-Now the side panel's Details tab: click the name pill (or press ⌘I). Every section is stacked as boxes with gaps between, with Delete last. Same fields as New project. Model and effort are the default for new tasks.
+Now the side panel's Setup: click the name pill and open Setup (or press ⌘I). Every section is stacked as boxes with gaps between, with Delete last. Same fields as New project. Model and effort are the default for new tasks.
 
 ### 9 Task with its model
 

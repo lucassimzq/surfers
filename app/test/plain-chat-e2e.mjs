@@ -95,11 +95,11 @@ try {
   await line.click();
   await page.waitForTimeout(300);
   assert.equal(await page.locator('.g-panel').count(), 0, 'a plain chat opens no task panel');
-  // No task rows under the crew in the sidebar, and no Board tab in its side panel.
+  // No task rows under the crew in the sidebar, and no board in its side panel (one page: computer, then Setup).
   assert.equal(await page.locator('.side .srow').count(), 0, 'no task rows under a plain crew');
   await page.locator('.head-pill').click();
-  await page.getByRole('tab', { name: 'Details' }).waitFor();
-  assert.equal(await page.getByRole('tab', { name: 'Board' }).count(), 0, 'no Board tab for a plain crew');
+  await page.locator('#side-panel .pn-setup-btn').waitFor();
+  assert.equal(await page.locator('#side-panel [role=tab]').count(), 0, 'no tabs in the side panel');
   await page.locator('.head-pill').click();
   await shoot('plain-done');
 
@@ -173,7 +173,7 @@ try {
   await page.locator('.crew-chat .wrow').first().click();
   await taskPane.waitFor({ timeout: 5000 });
   await page.locator('.task-pill').click();
-  await page.getByRole('tab', { name: 'Details' }).waitFor({ timeout: 5000 });
+  await page.locator('#side-panel .pn-setup-btn').waitFor({ timeout: 5000 });
   assert.equal(await taskPane.count(), 1, 'the task stays open beside Details');
   await shoot('work-task-details');
   // Going to Crews and back with the rail lands in the job you left; the project's name opens its chat.

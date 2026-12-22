@@ -47,6 +47,9 @@ function covered() {
     const tip = el.getAttribute('data-tip');
     const r = el.getBoundingClientRect();
     if (!r.width || !tip) continue;
+    // data-tip-cut: a title that fits shows no bubble at all (tooltip.ts).
+    const cut = el.hasAttribute('data-tip-cut') ? el.querySelector('[data-cut]') || el : null;
+    if (cut && cut.scrollWidth <= cut.clientWidth) continue;
     if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
     let sc = el.parentElement;
     while (sc && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
@@ -182,13 +185,13 @@ try {
   if (!mask.includes('gradient')) problems.push('[chat fade] no mask on the chat scroll area');
   console.log('chat fade: checked');
 
-  // Board and Details are tabs in the side panel, opened from the name pill; Memory is a row inside Details.
+  // The side panel is one page, opened from the name pill: the computer, then Setup (Memory is a row inside it).
   await page.locator('.head-pill').click();
-  for (const tab of ['Board', 'Details']) {
-    await page.getByRole('tab', { name: tab, exact: true }).click();
-    await page.waitForTimeout(500);
-    await check(tab);
-  }
+  await page.waitForTimeout(500);
+  await check('Side panel');
+  await page.locator('.pn-setup-btn').click();
+  await page.waitForTimeout(500);
+  await check('Setup');
   await page.locator('[data-ps-more="memory"]').click();
   await page.waitForTimeout(500);
   await check('Memory');

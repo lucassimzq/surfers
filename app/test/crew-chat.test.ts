@@ -18,7 +18,7 @@ import type { Engine, TurnRequest } from '../src/server/engine';
 const msg = (id: string, role: Message['role'], text = '', extra: Partial<Message> = {}): Message => ({ id, projectId: 'p', role, text, at: 0, ...extra }) as Message;
 const task = (id: string, extra: Partial<Task> = {}): Task => ({ id, projectId: 'p', title: id, status: 'working', ...extra }) as Task;
 const REPO = { path: '/r', name: 'r', isGit: true, host: 'none' as const };
-const layout = (msgs: Message[], tasks: Task[], dayOf?: (at: number) => string) => crewChat(msgs, tasks, botThreads(msgs, tasks), dayOf);
+const layout = (msgs: Message[], tasks: Task[]) => crewChat(msgs, tasks, botThreads(msgs, tasks));
 
 describe('a crew chat that talks like a friend', () => {
   it('puts the work in the reply that answered you, not under your message', () => {
@@ -40,15 +40,15 @@ describe('a crew chat that talks like a friend', () => {
     expect(layout(msgs, [task('t1', { fromMessageId: 'u1' })]).loose.has('u1')).toBe(true);
   });
 
-  it('folds quiet routine runs into one digest a day, where the last one is', () => {
-    const day = (at: number) => (at < 100 ? 'mon' : 'tue');
-    const msgs = [msg('c1', 'card', '', { cardTaskId: 'q1', at: 10 }), msg('c2', 'card', '', { cardTaskId: 'news', at: 20 }), msg('c3', 'card', '', { cardTaskId: 'q2', at: 30 }), msg('c4', 'card', '', { cardTaskId: 'q3', at: 200 })];
+  it('folds quiet routine runs in a row into one digest, whatever the day, where the last one is', () => {
+    const msgs = [msg('c1', 'card', '', { cardTaskId: 'q1', at: 10 }), msg('c2', 'card', '', { cardTaskId: 'news', at: 20 }), msg('c3', 'card', '', { cardTaskId: 'q2', at: 30 }), msg('h', 'run', '', { quiet: true, at: 100 }), msg('c4', 'card', '', { cardTaskId: 'q3', at: 200 })];
     const tasks = [task('q1', { routineId: 'r', quiet: true, status: 'done' }), task('news', { routineId: 'r', status: 'done' }), task('q2', { routineId: 'r', quiet: true, status: 'done' }), task('q3', { routineId: 'r', quiet: true, status: 'done' })];
-    const out = layout(msgs, tasks, day);
+    const out = layout(msgs, tasks);
     expect([...out.folded]).toEqual(['c1', 'c3', 'c4']);
-    expect(out.digest.get('c3')?.map((t) => t.id)).toEqual(['q1', 'q2']);
-    expect(out.digest.get('c4')?.map((t) => t.id)).toEqual(['q3']);
-    // A run that found something speaks for itself.
+    // A run that found something speaks for itself, and ends the row before it.
+    expect(out.digest.get('c1')?.map((t) => t.id)).toEqual(['q1']);
+    // Days of nothing new are one digest; the app's own quiet rows don't break it.
+    expect(out.digest.get('c4')?.map((t) => t.id)).toEqual(['q2', 'q3']);
     expect(out.folded.has('c2')).toBe(false);
   });
 
@@ -73,6 +73,34 @@ describe('a crew chat that talks like a friend', () => {
     expect([...heads]).toEqual(['a1', 'a3', 'a4']);
   });
 
+  it('folds a work chat\'s news between your messages into one updates card, one line per job at its latest state', () => {
+    const news = (id: string, t: string, kind: 'ask' | 'done', at: number, ask?: string) => msg(id, 'assistant', `${id} text`, { at, news: { kind, ...(ask ? { ask } : {}) }, fromTask: { id: t, title: t } });
+    const msgs = [
+      msg('u1', 'user', 'go', { at: 1 }), msg('a1', 'assistant', 'On it.', { at: 2 }),
+      news('n1', 't1', 'ask', 3, 'pick'), news('n2', 't2', 'done', 4), news('n3', 't1', 'ask', 5, 'pick'), news('n4', 't3', 'done', 6),
+      msg('u2', 'user', 'and this', { at: 7 }), news('n5', 't2', 'done', 8),
+    ];
+    const tasks = [task('t1', { status: 'needs', fromMessageId: 'u1' }), task('t2', { status: 'ready', fromMessageId: 'u1' }), task('t3', { status: 'done', fromMessageId: 'u1' })];
+    const out = layout(msgs, tasks);
+    // Every news message folds; each burst draws once, where its newest news is.
+    expect([...out.newsFolded]).toEqual(['n1', 'n2', 'n3', 'n4', 'n5']);
+    expect([...out.updates.keys()]).toEqual(['n4', 'n5']);
+    // What waits on you first, then ready, then over; a job is one line, with its newest words and its live ask.
+    const first = out.updates.get('n4')!;
+    expect(first.map((l) => l.task.id)).toEqual(['t1', 't2', 't3']);
+    expect(first[0]).toMatchObject({ text: 'n3 text', ask: 'n3', at: 5 });
+    expect(first[1].ask).toBeUndefined();
+    // Your next message starts a fresh card.
+    expect(out.updates.get('n5')!.map((l) => l.task.id)).toEqual(['t2']);
+    // The face goes on the first thing said after you: the card when it is, never news folded into it.
+    const heads = crewHeads(msgs, out, tasks, new Set(), () => false);
+    expect([...heads]).toEqual(['a1', 'n5']);
+    expect([...crewHeads(msgs.filter((m) => m.id !== 'a1'), out, tasks, new Set(), () => false)]).toEqual(['n4', 'n5']);
+    // A plain chat keeps its news as the crew's own words.
+    const plain = crewChat(msgs, tasks, botThreads(msgs, tasks), 'plain');
+    expect(plain.updates.size + plain.newsFolded.size).toBe(0);
+  });
+
   it('keeps a quiet turn reply but not its run row or notes', () => {
     expect(hushed(msg('a', 'assistant', 'On it', { quiet: true }))).toBe(false);
     expect(hushed(msg('r', 'run', '', { quiet: true }))).toBe(true);
@@ -84,6 +112,8 @@ describe('a crew chat that talks like a friend', () => {
     expect(digestLine([task('a', { routineId: 'r' })], name)).toBe('Daily email check: nothing new.');
     expect(digestLine([task('a', { routineId: 'r' }), task('b', { routineId: 'r' })], name)).toBe('Daily email check ran 2 times, nothing new.');
     expect(digestLine([task('a', { routineId: 'r' }), task('b', { routineId: 's' })], name)).toBe('2 routine runs, nothing new.');
+    const days = (at: number) => String(at);
+    expect(digestLine([task('a', { routineId: 'r', createdAt: 1 }), task('b', { routineId: 'r', createdAt: 2 }), task('c', { routineId: 'r', createdAt: 3 })], name, days)).toBe('Daily email check: nothing new for 3 days.');
   });
 
   it('drops choice and next-step blocks from a summary', () => {
@@ -302,6 +332,19 @@ describe('crew news on the server', () => {
     const news = orch.data.messages.filter((m: Message) => m.news);
     expect(news).toHaveLength(1);
     expect(news[0]).toMatchObject({ text: 'Delete the 3 starred rows too?', news: { kind: 'ask', ask: q.id }, fromTask: { id: 't_x' } });
+  });
+
+  it('tells the lead a job\'s news in one line, never a whole summary', async () => {
+    const p = await api('POST', '/api/projects', { name: 'P' });
+    const orch = app.orch as any;
+    const you = orch.addMessage({ projectId: p.id, role: 'user', text: 'mock it' });
+    const t = { id: 't_w', projectId: p.id, title: 'Mocks', status: 'working', steps: [], worktrees: [], fromMessageId: you.id, createdAt: Date.now(), updatedAt: Date.now() };
+    orch.data.tasks.push(t);
+    orch.waitOnOwner(t, 'Mocked three looks. '.repeat(80));
+    const told = app.store.project(p.id).pending.at(-1) as string;
+    expect(told).toContain('waits for the owner\'s pick: Mocked three looks.');
+    expect(told).toContain('…');
+    expect(told.length).toBeLessThan(500);
   });
 
   it('stays out of routine runs and group work', async () => {

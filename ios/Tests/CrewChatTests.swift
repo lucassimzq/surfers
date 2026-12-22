@@ -78,12 +78,12 @@ final class CrewChatTests: XCTestCase {
         XCTAssertTrue(CrewChat.stillAsks(msgs.first { $0.id == "n1" }!, s.tasks.first { $0.id == "t2" }))
     }
 
-    func testQuietRoutineRunsFoldIntoOneDigestADay() throws {
+    func testQuietRoutineRunsInARowFoldIntoOneDigest() throws {
         let s = try snap()
         let (msgs, under) = chat(s)
         let out = CrewChat.layout(msgs, tasks: s.tasks, under: under)
         XCTAssertEqual(out.folded, ["c1", "c2", "c4"])
-        // The day's last quiet run carries the day's digest; the loud run speaks for itself.
+        // The row's last quiet run carries its digest; the loud run speaks for itself and ends the row before it.
         XCTAssertEqual(out.digest["c2"], ["r1", "r2"])
         XCTAssertEqual(out.digest["c4"], ["r4"])
         XCTAssertEqual(out.runCards, ["c3"])
@@ -91,6 +91,36 @@ final class CrewChatTests: XCTestCase {
         XCTAssertEqual(CrewChat.digestLine(runs), "Daily email check ran 2 times, nothing new.")
         XCTAssertEqual(CrewChat.digestLine(Array(runs.prefix(1))), "Daily email check: nothing new.")
         XCTAssertEqual(CrewChat.runSaid(s.tasks.first { $0.id == "r3" }!), "Riot Games said no.")
+        // Once a day for several days says so.
+        XCTAssertEqual(CrewChat.digestLine(runs, day: { String($0) }), "Daily email check: nothing new for 2 days.")
+    }
+
+    /// Quiet runs fold whatever the day, as long as nothing else is said between them: a run that found something ends
+    /// the row, the app's own quiet rows (memory, data, a quiet turn's run) don't. As the Mac's crew-chat.test.ts.
+    func testARowOfQuietRunsCarriesOnAcrossDays() throws {
+        func task(_ id: String, quiet: Bool) -> String {
+            #"{"id":"\#(id)","projectId":"p","title":"Daily email check","brief":"","model":"","effort":"medium","status":"done","busy":false,"line":"","createdAt":1,"updatedAt":1,"routineId":"r","quiet":\#(quiet)}"#
+        }
+        func card(_ id: String, _ task: String, _ at: Int) -> String {
+            #"{"id":"\#(id)","projectId":"p","role":"card","text":"","cardTaskId":"\#(task)","at":\#(at)}"#
+        }
+        let msgs = [card("c1", "q1", 10), card("c2", "news", 20), card("c3", "q2", 30), #"{"id":"h","projectId":"p","role":"run","text":"","quiet":true,"at":100}"#,
+                    #"{"id":"m","projectId":"p","role":"memory","text":"","at":150}"#, card("c4", "q3", 200 + Int(day))]
+        let json = #"{"projects":[{"id":"p","kind":"bot","name":"Mail","face":"k","leadBusy":false,"lastActivity":1,"lastLine":""}],"tasks":["#
+            + [task("q1", quiet: true), task("news", quiet: false), task("q2", quiet: true), task("q3", quiet: true)].joined(separator: ",") + #"],"messages":["# + msgs.joined(separator: ",") + "]}"
+        let s = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+        let out = CrewChat.layout(s.messages, tasks: s.tasks, under: [:])
+        XCTAssertEqual(out.folded, ["c1", "c3", "c4"])
+        XCTAssertEqual(out.digest["c1"], ["q1"])
+        XCTAssertEqual(out.digest["c4"], ["q2", "q3"])
+        XCTAssertEqual(out.runCards, ["c2"])
+        XCTAssertEqual(out.digest.count, 2)
+        // Something said in between ends the row there.
+        var said = s.messages
+        said.insert(try JSONDecoder().decode(Message.self, from: Data(#"{"id":"a","projectId":"p","role":"assistant","text":"Hi","at":160}"#.utf8)), at: 5)
+        let broken = CrewChat.layout(said, tasks: s.tasks, under: [:])
+        XCTAssertEqual(broken.digest["c3"], ["q2"])
+        XCTAssertEqual(broken.digest["c4"], ["q3"])
     }
 
     func testTheFaceGoesOnTheFirstThingTheBotSaysAfterYou() throws {
@@ -297,5 +327,77 @@ final class PlainChatTests: XCTestCase {
         let s = try snap()
         XCTAssertEqual(PlainRow.line(task(s, "t1")), "Find Saturday seats")
         XCTAssertEqual(PlainRow.line(task(s, "lo")), "Starting")
+    }
+}
+
+/// A work chat (a bot with a repo) carries only high-level information (owner's pick 2026-12-21): the news between two
+/// messages of yours folds into one updates card, one line per job at its latest state, as on the Mac.
+@MainActor
+final class CrewUpdatesTests: XCTestCase {
+    private func news(_ id: String, _ task: String, _ kind: String, _ at: Int, ask: String? = nil) -> String {
+        let a = ask.map { #","ask":"\#($0)""# } ?? ""
+        return #"{"id":"\#(id)","projectId":"p","role":"assistant","text":"\#(id) text","fromTask":{"id":"\#(task)","title":"\#(task)"},"news":{"kind":"\#(kind)"\#(a)},"at":\#(at)}"#
+    }
+
+    /// `first`: what the first job is at, waiting on your pick of options it showed unless told otherwise.
+    private func snap(first: String = "needs") throws -> Snapshot {
+        func task(_ id: String, _ status: String) -> String {
+            #"{"id":"\#(id)","projectId":"p","title":"\#(id)","brief":"","model":"","effort":"medium","status":"\#(status)","busy":false,"line":"","createdAt":1,"updatedAt":1,"fromMessageId":"u1"}"#
+        }
+        let msgs = [
+            #"{"id":"u1","projectId":"p","role":"user","text":"go","at":1}"#, #"{"id":"a1","projectId":"p","role":"assistant","text":"On it.","at":2}"#,
+            news("n1", "t1", "ask", 3, ask: "pick"), news("n2", "t2", "done", 4), news("n3", "t1", "ask", 5, ask: "pick"), news("n4", "t3", "done", 6),
+            #"{"id":"u2","projectId":"p","role":"user","text":"and this","at":7}"#, news("n5", "t2", "done", 8),
+        ]
+        let json = #"{"projects":[{"id":"p","kind":"bot","name":"Builder","face":"k","leadBusy":false,"lastActivity":1,"lastLine":""}],"tasks":["#
+            + [task("t1", first), task("t2", "ready"), task("t3", "done")].joined(separator: ",") + #"],"messages":["# + msgs.joined(separator: ",") + "]}"
+        return try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
+    }
+
+    func testAWorkChatsNewsBetweenYourMessagesFoldsIntoOneCardALineAJob() throws {
+        let s = try snap()
+        let msgs = s.messages
+        let under = BotThreads.layout(msgs, tasks: s.tasks).under
+        let out = CrewChat.layout(msgs, tasks: s.tasks, under: under)
+        // Every news message folds; each burst draws once, where its newest news is.
+        XCTAssertEqual(out.newsFolded, ["n1", "n2", "n3", "n4", "n5"])
+        XCTAssertEqual(Set(out.updates.keys), ["n4", "n5"])
+        // What waits on you first, then ready, then over; a job is one line, with its newest words and its live ask.
+        let first = try XCTUnwrap(out.updates["n4"])
+        XCTAssertEqual(first.map(\.task), ["t1", "t2", "t3"])
+        XCTAssertEqual(first[0], CrewChat.UpdateLine(task: "t1", at: 5, text: "n3 text", ask: "n3"))
+        XCTAssertNil(first[1].ask)
+        XCTAssertEqual(CrewChat.updatesTitle(first), "Updates · 3 jobs")
+        // Your next message starts a fresh card.
+        XCTAssertEqual(out.updates["n5"]?.map(\.task), ["t2"])
+        XCTAssertEqual(CrewChat.updatesTitle(out.updates["n5"]!), "Updates · 1 job")
+        // The face goes on the first thing said after you: the card when it is, never news folded into it.
+        XCTAssertEqual(CrewChat.heads(msgs, layout: out, stamps: []), ["a1", "n5"])
+        XCTAssertEqual(CrewChat.heads(msgs.filter { $0.id != "a1" }, layout: out, stamps: []), ["n4", "n5"])
+        // A plain chat keeps its news as the bot's own words.
+        let plain = CrewChat.layout(msgs, tasks: s.tasks, under: under, shape: .plain)
+        XCTAssertEqual(plain.updates.count + plain.newsFolded.count, 0)
+        // Once the job no longer waits on its question, its line says what it asked without asking.
+        let answered = try snap(first: "working").tasks
+        XCTAssertNil(CrewChat.layout(msgs, tasks: answered, under: under).updates["n4"]?.first { $0.task == "t1" }?.ask)
+    }
+
+    /// Reading on from your last message gives the cards and faces reading the whole chat gives, in either shape, and
+    /// reads again from the top when the shape changed.
+    func testReadingOnKeepsTheCardsOfReadingItAll() throws {
+        let s = try snap()
+        let msgs = s.messages
+        let under = BotThreads.layout(msgs, tasks: s.tasks).under
+        for shape in [CrewChat.Shape.work, .plain] {
+            for n in 1..<msgs.count {
+                let head = Array(msgs[..<n])
+                let before = CrewChat.look(head, rows: head, stamps: [], tasks: s.tasks, under: under, shape: shape)
+                let on = CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: shape, before: before, same: n)
+                XCTAssertEqual(on, CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: shape), "\(shape) cut at \(n)")
+            }
+        }
+        let plain = CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: .plain)
+        XCTAssertEqual(CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: .work, before: plain, same: msgs.count),
+                       CrewChat.look(msgs, rows: msgs, stamps: [], tasks: s.tasks, under: under, shape: .work))
     }
 }

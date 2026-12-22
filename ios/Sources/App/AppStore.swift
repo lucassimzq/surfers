@@ -468,9 +468,10 @@ final class AppStore {
         let busy = ChatLook.busy(key, task: task(id), project: project(id))
         let under = key.hasPrefix("p:") ? slice.threadsUnder : nil
         let tasks = key.hasPrefix("p:") ? index.project(id).ownTasks : nil
+        let shape: CrewChat.Shape = key.hasPrefix("p:") && index.project(id).plain ? .plain : .work
         let generation = index.generation
         Task { @MainActor in
-            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks) }.value
+            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks, shape: shape) }.value
             if index.generation == generation, index.watching.contains(key) { slice.take(look) }
         }
     }
@@ -1855,15 +1856,16 @@ final class AppStore {
         let busy = ChatLook.busy(key, task: task(id), project: project(id))
         let under = key.hasPrefix("p:") ? slice.threadsUnder : nil
         let tasks = key.hasPrefix("p:") ? index.project(id).ownTasks : nil
+        let shape: CrewChat.Shape = key.hasPrefix("p:") && index.project(id).plain ? .plain : .work
         if raw.count <= 2 {
             // Nothing to wait for: drawn at once, as before.
             Redraws.note("ChatLayoutOnMain")
-            let look = ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks)
+            let look = ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks, shape: shape)
             Task { @MainActor in if slice.look == nil { slice.take(look) } }
             return look
         }
         Task { @MainActor in
-            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks) }.value
+            let look = await Task.detached(priority: .userInitiated) { ChatLook.make(raw, busy: busy, threadsUnder: under, tasks: tasks, shape: shape) }.value
             if slice.look == nil { slice.take(look) }
         }
         return nil
