@@ -686,7 +686,8 @@ export class Orchestrator {
     }
   }
 
-  /** Keeps a promise nobody awaits in loose until it settles, so idle() waits for it (and the turns it queues). */
+  /** Keeps a promise nobody awaits in loose until it settles, so idle() waits for it (and the turns it queues). A task's
+   * copies going after a merge count too: a test that deleted its folder meanwhile met git still writing there. */
   private loosely<T>(p: Promise<T>): Promise<T> {
     this.loose.add(p);
     void p.then(
@@ -2391,7 +2392,7 @@ export class Orchestrator {
       else delete t.reopenedAt;
       if (t.settled.kind !== 'finished') t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
     }
-    if (t.status === 'done' || was?.settled) void this.removeCopies(t).then(() => this.store.changed());
+    if (t.status === 'done' || was?.settled) void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
     this.store.changed();
   }
 
@@ -3015,7 +3016,7 @@ export class Orchestrator {
       // Finished with nothing to merge: it stays Ready so you can find it and follow up, and resolves after its quiet days.
       // Its pull request was already merged (the agent merged it itself, e.g. with gh): that counts as merged.
       t.settled = { kind: this.prsOf(t).some((r) => r.state === 'merged') ? 'merged' : 'finished', at: Date.now() };
-      void this.removeCopies(t).then(() => this.store.changed());
+      void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
     } else delete t.settled;
     t.status = 'ready';
     const said = replyText(t.summary);
@@ -4235,7 +4236,7 @@ export class Orchestrator {
    */
   private settle(t: Task, kind: 'merged' | 'closed', how: string) {
     if (t.status === 'done' || t.settled?.kind === kind) return;
-    void this.removeCopies(t).then(() => this.store.changed());
+    void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
     const now = Date.now();
     t.status = 'ready';
     t.settled = { kind, at: now };
@@ -4293,7 +4294,7 @@ export class Orchestrator {
 
   /** finished: it became Done by finishing (nothing to merge), so its next steps stay. Merged or closed, they're moot. */
   private markDone(t: Task, how: string, finished = false, quiet = false) {
-    void this.removeCopies(t).then(() => this.store.changed());
+    void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
     // Its temporary files go too, once a turn that is still ending has ended. Reopened, it gets a fresh scratch folder.
     void (this.chains.get('task:' + t.id) || Promise.resolve()).then(() => t.status === 'done' && this.removeScratch(t));
     t.status = 'done';
