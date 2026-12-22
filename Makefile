@@ -276,10 +276,10 @@ usage-e2e: build ## Usage in Details on the fake engine: no row before a turn, t
 usage-tab-e2e: build ## Settings, Usage on the fake engine: the Usage tab next to AI, Claude's limits card, a close warning, where the tokens went by crew member and task, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-tab-e2e.mjs
 
-spaces-e2e: build ## Crews and Projects on the fake engine: the rail's two buttons centred under the traffic lights, Crews without job rows, Projects with each project's jobs under it (one line each: needs you, working, ready, resolved folded), no job tabs, each space remembering what was open, a folded project counting its jobs, ⌘\ folding the list while the rail and dock stay on one line, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+spaces-e2e: build ## Crews and Projects on the fake engine: the switch, Search, New and the chat's pill on one line, Crews without job rows, Projects with each project's jobs under it (one line each: needs you, working, ready, resolved folded), no job tabs, each space remembering what was open, a folded project counting its jobs, ⌘\ folding the list while the rail and dock stay on one line, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/spaces-e2e.mjs
 
-control-scale-e2e: build ## Every button, icon button, chip and tab is S 28 or M 36 and round, side by side 8px apart, icons centred from pixels; a project chat's news is one updates card; the side panel is one page (computer, then Setup); WebKit, BROWSER=chrome for Chrome; shots in $SHOTS (needs Playwright)
+control-scale-e2e: build ## Every button, icon button, chip and tab is S 28 or M 36 and round, side by side 8px apart, icons centred from pixels; a project chat's job is one line on one card as wide as the message box; the side panel is one page (computer, then Setup); WebKit, BROWSER=chrome for Chrome; shots in $SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/control-scale-e2e.mjs
 
 pins-e2e: build ## Pinned chats in the sidebar on the fake engine: one click on the pin a row shows under the pointer, the Pinned block that stays put while the list scrolls, ⌘1 to ⌘9, ⌥⌘1 to ⌥⌘3 for the side panel, pins first in ⌘K, rows the same width with and without a scroll bar, the pin centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
@@ -291,7 +291,7 @@ icon-centre-e2e: build ## Every icon is exactly centred in its button or box, me
 handoff-wait-e2e: build ## A task's request waits while its lead's AI is out of usage: the waiting card in the task and the lead, then one tap runs the lead on another AI; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/handoff-wait-e2e.mjs
 
-plus-menu-e2e: build ## The one-line message box: + holds only Attach and Run later (no usage ring, no Model row or plan limits), the model chip and its usage ring open the model menu, plan usage in the bottom-left dock, in a chat and a task, plain, close and limited plans; Chrome, BROWSER=webkit for WebKit (needs Playwright)
+plus-menu-e2e: build ## The one-line message box: + holds only Attach and Run later (no usage ring, no Model row or plan limits), the model chip and its usage ring open the model menu, no plan usage at the bottom left, in a chat and a task, plain, close and limited plans; Chrome, BROWSER=webkit for WebKit (needs Playwright)
 	cd $(APP) && node test/plus-menu-e2e.mjs
 
 connect-e2e: build ## The Connect sheet on the fake engine: above Settings and New project, busy the moment Sign in is clicked, waiting, connected (closes by itself), errors with Try again, in WebKit; BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)

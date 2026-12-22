@@ -8,7 +8,7 @@ import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { botThreads } from '../src/shared/bot-threads';
 import { chatShape, crewChat, crewHeads, digestLine, hushed, lastSaid, plainExtras, plainSaid, plainSteps, plainTask, stillAsks, stripBlocks, withExtras } from '../src/shared/crew-chat';
-import { chatSeesTasks, leadUnread, projectUnread, rowTasksUnread } from '../src/shared/unread';
+import { chatSeesTasks, leadUnread, projectUnread, rowTasksUnread, taskNew } from '../src/shared/unread';
 import { thingsOf } from '../src/server/notify';
 import type { Message, Project, Task } from '../src/shared/types';
 import { leadSystem, plainTaskRules } from '../src/server/prompts';
@@ -71,6 +71,22 @@ describe('a crew chat that talks like a friend', () => {
     const crew = crewChat(msgs, tasks, threads);
     const heads = crewHeads(msgs, crew, tasks, threads.hidden, (m) => m.id === 'a3');
     expect([...heads]).toEqual(['a1', 'a3', 'a4']);
+  });
+
+  it('leaves a job off the updates card when its own card is right above, under the message that began the burst', () => {
+    const news = (id: string, t: string, at: number, kind: 'done' | 'ask' = 'done') => msg(id, 'assistant', 'Words of ' + t, { at, news: { kind, ...(kind === 'ask' ? { ask: 'pick' } : {}) }, fromTask: { id: t, title: t } } as never);
+    const jobs = [task('t1', { status: 'ready', fromMessageId: 'u1' }), task('t2', { status: 'ready', fromMessageId: 'u0' })];
+    const msgs = [msg('u0', 'user', 'first', { at: 1 }), msg('c2', 'card', '', { at: 1, cardTaskId: 't2' }), msg('a0', 'assistant', 'On it.', { at: 2 }), msg('u1', 'user', 'second', { at: 3 }), msg('c1', 'card', '', { at: 3, cardTaskId: 't1' }), msg('a1', 'assistant', 'On it.', { at: 4 }), news('n1', 't1', 5)];
+    // Only its own work: no second card at all, and the message still folds away.
+    const alone = layout(msgs, jobs);
+    expect(alone.updates.size).toBe(0);
+    expect(alone.newsFolded.has('n1')).toBe(true);
+    // Older work finished too: the card says that one only.
+    const both = layout([...msgs, news('n2', 't2', 6), news('n3', 't1', 7)], jobs);
+    expect(both.updates.get('n3')!.map((l) => l.task.id)).toEqual(['t2']);
+    // You wrote again since: the job's card is further up now, so the card says it.
+    const later = layout([...msgs, msg('u2', 'user', 'and?', { at: 8 }), news('n4', 't1', 9)], jobs);
+    expect(later.updates.get('n4')!.map((l) => l.task.id)).toEqual(['t1']);
   });
 
   it('folds a work chat\'s news between your messages into one updates card, one line per job at its latest state', () => {
@@ -177,8 +193,8 @@ describe('one crew, two chat shapes', () => {
     const plain = { id: 'p', seenAt: 30, folders: [] } as never as Project;
     const work = { id: 'p', seenAt: 30, folders: [REPO] } as never as Project;
     const ready = [task('t', { status: 'ready', readyAt: 20, seenAt: 5, fromMessageId: 'u' }), task('g', { status: 'ready', readyAt: 20, seenAt: 5, threadId: 'th' })];
-    expect(rowTasksUnread(plain, ready)).toBe(0);
-    expect(rowTasksUnread(work, ready)).toBe(1);
+    expect(rowTasksUnread(plain, ready, (t) => taskNew(t, []))).toBe(0);
+    expect(rowTasksUnread(work, ready, (t) => taskNew(t, []))).toBe(1);
     // Opening the plain chat sees its own task (not a group thread's); a work chat's tasks wait to be opened.
     expect(chatSeesTasks(plain, ready).map((t) => t.id)).toEqual(['t']);
     expect(chatSeesTasks(work, ready)).toEqual([]);

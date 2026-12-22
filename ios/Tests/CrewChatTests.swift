@@ -382,6 +382,19 @@ final class CrewUpdatesTests: XCTestCase {
         XCTAssertNil(CrewChat.layout(msgs, tasks: answered, under: under).updates["n4"]?.first { $0.task == "t1" }?.ask)
     }
 
+    /// A job whose own row sits right above, under the message that began the burst, isn't said twice (as on the Mac).
+    func testTheUpdatesCardLeavesOutAJobShownRightAboveIt() throws {
+        let s = try snap()
+        let msgs = s.messages
+        let out = CrewChat.layout(msgs, tasks: s.tasks, under: ["u1": ["t1", "t2"]])
+        XCTAssertEqual(out.updates["n4"]?.map(\.task), ["t3"])
+        XCTAssertEqual(out.newsFolded, ["n1", "n2", "n3", "n4", "n5"])
+        // You wrote again since: its row is further up now, so the card says it.
+        XCTAssertEqual(out.updates["n5"]?.map(\.task), ["t2"])
+        // Nothing left to say: no card.
+        XCTAssertNil(CrewChat.layout(msgs, tasks: s.tasks, under: ["u1": ["t1", "t2", "t3"]]).updates["n4"])
+    }
+
     /// Reading on from your last message gives the cards and faces reading the whole chat gives, in either shape, and
     /// reads again from the top when the shape changed.
     func testReadingOnKeepsTheCardsOfReadingItAll() throws {

@@ -879,7 +879,7 @@ struct BotThreadRow: View {
             }
             OverlapLine(task: task)
             NavigationLink(value: Route.task(task.id)) {
-                RepliesLine(bots: bot.map { [$0] } ?? [], replies: made.replies, lastAt: made.lastReplyAt, fresh: Unread.task(task) ? 1 : 0, trailing: true)
+                RepliesLine(bots: bot.map { [$0] } ?? [], replies: made.replies, lastAt: made.lastReplyAt, fresh: store.index.task(task.id).new, trailing: true)
             }
             .buttonStyle(.plain)
         }
@@ -953,7 +953,7 @@ struct TaskCard: View {
             .clipShape(shape)
             .overlay { if done { shape.strokeBorder(Theme.line) } }
             NavigationLink(value: Route.task(task.id)) {
-                RepliesLine(replies: made.replies, lastAt: made.lastReplyAt, fresh: Unread.task(task) ? 1 : 0)
+                RepliesLine(replies: made.replies, lastAt: made.lastReplyAt, fresh: store.index.task(task.id).new)
             }
             .buttonStyle(.plain)
         }

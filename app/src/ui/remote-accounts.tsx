@@ -3,14 +3,14 @@
  * switch between local and remote accounts in the sidebar (⌃⌘1 / ⌃⌘2), see connection status, and manage
  * remote accounts in Settings. Nothing personal is stored on disk here; all work runs on the remote host computer.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { RelayView, RemoteAccountView } from '../shared/types';
 import { resolveRemoteStatus, type RemoteLoadError, type RemoteStatus } from '../shared/remote-status';
 export { resolveRemoteStatus, type RemoteLoadError, type RemoteStatus };
 import { localApi } from './api';
 import { backdropRef } from './backdrop';
 import { useEscape } from './escape';
-import { confirmFirst, openMenu, toast, toastError } from './menu';
+import { confirmFirst, toast, toastError } from './menu';
 import { usePresence } from './motion';
 import { MAC, isMac } from './platform';
 import { WaitSteps } from './sign-in';
@@ -69,11 +69,27 @@ function switchKey(index: number): string {
   return isMac ? `⌃⌘${index}` : `Ctrl+Alt+${index}`;
 }
 
+/** What a remote account's connection is doing, in a word or two. */
+const statusWord = (status: RemoteStatus): string =>
+  status === 'live'
+    ? 'Live'
+    : status === 'loading'
+      ? 'Connecting…'
+      : status === 'waiting'
+        ? 'Waiting for Allow'
+        : status === 'too_old'
+          ? 'Update needed'
+          : status === 'error'
+            ? 'Not answering'
+            : status === 'refused'
+              ? 'Not allowed'
+              : 'Offline';
+
 /** Monogram circle using SVG text centred on its exact midpoint. */
-function AccountTile({ letter, remote, offline, lg }: { letter: string; remote?: boolean; offline?: boolean; lg?: boolean }) {
+function AccountTile({ letter, remote, offline }: { letter: string; remote?: boolean; offline?: boolean }) {
   return (
     <span
-      className={'ra-tile' + (lg ? ' lg' : '') + (offline ? ' off' : remote ? ' rem' : '')}
+      className={'ra-tile' + (offline ? ' off' : remote ? ' rem' : '')}
       aria-hidden="true"
       data-icheck-skip
     >
@@ -83,8 +99,9 @@ function AccountTile({ letter, remote, offline, lg }: { letter: string; remote?:
 }
 
 /**
- * Compact account switcher pill in the sidebar's top bar. Hidden when no remote accounts are connected,
- * so single-account users never see extra chrome.
+ * The account you are in, at the bottom left where you are (owner's pick, 2026-12-22): its name and the computer it runs
+ * on, with every account in the menu above it. Only there with a second account, so one account sees nothing extra.
+ * When another account needs you, the line under the name says which, with the yellow dot.
  */
 export function AccountSwitcher({
   accounts,
@@ -93,8 +110,8 @@ export function AccountSwitcher({
   localLabel,
   localNeeds,
   localWorking,
-  collapsed,
   onPick,
+  onPickHost,
 }: {
   accounts: RemoteAccountView[];
   activeId: string | null;
@@ -102,8 +119,9 @@ export function AccountSwitcher({
   localLabel: string;
   localNeeds: number;
   localWorking: number;
-  collapsed: boolean;
   onPick: (id: string | null) => void;
+  /** Another of the account's computers to run on, when it has several. */
+  onPickHost: (id: string, hostId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [shown, leaving] = usePresence(open);
@@ -143,47 +161,43 @@ export function AccountSwitcher({
   const label = active ? active.label : localLabel;
   const activeOffline = !!active && (activeStatus ? activeStatus === 'offline' || activeStatus === 'refused' || activeStatus === 'too_old' || activeStatus === 'error' : !active.host?.online);
 
-  // Collapsed rail corner badge: yellow only when another account has something waiting on you (yellow = needs you).
-  // Expanded pill omits the dot so it never looks like a status dot contradicting the active account's footer strip.
-  const otherNeeds = active
-    ? localNeeds > 0 || accounts.some((a) => a.id !== active.id && (a.summary?.needs || 0) > 0)
-    : accounts.some((a) => (a.summary?.needs || 0) > 0);
+  // Another account with something waiting on you: the first one, by name.
+  const other = active && localNeeds > 0 ? localLabel : accounts.find((a) => a.id !== active?.id && (a.summary?.needs || 0) > 0)?.label;
+  const activeDot = activeStatus === 'live' ? 'ra-gdot' : activeStatus === 'loading' ? 'ra-loaddot' : activeStatus === 'waiting' ? 'ra-ydot' : 'ra-offdot';
+  // The state comes first when it isn't simply live, so a long computer name never cuts it off.
+  const host = active?.host?.name;
+  const here = !active ? `This ${MAC}` : activeStatus === 'live' ? `${host || 'Remote computer'} · Live` : [statusWord(activeStatus || 'offline'), activeStatus === 'waiting' ? '' : host].filter(Boolean).join(' · ');
 
   const localSub = localNeeds
     ? `This ${MAC} · ${localNeeds} needs you`
     : localWorking
       ? `This ${MAC} · ${localWorking} working`
-      : `This ${MAC}`;
+      : localLabel === `This ${MAC}` ? 'Here' : `This ${MAC}`;
 
   return (
     <div className="ra-sw-wrap" ref={wrapRef} data-tauri-drag-region="false">
-      {collapsed ? (
-        <button
-          type="button"
-          className="ra-rail-btn"
-          aria-expanded={open}
-          aria-label={`Switch account: ${label}`}
-          data-tip={`${label} · Switch account`}
-          data-account-switcher
-          onClick={() => setOpen((v) => !v)}
-        >
+      <button
+        type="button"
+        className={'me-btn' + (open ? ' open' : '')}
+        aria-expanded={open}
+        aria-label={`Account: ${label}. ${other ? `${other} needs you` : here}`}
+        data-tip={`${label} · ${other ? `${other} needs you` : here}`}
+        data-account-switcher
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="me-face">
           <AccountTile letter={initialOf(label)} remote={!!active} offline={activeOffline} />
-          {otherNeeds && <span className="ra-rail-dot" aria-label="Another account needs you" />}
-        </button>
-      ) : (
-        <button
-          type="button"
-          className={'ra-pill' + (open ? ' open' : '')}
-          aria-expanded={open}
-          aria-label={`Account: ${label}`}
-          data-account-switcher
-          onClick={() => setOpen((v) => !v)}
-        >
-          <AccountTile letter={initialOf(label)} remote={!!active} offline={activeOffline} />
-          <span className="ra-pill-name">{label}</span>
-          <Icon name="chev" size={12} />
-        </button>
-      )}
+          {other && <span className="ra-rail-dot" aria-hidden="true" />}
+        </span>
+        <span className="me-t">
+          <b>{label}</b>
+          <small data-account-line={active ? activeStatus || 'offline' : 'local'}>
+            {other ? <span className="ra-ydot" aria-hidden="true" /> : active ? <span className={activeDot} aria-hidden="true" /> : null}
+            <span>{other ? `${other} needs you` : here}</span>
+          </small>
+        </span>
+        <Icon name="chev" size={14} className="me-chev" />
+      </button>
 
       {shown && (
         <div className={'ra-pop' + (leaving ? ' leaving' : '')} role="menu" aria-label="Switch account" data-account-menu>
@@ -198,7 +212,7 @@ export function AccountSwitcher({
               onPick(null);
             }}
           >
-            <AccountTile letter={initialOf(localLabel)} lg />
+            <AccountTile letter={initialOf(localLabel)} />
             <span className="ra-pop-m">
               <b>{localLabel}</b>
               <small>{localSub}</small>
@@ -240,8 +254,8 @@ export function AccountSwitcher({
                           ? `${hostName} · Online`
                           : `${hostName} · ${lastSeenLabel(a.host?.lastSeenAt ?? null)}`;
             return (
+              <Fragment key={a.id}>
               <button
-                key={a.id}
                 type="button"
                 role="menuitemradio"
                 aria-checked={isCur}
@@ -252,7 +266,7 @@ export function AccountSwitcher({
                   onPick(a.id);
                 }}
               >
-                <AccountTile letter={initialOf(a.label)} remote offline={rowRefused || rowTooOld || rowError || (!rowOnline && !rowWaiting)} lg />
+                <AccountTile letter={initialOf(a.label)} remote offline={rowRefused || rowTooOld || rowError || (!rowOnline && !rowWaiting)} />
                 <span className="ra-pop-m">
                   <b>{a.label}</b>
                   <small>
@@ -263,6 +277,26 @@ export function AccountSwitcher({
                 {needs > 0 && !isCur && <span className="ra-ydot" aria-label={`${needs} needs you`} />}
                 {isCur ? <Icon name="check" size={15} /> : idx < 8 ? <kbd>{switchKey(idx + 2)}</kbd> : null}
               </button>
+              {/* The account you are in runs on one of several computers: pick which. */}
+              {isCur && a.hosts.length > 1 && a.hosts.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={h.id === a.host?.id}
+                  className="ra-pop-row ra-pop-host"
+                  data-pick-host={h.id}
+                  onClick={() => {
+                    setOpen(false);
+                    onPickHost(a.id, h.id);
+                  }}
+                >
+                  <span className={h.online ? 'ra-gdot' : 'ra-offdot'} aria-hidden="true" />
+                  <span className="ra-pop-m">{h.name}</span>
+                  {h.id === a.host?.id && <Icon name="check" size={13} />}
+                </button>
+              ))}
+              </Fragment>
             );
           })}
 
@@ -282,61 +316,6 @@ export function AccountSwitcher({
           </button>
         </div>
       )}
-    </div>
-  );
-}
-
-/** Quiet strip above the bottom-left dock when viewing a remote account, showing which computer is running it. */
-export function RemoteFooterStrip({
-  account,
-  status,
-  onPickHost,
-}: {
-  account: RemoteAccountView;
-  status: RemoteStatus;
-  onPickHost: (hostId: string) => void;
-}) {
-  const hostName = account.host?.name || (status === 'waiting' ? account.label : 'Remote computer');
-  const dotClass = status === 'live' ? 'ra-gdot' : status === 'loading' ? 'ra-loaddot' : status === 'waiting' ? 'ra-ydot' : 'ra-offdot';
-  const statusText =
-    status === 'live'
-      ? 'Remote · Live'
-      : status === 'loading'
-        ? 'Connecting…'
-        : status === 'waiting'
-          ? 'Waiting for Allow'
-          : status === 'too_old'
-            ? 'Update needed'
-            : status === 'error'
-              ? 'Not answering'
-              : status === 'refused'
-                ? 'Not allowed'
-                : lastSeenLabel(account.host?.lastSeenAt ?? null);
-  const canPick = account.hosts.length > 1;
-  return (
-    <div
-      className={'ra-strip' + (canPick ? ' clickable' : '')}
-      role={canPick ? 'button' : 'status'}
-      tabIndex={canPick ? 0 : undefined}
-      data-remote-strip={status}
-      data-tip={`Chats, files and AI usage run on ${hostName}. Nothing personal is saved on this ${MAC}.`}
-      onClick={(e) => {
-        if (!canPick) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        openMenu(
-          r.left,
-          r.top - 8,
-          account.hosts.map((h) => ({
-            label: `${h.name}${h.online ? ' · Online' : ' · Offline'}`,
-            run: () => onPickHost(h.id),
-          })),
-          e.currentTarget,
-        );
-      }}
-    >
-      <span className={dotClass} aria-hidden="true" />
-      <b className="ra-strip-name">{hostName}</b>
-      <span className="ra-strip-sub">{statusText}</span>
     </div>
   );
 }
@@ -698,7 +677,7 @@ export function RemoteAccountsSection({ onOpenAccount }: { onOpenAccount?: (id: 
           const hostName = a.host?.name || (a.waiting ? 'Waiting for Allow' : 'No host online');
           return (
             <div key={a.id} className="grow dv-row" data-remote-row={a.label}>
-              <AccountTile letter={initialOf(a.label)} remote offline={!online} lg />
+              <AccountTile letter={initialOf(a.label)} remote offline={!online} />
               <span className="frow-name dv-text">
                 <b>{a.label}{a.account?.email ? <span className="faint" style={{ fontWeight: 400, marginLeft: 6 }}>{a.account.email}</span> : null}</b>
                 <span>
@@ -780,7 +759,7 @@ export function RemoteAccountDetail({
       <div className="gcap"><span>Remote account</span></div>
       <div className="group">
         <div className="grow dv-row">
-          <AccountTile letter={initialOf(account.label)} remote offline={!account.host?.online} lg />
+          <AccountTile letter={initialOf(account.label)} remote offline={!account.host?.online} />
           <span className="frow-name dv-text">
             <b>{account.label}</b>
             <span>{account.account?.email || 'Signed in'} · running on {hostName}</span>

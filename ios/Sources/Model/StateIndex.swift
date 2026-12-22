@@ -132,6 +132,8 @@ final class StateIndex {
         var made = TaskMade()
         /// Its pull requests, open ones first, closed ones left out.
         var prs: [PullRequest] = []
+        /// What is new in it since you last opened it (Unread.new).
+        var new = 0
     }
 
     /// What a task's chat holds, counted once per update.
@@ -274,6 +276,8 @@ final class StateIndex {
             var task: AgentTask
             var made: TaskMade
             var prs: [PullRequest]
+            /// What is new in it since you last opened it (Unread.new).
+            var new = 0
         }
 
         struct ThreadData: Equatable, Sendable {
@@ -658,7 +662,7 @@ final class StateIndex {
         }
         var taskData: [String: Computed.TaskData] = [:]
         for t in snap.tasks {
-            taskData[t.id] = Computed.TaskData(task: t, made: made[t.id] ?? TaskMade(), prs: sorted(prsByTask[t.id] ?? []))
+            taskData[t.id] = Computed.TaskData(task: t, made: made[t.id] ?? TaskMade(), prs: sorted(prsByTask[t.id] ?? []), new: Unread.new(t, chatMessages["t:" + t.id] ?? []))
         }
 
         // The chats you have opened, laid out as their screens draw them.
@@ -727,7 +731,7 @@ final class StateIndex {
                 leadUnread = Unread.lead(p, leadMsgs)
             }
             // A plain chat has no task to open: what its work said counted above, as a reply.
-            let taskUnread = plainChat ? 0 : pOwnTasks.filter { Unread.task($0) }.count
+            let taskUnread = plainChat ? 0 : pOwnTasks.reduce(0) { $0 + (taskData[$1.id]?.new ?? 0) }
             let busy = p.leadBusy || pAllTasks.contains { $0.busy || $0.status == "working" }
             let blocked = blockedByProject[p.id]
             let needs = pOwnTasks.contains { $0.status == "needs" }
@@ -901,11 +905,13 @@ final class StateIndex {
             if slice.steady != steady { slice.steady = steady }
             if slice.made != data.made { slice.made = data.made }
             if slice.prs != data.prs { slice.prs = data.prs }
+            if slice.new != data.new { slice.new = data.new }
         }
         if gone {
             for (id, slice) in tasks where c.tasks[id] == nil {
                 if slice.task != nil { slice.task = nil }
                 if slice.steady != nil { slice.steady = nil }
+                if slice.new != 0 { slice.new = 0 }
             }
         }
 

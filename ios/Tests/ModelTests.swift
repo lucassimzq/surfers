@@ -195,6 +195,29 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Unread.lead(project, messages + [message("user", 15.5), quiet]), 2)
     }
 
+    /// How much is new in a job (Unread.new), as the Mac's taskNew: test/unread.test.ts has the same cases.
+    func testAJobCountsEveryReplySinceYouLastOpenedIt() throws {
+        func job(_ status: String, _ more: String = "") throws -> AgentTask {
+            try JSONDecoder().decode(AgentTask.self, from: Data(#"{"id":"t","projectId":"p","title":"t","brief":"","model":"","effort":"medium","status":"\#(status)","line":"","createdAt":1,"updatedAt":1,"seenAt":10\#(more)}"#.utf8))
+        }
+        func message(_ role: String, _ at: Double, _ more: String = "") throws -> Message {
+            try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m\#(at)","projectId":"p","taskId":"t","role":"\#(role)","text":"x","at":\#(at)\#(more)}"#.utf8))
+        }
+        let msgs = try [message("assistant", 5), message("user", 11), message("assistant", 12), message("assistant", 13), message("user", 14), message("assistant", 15, #","progress":true"#), message("assistant", 16)]
+        XCTAssertEqual(try Unread.new(job("working", #","busy":false"#), msgs), 2)
+        XCTAssertEqual(try Unread.new(job("done", #","busy":false"#), msgs), 0)
+        // A reply that made it Ready is the same news, and a Ready mark with no reply still counts as one.
+        XCTAssertEqual(try Unread.new(job("ready", #","busy":false,"readyAt":20"#), [message("assistant", 19)]), 1)
+        XCTAssertEqual(try Unread.new(job("ready", #","busy":false,"readyAt":20"#), []), 1)
+        // The index counts the same, on the job and on its project.
+        var snap = try JSONDecoder().decode(Snapshot.self, from: Data(#"{"projects":[{"id":"p","name":"P","face":"k","leadBusy":false,"lastActivity":1,"lastLine":"","folders":[{"path":"/r","name":"r","isGit":true}]}],"tasks":[],"messages":[]}"#.utf8))
+        snap.tasks = [try job("working", #","busy":false"#)]
+        snap.messages = msgs
+        XCTAssertEqual(StateIndex.compute(snap).tasks["t"]?.new, 2)
+        XCTAssertEqual(StateIndex.compute(snap).projects["p"]?.totalUnread, 2)
+        XCTAssertEqual(Unread.project(snap.projects[0], snap), 2)
+    }
+
     /// A turn that only started tasks keeps its reply (the bot answering you, with the work in it, CrewChat), but its
     /// worked row stays out.
     func testQuietTurnKeepsItsReplyInTheBotChat() throws {

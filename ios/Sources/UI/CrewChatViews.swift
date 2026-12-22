@@ -174,7 +174,7 @@ struct WorkRow: View {
     var body: some View {
         let slice = store.index.task(task.id)
         let made = slice.made
-        let fresh = Unread.task(task)
+        let fresh = slice.new > 0
         let list = task.checklist ?? []
         let done = list.filter(\.done).count
         VStack(alignment: .leading, spacing: 8) {
@@ -398,7 +398,7 @@ private struct UpdateRow: View {
                     StatusIcon(status: task.status, snug: true).frame(width: icon, height: icon)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            if Unread.task(task) { Circle().fill(Theme.work).frame(width: 7, height: 7).accessibilityLabel("New") }
+                            if store.index.task(task.id).new > 0 { Circle().fill(Theme.work).frame(width: 7, height: 7).accessibilityLabel("New") }
                             Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                         }
                         .frame(minHeight: icon)

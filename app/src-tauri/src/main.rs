@@ -75,14 +75,15 @@ fn main() {
             // No title bar: the page fills the whole window, and the traffic lights sit over the top of the sidebar,
             // level with the chat's header. The page marks where the window can be dragged (data-tauri-drag-region),
             // which capabilities/window-drag.json allows.
-            // The red light sits exactly 16pt from the left and 16pt from the top (owner's pick, 2026-12-05). The lights
-            // are 14pt circles; x is the red light's left edge, and its top edge lands at y - 9 (measured on macOS 27 with
-            // tao's inset code: y 22 put it 13pt down). So they span x 16-76 and are centred 23pt down; styles.css follows.
+            // The lights share one line with everything in the top row (owner's pick, 2026-12-22): 20pt from the left and
+            // centred 26pt down, the middle of the page's 52px band (--top-h in styles.css). They are 14pt circles; x is the
+            // red light's left edge, and its top edge lands at y - 9 (measured on macOS 27 with tao's inset code), so they
+            // span x 20-80, y 19-33.
             #[cfg(target_os = "macos")]
             let builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(16.0, 25.0));
+                .traffic_light_position(tauri::LogicalPosition::new(20.0, 28.0));
             // Windows, for the start-up check (scripts/windows-smoke.mjs): extra switches for the web view, like a
             // DevTools port, on top of the ones Tauri sets itself. Nothing sets this in normal use.
             #[cfg(windows)]

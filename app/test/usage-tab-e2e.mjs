@@ -45,9 +45,9 @@ const centre = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
 const textBox = (loc) => loc.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; });
 const near = (a, b, what, tol = 0.5) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a.toFixed(2)} vs ${b.toFixed(2)}`);
 
-/** Settings from the gear, then its Usage tab, once the plan numbers are in (the dock shows them). */
+/** Settings from the gear, then its Usage tab, once the plan numbers are in (the message box's ring shows them). */
 async function openUsage(page) {
-  await page.waitForFunction(() => /(%|Back at)/.test(document.querySelector('[data-usage-dock]')?.textContent || ''), null, { timeout: 30000 });
+  await page.locator('[data-model-usage-ring]').first().waitFor({ timeout: 30000 });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Usage' }).click();
 }

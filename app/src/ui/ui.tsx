@@ -14,14 +14,14 @@ import { mentionMarks } from './mention-marks';
 import { lastSent, rememberSent } from './last-sent';
 import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
-import type { Attachment, Effort, PullRequest, QueuedPrompt, TaskStatus } from '../shared/types';
-import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, resetLabel } from '../shared/types';
+import type { Attachment, Effort, PullRequest, QueuedPrompt, Snapshot, Task, TaskStatus } from '../shared/types';
+import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, agentLabel, resetLabel } from '../shared/types';
 import { docUrlTransform, isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, prOfLink, shortLink } from '../shared/links';
 import { colourCode } from './review-colour';
 import { prPillTone, prStatus, prTone } from '../shared/pr-status';
 import { LUCIDE } from './lucide';
 import { SHOW_IN_FINDER } from './platform';
-import { endLook } from '../shared/task-meta';
+import { endLook, pausedUntil } from '../shared/task-meta';
 export { prOfLink, shortLink };
 
 const PATHS: Record<string, ReactNode> = {
@@ -401,6 +401,27 @@ export { messageTime };
  * so the app never navigates or opens a window by itself.
  * `breaks` keeps single line breaks, for your own messages, which you wrote line by line.
  */
+/** A job's status on its row, or a pause while its AI's plan has run out and it waits for the reset. */
+export function JobMark({ t, usage }: { t: Task; usage: Snapshot['usage'] }) {
+  const until = pausedUntil(t, usage);
+  if (!until) return <StatusIcon status={t.status} />;
+  const says = `Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`;
+  return (
+    <span className="sicon paused" role="img" aria-label={says} data-tip={says}>
+      <Icon name="pause" size={14} />
+    </span>
+  );
+}
+
+/** The unread count on a row. Neutral ink, because yellow only means "needs you". */
+export function Badge({ n }: { n: number }) {
+  return (
+    <span key={n} className="nb" aria-label={n === 1 ? '1 new' : n + ' new'}>
+      {n > 99 ? '99+' : n}
+    </span>
+  );
+}
+
 /** The dot beside a pull request: green ready to merge, amber checks running or waiting for review, red a failed check or conflicts, purple merged, grey otherwise (prTone). */
 export function PrDot({ pr }: { pr: PullRequest }) {
   // The app is asking the host about it right now: a small spinner instead of the dot.

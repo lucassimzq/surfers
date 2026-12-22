@@ -4,7 +4,7 @@ const GB_WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short' });
 const GB_DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 import { prOfTask, prStatus, prTone, type PrTone } from './pr-status.js';
 import { replyText } from './reply-text.js';
-import type { Message, Project, PullRequest, Task } from './types.js';
+import { DEFAULT_AGENT, type Message, type Project, type PullRequest, type Snapshot, type Task } from './types.js';
 
 /*
  * The one short line under a task's title on the board (docs/screens.md, Board). The column already says the
@@ -264,4 +264,14 @@ export function workSummary(tasks: Pick<Task, 'status'>[]): string {
   if (working) parts.push(`Working on ${working} ${working === 1 ? 'thing' : 'things'}`);
   if (ready) parts.push(`${ready} ready`);
   return parts.join(' · ');
+}
+
+/** How the line of a task held back by its AI's plan limit starts (Orchestrator writes it while the turn waits). */
+export const PAUSED_LINE = 'Paused by your ';
+
+/** When a job waits for its AI's plan to reset, the time it is back; undefined when it isn't waiting for that. */
+export function pausedUntil(t: Pick<Task, 'status' | 'agent' | 'line'>, usage: Snapshot['usage'], now = Date.now()): number | undefined {
+  if (t.status !== 'working' || !t.line?.startsWith(PAUSED_LINE)) return undefined;
+  const until = usage?.[t.agent || DEFAULT_AGENT]?.limitedUntil;
+  return until && until > now ? until : undefined;
 }

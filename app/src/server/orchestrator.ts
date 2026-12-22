@@ -52,6 +52,7 @@ import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from 
 import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask } from '../shared/pr-status.js';
+import { PAUSED_LINE } from '../shared/task-meta.js';
 import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
 import { PrWorkspace } from './pr-workspace.js';
@@ -5837,7 +5838,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const onWait = (until: number) => {
       waited = true;
       if (t) {
-        t.line = `Paused by your ${AGENTS[agent].label} limit. Picks up at ${resetLabel(until)}.`;
+        t.line = `${PAUSED_LINE}${AGENTS[agent].label} limit. Picks up at ${resetLabel(until)}.`;
         t.updatedAt = Date.now();
       } else if (p) p.leadStep = `Paused until ${resetLabel(until)}`;
       this.store.changed();

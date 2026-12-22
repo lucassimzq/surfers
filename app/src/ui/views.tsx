@@ -725,6 +725,10 @@ function noteLine(text: string): string {
   return replyText(text).replace(/[\s.…:;,]+$/, '') || 'Working';
 }
 
+/** Whether the trackpad has the scroll area stretched past its end or its top (WebKit's rubber band). */
+export const sprung = (el: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>): boolean =>
+  el.scrollTop < -0.5 || el.scrollTop > Math.max(0, el.scrollHeight - el.clientHeight) + 1;
+
 /**
  * Keeps a chat pinned to its newest line, the way chat apps do:
  * - opening a chat jumps to the end, or to the "N new" line when the unread part is taller than the view;
@@ -810,7 +814,7 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
   // Puts the row you were reading back where it was.
   const hold = () => {
     const el = box.current;
-    if (!el || !el.clientHeight) return;
+    if (!el || !el.clientHeight || sprung(el)) return;
     if (el.scrollHeight - room.current <= el.clientHeight + 1) return pin(true); // everything fits: you are at the end
     const a = [...anchor.current].reverse().find((x) => x.el.isConnected);
     if (!a) return mark();
@@ -833,6 +837,13 @@ export function useStickToBottom(key: string, sent: string, newLine = '', busy =
     // Once that moment has passed, it looks again: still pinned (you scrolled to the end, or not at all), it follows.
     if (!glide.current && (held.current || (performance.now() - touched.current < 300 && !towardEnd.current))) {
       if (!later.current) later.current = window.setTimeout(() => ((later.current = 0), pinned.current && follow()), Math.max(20, 320 - (performance.now() - touched.current)));
+      return;
+    }
+    // The trackpad has pulled the chat past its end (or its top) and WebKit is springing it back: writing a position now
+    // cuts the spring off, so the chat jumped to the end and back several times a second. Its scroll events keep
+    // coming until it rests, and each looks here again; the timer is for a rest that sends none.
+    if (!glide.current && sprung(el)) {
+      if (!later.current) later.current = window.setTimeout(() => ((later.current = 0), pinned.current && follow()), 200);
       return;
     }
     const n = el.scrollHeight - room.current;
@@ -1970,49 +1981,25 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
   );
 }
 
-/** Tasks whose brief you folded, kept on this Mac so a folded brief stays folded when you come back. */
-const FOLDED_KEY = 'surfers.foldedBriefs';
-function foldedBriefs(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(FOLDED_KEY) || '[]');
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-function keepFolded(taskId: string, folded: boolean) {
-  // Newest last, capped so deleted tasks don't pile up forever.
-  const list = foldedBriefs().filter((x) => x !== taskId);
-  if (folded) list.push(taskId);
-  try {
-    localStorage.setItem(FOLDED_KEY, JSON.stringify(list.slice(-500)));
-  } catch {}
-}
-
 /**
- * What the crew member asked the task to do. Shown in full when the task starts; fold it to one line to focus on the
- * work below. The fold is remembered per task on this Mac.
+ * What the crew member asked the job to do, folded to one line (owner's pick, 2026-12-22: it is long, and what the job
+ * says is what you came for). A click opens it in full.
  */
 function BriefCard({ taskId, text, from }: { taskId: string; text: string; from?: string }) {
   const head = from ? `Brief from ${from}` : 'Brief';
-  const [folded, setFolded] = useState(() => foldedBriefs().includes(taskId));
-  useEffect(() => setFolded(foldedBriefs().includes(taskId)), [taskId]);
-  const set = (f: boolean) => {
-    setFolded(f);
-    keepFolded(taskId, f);
-  };
-  if (folded) {
-    const preview = text.split('\n').map((l) => l.trim()).find(Boolean) || text;
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [taskId]);
+  if (!open) {
     return (
-      <button className="brief folded" aria-expanded={false} aria-label="Show the brief" onClick={() => set(false)}>
-        <span className="brief-head"><small>{head}</small><Icon name="chev" size={14} sw={1.6} /></span>
-        <span className="brief-preview">{preview}</span>
+      <button className="brief folded" aria-expanded={false} aria-label={head + '. Show it'} onClick={() => setOpen(true)}>
+        {head}
+        <Icon name="fwd" size={14} sw={1.6} />
       </button>
     );
   }
   return (
     <div className="brief">
-      <button className="brief-head" aria-expanded={true} data-tip="Fold the brief" onClick={() => set(true)}>
+      <button className="brief-head" aria-expanded={true} aria-label="Fold the brief" onClick={() => setOpen(false)}>
         <small>{head}</small>
         <Icon name="chev" size={14} sw={1.6} />
       </button>

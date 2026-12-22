@@ -61,7 +61,7 @@ try {
   // The scene: more jobs than the fake engine makes, in every status, put on top of the real state. `real` is the job
   // the fake engine really ran (it can be opened); the rest only fill the list.
   let real = null;
-  const extra = (pid, id, title, status, at) => ({ ...real, id, projectId: pid, title, status, createdAt: at, updatedAt: at, seenAt: at + 1, question: undefined });
+  const extra = (pid, id, title, status, at) => ({ ...real, id, projectId: pid, title, status, createdAt: at, updatedAt: at, readyAt: status === 'ready' ? at : undefined, seenAt: at + 1, question: undefined });
   await routeScene(page, (s) => {
     if (!real) return;
     const t0 = real.createdAt;
@@ -76,6 +76,9 @@ try {
       extra(midway.id, 'm-ready', 'Lobby reconnect', 'ready', t0 - 60),
       extra(kiosk.id, 'k-need', 'Receipt printer', 'needs', t0 - 70),
     ];
+    // Two replies in one job since you last looked at it, and a progress note, which never counts.
+    const say = (n, role, more = {}) => ({ id: 'xw' + n, projectId: surfers.id, taskId: 'x-work1', role, text: 'Words ' + n, at: t0 - 18 + n, ...more });
+    s.messages.push(say(1, 'assistant'), say(2, 'user'), say(3, 'assistant', { progress: true }), say(4, 'assistant'));
   });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const shoot = async (name) => {
@@ -88,15 +91,16 @@ try {
     await wait(150);
   };
   const rail = (s) => page.locator(`.rail-btn[data-space="${s}"]`);
-  // Pressing a list's button: the pointer opens the capsule on its way, and leaves again so the capsule closes.
   const away = async () => { await page.mouse.move(700, 500); await wait(450); };
   const go = async (s) => { await rail(s).click(); await away(); };
   const bg = (sel) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).backgroundColor);
-  const token = (name) => page.evaluate((n) => { const p = document.createElement('i'); p.style.background = `var(${n})`; document.querySelector('.rail').append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; }, name);
+  const token = (name) => page.evaluate((n) => { const p = document.createElement('i'); p.style.background = `var(${n})`; document.querySelector('.side').append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; }, name);
   const box = (sel) => page.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
   const boxes = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; }));
+  // The fold shows while the pointer is on its heading.
+  const foldOf = async (name) => { await page.locator(`.pgroup.proj[data-project="${name}"] .proj-head`).hover(); await page.locator(`.pgroup.proj[data-project="${name}"] .proj-fold`).click(); };
   const names = (sel) => page.locator(sel).allInnerTexts().then((l) => l.map((x) => x.trim()));
-  const title = () => page.locator('.side-title').innerText();
+  const title = () => page.locator('nav.side').getAttribute('aria-label');
   const noSideways = async (what) => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.side, .side-col, .side-scroll')].some((e) => e.scrollWidth > e.clientWidth + 1)), false, `nothing runs off sideways (${what})`);
 
   // ---- Crews: who you talk to. No project, no job rows. ----
@@ -110,86 +114,38 @@ try {
   assert.equal(await page.locator('.side .srow').count(), 0, 'no job rows in Crews');
   assert.equal(await page.locator('.job-strip, .job-tab').count(), 0, 'no job tabs');
 
-  // The switch, closed: a 12x30 mini capsule on a 24px edge, centred on the first row's face, with two 4px dots.
-  const face = await box('.side-scroll .prow .prow-av');
-  const edge = await box('.rail');
-  near(edge.w, 24, 'the edge is 24px wide');
-  near(edge.l, 0, 'the edge starts at the window edge');
-  const cap = await box('.rail-tabs');
-  near(cap.l, 6, 'the mini capsule sits 6px in'); near(cap.w, 12, 'mini capsule width'); near(cap.h, 30, 'mini capsule height');
-  near(cap.cy, face.cy, 'the mini capsule is centred on the first row\'s face');
-  near(face.l - cap.r, 14, 'the faces start 14px after the mini capsule');
-  assert.equal(await page.locator('.rail-tabs').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), '999px', 'a capsule, closed and open');
-  const dots = await boxes('.rail-btn');
-  assert.equal(dots.length, 2);
-  for (const d of dots) (near(d.w, 4, 'dot width'), near(d.h, 4, 'dot height'), near(d.cx, cap.cx, 'dots on the capsule\'s centre line'));
-  near(dots[0].t - cap.t, 7, 'first dot 7px from the top'); near(cap.b - dots[1].b, 7, 'second dot 7px from the bottom'); near(dots[1].t - dots[0].b, 8, 'dots 8px apart');
-  assert.equal(await bg('.rail-btn[data-space="crews"]'), await token('--ink'), 'the list you are in is the dark dot');
-  assert.equal(await bg('.rail-btn[data-space="projects"]'), await token('--ink4'), 'the other dot is quiet');
-  assert.equal(await page.locator('.rail-btn > svg').first().evaluate((el) => getComputedStyle(el).opacity), '0', 'no icons while it is small');
-  await shoot('crews');
-  // Pointed at, it grows into a 48x92 capsule with the two 40px buttons, 4px in and 4px apart; the dark dot is now
-  // the selected button, level with the first row's face.
-  await page.mouse.move(12, cap.cy);
-  await wait(500);
-  const open = await box('.rail-tabs');
-  near(open.l, 6, 'open capsule left'); near(open.w, 48, 'open capsule width'); near(open.h, 92, 'open capsule height'); near(open.t, 50, 'open capsule top');
+  // One top line, 26px down across the whole window: the traffic lights (x 20-80, drawn by the Mac), the switch right
+  // after them, Search and New, and the chat's own pill.
+  const track = await box('.rail-tabs');
+  near(track.l, 92, 'the switch starts 12px after the traffic lights'); near(track.h, 36, 'the switch is 36px tall'); near(track.cy, 26, 'the switch is on the top line');
+  assert.equal(await page.locator('.rail-tabs').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), '999px', 'a capsule');
   const btns = await boxes('.rail-btn');
-  for (const b of btns) (near(b.w, 40, 'button width'), near(b.h, 40, 'button height'), near(b.cx, open.cx, 'buttons on the capsule\'s centre line'));
-  near(btns[0].t - open.t, 4, 'first button 4px in'); near(open.b - btns[1].b, 4, 'last button 4px in'); near(btns[1].t - btns[0].b, 4, 'buttons 4px apart');
-  near(btns[0].t, face.t, 'the first button is level with the first row\'s face');
-  assert.equal(await bg('.rail-btn[data-space="crews"]'), await token('--raised'), 'the selected button is filled');
-  assert.equal(await page.locator('.rail-tabs').evaluate((el) => getComputedStyle(el).boxShadow !== 'none'), true, 'the open capsule floats');
-  // The button's name shows beside it, not over the button under it.
-  await page.mouse.move(btns[0].cx, btns[0].cy);
-  await page.locator('.tip-bubble.on').waitFor({ timeout: 3000 });
-  const tip = await box('.tip-bubble');
-  assert.ok(tip.l >= open.r, `the tooltip sits right of the capsule (${tip.l} >= ${open.r})`);
-  near(tip.cy, btns[0].cy, 'and level with its button', 1);
-  await shoot('switch-open');
-  await away();
-  near((await box('.rail-tabs')).h, 30, 'and it shrinks back when the pointer leaves');
-  // The keyboard opens it too, which is also how its icons are measured (the measuring moves the pointer away).
-  await rail('projects').focus();
-  await page.keyboard.press('Alt+Shift+Tab');
-  await wait(500);
-  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-space')), 'crews', 'Shift+Tab moves from Projects to Crews');
-  near((await box('.rail-tabs')).h, 92, 'the keyboard opens the capsule');
-  // Measuring moves the pointer away and drops the focus, so the capsule is held open for it.
-  await page.locator('.rail-tabs').evaluate((el) => el.setAttribute('data-open', ''));
-  for (const scheme of ['light', 'dark']) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await wait(250);
-    const allm = await measure(page);
-    const icons = allm.filter((m) => m.box.x + m.box.w <= 60 && m.box.y < 150);
-    assert.ok(icons.length >= 2, `measured the two open buttons (${icons.length})`);
-    assert.deepEqual(icons.filter((m) => off(m)).map((m) => `${m.what} dx ${m.dx?.toFixed(2)} dy ${m.dy?.toFixed(2)}`), [], `the open buttons' icons are centred (${scheme})`);
-  }
-  await page.emulateMedia({ colorScheme: 'light' });
-  await page.locator('.rail-tabs').evaluate((el) => el.removeAttribute('data-open'));
-  await page.evaluate(() => document.activeElement?.blur());
-  await away();
-  near((await box('.rail-tabs')).h, 30, 'and it shrinks back when the keyboard leaves');
-  // The list: in the Mac app its name starts 16px after the traffic lights, and the buttons end where the rows do.
-  const titleText = await page.locator('.side-title').evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); return { l: b.left, cy: b.top + b.height / 2 }; });
-  near(titleText.l, 92, 'the list\'s name starts 16px after the traffic lights');
-  near(face.l, 32, 'faces start 8px into the list');
-  near(face.t, 54, 'the first face starts 8px under the top band');
+  assert.equal(btns.length, 2);
+  for (const b of btns) (near(b.w, 32, 'switch button width'), near(b.h, 28, 'switch button height'), near(b.cy, 26, 'switch button on the top line'));
+  near(btns[0].l - track.l, 4, 'first button 4px in'); near(track.r - btns[1].r, 4, 'last button 4px in'); near(btns[1].l - btns[0].r, 2, 'buttons 2px apart');
+  assert.equal(await bg('.rail-btn[data-space="crews"]'), await token('--sel'), 'the list you are in is filled');
   const plus = await box('.side-bar .iconbtn[aria-label="New"]');
   const search = await box('.side-bar .iconbtn[aria-label="Search"]');
-  near(plus.cy, 23, 'New sits on the traffic lights\' line');
-  near(search.cy, 23, 'Search sits on the traffic lights\' line');
-  near(titleText.cy, 23, 'the list\'s name sits on the traffic lights\' line', 1);
+  near(plus.cy, 26, 'New is on the top line'); near(search.cy, 26, 'Search is on the top line');
+  near(plus.cx, 254, 'New is centred on the badges\' line'); near(search.cx, 210, 'Search is 8px before New');
+  near((await box('.head-pill')).cy, 26, 'the chat\'s pill is on the top line');
+  // The rows: 8px in on both sides, and New ends 4px inside them.
+  const face = await box('.side-scroll .prow .prow-av');
   const row0 = await box('.side-scroll .prow');
-  near(plus.r, row0.r, 'New ends where the rows end');
+  near(row0.l, 8, 'rows start 8px in'); near(row0.r, 276, 'rows end 8px before the edge'); near(face.l, 16, 'faces start 8px into the row');
+  near(row0.t, 56, 'the first row starts 4px under the top band');
+  // You, at the bottom left, on the same lines: your face under the faces, Settings under New. No plan usage there.
+  const me0 = await box('.side .me .avatar, .side .me-btn .ra-tile');
+  const gear0 = await box('.side .side-gear');
+  near(me0.cx, 28, 'your face is on the marks\' line'); near(gear0.cx, 254, 'Settings is under New'); near(me0.cy, gear0.cy, 'your face and Settings are level');
+  assert.equal(await page.locator('.side-foot [data-usage-dock], .side-foot .ring').count(), 0, 'no plan usage at the bottom left');
+  await shoot('crews');
   await noSideways('Crews');
 
   // ---- Projects: a job starts in a project's chat; the fake engine runs it to Ready. ----
   await go('projects');
   assert.equal(await title(), 'Projects');
   assert.equal(await rail('projects').getAttribute('aria-pressed'), 'true');
-  near((await box('.rail-tabs')).cy, (await box('.side-scroll .proj-head')).cy, 'in Projects the mini capsule is centred on the first heading');
-  assert.equal(await bg('.rail-btn[data-space="projects"]'), await token('--ink'), 'and the lower dot is the dark one');
   assert.deepEqual((await names('.side-scroll .proj-head .prow-name')).sort(), ['Kioskuno', 'Midway', 'Surfers']);
   await page.locator('.proj-head', { hasText: 'Surfers' }).click();
   const msg = page.getByRole('textbox', { name: 'Message Surfers' });
@@ -231,22 +187,31 @@ try {
   for (const t of titles) (near(t.l, headName, 'job title under the project\'s name'), near(t.dy, 0, 'job title on the row\'s middle', 1));
   // A long title is cut inside the row.
   const long = await page.locator('.srow.job[data-job="x-work2"] .srow-name').evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, r: el.getBoundingClientRect().right, row: el.closest('.srow').getBoundingClientRect().right }));
-  assert.ok(long.cut && long.r <= long.row - 9.5, 'a long title is cut 10px before the row ends');
-  // The heading: fold, face and name on one line, 38px tall; the fold is a 20px round target.
+  assert.ok(long.cut && long.r <= long.row - 12.5, 'a long title is cut 13px before the row ends');
+  near(marks[0].cx, 28, 'faces and status marks centre 28px from the edge'); near(headName, 48, 'names and titles start at 48px');
+  // The heading: face and name on one line, 36px tall; the fold shows at its end while you point at it, a 28px round target.
+  await page.locator('.pgroup.proj[data-project="Surfers"] .proj-head').hover();
   const head = await box('.pgroup.proj[data-project="Surfers"] .proj-head');
   const fold = await box('.pgroup.proj[data-project="Surfers"] .proj-fold');
-  near(head.h, 38, 'a project heading is 38px');
-  near(fold.w, 20, 'fold width'); near(fold.h, 20, 'fold height');
+  near(head.h, 36, 'a project heading is 36px');
+  near(fold.w, 28, 'fold width'); near(fold.h, 28, 'fold height'); near(fold.cx, 254, 'the fold is on the badges\' line');
   near(fold.cy, head.cy, 'fold on the heading\'s middle'); near(headFace.cy, head.cy, 'face on the heading\'s middle');
-  near(rows[0].t - head.b, 2, 'the first job sits 2px under its heading');
+  near(rows[0].t, head.b, 'the first job sits right under its heading');
+  await page.mouse.move(900, 600);
+  // How much is new in a job, at the end of its row: two replies since you last looked. Its title turns bold.
+  assert.equal((await job('x-work1').locator('.nb').innerText()).trim(), '2');
+  near((await box('.srow.job[data-job="x-work1"] .nb')).cx, 254, 'counts sit under New');
+  assert.equal(await job('x-work1').locator('.srow-name').evaluate((el) => getComputedStyle(el).fontWeight), '600');
+  assert.equal(await job('x-work2').locator('.nb').count(), 0, 'nothing new, no count');
   // No tabs anywhere.
   assert.equal(await page.locator('.job-strip, .job-tab, .job-more').count(), 0, 'no job tabs in the project\'s chat');
   await noSideways('Projects');
   await shoot('projects');
 
   // Resolved jobs fold into one line; open, it shows the latest 20 and offers the rest.
-  const resolvedLine = surfersBlock.locator('.srow.job.fold', { hasText: 'Resolved' });
-  assert.equal((await resolvedLine.locator('.proj-count').innerText()).trim(), '24');
+  const resolvedLine = surfersBlock.locator('.srow.job.fold', { hasText: 'resolved' });
+  assert.equal((await resolvedLine.innerText()).trim(), '24 resolved');
+  assert.equal(await page.locator('.pgroup.proj:not([data-project="Surfers"]) .srow.job.fold').count(), 0, 'only the open project says how many are resolved');
   assert.equal(await resolvedLine.getAttribute('aria-expanded'), 'false');
   await resolvedLine.click();
   assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 20);
@@ -273,41 +238,39 @@ try {
   assert.equal(await title(), 'Crews');
   assert.equal((await page.locator('.side .prow[aria-current="page"] .prow-name').innerText()).trim(), 'Movie');
   assert.equal(await page.locator('.task-panel').count(), 0);
-  // Something in Projects needs you (Sidebar search, Receipt printer): the rail says so while you are in Crews.
-  assert.equal(await rail('projects').locator('.rail-dot').count(), 1, 'the rail marks what needs you in Projects');
-  assert.match(await rail('projects').getAttribute('aria-label'), /2 need you/);
-  assert.equal(await bg('.rail-btn[data-space="projects"]'), await token('--signal'), 'small, the Projects dot is yellow');
-  await shoot('crews-with-mark');
-  await page.mouse.move(12, 74);
-  await wait(500);
-  const dot = await box('.rail-btn[data-space="projects"] .rail-dot');
+  // Something is new in Projects (two replies in a job) and two jobs there need you: the switch counts what is new, and
+  // its name says both.
+  assert.equal((await rail('projects').locator('.rail-nb').innerText()).trim(), '2', 'the switch counts what is new in Projects');
+  assert.match(await rail('projects').getAttribute('aria-label'), /2 new · 2 need you/);
+  const nb = await box('.rail-btn[data-space="projects"] .rail-nb');
   const pb = await box('.rail-btn[data-space="projects"]');
-  near(pb.r - dot.r, 7, 'open, the mark sits 7px in from the button\'s right'); near(dot.t - pb.t, 7, 'and 7px down from its top');
-  assert.equal(await page.locator('.rail-btn[data-space="projects"] .rail-dot').evaluate((el) => getComputedStyle(el).opacity), '1');
-  await shoot('switch-open-mark');
-  await away();
+  near(nb.r - pb.r, 12, 'the count hangs off the button\'s corner'); near(pb.t - nb.t, 10, 'and above it');
+  const branch = await box('.rail-btn[data-space="projects"] > svg');
+  assert.ok(nb.l >= branch.r + 2, 'clear of the icon');
+  await shoot('crews-with-mark');
   await go('projects');
   await page.locator('.task-panel').waitFor();
   assert.equal(await job(real.id).getAttribute('aria-current'), 'page', 'back in the job you left');
   assert.equal(await rail('projects').locator('.rail-dot, .rail-nb').count(), 0, 'no mark on the space you are in');
 
   // ---- Fold a project: its jobs go, the heading counts them and speaks for them. ----
-  await page.locator('.pgroup.proj[data-project="Midway"] .proj-fold').click();
+  await foldOf('Midway');
   assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .srow').count(), 0);
-  assert.equal((await page.locator('.pgroup.proj[data-project="Midway"] .proj-count').innerText()).trim(), '2');
+  assert.equal((await page.locator('.pgroup.proj[data-project="Midway"] .proj-count').innerText()).trim(), '2 jobs');
   assert.equal(await page.locator('.task-panel').count(), 1, 'folding does not open the project');
-  await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-fold').click();
+  await foldOf('Kioskuno');
   assert.equal(await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-head .dot').count(), 1, 'a folded project shows that a job of its needs you');
   const counts = await boxes('.proj-head .proj-count');
   const firstHead = await box('.proj-head');
-  for (const c of counts) near(c.r, firstHead.r - 10, 'the count ends 10px inside the heading');
+  assert.equal(counts.length, 2);
+  for (const c of counts) assert.ok(c.r <= firstHead.r - 12.5, 'the number of jobs stays inside the heading');
   await shoot('projects-folded');
   await page.reload();
   await page.locator('.pgroup.proj[data-project="Midway"] .proj-head').waitFor();
   assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .srow').count(), 0, 'a fold is kept across a restart');
   assert.equal(await title(), 'Projects', 'and the list is the open job\'s');
-  await page.locator('.pgroup.proj[data-project="Midway"] .proj-fold').click();
-  await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-fold').click();
+  await foldOf('Midway');
+  await foldOf('Kioskuno');
   assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .srow.job').count(), 2);
 
   // ---- The rail follows whatever opens: ⌘K to a crew lands in Crews. ----
@@ -338,7 +301,7 @@ try {
     await page.emulateMedia({ colorScheme: scheme });
     await wait(250);
     const all = await measure(page);
-    const side = all.filter((m) => m.box.x + m.box.w <= 292);
+    const side = all.filter((m) => m.box.x + m.box.w <= 284);
     assert.ok(side.length >= 10, `measured the sidebar's icons (${side.length})`);
     const bad = side.filter((m) => off(m));
     assert.deepEqual(bad.map((m) => `${m.what} dx ${m.dx?.toFixed(2)} dy ${m.dy?.toFixed(2)}`), [], `every sidebar icon is centred (${scheme})`);
@@ -348,23 +311,21 @@ try {
   // ---- ⌘\ folds the list away: the rail and the dock stay, on one centre line. ----
   await page.keyboard.press(`${MOD}+\\`);
   await wait(500);
-  near((await box('.side')).w, 92, 'folded, the sidebar is the rail');
+  near((await box('.side')).w, 100, 'folded, the sidebar is the rail');
   assert.equal(await page.locator('.side-col').evaluate((el) => getComputedStyle(el).display), 'none');
-  // Folded, the switch is a plain rail: the two 40px buttons, 6px apart, centred under the traffic lights (x 46).
+  // Folded, the switch stands on end under the traffic lights: two 36px buttons, 4px apart, all centred on x 50.
   const after = await boxes('.rail-btn');
-  for (const b of after) (near(b.w, 40, 'rail button width'), near(b.h, 40, 'rail button height'), near(b.cx, 46, 'rail button centre line'));
-  near(after[0].t, 54, 'the first rail button starts 8px under the top band'); near(after[1].t - after[0].b, 6, 'gap between the rail buttons');
-  const gear = await box('.side .side-gear');
-  near(gear.cx, 46, 'the Settings gear sits on the rail\'s centre line');
-  const me = await box('.side .me-btn');
-  near(me.cx, 46, 'and so does your profile');
+  for (const b of after) (near(b.w, 36, 'rail button width'), near(b.h, 36, 'rail button height'), near(b.cx, 50, 'rail button centre line'));
+  near((await box('.rail-tabs')).t, 56, 'the switch starts 4px under the top band'); near(after[1].t - after[0].b, 4, 'gap between the rail buttons');
+  near((await box('.side .side-gear')).cx, 50, 'the Settings gear sits on the rail\'s centre line');
+  near((await box('.side .me')).cx, 50, 'and so do you');
   await shoot('folded');
   // A press on the rail brings the list back.
   await go('crews');
   await wait(400);
   assert.equal(await page.locator('.side-col').evaluate((el) => getComputedStyle(el).display), 'flex');
   assert.equal(await title(), 'Crews');
-  near((await box('.side')).w, 24 + 260, 'unfolded, the list is back at its width');
+  near((await box('.side')).w, 284, 'unfolded, the list is back at its width');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('spaces e2e ok. Screenshots in ' + shots);

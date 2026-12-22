@@ -21,7 +21,7 @@
 import { execFile } from 'node:child_process';
 import { startLine } from './platform.js';
 import fs from 'node:fs';
-import { AGENTS, limitWarning, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types.js';
+import { AGENTS, DEFAULT_AGENT, limitWarning, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types.js';
 import { claudeControl } from './cli-engine.js';
 import type { Store } from './store.js';
 
@@ -414,8 +414,13 @@ export class PlanUsageWatch {
     this.store.data.usage = usage;
     const now = usageState(next);
     const name = AGENTS[agent].label;
-    if (was !== 'limited' && now === 'limited') this.notify(`${name} limit reached`, `Your work waits and picks up at ${resetLabel(next!.limitedUntil!)}.`);
-    if (was === 'limited' && now !== 'limited' && next) this.notify(`${name} limit reset`, 'Work that was waiting is running again.');
+    if (was !== 'limited' && now === 'limited') {
+      // One notice per AI, with how much of your work it holds back; each chat it touches says the rest (LimitStrip).
+      const held = this.store.data.tasks.filter((t) => t.status === 'working' && !t.question && (t.agent || DEFAULT_AGENT) === agent).length;
+      const back = resetLabel(next!.limitedUntil!);
+      this.notify(`${name} ran out`, held ? `${held === 1 ? '1 job waits' : held + ' jobs wait'} until ${back}, then ${held === 1 ? 'carries' : 'carry'} on by ${held === 1 ? 'itself' : 'themselves'}.` : `It is back at ${back}.`);
+    }
+    if (was === 'limited' && now !== 'limited' && next) this.notify(`${name} is back`, 'Work that was waiting is running again.');
     this.store.changed();
     this.armReset(agent);
     if (now !== 'limited') {

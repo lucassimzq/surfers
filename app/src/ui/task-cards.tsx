@@ -25,21 +25,17 @@ export function ChecklistCard({ task }: { task: Task }) {
 }
 
 /**
- * "Next": the agent's suggested steps under its final reply, in the decision card's style. The recommended one is
- * filled. A tap sends the step as your message; once you write anything, the card goes quiet like an answered choice.
+ * The agent's suggested next steps under its final reply: one row of buttons, the recommended one filled. A tap sends
+ * the step as your message; once you write anything, they go quiet like an answered choice. What a step does is its tip.
  */
 export function NextCard({ steps, place, onPick, quiet }: { steps: NextStep[]; place: NextCardPlace; onPick: (label: string) => void; quiet?: boolean }) {
   const { open, picked } = place;
   return (
-    <nav className={'choose next-card' + (open ? ' open' : '')} aria-label="Next">
-      <div className="choose-q next-q"><Icon name="corner-down-right" size={13} sw={1.7} />Next</div>
+    <nav className={'next-card' + (open ? ' open' : '')} aria-label="Next">
       {steps.map((s, i) => (
-        <button key={i} type="button" className={'choice' + (open && s.recommended && !quiet ? ' rec' : '') + (i === picked ? ' picked' : '')} disabled={!open} onClick={() => onPick(s.label)}>
-          <span className="choice-top">
-            <span className="choice-name">{nextIcon(s.label) && <Icon name={nextIcon(s.label)!} size={14} className="next-ic" />}<b>{s.label}</b></span>
-            {i === picked && <span className="choice-ok" aria-label="Sent"><Icon name="check" size={15} sw={1.8} /></span>}
-          </span>
-          {s.line && <span className="choice-line">{s.line}</span>}
+        <button key={i} type="button" className={'choice' + (open && s.recommended && !quiet ? ' rec' : '') + (i === picked ? ' picked' : '')} disabled={!open} data-tip={s.line || undefined} onClick={() => onPick(s.label)}>
+          {i === picked ? <Icon name="check" size={16} sw={1.8} /> : nextIcon(s.label) && <Icon name={nextIcon(s.label)!} size={16} />}
+          <b>{s.label}</b>
         </button>
       ))}
     </nav>

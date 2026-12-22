@@ -154,7 +154,7 @@ enum CrewChat {
             let card = m.role == "card" ? m.cardTaskId.flatMap { byId[$0] } : nil
             if !(isRunCard(m, card) && quietRun(card)), !r.rowRuns.isEmpty, breaksQuiet(m) { endRow(&r) }
             // Your message ends a burst of news; news of a task joins the one being read.
-            if m.role == "user", m.taskId == nil { endBurst(&r, byId) } else if m.news != nil, let about = m.fromTask { readNews(m, about.id, &r, byId) }
+            if m.role == "user", m.taskId == nil { endBurst(&r, byId) } else if m.news != nil, let about = m.fromTask { readNews(m, about.id, &r, byId, shown: under[r.yours] ?? []) }
             switch m.role {
             case "user":
                 r.yours = m.id
@@ -222,11 +222,12 @@ enum CrewChat {
     }
 
     /// A news message in the burst being read: its job's line takes its words and time, and its question when it asks.
-    /// Jobs gone from the task list get no line.
-    private static func readNews(_ m: Message, _ task: String, _ r: inout Reading, _ byId: [String: AgentTask]) {
+    /// Jobs gone from the task list get no line, and neither do jobs whose own row sits right above, under the message of
+    /// yours that began the burst (`shown`): that row is live, so they say it there.
+    private static func readNews(_ m: Message, _ task: String, _ r: inout Reading, _ byId: [String: AgentTask], shown: [String]) {
         r.news.insert(m.id)
         r.burstLast = m.id
-        guard byId[task] != nil else { return }
+        guard byId[task] != nil, !shown.contains(task) else { return }
         let ask = m.news?.kind == "ask" ? m.id : nil
         if let j = r.burst.firstIndex(where: { $0.task == task }) {
             r.burst[j] = UpdateLine(task: task, at: m.at, text: m.text, ask: ask ?? r.burst[j].ask)

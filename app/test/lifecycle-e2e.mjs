@@ -56,7 +56,7 @@ try {
   const next = page.locator('nav.next-card');
   await next.waitFor();
   // The repo has no remote, so the agent's "Open a pull request" was dropped and "Merge it" is the recommendation.
-  assert.deepEqual(await next.locator('.choice-name').allInnerTexts(), ['Merge it', 'Take screenshots']);
+  assert.deepEqual(await next.locator('.choice').allInnerTexts(), ['Merge it', 'Take screenshots']);
   assert.equal(await next.locator('.choice.rec').count(), 1);
   assert.equal(await next.locator('.choose-q .dot').count(), 0, 'no yellow dot: a suggestion is not needs you');
   assert.equal(await page.getByRole('button', { name: 'Mark done' }).count(), 0);

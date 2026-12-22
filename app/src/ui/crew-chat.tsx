@@ -1,5 +1,5 @@
 import type { KeyboardEvent, MouseEvent } from 'react';
-import type { CardSent, Message, Project, Task } from '../shared/types';
+import { agentLabel, resetLabel, type CardSent, type Message, type Project, type PullRequest, type Task } from '../shared/types';
 import type { UpdateLine } from '../shared/crew-chat';
 import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
@@ -7,21 +7,20 @@ import { taskMessages } from './msg-index';
 import { prLabel, taskPrs } from './task-prs';
 import { onMenu } from './menu';
 import { api } from './api';
-import { Icon, PrDot, PrWords, StatusIcon, Text } from './ui';
+import { Badge, Icon, JobMark, PrDot, PrWords, StatusIcon, Text } from './ui';
 import { mergeAsk, mergeable, sendToTask } from './job';
 import { setReplyTo, useReplyTo } from './job-state';
 import { openPrWorkspace } from './pr-workspace';
 import { toast } from './menu';
 import { CardMeta, QuestionBody, taskMenu, useMinute } from './views';
 import { OverlapLine } from './copy-ui';
-import { countsOf } from './threads';
-import { taskUnread } from '../shared/unread';
+import { taskNew } from '../shared/unread';
 import { replyText } from '../shared/reply-text';
-import { shimmerTitle } from '../shared/task-meta';
+import { pausedUntil, shimmerTitle } from '../shared/task-meta';
 import { stepLine } from './workflows';
 import { timeOf } from '../shared/format';
+import { prStatus } from '../shared/pr-status';
 import { digestLine, lastSaid, runSaid, updatesTitle } from '../shared/crew-chat';
-import { prOfTask } from '../shared/pr-status';
 
 /*
  * The crew's side of its own chat (shared/crew-chat.ts): its face on each burst, the work it started as rows inside
@@ -39,87 +38,68 @@ export function CrewFace({ project }: { project: Project }) {
   );
 }
 
-/** What a task row says under its title: the question, what it does now, or how it ended (the board's own line). */
-function RowLine({ ctx, t, asking }: { ctx: Ctx; t: Task; asking: boolean }) {
+/** The one line under a job's title: what it asks, what it does now, or what it got done, in its own words. */
+function RowLine({ ctx, t, ask }: { ctx: Ctx; t: Task; ask?: string }) {
   const now = useMinute();
   if (t.status === 'needs') {
-    // Its question is on the updates card below, and in full in the job.
-    if (asking) return <span className="wrow-ln ask">{replyText(t.line || 'Waiting on you')}</span>;
-    if (t.question) return <span className="wrow-q" onClick={(e) => e.stopPropagation()}><QuestionBody ctx={ctx} task={t} /></span>;
-    return <span className="wrow-ln ask">{replyText(t.line || 'Waiting on you')}</span>;
+    // Its question is in full in the job, or on the updates card further down.
+    if (ask !== undefined || !t.question) return <span className="wrow-ln">{replyText(ask || t.line || 'Waiting on you')}</span>;
+    return <span className="wrow-q" onClick={(e) => e.stopPropagation()}><QuestionBody ctx={ctx} task={t} /></span>;
   }
   if (t.status === 'working') {
-    const live = t.appStep ? t.appStep + '…' : stepLine(t) || shimmerTitle(replyText(t.line || '')) || 'Starting';
-    return <span className="wrow-ln live" title={live}>{live}</span>;
+    const paused = pausedUntil(t, ctx.snap.usage);
+    const live = paused ? `Waits for ${agentLabel(t.agent)}, back at ${resetLabel(paused)}` : t.appStep ? t.appStep + '…' : stepLine(t) || shimmerTitle(replyText(t.line || '')) || 'Starting';
+    return <span className={'wrow-ln' + (paused ? '' : ' live')} title={live}>{live}</span>;
   }
-  // Ready with a pull request: its chip, as on the board. Otherwise what it got done, in its own words.
-  const said = replyText(t.summary || '');
-  const pr = t.status === 'ready' && ctx.snap.prs.some((r) => prOfTask(r, t.id) && r.state === 'open');
-  if (pr || !said) return <span className="wrow-ln"><CardMeta ctx={ctx} t={t} now={now} prIcon /></span>;
-  return <span className="wrow-ln" title={said}><span className="wrow-said">{said}</span></span>;
+  const said = t.status === 'ready' ? replyText(t.summary || '') : '';
+  return <span className="wrow-ln" title={said || undefined}>{said || <CardMeta ctx={ctx} t={t} now={now} />}</span>;
+}
+
+/** The job's pull request at the end of its line: Merge when it can go in, else its number and state, which opens the changes. */
+function RowPr({ ctx, t }: { ctx: Ctx; t: Task }) {
+  const prs = taskPrs(ctx.snap, t.id);
+  const pr = prs.find((p) => p.state === 'open') || prs.find((p) => p.state === 'untracked') || prs.find((p) => p.state === 'merged');
+  const changed = t.worktrees.reduce((n, w) => n + (w.merged ? 0 : w.changed?.length || 0), 0);
+  const toMerge = t.status === 'ready' ? mergeable(prs) : undefined;
+  const stop = (f: () => void) => (e: MouseEvent) => (e.stopPropagation(), f());
+  const changes = stop(() => (ctx.openTask(t.id), openPrWorkspace('task:' + t.id)));
+  const no = (p: PullRequest) => (p.number ? '#' + p.number : p.folderName);
+  if (toMerge) return <button type="button" className="btn small primary" onClick={stop(() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge')))} data-tip={'Merge ' + prLabel(toMerge)}><Icon name="merged" size={13} />Merge {no(toMerge)}</button>;
+  if (pr) return <button type="button" className="btn small wrow-pr" onClick={changes} data-tip={`${prLabel(pr)} · ${prStatus(pr)}. Show the changes`}><PrDot pr={pr} />{no(pr)}<PrWords pr={pr} /></button>;
+  if (changed > 0) return <button type="button" className="btn small wrow-pr" onClick={changes} data-tip="Show the changes">{plural(changed, 'file')}</button>;
+  return null;
 }
 
 /**
- * One piece of work the crew started, as a card that changes in place: where it's at, what it has ticked off, and its
- * pull request with Changes and Merge. A click opens the job's talk in the chat's place; Changes opens it with the diff
- * beside the talk; Reply lets you write to it from this chat's own message box.
+ * One job, on one line of a card (owner's pick, 2026-12-22): its status, its name, one line of what it says, its pull
+ * request, when it last spoke and how much is new in it. It changes in place. A click opens the job, where the rest is;
+ * Reply, there while you point at the line, lets you write to it from this chat's own message box.
  */
-function WorkRow({ ctx, t, asking, sent }: { ctx: Ctx; t: Task; asking: boolean; sent?: CardSent }) {
+function JobLine({ ctx, t, ask, at, sent }: { ctx: Ctx; t: Task; ask?: string; at?: number; sent?: CardSent }) {
   const open = ctx.taskId === t.id;
-  const mine = taskMessages(ctx.snap.messages, t.id);
-  const said = mine.filter((m) => m.role === 'assistant' && !m.progress).length;
-  const fresh = taskUnread(t) && !open;
-  const prs = taskPrs(ctx.snap, t.id);
-  const c = countsOf([t], mine, prs);
-  const bar = t.status === 'working' && c.total > 0 ? Math.round((c.done / c.total) * 100) : -1;
-  // A card opens its job straight into the talk; Changes opens it with the diff beside the talk.
+  const fresh = open ? 0 : taskNew(t, taskMessages(ctx.snap.messages, t.id));
   const openIt = () => !window.getSelection()?.toString() && ctx.openTask(t.id);
-  const changes = () => (ctx.openTask(t.id), openPrWorkspace('task:' + t.id));
-  const list = t.checklist || [];
-  const shown = list.length > 4 ? [...list.filter((x) => !x.done).slice(0, 2), ...list.filter((x) => x.done).slice(-2)].slice(0, 4) : list;
-  const pr = prs.find((p) => p.state === 'open') || prs.find((p) => p.state === 'untracked') || prs.find((p) => p.state === 'merged');
-  const changed = t.worktrees.reduce((n, w) => n + (w.merged ? 0 : w.changed?.length || 0), 0);
-  const toMerge = t.status !== 'done' ? mergeable(prs) : undefined;
   const replying = useReplyTo(t.projectId) === t.id;
   const stop = (f: () => void) => (e: MouseEvent) => (e.stopPropagation(), f());
+  const when = at || (t.status === 'working' ? 0 : t.status === 'needs' ? t.updatedAt : t.readyAt || t.updatedAt);
   return (
-    <div className={'wrow wcard ' + t.status + (open ? ' open' : '') + (replying ? ' replying' : '')} data-task={t.id} data-thread={t.title} role="button" tabIndex={0} onClick={openIt} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
-      <span className="wrow-ic"><StatusIcon status={t.status} /></span>
-      <span className="wrow-t">
-        {sent && <span className={'sent-tag' + (sent === 'reopened' ? ' reopened' : '')}>{sent === 'reopened' ? 'Reopened' : 'Sent'}</span>}
-        {t.title}
-      </span>
-      <span className={'wrow-n' + (fresh ? ' fresh' : '')}>
-        {fresh && <i aria-label="New" />}
-        {said ? plural(said, 'reply', 'replies') : ''}
-        <button type="button" className="wcard-reply" aria-label={'Reply to ' + t.title} data-tip="Reply from here" onClick={stop(() => setReplyTo(t.projectId, replying ? '' : t.id))}>
-          <Icon name="corner-down-right" size={13} sw={1.8} />
-        </button>
-      </span>
-      <RowLine ctx={ctx} t={t} asking={asking} />
-      {bar >= 0 && <span className="wrow-bar" role="progressbar" aria-valuenow={c.done} aria-valuemax={c.total} aria-label={`${c.done} of ${c.total} done`}><i style={{ width: bar + '%' }} /></span>}
-      {shown.length > 0 && (
-        <ul className="wcard-list" aria-label="Fixed and left">
-          {shown.map((x, i) => (
-            <li key={i} className={x.done ? 'done' : undefined}>
-              <span className="wcard-mark" aria-label={x.done ? 'Done' : 'Open'}>{x.done ? <Icon name="check" size={12} sw={2.2} /> : <i />}</span>
-              <span>{x.text}</span>
-            </li>
-          ))}
-          {list.length > shown.length && <li className="more">{list.length - shown.length} more</li>}
-        </ul>
-      )}
-      {(pr || changed > 0) && (
-        <span className="wcard-foot" onClick={(e) => e.stopPropagation()}>
-          {pr ? <PrDot pr={pr} /> : <i className="pr-dot quiet" aria-hidden="true" />}
-          <span className="wcard-foot-t">
-            {pr ? <><span className="mono">{prLabel(pr)}</span> · <PrWords pr={pr} /></> : `${plural(changed, 'file')} changed · no pull request yet`}
-          </span>
-          <button type="button" className="btn small" onClick={changes}><Icon name="file" size={13} />Changes</button>
-          {toMerge && <button type="button" className="btn small primary" onClick={() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge'))}><Icon name="merged" size={13} />Merge</button>}
+    <div className={'wrow ' + t.status + (open ? ' open' : '') + (fresh ? ' fresh' : '') + (replying ? ' replying' : '')} data-task={t.id} data-thread={t.title} role="button" tabIndex={0} onClick={openIt} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
+      <span className="wrow-ic"><JobMark t={t} usage={ctx.snap.usage} /></span>
+      <span className="wrow-m">
+        <span className="wrow-t">
+          <span className="wrow-name">{t.title}</span>
+          {sent && <span className={'sent-tag' + (sent === 'reopened' ? ' reopened' : '')}>{sent === 'reopened' ? 'Reopened' : 'Sent'}</span>}
         </span>
-      )}
-      <span className="wrow-ov" onClick={(e) => e.stopPropagation()}><OverlapLine ctx={ctx} task={t} /></span>
+        <RowLine ctx={ctx} t={t} ask={ask} />
+        <span className="wrow-ov" onClick={(e) => e.stopPropagation()}><OverlapLine ctx={ctx} task={t} /></span>
+      </span>
+      <button type="button" className="wrow-reply" aria-label={'Reply to ' + t.title} data-tip="Reply from here" onClick={stop(() => setReplyTo(t.projectId, replying ? '' : t.id))}>
+        <Icon name="corner-down-right" size={14} sw={1.8} />
+      </button>
+      {ask !== undefined && <button type="button" className="btn small" onClick={stop(openIt)}>Open</button>}
+      <RowPr ctx={ctx} t={t} />
+      {!!when && <span className="wrow-at">{timeOf(when)}</span>}
+      {fresh > 0 && <Badge n={fresh} />}
     </div>
   );
 }
@@ -145,12 +125,15 @@ function PlainRow({ ctx, t, asking }: { ctx: Ctx; t: Task; asking: boolean }) {
   );
 }
 
+/** What a job asked, in the words of its ask message. */
+const askText = (ctx: Ctx, id: string) => ctx.snap.messages.find((m) => m.id === id)?.text || '';
+
 /** The work the crew started from your message, inside its reply (or in a bubble of its own when it said nothing). */
 export function WorkRows({ ctx, tasks, asking, sent, plain }: { ctx: Ctx; tasks: Task[]; asking: Map<string, string>; sent?: (t: Task) => CardSent | undefined; plain?: boolean }) {
   if (plain) return <div className="plines" data-work>{tasks.map((t) => <PlainRow key={t.id} ctx={ctx} t={t} asking={asking.has(t.id)} />)}</div>;
   return (
     <div className="ab work" data-work>
-      {tasks.map((t) => <WorkRow key={t.id} ctx={ctx} t={t} asking={asking.has(t.id)} sent={sent?.(t)} />)}
+      {tasks.map((t) => <JobLine key={t.id} ctx={ctx} t={t} ask={asking.has(t.id) ? askText(ctx, asking.get(t.id)!) : undefined} sent={sent?.(t)} />)}
     </div>
   );
 }
@@ -217,39 +200,17 @@ export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink, 
 }
 
 /**
- * A work chat's news since your last message, as one card (shared/crew-chat.ts updates): one line per job at its latest
- * state. A job that asks says its question in one line with Open; one with a pull request to merge has Merge; the rest
- * read the board's own line (PR, live step, how it ended). A click opens the job, where the detail is.
+ * A work chat's news since your last message about jobs that don't show right above it (shared/crew-chat.ts updates), as
+ * one card: one line per job at its latest state.
  */
 export function UpdatesCard({ ctx, project, m, lines, face, fresh }: { ctx: Ctx; project: Project; m: Message; lines: UpdateLine[]; face: boolean; fresh: boolean }) {
-  const now = useMinute();
   return (
     <div className={'reply news updates' + (face ? ' crew-head' : '') + (fresh ? ' fresh' : '')} data-msg={m.id} data-updates>
       {face && <CrewFace project={project} />}
-      <div className="ab upd-card">
-        <div className="upd-head"><span>{updatesTitle(lines)}</span><span className="upd-at">{timeOf(lines.reduce((a, l) => Math.max(a, l.at), 0))}</span></div>
-        {lines.map((l) => <UpdateRow key={l.task.id} ctx={ctx} line={l} now={now} />)}
+      <div className="ab work upd-card">
+        <div className="upd-head">{updatesTitle(lines)}</div>
+        {lines.map((l) => <JobLine key={l.task.id} ctx={ctx} t={ctx.snap.tasks.find((x) => x.id === l.task.id) || l.task} ask={l.ask ? l.text : undefined} at={l.at} />)}
       </div>
-    </div>
-  );
-}
-
-function UpdateRow({ ctx, line, now }: { ctx: Ctx; line: UpdateLine; now: number }) {
-  const t = ctx.snap.tasks.find((x) => x.id === line.task.id) || line.task;
-  const prs = taskPrs(ctx.snap, t.id);
-  const toMerge = t.status !== 'done' && !line.ask ? mergeable(prs) : undefined;
-  const openIt = () => !window.getSelection()?.toString() && ctx.openTask(t.id);
-  const stop = (f: () => void) => (e: MouseEvent) => (e.stopPropagation(), f());
-  const fresh = taskUnread(t) && ctx.taskId !== t.id;
-  return (
-    <div className={'upd-row ' + t.status} data-task={t.id} role="button" tabIndex={0} onClick={openIt} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
-      <span className="upd-ic"><StatusIcon status={t.status} /></span>
-      <span className="upd-t">
-        <b>{fresh && <i className="upd-new" aria-label="New" />}<span>{t.title}</span></b>
-        {line.ask ? <span className="upd-ln ask" title={replyText(line.text)}>{replyText(line.text)}</span> : <span className="upd-ln"><CardMeta ctx={ctx} t={t} now={now} prIcon /></span>}
-      </span>
-      {line.ask && <button type="button" className="btn small" onClick={stop(openIt)}>Open</button>}
-      {toMerge && <button type="button" className="btn small primary" onClick={stop(() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge')))}><Icon name="merged" size={13} />Merge</button>}
     </div>
   );
 }
@@ -347,9 +308,11 @@ export function RunDigest({ ctx, project, runs, face, fresh, plain }: { ctx: Ctx
           return (
           <div key={t.id} className={'wrow done' + (plain ? ' still' : ctx.taskId === t.id ? ' open' : '')} {...(plain ? {} : { role: 'button', tabIndex: 0, onClick: () => ctx.openTask(t.id), onKeyDown: (e: KeyboardEvent) => e.key === 'Enter' && ctx.openTask(t.id) })} data-task={t.id} onContextMenu={onMenu(() => taskMenu(ctx, t, plain))}>
             <span className="wrow-ic"><StatusIcon status="done" /></span>
-            <span className="wrow-t">{one ? timeOf(t.createdAt) : name(t.routineId!) || t.title}</span>
-            <span className="wrow-n">{one ? '' : timeOf(t.createdAt)}</span>
-            <span className="wrow-ln" title={replyText(runSaid(t))}><span className="wrow-said">{replyText(runSaid(t)) || 'Nothing new.'}</span></span>
+            <span className="wrow-m">
+              <span className="wrow-t"><span className="wrow-name">{one ? timeOf(t.createdAt) : name(t.routineId!) || t.title}</span></span>
+              <span className="wrow-ln" title={replyText(runSaid(t))}>{replyText(runSaid(t)) || 'Nothing new.'}</span>
+            </span>
+            {!one && <span className="wrow-at">{timeOf(t.createdAt)}</span>}
           </div>
           );
         })}

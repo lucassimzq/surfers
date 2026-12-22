@@ -8,7 +8,7 @@ import type { Message, Project, Task } from './types.js';
  * - It writes again only when that work is done or waits on you: Message.news, posted by the server. In a work chat
  *   (a crew with a repo) the news between two messages of yours folds into one updates card (owner's pick 2026-12-21,
  *   "the lead carries high-level information only"): one line per job at its latest state, drawn where the newest news
- *   is. What the job asked or did in full lives in the job.
+ *   is. A job whose own card sits right above, under that message of yours, isn't said twice (2026-12-22). What the job asked or did in full lives in the job.
  * - Routine runs speak as the crew: a run with news is a message of its own, quiet ones say nothing and fold into one
  *   digest for as long as nothing else is said in between (days of "nothing new" are one line, 2026-12-21), drawn
  *   where the last of them is.
@@ -109,13 +109,15 @@ export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, sh
   // A work chat's news, a burst at a time: one card where the burst's newest news is, one line per job.
   if (shape === 'work') {
     let burst: Message[] = [];
+    // The jobs already on a card under the message that began this burst: that card is live, so they say it there.
+    let shown = new Set<string>();
     const flush = () => {
       if (!burst.length) return;
       const jobs = new Map<string, UpdateLine>();
       for (const m of burst) {
         out.newsFolded.add(m.id);
         const t = byId.get(m.fromTask!.id);
-        if (!t) continue;
+        if (!t || shown.has(t.id)) continue;
         const line: UpdateLine = { task: t, at: m.at, text: m.text };
         const ask = m.news!.kind === 'ask' ? m.id : jobs.get(t.id)?.ask;
         if (ask && out.asking.get(t.id) === ask) line.ask = ask;
@@ -126,8 +128,11 @@ export function crewChat(msgs: Message[], tasks: Task[], threads: BotThreads, sh
       burst = [];
     };
     for (const m of msgs) {
-      if (m.role === 'user' && !m.taskId) flush();
-      else if (m.news && m.fromTask) burst.push(m);
+      if (m.role === 'user' && !m.taskId) {
+        flush();
+        shown = new Set((threads.under.get(m.id) || []).map((t) => t.id));
+      }
+      if (m.news && m.fromTask) burst.push(m);
     }
     flush();
   }

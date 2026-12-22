@@ -100,7 +100,8 @@ try {
   const plus = await box('.side-bar .iconbtn[aria-label="New"]');
   near(search.h, 36, 'Search is M'); near(plus.h, 36, 'New is M');
   near(plus.l - search.r, 8, 'Search and New sit 8px apart');
-  near(search.cy, 23, 'on the traffic lights\' line');
+  near(search.cy, 26, 'on the top line');
+  near((await box('.rail-tabs')).cy, 26, 'the switch is on it too'); near((await box('.head-pill')).cy, 26, 'and the chat\'s pill');
 
   // ---- A project's chat: a job runs to Ready on the fake engine. ----
   await page.locator('.rail-btn[data-space="projects"]').click({ force: true });
@@ -114,21 +115,20 @@ try {
     const st = await api('GET', '/api/state');
     return st.tasks.some((t) => t.projectId === surfers.id && t.status === 'ready') && !st.projects.find((p) => p.id === surfers.id).leadBusy;
   }, 'the job finished');
-  // Its news is one updates card, one line for the job, and no news bubble of its own.
-  const card = page.locator('.crew-chat .reply.updates');
-  await card.waitFor({ timeout: 10000 });
-  assert.equal(await card.count(), 1, 'one updates card');
-  assert.equal(await card.locator('.upd-row').count(), 1, 'one line for the one job');
-  assert.match(await card.locator('.upd-head').innerText(), /Updates · 1 job/);
-  assert.equal(await page.locator('.crew-chat .news-eye').count(), 0, 'no news bubble of its own');
-  // The job's status mark sits level with its title.
-  const ic = await box('.upd-row .upd-ic .sicon');
-  const title = await page.locator('.upd-row .upd-t > b').first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
-  near(ic.cy, title, 'the status mark is level with the job\'s title');
-  // Like a work card, it is as wide as its words, up to a card's width (--card-w).
-  const cardW = await page.locator('.chatcol').first().evaluate((el) => { const p = document.createElement('i'); p.style.cssText = 'display:block;width:var(--card-w)'; el.append(p); const w = p.getBoundingClientRect().width; p.remove(); return w; });
-  const upd = await box('.upd-card');
-  assert.ok(upd.w >= 360 - 0.5 && upd.w <= cardW + 0.5, `the updates card is 360px to a card wide: ${upd.w}`);
+  // The job is one line on one card under the request; its news doesn't say it again.
+  const line = page.locator('.crew-chat .work .wrow');
+  await line.waitFor({ timeout: 10000 });
+  await wait(300);
+  assert.equal(await line.count(), 1, 'one line for the one job');
+  assert.equal(await page.locator('.crew-chat .news-eye, .crew-chat .reply.updates').count(), 0, 'no news bubble or second card for a job shown right above');
+  assert.equal((await line.locator('.nb').innerText()).trim(), '1', 'its reply is counted at the line\'s end');
+  // The status mark, the pull request, the time and the count are on the line's middle.
+  const row = await box('.wrow');
+  for (const part of ['.wrow .sicon', '.wrow > .btn', '.wrow-at', '.wrow > .nb']) near((await box(part)).cy, row.cy, `${part} on the line's middle`);
+  // The card is as wide as the message box, past the face's gutter.
+  const card = await box('.crew-chat .ab.work');
+  const compBox = await box('.main .composer');
+  near(card.r, compBox.r, 'the card ends where the message box ends');
   // The message box: 42px, + and Send S with 7px clear (concentric with the ends).
   const comp = await box('.main .composer');
   const send = await box('.main .composer .send');
@@ -173,7 +173,7 @@ try {
   await until(async () => !(await page.locator('#side-panel.open').count()), 'Close closes the panel', 3000);
 
   // ---- The open job. ----
-  await page.locator('.upd-row').first().click();
+  await page.locator('.crew-chat .wrow').first().click();
   await page.locator('.task-panel').waitFor();
   await wait(600);
   await onScale('open job');

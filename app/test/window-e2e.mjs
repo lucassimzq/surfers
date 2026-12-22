@@ -28,8 +28,10 @@ const res = {};
     res.newWhileSlow = await page.locator('[role=dialog][aria-label="New project"]').count();
     await page.keyboard.press('Escape');
     await page.waitForTimeout(400);
-    // The failed answer is asked again by itself: the usage pill at the bottom of the sidebar then names the fake engine.
-    await page.locator('.me-t small', { hasText: 'Fake engine' }).waitFor({ timeout: 20000 }).then(() => (res.retried = true), () => (res.retried = false));
+    // The failed answer is asked again by itself.
+    for (let i = 0; i < 200 && calls < 2; i++) await page.waitForTimeout(100);
+    res.retried = calls > 1;
+    await page.waitForTimeout(500);
     const before = calls;
     await page.evaluate(() => window.__event('accounts'));
     await page.waitForTimeout(800);
