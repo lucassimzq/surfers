@@ -205,6 +205,8 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
     measureWs();
     const roApp = app ? new ResizeObserver(measureWs) : null;
     if (app && roApp) roApp.observe(app);
+    // Closing or opening the sidebar changes the room without the window changing size.
+    if (side && roApp) roApp.observe(side);
     return () => {
       ro.disconnect();
       roApp?.disconnect();
@@ -394,7 +396,7 @@ function Viewer({ m, snap, mode, version, reply, onSend, onLink }: {
         <button className={'aw-comment' + (commenting ? ' on' : '')} aria-pressed={commenting} data-tip="Click the artifact to pin a note" onClick={() => setCommenting(!commenting)}>
           <Icon name="edit" size={14} />Comment
         </button>
-        <button className="iconbtn" aria-label="More" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
+        <button className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
         {mode === 'pip' ? (
           <button className="iconbtn" aria-label="Dock to side panel" data-tip="Dock to side panel" onClick={() => setArtifactMode('split')}><Icon name="dock" size={15} /></button>
         ) : (

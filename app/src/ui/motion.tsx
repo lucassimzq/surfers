@@ -107,7 +107,7 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
   };
   const target = (t: EventTarget) => {
     const it = (t as Element).closest?.(items) as HTMLElement | null;
-    return it && box.current!.contains(it) && !it.matches(':disabled') ? it : null;
+    return it && box.current?.contains(it) && !it.matches(':disabled') ? it : null;
   };
 
   // Keep both highlights on their items when the list re-renders or reflows.
@@ -145,7 +145,7 @@ export function Glide({ items, current, as, className, children, onPointerOver, 
       }}
       onBlur={(e) => {
         onBlur?.(e);
-        if (!box.current!.contains(e.relatedTarget as Node)) hide();
+        if (box.current && !box.current.contains(e.relatedTarget as Node)) hide();
       }}
       {...rest}
     >

@@ -5,7 +5,7 @@ import { accountLine, sameAccount, signInAgainWords, signOutWords, workingOn, ty
 import type { Ctx } from './App';
 import { api, getActiveRemote, isAborted } from './api';
 import { useEscape } from './escape';
-import { confirmFirst, copyText, openMenu, toast, toastError } from './menu';
+import { confirmFirst, copyText, onMenu, openMenuUnder, toast, toastError, type MenuItem } from './menu';
 import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
 import { InstallBar, InstallWait } from './install-bar';
 import { EffortSlider, Icon, effortLabel } from './ui';
@@ -363,8 +363,8 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
   const upgrade = () => act(() => api('POST', `/api/agents/${a.id}/install`, { upgrade: true }));
   const cancel = () => (switching.delete(a.id), act(() => api('DELETE', `/api/agents/${a.id}/sign-in`)));
   const claudeVia = ctx.acc.claude.via;
-  const menu = (x: number, y: number, el: HTMLElement | null) => {
-    const items: Parameters<typeof openMenu>[2] = [];
+  const menu = () => {
+    const items: MenuItem[] = [];
     items.push({ label: 'Check for new models', run: () => void act(() => api('POST', `/api/agents/${a.id}/models`)).then((ok) => ok && toast(`${name}’s models are up to date`)) });
     if (a.upgrade && a.waiting !== 'install') items.push({ label: a.upgrade.label, run: () => void upgrade() });
     if (a.canPlan && a.canKey) items.push({ label: a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'Use an API key instead…' : 'Use my plan instead…', run: () => onConnect(a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'key' : 'plan') });
@@ -373,7 +373,7 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
     if (a.plan || a.key) items.push('-');
     if (a.plan) items.push({ label: 'Sign out…', danger: true, run: signOut });
     if (a.key) items.push({ label: 'Delete API key…', danger: true, run: removeKey });
-    openMenu(x, y, items, el);
+    return items;
   };
   const signOut = () => {
     // Claude's key isn't used while it's set to your plan, so signing out of the plan leaves it waiting.
@@ -448,7 +448,7 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
     );
   const hasMenu = a.ready;
   return (
-    <div className="grow" data-agent-row={a.id} onContextMenu={hasMenu ? (e) => (e.preventDefault(), menu(e.clientX, e.clientY, e.currentTarget)) : undefined}>
+    <div className="grow" data-agent-row={a.id} onContextMenu={hasMenu ? onMenu(menu) : undefined}>
       <AgentMark id={a.id} />
       <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
         <b>{name}</b>
@@ -457,7 +457,7 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
       </span>
       {buttons}
       {hasMenu && (
-        <button className="iconbtn" aria-label={`More for ${name}`} onClick={(e) => menu(e.clientX, e.clientY, e.currentTarget)}>
+        <button className="iconbtn" aria-label={`More for ${name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu())}>
           <Icon name="more" size={15} />
         </button>
       )}

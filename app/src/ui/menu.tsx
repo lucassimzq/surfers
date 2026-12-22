@@ -31,21 +31,40 @@ export type Confirm = {
 
 let open: Open | null = null;
 let confirm: Confirm | null = null;
+/**
+ * The button whose menu this very press just closed. A press outside a menu closes it, and that includes the button
+ * that opened it: without this the click that ends the press opened it again, so the menu could never be closed there.
+ */
+let pressedShut: HTMLElement | null = null;
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 
 export function openMenu(x: number, y: number, items: MenuItem[], target: HTMLElement | null = null) {
   if (!items.some((i) => typeof i === 'object' && 'label' in i)) return closeMenu();
-  open?.target?.removeAttribute('data-menu');
-  target?.setAttribute('data-menu', 'open');
+  if (target && target === pressedShut) return void (pressedShut = null);
+  mark(open?.target, false);
+  mark(target, true);
   open = { x, y, items, target };
   emit();
 }
 
+/** Its opener looks pressed while the menu is up, and a menu button says so to a screen reader. */
+function mark(el: HTMLElement | null | undefined, on: boolean) {
+  if (!el) return;
+  on ? el.setAttribute('data-menu', 'open') : el.removeAttribute('data-menu');
+  if (el.getAttribute('aria-haspopup') === 'menu') el.setAttribute('aria-expanded', String(on));
+}
+
+/** A menu button's menu: under it, ending where it ends, so the button stays free to press again. */
+export function openMenuUnder(el: HTMLElement, items: MenuItem[]) {
+  const r = el.getBoundingClientRect();
+  openMenu(r.right - 220, r.bottom + 6, items, el);
+}
+
 export function closeMenu() {
   if (!open) return;
-  open.target?.removeAttribute('data-menu');
+  mark(open.target, false);
   open = null;
   emit();
 }
@@ -202,12 +221,14 @@ export function MenuHost() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Opens at the pointer, and flips to stay inside the window.
+  // Opens at the pointer or under its button, and flips to stay inside the window, never over that button.
   useLayoutEffect(() => {
     if (!cur || !box.current) return setPos(null);
     const r = box.current.getBoundingClientRect();
     const left = cur.x + r.width + 8 > window.innerWidth ? Math.max(8, cur.x - r.width) : cur.x;
-    const top = cur.y + r.height + 8 > window.innerHeight ? Math.max(8, cur.y - r.height) : cur.y;
+    const button = cur.target?.getAttribute('aria-haspopup') === 'menu' ? cur.target.getBoundingClientRect() : null;
+    const above = button && button.bottom <= cur.y ? button.top - 6 : cur.y;
+    const top = cur.y + r.height + 8 > window.innerHeight ? Math.max(8, above - r.height) : cur.y;
     setPos({ left, top });
     box.current.focus({ preventScroll: true });
   }, [cur]);
@@ -216,6 +237,12 @@ export function MenuHost() {
     if (!cur) return;
     const away = (e: Event) => {
       if (box.current && e.target instanceof Node && box.current.contains(e.target)) return;
+      // A plain press on the menu's own button: its click comes right after the button is let go, and must not reopen it.
+      const from = open?.target;
+      if (e instanceof MouseEvent && e.type === 'mousedown' && e.button === 0 && !e.ctrlKey && from && e.target instanceof Node && from.contains(e.target)) {
+        pressedShut = from;
+        window.addEventListener('mouseup', () => window.setTimeout(() => (pressedShut = null), 0), { once: true, capture: true });
+      }
       closeMenu();
     };
     const key = (e: KeyboardEvent) => {

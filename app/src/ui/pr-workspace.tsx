@@ -349,6 +349,8 @@ function Workspace({ ctx, chat, prs, allPrs, scopeLabel, tasks, ask, mode }: { c
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(app);
+    // Closing or opening the sidebar changes the room without the window changing size.
+    if (side) ro.observe(side);
     return () => ro.disconnect();
   }, []);
   // Wider than an artifact by default: code needs the room.
@@ -781,7 +783,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
                 <Icon name={hi || 'link'} size={15} />
               </button>
             )}
-            <button type="button" className="iconbtn" aria-label="More" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
+            <button type="button" className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
           </div>
         </div>
         <div className="prw-meta">
