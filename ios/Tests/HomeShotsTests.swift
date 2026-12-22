@@ -18,7 +18,7 @@ final class HomeShotsTests: XCTestCase {
                 ("search-tasks", .live, AnyView(NavigationStack {
                     SearchResults(query: "", scope: .constant(.tasks)) { _, _ in }
                         .screenBackground()
-                        .modifier(HomeSearch(query: .constant(""), searching: .constant(true)))
+                        .modifier(HomeSearch(searching: .constant(true)))
                 })),
                 ("board", .live, AnyView(NavigationStack {
                     GlobalBoardView(filter: .constant(nil)) { _ in }.screenBackground().topFade()
