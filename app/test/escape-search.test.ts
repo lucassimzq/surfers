@@ -6,7 +6,7 @@ vi.mock('../src/ui/api', () => ({ api: () => Promise.resolve(), fileUrl: () => '
 
 import { dispatchEscape, escapeTaken, looseEscape, pushEscape } from '../src/ui/escape';
 import { Snippet, plain } from '../src/ui/palette';
-import { panelTabs } from '../src/ui/frame';
+import { panelPlace, panelTabs } from '../src/ui/frame';
 import type { Message } from '../src/shared/types';
 
 function fakeKey(key: string, defaultPrevented = false) {
@@ -129,8 +129,11 @@ describe('palette plain() and Snippet', () => {
   });
 });
 
-describe('side panel tab order for shortcuts and palette', () => {
-  it('matches visual order: Details, Board, Computer (Memory is a row in Details; Results are gone)', () => {
-    expect(panelTabs()).toEqual(['details', 'board', 'computer']);
+describe('side panel places for shortcuts and palette', () => {
+  it('matches the one page, top to bottom: the computer, then Setup (no Board: the Projects list has the jobs)', () => {
+    expect(panelTabs()).toEqual(['computer', 'details']);
+    // A Board tab remembered from before opens the page at the top.
+    expect(panelPlace('board')).toBe('computer');
+    expect(panelPlace('details')).toBe('details');
   });
 });

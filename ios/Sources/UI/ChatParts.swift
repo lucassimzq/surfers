@@ -293,8 +293,9 @@ struct MessageList: View {
         // In a bot's own chat, everything the bot says sits in a gutter that holds its face on each burst (CrewChat).
         let plain = crewPlain
         let crew = rows.crew.map { CrewRow(m, layout: $0, plain: plain) }
-        // A quiet routine run folded into its day's digest draws nothing of its own.
-        if let layout = rows.crew, layout.folded.contains(m.id), crew?.digest == nil {
+        // A quiet routine run folded into its row's digest draws nothing of its own, nor does news folded into an
+        // updates card that isn't the card.
+        if let crew, (rows.crew?.folded.contains(m.id) == true && crew.digest == nil) || (crew.newsFolded && crew.updates == nil) {
             EmptyView()
         } else {
         SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
@@ -712,6 +713,9 @@ struct MessageRow: View {
             if let crew, crew.plain, CrewChat.plainSaid(message) {
                 // A plain chat: what the work said is a reply like any other, with the work's next steps under it.
                 PlainSaid(message: message, latest: crew.latestDone, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
+            } else if let crew, let lines = crew.updates {
+                // A work chat: the news since your last message, as one card.
+                UpdatesCard(lines: lines)
             } else if let crew, message.news != nil, message.fromTask != nil {
                 NewsReply(message: message, live: crew.askLive, latest: crew.latestDone, plain: crew.plain)
             } else if let crew, !crew.work.isEmpty {

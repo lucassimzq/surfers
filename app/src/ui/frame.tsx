@@ -10,35 +10,35 @@ import { useEscape } from './escape';
 import { Icon, StatusIcon } from './ui';
 import { ProjectAvatar } from './avatar';
 import { chatShape } from '../shared/crew-chat';
-import { D, Glide, reduced } from './motion';
+import { D, reduced } from './motion';
 import { onMenu, openMenu, type MenuItem } from './menu';
-import { BackButton, BoardList, resolveTask } from './views';
-import { PanelId, ProjectSettings } from './details';
+import { BackButton, resolveTask } from './views';
+import { PanelId, ProjectSettings, setupLine } from './details';
 import { ComputerPane } from './pane';
 import { LiveChip } from './threads';
 import { drag, keys } from './platform';
 
 /*
  * The window's frame (decisions.md, "Cleaner Mac layout"): the header with the name pill in the middle of the sheet,
- * and the side panel on the right with Details, Board and Computer
- * (Memory is a row inside Details, as in the phone's project settings). Sizes and grounds are CSS variables
- * at the top of styles.css (--side-w, --panel-w, --top-h, --top-r, --divider, --ground).
+ * and the side panel on the right. Sizes and grounds are CSS variables at the top of styles.css (--side-w, --panel-w,
+ * --top-h, --top-r, --divider, --ground).
+ *
+ * The side panel is one page (owner's pick, 2026-12-21, "R1"): a one-line header, the crew's computer and its
+ * routines on top (what you watch while it works), and Setup under it as one folded row (what it does, agent,
+ * folders, memory, usage, advanced, delete: things set once). There is no Board here: the Projects list in the
+ * sidebar lists each project's jobs by status.
  */
 
-export type PanelTab = 'details' | 'board' | 'computer';
+/** Where the panel opens: at the computer with Setup folded, or with Setup open (⌘I, "Crew member settings…"). */
+export type PanelTab = 'computer' | 'details';
 
-const TAB_LABEL: Record<PanelTab, string> = { details: 'Details', board: 'Board', computer: 'Computer' };
-
-/** The panel's tabs. A plain chat (a crew with no repo, shared/crew-chat.ts) has no board: its work lives in the chat. */
-export function panelTabs(project?: Pick<Project, 'folders'>): PanelTab[] {
-  return project && chatShape(project) === 'plain' ? ['details', 'computer'] : ['details', 'board', 'computer'];
+/** The panel's two places, in ⌥⌘1, ⌥⌘2 order. */
+export function panelTabs(_project?: Pick<Project, 'folders'>): PanelTab[] {
+  return ['computer', 'details'];
 }
 
-/** New things in Memory (a row in Details) you haven't opened: a dot on the tab, and on the pill while the panel is closed. */
-function unseenIn(ctx: Ctx, p: Project, tab: PanelTab): boolean {
-  if (tab === 'details') return memoryUnseen(ctx.snap, p.id);
-  return false;
-}
+/** The shape a stored or asked-for place takes now: the old Board tab opens the page at the top. */
+export const panelPlace = (t: string | null | undefined): PanelTab => (t === 'details' ? 'details' : 'computer');
 
 /**
  * The chat scrolls up under the header (see .main > .col > .chatbody > .scroll in styles.css), but the header sits on
@@ -126,7 +126,6 @@ export function SidePanel(props: {
   tab: PanelTab;
   onTab: (t: PanelTab) => void;
   onClose: () => void;
-  onFullBoard: () => void;
   onMemoryFile: (id: string) => void;
   memoryCurrent?: string;
   onSkill?: (id: string) => void;
@@ -170,7 +169,7 @@ export function SidePanel(props: {
     if (!el) return false;
     const field = (e.target as HTMLElement | null)?.closest?.<HTMLElement>('input, textarea, select, [contenteditable="true"]');
     if (field) {
-      if (el.contains(field)) el.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus();
+      if (el.contains(field)) el.querySelector<HTMLElement>('.pn-setup-btn')?.focus();
       else field.blur();
       return true;
     }
@@ -183,13 +182,22 @@ export function SidePanel(props: {
     if (!open || !slid) return;
     const a = document.activeElement;
     if (a && a !== document.body && !a.closest('.head-pill')) return;
-    panelRef.current?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.focus({ preventScroll: true });
+    panelRef.current?.querySelector<HTMLElement>('.pn-setup-btn')?.focus({ preventScroll: true });
   }, [open, slid]);
-  const tabs = panelTabs(project);
-  const tab = tabs.includes(props.tab) ? props.tab : 'details';
-  const n = project.folders.length;
+  const setupOpen = panelPlace(props.tab) === 'details';
+  // A Setup page (Memory, Usage, What it does…) takes the whole panel under the header, with its own Back.
+  const [page, setPage] = useState(false);
+  useEffect(() => setPage(false), [project.id]);
+  // Opened at Setup (⌘I, a settings item), the fold scrolls into view under the computer.
+  const setupRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open && slid && setupOpen) setupRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [open, slid, setupOpen]);
   const inGroups = (ctx.snap.groups || []).filter((g) => g.members.includes(project.id)).length;
-  const line = ['Crew member', n ? `${n} folder${n === 1 ? '' : 's'}` : '', inGroups ? `in ${inGroups} group${inGroups === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+  const kind = chatShape(project) === 'work' ? 'Project' : 'Crew member';
+  const n = project.folders.length;
+  const line = [kind, n ? `${n} folder${n === 1 ? '' : 's'}` : '', inGroups ? `in ${inGroups} group${inGroups === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+  const fresh = memoryUnseen(ctx.snap, project.id);
   return (
     <aside
       ref={panelRef}
@@ -209,40 +217,45 @@ export function SidePanel(props: {
         {shown && (
           <>
             <PanelId ctx={ctx} project={project} line={line} />
-            <Glide items="button" className="panel-tabs" role="tablist" aria-label="Panel sections">
-              {tabs.map((t, i) => {
-                const fresh = t !== tab && unseenIn(ctx, project, t);
-                return (
-                  <button
-                    key={t}
-                    role="tab"
-                    id={'pn-tab-' + t}
-                    aria-selected={t === tab}
-                    aria-controls="pn-body"
-                    className={fresh ? 'has-new' : undefined}
-                    data-computer-button={t === 'computer' ? '' : undefined}
-                    data-tip={`${TAB_LABEL[t]}  ${keys('⌥⌘' + (i + 1))}`}
-                    onClick={() => props.onTab(t)}
-                  >
-                    {TAB_LABEL[t]}
-                  </button>
-                );
-              })}
-            </Glide>
-            <div className={'panel-body' + (tab === 'computer' ? ' is-computer' : '')} id="pn-body" role="tabpanel" aria-labelledby={'pn-tab-' + tab} key={project.id + tab}>
-              {tab === 'details' && (
-                <ProjectSettings
-                  ctx={ctx}
-                  project={project}
-                  onDelete={props.onDelete}
-                  memoryCurrent={props.memoryCurrent}
-                  onMemoryFile={props.onMemoryFile}
-                  skillCurrent={props.skillCurrent}
-                  onSkill={props.onSkill}
-                />
+            <div className={'panel-body' + (page ? ' is-page' : '')} id="pn-body" key={project.id}>
+              {!page && (
+                <section className="pn-sec" aria-label="Computer" data-computer-button="">
+                  {settled ? <ComputerPane ctx={ctx} project={project} onLarge={props.onLargeComputer} onClose={props.onClose} /> : <div className="pn-computer" />}
+                </section>
               )}
-              {tab === 'board' && <BoardList ctx={ctx} project={project} onFull={props.onFullBoard} />}
-              {tab === 'computer' && (settled ? <ComputerPane ctx={ctx} project={project} onLarge={props.onLargeComputer} onClose={props.onClose} /> : <div className="pn-computer" />)}
+              <div ref={setupRef} className={'pn-setup' + (setupOpen ? ' open' : '')}>
+                {!page && (
+                  <button
+                    type="button"
+                    className="grow pn-setup-btn"
+                    aria-expanded={setupOpen}
+                    aria-controls="pn-setup-body"
+                    data-tip={`Setup  ${keys('⌘I')}`}
+                    onClick={() => props.onTab(setupOpen ? 'computer' : 'details')}
+                  >
+                    <span className="lbl">Setup</span>
+                    <span className="ps-val">
+                      {fresh && <span className="mem-new">New</span>}
+                      <span>{setupLine(ctx, project)}</span>
+                    </span>
+                    <Icon name="chev" size={14} className={'ps-adv-chev' + (setupOpen ? ' open' : '')} />
+                  </button>
+                )}
+                {setupOpen && (
+                  <div id="pn-setup-body" className="pn-setup-body">
+                    <ProjectSettings
+                      ctx={ctx}
+                      project={project}
+                      onDelete={props.onDelete}
+                      memoryCurrent={props.memoryCurrent}
+                      onMemoryFile={props.onMemoryFile}
+                      skillCurrent={props.skillCurrent}
+                      onSkill={props.onSkill}
+                      onPage={setPage}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}

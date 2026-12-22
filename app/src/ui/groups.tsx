@@ -1539,6 +1539,7 @@ function ThreadPills({ ctx, group, members, th, tasks, prs, onComputer }: { ctx:
         <button className="pill pill-ic" data-computer-pill onClick={() => onComputer(computerBot.id)} aria-label={live ? 'Computer, in use now' : 'Computer'} data-tip={live ? 'Computer · in use now' : 'Computer'}>
           {live && <span className="g-livedot" aria-hidden="true" />}
           <Icon name="monitor" size={14} />
+          <span className="pill-word">Computer</span>
         </button>
       )}
       {withList.length > 0 && <ProgressPill ctx={ctx} tasks={withList} open={open === 'progress'} onToggle={() => toggle('progress')} />}

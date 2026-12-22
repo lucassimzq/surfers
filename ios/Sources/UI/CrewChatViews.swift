@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// The bot's side of its own chat (CrewChat): its face on each burst, the work it started as rows inside its reply,
-/// its "done" and "needs you" lines, and routine runs as its own messages, quiet ones in one digest a day. The same
-/// as the Mac's app/src/ui/crew-chat.tsx.
+/// its "done" and "needs you" lines (in a work chat, one updates card for the news since your last message), and
+/// routine runs as its own messages, quiet ones in a row in one digest. The same as the Mac's app/src/ui/crew-chat.tsx.
 
 /// What one row of a bot's chat draws besides its message, worked out by the chat from its CrewChat layout.
 struct CrewRow: Equatable {
@@ -15,7 +15,7 @@ struct CrewRow: Equatable {
     /// After your message: tasks with no reply to sit in, and whether that bubble carries the face.
     var loose: [String] = []
     var looseHead = false
-    /// A routine run card: drawn as the bot's message, or as the day's digest of quiet runs.
+    /// A routine run card: drawn as the bot's message, or as the digest of a row of quiet runs.
     var run = false
     var digest: [String]?
     /// Of this row's tasks, the ones whose "needs you" line further down still asks.
@@ -23,6 +23,10 @@ struct CrewRow: Equatable {
     /// A news message: it still asks; it's its task's newest "done" (or, in a plain chat, its newest word).
     var askLive = false
     var latestDone = false
+    /// In a work chat: the updates card this news message draws as (the newest news since your last message), and
+    /// whether it is news folded into a card, which draws nothing of its own unless it is the card.
+    var updates: [CrewChat.UpdateLine]?
+    var newsFolded = false
     /// The chat is plain (CrewChat.chatShape: a bot with no repo): work is a quiet line, and nothing opens a task.
     var plain = false
 
@@ -42,6 +46,8 @@ struct CrewRow: Equatable {
             askLive = c.asking[about.id] == m.id
             latestDone = c.latestDone[about.id] == m.id
         }
+        updates = c.updates[m.id]
+        newsFolded = c.newsFolded.contains(m.id)
     }
 }
 
@@ -229,7 +235,8 @@ struct WorkRow: View {
             Text(task.appStep.map { $0 + "…" } ?? task.workflow?.line ?? ReplyWords.line(task.line))
                 .font(.footnote).foregroundStyle(Theme.ink2).lineLimit(1)
         case "needs":
-            Text(asking ? "Waiting on your answer below" : task.question == nil ? ReplyWords.line(task.line) : "Needs you")
+            // Asking: its question is on the updates card below, and in full in the task, so the row says the task's own line.
+            Text(asking ? ReplyWords.line(task.line.isEmpty ? "Waiting on you" : task.line) : task.question == nil ? ReplyWords.line(task.line) : "Needs you")
                 .font(.footnote).foregroundStyle(Theme.sigInk).lineLimit(asking || task.question == nil ? 1 : 1)
         default:
             if task.status == "ready", let pr = prs.first(where: \.isOpen), let n = pr.number {
@@ -336,6 +343,121 @@ struct NewsReply: View {
             }
         }
         }
+    }
+}
+
+/// A work chat's news since your last message, as one card (CrewChat.Layout.updates): one line per job at its latest
+/// state. A job that asks says its question in one line with Open; one with a pull request to merge has Merge; the rest
+/// read the board's own line (PR, live step, how it ended). A tap opens the job, where the detail is.
+@MainActor
+struct UpdatesCard: View {
+    @Environment(AppStore.self) private var store
+    let lines: [CrewChat.UpdateLine]
+
+    var body: some View {
+        let newest = lines.map(\.at).max() ?? 0
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(CrewChat.updatesTitle(lines)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(RunMessage.time(newest)).monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(Theme.ink3)
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            ForEach(lines, id: \.task) { l in
+                if let t = store.task(l.task) { UpdateRow(task: t, line: l) }
+            }
+        }
+        .padding(4)
+        .frame(maxWidth: 520, alignment: .leading)
+        .background(Theme.crew, in: bubbleShape)
+        .padding(.trailing, 28)
+    }
+}
+
+/// One job on an updates card: its status icon level with its title, and under it its question or the board's line.
+@MainActor
+private struct UpdateRow: View {
+    @Environment(AppStore.self) private var store
+    let task: AgentTask
+    let line: CrewChat.UpdateLine
+    @State private var merging = false
+    /// Grows with the text size, like the status icon in it.
+    @ScaledMetric(relativeTo: .subheadline) private var icon: CGFloat = 20
+
+    var body: some View {
+        let prs = store.index.task(task.id).prs
+        let toMerge = task.status != "done" && line.ask == nil ? Self.mergeable(prs) : nil
+        HStack(alignment: .center, spacing: 8) {
+            NavigationLink(value: Route.task(task.id)) {
+                HStack(alignment: .top, spacing: 10) {
+                    // The icon sits in a square as tall as the title's line, so it centres on it exactly.
+                    StatusIcon(status: task.status, snug: true).frame(width: icon, height: icon)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            if Unread.task(task) { Circle().fill(Theme.work).frame(width: 7, height: 7).accessibilityLabel("New") }
+                            Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                        }
+                        .frame(minHeight: icon)
+                        if line.ask != nil {
+                            Text(ReplyWords.line(line.text)).font(.footnote).foregroundStyle(Theme.ink2).lineLimit(1)
+                        } else {
+                            meta(BoardLook.meta(task, prs: prs))
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if line.ask != nil {
+                NavigationLink(value: Route.task(task.id)) { Text("Open").font(.subheadline.weight(.semibold)) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            } else if let pr = toMerge {
+                // Merging is the crew's job: Merge asks for it in words, as the pull request's own Merge does.
+                Button {
+                    merging = true
+                    Task { @MainActor in
+                        _ = await store.askCrew(taskId: task.id, PRView.Ask.merge(pr))
+                        merging = false
+                    }
+                } label: {
+                    Label(merging ? "Sending…" : "Merge", systemImage: "arrow.triangle.merge").font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent).tint(Theme.add).controlSize(.small)
+                .disabled(merging)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The board's line for the job, in the board's colours: green ready to merge, red needs a fix, grey otherwise.
+    private func meta(_ meta: BoardLook.Meta) -> some View {
+        HStack(spacing: 4) {
+            if let symbol = meta.symbol {
+                Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(Theme.symbolTint(symbol) ?? Theme.ink3)
+            }
+            Text(meta.text)
+                .font(.footnote.weight(meta.ready || meta.fail ? .semibold : .regular))
+                .foregroundStyle(meta.fail ? Theme.del : meta.ready ? Theme.add : Theme.ink3)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(meta.label)
+    }
+
+    /// The pull request Merge merges, as the Mac's mergeable: the job's one open pull request, when nothing stands in
+    /// the way (failing checks, conflicts, a draft) and its checks aren't still running.
+    static func mergeable(_ prs: [PullRequest]) -> PullRequest? {
+        let open = prs.filter { $0.state == "open" }
+        guard open.count == 1, let pr = open.first, !["fail", "conflicts", "draft", "run"].contains(pr.stage) else { return nil }
+        return pr
     }
 }
 
@@ -468,7 +590,7 @@ struct RunMessage: View {
     }
 }
 
-/// A day's quiet routine runs in one message: nothing new, and what each checked. A row opens that run.
+/// Quiet routine runs in a row (whatever the day) in one message: nothing new, and what each checked. A row opens that run.
 @MainActor
 struct RunDigest: View {
     @Environment(AppStore.self) private var store

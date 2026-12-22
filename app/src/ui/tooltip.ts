@@ -13,8 +13,16 @@ const PAD = 8;
 /** Elements whose tooltip prefers to open above rather than below (bottom docks, chat feeds, sidebar footer/rows). */
 const PREFER_TOP = '.composer, .chatcol, .srow, .side-gear, .jump-down';
 
+/**
+ * data-tip-cut: the tip only shows while the text in the element's [data-cut] part is cut off (a long job title in the
+ * sidebar), so a title that fits never gets a bubble repeating it.
+ */
 function tipText(el: Element): string {
   if (el.getAttribute('data-menu') === 'open') return '';
+  if (el.hasAttribute('data-tip-cut')) {
+    const part = el.querySelector('[data-cut]') || el;
+    if (part.scrollWidth <= part.clientWidth) return '';
+  }
   return el.getAttribute('data-tip') || '';
 }
 
