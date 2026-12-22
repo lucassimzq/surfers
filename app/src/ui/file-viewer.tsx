@@ -200,7 +200,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
               <button className="iconbtn" aria-label="Next file" data-tip="Next file  →" disabled={index === files.length - 1} onClick={() => step(1)}><Icon name="fwd" size={16} /></button>
             </>
           )}
-          <button className="iconbtn" aria-label="More" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
+          <button className="iconbtn" aria-label="More" aria-haspopup="menu" data-tip="More" onClick={more}><Icon name="more" size={16} /></button>
           <button className="iconbtn" aria-label="Close" data-tip="Close  Esc" onClick={onClose}><Icon name="close" size={16} /></button>
         </div>
         <div ref={body} className={'fv-body fv-' + shown + (shown === 'html' && showSource ? ' fv-html-src' : '')}>

@@ -1949,7 +1949,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
           </button>
         )}
         {!showComputer && toMerge && (
-          <button type="button" className="btn small primary job-merge" data-tip={'Asks the crew to merge ' + prLabel(toMerge)} onClick={() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge'))}>
+          <button type="button" className="btn primary" data-tip={'Asks the crew to merge ' + prLabel(toMerge)} onClick={() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge'))}>
             <Icon name="merged" size={14} />Merge
           </button>
         )}

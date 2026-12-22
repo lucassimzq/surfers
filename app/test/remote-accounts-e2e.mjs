@@ -169,7 +169,6 @@ try {
   ok(/^\d\d$/.test(waitNum), `Personal shows Waiting for Allow with 2-digit number (${waitNum})`);
   ok((await workPage.locator('[data-account-line="waiting"]').innerText()).includes('Waiting for Allow'), 'account line says Waiting for Allow (not Live)');
   ok(!(await workPage.locator('.side-scroll').innerText()).includes('Add a crew member'), 'sidebar does not show empty-crew text while waiting');
-  ok((await workPage.locator('.me-btn .ra-rail-dot').count()) === 0, 'switcher pill has no contradictory yellow dot next to Personal');
   await shot('1-waiting', workPage);
 
   // Also check dark theme in waiting state.

@@ -190,7 +190,7 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
                 <Tick />
                 <AgentMark id={chosen.agent} />
                 <span className="frow-name"><b>{agentLabel(chosen.agent)}</b><span>{chosen.via ? 'Found Claude Code · signed in to your plan' : row?.line || 'Connected'}</span></span>
-                <button className="linkbtn" onClick={(e) => changeAi(e.currentTarget)}>Change</button>
+                <button className="linkbtn" aria-haspopup="menu" onClick={(e) => changeAi(e.currentTarget)}>Change</button>
               </div>
             ) : (
               <div className="grow su-need" data-setup-row="ai">
@@ -228,7 +228,7 @@ export function SetupScreen({ ctx, onStarted }: { ctx: Ctx; onStarted: (p: Proje
                     <><b>No folder</b><span>{repos?.length ? 'Your crew asks for folders when it needs them' : 'No git projects found · it can ask for folders later'}</span></>
                   )}
                 </span>
-                <button className="linkbtn" onClick={(e) => changeProject(e.currentTarget)}>Change</button>
+                <button className="linkbtn" aria-haspopup="menu" onClick={(e) => changeProject(e.currentTarget)}>Change</button>
               </div>
             )}
 

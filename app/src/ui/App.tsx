@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { AccountsView, Group, Project, RemoteAccountView, Snapshot, Task } from '../shared/types';
 import { agentLabel } from '../shared/types';
 import { replyText } from '../shared/reply-text';
@@ -14,7 +15,7 @@ import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type Me
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
-import { SideDock } from './side-dock';
+import { ConnLost, SideDock } from './side-dock';
 import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
 import type { SettingsSection } from './settings';
@@ -125,17 +126,14 @@ const EMPTY_SNAP: Snapshot = {
 const OPENED_KEY = 'surfers-opened';
 const SIDE_W_KEY = 'surfers-side-w';
 const SIDE_FOLD_KEY = 'surfers-side-collapsed';
-// The sidebar is one column (owner's pick, 2026-12-22): Crews and Projects are picked in its top row, right after the
-// traffic lights. Folded, it is a SIDE_RAIL_W rail: 20 + the traffic lights (60) + 20, with that switch, the account and
-// Settings on one centre line under them. SIDE_MIN_W fits the lights, the switch, Search and New.
-const SIDE_DEFAULT_W = 284;
-const SIDE_RAIL_W = 100;
-const sideTotal = (collapsed: boolean, w: number) => (collapsed ? SIDE_RAIL_W : w);
-const SIDE_MIN_W = 272;
+// The sidebar is one column (owner's pick, 2026-12-22): its top row holds the traffic lights, the button that closes it,
+// the Crews and Projects switch, Search and New, 8px apart and 8px from the edge, which is exactly SIDE_MIN_W. Closed, it
+// is gone and only that button stays, beside the lights (owner, 2026-12-22: the folded rail was an almost empty strip).
+const SIDE_MIN_W = 302;
+const SIDE_DEFAULT_W = SIDE_MIN_W;
 const SIDE_MAX_W = 404;
-// Dragging the sidebar narrower than this folds it; dragging the folded edge out past SIDE_SNAP_EXPAND brings it back.
-const SIDE_SNAP_COLLAPSE = 190;
-const SIDE_SNAP_EXPAND = 36;
+// Dragging the sidebar narrower than this closes it.
+const SIDE_SNAP_CLOSE = 190;
 const SPACE_KEY = 'surfers-space';
 const SPACE_LAST_KEY = 'surfers-space-last';
 const FOLDED_KEY = 'surfers-projects-folded';
@@ -184,7 +182,7 @@ export function App() {
   const [panel, setPanel] = useState<{ open: boolean; tab: PanelTab }>(() => ({ open: recall('surfers-panel') === 'open', tab: panelPlace(recall('surfers-panel-tab')) }));
   // Group Details side panel on the right (Model 1): mutually exclusive with an open thread or split artifact.
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
-  // The sidebar: drag its edge to resize it (272–404px), drag it under 190px or press ⌘\ to fold it to a rail.
+  // The sidebar: drag its edge to resize it (302–404px); drag it under 190px, press its button or ⌘\ to close it.
   const appRef = useRef<HTMLDivElement>(null);
   // The sidebar list's scroll bar width, as --sbw on the list's column: its two blocks (Pinned and the list) give that room
   // up from the column's right padding (styles.css), so their rows line up whether or not either one scrolls.
@@ -218,10 +216,17 @@ export function App() {
   useEffect(() => {
     remember(SIDE_W_KEY, sideW === SIDE_DEFAULT_W ? null : String(sideW));
   }, [sideW]);
-  // A full screen artifact or PR fills the chat area only, so it starts where the sidebar ends.
+  // Closed for good, or for now while a drag is past the point where letting go closes it.
+  const sideClosed = sideDragging ? sideSnapZone : sideCollapsed;
+  // A full screen artifact or PR fills the chat area only, so it starts where the sidebar ends. The class makes room for
+  // the sidebar's button in the leftmost header (styles.css).
   useLayoutEffect(() => {
-    document.documentElement.style.setProperty('--side-x', sideTotal(sideCollapsed, sideW) + 'px');
+    document.documentElement.style.setProperty('--side-x', (sideCollapsed ? 0 : sideW) + 'px');
   }, [sideCollapsed, sideW]);
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('side-closed', sideClosed);
+    return () => document.documentElement.classList.remove('side-closed');
+  }, [sideClosed]);
   useEffect(() => {
     remember(SIDE_FOLD_KEY, sideCollapsed ? '1' : null);
   }, [sideCollapsed]);
@@ -236,28 +241,18 @@ export function App() {
       if (!appEl) return;
       e.preventDefault();
       const startX = e.clientX;
-      const wasCollapsed = sideCollapsed;
-      const startW = wasCollapsed ? 0 : sideW;
-      let nextCollapsed = wasCollapsed;
+      let shut = false;
       let nextW = sideW;
       setSideDragging(true);
       // The width goes on the sidebar itself and the side panels (the only things that read it) while you drag, not
       // on the whole window: every element in the window would be restyled on each move (5 ms a step, against 0.8).
       const sized = [...appEl.querySelectorAll<HTMLElement>('.side, .panel')];
-      const setW = (folded: boolean, list: number) => sized.forEach((el) => el.style.setProperty('--side-w', sideTotal(folded, list) + 'px'));
       const onMove = (ev: PointerEvent) => {
-        const raw = startW + (ev.clientX - startX);
-        const snap = wasCollapsed ? raw < SIDE_SNAP_EXPAND : raw < SIDE_SNAP_COLLAPSE;
-        nextCollapsed = snap;
-        setSideSnapZone(snap);
-        if (snap) {
-          setW(true, 0);
-          appEl.querySelector<HTMLElement>('.side')?.classList.add('collapsed');
-        } else {
-          nextW = clampSideW(raw);
-          setW(false, nextW);
-          appEl.querySelector<HTMLElement>('.side')?.classList.remove('collapsed');
-        }
+        const raw = sideW + (ev.clientX - startX);
+        shut = raw < SIDE_SNAP_CLOSE;
+        setSideSnapZone(shut);
+        if (!shut) nextW = clampSideW(raw);
+        sized.forEach((el) => el.style.setProperty('--side-w', (shut ? 0 : nextW) + 'px'));
       };
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
@@ -267,14 +262,15 @@ export function App() {
         sized.forEach((el) => el.style.removeProperty('--side-w'));
         setSideDragging(false);
         setSideSnapZone(false);
-        setSideCollapsed(nextCollapsed);
-        if (!nextCollapsed) setSideW(nextW);
+        // Closed by the drag, it opens again at the width it had before.
+        if (shut) setSideCollapsed(true);
+        else setSideW(nextW);
       };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [sideCollapsed, sideW],
+    [sideW],
   );
   const openArt = useOpenArtifact();
   const artMode = openArt?.mode ?? null;
@@ -1300,10 +1296,14 @@ export function App() {
     );
     return { waiting, fresh };
   };
-  // The rail: show that space's list and go back to what you had open there (or its first chat). With the list
-  // folded away, a press also brings the list back, so the press is never invisible.
+  // What the closed sidebar's button says: what waits on you anywhere, here or on another account, and how much is new.
+  const sideSays = () => {
+    const [c, p] = SPACES.map(spaceMark);
+    const elsewhere = (activeRemoteId ? localStats.current.needs : 0) + remoteAccounts.reduce((n, a) => n + (a.id === activeRemoteId ? 0 : a.summary?.needs || 0), 0);
+    return { waiting: c.waiting + p.waiting + elsewhere, fresh: c.fresh + p.fresh };
+  };
+  // The switch: show that space's list and go back to what you had open there (or its first chat).
   const goSpace = (s: Space) => {
-    setSideCollapsed(false);
     setSpace(s);
     if (openSpace === s) return;
     const last = spaceLast.current[lastKey]?.[s];
@@ -1530,15 +1530,40 @@ export function App() {
       : [{ label: 'New group', key: shortcut('⇧⌘N'), run: () => setModal('newgroup') }, { label: 'New crew member', key: shortcut('⌘N'), run: () => setModal('newbot') }, ...more];
   };
 
+  const says = sideClosed ? sideSays() : { waiting: 0, fresh: 0 };
+  const sideLabel = [
+    sideClosed ? 'Open sidebar' : 'Close sidebar',
+    says.waiting ? (says.waiting === 1 ? '1 needs you' : `${says.waiting} need you`) : '',
+    says.fresh ? `${says.fresh} new` : '',
+  ].filter(Boolean).join(' · ');
+  // One button at one place, open or closed: right after the traffic lights. With the sidebar closed, a full screen
+  // artifact or PR (drawn on the page itself, over the whole app) covers that place, so the button goes on top of it.
+  const toggleOver = sideClosed && artMode === 'full';
+  const sideToggle = (
+    <button
+      type="button"
+      className={'iconbtn side-toggle' + (toggleOver ? ' over' : '')}
+      aria-label={sideLabel}
+      data-tip={`${sideLabel}  ${shortcut('⌘\\')}`}
+      data-side-toggle={sideClosed ? 'closed' : 'open'}
+      onClick={() => setSideCollapsed((c) => !c)}
+    >
+      <Icon name="panel-left" size={16} />
+      {says.waiting > 0 ? <span className="side-dot need" aria-hidden="true" /> : says.fresh > 0 ? <span className="side-dot" aria-hidden="true" /> : null}
+    </button>
+  );
+
   return (
     <div
       ref={appRef}
       className={'app' + (sideDragging ? ' side-dragging' : '') + (sideSnapZone ? ' side-snap' : '')}
-      style={{ '--side-w': sideTotal(sideCollapsed, sideW) + 'px' } as React.CSSProperties}
+      style={{ '--side-w': (sideCollapsed ? 0 : sideW) + 'px' } as React.CSSProperties}
     >
-      <nav className={'side' + (sideCollapsed ? ' collapsed' : '')} aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
-        {/* Crews and Projects, in the top row right after the traffic lights; folded, the same switch stands on end under
-            them. One element, placed by CSS, so it moves live while you drag the edge. */}
+      {toggleOver ? createPortal(sideToggle, document.body) : sideToggle}
+      {sideClosed && <div className="side-strip" data-tauri-drag-region={drag('deep')} />}
+      {sideClosed && <ConnLost down={down} alone />}
+      <nav className="side" aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
+        {/* Crews and Projects, in the top row right after the button. */}
         <div className="rail-tabs" data-space={space} role="group" aria-label="Crews and Projects">
           {SPACES.map((s) => {
             const on = space === s;
@@ -1563,7 +1588,7 @@ export function App() {
             );
           })}
         </div>
-        {/* The list. ⌘\ or a drag folds it away; the switch and the dock stay. */}
+        {/* The list. */}
         <div className="side-col">
           <div className="side-bar" data-tauri-drag-region={drag('deep')}>
             <button className="iconbtn" aria-label="Search" data-tip={`Search  ${shortcut('⌘K')}`} disabled={remoteNotLive} onClick={() => setPalette(true)}>
@@ -1572,6 +1597,7 @@ export function App() {
             <button
               className="iconbtn"
               aria-label="New"
+              aria-haspopup="menu"
               data-tip={space === 'projects' ? 'New project' : 'New group, crew member, or direct chat'}
               disabled={remoteNotLive}
               onClick={(e) => {
@@ -1617,33 +1643,28 @@ export function App() {
         </div>
         {dock}
       </nav>
-      <div
+      {!sideCollapsed && <div
         className={'side-gutter' + (sideDragging ? ' dragging' : '') + (sideSnapZone ? ' snap' : '')}
         role="separator"
         aria-orientation="vertical"
-        aria-label={`Resize sidebar. Drag to resize, drag left to fold the list away, double-click to reset, or press ${shortcut('⌘\\')}`}
-        aria-valuenow={sideTotal(sideCollapsed, sideW)}
-        aria-valuemin={SIDE_RAIL_W}
+        aria-label={`Resize sidebar. Drag to resize, drag left to close it, double-click to reset, or press ${shortcut('⌘\\')} to close it`}
+        aria-valuenow={sideW}
+        aria-valuemin={SIDE_MIN_W}
         aria-valuemax={SIDE_MAX_W}
         tabIndex={0}
         onPointerDown={startSideResize}
-        onDoubleClick={() => {
-          setSideCollapsed(false);
-          setSideW(SIDE_DEFAULT_W);
-        }}
+        onDoubleClick={() => setSideW(SIDE_DEFAULT_W)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowLeft') {
             e.preventDefault();
-            if (sideCollapsed) return;
             if (sideW - 24 < SIDE_MIN_W) setSideCollapsed(true);
             else setSideW(clampSideW(sideW - 24));
           } else if (e.key === 'ArrowRight') {
             e.preventDefault();
-            if (sideCollapsed) setSideCollapsed(false);
-            else setSideW(clampSideW(sideW + 24));
+            setSideW(clampSideW(sideW + 24));
           }
         }}
-      />
+      />}
 
       {remoteNotLive && activeRemote && remoteStatus === 'loading' ? (
         <main className="main ra-loading" data-remote-state="loading">
@@ -1996,9 +2017,21 @@ function useLooking() {
     const sync = () => {
       const active = get();
       document.documentElement.classList.toggle('anim-paused', !active);
+      if (!active) document.getAnimations?.().forEach(settle);
       setOn(active);
     };
+    // Only what loops may stop where it is. A pane sliding in or a message fading in jumps to its end instead: paused at
+    // its first frame, it stayed 18px off, or see-through, for as long as another app was in front.
+    const settle = (a: Animation) => {
+      const n = a.effect?.getComputedTiming().iterations;
+      if (a instanceof CSSAnimation && n !== undefined && Number.isFinite(n)) a.finish();
+    };
+    const started = (e: AnimationEvent) => {
+      if (!document.documentElement.classList.contains('anim-paused')) return;
+      (e.target as Element).getAnimations?.({ subtree: true }).forEach(settle);
+    };
     sync();
+    document.addEventListener('animationstart', started, true);
     window.addEventListener('focus', sync);
     window.addEventListener('blur', sync);
     document.addEventListener('visibilitychange', sync);
@@ -2006,6 +2039,7 @@ function useLooking() {
       window.removeEventListener('focus', sync);
       window.removeEventListener('blur', sync);
       document.removeEventListener('visibilitychange', sync);
+      document.removeEventListener('animationstart', started, true);
       document.documentElement.classList.remove('anim-paused');
     };
   }, []);

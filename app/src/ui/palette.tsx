@@ -109,7 +109,7 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
     key('pins', 'Open a pinned chat, in order', `${keys('⌘1')} – ${keys('⌘9')}`, 'pin pinned favourite jump switch crew group', () => onNav('pin'));
     key('find', 'Find in this chat', keys('⌘F'), 'search text page', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', [cmdKey]: true, bubbles: true }))));
     key('back', 'Back to the chat', keys('⌘['), 'close task thread', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', [cmdKey]: true, bubbles: true }))));
-    key('side', 'Fold or open the sidebar', keys('⌘\\'), 'collapse hide show narrow faces', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', [cmdKey]: true, bubbles: true }))));
+    key('side', 'Close or open the sidebar', keys('⌘\\'), 'fold collapse hide show full width', () => afterClose(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', [cmdKey]: true, bubbles: true }))));
     key('settings', 'Settings', keys('⌘,'), 'preferences', () => ctx.openSettings());
     // Sent to the page, not the window: ⌘I is caught on the way down and must not also be heard on the way back up.
     const press = (k: string, code: string, to: EventTarget = window) => afterClose(() => to.dispatchEvent(new KeyboardEvent('keydown', { key: k, code, [cmdKey]: true, bubbles: true })));

@@ -50,7 +50,7 @@
      box's own background would paint over; nothing is rounded or inset. Adjust it here. */
   /* Keyboard focus, everywhere: a ring around buttons and rows, the same colour as a border on text fields. */
   --focus: var(--work);
-  --side-w: 284px; --panel-w: clamp(320px, 28vw, 400px);
+  --side-w: 302px; --panel-w: clamp(320px, 28vw, 400px);
   /* Control scale (owner's pick, 2026-12-21): every button, icon button, chip and tab is one of two heights. S for
      anything inside a card, a row or the message box; M for bars and headers and the one main action of a card. All
      are round, and buttons side by side sit 8px apart. make control-scale-e2e measures every screen against it. */
@@ -90,7 +90,7 @@
    dark, the sidebar and panel sit on obsidian (#08080A) and the sheet sits just above it (#0B0B0D) with bubbles,
    message box, pills and cards at #19191D. Values are tokens from design/tokens.json. */
 @media (prefers-color-scheme: light) {
-  .side, .panel { --bg: #EFEFEC; --raised: #E2E2DE; --hover: #D6D6D1; --line: #D6D6D1; }
+  .side, html:not(.side-closed) .side-toggle, .panel { --bg: #EFEFEC; --raised: #E2E2DE; --hover: #D6D6D1; --line: #D6D6D1; }
   .main, .aw.aw-split, .g-panel { --bg: #FFFFFF; }
 }
 @media (prefers-color-scheme: dark) {
@@ -133,18 +133,17 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .app { display: flex; height: 100%; background: var(--ground); }
 /* The sidebar is one column (owner's pick 2026-12-22): the Crews and Projects switch in the top row right after the
    traffic lights, then that space's list, then you (or your account) and Settings. Faces and status marks centre 28px
-   from the window's edge, names start at 48px, and badges, folds, New and Settings centre 30px from the sidebar's right
-   edge. Folded (drag the edge under 190px or press ⌘\) the list goes and it is a 100px rail (SIDE_RAIL_W: 20 + the
-   traffic lights' 60 + 20) with the lights, the switch on end, the account and Settings centred on x 50. All of it is CSS
-   on .collapsed, so the fold shows live while you drag. */
+   from the window's edge, names start at 48px, and badges, folds, New and Settings centre 26px from the sidebar's right
+   edge. The top row runs in steps of 8px: the traffic lights end at x 80, then the button that closes the sidebar (88),
+   the switch (132), Search and New, and New ends 8px from the edge, as far as it is from the top. Closed (that button,
+   ⌘\, or dragging the edge under 190px) the sidebar is gone and the sheet takes the whole width; the button stays where
+   it was, and html.side-closed makes the leftmost header start after it (--side-clear). */
+:root { --side-btn-x: 88px; --side-clear: calc(var(--side-btn-x) + var(--ctl-m) + var(--ctl-gap)); }
+/* Windows has its own title bar, so nothing sits left of the button there. */
+html.not-mac { --side-btn-x: 8px; }
 .side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; min-height: 0; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; user-select: none; }
-.rail-tabs { position: absolute; z-index: 2; left: 92px; top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--raised); }
-/* Windows has its own title bar, so nothing sits left of the switch there. */
-.not-mac .rail-tabs { left: 8px; }
-.side.collapsed .rail-tabs { left: 28px; top: calc(var(--top-h) + 4px); flex-direction: column; gap: 4px; }
-.not-mac .side.collapsed .rail-tabs { top: 12px; }
+.rail-tabs { position: absolute; z-index: 2; left: var(--side-clear); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--raised); }
 .rail-btn { position: relative; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); display: flex; align-items: center; justify-content: center; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
-.side.collapsed .rail-btn { width: 36px; height: 36px; }
 .rail-btn:hover { color: var(--ink); }
 .rail-btn[aria-pressed='true'] { background: var(--sel); color: var(--ink); }
 .rail-btn:disabled { opacity: .45; pointer-events: none; }
@@ -156,12 +155,12 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .rail-dot, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
 .rail-dot { top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--signal); }
 .rail-nb { top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-.side:not(.collapsed) .rail-nb { top: -10px; right: auto; left: 26px; }
-.side:not(.collapsed) .rail-btn[data-space='crews'] :is(.rail-dot, .rail-nb) { right: auto; }
-.side:not(.collapsed) .rail-btn[data-space='crews'] .rail-dot { left: -2px; }
-.side:not(.collapsed) .rail-btn[data-space='crews'] .rail-nb { left: -12px; }
+.side .rail-nb { top: -10px; right: auto; left: 26px; }
+.side .rail-btn[data-space='crews'] :is(.rail-dot, .rail-nb) { right: auto; }
+.side .rail-btn[data-space='crews'] .rail-dot { left: -2px; }
+.side .rail-btn[data-space='crews'] .rail-nb { left: -12px; }
 .side-col { grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-.side-foot { grid-row: 2; min-width: 0; padding: 8px 0; }
+.side-foot { grid-row: 2; min-width: 0; padding: 4px 0; }
 .side-gutter { flex: 0 0 8px; width: 8px; margin: 0 -4px; z-index: 15; cursor: col-resize; position: relative; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
 .side-gutter::after { content: ''; width: 3px; height: 28px; border-radius: 999px; background: var(--ink3); opacity: 0; transition: opacity var(--d1), height var(--d1), background-color var(--d1); }
 .side-gutter:hover::after, .side-gutter:focus-visible::after, .side-gutter.dragging::after { opacity: .65; height: 48px; }
@@ -170,23 +169,31 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .side-gutter:focus-visible::after { background: var(--focus); opacity: 1; }
 .prow-av { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; }
 
-/* Folded: the list is gone, and the dock stands on end under the switch. */
-.side.collapsed .side-col { display: none; }
-.side.collapsed .side-dock { align-items: center; }
-.side.collapsed .side-foot-wrap { flex-direction: column; justify-content: center; gap: 4px; padding: 0; height: auto; }
-.side.collapsed .side-status { width: var(--ctl-m); height: var(--ctl-m); margin: 0; padding: 0; justify-content: center; }
-.side.collapsed .side-status > span:not(.dot) { display: none; }
+/* The button that closes and opens the sidebar, beside the traffic lights in both states. A dot on its corner says what
+   the closed sidebar would: yellow when something needs you, ink when something is only new. */
+html.side-closed .side { display: none; }
+/* No divider against a sidebar that isn't there. */
+html.side-closed :is(.main, .g-panel.g-promoted, .aw.aw-full) { border-left: 0; }
+.iconbtn.side-toggle { position: fixed; z-index: 16; left: var(--side-btn-x); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); width: var(--ctl-m); height: var(--ctl-m); }
+.side-toggle .side-dot { position: absolute; top: 1px; right: 1px; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.side-toggle .side-dot.need { background: var(--signal); }
+/* A full screen artifact or PR covers the chat, and the button with it, so the button goes over it. */
+.iconbtn.side-toggle.over { z-index: 26; }
+/* Closed, this strip under the button still drags the window, on the screens that have no header of their own. */
+.side-strip { position: fixed; z-index: 9; left: 0; top: 0; width: var(--side-clear); height: var(--top-h); }
+html.side-closed .main > .head > .head-side:first-child, html.side-closed .task-panel > .g-phead > .head-side:first-child { padding-left: calc(var(--side-clear) - 8px); }
+html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-closed .aw.aw-full > :is(.aw-head, .prw-top) { padding-left: var(--side-clear); }
 .side-top { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 2px 0 10px; font-weight: 600; font-size: 14px; color: var(--ink2); }
 /* The top row: Search and New at the right, level with the switch and the traffic lights. In the Mac app the window has no
    title bar, so this row's empty space drags the window. The row cancels the list's gap. */
-.side-bar { flex: none; height: var(--top-h); margin-bottom: -10px; display: flex; align-items: center; justify-content: flex-end; gap: var(--ctl-gap); padding: 0 12px; }
+.side-bar { flex: none; height: var(--top-h); margin-bottom: -10px; display: flex; align-items: center; justify-content: flex-end; gap: var(--ctl-gap); padding: 0 8px; }
 .side-bar .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
 .side-bar .iconbtn[data-menu='open'] { outline: 0; background: var(--raised); color: var(--ink); }
 /* Calmer lists (owner's pick 2026-12-15, after Grok Bot's list): 4px between rows, and the last line and the time one
    step quieter (ink3 and ink4), so a row with something new, which keeps ink, is what stands out. */
 .plist { min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; }
 /* Sidebar rows: 40px avatars (36px until 2026-11-25, a touch bigger by the owner's pick). */
-.prow { display: flex; align-items: center; gap: 10px; padding: 8px 13px 8px 8px; border-radius: 12px; border: 0; background: transparent; text-align: left; width: 100%; }
+.prow { display: flex; align-items: center; gap: 10px; padding: 8px 9px 8px 8px; border-radius: 12px; border: 0; background: transparent; text-align: left; width: 100%; }
 .prow:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .prow[aria-current='page'] { background: var(--raised); }
 .prow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -211,7 +218,7 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .prow.has-new .prow-when { color: var(--ink2); }
 /* The one-click pin (owner's pick 2026-12-15): it takes the time's place while the pointer is on the row. A span inside
    the row's button, placed over the name's line, so the row never changes height. Filled on a pinned row. */
-.prow-pinbtn { position: absolute; right: 8px; top: 5px; width: var(--ctl-s); height: var(--ctl-s); border-radius: 999px; display: none; align-items: center; justify-content: center; color: var(--ink2); }
+.prow-pinbtn { position: absolute; right: 4px; top: 5px; width: var(--ctl-s); height: var(--ctl-s); border-radius: 999px; display: none; align-items: center; justify-content: center; color: var(--ink2); }
 .prow-pinbtn:hover { background: var(--hover); color: var(--ink); }
 .prow-pinbtn.on svg { fill: currentColor; }
 @media (hover: hover) {
@@ -222,8 +229,8 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 /* Pinned (owner's pick 2026-12-15): its own block above the list, with a small heading. It stays put while the rest
    scrolls under it; with many pins it takes at most half the sidebar and scrolls by itself. */
 .side-pins { flex: none; max-height: 50%; overflow-y: auto; overscroll-behavior: none; margin: 0 0 -4px; padding: 4px calc(8px - var(--sbw, 0px)) 0 8px; }
-.side-pins::after { content: ''; display: block; height: 1px; margin: 6px 10px 0 8px; background: var(--line); }
-.side-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 13px 4px 8px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink3); }
+.side-pins::after { content: ''; display: block; height: 1px; margin: 6px 8px 0; background: var(--line); }
+.side-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 9px 4px 8px; font-size: 11px; line-height: 16px; font-weight: 600; color: var(--ink3); }
 /* The keys that open the pins, shown while the pointer is on the block. */
 .side-h-keys { font-weight: 500; color: var(--ink3); opacity: 0; transition: opacity var(--d1); }
 .side-pins:hover .side-h-keys { opacity: 1; }
@@ -238,7 +245,7 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .side-scroll, .side-pins { overflow-y: scroll; }
 .psec { display: flex; flex-direction: column; gap: 6px; }
 /* What an empty list says. It starts where the list's name and the rows' faces start (8px in), 8px under the top row. */
-.side-empty { margin: 0; padding: 8px 13px 0 8px; font-size: 13px; color: var(--ink3); }
+.side-empty { margin: 0; padding: 8px 9px 0 8px; font-size: 13px; color: var(--ink3); }
 .pgroup { display: flex; flex-direction: column; }
 .plist { overflow: visible; }
 /* A project's jobs under its heading. */
@@ -256,7 +263,7 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 /* A job under its project in Projects (owner's picks 2026-12-20 and 2026-12-22): one line, its status right under the
    project's face, its title right under the project's name, and how much is new in it at the end. Rows don't slide in:
    the whole list is drawn again on every press of the switch, and a list that grows as you arrive reads as a jump. */
-.srow.job { align-items: center; height: 32px; min-height: 0; padding: 0 13px 0 8px; animation: none; }
+.srow.job { align-items: center; height: 32px; min-height: 0; padding: 0 9px 0 8px; animation: none; }
 .srow.job > .sicon { width: 24px; margin-top: 0; }
 .srow.job[aria-current='page']::before { left: 0; }
 /* A job that waits for its AI's plan to reset: Working, but standing still. */
@@ -268,7 +275,7 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 /* A project's heading: face, name, then what is new in its chat. Folded, it also counts its open jobs. */
 .pgroup.proj { margin-bottom: 8px; }
 .pgroup.proj > .subs { margin: 0; }
-.prow.proj-head { gap: 8px; height: 36px; padding: 0 13px 0 8px; border-radius: 10px; }
+.prow.proj-head { gap: 8px; height: 36px; padding: 0 9px 0 8px; border-radius: 10px; }
 /* The name with its muted mark right after it, as on a crew's row; what is new sits at the far end. */
 .proj-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 .proj-name .prow-name { flex: 0 1 auto; min-width: 0; font-weight: 600; }
@@ -296,7 +303,7 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 .col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 /* Header: the back button on the left, the pill in the middle, empty on the right so the pill stays centred.
    The 36px pill is centred in the --top-h band (26px down, 8px of air above it). */
-.head { min-height: var(--top-h); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 14px; user-select: none; }
+.head { min-height: var(--top-h); display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 4px 8px; user-select: none; }
 .head-side { min-width: 0; display: flex; align-items: center; }
 .head-end { justify-content: flex-end; }
 /* The header is its own layer above everything under it, so its tooltips and menus drop over the
@@ -1018,8 +1025,8 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 /* An open task takes the lead's column. It slides in from the right; the back button returns to the lead. */
 .task-focus > * { animation: pane-content var(--d3) var(--e-out); }
 /* Back to the lead or the chat: quiet, an arrow and the project's avatar with the lead's unread count. */
-.task-back { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); }
-.task-back:hover { background: var(--raised); color: var(--ink); }
+.task-back { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink2); }
+.task-back:hover { background: var(--hover); color: var(--ink); }
 .task-back-av { position: relative; display: inline-flex; }
 .task-back-av .nb { position: absolute; top: -9px; left: 15px; }
 .task-peek { position: absolute; top: calc(100% + 6px); left: 0; width: 360px; max-width: calc(100cqw - 28px); display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px; background: var(--bg); box-shadow: var(--shadow); color: var(--ink2); font-size: 14px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; overflow-wrap: anywhere; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 120ms, visibility 0s 120ms; z-index: 50; }
@@ -2062,7 +2069,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .grow input.np-check:checked, .np-check:checked { background: var(--ink); box-shadow: none; }
 .np-check:checked::after { content: ''; width: 9px; height: 5px; border: 2px solid var(--on-ink); border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
 .np-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.side-foot-wrap { height: 44px; padding: 0 12px 0 6px; display: flex; align-items: center; gap: 6px; }
+.side-foot-wrap { height: 44px; padding: 0 8px 0 6px; display: flex; align-items: center; gap: 6px; }
 .side-foot-wrap .side-status { flex: 1; min-width: 0; }
 /* The sidebar gear, and the Claude Code update card's parts (claude-update-card.tsx). */
 .side-gear { position: relative; width: var(--ctl-m); height: var(--ctl-m); }
@@ -2277,11 +2284,11 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
   .panel-in { transition: opacity 100ms var(--e-in), visibility 0s 100ms; }
   .panel.in .panel-in { transition: opacity 100ms var(--e-out); }
 }
-.panel-top { flex: none; height: var(--top-h); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-h) / 2 - var(--ctl-m) / 2) 10px 0; }
+.panel-top { flex: none; height: var(--top-h); display: flex; align-items: flex-start; justify-content: flex-end; padding: calc(var(--top-h) / 2 - var(--ctl-m) / 2) 8px 0; }
 .panel-top .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
 /* The panel's header is one line (owner's pick, 2026-12-21): the 40px face, the name and one quiet line beside it, so
    the computer starts near the top. The faces open under it, full width. */
-.panel-id { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 0; margin-top: calc(-1 * var(--top-h) + var(--top-h) / 2 - 20px); padding: 0 calc(var(--ctl-m) + 20px) 12px 18px; }
+.panel-id { flex: none; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 0; margin-top: calc(-1 * var(--top-h) + var(--top-h) / 2 - 20px); padding: 0 calc(var(--ctl-m) + 20px) 12px 14px; }
 .panel-id .faint { font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pn-id-t { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
 .panel-id .pn-pick { flex-basis: 100%; order: 3; }
@@ -2351,7 +2358,7 @@ button.grow.ps-row:hover, .grow.ps-row[aria-expanded='true'] { background: var(-
 .ps-delete:hover { background: color-mix(in srgb, var(--del) 12%, transparent); }
 /* A page inside Details (More's rows), with a back arrow. */
 .ps-sub { display: flex; flex-direction: column; gap: 12px; user-select: none; animation: msg-in-soft var(--d2) var(--e-out); }
-.ps-back { align-self: flex-start; display: flex; align-items: center; gap: 6px; margin-left: -6px; border: 0; border-radius: 10px; padding: 5px 10px 5px 4px; background: transparent; color: var(--ink); font-size: 15px; font-weight: 600; }
+.ps-back { align-self: flex-start; display: flex; align-items: center; gap: 6px; margin-left: -6px; border: 0; border-radius: 999px; padding: 5px 12px 5px 4px; background: transparent; color: var(--ink); font-size: 15px; font-weight: 600; }
 .ps-back > svg { color: var(--ink2); }
 .ps-back:hover { background: var(--raised); }
 .ps-sub .gcap:has(> span:first-child:empty) { margin-top: -4px; }
@@ -2565,21 +2572,19 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .aw.aw-pip .aw-head { cursor: grab; }
 .aw.aw-pip.moving .aw-head { cursor: grabbing; }
 /* Full screen fills the chat area, right of the sidebar, so its header starts at the area's own edge. */
-.aw.aw-full .aw-head { height: var(--top-h); background: var(--sheet); padding: 0 14px; }
+.aw.aw-full .aw-head { height: var(--top-h); background: var(--sheet); }
 /* Split, the artifact sits right of the sidebar, so its header is on the same line (--top-h). */
 .aw.aw-split .aw-head { height: var(--top-h); }
-/* Windows has its own title bar above the page, with no traffic lights to leave room for. */
-.not-mac .aw.aw-full .aw-head { padding-left: 14px; }
 .aw-head .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
-.aw-ic { flex: none; color: var(--ink2); display: inline-flex; margin-right: 8px; }
+.aw-ic { flex: none; color: var(--ink2); display: inline-flex; }
 /* When room runs out, "Page · v1" gives way before the title does, and a gap stays before the buttons. */
 .aw-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; margin-right: 8px; overflow: hidden; }
 .aw-name b { flex: 0 1 auto; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .aw-name span { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--ink3); white-space: nowrap; }
-.aw-comment { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; margin-right: 4px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; }
+.aw-comment { flex: none; display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-m); padding: 0 14px 0 12px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; }
 .aw-comment:hover { background: var(--hover); }
-/* Full screen's way back to the chat, spelled out: same pill as Comment, with room on both sides from the icon buttons. */
-.aw-min { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; margin: 0 4px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; }
+/* Full screen's way back to the chat, spelled out: same pill as Comment. */
+.aw-min { flex: none; display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-m); padding: 0 14px 0 12px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink); font-size: 13px; font-weight: 600; }
 .aw-min:hover { background: var(--hover); }
 .aw-comment.on { background: var(--ink); color: var(--on-ink); }
 .aw-body { flex: 1; min-height: 0; position: relative; background: var(--raised); }
@@ -2607,8 +2612,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .aw-chipnote button { position: relative; flex: none; width: 18px; height: 18px; border: 0; border-radius: 50%; background: transparent; color: var(--ink3); display: grid; place-items: center; }
 .aw-chipnote button::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
 .aw-chipnote button:hover { background: var(--hover); color: var(--ink); }
-.aw-box { display: flex; align-items: center; gap: 8px; padding: 5px 5px 5px 14px; border-radius: 20px; background: var(--raised); }
-.aw-box input { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; outline: none; padding: 6px 0; }
+.aw-box { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 7px 7px 7px 14px; border-radius: 22px; background: var(--raised); }
+.aw-box input { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; outline: none; padding: 4px 0; }
 .aw-box input::placeholder { color: var(--ink3); }
 .aw-box .send { width: var(--ctl-s); height: var(--ctl-s); }
 /* Resize from any side or corner (PiP): thin strips over the window's edges (corners on top), plus a small grip mark at the bottom right. */
@@ -2994,7 +2999,10 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 /* ───────────── New bot ───────────── */
 .nb-face { display: flex; align-items: center; gap: 14px; }
 .nb-more { align-self: flex-start; margin: 2px 2px 8px; font-size: 14px; }
-.ps-adv { width: 100%; }
+/* Advanced stands alone, so it is its own box, as round as the lists above it. */
+.grow.ps-row.ps-adv { background: var(--raised); border-radius: 12px; }
+button.grow.ps-row.ps-adv:hover { background: var(--hover); }
+.ps-adv + .group { margin-top: 8px; }
 .ps-adv-chev { margin-left: auto; color: var(--ink3); transition: transform var(--d2) var(--e-io); transform: rotate(-90deg); }
 .ps-adv-chev.open { transform: rotate(0deg); }
 .nb-face-btn { border: 0; padding: 0; background: none; border-radius: 50%; cursor: pointer; }
@@ -3060,7 +3068,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 @keyframes g-live { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .g-livedot { animation: none; } }
 
-/* Pause all animations while the Mac window is unfocused or hidden so WebKit + Metal GPU can sleep at 0 FPS. */
+/* Pause all animations while the Mac window is unfocused or hidden so WebKit + Metal GPU can sleep at 0 FPS. Ones that
+   run once are sent to their end first (useLooking in App.tsx), so nothing stays half way in. */
 html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { animation-play-state: paused !important; }
 
 /* The thread panel: a pane on the right of the main chat, on the same surface, split by a 1px divider; when an
@@ -3072,10 +3081,12 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-panel.g-promoted { flex: 1; width: auto; min-width: 0; animation: g-promote-in var(--d3) var(--e-out); transition: none; }
 @keyframes g-promote-in { from { opacity: .7; transform: translateX(18px); } }
 @media (prefers-reduced-motion: reduce) { .g-panel.g-promoted { animation: none; } }
-.g-phead { flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 2px; padding: 3px 8px 3px 16px; user-select: none; -webkit-user-select: none; }
-.g-phead > .iconbtn:first-child { margin-left: -8px; margin-right: 4px; }
-.g-back { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 45%; height: 32px; margin-left: -8px; margin-right: 6px; padding: 0 10px 0 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 600; cursor: pointer; }
-.g-back:hover { background: var(--raised); color: var(--ink); }
+.g-phead { flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 4px 8px; user-select: none; -webkit-user-select: none; }
+.g-phead .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
+/* With no button before it, the title starts where the messages' text does. */
+.g-phead > .g-ptitle:first-child { margin-left: 8px; }
+.g-back { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 45%; height: var(--ctl-m); padding: 0 14px 0 10px; border: 0; border-radius: 999px; background: var(--raised); color: var(--ink2); font-size: 13px; font-weight: 600; cursor: pointer; }
+.g-back:hover { background: var(--hover); color: var(--ink); }
 .g-back span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-ptitle { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .g-ptitle b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3086,12 +3097,12 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
    column and message box (the plain .chatcol and .dock rules), and a header like the chat's, with Back on the left,
    a centred pill that opens the side panel, and More on the right. Nothing shifts when you go from one to the other. */
 .task-panel .chatcol { padding-top: 20px; }
-/* Equal sides, so the name pill stays on the column's centre even when an artifact squeezes the header: the crew's name on Back is cut first. */
-.task-panel > .g-phead { display: grid; grid-template-columns: minmax(84px, 1fr) minmax(0, max-content) minmax(84px, 1fr); gap: 12px; padding: 4px 14px; }
+/* Equal sides, so the name pill sits on the column's centre; when an artifact or the changes squeeze the header, the
+   buttons keep their room and the name is cut, never drawn over them. */
+.task-panel > .g-phead { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr); gap: 12px; padding: 4px 8px; }
 .task-panel > .g-phead .g-back { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0; }
 /* The crew's face on Back (owner's pick 2026-12-08), so whose task this is reads without looking at the sidebar. */
 .task-panel > .g-phead .g-back { gap: 6px; }
-.task-panel > .g-phead .head-side > .iconbtn:first-child { margin: 0; }
 .task-pill { position: relative; flex-direction: row; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: var(--ctl-m); padding: 0 14px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--raised) 92%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); color: var(--ink); cursor: pointer; transition: background var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
 .task-pill:hover, .task-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--hover) 96%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent); }
 .task-pill b { min-width: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
@@ -3375,11 +3386,11 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .act-stop:hover { background: var(--del); color: var(--on-ink); }
 
 /* Group Details right-hand side panel (#6 Model 1) */
-.g-side-panel .panel-top { justify-content: flex-start; gap: 8px; padding-left: 16px; }
-/* Both are 30px tall like the close button beside them, so they centre on the top band's line (--top-h). */
-.gp-top-lbl { font-size: 13px; font-weight: 500; line-height: 30px; color: var(--ink2); }
-.gp-back { display: inline-flex; align-items: center; gap: 5px; height: 30px; max-width: 240px; border: 0; border-radius: 10px; padding: 4px 8px 4px 4px; margin-left: -6px; background: transparent; color: var(--ink2); font-size: 13px; font-weight: 500; cursor: pointer; }
-.gp-back:hover { background: var(--raised); color: var(--ink); }
+.g-side-panel .panel-top { justify-content: flex-start; gap: 8px; }
+/* Both are as tall as the close button beside them, so they centre on the top band's line (--top-h). */
+.gp-top-lbl { margin-left: 6px; font-size: 13px; font-weight: 500; line-height: var(--ctl-m); color: var(--ink2); }
+.gp-back { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-m); max-width: 240px; border: 0; border-radius: 999px; padding: 0 14px 0 10px; background: var(--raised); color: var(--ink2); font-size: 13px; font-weight: 500; cursor: pointer; }
+.gp-back:hover { background: var(--hover); color: var(--ink); }
 .gp-back span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-body { display: flex; flex-direction: column; gap: 18px; }
 .gp-about-input { width: 100%; max-width: 260px; border: 0; border-radius: 10px; padding: 4px 8px; background: transparent; color: var(--ink2); font-size: 13px; text-align: center; outline: none; transition: background-color var(--d1); }
@@ -3509,10 +3520,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
    full screen (.aw.aw-full). One tab per pull request on top, then the PR's head, a summary strip, sub tabs, and the body.
    Diffs keep the .df-* line styles. Amber (wait) is checks running; red is failing; purple is merged; green is ready. */
 .prw { background: var(--bg); }
-.prw-top { position: relative; flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
-.aw.aw-full .prw-top { min-height: var(--top-h); background: var(--sheet); padding-left: 14px; }
-.not-mac .aw.aw-full .prw-top { padding-left: 14px; }
-.prw-top .iconbtn { width: 28px; height: 28px; flex: none; }
+.prw-top { position: relative; flex: none; min-height: var(--top-h); display: flex; align-items: center; gap: var(--ctl-gap); padding: 4px 8px 3px; border-bottom: 1px solid var(--line); user-select: none; -webkit-user-select: none; }
+.aw.aw-full .prw-top { background: var(--sheet); }
+.prw-top .iconbtn { width: var(--ctl-m); height: var(--ctl-m); flex: none; }
 .prw-crumb { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 7px; padding: 0 6px; font-size: 13px; font-weight: 600; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prw-tabs { flex: 1; min-width: 0; display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, var(--mask) calc(100% - 16px), transparent); }
 .prw-tabs::-webkit-scrollbar { display: none; }
@@ -3526,7 +3536,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .prw-tab.on { background: var(--raised); color: var(--ink); }
 .prw-tab.merged { color: var(--ink3); }
 .prw-sw-wrap { flex: 1; min-width: 0; display: flex; align-items: center; }
-.prw-switcher { max-width: 100%; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); border-radius: 10px; padding: 5px 10px; font: inherit; font-size: 13px; min-width: 0; cursor: pointer; }
+.prw-switcher { max-width: 100%; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); border-radius: 10px; height: var(--ctl-m); padding: 0 14px; font: inherit; font-size: 13px; min-width: 0; cursor: pointer; }
 .prw-switcher:hover, .prw-switcher.open { background: var(--hover); }
 .prw-sw-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prw-sw-meta { flex: none; font-size: 12px; color: var(--ink3); }
@@ -3833,7 +3843,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* feedback fixes: connection, chat and message box */
 .side-status.conn-lost { margin: 0 8px 4px; gap: 8px; color: var(--waitink); font-weight: 500; background: color-mix(in srgb, var(--wait) 14%, transparent); animation: fade-in var(--d2) var(--e-out); }
 .side-status.conn-lost .dot { background: var(--wait); animation: cm-pulse 1.2s ease-in-out infinite; }
-.side.collapsed .side-status.conn-lost { margin: 0 auto 4px; }
+/* With the sidebar closed it floats under its button instead. */
+.side-status.conn-lost.alone { position: fixed; z-index: 16; left: 8px; top: calc(var(--top-h) + 4px); margin: 0; background: color-mix(in srgb, var(--wait) 18%, var(--sheet)); box-shadow: var(--shadow); }
 .start-fail h1 { margin-top: 6px; }
 .start-fail p { margin: 0; max-width: 380px; user-select: text; -webkit-user-select: text; }
 .send.is-stop.quiet { background: transparent; color: var(--ink2); }
@@ -3880,8 +3891,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ra-loading-box { justify-content: center; gap: 6px; }
 .ra-loading-box .paddle { margin: 0; padding-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) { .ra-loaddot { animation: none; } }
-.ra-rail-dot { display: none; position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--signal); box-shadow: 0 0 0 2px var(--bg); }
-.side.collapsed .ra-rail-dot { display: block; }
 /* The menu is as wide as the sidebar's rows: 8px in on both sides. */
 .ra-pop { position: absolute; left: 2px; bottom: calc(100% + 8px); z-index: 25; width: 268px; background: var(--card); border-radius: 16px; box-shadow: var(--float); padding: 6px; display: flex; flex-direction: column; gap: 2px; animation: pop-in var(--d2) var(--e-out); transform-origin: bottom left; }
 .ra-pop.leaving { animation: pop-out var(--d1) var(--e-in) forwards; }
@@ -3951,8 +3960,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .task-panel .g-back.iconbtn { width: var(--ctl-m); height: var(--ctl-m); max-width: none; margin: 0; padding: 0; gap: 0; justify-content: center; background: var(--raised); color: var(--ink2); }
 .task-panel .g-back.iconbtn:hover { background: var(--hover); color: var(--ink); }
 .task-panel .g-phead .head-end { gap: var(--ctl-gap); }
-.task-panel .g-phead .head-end .iconbtn { width: var(--ctl-m); height: var(--ctl-m); }
-.job-merge { margin-right: 4px; }
 
 /* Notes on lines of the changes. */
 .df-line.notable { cursor: pointer; }
@@ -3973,7 +3980,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .notes-tray-t { flex: 1; min-width: 0; font-weight: 600; }
 
 /* Bottom left is you: your face and name, or the account you are in, which opens the list of them. */
-.me, .me-btn { flex: 1; min-width: 0; height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; }
+.me, .me-btn { flex: 1; min-width: 0; height: var(--ctl-m); display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); text-align: left; }
 .me b, .me-t b { font-size: 14px; line-height: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .me-btn { transition: background-color var(--d1) var(--e-out); }
 .me-btn:hover, .me-btn.open { background: var(--raised); }
@@ -3982,8 +3989,6 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .me-t small { min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--ink2); white-space: nowrap; }
 .me-t small > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .me-chev { flex: none; color: var(--ink3); transform: rotate(180deg); }
-.side.collapsed :is(.me, .me-btn) { flex: none; width: 44px; padding: 0; justify-content: center; }
-.side.collapsed :is(.me b, .me-t, .me-chev) { display: none; }
 
 /* ---------- Cards of jobs (owner's picks, 2026-12-21 and 2026-12-22) ----------
    The jobs a request started, and the news about others since (crew-chat.tsx JobLine): one line per job, on a card as

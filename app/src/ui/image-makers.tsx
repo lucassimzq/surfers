@@ -4,7 +4,7 @@ import type { Ctx } from './App';
 import { api, isUnreachable } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
-import { confirmFirst, onMenu, openMenu } from './menu';
+import { confirmFirst, onMenu, openMenuUnder, type MenuItem } from './menu';
 import { MainAgentsSection, connectAgent } from './agents';
 import { Foam } from './surf';
 import { SHOW_IN_FINDER, MAC } from './platform';
@@ -214,7 +214,7 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
             {view.servers.map((s) => (
               <div className="grow" key={s.id} onContextMenu={onMenu(() => [{ label: 'Remove…', danger: true, run: () => removeServer(s.id, s.name) }])}>
                 <span className="frow-name"><b>{s.name}</b><span>{s.url}{s.model ? ` · ${s.model}` : ''}</span></span>
-                <button className="iconbtn" aria-label={`More for ${s.name}`} onClick={(e) => openMenu(e.clientX, e.clientY, [{ label: 'Remove…', danger: true, run: () => removeServer(s.id, s.name) }], e.currentTarget)}>
+                <button className="iconbtn" aria-label={`More for ${s.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, [{ label: 'Remove…', danger: true, run: () => removeServer(s.id, s.name) }])}>
                   <Icon name="more" size={15} />
                 </button>
                 {radio('server:' + s.id, true, s.name)}
@@ -257,8 +257,8 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
       run: () => act(() => api('DELETE', `/api/image-models/${m.id}`)),
       done: `${m.name} deleted`,
     });
-  const menu = (x: number, y: number, el: HTMLElement | null) =>
-    openMenu(x, y, [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Delete…', danger: true, run: remove }], el);
+  const menu = (): MenuItem[] =>
+    [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Delete…', danger: true, run: remove }];
 
   if (m.state === 'installing') {
     const at = STEPS.findIndex((s) => s.id === m.step);
@@ -294,12 +294,12 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
           <span>{m.state === 'failed' ? m.error : `Stopped · ${gb(m.done || 0)} of ${gb(m.total || 0)} downloaded`}</span>
         </span>
         <button className="btn small" onClick={onResume}>{m.state === 'failed' ? 'Try again' : 'Resume'}</button>
-        <button className="iconbtn" aria-label={`More for ${m.name}`} onClick={(e) => menu(e.clientX, e.clientY, e.currentTarget)}><Icon name="more" size={15} /></button>
+        <button className="iconbtn" aria-label={`More for ${m.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu())}><Icon name="more" size={15} /></button>
         {radio}
       </div>
     );
   return (
-    <div className="grow" data-model-row={m.id} onContextMenu={(e) => (e.preventDefault(), menu(e.clientX, e.clientY, e.currentTarget))}>
+    <div className="grow" data-model-row={m.id} onContextMenu={onMenu(menu)}>
       <span className="frow-name">
         <b>{m.name}</b>
         <span className={testing ? '' : 'im-ok'}>{testing ? 'Making a test image…' : `Ready${variant ? ` · ${variant.name}` : ''}${m.testSeconds !== undefined ? ` · test image took ${m.testSeconds} s` : ''}`}</span>
@@ -315,7 +315,7 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
       >
         Make a test image
       </button>
-      <button className="iconbtn" aria-label={`More for ${m.name}`} onClick={(e) => menu(e.clientX, e.clientY, e.currentTarget)}><Icon name="more" size={15} /></button>
+      <button className="iconbtn" aria-label={`More for ${m.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu())}><Icon name="more" size={15} /></button>
       {radio}
     </div>
   );

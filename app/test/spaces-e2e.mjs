@@ -6,8 +6,7 @@
 //     what needs you first, then working, then ready, and the resolved ones behind one "Resolved" line;
 //   - there is no row of job tabs any more, in the project's chat or in an open job;
 //   - each space remembers what you had open, and the rail follows whatever opens (⌘K, a card in a chat);
-//   - ⌘\ folds the list away: a rail with the two buttons and the dock stay, in one centre line, and a press on the
-//     rail brings it back;
+//   - ⌘\ closes the sidebar and opens it again at its width (the rest of that is in corners-e2e);
 //   - every measure is taken from the page: faces, status marks, names and titles line up to the pixel, and each
 //     icon is centred in its button from its drawn pixels.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
@@ -114,10 +113,10 @@ try {
   assert.equal(await page.locator('.side .srow').count(), 0, 'no job rows in Crews');
   assert.equal(await page.locator('.job-strip, .job-tab').count(), 0, 'no job tabs');
 
-  // One top line, 26px down across the whole window: the traffic lights (x 20-80, drawn by the Mac), the switch right
-  // after them, Search and New, and the chat's own pill.
+  // One top line, 26px down across the whole window: the traffic lights (x 20-80, drawn by the Mac), the button that
+  // closes the sidebar (88-124), the switch, Search and New, and the chat's own pill.
   const track = await box('.rail-tabs');
-  near(track.l, 92, 'the switch starts 12px after the traffic lights'); near(track.h, 36, 'the switch is 36px tall'); near(track.cy, 26, 'the switch is on the top line');
+  near(track.l, 132, 'the switch starts 8px after the sidebar\'s button'); near(track.h, 36, 'the switch is 36px tall'); near(track.cy, 26, 'the switch is on the top line');
   assert.equal(await page.locator('.rail-tabs').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), '999px', 'a capsule');
   const btns = await boxes('.rail-btn');
   assert.equal(btns.length, 2);
@@ -127,17 +126,17 @@ try {
   const plus = await box('.side-bar .iconbtn[aria-label="New"]');
   const search = await box('.side-bar .iconbtn[aria-label="Search"]');
   near(plus.cy, 26, 'New is on the top line'); near(search.cy, 26, 'Search is on the top line');
-  near(plus.cx, 254, 'New is centred on the badges\' line'); near(search.cx, 210, 'Search is 8px before New');
+  near(plus.cx, 276, 'New is centred on the badges\' line'); near(search.cx, 232, 'Search is 8px before New');
   near((await box('.head-pill')).cy, 26, 'the chat\'s pill is on the top line');
   // The rows: 8px in on both sides, and New ends 4px inside them.
   const face = await box('.side-scroll .prow .prow-av');
   const row0 = await box('.side-scroll .prow');
-  near(row0.l, 8, 'rows start 8px in'); near(row0.r, 276, 'rows end 8px before the edge'); near(face.l, 16, 'faces start 8px into the row');
+  near(row0.l, 8, 'rows start 8px in'); near(row0.r, 294, 'rows end 8px before the edge'); near(face.l, 16, 'faces start 8px into the row');
   near(row0.t, 56, 'the first row starts 4px under the top band');
   // You, at the bottom left, on the same lines: your face under the faces, Settings under New. No plan usage there.
   const me0 = await box('.side .me .avatar, .side .me-btn .ra-tile');
   const gear0 = await box('.side .side-gear');
-  near(me0.cx, 28, 'your face is on the marks\' line'); near(gear0.cx, 254, 'Settings is under New'); near(me0.cy, gear0.cy, 'your face and Settings are level');
+  near(me0.cx, 28, 'your face is on the marks\' line'); near(gear0.cx, 276, 'Settings is under New'); near(me0.cy, gear0.cy, 'your face and Settings are level');
   assert.equal(await page.locator('.side-foot [data-usage-dock], .side-foot .ring').count(), 0, 'no plan usage at the bottom left');
   await shoot('crews');
   await noSideways('Crews');
@@ -187,20 +186,20 @@ try {
   for (const t of titles) (near(t.l, headName, 'job title under the project\'s name'), near(t.dy, 0, 'job title on the row\'s middle', 1));
   // A long title is cut inside the row.
   const long = await page.locator('.srow.job[data-job="x-work2"] .srow-name').evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, r: el.getBoundingClientRect().right, row: el.closest('.srow').getBoundingClientRect().right }));
-  assert.ok(long.cut && long.r <= long.row - 12.5, 'a long title is cut 13px before the row ends');
+  assert.ok(long.cut && long.r <= long.row - 8.5, 'a long title is cut 9px before the row ends');
   near(marks[0].cx, 28, 'faces and status marks centre 28px from the edge'); near(headName, 48, 'names and titles start at 48px');
   // The heading: face and name on one line, 36px tall; the fold shows at its end while you point at it, a 28px round target.
   await page.locator('.pgroup.proj[data-project="Surfers"] .proj-head').hover();
   const head = await box('.pgroup.proj[data-project="Surfers"] .proj-head');
   const fold = await box('.pgroup.proj[data-project="Surfers"] .proj-fold');
   near(head.h, 36, 'a project heading is 36px');
-  near(fold.w, 28, 'fold width'); near(fold.h, 28, 'fold height'); near(fold.cx, 254, 'the fold is on the badges\' line');
+  near(fold.w, 28, 'fold width'); near(fold.h, 28, 'fold height'); near(fold.cx, 276, 'the fold is on the badges\' line');
   near(fold.cy, head.cy, 'fold on the heading\'s middle'); near(headFace.cy, head.cy, 'face on the heading\'s middle');
   near(rows[0].t, head.b, 'the first job sits right under its heading');
   await page.mouse.move(900, 600);
   // How much is new in a job, at the end of its row: two replies since you last looked. Its title turns bold.
   assert.equal((await job('x-work1').locator('.nb').innerText()).trim(), '2');
-  near((await box('.srow.job[data-job="x-work1"] .nb')).cx, 254, 'counts sit under New');
+  near((await box('.srow.job[data-job="x-work1"] .nb')).cx, 276, 'counts sit under New');
   assert.equal(await job('x-work1').locator('.srow-name').evaluate((el) => getComputedStyle(el).fontWeight), '600');
   assert.equal(await job('x-work2').locator('.nb').count(), 0, 'nothing new, no count');
   // No tabs anywhere.
@@ -263,7 +262,7 @@ try {
   const counts = await boxes('.proj-head .proj-count');
   const firstHead = await box('.proj-head');
   assert.equal(counts.length, 2);
-  for (const c of counts) assert.ok(c.r <= firstHead.r - 12.5, 'the number of jobs stays inside the heading');
+  for (const c of counts) assert.ok(c.r <= firstHead.r - 8.5, 'the number of jobs stays inside the heading');
   await shoot('projects-folded');
   await page.reload();
   await page.locator('.pgroup.proj[data-project="Midway"] .proj-head').waitFor();
@@ -301,31 +300,22 @@ try {
     await page.emulateMedia({ colorScheme: scheme });
     await wait(250);
     const all = await measure(page);
-    const side = all.filter((m) => m.box.x + m.box.w <= 284);
+    const side = all.filter((m) => m.box.x + m.box.w <= 302);
     assert.ok(side.length >= 10, `measured the sidebar's icons (${side.length})`);
     const bad = side.filter((m) => off(m));
     assert.deepEqual(bad.map((m) => `${m.what} dx ${m.dx?.toFixed(2)} dy ${m.dy?.toFixed(2)}`), [], `every sidebar icon is centred (${scheme})`);
   }
   await page.emulateMedia({ colorScheme: 'light' });
 
-  // ---- ⌘\ folds the list away: the rail and the dock stay, on one centre line. ----
+  // ---- ⌘\ closes the sidebar and opens it again as it was. ----
   await page.keyboard.press(`${MOD}+\\`);
-  await wait(500);
-  near((await box('.side')).w, 100, 'folded, the sidebar is the rail');
-  assert.equal(await page.locator('.side-col').evaluate((el) => getComputedStyle(el).display), 'none');
-  // Folded, the switch stands on end under the traffic lights: two 36px buttons, 4px apart, all centred on x 50.
-  const after = await boxes('.rail-btn');
-  for (const b of after) (near(b.w, 36, 'rail button width'), near(b.h, 36, 'rail button height'), near(b.cx, 50, 'rail button centre line'));
-  near((await box('.rail-tabs')).t, 56, 'the switch starts 4px under the top band'); near(after[1].t - after[0].b, 4, 'gap between the rail buttons');
-  near((await box('.side .side-gear')).cx, 50, 'the Settings gear sits on the rail\'s centre line');
-  near((await box('.side .me')).cx, 50, 'and so do you');
-  await shoot('folded');
-  // A press on the rail brings the list back.
-  await go('crews');
-  await wait(400);
-  assert.equal(await page.locator('.side-col').evaluate((el) => getComputedStyle(el).display), 'flex');
-  assert.equal(await title(), 'Crews');
-  near((await box('.side')).w, 284, 'unfolded, the list is back at its width');
+  await wait(300);
+  assert.equal(await page.locator('.side').evaluate((el) => getComputedStyle(el).display), 'none', 'closed, the sidebar is gone');
+  await shoot('closed');
+  await page.keyboard.press(`${MOD}+\\`);
+  await wait(300);
+  assert.equal(await title(), 'Projects');
+  near((await box('.side')).w, 302, 'open again, the list is back at its width');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('spaces e2e ok. Screenshots in ' + shots);

@@ -30,11 +30,11 @@ try {
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   await page.getByRole('heading', { name: 'KL', level: 1 }).waitFor();
 
-  // Check sidebar dimensions: one 284px column with the Crews and Projects switch in its top row; KL has a repo, so it is a project heading with a 24px face.
+  // Check sidebar dimensions: one 302px column with the Crews and Projects switch in its top row; KL has a repo, so it is a project heading with a 24px face.
   const sideBox = await page.locator('.side').boundingBox();
-  assert.ok(Math.abs(sideBox.width - 284) < 2, `sidebar width: ${sideBox.width}`);
+  assert.ok(Math.abs(sideBox.width - 302) < 2, `sidebar width: ${sideBox.width}`);
   const listBox = await page.locator('.side-col').boundingBox();
-  assert.ok(Math.abs(listBox.width - 284) < 2, `sidebar list width: ${listBox.width}`);
+  assert.ok(Math.abs(listBox.width - 302) < 2, `sidebar list width: ${listBox.width}`);
   const avBox = await page.locator('.prow .avatar').first().boundingBox();
   assert.ok(Math.abs(avBox.width - 24) < 2, `project heading face: ${avBox.width}`);
 

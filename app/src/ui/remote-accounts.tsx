@@ -187,7 +187,6 @@ export function AccountSwitcher({
       >
         <span className="me-face">
           <AccountTile letter={initialOf(label)} remote={!!active} offline={activeOffline} />
-          {other && <span className="ra-rail-dot" aria-hidden="true" />}
         </span>
         <span className="me-t">
           <b>{label}</b>

@@ -425,6 +425,7 @@ export function Memory({ ctx, project, want, onCurrent }: { ctx: Ctx; project: P
                 <button
                   className="iconbtn"
                   aria-label="File actions"
+                  aria-haspopup="menu"
                   data-tip="File actions"
                   onClick={(e) => {
                     const r = e.currentTarget.getBoundingClientRect();
