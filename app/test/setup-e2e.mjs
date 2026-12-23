@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -33,7 +34,7 @@ repo('projects/surfers', Date.now() - 10 * 60_000);
 
 const servers = [];
 async function start(name, extra = {}) {
-  const port = 7300 + Math.floor(Math.random() * 300);
+  const port = testPort(7300, 300);
   const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, name), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1', SURFERS_SETUP: '1', SURFERS_SETUP_HOME: home, SURFERS_FAKE_SIGNIN_MS: '1500', ...extra };
   delete env.SURFERS_PARENT_PIPE; // set when an agent of the app runs this; the server would quit at once
   delete env.AO_PARENT_PIPE;
@@ -58,6 +59,10 @@ try {
 
   // 1. Everything found: one screen, one button.
   let port = await start('found');
+  // Signed in to GitHub, with the fake engine's own sign-in: not whoever gh is signed in as on this computer.
+  const device = async (method) => (await fetch(`http://127.0.0.1:${port}/api/accounts/github/device`, { method, headers: { 'x-surfers-token': 'e2e', 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined })).json();
+  await device('POST');
+  for (let i = 0; (await device('GET')).status !== 'done'; i++) { assert.ok(i < 100, 'signed in to GitHub'); await new Promise((r) => setTimeout(r, 100)); }
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const screen = page.locator('[data-setup]');
   await screen.getByRole('heading', { name: "You're all set" }).waitFor();

@@ -12,7 +12,9 @@ struct CatAvatarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var eyeScaleY: CGFloat = 1
 
-    private var palette: CatPalette { CatPalette.forBreed(id) }
+    @Environment(\.colorScheme) private var look
+
+    private var palette: CatPalette { CatPalette.forBreed(id, dark: look == .dark) }
 
     var body: some View {
         let pal = palette
@@ -22,7 +24,7 @@ struct CatAvatarView: View {
         // Liquid Glass (the chat header's name pill, iOS 27) the system recoloured those shapes on their own: white eyes
         // in dark mode, lost on white faces like Tuxedo's, and grey instead of Bombay's yellow in light mode
         // (Tests/CatShotsTests). CatFace animates the blink by redrawing.
-        CatFace(id: id, palette: pal, unit: s, eyeScaleY: eyeScaleY)
+        CatFace(id: id, palette: pal, dark: look == .dark, unit: s, eyeScaleY: eyeScaleY)
         .frame(width: size, height: size)
         .task(id: "\(id)-\(blink)-\(reduceMotion)") {
             eyeScaleY = 1
@@ -56,6 +58,7 @@ struct CatAvatarView: View {
 private struct CatFace: View, Animatable {
     let id: String
     let palette: CatPalette
+    let dark: Bool
     let unit: CGFloat
     var eyeScaleY: CGFloat
 
@@ -83,7 +86,7 @@ private struct CatFace: View, Animatable {
             ctx.drawLayer { layer in
                 layer.clip(to: head)
                 layer.fill(Path(CGRect(x: 0, y: 0, width: 120, height: 120)), with: .color(pal.coat))
-                CatVector.drawMarkings(id, in: &layer)
+                CatVector.drawMarkings(id, dark: dark, in: &layer)
             }
 
             // Inner ears
@@ -107,7 +110,11 @@ private struct CatPalette {
     let eye: Color
     let nose: Color
 
-    static func forBreed(_ id: String) -> CatPalette {
+    /// Black fur in the dark look: lifted, or it is the same grey as the glass behind it in a top bar and only the eyes
+    /// and ears show. Still the darkest cat of the twelve.
+    static let blackInDark = Color(hex: 0x626673)
+
+    static func forBreed(_ id: String, dark: Bool) -> CatPalette {
         switch id {
         case "calico":
             return CatPalette(coat: Color(hex: 0xFFFBF4), ear: Color(hex: 0xF3B7B2), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xE899A1))
@@ -119,6 +126,8 @@ private struct CatPalette {
             return CatPalette(coat: Color(hex: 0xF6EDE0), ear: Color(hex: 0x8C7266), eye: Color(hex: 0x231E1B), nose: Color(hex: 0x3C2D25))
         case "tuxedo":
             return CatPalette(coat: Color(hex: 0xFCFAF6), ear: Color(hex: 0xC99DA2), eye: Color(hex: 0x231E1B), nose: Color(hex: 0xE89CA4))
+        case "bombay" where dark:
+            return CatPalette(coat: blackInDark, ear: Color(hex: 0x8E8B99), eye: Color(hex: 0xF7CA57), nose: Color(hex: 0x35333B))
         case "bombay":
             return CatPalette(coat: Color(hex: 0x2E3037), ear: Color(hex: 0x585562), eye: Color(hex: 0xF7CA57), nose: Color(hex: 0x55505C))
         case "ragdoll":
@@ -240,7 +249,7 @@ private enum CatVector {
         ctx.fill(r, with: .color(color))
     }
 
-    static func drawMarkings(_ id: String, in ctx: inout GraphicsContext) {
+    static func drawMarkings(_ id: String, dark: Bool, in ctx: inout GraphicsContext) {
         switch id {
         case "british-shorthair":
             ctx.fill(ellipse(66, 82, 20, 12), with: .color(Color(hex: 0xA3AFC3).opacity(0.45)))
@@ -295,10 +304,10 @@ private enum CatVector {
             hood.addCurve(to: CGPoint(x: 40, y: 57.5), control1: CGPoint(x: 58.5, y: 50), control2: CGPoint(x: 47.5, y: 50))
             hood.addCurve(to: CGPoint(x: 16, y: 72), control1: CGPoint(x: 33.5, y: 64), control2: CGPoint(x: 27, y: 71))
             hood.closeSubpath()
-            ctx.fill(hood, with: .color(Color(hex: 0x32353C)))
+            ctx.fill(hood, with: .color(dark ? CatPalette.blackInDark : Color(hex: 0x32353C)))
 
         case "bombay":
-            ctx.fill(ellipse(66, 82, 20.5, 11.5), with: .color(Color(hex: 0x3B3E48).opacity(0.58)))
+            ctx.fill(ellipse(66, 82, 20.5, 11.5), with: .color(Color(hex: dark ? 0x787C8A : 0x3B3E48).opacity(0.58)))
 
         case "ragdoll":
             var l1 = Path()

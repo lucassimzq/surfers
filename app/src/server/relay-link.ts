@@ -157,7 +157,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
 const PASS_HEADERS = ['content-type', 'x-surfers-name', 'x-ao-name']; // x-ao-name: phones from before the rename
 /** Answers bigger than this aren't sent (a huge file). The phone says so. */
 const MAX_ANSWER = 25 * 1024 * 1024;
-const POLL_MS = 2000;
+/** How often the app asks whether a sign-in went through. The tests ask far more often (vite.config.ts), so they don't sit it out. */
+const POLL_MS = Number(process.env.SURFERS_RELAY_POLL_MS) || 2000;
 /** JSON and text answers at least this big go deflated to a phone that asks for it (accept-encoding: deflate). */
 const DEFLATE_FROM = 1024;
 const deflateRaw = promisify(zlib.deflateRaw);

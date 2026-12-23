@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -23,7 +24,7 @@ const servers = new Set();
 // A failed step never leaves a server behind.
 process.on('exit', () => servers.forEach((x) => x.kill()));
 async function start(extra) {
-  const port = 7300 + Math.floor(Math.random() * 300);
+  const port = testPort(7300, 300);
   const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1', ...extra };
   delete env.SURFERS_PARENT_PIPE; // set when an agent of the app runs this; the server would quit at once
   delete env.AO_PARENT_PIPE;

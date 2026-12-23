@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -89,10 +90,16 @@ try {
 
   // Crew member settings: Images on, Made by.
   await page.locator('.head-pill').click(); // the crew member's settings, in Details, then its Images page
-  // Images sits under Advanced since the Details declutter (#60).
+  // Images sits under Setup, Advanced in the side panel.
+  const setup = page.locator('#side-panel.open .pn-setup-btn');
+  await setup.waitFor();
+  if ((await setup.getAttribute('aria-expanded')) !== 'true') await setup.click();
+  await page.locator('#side-panel .ps-adv').waitFor();
   if (!(await page.locator('[data-ps-more="images"]').isVisible())) await page.locator('.ps-adv').click();
   await page.locator('[data-ps-more="images"]').click();
   const sw = page.getByRole('checkbox', { name: 'Make images' });
+  await sw.waitFor({ state: 'attached' });
+  await calm(page); // the page slides in, and a click in the middle of that lands beside the switch
   if (!(await sw.isChecked())) await sw.click({ force: true });
   await page.locator('[data-made-by]').waitFor();
   await page.locator('[data-made-by]').selectOption('local:h3-image');

@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e spaces-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e spaces-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -153,7 +153,17 @@ relay/.dev.vars:
 
 ##@ Checks
 
-check: typecheck test relay-check style-check ## Typecheck and tests (app and relay), run before pushing
+# Everything side by side, one summary at the end (scripts/check.mjs). The browser tests are only the ones for the screens
+# you changed; E2E=0 leaves them out.
+check: install relay/node_modules/.installed ## Typecheck, tests, relay, design scale and the browser tests for what you changed, run once before pushing
+	@node scripts/check.mjs
+
+# Playwright comes with `npm ci`; its browsers are downloaded the first time (about a second when they're there already).
+e2e-browsers: install
+	@cd $(APP) && npx playwright install webkit chromium-headless-shell >/dev/null
+
+e2e: e2e-browsers relay/node_modules/.installed ## Browser tests for the screens you changed, side by side (NAMES="pins spaces" picks some, ALL=1 runs every one, LIST=1 only says which)
+	@cd $(APP) && node test/e2e-run.mjs --build $(NAMES) $(if $(ALL),--all) $(if $(LIST),--list) $(if $(FRESH),--fresh) $(ARGS)
 
 style-check: ## Fail if styles.css uses a font size, radius or hex colour outside the design scale
 	node scripts/style-scale-check.mjs

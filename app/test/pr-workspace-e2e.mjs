@@ -9,6 +9,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-prw-'));
@@ -30,7 +31,7 @@ const repo = (name) => {
 const app = repo('surfers');
 const relay = repo('relay');
 const data = path.join(root, 'data');
-const port = 7800 + Math.floor(Math.random() * 400);
+const port = testPort(7800, 400);
 const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: data, SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1', SURFERS_GH: 'off' };
 delete env.SURFERS_PARENT_PIPE;
 delete env.AO_PARENT_PIPE;

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { testPort } from './test-port.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-offline-e2e-'));
@@ -30,7 +31,7 @@ exit 0
 const docker = (s) => fs.writeFileSync(path.join(root, 'state'), s);
 docker('up');
 
-const port = 4391;
+const port = testPort(5800, 400);
 const token = 'offline';
 const home = path.join(root, 'home');
 const child = spawn('node', ['dist/server/main.js'], {
