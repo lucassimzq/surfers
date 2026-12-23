@@ -5,61 +5,51 @@ import SwiftUI
 
 /// Under the agent's latest reply: its next steps, each a full-width button. The first one is filled.
 /// Just the buttons, no card or label around them: they read as the reply's own offer, and the chat stays calm.
-/// Tapping sends its label as your message, and they go as soon as you write or the task works again.
+/// Tapping sends its label as your message after two seconds with Undo (TapButton.swift), and they go as soon as you
+/// write or the task works again.
 @MainActor
 struct NextStepsCard: View {
     let steps: [NextStep]
-    /// Returns whether the message went out.
-    let send: (String) async -> Bool
-    @State private var sending: String?
-    @State private var sent = 0
+    /// The chat's key ("t:<task>").
+    let chat: String
+    let tap: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(steps, id: \.label) { step in
-                let filled = step.recommended == true
-                Button {
-                    sending = step.label
-                    Task { @MainActor in
-                        // Locked until the chat shows it went (this card goes): given back between the send and the new
-                        // state, a second tap sent it again. Only a failed send gives them back at once.
-                        if await send(step.label) {
-                            sent += 1
-                            try? await Task.sleep(for: .seconds(PendingAnswers.staleAfter))
-                        }
-                        sending = nil
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        if let symbol = NextIcon.of(step.label) {
-                            Image(systemName: symbol).font(.subheadline.weight(.semibold)).frame(width: 20).accessibilityHidden(true)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(step.label).font(.subheadline.weight(.semibold))
-                            if let line = step.line, !line.isEmpty {
-                                Text(line).font(.footnote).foregroundStyle(filled ? Theme.onInk.opacity(0.75) : Theme.ink2)
-                            }
-                        }
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if sending == step.label { ProgressView().tint(filled ? Theme.onInk : Theme.ink) }
-                    }
-                    .foregroundStyle(filled ? Theme.onInk : Theme.ink)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                    .background(filled ? Theme.ink : Theme.hover, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+                TapButton(chat: chat, label: step.label, radius: Theme.Radius.button, height: 44, tap: { tap(step.label) }) { look in
+                    face(step, look)
                 }
-                .buttonStyle(CardPress(radius: 12))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .disabled(sending != nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Next")
-        .sensoryFeedback(.success, trigger: sent)
+    }
+
+    private func face(_ step: NextStep, _ look: TapFace) -> some View {
+        let filled = look == .fill || (look == .rest && step.recommended == true)
+        let ink = look == .wait ? Theme.ink2 : filled ? Theme.onInk : Theme.ink
+        return HStack(spacing: 10) {
+            if let symbol = NextIcon.of(step.label) {
+                Image(systemName: symbol).font(.subheadline.weight(.semibold)).frame(width: 20).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(step.label).font(.subheadline.weight(.semibold))
+                if let line = step.line, !line.isEmpty {
+                    Text(line).font(.footnote).foregroundStyle(look == .wait ? Theme.ink2 : filled ? Theme.onInk.opacity(0.75) : Theme.ink2)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(ink)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(look == .wait ? Theme.edge : filled ? Theme.ink : Theme.hover, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
     }
 }
 

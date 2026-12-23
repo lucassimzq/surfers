@@ -106,9 +106,16 @@ struct ProjectView: View {
         // shows around them.
         let ends = store.index.chat("p:" + id).ends
         let working = project.leadBusy && !(ends?.runAtEnd ?? false) ? (project.leadStep?.isEmpty == false ? project.leadStep! : "Thinking") : nil
-        var resume: (() -> Void)?
+        let offer = { [store] (label: String, key: String) in
+            store.tap(Tap(chat: "p:" + project.id, key: key, label: label) { await store.message(project: project, label, idempotencyKey: $0) })
+        }
+        var resume: ((String) -> Void)?
         if !project.leadBusy {
-            resume = { store.pick(ContinueLine.words, in: "p:" + project.id) { await store.message(project: project, ContinueLine.words) } }
+            resume = { id in
+                store.tap(Tap(chat: "p:" + project.id, key: TapKey.resume(id), label: ContinueLine.label, shown: ContinueLine.words) { [store] key in
+                    await store.message(project: project, ContinueLine.words, idempotencyKey: key)
+                })
+            }
         }
         return MessageList(
             look: nil,
@@ -121,9 +128,8 @@ struct ProjectView: View {
             onSwitchStalled: { a in await store.move(project, to: a) },
             busy: project.leadBusy,
             onContinue: resume,
-            onNext: { step in
-                store.pick(step, in: "p:" + project.id) { await store.message(project: project, step) }
-            },
+            onNext: { step, id in offer(step, TapKey.idea(id, step)) },
+            onPick: { pick, id in offer(pick, TapKey.pick(id)) },
             speaker: BotFace(project)
         )
             // Your @tags of the other bots show orange, as in a group.

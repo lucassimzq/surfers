@@ -941,13 +941,13 @@ export class Orchestrator {
     if (p.hiddenFromSidebar) delete p.hiddenFromSidebar;
     if (this.leadRunning(p)) {
       if (opts?.mode === 'interrupt') {
-        this.interjectLead(p, text, files);
+        this.interjectLead(p, text, files, opts.idempotencyKey);
         return;
       }
       this.enqueuePrompt({ projectId: p.id, text, ...attachedTo(files), kind: 'next', ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
       return;
     }
-    const msg = this.addMessage({ projectId, role: 'user', text, delivery: 'queued', ...attachedTo(files) });
+    const msg = this.addMessage({ projectId, role: 'user', text, delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
     this.touch(p, text || files.map((f) => f.name).join(', '));
     this.queueLead(p, async () => {
       // Messages already waiting go first, together with this one, once the project's AI can take them.
@@ -3469,13 +3469,13 @@ export class Orchestrator {
     }
     if (this.running(t)) {
       if (opts?.mode === 'interrupt') {
-        this.interjectTask(t, displayText, files);
+        this.interjectTask(t, displayText, files, opts.idempotencyKey);
         return;
       }
       this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: displayText, ...attachedTo(files), kind: 'next', ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
       return;
     }
-    const msg = this.addMessage({ projectId: t.projectId, taskId, role: 'user', text: displayText, delivery: 'queued', ...attachedTo(files) });
+    const msg = this.addMessage({ projectId: t.projectId, taskId, role: 'user', text: displayText, delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
     if (t.settled && t.status === 'ready' && !files.length && saysDone(text)) {
       // Mark it done on a merged or finished task: nothing for the agent to do, so it resolves without a turn.
       msg.delivery = 'read';
@@ -5138,8 +5138,8 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   private pauseQueued(projectId: string, taskId?: string): void { this.queues.pauseQueued(projectId, taskId); }
   private drainLeadQueue(p: Project): boolean { return this.queues.drainLeadQueue(p); }
   private drainTaskQueue(t: Task): boolean { return this.queues.drainTaskQueue(t); }
-  private interjectLead(p: Project, text: string, files: AttachedFile[]): void { this.queues.interjectLead(p, text, files); }
-  private interjectTask(t: Task, text: string, files: AttachedFile[]): void { this.queues.interjectTask(t, text, files); }
+  private interjectLead(p: Project, text: string, files: AttachedFile[], key?: string): void { this.queues.interjectLead(p, text, files, key); }
+  private interjectTask(t: Task, text: string, files: AttachedFile[], key?: string): void { this.queues.interjectTask(t, text, files, key); }
   editQueued(id: string, text: string): QueuedPrompt { return this.queues.editQueued(id, text); }
   cancelQueued(id: string): { ok: true } { return this.queues.cancelQueued(id); }
   sendQueuedNow(id: string): { ok: true } { return this.queues.sendQueuedNow(id); }
@@ -5274,7 +5274,10 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   seenGroup(id: string): void { this.groups.seenGroup(id); }
   seenThread(id: string): void { this.groups.seenThread(id); }
   postInGroup(groupId: string, text: string, attachments?: unknown, models?: unknown): Thread { return this.groups.postInGroup(groupId, text, attachments, models); }
-  postInThread(threadId: string, text: string, attachments?: unknown, models?: unknown): Message { return this.groups.postInThread(threadId, text, attachments, models); }
+  postInThread(threadId: string, text: string, attachments?: unknown, models?: unknown, key?: string): Message {
+    const was = key && this.seenIdempotencyKey(key) ? this.data.messages.find((m) => m.idempotencyKey === key) : undefined;
+    return was || this.groups.postInThread(threadId, text, attachments, models, key);
+  }
   answerThread(threadId: string, answer: string): Thread { return this.groups.answerThread(threadId, answer); }
   stopThread(threadId: string): void { this.groups.stopThread(threadId); }
   resolveThread(threadId: string): Promise<void> { return this.groups.resolveThread(threadId); }

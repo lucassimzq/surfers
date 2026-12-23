@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
 import type { NextStep, Task } from '../shared/types';
 import { checklistCount, nextIcon } from '../shared/next-steps';
+import { TapButton, useOffersOut, type Tap } from './tap';
 import { Icon } from './ui';
 
 /* Two cards in a task's chat that the agent keeps up to date: what it fixed and what is left (update_checklist),
@@ -26,25 +26,34 @@ export function ChecklistCard({ task }: { task: Task }) {
 }
 
 /**
- * The next steps under a task's last reply: one row of buttons, the first filled. A tap sends the step as your message,
- * and the row goes as soon as the app has it. What a step does is its tip. quiet: another card in the thread is filled.
+ * The next steps under a task's last reply: one row of buttons, the first filled. A tap waits two seconds with Undo,
+ * then sends the step as your message (tap.tsx), and the row goes with it. What a step does is its tip.
+ * quiet: another card in the thread is filled.
  */
-export function NextCard({ steps, onPick, quiet }: { steps: NextStep[]; onPick: (label: string) => void; quiet?: boolean }) {
-  // Tapped: off at once, so a second tap can't send it again before the row goes. Given back if it never went.
-  const [sent, setSent] = useState(false);
-  useEffect(() => {
-    if (!sent) return;
-    const t = setTimeout(() => setSent(false), 8000);
-    return () => clearTimeout(t);
-  }, [sent]);
+export function NextCard({ steps, tap, quiet }: { steps: NextStep[]; tap: (label: string) => Tap; quiet?: boolean }) {
+  const taps = steps.map((s) => tap(s.label));
+  const out = useOffersOut(taps[0]?.chat || '', taps.map((t) => t.key));
+  if (out) return null;
   return (
     <nav className="next-card open" aria-label="Next">
-      {steps.map((s) => (
-        <button key={s.label} type="button" className={'choice' + (s.recommended && !quiet ? ' rec' : '')} disabled={sent} data-tip={s.line || undefined} onClick={() => { setSent(true); onPick(s.label); }}>
+      {steps.map((s, i) => (
+        <TapButton key={s.label} tap={taps[i]} className={'choice' + (s.recommended && !quiet ? ' rec' : '')} tip={s.line || undefined}>
           {nextIcon(s.label) && <Icon name={nextIcon(s.label)!} size={16} />}
           <b>{s.label}</b>
-        </button>
+        </TapButton>
       ))}
     </nav>
+  );
+}
+
+/** Suggestions under a reply in a crew's own chat. queued: the keys of offers that wait in the queue, which stand there instead. */
+export function IdeaRow({ steps, tap, queued = [], className = '' }: { steps: NextStep[]; tap: (label: string) => Tap; queued?: string[]; className?: string }) {
+  const taps = steps.map((s) => tap(s.label));
+  const out = useOffersOut(taps[0]?.chat || '', taps.map((t) => t.key));
+  if (out || taps.some((t) => queued.includes(t.key))) return null;
+  return (
+    <div className={'next ' + className}>
+      {steps.map((s, i) => <TapButton key={s.label} tap={taps[i]} className="idea" tip={s.line}><span>{s.label}</span></TapButton>)}
+    </div>
   );
 }

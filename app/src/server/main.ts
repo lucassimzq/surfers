@@ -1393,7 +1393,7 @@ export async function startApp(opts: AppOptions = {}) {
     })],
     ['POST', /^\/api\/groups\/([\w-]+)\/messages$/, async (m, b) => orch.postInGroup(m[1], String(b.text || ''), b.attachments, b.models)],
     ['POST', /^\/api\/groups\/([\w-]+)\/seen$/, async (m) => orch.seenGroup(m[1])],
-    ['POST', /^\/api\/threads\/([\w-]+)\/messages$/, async (m, b) => orch.postInThread(m[1], String(b.text || ''), b.attachments, b.models)],
+    ['POST', /^\/api\/threads\/([\w-]+)\/messages$/, async (m, b) => orch.postInThread(m[1], String(b.text || ''), b.attachments, b.models, typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined)],
     ['POST', /^\/api\/threads\/([\w-]+)\/answer$/, async (m, b) => orch.answerThread(m[1], String(b.answer || ''))],
     ['POST', /^\/api\/threads\/([\w-]+)\/stop$/, async (m) => orch.stopThread(m[1])],
     ['POST', /^\/api\/threads\/([\w-]+)\/seen$/, async (m) => orch.seenThread(m[1])],

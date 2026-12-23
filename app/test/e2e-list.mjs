@@ -54,6 +54,7 @@ export const E2E = {
   setup: { covers: ['ui/setup.tsx', 'shared/setup.ts'] },
   spaces: { covers: ['ui/App.tsx', 'ui/job.tsx', 'shared/spaces.ts', 'shared/order.ts'] },
   speed: { covers: ['ui/per-list.ts', 'ui/state-apply.ts'], alone: true },
+  tap: { covers: ['ui/tap.tsx', 'ui/offers.ts', 'ui/task-cards.tsx', 'ui/pending-send.ts', 'shared/next-steps.ts'] },
   'thread-artifact-split': { covers: ['ui/threads.tsx', 'ui/groups.tsx', 'ui/artifact-window.tsx'], needs: 'chrome' },
   tooltips: { covers: ['ui/tooltip.ts'], tour: true },
   usage: { covers: ['ui/token-usage.tsx', 'shared/token-use.ts'] },
