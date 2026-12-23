@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { measure, off } from './icon-ink.mjs';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -23,7 +24,7 @@ const repo = (name) => {
   g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
   return dir;
 };
-const port = 8500 + Math.floor(Math.random() * 300);
+const port = testPort(8500, 300);
 const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1' };
 // Set when an agent of the app runs this; the server would quit at once.
 delete env.SURFERS_PARENT_PIPE; delete env.AO_PARENT_PIPE;

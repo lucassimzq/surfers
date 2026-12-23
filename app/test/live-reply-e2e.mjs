@@ -71,7 +71,8 @@ try {
   });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const sc = '[aria-label="Chat"] .scroll';
-  const open = async (name) => { await page.getByRole('button', { name: new RegExp('^' + name + '\\b') }).first().click(); await page.getByRole('heading', { name, level: 1 }).waitFor(); };
+  // Ana has a repo, so she's under Projects; Ben is under Crews.
+  const open = async (name) => { await page.locator(`.rail-btn[data-space="${name === 'Ana' ? 'projects' : 'crews'}"]`).click(); await page.getByRole('button', { name: new RegExp('^' + name + '\\b') }).first().click(); await page.getByRole('heading', { name, level: 1 }).waitFor(); };
   await open('Ana');
   // A few short replies first, so the chat has something above.
   const boxA = page.getByRole('textbox', { name: 'Message Ana' });
@@ -155,8 +156,10 @@ try {
   // With the wheel, as you would: only your own scrolling unpins the chat.
   const r = await page.locator(sc).boundingBox();
   await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  const from = await page.locator(sc).evaluate((el) => el.scrollTop);
   await page.mouse.wheel(0, -300);
-  await page.waitForTimeout(300);
+  // Your own scroll is over: it moved, and then stood still for a while.
+  for (let last = from, still = 0, i = 0; still < 3 && i < 100; i++) { await page.waitForTimeout(100); const t = await page.locator(sc).evaluate((el) => el.scrollTop); still = t < from && t === last ? still + 1 : 0; last = t; }
   const topBefore = await page.locator(sc).evaluate((el) => el.scrollTop);
   const tops = [];
   while (await page.locator(`${sc} .live-reply`).count()) { tops.push(await page.locator(sc).evaluate((el) => el.scrollTop)); await page.waitForTimeout(100); }
@@ -184,11 +187,11 @@ try {
   res.stop.answersAfter = await page.locator(`${sc} .reply[data-msg]`).filter({ hasText: 'placeholder answer' }).count();
 
   // 4. Two chats at once, a second window opened mid-reply, and typing in the other chat while Ana writes.
-  await call('POST', `/api/projects/${b.id}/messages`, { text: 'long answer for Ben' });
+  const second = await (await browser.newContext({ viewport: { width: 1000, height: 700 } })).newPage();
   await boxA.fill('Ana, a long answer too');
   await boxA.press('Enter');
   await page.locator(`${sc} .live-reply`).waitFor({ timeout: 10_000 });
-  const second = await (await browser.newContext({ viewport: { width: 1000, height: 700 } })).newPage();
+  await call('POST', `/api/projects/${b.id}/messages`, { text: 'long answer for Ben' });
   await second.goto(`http://127.0.0.1:${port}/?t=e2e`);
   await second.getByRole('button', { name: /^Ben\b/ }).first().click();
   res.secondWindowSaw = await second.locator(`${sc} .live-reply`).waitFor({ timeout: 5000 }).then(() => true, () => false);

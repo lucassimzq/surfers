@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -22,7 +23,7 @@ const g = (...a) => execFileSync('git', a, { cwd: dir });
 g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
 
 async function start(extra) {
-  const port = 7300 + Math.floor(Math.random() * 300);
+  const port = testPort(7300, 300);
   const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1', ...extra };
   delete env.SURFERS_PARENT_PIPE; // set when an agent of the app runs this; the server would quit at once
   delete env.AO_PARENT_PIPE;
@@ -144,7 +145,7 @@ try {
   const [db, sb] = [await dot.boundingBox(), await dot.locator('svg').boundingBox()];
   near(centre(sb).x, centre(db).x, 'warning mark, across');
   near(centre(sb).y, centre(db).y, 'warning mark, down');
-  near(centre(db).y, centre(await alert.boundingBox()).y, 'warning dot in its row');
+  near(centre(db).y, centre(await alert.boundingBox()).y, 'warning dot in its row', 0.75); // WebKit rounds this row's text to half pixels, now up, now down
   await shoot('usage-tab-close', page.locator('.setwin'));
   console.log('usage-tab-e2e: ok', shots);
 } catch (e) {

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { testPort } from './test-port.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8' }).trim();
@@ -40,7 +41,7 @@ exec "$D" "$@"
 );
 const inBox = (cmd) => sh(realDocker, ['exec', name, 'sh', '-c', cmd]);
 
-const port = 4393;
+const port = testPort(5800, 400);
 const token = 'screen';
 const home = path.join(root, 'home');
 const child = spawn('node', ['dist/server/main.js'], {
