@@ -1100,7 +1100,6 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .reply .chip-unv { display: inline-block; font-size: 12px; font-weight: 500; line-height: 18px; color: var(--ink2); border: 1px dashed var(--ink3); border-radius: 999px; padding: 0 7px; margin-left: 5px; vertical-align: 1px; white-space: nowrap; cursor: help; user-select: none; -webkit-user-select: none; }
 /* Follow-ups the agent offered, on its latest reply only. A click sends the step as your message. */
 .reply .next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
-.reply .next > span { font-size: 13px; color: var(--ink3); }
 .reply .next button { min-height: var(--ctl-s); border: 0; background: var(--raised); color: var(--ink); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; transition: background var(--d1) var(--e-out); }
 .reply .next button:hover { background: var(--hover); }
 .reply > :first-child { margin-top: 0; }
@@ -3359,7 +3358,7 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .next-card .choice { width: auto; flex: none; flex-direction: row; align-items: center; gap: 6px; height: var(--ctl-m); max-width: 100%; padding: 0 16px; border: 0; border-radius: 999px; background: var(--raised); font-weight: 500; line-height: 20px; }
 .next-card .choice b { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .next-card .choice.rec { background: var(--ink); }
-.next-card:not(.open) .choice:not(.picked) { opacity: .45; }
+.next-card .choice:disabled { opacity: .45; }
 /* Floating popovers above bottom-left Control Dock */
 .dock-pop { position: absolute; left: 0; bottom: calc(100% + 8px); width: 324px; max-width: calc(100vw - 24px); max-height: min(440px, 65vh); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--sheet); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .22); z-index: 22; overflow-y: auto; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 @media (prefers-color-scheme: dark) {

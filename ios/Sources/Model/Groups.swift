@@ -248,58 +248,26 @@ enum Groups {
         ChoiceCards.isOpen(m, in: msgs) { $0.botId == m.botId }
     }
 
-    /// A bot's suggested next steps in a thread: under which reply, whether they still take taps, and which you sent.
+    /// A bot's next steps in a thread, and the reply they go under.
     struct Next: Equatable, Sendable {
         /// The same for the chips under a reply: the task's steps, not what it is doing this second.
         static func == (a: Next, b: Next) -> Bool {
-            a.task.id == b.task.id && a.task.projectId == b.task.projectId && a.task.nextSteps == b.task.nextSteps
-                && a.replyId == b.replyId && a.open == b.open && a.picked == b.picked
+            a.task.id == b.task.id && a.task.projectId == b.task.projectId && a.task.nextSteps == b.task.nextSteps && a.replyId == b.replyId
         }
 
         let task: AgentTask
         /// The thread reply they go under. Empty: after that bot's last message (it finished without a reply here).
         let replyId: String
-        let open: Bool
-        /// The step you sent, or -1.
-        let picked: Int
     }
 
-    /// "@Surfers Dev merge it" → "merge it": a step you tapped is posted with the bot's name first.
-    private static func stripMention(_ text: String, name: String) -> String {
-        let pattern = "^\\s*@" + NSRegularExpression.escapedPattern(for: name) + "\\s*"
-        return text.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
-    }
-
-    private static func normStep(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces).lowercased()
-    }
-
-    /// Next steps for each bot task in the thread that finished with some. Like a task's own Next card: they go under
-    /// the bot's last reply before your first message after it finished, and go quiet once you write in the thread.
-    static func next(_ th: GroupThread, messages: [Message], tasks all: [AgentTask], bots: [(id: String, name: String)]) -> [Next] {
+    /// Next steps for each bot task in the thread that has some. Like a task's own Next card: they go under the bot's
+    /// last reply, and only while they can be tapped.
+    static func next(_ th: GroupThread, messages: [Message], tasks all: [AgentTask]) -> [Next] {
         let items = messages.filter { $0.threadId == th.id }
-        var out: [Next] = []
-        for t in tasks(th, all) {
-            let steps = t.nextSteps ?? []
-            if steps.isEmpty { continue }
-            let since = t.readyAt ?? 0
-            let firstOwner = items.first { $0.role == "user" && $0.at > since }
-            let before = items.filter { firstOwner == nil || $0.at < firstOwner!.at }
-            let reply = before.last { $0.role == "assistant" && $0.botId == t.projectId && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            let name = bots.first { $0.id == t.projectId }?.name ?? ""
-            let answer = firstOwner.map { normStep(name.isEmpty ? $0.text : stripMention($0.text, name: name)) } ?? ""
-            out.append(Next(
-                task: t,
-                replyId: reply?.id ?? "",
-                open: firstOwner == nil && !t.busy && (t.status == "ready" || t.status == "done"),
-                picked: answer.isEmpty ? -1 : steps.firstIndex { normStep($0.label) == answer } ?? -1
-            ))
+        return tasks(th, all).filter { $0.takesSteps && !($0.nextSteps ?? []).isEmpty }.map { t in
+            let reply = items.last { $0.role == "assistant" && $0.botId == t.projectId && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return Next(task: t, replyId: reply?.id ?? "")
         }
-        return out
-    }
-
-    static func next(_ th: GroupThread, messages: [Message], tasks all: [AgentTask], bots: [Project]) -> [Next] {
-        next(th, messages: messages, tasks: all, bots: bots.map { (id: $0.id, name: $0.name) })
     }
 
     /// "@Surfers Dev Merge PR #42": what a tapped next step posts in the thread, so it goes to that bot.

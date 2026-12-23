@@ -357,13 +357,6 @@ export function cleanChecklist(items: unknown): ChecklistItem[] {
     .slice(0, 12);
 }
 
-/** What a next step's label asks for, when the agent gave no action: merging, opening a pull request, or something else. */
-export function stepAction(label: string): 'merge' | 'open_pr' | '' {
-  if (/^(merge\b|squash\b)/i.test(label)) return 'merge';
-  if (/\b(open|make|create|raise)\b.*\b(pull request|pr)\b/i.test(label)) return 'open_pr';
-  return '';
-}
-
 /** The label names a pull request ("PR #1", "pull request #1", "#1") that is merged or closed already. */
 export function namesGonePr(label: string, prs: Pick<PullRequest, 'number' | 'state'>[]): boolean {
   for (const m of label.matchAll(/(?:\bPRs?\s*|\bpull requests?\s*|^|\s)#(\d+)\b/gi)) {

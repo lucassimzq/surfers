@@ -37,7 +37,8 @@ export interface PrWorkspaceHost {
   checkPrsSoon(): void;
   doneBy(t: Task): Promise<string | null>;
   settleBy(t: Task, how: string): void;
-  pruneSteps(t: Task): Promise<void>;
+  showSteps(t: Task, force?: boolean): Promise<void>;
+  refreshPrSteps(pr: PullRequest): Promise<void>;
   queueTurn(t: Task, fn: () => Promise<void>): void;
   taskTurn(t: Task, prompt: string): Promise<void>;
   waitOnOwner(t: Task, line: string): void;
@@ -234,6 +235,7 @@ export class PrWorkspace {
         this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
         this.h.store.changed();
         this.h.schedulePrs();
+        await this.h.refreshPrSteps(pr);
         return { pr, mode: 'host', note };
       }
     }
@@ -252,6 +254,7 @@ export class PrWorkspace {
     this.h.addMessage({ projectId: pr.projectId, taskId: pr.taskId, role: 'system', text: note });
     this.h.store.changed();
     this.h.schedulePrs();
+    await this.h.refreshPrSteps(pr);
     return { pr, mode: 'app', note };
   }
 
@@ -270,6 +273,7 @@ export class PrWorkspace {
     }
     this.h.store.changed();
     this.h.schedulePrs();
+    await this.h.refreshPrSteps(pr);
     return { ok: true };
   }
 
@@ -324,8 +328,8 @@ export class PrWorkspace {
         if (t.status === 'done') continue;
         const how = await this.h.doneBy(t);
         if (how) this.h.settleBy(t, how);
-        else await this.h.pruneSteps(t);
       }
+      await this.h.refreshPrSteps(pr);
       this.h.store.changed();
       return true;
     } catch (e) {
@@ -370,6 +374,11 @@ export class PrWorkspace {
       if (t && t.status !== 'done' && t.worktrees.some((w) => w.folderName === pr.folderName && !w.merged && !w.removed && !w.inPlace)) return t;
     }
     return undefined;
+  }
+
+  /** Autofix is working on this one, or will as soon as it can: nothing for you to do yet. */
+  autofixing(pr: PullRequest): boolean {
+    return this.autofixOn(pr) && pr.autofix?.state !== 'stopped' && !!pr.number && !!pr.headSha && !!this.autofixTask(pr);
   }
 
   /** After each look at a pull request: starts, follows or ends autofix on it. force: Fix checks, from you. */
@@ -456,7 +465,10 @@ export class PrWorkspace {
     const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
     if (t) {
       this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Autofix stopped on ${label}. ${why}` });
-      if (!this.h.running(t) && t.status !== 'done') this.h.waitOnOwner(t, `Autofix stopped on ${label}: ${why}`);
+      if (!this.h.running(t) && t.status !== 'done') {
+        this.h.waitOnOwner(t, `Autofix stopped on ${label}: ${why}`);
+        void this.h.showSteps(t, true).catch(() => undefined);
+      }
     }
     this.h.store.changed();
   }
@@ -480,6 +492,7 @@ export class PrWorkspace {
     pr.updatedAt = Date.now();
     this.h.store.changed();
     if (!off) void this.considerAutofix(pr).catch(() => undefined);
+    void this.h.refreshPrSteps(pr).catch(() => undefined);
     const global = this.h.data.settings?.prAutofix === false;
     return { note: off ? `Autofix is off for ${label}` : global ? `Autofix is on for ${label}, though it is off in Settings` : `Autofix is on for ${label}` };
   }

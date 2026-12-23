@@ -293,7 +293,7 @@ struct NewsReply: View {
         let task = about.flatMap { store.task($0.id) }
         let ask = message.news?.kind == "ask"
         let title = task?.title ?? about?.title ?? ""
-        let steps = !ask && latest && task?.status == "ready" ? task?.nextSteps ?? [] : []
+        let steps = !ask && latest && task?.takesSteps == true ? task?.nextSteps ?? [] : []
         if plain {
             VStack(alignment: .leading, spacing: 4) {
                 if ask && live { Eyebrow(icon: nil, dot: true, text: "Needs you") }
@@ -476,7 +476,7 @@ struct PlainSaid: View {
 
     var body: some View {
         let task = message.fromTask.flatMap { store.task($0.id) }
-        let steps = latest && onNext != nil && task?.status == "ready" ? CrewChat.plainSteps(task?.nextSteps) : []
+        let steps = latest && onNext != nil && task?.takesSteps == true ? CrewChat.plainSteps(task?.nextSteps) : []
         VStack(alignment: .leading, spacing: 6) {
             ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
             if !steps.isEmpty, let onNext {

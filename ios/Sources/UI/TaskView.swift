@@ -48,10 +48,10 @@ struct TaskView: View {
         let asks = task.status == "needs" && task.question != nil
         let files = task.report?.files ?? []
         let showReport = task.showsReport
-        let steps = NextStep.live(task.nextSteps ?? [], prs: store.live.prs.filter { $0.taskId == task.id })
         let checklist = task.checklist ?? []
         let next = ends?.next ?? NextCard.Place(replyId: nil, answered: false)
-        // Next steps from the Mac replace the reply's own [!NEXT] buttons, so they aren't offered twice.
+        // Only while they can be tapped: gone once you write or it works again.
+        let steps = task.takesSteps && !next.answered ? NextStep.live(task.nextSteps ?? [], prs: store.live.prs.filter { $0.taskId == task.id }) : []
         return MessageList(
             look: nil,
             chat: "t:" + id,
@@ -66,7 +66,7 @@ struct TaskView: View {
             onSwitchStalled: { a in await store.continueTask(task, on: a) },
             busy: task.busy && task.question == nil,
             // Shown at once and locked until the chat has it, like a typed message (AppStore.pick).
-            onNext: !steps.isEmpty ? nil : { step in
+            onNext: { step in
                 store.pick(step, in: "t:" + task.id) { await store.message(task: task, step) }
             },
             // An unanswered choice card always takes taps, with or without a Next card.
@@ -87,7 +87,7 @@ struct TaskView: View {
                 if task.workflow != nil { TaskStepsView(task: task) { shots = $0 } }
             }),
             aboveLatestReply: checklist.isEmpty ? nil : AnyView(ChecklistCard(items: checklist)),
-            belowLatestReply: steps.isEmpty ? nil : AnyView(NextStepsCard(steps: steps, answered: next.answered) { label in
+            belowLatestReply: steps.isEmpty ? nil : AnyView(NextStepsCard(steps: steps) { label in
                 await store.message(task: task, label)
             }),
             speaker: store.index.project(task.projectId).face

@@ -669,7 +669,7 @@ final class StaySmoothTests: XCTestCase {
         let tm = thread.value.messages.filter { !$0.isProgressNote }
         let tt = thread.value.tasks
         let th = thread.value.thread
-        print("SMOOTH parts, thread of \(tm.count): layout \(ms { _ = Groups.layout(th, messages: tm, tasks: tt) }), next \(ms { _ = Groups.next(th, messages: tm, tasks: tt, bots: snap.projects) }), status \(ms { _ = Groups.status(th, tt) }), filter \(ms { _ = thread.value.messages.filter { !$0.isProgressNote } }), compute index \(ms { _ = StateIndex.compute(snap) }), apply same index \(ms { AppStore().index.apply(first) })")
+        print("SMOOTH parts, thread of \(tm.count): layout \(ms { _ = Groups.layout(th, messages: tm, tasks: tt) }), next \(ms { _ = Groups.next(th, messages: tm, tasks: tt) }), status \(ms { _ = Groups.status(th, tt) }), filter \(ms { _ = thread.value.messages.filter { !$0.isProgressNote } }), compute index \(ms { _ = StateIndex.compute(snap) }), apply same index \(ms { AppStore().index.apply(first) })")
         if let only = ProcessInfo.processInfo.environment["SURFERS_LONG"], !only.isEmpty {
             if only.hasPrefix("group"), let mine = thread.value.tasks.last?.id { try await time(only, ticking: mine, NavigationStack { ThreadView(id: thread.key) }) }
             if only.hasPrefix("task") { try await time(only, ticking: task, NavigationStack { TaskView(id: task) }) }

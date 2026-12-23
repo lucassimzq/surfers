@@ -493,7 +493,7 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     var workflow: TaskWorkflow?
     /// The agent's "Fixed and left" list, kept up to date in place. Missing on older Macs.
     @Lenient var checklist: [ChecklistItem]?
-    /// Up to three things the agent suggests once it finished, already checked by the Mac. Missing on older Macs.
+    /// What to do next, at most two, worked out by the Mac: the step for its pull request and one idea. Missing on older Macs.
     @Lenient var nextSteps: [NextStep]?
     /// Its bot's part in a group thread: the thread, and the plan step it does. Missing on older Macs.
     @Lenient var threadId: String? = nil
@@ -585,7 +585,12 @@ struct ChecklistItem: Decodable, Hashable {
     let done: Bool
 }
 
-/// A step the agent suggests after it finished. Tapping it sends the label as your message.
+extension AgentTask {
+    /// It takes a next step now: it isn't working or asking you something. The Mac's takesSteps in shared/next-steps.ts.
+    var takesSteps: Bool { !busy && question == nil && ["ready", "done", "needs"].contains(status) }
+}
+
+/// A step for a task that isn't working. Tapping it sends the label as your message.
 struct NextStep: Decodable, Hashable {
     let label: String
     var line: String?
@@ -759,6 +764,9 @@ struct MessageFields: Decodable, Hashable {
     /// For role "assistant": a progress note, text the agent wrote between tool calls in a turn ("Now the pane UI.").
     /// It folds into the turn's worked row instead of showing as a bubble. Missing on older Macs: a normal message.
     @Lenient var progress: Bool?
+    /// For role "assistant" in a bot's chat: the step it suggests, checked by the Mac, which takes it away once it's
+    /// done or you write. A [!NEXT] block in the text itself is never drawn. Missing on older Macs.
+    @Lenient var next: [NextStep]?
     /// For role "run" or "assistant" in a bot chat: part of a turn that only started tasks under your message, whose
     /// cards already say so. Left out of the chat and never unread (Message.quiet on the Mac). Missing on older Macs.
     @Lenient var quiet: Bool?
@@ -870,6 +878,14 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
         set {
             var f = box.f
             f.progress = newValue
+            box = Box(f)
+        }
+    }
+    var next: [NextStep]? {
+        get { box.f.next }
+        set {
+            var f = box.f
+            f.next = newValue
             box = Box(f)
         }
     }

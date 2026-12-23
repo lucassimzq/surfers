@@ -1,4 +1,5 @@
 import type { Group, Message, Project, PullRequest, Task, TaskStatus, Thread } from './types.js';
+import { takesSteps } from './next-steps.js';
 
 /** How many bot-to-bot steps a thread takes before it asks you to keep going, and how many more each yes allows. */
 export const STEP_LIMIT = 8;
@@ -216,40 +217,24 @@ export function threadLayout(th: Pick<Thread, 'id'>, messages: Message[], tasks:
   return { items, under, tail: [...tails.entries()].map(([botId, msgs]) => ({ botId, msgs })), older, version };
 }
 
-/** A bot's suggested next steps in a thread: under which reply, whether they still take taps, and which one you sent. */
+/** A bot's next steps in a thread, and the reply they go under. */
 export interface ThreadNext {
   task: Task;
   /** The thread reply they go under. Empty: after that bot's last message (it finished without a reply in the thread). */
   replyId: string;
-  open: boolean;
-  picked: number;
 }
 
-/** "@Surfers Dev merge it" → "merge it": a step you tapped is posted with the bot's name first. */
-const stripMention = (text: string, name: string) => text.replace(new RegExp('^\\s*@' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*', 'i'), '');
-const normStep = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-
 /**
- * Next steps for each bot task in the thread that finished with some. Like a task's own Next card: they go under the
- * bot's last reply before your first message after it finished, and go quiet once you write in the thread.
+ * Next steps for each bot task in the thread that has some. Like a task's own Next card: they go under the bot's last
+ * reply, and only while they can be tapped.
  */
-export function threadNext(th: Pick<Thread, 'id'>, messages: Message[], tasks: Task[], bots: Pick<Project, 'id' | 'name'>[]): ThreadNext[] {
+export function threadNext(th: Pick<Thread, 'id'>, messages: Message[], tasks: Task[]): ThreadNext[] {
   const items = messages.filter((m) => m.threadId === th.id);
   const out: ThreadNext[] = [];
   for (const t of threadTasks(th, tasks)) {
-    if (!t.nextSteps?.length) continue;
-    const since = t.readyAt ?? 0;
-    const firstOwner = items.find((m) => m.role === 'user' && m.at > since);
-    const before = items.filter((m) => !firstOwner || m.at < firstOwner.at);
-    const reply = [...before].reverse().find((m) => m.role === 'assistant' && m.botId === t.projectId && m.text.trim());
-    const name = bots.find((b) => b.id === t.projectId)?.name || '';
-    const answer = firstOwner ? normStep(name ? stripMention(firstOwner.text, name) : firstOwner.text) : '';
-    out.push({
-      task: t,
-      replyId: reply?.id || '',
-      open: !firstOwner && !t.busy && (t.status === 'ready' || t.status === 'done'),
-      picked: answer ? t.nextSteps.findIndex((s) => normStep(s.label) === answer) : -1,
-    });
+    if (!t.nextSteps?.length || !takesSteps(t)) continue;
+    const reply = [...items].reverse().find((m) => m.role === 'assistant' && m.botId === t.projectId && m.text.trim());
+    out.push({ task: t, replyId: reply?.id || '' });
   }
   return out;
 }
@@ -262,7 +247,7 @@ export function threadNext(th: Pick<Thread, 'id'>, messages: Message[], tasks: T
 export function filledNext(next: ThreadNext[], items: Pick<Message, 'id'>[]): string | null {
   const at = (n: ThreadNext) => (n.replyId ? items.findIndex((m) => m.id === n.replyId) : Infinity);
   let best: ThreadNext | null = null;
-  for (const n of next) if (n.open && (!best || at(n) >= at(best))) best = n;
+  for (const n of next) if (!best || at(n) >= at(best)) best = n;
   return best ? best.task.id : null;
 }
 

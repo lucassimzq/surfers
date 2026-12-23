@@ -1262,7 +1262,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   const tasks = threadTasks(th, ctx.snap.tasks);
   const threadSending = usePendingAnswer(th.question ? threadQuestionKey(th.id, th.question.text) : undefined);
   const lay = useMemo(() => threadLayout(th, ctx.snap.messages, ctx.snap.tasks), [th, ctx.snap.messages, ctx.snap.tasks]);
-  const next = threadNext(th, ctx.snap.messages, ctx.snap.tasks, members);
+  const next = threadNext(th, ctx.snap.messages, ctx.snap.tasks);
   const prs = threadPrs(ctx, tasks);
   const names = tagNames(members);
   const asking = tasks.filter((t) => t.status === 'needs' && t.question && t.question.kind !== 'form');
@@ -1293,7 +1293,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   const filled = filledNext(next, msgs);
   const nextFor = (n: (typeof next)[number]) => {
     const b = bot(n.task.projectId);
-    return <NextCard key={'next-' + n.task.id} steps={n.task.nextSteps!} place={n} quiet={n.task.id !== filled} onPick={(label) => void send(stepMessage(b?.name || '', label))} />;
+    return <NextCard key={'next-' + n.task.id} steps={n.task.nextSteps!} quiet={n.task.id !== filled} onPick={(label) => void send(stepMessage(b?.name || '', label))} />;
   };
   const prRows = (botId: string, replyId = '') => {
     const mine = replyPrs(prs.filter((r) => tasks.some((t) => t.projectId === botId && prOfTask(r, t.id))), msgs, replyId);

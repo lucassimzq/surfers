@@ -686,8 +686,7 @@ struct ThreadPRRow: View {
     }
 }
 
-/// A bot's Next steps in the thread, as chips. A tap posts "@Bot Label" in the thread; once you wrote in the thread
-/// they go quiet, with the one you sent ticked.
+/// A bot's Next steps in the thread, as chips. A tap posts "@Bot Label" in the thread, and they go once it's on its way.
 @MainActor
 struct ThreadNextChips: View {
     @Environment(AppStore.self) private var store
@@ -699,15 +698,13 @@ struct ThreadNextChips: View {
     var body: some View {
         let all = next.task.nextSteps ?? []
         let steps = NextStep.live(all, prs: store.prs(of: next.task.id))
-        let picked = next.picked >= 0 && next.picked < all.count ? all[next.picked].label : nil
         let name = store.project(next.task.projectId)?.name ?? ""
         if !steps.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Next steps").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
                 Flow(spacing: 6) {
                     ForEach(steps, id: \.label) { step in
-                        let chosen = step.label == picked
-                        let filled = chosen || (next.open && step.recommended == true)
+                        let filled = step.recommended == true
                         Button {
                             sending = step.label
                             Task { @MainActor in
@@ -720,7 +717,6 @@ struct ThreadNextChips: View {
                             }
                         } label: {
                             HStack(spacing: 5) {
-                                if chosen { Image(systemName: "checkmark").font(.caption2.weight(.bold)) }
                                 Text(step.label).multilineTextAlignment(.leading)
                                 if sending == step.label { ProgressView().controlSize(.mini).tint(filled ? Theme.onInk : Theme.ink) }
                             }
@@ -732,15 +728,13 @@ struct ThreadNextChips: View {
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .opacity(next.open || chosen ? 1 : 0.5)
-                        .disabled(!next.open || sending != nil)
-                        .accessibilityLabel(step.label + (chosen ? ", sent" : ""))
-                        .accessibilityHint(next.open ? "Asks \(name) to do this" : "")
+                        .disabled(sending != nil)
+                        .accessibilityLabel(step.label)
+                        .accessibilityHint("Asks \(name) to do this")
                     }
                 }
             }
             .sensoryFeedback(.success, trigger: sent)
-            .onChange(of: next.open) { if !next.open { sending = nil } }
         }
     }
 }
