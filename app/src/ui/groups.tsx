@@ -9,7 +9,9 @@ import { groupLiveSummary } from '../shared/active-chats';
 import { livePlan, shimmerTitle } from '../shared/task-meta';
 import { groupAppList } from '../shared/apps';
 import { prOfTask } from '../shared/pr-status';
-import { checklistCount } from '../shared/next-steps';
+import { checklistCount, tapKey } from '../shared/next-steps';
+import type { Tap } from './tap';
+import { lastOfYours, staleStep } from './offers';
 import { costLabel } from '../shared/token-use';
 import { replyText, chooseQuestion } from '../shared/reply-text';
 import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar } from '../shared/avatars';
@@ -1278,6 +1280,12 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   useScrollbarWidth(box);
   const bot = (id?: string) => (id ? ctx.snap.projects.find((p) => p.id === id) : undefined);
   const send = (text: string, attachments?: Attachment[], models?: Record<string, ModelPick>) => ctx.run(() => api('POST', `/api/threads/${th.id}/messages`, { text, attachments, models }));
+  const lastMine = lastOfYours(threadMsgs(ctx.snap.messages, th.id));
+  // Something offered in the thread, tapped: it goes to the crew member that offered it, tagged.
+  const offer = (key: string, b?: Project) => (label: string): Tap => {
+    const text = b ? stepMessage(b.name, label) : label;
+    return { chat: 'thread:' + th.id, key, label, text, run: () => api('POST', `/api/threads/${th.id}/messages`, { text, idempotencyKey: key }) };
+  };
   const { modelTags, takeTaps } = useModelTags(ctx, members, tasks, 'thread:' + th.id);
   // The last thing each bot said in the thread, which its pull requests go under.
   const lastOf = new Map<string, string>();
@@ -1292,7 +1300,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
   const filled = filledNext(next, msgs);
   const nextFor = (n: (typeof next)[number]) => {
     const b = bot(n.task.projectId);
-    return <NextCard key={'next-' + n.task.id} steps={n.task.nextSteps!} quiet={n.task.id !== filled} onPick={(label) => void send(stepMessage(b?.name || '', label))} />;
+    return <NextCard key={'next-' + n.task.id} steps={n.task.nextSteps!} quiet={n.task.id !== filled} tap={(label) => ({ ...offer(tapKey.step(n.task.id, lastMine, label), b)(label), stale: () => staleStep(n.task.id, label) })} />;
   };
   const prRows = (botId: string, replyId = '') => {
     const mine = replyPrs(prs.filter((r) => tasks.some((t) => t.projectId === botId && prOfTask(r, t.id))), msgs, replyId);
@@ -1331,7 +1339,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
     // thread don't close it. A pick goes to that bot, like a Next step.
     let choice = chooseQuestion(m.text) !== null ? choiceState(msgs.filter((x) => x.role === 'user' || x.botId === m.botId), m.id) : undefined;
     if (choice?.kind === 'answered' && b && choice.answer.startsWith('@' + b.name + ' ')) choice = { kind: 'answered', answer: choice.answer.slice(b.name.length + 2) };
-    const choose = (text: string) => void send(b ? stepMessage(b.name, text) : text);
+    const choose = offer(tapKey.pick(m.id), b);
     return (
       <div key={m.id} className={'g-msg' + (showHead ? '' : ' grouped')} data-msg={m.id}>
         <span className="g-who">{showHead ? (b ? <Avatar id={avatarOf(b)} accessory={accessoryOf(b)} size={28} /> : <GroupFace ctx={ctx} group={group} size={28} />) : null}</span>
@@ -1485,10 +1493,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
         allPrs={groupOpenPrs(ctx.snap, group.members)}
         scopeLabel="This thread"
         tasks={tasks}
-        ask={(taskId, text) => {
-          const b = bot(ctx.snap.tasks.find((t) => t.id === taskId)?.projectId || '');
-          return send(b ? stepMessage(b.name, text) : text);
-        }}
+        ask={(taskId, prId, what, text) => ({ ...offer(tapKey.pr(prId, what, lastMine), bot(ctx.snap.tasks.find((t) => t.id === taskId)?.projectId))(text), label: what })}
       />
       {/* Apps opened from the thread's Apps pill: notes go to the bot that made the App, in this thread. */}
       {members.map((b) => (

@@ -230,7 +230,7 @@ try {
   await sending('task: Send button', taskSc, async () => { await taskBox.fill('And the sign-up button\n\nwith a second line\n\nand a third'); await page.waitForTimeout(900); await page.locator('[aria-label="Task"] button.send').click(); }, { done: taskDone });
   // The Next card under its final reply: tapping a step sends it, and the card goes. Its idea was passed over already.
   await page.locator('nav.next-card.open').waitFor();
-  await sending('task: Next step', taskSc, async () => { await page.locator('nav.next-card.open .choice', { hasText: 'Merge into main' }).click(); }, { done: taskDone });
+  await sending('task: Next step', taskSc, async () => { await page.locator('nav.next-card.open .choice', { hasText: 'Merge into main' }).click(); await page.waitForTimeout(2200); }, { done: taskDone }); // a tapped step waits two seconds (tap.tsx)
   await sending('task: while it is still working', taskSc, async () => {
     await taskBox.fill('Also fix the header'); await taskBox.press('Enter');
     await page.waitForTimeout(150);

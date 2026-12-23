@@ -14,6 +14,7 @@ struct SurfersApp: App {
                 .tint(Theme.ink)
                 // iOS closes the connection while the app is in the background. Pick it up again on return.
                 .onChange(of: phase) { _, now in
+                    if now != .active { store.flushTaps() }
                     if now == .background { store.relay.wentAway() }
                     if now == .active {
                         store.connect()

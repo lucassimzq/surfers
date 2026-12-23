@@ -120,10 +120,10 @@ struct ReplyText: View {
     }
 
     /// An option's name, with "Recommended" flowing after it on the same line, so a long name keeps the row's width.
-    private func choiceName(_ c: ReplyChoice) -> Text {
+    private func choiceName(_ c: ReplyChoice, tag: Color = Theme.ink2) -> Text {
         let name = said(c.name).font(.subheadline.weight(.semibold))
         guard c.recommended else { return name }
-        return name + Text("  Recommended").font(.caption2.weight(.medium)).foregroundColor(Theme.ink2)
+        return name + Text("  Recommended").font(.caption2.weight(.medium)).foregroundColor(tag)
     }
 
     /// What you tapped on this reply that is on its way (AppStore.pick): its row carries a spinner and the reply's
@@ -135,39 +135,41 @@ struct ReplyText: View {
 
     /// A decision: the question and an option per row. Tappable on the latest reply (onPick); older ones just show it.
     private func chooseCard(_ question: String, _ choices: [ReplyChoice], onPick: ((String) -> Void)?) -> some View {
-        let going = onPick == nil ? nil : self.going
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             said(question).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
             ForEach(Array(choices.enumerated()), id: \.offset) { _, c in
-                Button { onPick?(c.text) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize() }
-                        VStack(alignment: .leading, spacing: 2) {
-                            choiceName(c)
-                            if let line = c.line { said(line).font(.footnote).foregroundStyle(Theme.ink2) }
-                        }
-                        Spacer(minLength: 0)
-                        if going == c.text { ProgressView().controlSize(.small).tint(Theme.ink) }
-                    }
-                    .multilineTextAlignment(.leading)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay { if c.recommended { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.edge) } }
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                if let onPick {
+                    TapButton(chat: quoteKey ?? "", label: c.text, radius: 14, height: 44, tap: { onPick(c.text) }) { choiceFace(c, $0) }
+                        .accessibilityHint("Sends this option")
+                } else {
+                    choiceFace(c, .rest)
                 }
-                .buttonStyle(CardPress(radius: 14))
-                .disabled(onPick == nil || going != nil)
-                // The others fade while one is on its way; the tapped one stays bright with its spinner.
-                .opacity(going == nil || going == c.text ? 1 : 0.45)
-                .accessibilityHint(onPick == nil ? "" : "Sends this option")
-                .accessibilityValue(going == c.text ? "Sending" : "")
             }
         }
         .animation(.snappy(duration: 0.2), value: going)
         // An older card (answered, or the bot said more since) only shows what was offered: quiet, so it doesn't look tappable.
         .opacity(onPick == nil ? 0.55 : 1)
         .padding(.trailing, 28)
+    }
+
+    private func choiceFace(_ c: ReplyChoice, _ look: TapFace) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let quiet = look == .fill ? Theme.onInk.opacity(0.75) : Theme.ink2
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(quiet).lineLimit(1).fixedSize() }
+            VStack(alignment: .leading, spacing: 2) {
+                choiceName(c, tag: quiet)
+                if let line = c.line { said(line).font(.footnote).foregroundStyle(quiet) }
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(look == .wait ? Theme.ink2 : look == .fill ? Theme.onInk : Theme.ink)
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(look == .wait ? Theme.edge : look == .fill ? Theme.ink : Theme.raised, in: shape)
+        .overlay { if c.recommended, look == .rest { shape.stroke(Theme.edge) } }
+        .contentShape(shape)
     }
 
     /// One of several cards on a reply: a tap holds the pick on this card (tap it again to clear it) instead of sending,
@@ -241,21 +243,15 @@ struct ReplyText: View {
     private func nextSteps(_ steps: [String], onNext: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(steps, id: \.self) { step in
-                Button { onNext(step) } label: {
-                    HStack(spacing: 8) {
-                        Text(step).multilineTextAlignment(.leading)
-                        if going == step { ProgressView().controlSize(.small).tint(Theme.ink) }
-                    }
-                    .font(.subheadline)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background(Theme.raised, in: Capsule())
-                    .contentShape(Capsule())
+                TapButton(chat: quoteKey ?? "", label: step, height: 36, tap: { onNext(step) }) { look in
+                    Text(step).multilineTextAlignment(.leading)
+                        .font(.subheadline)
+                        .foregroundStyle(look == .wait ? Theme.ink2 : look == .fill ? Theme.onInk : Theme.ink)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(look == .wait ? Theme.edge : look == .fill ? Theme.ink : Theme.raised, in: Capsule())
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(CardPress(radius: 18))
-                .disabled(going != nil)
-                .opacity(going == nil || going == step ? 1 : 0.45)
-                .accessibilityValue(going == step ? "Sending" : "")
             }
         }
         .animation(.snappy(duration: 0.2), value: going)

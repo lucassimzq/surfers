@@ -1123,6 +1123,8 @@ struct QueuedPrompt: Decodable, Identifiable, Hashable {
     var runAt: Double?
     var afterTaskId: String?
     var paused: Bool?
+    /// The key it was sent with: a tapped offer's, so the offer isn't shown again while it waits here.
+    var idempotencyKey: String?
     let createdAt: Double
 }
 

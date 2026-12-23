@@ -520,7 +520,9 @@ struct ThreadItem: View {
                 // A pick goes to that bot, like a Next step: "@Bot the option".
                 ReplyText(text: message.text, at: message.at, onPick: pickable ? { pick in
                     let words = bot.map { Groups.stepMessage($0.name, pick) } ?? pick
-                    store.pick(pick, in: quoteKey, shown: words) { await store.reply(in: thread, words) }
+                    store.tap(Tap(chat: quoteKey, key: TapKey.pick(message.id), label: pick, shown: words) { [store, thread] in
+                        await store.reply(in: thread, words, idempotencyKey: $0)
+                    })
                 } : nil, quoteKey: quoteKey, groupedTop: grouped)
             }
             .sheet(isPresented: $showModel) {
@@ -692,9 +694,6 @@ struct ThreadNextChips: View {
     @Environment(AppStore.self) private var store
     let next: Groups.Next
     let thread: GroupThread
-    @State private var sending: String?
-    @State private var sent = 0
-
     var body: some View {
         let all = next.task.nextSteps ?? []
         let steps = NextStep.live(all, prs: store.prs(of: next.task.id))
@@ -705,37 +704,31 @@ struct ThreadNextChips: View {
                 Flow(spacing: 6) {
                     ForEach(steps, id: \.label) { step in
                         let filled = step.recommended == true
-                        Button {
-                            sending = step.label
-                            Task { @MainActor in
-                                // Locked until the thread shows the pick (or a while), as in a task's Next card.
-                                if await store.reply(in: thread, Groups.stepMessage(name, step.label)) {
-                                    sent += 1
-                                    try? await Task.sleep(for: .seconds(PendingAnswers.staleAfter))
-                                }
-                                sending = nil
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(step.label).multilineTextAlignment(.leading)
-                                if sending == step.label { ProgressView().controlSize(.mini).tint(filled ? Theme.onInk : Theme.ink) }
-                            }
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(filled ? Theme.onInk : Theme.ink)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(filled ? Theme.ink : Theme.hover, in: Capsule())
-                            .contentShape(Capsule())
+                        TapButton(chat: "th:" + thread.id, label: step.label, height: 32, tap: { tap(step.label, name) }) { look in
+                            let ink = look == .fill || (look == .rest && filled)
+                            Text(step.label).multilineTextAlignment(.leading)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(look == .wait ? Theme.ink2 : ink ? Theme.onInk : Theme.ink)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(look == .wait ? Theme.edge : ink ? Theme.ink : Theme.hover, in: Capsule())
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
-                        .disabled(sending != nil)
-                        .accessibilityLabel(step.label)
                         .accessibilityHint("Asks \(name) to do this")
                     }
                 }
             }
-            .sensoryFeedback(.success, trigger: sent)
         }
+    }
+
+    private func tap(_ label: String, _ name: String) {
+        let words = Groups.stepMessage(name, label)
+        let task = next.task.id
+        var t = Tap(chat: "th:" + thread.id, key: TapKey.step(task, last: store.lastOfYours(in: "th:" + thread.id), label), label: label, shown: words) { [store, thread] in
+            await store.reply(in: thread, words, idempotencyKey: $0)
+        }
+        t.stale = { [store] in store.staleStep(task, label) }
+        store.tap(t)
     }
 }
 
