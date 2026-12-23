@@ -37,8 +37,13 @@ struct MoreIcon: View {
 
     var body: some View {
         Canvas { ctx, box in
-            for i in [-1.0, 0, 1] {
-                ctx.fill(Path(ellipseIn: CGRect(x: box.width / 2 + i * 7 - 2, y: box.height / 2 - 2, width: 4, height: 4)), with: .color(Theme.ink))
+            // Named and typed one by one: as one expression, GitHub's Xcode gave up working out its types.
+            let left: CGFloat = box.width / 2 - 2
+            let top: CGFloat = box.height / 2 - 2
+            let steps: [CGFloat] = [-7, 0, 7]
+            for step in steps {
+                let dot = CGRect(x: left + step, y: top, width: 4, height: 4)
+                ctx.fill(Path(ellipseIn: dot), with: .color(Theme.ink))
             }
         }
         .frame(width: 20, height: 20)
