@@ -44,8 +44,12 @@ struct PrLinkMark: TextAttribute { let url: URL }
 struct PrInlineText: View {
     @Environment(AppStore.self) private var store: AppStore?
     let text: String
-    var body: some View {
-        if let store, PrLinkText.mayHave(text) { PrLinkText.text(ReplyText.inline(text)) { store.linkState($0) } } else { Text(ReplyText.inline(text)) }
+    var body: some View { said }
+
+    private var said: Text {
+        let words: AttributedString = ReplyText.inline(text)
+        guard let store, PrLinkText.mayHave(text) else { return Text(words) }
+        return PrLinkText.text(words, state: store.linkState)
     }
 }
 
