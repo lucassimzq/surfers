@@ -721,12 +721,12 @@ struct MessageRow: View {
             } else if let crew, !crew.work.isEmpty {
                 // The reply and the work it started, one row: the face in the gutter goes on it once.
                 VStack(alignment: .leading, spacing: 3) {
-                    ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+                    ReplyText(text: message.text, at: message.at, steps: message.next ?? [], onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
                     WorkRows(ids: crew.work, asking: crew.asking, host: crew.host, plain: crew.plain)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+                ReplyText(text: message.text, at: message.at, steps: message.next ?? [], onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
             }
         case "card":
             if let crew, let ids = crew.digest {

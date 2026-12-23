@@ -21,7 +21,8 @@ describe('automatic Done', { timeout: 20_000 }, () => {
     await api('POST', '/api/prs/refresh');
     const s = await state();
     expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
-    expect(s.tasks[0].nextSteps).toEqual([{ label: 'Mark it done', line: 'Closes the task.', recommended: true }]);
+    // The merge step is gone; the idea it hasn't been asked for yet stays.
+    expect(s.tasks[0].nextSteps?.map((x: { label: string }) => x.label)).toEqual(['Take screenshots', 'Mark it done']);
     expect(app.store.project(p.id).pending.some((x) => x.includes('is merged:'))).toBe(true);
     await settle();
     expect(app.store.task(t.id).worktrees[0].removed).toBe(true);
@@ -97,7 +98,7 @@ describe('automatic Done', { timeout: 20_000 }, () => {
     };
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'Make the hero darker' });
     await app.orch.idle();
-    expect(app.store.task(t.id).nextSteps?.map((s) => s.label)).toEqual(['Add the files to app', 'Save the files to Downloads', 'Mark it done']);
+    expect(app.store.task(t.id).nextSteps?.map((s) => s.label)).toEqual(['Add the files to app', 'Mark it done']);
   });
 
   it('waits Ready while you are still sending changes, even with nothing to merge, until you say it is done', async () => {

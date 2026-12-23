@@ -17,6 +17,8 @@ import type { Task } from '../src/shared/types';
 
 /** The fake engine, keeping every turn. A test can hand task turns to its own script instead. */
 export class ScriptEngine extends FakeEngine {
+  /** The main chat's turns, when a test scripts them. */
+  leadScript?: (req: TurnRequest) => Promise<TurnResult>;
   reqs: TurnRequest[] = [];
   script?: (req: TurnRequest) => Promise<TurnResult | undefined>;
   async run(req: TurnRequest): Promise<TurnResult> {
@@ -25,6 +27,7 @@ export class ScriptEngine extends FakeEngine {
       const r = await this.script(req);
       if (r) return r;
     }
+    if (req.role !== 'task' && this.leadScript) return this.leadScript(req);
     return super.run(req);
   }
 }

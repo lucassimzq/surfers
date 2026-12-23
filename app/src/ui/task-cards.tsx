@@ -1,9 +1,10 @@
+import { useEffect, useState } from 'react';
 import type { NextStep, Task } from '../shared/types';
-import { checklistCount, nextIcon, type NextCardPlace } from '../shared/next-steps';
+import { checklistCount, nextIcon } from '../shared/next-steps';
 import { Icon } from './ui';
 
 /* Two cards in a task's chat that the agent keeps up to date: what it fixed and what is left (update_checklist),
-   and what it suggests next (finish's next_steps). Same on iPhone. */
+   and what to do next (Task.nextSteps, worked out by the app). Same on iPhone. */
 
 /** "Fixed and left": one card under the brief that changes in place each time the agent updates its list. */
 export function ChecklistCard({ task }: { task: Task }) {
@@ -25,16 +26,22 @@ export function ChecklistCard({ task }: { task: Task }) {
 }
 
 /**
- * The agent's suggested next steps under its final reply: one row of buttons, the recommended one filled. A tap sends
- * the step as your message; once you write anything, they go quiet like an answered choice. What a step does is its tip.
+ * The next steps under a task's last reply: one row of buttons, the first filled. A tap sends the step as your message,
+ * and the row goes as soon as the app has it. What a step does is its tip. quiet: another card in the thread is filled.
  */
-export function NextCard({ steps, place, onPick, quiet }: { steps: NextStep[]; place: NextCardPlace; onPick: (label: string) => void; quiet?: boolean }) {
-  const { open, picked } = place;
+export function NextCard({ steps, onPick, quiet }: { steps: NextStep[]; onPick: (label: string) => void; quiet?: boolean }) {
+  // Tapped: off at once, so a second tap can't send it again before the row goes. Given back if it never went.
+  const [sent, setSent] = useState(false);
+  useEffect(() => {
+    if (!sent) return;
+    const t = setTimeout(() => setSent(false), 8000);
+    return () => clearTimeout(t);
+  }, [sent]);
   return (
-    <nav className={'next-card' + (open ? ' open' : '')} aria-label="Next">
-      {steps.map((s, i) => (
-        <button key={i} type="button" className={'choice' + (open && s.recommended && !quiet ? ' rec' : '') + (i === picked ? ' picked' : '')} disabled={!open} data-tip={s.line || undefined} onClick={() => onPick(s.label)}>
-          {i === picked ? <Icon name="check" size={16} sw={1.8} /> : nextIcon(s.label) && <Icon name={nextIcon(s.label)!} size={16} />}
+    <nav className="next-card open" aria-label="Next">
+      {steps.map((s) => (
+        <button key={s.label} type="button" className={'choice' + (s.recommended && !quiet ? ' rec' : '')} disabled={sent} data-tip={s.line || undefined} onClick={() => { setSent(true); onPick(s.label); }}>
+          {nextIcon(s.label) && <Icon name={nextIcon(s.label)!} size={16} />}
           <b>{s.label}</b>
         </button>
       ))}

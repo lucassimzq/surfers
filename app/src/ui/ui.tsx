@@ -466,8 +466,6 @@ type TextProps = {
   breaks?: boolean;
   /** An agent reply: answer line, list labels, warning boxes, "Not checked" marks (reply-format.ts). */
   reply?: boolean;
-  /** Sends a follow-up the agent offered. Without it the follow-up buttons are hidden. */
-  onNext?: (step: string) => void;
   /** Where this reply's choice card stands (choiceState). Left out, the card shows but can't be tapped. */
   choice?: ChoiceState;
   /** Sends the option tapped on an open choice card, as if typed. */
@@ -517,7 +515,7 @@ function MdDiv({ node: _n, className, children, ...rest }: Tag<'div'>) {
 }
 
 function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
-  const { onNext, choice, onChoose } = useContext(TextCtx);
+  const { choice, onChoose } = useContext(TextCtx);
   if (className === 'choose') {
     const r = rest as Record<string, unknown>;
     let choices: Choice[] = [];
@@ -527,18 +525,9 @@ function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
     try { questions = JSON.parse(String(r['data-questions'] || '[]')); } catch { /* not ours */ }
     return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} index={Number(r['data-index'] || 0)} questions={questions} />;
   }
-  if (className !== 'next') return <nav className={className}>{rest.children}</nav>;
-  let steps: string[] = [];
-  try { steps = JSON.parse(String((rest as Record<string, unknown>)['data-steps'] || '[]')); } catch { /* not ours */ }
-  if (!onNext || !steps.length) return null;
-  return (
-    <nav className="next" aria-label="Suggested next steps">
-      <span>Next</span>
-      {steps.map((s) => (
-        <button key={s} type="button" onClick={() => onNext(s)}>{s}</button>
-      ))}
-    </nav>
-  );
+  // A [!NEXT] block in an older reply: the app never checked its steps, so it isn't drawn (Message.next is).
+  if (className === 'next') return null;
+  return <nav className={className}>{rest.children}</nav>;
 }
 
 function MdLink({ href, children }: Tag<'a'>) {

@@ -128,15 +128,14 @@ describe('groups', { timeout: 30_000 }, () => {
     expect(lay.version.get('a3')).toBe(3);
   });
 
-  it('puts a bot\'s next steps under its last thread reply until you write', () => {
+  it('puts a bot\'s next steps under its last thread reply while they can be tapped', () => {
     const th = { id: 'th1' };
     const t = { id: 't1', projectId: 'dev', threadId: 'th1', createdAt: 1, status: 'ready', busy: false, readyAt: 5, nextSteps: [{ label: 'Merge PR #42' }, { label: 'Change the copy' }] } as Task;
-    const bots = [{ id: 'dev', name: 'Surfers dev' }];
     const msg = (id: string, at: number, extra: Partial<Message>) => ({ id, at, projectId: 'g', threadId: 'th1', text: 'x', ...extra }) as Message;
     const msgs = [msg('u1', 1, { role: 'user' }), msg('r1', 6, { role: 'assistant', botId: 'dev' })];
-    expect(threadNext(th, msgs, [t], bots)).toMatchObject([{ replyId: 'r1', open: true, picked: -1 }]);
-    const picked = [...msgs, msg('u2', 9, { role: 'user', text: stepMessage('Surfers dev', 'Merge PR #42') })];
-    expect(threadNext(th, picked, [t], bots)).toMatchObject([{ replyId: 'r1', open: false, picked: 0 }]);
+    expect(threadNext(th, msgs, [t])).toMatchObject([{ replyId: 'r1' }]);
+    expect(threadNext(th, msgs, [{ ...t, status: 'working', busy: true }])).toEqual([]);
+    expect(threadNext(th, msgs, [{ ...t, question: { id: 'q', text: 'Which?' } } as Task])).toEqual([]);
   });
 
   it('counts only replies as unread, so the badge matches "N replies"', () => {
@@ -147,12 +146,11 @@ describe('groups', { timeout: 30_000 }, () => {
   });
 
   it('fills only the latest open Next card in a thread', () => {
-    const card = (id: string, replyId: string, open = true) => ({ task: { id } as Task, replyId, open, picked: -1 });
+    const card = (id: string, replyId: string) => ({ task: { id } as Task, replyId });
     const items = [{ id: 'r1' }, { id: 'r2' }, { id: 'r3' }];
     expect(filledNext([card('a', 'r1'), card('b', 'r3'), card('c', 'r2')], items)).toBe('b');
     expect(filledNext([card('a', 'r3'), card('b', '')], items)).toBe('b');
-    expect(filledNext([card('a', 'r1'), card('b', 'r3', false)], items)).toBe('a');
-    expect(filledNext([card('a', 'r1', false)], items)).toBeNull();
+    expect(filledNext([], items)).toBeNull();
   });
 
   it('finds @mentions to tag in orange, "@you" too, not emails', () => {

@@ -9,7 +9,8 @@ import { FileSecrets } from '../src/server/secrets';
 import { type GhRun, ghFetch, ghPooledFetch, ghResponse } from '../src/server/gh-cli';
 import { hostFor } from '../src/server/hosts';
 import { HostHints } from '../src/server/pr-poll';
-import { namesGonePr, stepAction } from '../src/server/orchestrator';
+import { namesGonePr } from '../src/server/orchestrator';
+import { stepAction } from '../src/shared/next-steps';
 import type { Folder } from '../src/shared/types';
 import { PR_DESC } from './pr-desc';
 
@@ -218,7 +219,7 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     await app.orch.refreshPrs();
     await settle();
     expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
-    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Mark it done']);
+    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Deploy to Vercel', 'Mark it done']);
   });
 
   it('settles as merged, with no Merge PR #1 step, when the agent merged it itself with gh before finishing', async () => {
@@ -234,7 +235,7 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     expect(app.store.data.prs).toMatchObject([{ number: 1, state: 'merged', taskId: t.id }]);
     const now = app.store.task(t.id);
     expect(now).toMatchObject({ status: 'ready', settled: { kind: 'merged' } });
-    expect(now.nextSteps?.map((s) => s.label)).toEqual(['Deploy to Vercel', 'Fill in the download links']);
+    expect(now.nextSteps?.map((s) => s.label)).toEqual(['Deploy to Vercel', 'Mark it done']);
     expect(now.nextSteps?.[0].recommended).toBe(true);
   });
 
@@ -258,6 +259,6 @@ describe('pull requests through gh', { timeout: 20_000 }, () => {
     await settle();
     expect(app.store.data.prs).toMatchObject([{ number: 1, state: 'merged' }]);
     expect(app.store.task(t.id)).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
-    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Mark it done']);
+    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Deploy to Vercel', 'Mark it done']);
   });
 });

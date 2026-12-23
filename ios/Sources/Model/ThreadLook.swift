@@ -98,7 +98,7 @@ struct ThreadLook: Equatable, Sendable {
         let layout = Groups.layout(th, messages: shown, tasks: tasks)
         let asking = tasks.filter { $0.status == "needs" && $0.question != nil }
         let openForms = Set(asking.compactMap { $0.question?.kind == "form" ? $0.question?.formId : nil })
-        let next = Groups.next(th, messages: shown, tasks: tasks, bots: members + bots)
+        let next = Groups.next(th, messages: shown, tasks: tasks)
         let place = ThreadPlace(items: layout.items, tasks: tasks, layout: layout, prs: prs, next: next, hidden: openForms)
         let progress = Groups.progress(th, tasks)
         // Working, or its turn is over and the Mac is still at work for it (saving, checking its pull request).

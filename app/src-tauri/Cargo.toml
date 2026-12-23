@@ -1,6 +1,6 @@
 [package]
 name = "surfers"
-version = "0.3.0"
+version = "0.3.1"
 description = "Surfers, the app window around the local sidecar"
 edition = "2021"
 license = "Apache-2.0"

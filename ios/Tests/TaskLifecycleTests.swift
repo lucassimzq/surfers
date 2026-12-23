@@ -72,6 +72,19 @@ final class TaskLifecycleTests: XCTestCase {
         XCTAssertEqual(NextCard.place([message("1", "user", "go")]), .init(replyId: nil, answered: false))
     }
 
+    func testStepsOnlyWhileTheTaskCanTakeThem() throws {
+        let q = #","question":{"id":"q","kind":"question","text":"Which?","options":[]}"#
+        XCTAssertTrue(try task(status: "ready").takesSteps)
+        XCTAssertFalse(try task(status: "working").takesSteps, "the buttons are gone while it works")
+        XCTAssertFalse(try task(q, status: "needs").takesSteps, "its question comes first")
+    }
+
+    func testAChatReplyCarriesItsCheckedStep() throws {
+        let m = try JSONDecoder().decode(Message.self, from: Data(#"{"id":"1","projectId":"p","role":"assistant","text":"All done.","at":1,"next":[{"label":"Tidy the old branches"}]}"#.utf8))
+        XCTAssertEqual(m.next?.map(\.label), ["Tidy the old branches"])
+        XCTAssertNil(message("2", "assistant", "Older Mac").next)
+    }
+
     func testDoneTaskMessageBoxStaysOpenAndSaysItReopens() throws {
         XCTAssertEqual(try task().composerPlaceholder, "Add to this task")
         XCTAssertEqual(try task(status: "working").composerPlaceholder, "Message this task")

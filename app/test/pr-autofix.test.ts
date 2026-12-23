@@ -232,6 +232,7 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     // No push: it stops, says why, and the task needs you.
     expect(pr().autofix).toMatchObject({ state: 'stopped', tries: 1, why: 'No fix pushed: Flaky test, not the code.' });
     expect(app.store.task(t.id).status).toBe('needs');
+    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Fix the failed checks on PR #7']);
     expect(messages(t)).toContain('Autofix stopped on app #7. No fix pushed: Flaky test, not the code.');
     await refresh();
     expect(fixTurns()).toHaveLength(1);
@@ -244,6 +245,7 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     expect(fixTurns().map((r) => /try (\d) of 3/.exec(r.prompt)?.[1])).toEqual(['1', '2', '3']);
     expect(pr().autofix).toMatchObject({ state: 'stopped', tries: 3, why: 'Checks still fail after 3 tries.' });
     expect(app.store.task(t.id)).toMatchObject({ status: 'needs', line: 'Autofix stopped on app #7: Checks still fail after 3 tries.' });
+    expect(app.store.task(t.id).nextSteps?.map((x) => x.label)).toEqual(['Fix the failed checks on PR #7']);
 
     // Fix checks starts the count over with a try right away.
     expect(await api('POST', `/api/prs/${pr().id}/fix`)).toEqual({ started: true });
@@ -253,14 +255,17 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
   });
 
   it('stays off when Settings or the pull request turns it off', async () => {
+    // Off before the pull request opens: its first look at the checks comes right after.
+    await api('PATCH', '/api/settings', { prAutofix: false });
     const t = await withPr();
     fixes(t);
-    await api('PATCH', '/api/settings', { prAutofix: false });
     await refresh();
     expect(fixTurns()).toHaveLength(0);
+    expect((await api('POST', `/api/prs/${pr().id}/autofix`, { off: true })).note).toContain('Autofix is off for app #7');
     await api('PATCH', '/api/settings', { prAutofix: true });
-    expect(await api('POST', `/api/prs/${pr().id}/autofix`, { off: true })).toEqual({ note: 'Autofix is off for app #7' });
     await refresh();
+    // Nobody is on it, so the step to fix it is yours to tap.
+    expect(app.store.task(t.id).nextSteps?.[0].label).toBe('Fix the failed checks on PR #7');
     expect(fixTurns()).toHaveLength(0);
     expect(pr().autofixOff).toBe(true);
     // Turning it back on looks right away.
