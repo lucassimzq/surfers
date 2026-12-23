@@ -275,6 +275,7 @@ part('groups', async () => {
   assert.ok(a.feedPosts <= 100, `the long feed draws its newest posts (${a.feedPosts})`);
   assert.ok(a.threadMsgs <= 100, `the long thread draws its newest messages (${a.threadMsgs})`);
   assert.ok(a.reachedOldest, 'scrolling up reaches the oldest post');
+  if (process.env.SMOOTH_STRICT === '0') return; // the times below are for a real Mac
   assert.ok(a.feedOpenMs <= 250, `the long group feed opens fast (${a.feedOpenMs} ms, was 628)`);
   assert.ok(a.threadOpenMs > 0 && a.threadOpenMs <= 250, `the long thread opens fast (${a.threadOpenMs} ms, was 887)`);
 });

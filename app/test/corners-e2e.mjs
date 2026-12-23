@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { routeScene } from './scene-route.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
@@ -125,7 +126,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const wrong = [];
   const look = async (name, { hover = true } = {}) => {
-    await wait(450);
+    await wait(450); await calm(page);
     const rows = await corners(page);
     report[name] = rows;
     await page.screenshot({ path: path.join(shots, name.replace(/[^\w]+/g, '-') + '.png') });
@@ -138,7 +139,7 @@ try {
     for (const s of await squares(page)) { console.log(`✗ ${name}: square ground on "${s.what}" (${s.cls})`); wrong.push(`${name}: square ground on "${s.what}" (${s.cls})`); }
   };
   const esc = async (n = 1) => { for (let i = 0; i < n; i++) { await page.keyboard.press('Escape'); await wait(220); } };
-  const box = (sel) => page.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
+  const box = async (sel) => (await calm(page), page.locator(sel).first()).evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; });
 
   // ---- Projects: the chat, a job, its artifact, the side panel. ----
   await page.locator('.rail-btn[data-space="projects"]').click();

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -71,7 +72,7 @@ try {
   await btn.focus();
   await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
   assert.equal(await btn.evaluate((el) => el === document.activeElement), true);
-  await page.waitForTimeout(250);
+  await calm(page);
   assert.equal(await btn.evaluate((el) => getComputedStyle(el).opacity), '1', 'shown on keyboard focus');
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'cd app\nnpm ci && npm run build');

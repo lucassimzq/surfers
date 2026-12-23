@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -85,9 +86,9 @@ try {
   await split.getByRole('button', { name: 'Picture in picture' }).click();
   const pip = page.locator('.aw.aw-pip[aria-label="Server routing mock"]');
   await pip.waitFor();
-  // Where it floats once it has stopped sliding out of the split, which takes longer on a slow computer.
-  let before = await pip.boundingBox();
-  for (let still = 0, i = 0; still < 3 && i < 100; i++) { await page.waitForTimeout(100); const b = await pip.boundingBox(); still = JSON.stringify(b) === JSON.stringify(before) ? still + 1 : 0; before = b; }
+  await page.waitForTimeout(300);
+  await calm(page); // it slides out of the split first
+  const before = await pip.boundingBox();
   const head = pip.locator('.aw-head');
   const hb = await head.boundingBox();
   await page.mouse.move(hb.x + 40, hb.y + 20); await page.mouse.down();

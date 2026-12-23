@@ -49,6 +49,10 @@ try {
   await page.keyboard.press('Escape');
   await settings.waitFor({ state: 'detached' });
 
+  // The new crew member is on disk (that takes up to 5 seconds), or the server would come back without it.
+  const saved = () => { try { return JSON.parse(fs.readFileSync(path.join(root, 'data', 'state.json'), 'utf8')).projects.some((p) => p.name === 'KL'); } catch { return false; } };
+  for (let i = 0; !saved(); i++) { assert.ok(i < 200, 'the crew member is saved'); await new Promise((r) => setTimeout(r, 100)); }
+
   // The server is killed outright, the way Force Quit does it: no goodbye, the port just stops answering.
   server.kill('SIGKILL');
   await new Promise((r) => server.once('exit', r));
@@ -83,6 +87,9 @@ try {
   await box.fill('hello again');
   await box.press('Enter');
   await page.getByText('hello again').first().waitFor({ timeout: 15_000 });
+  // It reached the server that came back, not only the window.
+  const got = async () => (await (await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'x-surfers-token': 'e2e' } })).json()).messages.some((m) => m.text === 'hello again');
+  for (let i = 0; !(await got()); i++) { assert.ok(i < 100, 'the message reached the server'); await new Promise((r) => setTimeout(r, 100)); }
   console.log(`ok: server down says so clearly and recovers (${engine}); screenshots in ${shots}`);
 } catch (e) {
   await browser.contexts()[0]?.pages()[0]?.screenshot({ path: path.join(shots, 'failed.png') }).catch(() => {});
