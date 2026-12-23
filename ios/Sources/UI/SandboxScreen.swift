@@ -224,8 +224,9 @@ struct SandboxScreen: View {
             }
             Button("Reset zoom", systemImage: "arrow.up.left.and.down.right.magnifyingglass") { screenControl.resetZoom() }
         } label: {
-            Label("More", systemImage: reshaping ? "hourglass" : "ellipsis")
+            if reshaping { CentredSymbol("hourglass", size: 20, weight: .medium) } else { MoreIcon() }
         }
+        .accessibilityLabel("More")
     }
 
     private func handBackBar(_ t: AgentTask) -> some View {

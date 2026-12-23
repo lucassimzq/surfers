@@ -96,7 +96,7 @@ struct FileViewerScreen: View {
                         Button(kind == .html ? "Copy source" : "Copy text", systemImage: "doc.on.doc") { store.copy(t.text) }
                     }
                     Button("Copy path", systemImage: "link") { store.copy(f.path, said: "Path copied") }
-                } label: { CentredSymbol("ellipsis.circle", size: 17) }
+                } label: { MoreIcon() }
                 .accessibilityLabel("More")
             }
             ToolbarItemGroup(placement: .bottomBar) {
@@ -110,7 +110,7 @@ struct FileViewerScreen: View {
                 }
                 Spacer()
                 Button { share(f) } label: {
-                    if preparing { ProgressView() } else { Image(systemName: "square.and.arrow.up") }
+                    if preparing { ProgressView() } else { CentredSymbol("square.and.arrow.up", size: 20, weight: .medium) }
                 }
                 .disabled(preparing)
                 .accessibilityLabel("Share")

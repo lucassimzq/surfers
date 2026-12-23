@@ -338,8 +338,7 @@ struct ArtifactLayer: View {
 
     /// A small dark circle on the small window, with a full 44pt to the finger.
     private func pipGlyph(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.caption2.weight(.bold))
+        CentredSymbol(name, size: 11, weight: .bold) // symbols: xmark, arrow.up.left.and.arrow.down.right
             .foregroundStyle(.white)
             .frame(width: 24, height: 24)
             .background(.black.opacity(0.55), in: Circle())
@@ -475,8 +474,9 @@ struct ArtifactScreen: View {
             .accessibilityHint("Keeps it small over the chat")
         }
         .foregroundStyle(Theme.ink)
-        .padding(.horizontal, 6)
-        .padding(.top, 2)
+        // The system top bar's own side margin (20pt on the wide iPhones, 16pt on the rest), so × and picture in picture
+        // sit exactly where back and ⋯ do on other screens.
+        .padding(.horizontal, NamePill<EmptyView>.screenWidth >= 414 ? 20 : 16)
         .background(Theme.bg)
         .contentShape(Rectangle())
         // Swipe the top down to shrink it, as a video does.
@@ -484,6 +484,9 @@ struct ArtifactScreen: View {
             if v.translation.height > 70, abs(v.translation.width) < v.translation.height { shrink() }
         })
     }
+
+    /// The message box's one-line height, and the round buttons' beside it.
+    private static let fieldHeight: CGFloat = 40
 
     private var bar: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -510,7 +513,8 @@ struct ArtifactScreen: View {
                     .padding(.horizontal, 14)
                 }
             }
-            HStack(spacing: 6) {
+            // Everything as tall as the box, 8pt apart and 10pt from both sides (each 40pt circle has 2pt of tap area round it).
+            HStack(spacing: 4) {
                 Menu {
                     if text != nil, kind == .html {
                         Button("Find on page", systemImage: "magnifyingglass") { finding += 1 }
@@ -522,16 +526,13 @@ struct ArtifactScreen: View {
                         Button("Share", systemImage: "square.and.arrow.up") { sharing = SharedFile(url: local) }
                     }
                 } label: {
-                    CentredSymbol("ellipsis", size: 17, weight: .semibold).barCircle()
+                    MoreIcon().barCircle(Self.fieldHeight)
                 }
                 .accessibilityLabel("More")
                 Button { setCommenting(!commenting) } label: {
                     CentredSymbol(commenting ? "mappin.and.ellipse" : "mappin", size: 17, weight: .semibold) // symbols: mappin, mappin.and.ellipse
                         .foregroundStyle(commenting ? Theme.onInk : Theme.ink)
-                        .frame(width: 38, height: 38)
-                        .background(commenting ? Theme.ink : Theme.raised, in: Circle())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .barCircle(Self.fieldHeight, fill: commenting ? Theme.ink : nil)
                 }
                 .accessibilityLabel(commenting ? "Stop commenting" : "Comment")
                 .accessibilityHint("Tap the artifact to pin a note")
@@ -543,7 +544,9 @@ struct ArtifactScreen: View {
                         .onSubmit { pending != nil ? saveNote() : send() }
                         .padding(.leading, 14).padding(.vertical, 9)
                     Button { pending != nil ? saveNote() : send() } label: {
-                        CentredSymbol(pending != nil ? "checkmark" : "arrow.up", size: 15, weight: .bold) // symbols: checkmark, arrow.up
+                        Group {
+                            if pending != nil { CentredSymbol("checkmark", size: 15, weight: .bold) } else { SendArrow() }
+                        }
                             .foregroundStyle(Theme.onInk)
                             .frame(width: 30, height: 30)
                             .background(canSend ? Theme.ink : Theme.ink3, in: Circle())
@@ -552,11 +555,15 @@ struct ArtifactScreen: View {
                     }
                     .disabled(!canSend)
                     .accessibilityLabel(pending != nil ? "Save note" : "Send")
-                    .padding(-3)
+                    // 5pt from the circle to the box above, below and on the right.
+                    .padding(.vertical, -3)
+                    .padding(.trailing, -2)
                 }
                 .background(Theme.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.leading, 2)
             }
-            .padding(.horizontal, 10)
+            .padding(.leading, 8)
+            .padding(.trailing, 10)
         }
         .tint(Theme.ink)
         .foregroundStyle(Theme.ink)
