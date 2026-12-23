@@ -8,16 +8,40 @@ import SwiftUI
 extension AppStore {
     /// Sends a request to the crew member that works on a task: in its chat, or as a thread reply to its bot.
     @discardableResult
-    func askCrew(taskId: String, _ text: String) async -> Bool {
+    func askCrew(taskId: String, _ text: String, key: String? = nil) async -> Bool {
         guard let task = snap.tasks.first(where: { $0.id == taskId }) else { fail("That task is gone."); return false }
         let ok: Bool
         if let thId = task.threadId, let th = thread(thId) {
-            ok = await reply(in: th, Groups.stepMessage(project(task.projectId)?.name ?? "", text))
+            ok = await reply(in: th, Groups.stepMessage(project(task.projectId)?.name ?? "", text), idempotencyKey: key)
         } else {
-            ok = await message(task: task, text)
+            ok = await message(task: task, text, idempotencyKey: key)
         }
         if ok { notice = "Sent to the crew" }
         return ok
+    }
+
+    /// Something asked of the crew about a pull request, from a page where their chat isn't on screen.
+    func prTap(_ pr: PullRequest, _ what: String, _ text: String) -> Tap {
+        let chat = task(pr.taskId)?.threadId.map { "th:" + $0 } ?? "t:" + pr.taskId
+        var t = Tap(chat: "pr:" + pr.id, key: TapKey.pr(pr.id, what, last: lastOfYours(in: chat)), label: what) { [self] in
+            await askCrew(taskId: pr.taskId, text, key: $0)
+        }
+        if what == "merge" { t.stale = { [self] in live.prs.first { $0.id == pr.id }?.state != "open" } }
+        return t
+    }
+
+    /// The crew has this and is on it, so its button doesn't offer it again.
+    func prAsking(_ pr: PullRequest, _ what: String) -> Bool { prAsked[pr.id] == what && task(pr.taskId)?.busy == true }
+
+    /// A step tapped or an option picked in a task's own chat.
+    func taskTap(_ task: AgentTask, _ label: String, key: String) -> Tap {
+        Tap(chat: "t:" + task.id, key: key, label: label) { [self] in await message(task: task, label, idempotencyKey: $0) }
+    }
+
+    /// The task offers other steps by now, such as after its pull request was merged elsewhere.
+    func staleStep(_ taskId: String, _ label: String) -> Bool {
+        guard let t = task(taskId), t.busy != true, let steps = t.nextSteps, !steps.isEmpty else { return false }
+        return !NextStep.live(steps, prs: live.prs.filter { $0.taskId == taskId }).contains { $0.label == label }
     }
 }
 
@@ -50,8 +74,6 @@ struct PRDetailView: View {
     @State private var changes = Loader<RepoChanges>()
     @State private var tab: Tab?
     @State private var untracking = false
-    /// Fix checks was tapped and the Mac hasn't answered yet.
-    @State private var fixing = false
     /// The request to the crew that is on its way ("merge", "update", or the words themselves for a comment's
     /// answer): its button says "Sending…" and no other takes a tap, so nothing is asked twice.
     @State private var asking: String?
@@ -274,12 +296,9 @@ struct PRDetailView: View {
         let stage = pr.stage
         return HStack(spacing: 8) {
             if pr.state == "open" {
-                Button { ask("merge", PRView.Ask.merge(pr)) } label: {
-                    Label(asking == "merge" ? "Sending…" : "Merge", systemImage: "arrow.triangle.merge").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.add)
-                .disabled(stage == "fail" || stage == "conflicts" || stage == "draft")
+                barButton("merge", "Merge", symbol: "arrow.triangle.merge", tint: Theme.add, strong: true) { PRView.Ask.merge(pr) }
+                    .disabled(stage == "fail" || stage == "conflicts" || stage == "draft")
+                    .opacity(stage == "fail" || stage == "conflicts" || stage == "draft" ? 0.45 : 1)
             }
             if stage == "fail" && pr.state == "open" && pr.autofixing {
                 // Autofix is on it: the crew has the failing logs.
@@ -297,20 +316,13 @@ struct PRDetailView: View {
                 .disabled(true)
                 .accessibilityLabel("Fixing checks")
             } else if stage == "fail" {
-                Button { Task { await fixChecks(fails) } } label: {
-                    Label(fixing ? "Starting…" : "Fix checks", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered).tint(Theme.work)
-                .disabled(fixing)
+                barButton("fix", "Fix checks", symbol: "arrow.clockwise", send: { [self] _ in await fixChecks(fails); return true }) { PRView.Ask.fix(pr, nil, failing: fails) }
             } else if stage == "conflicts" {
-                Button { ask("conflicts", PRView.Ask.conflicts(pr, base: base)) } label: { Text(asking == "conflicts" ? "Sending…" : "Ask crew: fix conflicts").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered).tint(Theme.work)
+                barButton("conflicts", "Ask crew: fix conflicts") { PRView.Ask.conflicts(pr, base: base) }
             } else if let behind = details.data?.behindBy ?? changes.data?.behind, behind > 0 {
-                Button { ask("update", PRView.Ask.update(pr, base: base)) } label: { Text(asking == "update" ? "Sending…" : "Ask crew: update").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered).tint(Theme.work)
+                barButton("update", "Ask crew: update") { PRView.Ask.update(pr, base: base) }
             } else if pr.state == "untracked" {
-                Button { ask("open", "Open the pull request for \(pr.branch ?? pr.label).") } label: { Text(asking == "open" ? "Sending…" : "Ask crew: open it").frame(maxWidth: .infinity) }
-                    .buttonStyle(.bordered).tint(Theme.work)
+                barButton("open", "Ask crew: open it") { "Open the pull request for \(pr.branch ?? pr.label)." }
             }
         }
         // One request to the crew at a time: a second tap used to send it again.
@@ -324,11 +336,31 @@ struct PRDetailView: View {
         .overlay(alignment: .top) { Theme.line.frame(height: 1) }
     }
 
+    /// One of the bar's buttons that ask the crew: it waits two seconds with Undo, then goes once (TapButton.swift).
+    private func barButton(_ what: String, _ title: String, symbol: String? = nil, tint: Color = Theme.work, strong: Bool = false, send: (@MainActor (String) async -> Bool)? = nil, _ text: @escaping () -> String) -> some View {
+        let sending = store.picking(in: "pr:" + pr.id) == what
+        let on = store.prAsking(pr, what)
+        return TapButton(chat: "pr:" + pr.id, label: what, radius: 25, height: 50, tap: {
+            let t = store.prTap(pr, what, text())
+            store.tap(send.map { Tap(chat: t.chat, key: t.key, label: t.label, stale: t.stale, send: $0) } ?? t)
+        }) { look in
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol) }
+                Text(sending ? "Sending…" : on ? "Asked the crew" : title)
+            }
+            .foregroundStyle(look == .wait ? Theme.ink2 : strong || look == .fill ? Color.white : tint)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background { if look == .wait { Theme.edge } else if strong || look == .fill { tint } else { tint.opacity(0.15) } }
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+        }
+        .disabled(on)
+    }
+
     /// Fix checks, as on the Mac: the task gets the failing logs now and autofix's count starts over. With no copy
     /// of its branch left on the Mac ({ started: false }), or an older Mac without the route, ask the crew in words.
     private func fixChecks(_ fails: [PrCheck]) async {
-        fixing = true
-        defer { fixing = false }
         struct Started: Decodable { let started: Bool }
         guard let api = store.api else { store.fail("Can't reach \(store.macName)"); return }
         let started: Bool

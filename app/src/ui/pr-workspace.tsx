@@ -13,7 +13,12 @@ import { copyToast, openMenu, toast, toastError, type MenuItem } from './menu';
 import { Icon, PrDot, PrWords, Text } from './ui';
 import { openCopyInEditor, prLabel } from './task-prs';
 import { FINDER, SHOW_IN_FINDER, MAC, drag } from './platform';
-import { ASKED_MS, mergeBlocked } from './pr-ask';
+import { askedOf } from './offers';
+import { mergeBlocked } from './pr-ask';
+import { taskMessages, threadMsgs } from './msg-index';
+import { usePendingList } from './pending-send';
+import { snapNow } from './snap-now';
+import { TapButton, pressTap, type Tap } from './tap';
 import { addNote, dropNote, useNotes, type LineNote } from './job-state';
 
 /*
@@ -58,36 +63,20 @@ export function usePrWorkspaceOpen(chat: string): boolean {
   return o?.id === PR_VIEW && o.chat === chat;
 }
 
-/** Sends a request to the crew member that works on it: in a task's chat, or as a thread reply to its bot. */
-export type AskCrew = (taskId: string, text: string) => Promise<unknown> | void;
+/** A request to the crew member that works on it, as a tap (tap.tsx): in a task's chat, or as a thread reply to its bot. */
+export type AskCrew = (taskId: string, prId: string, what: string, text: string) => Tap;
 
 /**
- * Asking the crew from a button: the request goes once, the button that sent it reads "Asked the crew…" and every
- * ask is held until the task starts working (or a few seconds pass), so a second click can't send a second request.
+ * Asking the crew from a button: a request waits two seconds with Undo, goes once, and every ask is held while one is
+ * on its way. asked: what the crew was last asked and is on, so its button says so until it is done.
  */
-function useAsk(ask: AskCrew, taskId: string, working: boolean): { asked: string | null; send: (text: string, key?: string) => void } {
-  const [asked, setAsked] = useState<string | null>(null);
-  const busy = useRef(false);
-  const free = () => ((busy.current = false), setAsked(null));
-  useEffect(() => {
-    if (asked === null) return;
-    const t = setTimeout(free, ASKED_MS);
-    return () => clearTimeout(t);
-  }, [asked]);
-  useEffect(() => {
-    if (working) free();
-  }, [working]);
-  const send = (text: string, key = '') => {
-    if (busy.current) return;
-    busy.current = true;
-    setAsked(key);
-    void Promise.resolve(ask(taskId, text)).then(
-      // ctx.run answers false when the send failed, and has said so already.
-      (ok) => (ok === false ? free() : toast('Sent to the crew')),
-      (e: Error) => (free(), toastError(e.message)),
-    );
-  };
-  return { asked, send };
+function useAsk(ctx: Ctx, ask: AskCrew, taskId: string, id: string, working: boolean): { asked: string | null; holding: boolean; tap: (text: string, what: string) => Tap; send: (text: string, what?: string) => void } {
+  const tap = (text: string, what: string) => ask(taskId, id, what, text);
+  const at = tap('', '');
+  const going = usePendingList().find((p) => p.chat === at.chat && !!p.key && !p.failed);
+  const msgs = at.chat.startsWith('thread:') ? threadMsgs(ctx.snap.messages, at.chat.slice(7)) : taskMessages(ctx.snap.messages, taskId);
+  const on = going?.key?.startsWith(`pr:${id}:`) ? going.label! : working ? askedOf(msgs, id) : undefined;
+  return { asked: on || null, holding: !!going || !!on, tap, send: (text, what = 'ask') => pressTap(tap(text, what), true) };
 }
 
 const ASKED = 'Asked the crew…';
@@ -654,8 +643,7 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
   const stage = prStage(pr);
   const label = prLabel(pr);
   const asker = ctx.snap.tasks.find((t) => t.id === pr.taskId);
-  const { asked, send } = useAsk(ask, pr.taskId, !!asker && (asker.busy || asker.status === 'working'));
-  const holding = asked !== null;
+  const { asked, holding, tap, send } = useAsk(ctx, ask, pr.taskId, pr.id, !!asker && (asker.busy || asker.status === 'working'));
   const blocked = mergeBlocked(stage, base);
   const local = opened || pr.state === 'untracked' ? prCopy(ctx.snap, pr) : undefined;
   const am = pr.autoMerge;
@@ -688,13 +676,6 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
     }
   };
 
-  // Fix checks: a try now with the failing logs (autofix's count starts over). No copy left on this Mac: ask in words.
-  const fixNow = () =>
-    void ctx.run(async () => {
-      const r = await api<{ started: boolean }>('POST', `/api/prs/${pr.id}/fix`);
-      if (r.started) toast(`Fixing checks on ${label}`);
-      else askFix();
-    });
   const setAutofix = (off: boolean) => void ctx.run(() => api<{ note: string }>('POST', `/api/prs/${pr.id}/autofix`, { off }).then((r) => toast(r.note)));
 
   const more = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -724,6 +705,9 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
 
   const askFix = (c?: PrCheck) =>
     send(c ? `The check "${c.name}" failed on ${label}. Read its log, fix it and push.` : `Checks are failing on ${label}${fails.length ? `: ${fails.map((x) => x.name).join(', ')}` : ''}. Fix them and push.`, 'fix');
+  // Fix checks: a try now with the failing logs (autofix's count starts over). No copy left on this Mac: ask in words.
+  const fixAsk = tap(`Checks are failing on ${label}${fails.length ? `: ${fails.map((x) => x.name).join(', ')}` : ''}. Fix them and push.`, 'fix');
+  const fixTap: Tap = { ...fixAsk, chat: 'away:' + pr.taskId, away: `Fixing checks on ${label}`, run: async () => { if (!(await api<{ started: boolean }>('POST', `/api/prs/${pr.id}/fix`)).started) await fixAsk.run(); } };
   const askAnswer = (c: { user: string; body?: string; path?: string; line?: number }) =>
     send(`Answer ${c.user}'s review on ${label}${c.path ? ` (${c.path}${c.line ? ':' + c.line : ''})` : ''}: "${(c.body || '').replace(/\s+/g, ' ').slice(0, 400)}". Make the change if it's right, and reply on the pull request either way.`);
 
@@ -747,9 +731,9 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
             ) : opened ? (
               // A disabled button gets no pointer, so the wrapper carries the tip that says why.
               <span className="tip-wrap" data-tip={blocked || 'Asks the crew to merge it'}>
-                <button type="button" className="btn small prw-merge" disabled={!!blocked || holding} onClick={() => send(`Merge ${label} (${pr.url}).`, 'merge')}>
+                <TapButton tap={{ ...tap(`Merge ${label} (${pr.url}).`, 'merge'), stale: () => snapNow()?.prs.find((x) => x.id === pr.id)?.state !== 'open' }} className="btn small prw-merge" disabled={!!blocked || holding}>
                   <Icon name="merged" size={14} /> {asked === 'merge' ? ASKED : 'Merge'}
-                </button>
+                </TapButton>
               </span>
             ) : null}
             {opened && stage === 'fail' &&
@@ -758,19 +742,19 @@ function PrPane({ ctx, pr, task, ask, showTask }: { ctx: Ctx; pr: PullRequest; t
                   <span className="prw-af-spin" aria-hidden /> Fixing checks…
                 </button>
               ) : (
-                <button type="button" className="btn small prw-crew" data-tip={autofixOff ? 'Sends the crew the failing logs to fix and push' : 'Sends the crew the failing logs again, and starts autofix’s count over'} disabled={holding} onClick={fixNow}>
+                <TapButton tap={fixTap} className="btn small prw-crew" tip={autofixOff ? 'Sends the crew the failing logs to fix and push' : 'Sends the crew the failing logs again, and starts autofix’s count over'} disabled={holding}>
                   <Icon name="reload" size={13} /> {asked === 'fix' ? ASKED : 'Fix checks'}
-                </button>
+                </TapButton>
               ))}
             {opened && stage === 'conflicts' && (
-              <button type="button" className="btn small prw-crew" data-tip={`Asks the crew to fix conflicts with ${base}`} disabled={holding} onClick={() => send(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`, 'conflicts')}>
+              <TapButton tap={tap(`${label} has conflicts with ${base}. Update it from ${base}, sort out the conflicts and push.`, 'conflicts')} className="btn small prw-crew" tip={`Asks the crew to fix conflicts with ${base}`} disabled={holding}>
                 <Icon name="git" size={13} /> {asked === 'conflicts' ? ASKED : 'Fix conflicts'}
-              </button>
+              </TapButton>
             )}
             {pr.state === 'untracked' && (
-              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open this pull request" disabled={holding} onClick={() => send(`Open the pull request for ${pr.branch || label}.`, 'open')}>
+              <TapButton tap={tap(`Open the pull request for ${pr.branch || label}.`, 'open')} className="btn small prw-crew" tip="Asks the crew to open this pull request" disabled={holding}>
                 <Icon name="pr" size={13} /> {asked === 'open' ? ASKED : 'Open PR'}
-              </button>
+              </TapButton>
             )}
             {pr.url && (
               <button
@@ -1176,7 +1160,7 @@ function Files({ files, loading, error, empty, diffOf, sig, comments, onAsk, sho
 
 function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoChanges; ask: AskCrew }) {
   const w = task.worktrees.find((x) => x.folderName === repo.folderName && !x.merged);
-  const { asked, send } = useAsk(ask, task.id, !!task.busy || task.status === 'working');
+  const { asked, holding, tap } = useAsk(ctx, ask, task.id, 'new-' + task.id, !!task.busy || task.status === 'working');
   const added = repo.files.reduce((n, f) => n + f.added, 0);
   const removed = repo.files.reduce((n, f) => n + f.removed, 0);
   return (
@@ -1186,9 +1170,9 @@ function LocalPane({ ctx, task, repo, ask }: { ctx: Ctx; task: Task; repo: RepoC
           <b>{repo.folderName}: not in a pull request yet</b>
           <div className="prw-acts">
             {!repo.inPlace && (
-              <button type="button" className="btn small prw-crew" data-tip="Asks the crew to open a pull request" disabled={asked !== null} onClick={() => send(`Open a pull request for your changes in ${repo.folderName}.`, 'open')}>
+              <TapButton tap={tap(`Open a pull request for your changes in ${repo.folderName}.`, 'open')} className="btn small prw-crew" tip="Asks the crew to open a pull request" disabled={holding}>
                 <Icon name="pr" size={13} /> {asked === 'open' ? ASKED : 'Open PR'}
-              </button>
+              </TapButton>
             )}
             {w && !w.removed && (
               <button type="button" className="iconbtn" aria-label="Open in VS Code" data-tip="Open in VS Code" onClick={() => void ctx.run(() => openCopyInEditor(task.id, w))}>

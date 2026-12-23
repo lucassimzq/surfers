@@ -75,6 +75,24 @@ export function shipStep({ prs, repos, noPr, autofixing }: ShipState): NextStep 
   return local ? { label: 'Merge into ' + (repos[0].base || 'main'), line: "Merges it into your folder's branch." } : null;
 }
 
+/**
+ * The key a tapped offer is sent with, the same on every device, so the server takes it once: what was tapped, on what,
+ * and the point in the chat it was offered at (your newest message there, or the reply that offers it). Once you have
+ * written again, the same words are a new offer. The phone's TapKey is the same table: keep them in step.
+ */
+export const tapKey = {
+  /** A task's next step. last: the id of your newest message in the chat it shows in. */
+  step: (taskId: string, last: string | undefined, label: string) => `next:${taskId}:${last || ''}:${label}`,
+  /** A suggestion under one reply of a crew chat. */
+  idea: (replyId: string, label: string) => `next:${replyId}:${label}`,
+  /** A reply's choice card takes one answer, whichever option. */
+  pick: (replyId: string) => `pick:${replyId}`,
+  /** Something asked about a pull request: 'merge', 'fix', 'conflicts'… */
+  pr: (prId: string, what: string, last: string | undefined) => `pr:${prId}:${what}:${last || ''}`,
+  /** Continue on a cut-off note. */
+  resume: (noteId: string) => `continue:${noteId}`,
+};
+
 export const sameStep = (label: string): string => label.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** Steps that aren't ideas: options of a question ("A · List"), and closing the task, which the app offers itself. */

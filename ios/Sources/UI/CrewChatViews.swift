@@ -288,6 +288,16 @@ struct NewsReply: View {
     /// In a plain chat there is no task to open: the question is asked right here, under a quiet label.
     var plain = false
 
+    /// A step of the job, sent to its own chat, which isn't this one.
+    private func tapStep(_ task: AgentTask, _ label: String) {
+        let key = TapKey.step(task.id, last: store.lastOfYours(in: "t:" + task.id), label)
+        store.tap(Tap(chat: "pr:" + task.id, key: key, label: label) { [store] key in
+            let ok = await store.message(task: task, label, idempotencyKey: key)
+            if ok { store.notice = "Sent to \(task.title)" }
+            return ok
+        })
+    }
+
     var body: some View {
         let about = message.fromTask
         let task = about.flatMap { store.task($0.id) }
@@ -333,11 +343,13 @@ struct NewsReply: View {
             if !steps.isEmpty, let task {
                 FlowRow(spacing: 8) {
                     ForEach(steps, id: \.label) { s in
-                        Button { Task { _ = await store.message(task: task, s.label) } } label: {
-                            Text(s.label).font(.subheadline).padding(.horizontal, 13).padding(.vertical, 7)
-                                .background(Theme.raised, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
+                        TapButton(chat: "pr:" + task.id, label: s.label, height: 34, tap: { tapStep(task, s.label) }) { look in
+                        Text(s.label).font(.subheadline)
+                            .foregroundStyle(look == .wait ? Theme.ink2 : look == .fill ? Theme.onInk : Theme.ink)
+                            .padding(.horizontal, 13).padding(.vertical, 7)
+                            .background(look == .wait ? Theme.edge : look == .fill ? Theme.ink : Theme.raised, in: Capsule())
+                            .contentShape(Capsule())
+                    }
                     }
                 }
             }
@@ -384,7 +396,6 @@ private struct UpdateRow: View {
     @Environment(AppStore.self) private var store
     let task: AgentTask
     let line: CrewChat.UpdateLine
-    @State private var merging = false
     /// Grows with the text size, like the status icon in it.
     @ScaledMetric(relativeTo: .subheadline) private var icon: CGFloat = 20
 
@@ -418,17 +429,17 @@ private struct UpdateRow: View {
                     .buttonStyle(.bordered).controlSize(.small)
             } else if let pr = toMerge {
                 // Merging is the crew's job: Merge asks for it in words, as the pull request's own Merge does.
-                Button {
-                    merging = true
-                    Task { @MainActor in
-                        _ = await store.askCrew(taskId: task.id, PRView.Ask.merge(pr))
-                        merging = false
-                    }
-                } label: {
-                    Label(merging ? "Sending…" : "Merge", systemImage: "arrow.triangle.merge").font(.subheadline.weight(.semibold))
+                TapButton(chat: "pr:" + pr.id, label: "merge", height: 32, undoFill: Theme.hover, tap: {
+                    store.tap(store.prTap(pr, "merge", PRView.Ask.merge(pr)))
+                }) { look in
+                    Label("Merge", systemImage: "arrow.triangle.merge").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(look == .wait ? Theme.ink2 : Color.white)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(look == .wait ? Theme.edge : Theme.add, in: Capsule())
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.borderedProminent).tint(Theme.add).controlSize(.small)
-                .disabled(merging)
+                .fixedSize()
             }
         }
         .padding(.horizontal, 10)
@@ -476,27 +487,19 @@ struct PlainSaid: View {
 
     var body: some View {
         let task = message.fromTask.flatMap { store.task($0.id) }
-        let steps = latest && onNext != nil && task?.takesSteps == true ? CrewChat.plainSteps(task?.nextSteps) : []
+        let steps = latest && onNext != nil && task?.takesSteps == true && !store.tapWaits(TapKey.idea(message.id, "")) ? CrewChat.plainSteps(task?.nextSteps) : []
         VStack(alignment: .leading, spacing: 6) {
             ReplyText(text: message.text, at: message.at, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
             if !steps.isEmpty, let onNext {
                 FlowRow(spacing: 8) {
-                    // One on its way (AppStore.pick): it carries a spinner and none takes another tap.
-                    let going = quoteKey.flatMap { store.picking(in: $0) }
                     ForEach(steps, id: \.label) { s in
-                        Button { onNext(s.label) } label: {
-                            HStack(spacing: 8) {
-                                Text(s.label)
-                                if going == s.label { ProgressView().controlSize(.small).tint(Theme.ink) }
-                            }
-                            .font(.subheadline).padding(.horizontal, 13).padding(.vertical, 7)
-                            .background(Theme.raised, in: Capsule())
+                    TapButton(chat: quoteKey ?? "", label: s.label, height: 34, tap: { onNext(s.label) }) { look in
+                        Text(s.label).font(.subheadline)
+                            .foregroundStyle(look == .wait ? Theme.ink2 : look == .fill ? Theme.onInk : Theme.ink)
+                            .padding(.horizontal, 13).padding(.vertical, 7)
+                            .background(look == .wait ? Theme.edge : look == .fill ? Theme.ink : Theme.raised, in: Capsule())
                             .contentShape(Capsule())
-                        }
-                        .buttonStyle(CardPress(radius: 18))
-                        .disabled(going != nil)
-                        .opacity(going == nil || going == s.label ? 1 : 0.45)
-                        .accessibilityValue(going == s.label ? "Sending" : "")
+                    }
                     }
                 }
             }

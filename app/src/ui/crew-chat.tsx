@@ -8,10 +8,13 @@ import { prLabel, taskPrs } from './task-prs';
 import { onMenu } from './menu';
 import { api } from './api';
 import { Badge, Icon, JobMark, PrDot, PrWords, StatusIcon, Text } from './ui';
-import { mergeAsk, mergeable, sendToTask } from './job';
+import { mergeable } from './job';
+import { lastOfYours, mergeTap } from './offers';
+import { TapButton, type Tap } from './tap';
+import { IdeaRow } from './task-cards';
 import { setReplyTo, useReplyTo } from './job-state';
 import { openPrWorkspace } from './pr-workspace';
-import { toast } from './menu';
+
 import { CardMeta, QuestionBody, taskMenu, useMinute } from './views';
 import { OverlapLine } from './copy-ui';
 import { taskNew } from '../shared/unread';
@@ -19,7 +22,7 @@ import { replyText } from '../shared/reply-text';
 import { pausedUntil, shimmerTitle } from '../shared/task-meta';
 import { stepLine } from './workflows';
 import { timeOf } from '../shared/format';
-import { takesSteps } from '../shared/next-steps';
+import { takesSteps, tapKey } from '../shared/next-steps';
 import { prStatus } from '../shared/pr-status';
 import { digestLine, lastSaid, runSaid, updatesTitle } from '../shared/crew-chat';
 
@@ -65,7 +68,7 @@ function RowPr({ ctx, t }: { ctx: Ctx; t: Task }) {
   const stop = (f: () => void) => (e: MouseEvent) => (e.stopPropagation(), f());
   const changes = stop(() => (ctx.openTask(t.id), openPrWorkspace('task:' + t.id)));
   const no = (p: PullRequest) => (p.number ? '#' + p.number : p.folderName);
-  if (toMerge) return <button type="button" className="btn small primary" onClick={stop(() => void sendToTask(ctx, t, mergeAsk(toMerge)).then((ok) => ok && toast('Asked the crew to merge')))} data-tip={'Merge ' + prLabel(toMerge)}><Icon name="merged" size={13} />Merge {no(toMerge)}</button>;
+  if (toMerge) return <TapButton tap={mergeTap(t, toMerge, 'Asked the crew to merge')} className="btn small primary" tip={'Merge ' + prLabel(toMerge)}><Icon name="merged" size={13} />Merge {no(toMerge)}</TapButton>;
   if (pr) return <button type="button" className="btn small wrow-pr" onClick={changes} data-tip={`${prLabel(pr)} · ${prStatus(pr)}. Show the changes`}><PrDot pr={pr} />{no(pr)}<PrWords pr={pr} /></button>;
   if (changed > 0) return <button type="button" className="btn small wrow-pr" onClick={changes} data-tip="Show the changes">{plural(changed, 'file')}</button>;
   return null;
@@ -157,7 +160,10 @@ export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink, 
   const t = ctx.snap.tasks.find((x) => x.id === m.fromTask!.id);
   const ask = m.news!.kind === 'ask';
   const steps = !ask && latest && t && takesSteps(t) ? t.nextSteps || [] : [];
-  const send = (text: string) => t && void ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }));
+  const tap = (label: string): Tap => {
+    const key = tapKey.step(t!.id, lastOfYours(taskMessages(ctx.snap.messages, t!.id)), label);
+    return { chat: 'away:' + t!.id, key, label, text: label, away: 'Sent to ' + t!.title, run: () => api('POST', `/api/tasks/${t!.id}/messages`, { text: label, idempotencyKey: key }) };
+  };
   const title = t?.title || m.fromTask!.title;
   const openIt = () => t && ctx.openTask(t.id);
   // A plain chat has no task to open: the question is asked right here, under a quiet label.
@@ -192,9 +198,7 @@ export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink, 
         )}
       </div>
       {steps.length > 0 && (
-        <div className="next news-next">
-          {steps.map((s) => <button key={s.label} type="button" onClick={() => send(s.label)} data-tip={s.line}>{s.label}</button>)}
-        </div>
+        <IdeaRow className="news-next" steps={steps} tap={tap} />
       )}
     </div>
   );

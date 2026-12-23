@@ -656,6 +656,8 @@ export interface TaskReport {
 export interface Message {
   id: string;
   projectId: string;
+  /** The key it was sent with (a tapped suggestion's, or a phone's retry), so the same one is never taken twice. */
+  idempotencyKey?: string;
   /** Empty for the lead chat. */
   taskId?: string;
   role: 'user' | 'assistant' | 'system' | 'card' | 'run' | 'image' | 'form' | 'artifact' | 'memory' | 'routine' | 'data' | 'access' | 'talk';

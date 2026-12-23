@@ -225,13 +225,13 @@ export class GroupOrchestrator {
   }
 
   /** You wrote in a thread: to the bots you @mentioned, straight to the one bot working on it, or to the coordinator. */
-  postInThread(threadId: string, text: string, attachments?: unknown, models?: unknown): Message {
+  postInThread(threadId: string, text: string, attachments?: unknown, models?: unknown, key?: string): Message {
     const th = this.thread(threadId);
     const g = this.group(th.groupId);
     const files = this.h.files.resolve(g.id, attachments);
     const words = String(text || '').trim() || (files.length ? filesLine(files) : '');
     if (!words) throw new HttpError(400, 'Type a message first');
-    const msg = this.h.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'user', text: words, ...attachedTo(files) });
+    const msg = this.h.addMessage({ projectId: g.id, groupId: g.id, threadId: th.id, role: 'user', text: words, ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
     th.stopped = false;
     th.seenAt = Date.now();
     this.touchThread(g, th, 'You: ' + words);

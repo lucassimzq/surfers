@@ -1000,6 +1000,94 @@ final class AppStore {
         }
     }
 
+    // MARK: Offers you tap (TapButton.swift)
+
+    private var tapHold = TapHold()
+    @ObservationIgnored private var tapsWaiting: [String: Tap] = [:]
+    /// Where the pressed button of a chat is on the screen, for its message to slide in from.
+    @ObservationIgnored var tapFrame: [String: CGRect] = [:]
+    /// The rows of `sending` that came from a tap, with where the button was.
+    private(set) var tapRows: [String: CGRect] = [:]
+    /// Chats where a tapped message just landed: it says Sent for a moment.
+    private(set) var tapSent: Set<String> = []
+    /// What the crew was last asked about a pull request, by its id, until its task is done with it.
+    private(set) var prAsked: [String: String] = [:]
+
+    /// When this offer was pressed, while it waits out its two seconds.
+    func tapAt(_ chat: String, _ label: String) -> Date? { tapHold.at(chat, label) }
+
+    /// Presses an offer: it waits two seconds with Undo, then goes once. In place of another one of its chat that waits.
+    func tap(_ t: Tap) {
+        guard picking(in: t.chat) == nil else { return }
+        let now = Date()
+        guard tapHold.begin(t.chat, t.label, now: now) else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        tapsWaiting[t.chat] = t
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(TapHold.seconds))
+            self?.sendTap(t.chat, at: now)
+        }
+    }
+
+    /// Undo: nothing was sent.
+    func undoTap(_ chat: String) {
+        tapHold.end(chat)
+        tapsWaiting[chat] = nil
+        tapFrame[chat] = nil
+    }
+
+    /// The app is about to leave the screen: what still waits goes now, rather than when you come back.
+    func flushTaps() {
+        for (chat, h) in tapHold.held { sendTap(chat, at: h.at) }
+    }
+
+    /// An offer whose key starts like this waits in the Mac's queue or in the outbox: it stands there, so not under the reply too.
+    func tapWaits(_ key: String) -> Bool {
+        live.queued.contains { $0.idempotencyKey?.hasPrefix(key) == true } || outbox.contains { $0.id.hasPrefix(key) }
+    }
+
+    /// The id of your newest message in a task's chat ("t:" key) or a thread ("th:" key), for an offer's key.
+    func lastOfYours(in chat: String) -> String? {
+        let id = String(chat.drop { $0 != ":" }.dropFirst())
+        let thread = chat.hasPrefix("th:")
+        return snap.messages.last { $0.role == "user" && (thread ? $0.threadId == id : $0.taskId == id) }?.id
+    }
+
+    private func sendTap(_ chat: String, at: Date) {
+        guard tapHold.end(chat, at: at), let t = tapsWaiting.removeValue(forKey: chat) else { return }
+        let frame = tapFrame.removeValue(forKey: chat)
+        if t.stale?() == true {
+            notice = "That suggestion is out of date, so nothing was sent"
+            return
+        }
+        guard picks.begin(t.label, in: chat) else { return }
+        // While the crew member works it lands in the queue above the box, and one about a pull request in a chat you
+        // aren't looking at: neither shows as a message here.
+        let id = String(chat.drop { $0 != ":" }.dropFirst())
+        let busy = chat.hasPrefix("p:") ? project(id)?.leadBusy == true : chat.hasPrefix("t:") ? task(id)?.busy == true : false
+        let row = busy || chat.hasPrefix("pr:") ? nil : beginSending(t.shown ?? t.label, files: [], in: chat)
+        if let row { tapRows[row] = frame ?? .null }
+        Task { @MainActor in
+            let ok = await t.send(t.key)
+            if ok {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if chat.hasPrefix("pr:") { prAsked[id] = t.label }
+                if let row { await sent(row) } else { await load() }
+                if row != nil, !outbox.contains(where: { $0.id == t.key }) {
+                    tapSent.insert(chat)
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.6))
+                        tapSent.remove(chat)
+                    }
+                }
+            } else if let row {
+                notSent(row)
+            }
+            if let row { tapRows[row] = nil }
+            picks.end(in: chat)
+        }
+    }
+
     // MARK: Showing what you send at once
 
     /// A message on its way to the Mac, shown in its chat at once with one tick (P08). Before, it showed only after
@@ -1618,8 +1706,9 @@ final class AppStore {
     }
 
     @discardableResult
-    func reply(in thread: GroupThread, _ text: String, files: [Attachment] = [], models: [String: ModelPick] = [:]) async -> Bool {
+    func reply(in thread: GroupThread, _ text: String, files: [Attachment] = [], models: [String: ModelPick] = [:], idempotencyKey: String? = nil) async -> Bool {
         var body: [String: Any] = ["text": text, "attachments": files.map(\.json)]
+        if let idempotencyKey { body["idempotencyKey"] = idempotencyKey }
         if !models.isEmpty { body["models"] = models.mapValues(\.json) }
         return await run { try await $0.send("POST", "/api/threads/\(thread.id)/messages", body: body) }
     }

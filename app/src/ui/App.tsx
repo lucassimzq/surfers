@@ -40,6 +40,7 @@ import { leadMessages, taskMessages } from './msg-index';
 import { perList } from './per-list';
 import { keepSnap } from './snap-now';
 import { settleSends } from './pending-send';
+import { flushTaps } from './tap';
 import { focusOpenBox } from './box-focus';
 import { lazyScreen, preloadScreens } from './lazy-screen';
 import { leadScope, taskScope, useScopedCtx } from './scoped-ctx';
@@ -428,6 +429,8 @@ export function App() {
   const switchAccount = useCallback(
     (nextId: string | null) => {
       if (nextId === activeRemoteId) return;
+      // What you tapped here goes to the computer you tapped it on.
+      flushTaps();
       // Abort any hung remote proxy calls synchronously before touching React state, freeing browser connections at once.
       setActiveRemote(nextId);
       setActiveRemoteId(nextId);

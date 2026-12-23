@@ -67,11 +67,18 @@ export interface QueueHost {
 export class QueueManager {
   /** Dedup keys for client-retried sends (e.g. phone offline outbox). */
   private seenKeys = new Set<string>();
+  /** The keys kept with messages and queued prompts are read in once, so a repeat is refused after a restart too. */
+  private seenLoaded = false;
 
   constructor(private h: QueueHost) {}
 
   seenIdempotencyKey(key?: string): boolean {
     if (!key) return false;
+    if (!this.seenLoaded) {
+      this.seenLoaded = true;
+      for (const m of this.h.data.messages) if (m.idempotencyKey) this.seenKeys.add(m.idempotencyKey);
+      for (const x of this.h.data.queued || []) if (x.idempotencyKey) this.seenKeys.add(x.idempotencyKey);
+    }
     if (this.seenKeys.has(key)) return true;
     this.seenKeys.add(key);
     if (this.seenKeys.size > 500) {
@@ -118,7 +125,7 @@ export class QueueManager {
         qFiles = this.h.files.resolve(p.id, q.attachments || []);
       } catch {}
       files = files.concat(qFiles);
-      msgs.push(this.h.addMessage({ projectId: p.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles) }));
+      msgs.push(this.h.addMessage({ projectId: p.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles), ...(q.idempotencyKey ? { idempotencyKey: q.idempotencyKey } : {}) }));
     }
     const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
     this.h.touch(p, combined || files.map((f) => f.name).join(', '));
@@ -155,7 +162,7 @@ export class QueueManager {
         qFiles = this.h.files.resolve(t.projectId, q.attachments || []);
       } catch {}
       files = files.concat(qFiles);
-      msgs.push(this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles) }));
+      msgs.push(this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles), ...(q.idempotencyKey ? { idempotencyKey: q.idempotencyKey } : {}) }));
     }
     const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
     const wasDone = t.status === 'done';
@@ -174,22 +181,22 @@ export class QueueManager {
     return true;
   }
 
-  interjectLead(p: Project, text: string, files: AttachedFile[]) {
+  interjectLead(p: Project, text: string, files: AttachedFile[], key?: string) {
     this.h.halt('lead:' + p.id, 'interjected');
     this.h.touch(p, text || files.map((f) => f.name).join(', '));
     this.h.queueLead(p, async () => {
-      const msg = this.h.addMessage({ projectId: p.id, role: 'user', text, delivery: 'queued', ...attachedTo(files) });
+      const msg = this.h.addMessage({ projectId: p.id, role: 'user', text, delivery: 'queued', ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
       await this.h.leadTurn(p, `[The owner interjected while you were working:]\n${text}${attachmentNote(files)}`, files, undefined, [msg]);
     });
   }
 
-  interjectTask(t: Task, text: string, files: AttachedFile[]) {
+  interjectTask(t: Task, text: string, files: AttachedFile[], key?: string) {
     this.h.halt(t.id, 'interjected');
     t.question = undefined;
     t.status = 'working';
     this.h.store.changed();
     this.h.queueTurn(t, async () => {
-      const msg = this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text, delivery: 'queued', ...attachedTo(files) });
+      const msg = this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text, delivery: 'queued', ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
       await this.h.taskTurn(t, `[The owner interjected while you were working:]\n${text}${attachmentNote(files)}`, files, [msg]);
     });
   }
@@ -205,9 +212,11 @@ export class QueueManager {
   }
 
   cancelQueued(id: string): { ok: true } {
-    const before = (this.h.data.queued || []).length;
+    const q = (this.h.data.queued || []).find((x) => x.id === id);
+    if (!q) throw new HttpError(404, 'No such queued message');
     this.h.data.queued = (this.h.data.queued || []).filter((x) => x.id !== id);
-    if (this.h.data.queued.length === before) throw new HttpError(404, 'No such queued message');
+    // Taken out before it went: a suggestion can be tapped again.
+    if (q.idempotencyKey) this.seenKeys.delete(q.idempotencyKey);
     this.h.store.changed();
     return { ok: true };
   }
@@ -218,12 +227,14 @@ export class QueueManager {
     if (!q) throw new HttpError(404, 'No such queued message');
     this.h.data.queued = (this.h.data.queued || []).filter((x) => x.id !== id);
     this.h.store.changed();
+    // It goes through sendTask or sendLead again, which would refuse its own key.
+    if (q.idempotencyKey) this.seenKeys.delete(q.idempotencyKey);
     if (q.taskId) {
       const t = this.h.store.task(q.taskId);
-      this.h.sendTask(t.id, q.text, undefined, q.attachments, { mode: 'interrupt' });
+      this.h.sendTask(t.id, q.text, undefined, q.attachments, { mode: 'interrupt', idempotencyKey: q.idempotencyKey });
     } else {
       const p = this.h.store.project(q.projectId);
-      this.h.sendLead(p.id, q.text, q.attachments, { mode: 'interrupt' });
+      this.h.sendLead(p.id, q.text, q.attachments, { mode: 'interrupt', idempotencyKey: q.idempotencyKey });
     }
     return { ok: true };
   }

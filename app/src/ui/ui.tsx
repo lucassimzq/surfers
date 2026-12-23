@@ -20,6 +20,8 @@ import { docUrlTransform, isAnchorLink, isFileLink, isMailtoLink, isWebLink, mar
 import { colourCode } from './review-colour';
 import { prPillTone, prStatus, prTone } from '../shared/pr-status';
 import { LUCIDE } from './lucide';
+import { TapLand, Undo, fillStyle, pressTap, useHeld, type Tap } from './tap';
+import { usePendingList } from './pending-send';
 import { SHOW_IN_FINDER } from './platform';
 import { endLook, pausedUntil } from '../shared/task-meta';
 export { prOfLink, shortLink };
@@ -468,8 +470,8 @@ type TextProps = {
   reply?: boolean;
   /** Where this reply's choice card stands (choiceState). Left out, the card shows but can't be tapped. */
   choice?: ChoiceState;
-  /** Sends the option tapped on an open choice card, as if typed. */
-  onChoose?: (text: string) => void;
+  /** What an option tapped on an open choice card sends, as if typed (tap.tsx). */
+  onChoose?: (label: string) => Tap;
   /** A document (a Markdown artifact or file): coloured code blocks with a copy button, and pictures (data: ones too) that step aside when they can't load. */
   doc?: boolean;
   /** A link with no scheme (another file next to this one, in the file viewer). */
@@ -719,7 +721,7 @@ const PicksCtx = createContext<{ by: (string | undefined)[]; set: (index: number
  * button under the last card sends every pick in one message (picksText), so no card locks another.
  * Once you've said anything after the reply, the option you sent keeps a check and the rest dim.
  */
-function ChoiceCard({ question, choices, state, onChoose, index, questions }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (text: string) => void; index: number; questions: string[] }) {
+function ChoiceCard({ question, choices, state, onChoose, index, questions }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (label: string) => Tap; index: number; questions: string[] }) {
   const { by, set } = useContext(PicksCtx);
   const open = state?.kind === 'open' && !!onChoose;
   const many = questions.length > 1;
@@ -728,18 +730,27 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions }: { 
   const picked = sent >= 0 ? sent : held;
   const last = index === questions.length - 1;
   const count = questions.reduce((n, _, i) => n + (by[i] ? 1 : 0), 0);
+  // The option waiting out its two seconds, or on its way, by its text: it stays bright and the others dim.
+  const offered = open ? onChoose!('') : undefined;
+  const wait = useHeld(offered?.chat || '');
+  const waits = wait && wait.tap.key === offered?.key ? wait : undefined;
+  const sending = usePendingList().find((p) => offered && p.chat === offered.chat && p.key === offered.key);
+  const going = !!sending;
   const tap = (c: Choice, i: number) => {
-    if (!many) return onChoose?.(choiceText(c));
+    if (!onChoose) return;
+    if (!many) return pressTap(onChoose(choiceText(c)));
     set(index, i === held ? undefined : choiceText(c));
   };
   return (
     <>
-      <nav className={'choose choose-lite' + (open ? ' open' : '')} aria-label={question}>
+      <nav className={'choose choose-lite' + (open ? ' open' : '') + (going ? ' going' : '')} aria-label={question}>
         <div className="choose-q">{open && !(many && held >= 0) && <span className="dot" aria-label="Needs you" />}{question}</div>
         {choices.map((c, i) => {
           const key = c.key || String.fromCharCode(65 + i);
+          const isHeld = !many && waits?.tap.label === choiceText(c);
           return (
-            <button key={i} type="button" className={'choice' + (i === picked ? ' picked' : '')} disabled={!open} aria-pressed={open && many ? i === held : undefined} onClick={() => tap(c, i)}>
+            <div key={i} className="choice-row">
+            <button type="button" className={'choice' + (i === picked || sending?.label === choiceText(c) ? ' picked' : '') + (isHeld ? ' tap-held' : '')} disabled={!open || going} data-tap={open && !many ? onChoose!('').key + '\n' + choiceText(c) : undefined} aria-pressed={open && many ? i === held : undefined} onClick={() => tap(c, i)}>
               <span className="choice-key" aria-hidden="true">{key}</span>
               <span className="choice-body">
                 <span className="choice-top">
@@ -749,7 +760,10 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions }: { 
                 </span>
                 {c.line && <span className="choice-line">{c.line}</span>}
               </span>
+              {isHeld && <span className="tap-fill tone" aria-hidden="true" style={fillStyle(waits!.at)} />}
             </button>
+            {isHeld && <Undo chat={waits!.tap.chat} at={waits!.at} className="small in-choice" />}
+            </div>
           );
         })}
         {/* A card that can't be answered any more says why, so greyed options don't look broken. */}
@@ -760,8 +774,8 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions }: { 
       {open && many && last && count > 0 && (
         <div className="choose-send">
           <span className="choose-count">{count === questions.length ? `All ${count} picked` : `${count} of ${questions.length} picked`}</span>
-          <button type="button" className="choose-go" onClick={() => onChoose?.(picksText(questions, by))}>
-            Send {count === 1 ? 'answer' : 'answers'}
+          <button type="button" className="choose-go" disabled={going} onClick={() => onChoose && pressTap(onChoose(picksText(questions, by)), true)}>
+            {going ? 'Sending…' : count === 1 ? 'Send answer' : 'Send answers'}
           </button>
         </div>
       )}
@@ -1615,6 +1629,7 @@ export function QueueTray({
         const tag = tagOf(q);
         return (
           <div key={q.id} className="qitem">
+            <TapLand k={q.idempotencyKey} />
             <span className="qitem-ic" title={tag || 'Queued. The agent hasn’t read this yet'}>
               <Icon name={q.kind === 'scheduled' || q.kind === 'after_task' ? 'clock' : 'tick'} size={13} sw={1.9} />
             </span>

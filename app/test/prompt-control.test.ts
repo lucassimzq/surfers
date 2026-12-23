@@ -251,6 +251,30 @@ describe('prompt control: queue, interject, stop, delivery state, and bug fixes'
     expect(st.messages.filter((m: any) => m.role === 'user' && m.text === 'Hello once')).toHaveLength(1);
   });
 
+  it('refuses the same suggestion after a restart, and takes it again once its queued copy is cancelled', async () => {
+    const p = await api('POST', '/api/projects', { name: 'P' });
+    const send = (key: string) => api('POST', `/api/projects/${p.id}/messages`, { text: 'Take screenshots', idempotencyKey: key });
+    const mine = async () => (await api('GET', '/api/state')).messages.filter((m: any) => m.role === 'user' && m.text === 'Take screenshots');
+    await send('next:m1:Take screenshots');
+    await app.orch.idle();
+    // What a restart leaves: the saved messages, and nothing in memory.
+    const queues = (app.orch as any).queues;
+    queues.seenKeys.clear();
+    queues.seenLoaded = false;
+    await send('next:m1:Take screenshots');
+    await app.orch.idle();
+    expect(await mine()).toHaveLength(1);
+
+    const q = queues.enqueuePrompt({ projectId: p.id, text: 'Take screenshots', kind: 'paused', idempotencyKey: 'next:m2:Take screenshots' });
+    queues.seenKeys.add('next:m2:Take screenshots');
+    await send('next:m2:Take screenshots');
+    expect(await mine()).toHaveLength(1);
+    await api('DELETE', `/api/queued/${q.id}`);
+    await send('next:m2:Take screenshots');
+    await app.orch.idle();
+    expect(await mine()).toHaveLength(2);
+  });
+
   it('recognizes all 5 agent CLI command names in AgentProcesses and exposes queue routes to phones', () => {
     expect(isAgentCommand('/usr/local/bin/claude -p --output-format stream-json')).toBe(true);
     expect(isAgentCommand('/Users/me/.ao/codex app-server')).toBe(true);
