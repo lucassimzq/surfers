@@ -195,8 +195,7 @@ struct HomeView: View {
             root()
                 .screenBackground()
                 .toolbar {
-                    // Our own glass circle, the same size as +'s: the toolbar's own glass hugged the face as a wide capsule.
-                    ToolbarItem(placement: .topBarLeading) { youMenu }.ownBackground()
+                    ToolbarItem(placement: .topBarLeading) { youMenu }
                     ToolbarItem(placement: .topBarTrailing) {
                         // Always opens: out of reach, or with nobody to group yet, its rows say why they wait. Greyed
                         // out with no word, it looked broken.
@@ -207,7 +206,7 @@ struct HomeView: View {
                                 Section(HomeWords.needsDesktop(store.macName, connecting: store.reach == .connecting)) { newRows(live: false) }
                             }
                         } label: {
-                            CentredSymbol("plus", size: 17, weight: .semibold)
+                            CentredSymbol("plus", size: 20, weight: .semibold)
                         }
                         .tint(Theme.ink)
                         .accessibilityLabel("New")
@@ -1096,11 +1095,20 @@ struct YouFace: View {
     let reach: AppStore.Reach
 
     var body: some View {
-        Drawing(reach: reach)
-            .frame(width: Self.circle, height: Self.circle)
-            .modifier(GlassCircle())
-            .contentShape(Circle())
-            .accessibilityHidden(true)
+        Group {
+            if #available(iOS 26, *) {
+                // The toolbar's own glass, as round and as far from the edge as +'s on every phone: it fits its circle to
+                // an icon-sized item, and the face draws past that. At its full size the glass was a wide capsule; with
+                // glass of our own it sat 14pt too far in.
+                Drawing(reach: reach).frame(width: 20, height: 20)
+            } else {
+                Drawing(reach: reach)
+                    .frame(width: Self.circle, height: Self.circle)
+                    .modifier(GlassCircle())
+                    .contentShape(Circle())
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     /// The cat and its dot, in one Canvas. `dot: false` only for the test that checks the face is centred.

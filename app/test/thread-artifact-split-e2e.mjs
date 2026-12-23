@@ -9,6 +9,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { testPort } from './test-port.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -23,7 +24,7 @@ fs.writeFileSync(path.join(dir, 'README.md'), '# x\n');
 g('add', '.');
 g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
 
-const port = 7400 + Math.floor(Math.random() * 350);
+const port = testPort(7400, 350);
 const env = {
   ...process.env,
   SURFERS_ENGINE: 'fake',

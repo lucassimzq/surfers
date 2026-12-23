@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -18,7 +19,7 @@ const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots,
 const dir = path.join(root, 'kl'); fs.mkdirSync(dir);
 const g = (...a) => execFileSync('git', a, { cwd: dir });
 g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
-const port = 7600 + Math.floor(Math.random() * 300);
+const port = testPort(7600, 300);
 const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1' };
 delete env.SURFERS_PARENT_PIPE; // set when an agent of the app runs this; the server would quit at once
 delete env.AO_PARENT_PIPE;
@@ -47,6 +48,10 @@ try {
   await openUsage();
   await page.keyboard.press('Escape');
   await settings.waitFor({ state: 'detached' });
+
+  // The new crew member is on disk (that takes up to 5 seconds), or the server would come back without it.
+  const saved = () => { try { return JSON.parse(fs.readFileSync(path.join(root, 'data', 'state.json'), 'utf8')).projects.some((p) => p.name === 'KL'); } catch { return false; } };
+  for (let i = 0; !saved(); i++) { assert.ok(i < 200, 'the crew member is saved'); await new Promise((r) => setTimeout(r, 100)); }
 
   // The server is killed outright, the way Force Quit does it: no goodbye, the port just stops answering.
   server.kill('SIGKILL');
@@ -82,6 +87,9 @@ try {
   await box.fill('hello again');
   await box.press('Enter');
   await page.getByText('hello again').first().waitFor({ timeout: 15_000 });
+  // It reached the server that came back, not only the window.
+  const got = async () => (await (await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'x-surfers-token': 'e2e' } })).json()).messages.some((m) => m.text === 'hello again');
+  for (let i = 0; !(await got()); i++) { assert.ok(i < 100, 'the message reached the server'); await new Promise((r) => setTimeout(r, 100)); }
   console.log(`ok: server down says so clearly and recovers (${engine}); screenshots in ${shots}`);
 } catch (e) {
   await browser.contexts()[0]?.pages()[0]?.screenshot({ path: path.join(shots, 'failed.png') }).catch(() => {});

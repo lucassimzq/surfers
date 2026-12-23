@@ -79,7 +79,7 @@ struct ProjectView: View {
                             }
                         }
                     } label: {
-                        CentredSymbol("ellipsis.circle", size: 17)
+                        MoreIcon()
                     }
                     .accessibilityLabel("More")
                 }
@@ -370,7 +370,7 @@ struct Memory: View {
                             Button("Copy", systemImage: "doc.on.doc") { store.copy(note.text) }
                             Button("Delete", systemImage: "trash", role: .destructive) { deleting = note }
                         } label: {
-                            Image(systemName: "ellipsis").foregroundStyle(Theme.ink3).frame(width: 30, height: 24)
+                            CentredSymbol("ellipsis", size: 17).foregroundStyle(Theme.ink3).frame(width: 30, height: 24)
                                 .frame(width: Theme.hit, height: Theme.hit)
                                 .contentShape(Rectangle())
                                 .padding(-10)

@@ -16,7 +16,7 @@
 | **CI ok** | Linux | always | passes when every job above passed or was skipped |
 
 Require only **CI ok** on main (see setup below), so the folder-only jobs never block a merge when they're skipped.
-On your Mac the same checks are `make check`, `make app` and `make ios-test`.
+On your Mac the same checks are `make check`, `make app` and `make ios-test`. `make check` also runs the browser tests for the screens you changed; every browser test runs each night on GitHub (`browser-tests.yml`), not on pull requests.
 
 ## Putting out a release
 

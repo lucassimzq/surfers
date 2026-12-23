@@ -12,7 +12,10 @@ let other = '';
 const { page, errors, stop, sc, call, grow, stats, pid } = await longChat({
   pairs: 260,
   before: async (page, port) => {
-    other = (await (await fetch(`http://127.0.0.1:${port}/api/projects`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' }, body: JSON.stringify({ name: 'Other', kind: 'bot', folders: [] }) })).json()).id;
+    // The same repo as KL, so both sit under Projects in the sidebar.
+    const headers = { 'content-type': 'application/json', 'x-surfers-token': 'e2e' };
+    const repo = (await (await fetch(`http://127.0.0.1:${port}/api/state`, { headers })).json()).projects[0].folders[0].path;
+    other = (await (await fetch(`http://127.0.0.1:${port}/api/projects`, { method: 'POST', headers, body: JSON.stringify({ name: 'Other', kind: 'bot', folders: [repo] }) })).json()).id;
     await page.addInitScript(() => {
       window.__frames = 0; window.__keys = [];
       const tick = () => { window.__frames++; requestAnimationFrame(tick); };

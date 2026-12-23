@@ -9,6 +9,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { testPort } from './test-port.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const root = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'surfers-tip-'));
@@ -19,7 +20,7 @@ const dir = path.join(root, 'tips'); fs.mkdirSync(dir);
 const g = (...a) => execFileSync('git', a, { cwd: dir });
 g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
 const problems = [];
-const port = 5300 + Math.floor(Math.random() * 400);
+const port = testPort(5300, 400);
 const env = {
   ...process.env,
   SURFERS_ENGINE: 'fake',

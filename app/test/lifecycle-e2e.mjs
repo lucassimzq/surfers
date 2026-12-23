@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-life-'));
@@ -12,7 +13,7 @@ const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots,
 const dir = path.join(root, 'slowjar'); fs.mkdirSync(dir);
 const g = (...a) => execFileSync('git', a, { cwd: dir });
 g('init','-q','-b','main'); fs.writeFileSync(path.join(dir,'README.md'),'# x\n'); g('add','.'); g('-c','user.name=t','-c','user.email=t@t','commit','-q','-m','init');
-const port = 7400 + Math.floor(Math.random()*400);
+const port = testPort(7400, 400);
 const env = { ...process.env, SURFERS_ENGINE:'fake', SURFERS_DATA_DIR: path.join(root,'data'), SURFERS_PORT:String(port), SURFERS_TOKEN:'e2e', SURFERS_FILE_SECRETS:'1' };
 delete env.SURFERS_PARENT_PIPE; // inherited from a running app, it would make the server quit at once
 const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env, stdio:['ignore','pipe','inherit'] });

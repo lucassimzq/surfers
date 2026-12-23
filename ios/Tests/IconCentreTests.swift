@@ -113,6 +113,10 @@ final class IconCentreTests: XCTestCase {
                                    name: "\(u.name)-\(Int(u.size))-in-\(Int(side))")
                 results.append(("\(u.name) \(u.size)pt in \(Int(side))pt (\(u.source))", m.dx, m.dy))
                 if side == 44 { o = m }
+                // The same where the symbol scale is the large one, as in a toolbar.
+                let big = try offset(CentredSymbol(u.name, size: u.size, weight: u.weight).foregroundStyle(.black).frame(width: side, height: side).imageScale(.large),
+                                     name: "\(u.name)-\(Int(u.size))-in-\(Int(side))-large")
+                results.append(("\(u.name) \(u.size)pt in \(Int(side))pt at the large scale (\(u.source))", big.dx, big.dy))
             }
             // The same symbol as a plain Image, for the before/after numbers in the log (not checked).
             let p = try offset(Image(systemName: u.name).font(.system(size: u.size, weight: u.weight)).foregroundStyle(.black).frame(width: 44, height: 44),

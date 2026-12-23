@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { measure, off } from './icon-ink.mjs';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -23,7 +24,7 @@ const repo = (name) => {
   g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
   return dir;
 };
-const port = 8500 + Math.floor(Math.random() * 300);
+const port = testPort(8500, 300);
 const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1' };
 // Set when an agent of the app runs this; the server would quit at once.
 delete env.SURFERS_PARENT_PIPE; delete env.AO_PARENT_PIPE;
@@ -135,6 +136,14 @@ try {
   near(comp.h, 42, 'the message box is 42px');
   near(send.h, 28, 'Send is S');
   near(comp.r - send.r, 7, 'Send sits 7px in from the end');
+  // Its outline is a hairline, at rest and while you type: no ring, just a slightly stronger line.
+  const outline = () => page.locator('.main .composer').first().evaluate((el) => { el.getAnimations().forEach((a) => a.finish()); return getComputedStyle(el).boxShadow.split(' inset')[0]; });
+  await page.evaluate(() => document.activeElement?.blur());
+  const rest = await outline();
+  await msg.focus();
+  const typing = await outline();
+  for (const line of [rest, typing]) assert.match(line, /0px 0px 0px 0\.5px$/, `the message box has a hairline outline: ${line}`);
+  assert.notEqual(rest, typing, 'it is a little stronger while you type');
   await page.mouse.move(900, 300);
   await wait(400);
   await onScale('project chat');

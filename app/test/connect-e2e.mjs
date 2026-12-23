@@ -13,12 +13,13 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-connect-'));
 const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots, { recursive: true });
-const port = 7600 + Math.floor(Math.random() * 300);
+const port = testPort(7600, 300);
 const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1', SURFERS_FAKE_SIGNIN_MS: '2500', SURFERS_FAKE_GEMINI: 'missing', SURFERS_FAKE_INSTALL_MS: '2500' };
 delete env.SURFERS_PARENT_PIPE; // set when an agent of the app runs this; the server would quit at once
 const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -42,12 +43,15 @@ try {
   }, sel);
   // Every sign-in request, so double starts show.
   let posts = 0;
-  let hold = 700;
+  // The server takes a moment to answer, as when Codex is slow to start: until the busy checks are done, however slow
+  // this computer is.
+  let answer = () => {};
+  let hold = new Promise((r) => (answer = r));
   let fail = '';
   await page.route('**/api/agents/*/sign-in', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
     posts++;
-    await new Promise((r) => setTimeout(r, hold)); // the server takes a moment, as when Codex is slow to start
+    await hold;
     if (fail) return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: fail }) });
     return route.continue();
   });
@@ -80,6 +84,7 @@ try {
   await shoot('connect-busy');
   await btn.click({ force: true });
   await btn.click({ force: true });
+  answer();
 
   // Then the waiting block, with Cancel and Open browser again.
   const wait = sheet.locator('[data-sign-in-wait]');
@@ -93,6 +98,7 @@ try {
 
   // 3. Connected: a green check, then it closes by itself, back on Settings with ChatGPT connected.
   await page.locator('[data-connect-sheet="codex"][data-stage="connected"]').waitFor({ timeout: 8000 });
+  const t0 = Date.now();
   assert.match(await sheet.innerText(), /ChatGPT is connected\s*Projects can run on your ChatGPT plan now\.\s*Done/);
   const [mark, add] = await page.evaluate(() => {
     const probe = document.createElement('i'); probe.style.color = 'var(--add)'; document.body.append(probe);
@@ -101,7 +107,6 @@ try {
   });
   assert.equal(mark, add, 'the check is in --add');
   await shoot('connect-done');
-  const t0 = Date.now();
   await sheet.waitFor({ state: 'detached', timeout: 5000 });
   const took = Date.now() - t0;
   assert.ok(took > 1500, `closed by itself after about 2.5 s (${took} ms)`);
@@ -113,7 +118,7 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('surfers-agents')));
   await row.getByRole('button', { name: 'Use my plan' }).click();
   fail = 'Codex couldn’t start: it quit before opening your browser.';
-  hold = 200;
+  hold = new Promise((r) => setTimeout(r, 200));
   await btn.click();
   const err = sheet.locator('[data-sign-in-error]');
   await err.waitFor();
@@ -172,8 +177,10 @@ try {
   assert.equal(await asheet.locator('[data-plan-risk]').count(), 0, 'no plan note for Antigravity');
   await shoot('agy-choose');
   const before = posts;
+  hold = new Promise((r) => (answer = r));
   await asheet.getByRole('button', { name: 'Sign in with Google' }).click();
   await asheet.getByText('Opening your browser…').waitFor();
+  answer();
   await asheet.getByText('Finish signing in, in your browser').first().waitFor();
   await shoot('agy-waiting');
   await asheet.getByText('Antigravity is connected').waitFor({ timeout: 8000 });

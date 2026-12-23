@@ -291,7 +291,7 @@ struct ThreadScreen: View, Equatable {
                     }
                     Button("Group settings", systemImage: "gearshape") { settings = true }
                 } label: {
-                    CentredSymbol("ellipsis.circle", size: 17)
+                    MoreIcon()
                 }
                 .accessibilityLabel("More")
             }

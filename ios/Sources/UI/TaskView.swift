@@ -330,7 +330,7 @@ struct TaskView: View {
             Button("Delete task", systemImage: "trash", role: .destructive) { asking = true }
                 .disabled(repoBusy != nil)
         } label: {
-            CentredSymbol("ellipsis.circle", size: 17)
+            MoreIcon()
         }
         .accessibilityLabel("More")
     }
@@ -596,7 +596,8 @@ struct BackToLead: View {
         Button(action: back) {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left").font(.body.weight(.semibold))
-                if let project { ProjectAvatar(project: project, size: 24) }
+                // The arrow has air of its own on the right: 4pt less, so the face sits as far from it as from the count.
+                if let project { ProjectAvatar(project: project, size: 24).padding(.leading, -4) }
                 // What's new elsewhere in the project, after the face and not on top of it. One mark, so the title
                 // keeps its room: the count, or the yellow dot when nothing is new but another task needs you.
                 if count > 0 { UnreadBadge(count: count) } else if needs { NeedsDot() }

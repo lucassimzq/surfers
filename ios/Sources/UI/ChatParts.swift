@@ -1707,8 +1707,7 @@ struct QueueTray: View {
 /// Remove on a row of the queue tray: a small x with a full 44pt to the finger, kept clear of the row's other button.
 private struct TrayRemove: View {
     var body: some View {
-        Image(systemName: "xmark")
-            .font(.caption.weight(.semibold))
+        CentredSymbol("xmark", size: 12, weight: .semibold)
             .foregroundStyle(Theme.ink3)
             .frame(width: 28, height: 28)
             .frame(width: Theme.hit, height: Theme.hit)
@@ -2117,7 +2116,7 @@ struct RoundIcon: View {
         case "stop.fill":
             RoundedRectangle(cornerRadius: 2.5, style: .continuous).frame(width: 10, height: 10)
         case "arrow.up":
-            UpArrow().stroke(style: line).frame(width: 10, height: 12)
+            SendArrow()
         case "plus":
             PlusMark().stroke(style: line).frame(width: 12, height: 12)
         case "progress":
@@ -2126,6 +2125,13 @@ struct RoundIcon: View {
         default:
             CentredSymbol(systemName, size: 13, weight: .bold) // symbols: xmark, mic
         }
+    }
+}
+
+/// Send's arrow, wherever there is a Send button.
+struct SendArrow: View {
+    var body: some View {
+        UpArrow().stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)).frame(width: 10, height: 12)
     }
 }
 
