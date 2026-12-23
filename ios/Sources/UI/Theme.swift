@@ -361,20 +361,21 @@ struct UnreadBadge: View {
 
 
 extension View {
-    /// A bar button's face where the app draws its own bar (the artifact screen): a 38pt glass circle in a 44pt tap
-    /// area, like the system's back and ⋯ buttons on every other screen. Plain glass, so the button keeps the touch.
-    @ViewBuilder func barCircle() -> some View {
-        if #available(iOS 26, *) {
-            frame(width: 38, height: 38)
-                .glassEffect(.regular, in: Circle())
-                .frame(width: Theme.hit, height: Theme.hit)
-                .contentShape(Rectangle())
-        } else {
-            frame(width: 38, height: 38)
-                .background(Theme.raised, in: Circle())
-                .frame(width: Theme.hit, height: Theme.hit)
-                .contentShape(Rectangle())
+    /// A bar button's face where the app draws its own bar (the artifact screen): a glass circle as big as the system's
+    /// back and ⋯ circles on every other screen (44pt). Plain glass, so the button keeps the touch. `fill` instead of
+    /// the glass for a button that is on.
+    @ViewBuilder func barCircle(_ size: CGFloat = Theme.hit, fill: Color? = nil) -> some View {
+        Group {
+            if let fill {
+                frame(width: size, height: size).background(fill, in: Circle())
+            } else if #available(iOS 26, *) {
+                frame(width: size, height: size).glassEffect(.regular, in: Circle())
+            } else {
+                frame(width: size, height: size).background(Theme.raised, in: Circle())
+            }
         }
+        .frame(width: Theme.hit, height: Theme.hit)
+        .contentShape(Rectangle())
     }
 
     /// Bars and pills around a chat stop growing at the first accessibility size: past it the title pill showed a

@@ -7,6 +7,10 @@ import UIKit
 /// chevrons, the pin, the ellipsis circle and the play triangle all came out up to a point off in their round
 /// buttons. CentredSymbol measures what SwiftUI really draws (InkCentre) and moves it by the difference.
 /// Tests/IconCentreTests finds every CentredSymbol in Sources and checks its ink is centred at 3x.
+///
+/// The symbol scale is pinned: a toolbar hands its items the large one, so the symbol drew bigger than the box it was
+/// measured in and spilled out of it, right and down (every ⋯ sat 3pt off in its glass circle). A size here is the size
+/// drawn, wherever it is. Tests/ButtonCentreTests measures the icons in a real top bar.
 struct CentredSymbol: View {
     let name: String
     var size: CGFloat
@@ -20,8 +24,26 @@ struct CentredSymbol: View {
 
     var body: some View {
         InkCentre("symbol|\(name)|\(size)|\(weight)", evenBox: true) {
-            Image(systemName: name).font(.system(size: size, weight: weight))
+            Image(systemName: name).font(.system(size: size, weight: weight)).imageScale(.medium)
         }
+    }
+}
+
+/// The ⋯ of a "More" button, the same on every screen: plain dots, since the button around it is already a circle.
+/// Drawn, not the SF Symbol: its dots landed between pixels in a toolbar, almost a pixel low. One Canvas, because iOS 27
+/// recolours separate shapes in a toolbar.
+struct MoreIcon: View {
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Canvas { ctx, box in
+            for i in [-1.0, 0, 1] {
+                ctx.fill(Path(ellipseIn: CGRect(x: box.width / 2 + i * 7 - 2, y: box.height / 2 - 2, width: 4, height: 4)), with: .color(Theme.ink))
+            }
+        }
+        .frame(width: 20, height: 20)
+        .opacity(enabled ? 1 : 0.4)
+        .accessibilityHidden(true)
     }
 }
 

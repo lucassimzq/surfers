@@ -90,7 +90,7 @@ private struct SentPicture: View {
                 .navigationTitle(name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share") }
+                    ToolbarItem(placement: .cancellationAction) { ShareLink(item: url) { CentredSymbol("square.and.arrow.up", size: 20, weight: .medium) }.accessibilityLabel("Share") }
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
         }

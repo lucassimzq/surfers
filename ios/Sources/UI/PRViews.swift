@@ -371,8 +371,9 @@ struct PRDetailView: View {
                 Button("Ask crew to close it…", systemImage: "xmark.circle") { confirmClose = true }
             }
         } label: {
-            CentredSymbol("ellipsis.circle", size: 17).accessibilityLabel("More")
+            MoreIcon()
         }
+        .accessibilityLabel("More")
         .disabled(untracking || asking != nil)
     }
 }
