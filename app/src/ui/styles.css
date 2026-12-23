@@ -30,6 +30,8 @@
   --sea: #2F8FCB;
   --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --backdrop: rgba(214, 214, 210, 0.7);
   --mask: #000; --paper: #fff;
+  /* A pressed button waiting to send (tap.tsx): a grey no resting button has. */
+  --tap-wait: #D6D6D1;
   /* Settings, Usage: one fixed colour per AI for the split bars (checked for colour-blind separation, light and dark). */
   --ai-claude: #257DE0; --ai-codex: #F47230; --ai-antigravity: #00B894; --ai-grok: #6A4CE2; --ai-gemini: #EE7FAC;
   --brand-apple: #000; --brand-apple-ink: #fff;
@@ -84,6 +86,7 @@
     --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --backdrop: rgba(4, 4, 5, 0.76);
     --ai-claude: #338CED; --ai-codex: #E76624; --ai-antigravity: #00A888; --ai-grok: #9887EF; --ai-gemini: #E24D8B;
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
+    --tap-wait: #3A3A41;
     --shadow: 0 0 0 1px var(--edge), 0 18px 44px rgba(0, 0, 0, 0.55);
     --ground: #0E0E10; /* bg */
     --sheet: #141416; /* chat sheet, as .main below */
@@ -3366,6 +3369,39 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .next-card .choice b { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .next-card .choice.rec { background: var(--ink); }
 .next-card .choice:disabled { opacity: .45; }
+
+/* Tapping an offer (tap.tsx): the pressed button goes grey at once and fills back up over two seconds, Undo beside it.
+   The fill carries the label again in its own colour and is uncovered from the left, so the words stay readable. */
+.tap-held, .btn.tap-held, .btn.tap-held:hover, .next-card .choice.tap-held, .reply .next button.tap-held, .reply .next button.tap-held:hover { position: relative; overflow: hidden; transition: none; box-shadow: none; background: var(--tap-wait); color: var(--ink2); filter: none; transform: none; cursor: default; }
+.tap-fill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: inherit; gap: inherit; padding: inherit; background: var(--ink); color: var(--on-ink); clip-path: inset(0 100% 0 0); animation: tap-fill 2s linear forwards; pointer-events: none; }
+.prw-merge > .tap-fill { background: var(--add); color: var(--paper); }
+@keyframes tap-fill { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.tap-undo, .reply .next .tap-undo { flex: none; min-height: var(--ctl-m); padding: 0 14px; border: 0; border-radius: 999px; background: var(--raised); box-shadow: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; transition: background var(--d1) var(--e-out); animation: fade var(--d1) var(--e-out); }
+.tap-undo.small, .reply .next .tap-undo { min-height: var(--ctl-s); padding: 0 12px; font-size: 13px; line-height: 18px; }
+.tap-undo:hover, .reply .next .tap-undo:hover { background: var(--hover); }
+.reply .next .tap-undo::after { content: none; }
+/* Undo is always right after the button it takes back, and that pair comes first in the row. */
+.tap-row { display: inline-flex; align-items: center; gap: var(--ctl-gap); }
+/* A choice is a whole row: a fill in tone behind its words, and Undo at its end. */
+.choose.choose-lite.open .choice.tap-held, .choose.choose-lite.open .choice.tap-held:hover { position: relative; isolation: isolate; background: var(--hover); color: var(--ink); padding-right: 84px; }
+.tap-fill.tone { z-index: -1; padding: 0; background: var(--tap-wait); border-radius: inherit; }
+.choose.choose-lite .tap-held .choice-key { background: var(--ink); color: var(--on-ink); }
+.choice-row { position: relative; display: grid; grid-template-columns: subgrid; }
+.choice-row > .choice { grid-column: 1 / -1; }
+.tap-undo.in-choice { position: absolute; right: 8px; top: calc(50% - var(--ctl-s) / 2); height: var(--ctl-s); }
+.choose.choose-lite.going .choice:not(.picked) { opacity: .42; }
+/* Under the message a tap became. Sending and Sent sit in the gap below it, so nothing in the chat moves for them. */
+.user-msg { position: relative; }
+.user-msg.pending:has(> .tap-st) > .bubble { opacity: 1; }
+.tap-st { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--ink2); white-space: nowrap; }
+.tap-st:not(.fail) { position: absolute; top: 100%; right: 4px; }
+.tap-st.wait { animation: fade var(--d2) .4s var(--e-out) backwards; }
+.tap-st.sent { animation: tap-sent 1.6s var(--e-out) forwards; }
+.tap-st.fail { gap: 6px; margin-top: 4px; font-size: 13px; }
+.tap-bad { display: inline-flex; align-items: center; gap: 5px; margin-right: 2px; color: var(--del); }
+.tap-spin { flex: none; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: run-spin .8s linear infinite; }
+@keyframes tap-sent { 0% { opacity: 0; } 12%, 85% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tap-fill { animation: none; } .tap-spin { animation: none; border-top-color: currentColor; } }
 /* Floating popovers above bottom-left Control Dock */
 .dock-pop { position: absolute; left: 0; bottom: calc(100% + 8px); width: 324px; max-width: calc(100vw - 24px); max-height: min(440px, 65vh); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--sheet); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--edge) 80%, transparent), 0 16px 40px rgba(0, 0, 0, .22); z-index: 22; overflow-y: auto; animation: rise-up var(--d2) var(--e-out); transform-origin: bottom left; }
 @media (prefers-color-scheme: dark) {

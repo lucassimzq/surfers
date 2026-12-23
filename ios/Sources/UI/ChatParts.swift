@@ -26,11 +26,12 @@ struct MessageList: View {
     /// The agent is at work: the newest progress note of the running turn shows as the working line.
     var busy = false
     /// Continue on a "the app was closed" note, when it is the last thing in the chat.
-    var onContinue: (() -> Void)?
+    var onContinue: ((String) -> Void)?
     /// Sends a follow-up the agent offered on its latest reply.
-    var onNext: ((String) -> Void)?
-    /// Sends the option tapped on the chat's open choice card (ChoiceCards.open). Left out, it goes the way onNext does.
-    var onPick: ((String) -> Void)? = nil
+    /// Taps a suggestion under a reply: its words, and the reply's id.
+    var onNext: ((String, String) -> Void)?
+    /// Taps an option on the chat's open choice card (ChoiceCards.open): its words, and the reply's id.
+    var onPick: ((String, String) -> Void)? = nil
     /// Shown after the last message, like a finished task's report.
     var footer: AnyView?
     /// Shown before the first message, like a task's workflow steps.
@@ -298,7 +299,7 @@ struct MessageList: View {
         if let crew, (rows.crew?.folded.contains(m.id) == true && crew.digest == nil) || (crew.newsFolded && crew.updates == nil) {
             EmptyView()
         } else {
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? (onPick ?? onNext) : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
             .equatable()
             .modifier(CrewGutter(face: crew != nil && m.role != "user" ? crewFace : nil, on: crew != nil && m.role != "user", head: crew?.head == true))
             .background {
@@ -641,9 +642,9 @@ struct MessageRow: View {
     let message: Message
     /// For a run: the progress notes of its turn, folded into its worked row.
     var notes: [Message] = []
-    var onNext: ((String) -> Void)?
-    var onPick: ((String) -> Void)? = nil
-    var onContinue: (() -> Void)?
+    var onNext: ((String, String) -> Void)?
+    var onPick: ((String, String) -> Void)? = nil
+    var onContinue: ((String) -> Void)?
     var quoteKey: String?
     /// Offers Reply in thread or Move to a thread (BotThreads.threadable), worked out by the chat for every row at once.
     var canThread = false
@@ -712,7 +713,7 @@ struct MessageRow: View {
         case "assistant":
             if let crew, crew.plain, CrewChat.plainSaid(message) {
                 // A plain chat: what the work said is a reply like any other, with the work's next steps under it.
-                PlainSaid(message: message, latest: crew.latestDone, onNext: onNext, onPick: onPick, quoteKey: quoteKey)
+                PlainSaid(message: message, latest: crew.latestDone, onNext: next, onPick: pick, quoteKey: quoteKey)
             } else if let crew, let lines = crew.updates {
                 // A work chat: the news since your last message, as one card.
                 UpdatesCard(lines: lines)
@@ -721,12 +722,12 @@ struct MessageRow: View {
             } else if let crew, !crew.work.isEmpty {
                 // The reply and the work it started, one row: the face in the gutter goes on it once.
                 VStack(alignment: .leading, spacing: 3) {
-                    ReplyText(text: message.text, at: message.at, steps: message.next ?? [], onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+                    ReplyText(text: message.text, at: message.at, steps: ideas, onNext: next, onPick: pick, quoteKey: quoteKey, onThread: threadAction)
                     WorkRows(ids: crew.work, asking: crew.asking, host: crew.host, plain: crew.plain)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                ReplyText(text: message.text, at: message.at, steps: message.next ?? [], onNext: onNext, onPick: onPick, quoteKey: quoteKey, onThread: threadAction)
+                ReplyText(text: message.text, at: message.at, steps: ideas, onNext: next, onPick: pick, quoteKey: quoteKey, onThread: threadAction)
             }
         case "card":
             if let crew, let ids = crew.digest {
@@ -759,7 +760,7 @@ struct MessageRow: View {
             } else if HairlineNote.shows(message) {
                 HairlineNote(text: message.text)
             } else if let onContinue {
-                ContinueLine(text: message.text, chat: quoteKey, action: onContinue)
+                ContinueLine(text: message.text, chat: quoteKey, action: { onContinue(message.id) })
             } else {
                 Text(message.text).font(.footnote).foregroundStyle(Theme.ink2)
             }
@@ -773,6 +774,7 @@ struct MessageRow: View {
 struct ContinueLine: View {
     /// What Continue sends.
     static let words = "Continue where you left off."
+    static let label = "Continue"
     @Environment(AppStore.self) private var store
     let text: String
     /// The chat's key, to see the send on its way.
@@ -780,23 +782,35 @@ struct ContinueLine: View {
     let action: () -> Void
 
     var body: some View {
-        let going = chat.flatMap { store.picking(in: $0) } == Self.words
+        let going = chat.flatMap { store.picking(in: $0) } == Self.label
         HStack(spacing: 12) {
             Text(text).font(.footnote).foregroundStyle(Theme.ink2)
-            Button(action: action) {
+            TapButton(chat: chat ?? "", label: Self.label, height: 32, tap: action) { look in
                 HStack(spacing: 6) {
                     if going { ProgressView().controlSize(.mini) }
                     Text(going ? "Continuing…" : "Continue")
                 }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(look == .wait ? Theme.ink2 : look == .fill ? Theme.onInk : Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(look == .wait ? Theme.edge : look == .fill ? Theme.ink : Theme.raised, in: Capsule())
+                .contentShape(Capsule())
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(going)
+            .fixedSize()
         }
     }
 }
 
 extension MessageRow {
+    var next: ((String) -> Void)? { onNext.map { f in { f($0, message.id) } } }
+    var pick: ((String) -> Void)? { onPick.map { f in { f($0, message.id) } } }
+    /// Its suggestions, unless one of them waits in the queue above the box: it stands there then.
+    var ideas: [NextStep] {
+        guard let steps = message.next, onNext != nil else { return [] }
+        return store.tapWaits(TapKey.idea(message.id, "")) ? [] : steps
+    }
+
     /// A message in a bot's own chat (not a task's, not a group's).
     var inBotChat: Bool { message.taskId == nil && (message.groupId ?? "").isEmpty }
 
@@ -2308,7 +2322,8 @@ struct SendingRows: View {
             let m = s.message
             switch style {
             case .chat, .feed, .thread:
-                MessageRow(message: m)
+                MessageRow(message: m).modifier(TapLand(from: store.tapRows[s.id].flatMap { $0.isNull ? nil : $0 }))
+                if store.tapRows[s.id] != nil { TapStatus(sent: false) }
             case .post:
                 VStack(alignment: .trailing, spacing: 6) {
                     if !m.text.isEmpty {
@@ -2327,6 +2342,7 @@ struct SendingRows: View {
                 .opacity(0.65)
             }
         }
+        if store.tapSent.contains(key) { TapStatus(sent: true) }
     }
 }
 

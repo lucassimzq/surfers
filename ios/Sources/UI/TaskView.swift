@@ -66,12 +66,12 @@ struct TaskView: View {
             onSwitchStalled: { a in await store.continueTask(task, on: a) },
             busy: task.busy && task.question == nil,
             // Shown at once and locked until the chat has it, like a typed message (AppStore.pick).
-            onNext: { step in
-                store.pick(step, in: "t:" + task.id) { await store.message(task: task, step) }
+            onNext: { step, id in
+                store.tap(store.taskTap(task, step, key: TapKey.idea(id, step)))
             },
             // An unanswered choice card always takes taps, with or without a Next card.
-            onPick: { pick in
-                store.pick(pick, in: "t:" + task.id) { await store.message(task: task, pick) }
+            onPick: { pick, id in
+                store.tap(store.taskTap(task, pick, key: TapKey.pick(id)))
             },
             footer: showReport ? AnyView(report(task)) : nil,
             header: AnyView(VStack(alignment: .leading, spacing: 14) {
@@ -87,8 +87,10 @@ struct TaskView: View {
                 if task.workflow != nil { TaskStepsView(task: task) { shots = $0 } }
             }),
             aboveLatestReply: checklist.isEmpty ? nil : AnyView(ChecklistCard(items: checklist)),
-            belowLatestReply: steps.isEmpty ? nil : AnyView(NextStepsCard(steps: steps) { label in
-                await store.message(task: task, label)
+            belowLatestReply: steps.isEmpty ? nil : AnyView(NextStepsCard(steps: steps, chat: "t:" + id) { label in
+                var tap = store.taskTap(task, label, key: TapKey.step(task.id, last: store.lastOfYours(in: "t:" + task.id), label))
+                tap.stale = { [store] in store.staleStep(task.id, label) }
+                store.tap(tap)
             }),
             speaker: store.index.project(task.projectId).face
         )
