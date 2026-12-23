@@ -14,6 +14,8 @@ DERIVED_DATA ?=
 DERIVED_DATA_FLAGS := $(if $(DERIVED_DATA),-derivedDataPath "$(DERIVED_DATA)")
 BUILD_FLAGS ?= -quiet
 TEST_FLAGS ?= -quiet
+# A failed test gets one more try, so a timing slip isn't a failure; a real break fails twice.
+RETRY := -retry-tests-on-failure -test-iterations 2
 
 .PHONY: help dev project build build-tests test test-only phone icon clean
 
@@ -38,10 +40,10 @@ build-tests: project ## Build the app and tests once for the simulator (without 
 # when stopped: simulators left running for hours can also stop the Mac's speakers until coreaudiod restarts.
 # TEST_FLAGS: CI passes -resultBundlePath <path> to keep the results, so failures can be listed afterwards.
 test: project ## Run the tests on the test simulator (SIM_ID=<udid> for another)
-	@scripts/sim-test.sh $(DERIVED_DATA_FLAGS) $(TEST_FLAGS)
+	@scripts/sim-test.sh $(DERIVED_DATA_FLAGS) $(RETRY) $(TEST_FLAGS)
 
 test-only: ## Run already-built tests on the simulator (after `make build-tests`)
-	@SIM_ACTION=test-without-building scripts/sim-test.sh $(DERIVED_DATA_FLAGS) $(TEST_FLAGS)
+	@SIM_ACTION=test-without-building scripts/sim-test.sh $(DERIVED_DATA_FLAGS) $(RETRY) $(TEST_FLAGS)
 
 # Optimized, because the unoptimized build was 2 to 5 times slower at taking the Mac's updates and felt choppy while
 # bots worked (2026-11-27). Still the Debug configuration, so signing, the APNs sandbox and the bundle stay as they

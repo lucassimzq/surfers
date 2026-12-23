@@ -8,13 +8,14 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { testPort } from './test-port.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const root = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'surfers-mybrowser-'));
 const shots = process.env.SHOTS || path.resolve('my-browser-shots');
 fs.mkdirSync(shots, { recursive: true });
-const PORT = 4631;
+const PORT = testPort(5800, 400);
 const TOKEN = 'mb';
 
 const env = { ...process.env, HOME: path.join(root, 'home'), SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(PORT), SURFERS_TOKEN: TOKEN, SURFERS_FILE_SECRETS: '1', SURFERS_MY_BROWSER_BIN: CHROME, SURFERS_MY_BROWSER_HEADLESS: '1' };

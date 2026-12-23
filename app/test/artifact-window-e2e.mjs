@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { testPort } from './test-port.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-artwin-'));
@@ -14,7 +15,7 @@ const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots,
 const dir = path.join(root, 'kl'); fs.mkdirSync(dir);
 const g = (...a) => execFileSync('git', a, { cwd: dir });
 g('init','-q','-b','main'); fs.writeFileSync(path.join(dir,'README.md'),'# x\n'); g('add','.'); g('-c','user.name=t','-c','user.email=t@t','commit','-q','-m','init');
-const port = 7800 + Math.floor(Math.random()*400);
+const port = testPort(7800, 400);
 const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env: { ...process.env, SURFERS_ENGINE:'fake', SURFERS_DATA_DIR: path.join(root,'data'), SURFERS_PORT:String(port), SURFERS_TOKEN:'e2e', SURFERS_FILE_SECRETS:'1' }, stdio:['ignore','pipe','inherit'] });
 await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('Open:') && r()));
 const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});

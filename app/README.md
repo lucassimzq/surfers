@@ -30,7 +30,8 @@ It pulls the branch you are on. On `main` that is the latest main. On any other 
 | `make start` | The browser version: build, run, open in your browser (no Mac app needed) |
 | `make demo` | Same, on the fake engine: no API key, no agent calls |
 | `make dev` | Hot reload while coding. Opens the browser on port 5173 |
-| `make check` | Typecheck and server tests. Run before pushing |
+| `make check` | Typecheck, unit tests, relay, design scale and the browser tests for the screens you changed, side by side. Run once before pushing |
+| `make e2e` | Only the browser tests for the screens you changed. `NAMES="pins spaces"` picks some, `LIST=1` says which and why, `ALL=1` runs every one |
 | `make clean` | Remove build output and installed packages |
 
 `make start` prints the link (`http://127.0.0.1:4317/?t=…`) in case the browser does not open. The code at the end is a per-launch password, so other web pages in your browser cannot drive the app.
@@ -186,6 +187,7 @@ Checked:
 - MCP tests (`test/mcp.test.ts`): a real local server (a tiny test server in `test/fixtures/echo-mcp.mjs`) connects and lists its tools, a broken one shows why, JSON import, https only, secrets stay out of the state, Use by and Allow/Ask/Block reach the lead and tasks, and "Allow for this task" is remembered for any tool.
 - MCP sign-in tests (`test/mcp-oauth.test.ts`) against a fake server with its own OAuth server (`test/fixtures/oauth-mcp.ts`): browser sign-in with registration and PKCE, tokens kept out of the state, agents get the relay (never the token), a token that runs out is renewed mid-run, a failed renewal turns into "Sign in again" and agents skip the server, cancel and deny, sign out, and the gallery's rules (Slack refused, Google needs a client, GitHub needs Account).
 - Phone tests (`test/relay-link.test.ts`, `test/phone-routes.test.ts`) against a stand-in relay: sealing, a phone joins only once you allow it here, sealed requests and change events, a sandbox screen streamed to the phone, a removed phone cut off at once, pushes the relay can't read, and every call the iPhone app makes is one the Mac allows.
+- Browser tests (`test/*-e2e.mjs`, the built app on the fake engine): `make e2e` runs the ones a change needs, five at a time. `test/e2e-list.mjs` says what each one covers; `test/e2e-run.mjs` runs them, tries a failed one again, and runs it on untouched main if it fails twice, so the answer is "your change broke it" or "it fails on main too". Tests known to be bad are in `test/known-bad.mjs`, each with a date to fix it by. Every test runs each night (`.github/workflows/browser-tests.yml`). Each one also has its own target, like `make pins-e2e`.
 - `make devices-e2e`: the app with real Docker. You type in the sandbox from the app, the chat opens a page there, a task downloads a PDF, opens it and copies it out.
 - `make local-models-e2e`: Image models on this Mac on the fake engine (installs are pretend). Opens Settings, AI & Usage, browses and searches, installs MiniMax H3-Image, adds a server, picks a Default, sets a project's Made by and checks the image caption in the chat.
 - `make scroll-e2e`: the sandbox's scroll and find-text tools on a real Chromium under Xvfb, with a stand-in `docker` (no Docker needed). Checks half-screen and one-screen steps, panel vs page, the position text, and that found words land mid-screen.

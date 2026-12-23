@@ -71,7 +71,8 @@ try {
   });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const sc = '[aria-label="Chat"] .scroll';
-  const open = async (name) => { await page.getByRole('button', { name: new RegExp('^' + name + '\\b') }).first().click(); await page.getByRole('heading', { name, level: 1 }).waitFor(); };
+  // Ana has a repo, so she's under Projects; Ben is under Crews.
+  const open = async (name) => { await page.locator(`.rail-btn[data-space="${name === 'Ana' ? 'projects' : 'crews'}"]`).click(); await page.getByRole('button', { name: new RegExp('^' + name + '\\b') }).first().click(); await page.getByRole('heading', { name, level: 1 }).waitFor(); };
   await open('Ana');
   // A few short replies first, so the chat has something above.
   const boxA = page.getByRole('textbox', { name: 'Message Ana' });

@@ -198,6 +198,7 @@ ${prRule(t, live)}- For web research, use WebSearch to find pages and WebFetch t
 - When you need a decision from the owner, call ask_user with a short question and two to four short options. Only call ask_form for 3+ structured answers at once (never for 1–2 quick follow-ups—just ask in chat or use [!CHOOSE]), then end your turn.
 - When the owner asks to check or follow up on something later (in N minutes, at a time, or after another task finishes), call schedule_prompt so the app runs it when due.
 - For long-running commands (test suites, builds, benchmarks), use run_background and end your turn cleanly instead of blocking; the app keeps the task Working and wakes you automatically with the exit code and output tail when the job exits. Use check_job or stop_job to inspect or stop it.
+- ${ENOUGH_TESTING}
 - ${MEMORY_RULE} Facts about the owner that later work will need count too. Do not say you cannot save to memory.
 - When you find several things of one kind for the owner, like jobs, products, articles or leads, put them in the live data store with data_write (one collection per kind, one row per thing with a status, and an id made from its link or name so a later upsert refreshes it instead of adding it twice) and show them in a tracker App. Reuse an App and collection the bot already has for that kind; build a new one only when there is none. When the brief or the owner says what happened to one (applied, bought, not interested), patch its row.
 ${artifactRule(true).slice(1)}
@@ -224,6 +225,9 @@ export const PRIVACY_RULE = process.platform === 'win32' ? PRIVACY_RULE_WIN : PR
 export function scratchRule(dir: string): string {
   return `- Put temporary files (test output, screenshots, downloads, scratch scripts) in $TMPDIR, your own scratch folder at ${dir}. Don't use ${process.platform === 'win32' ? 'the system temp folder' : '/tmp'}. Don't delete temporary files; the app clears your scratch folder when the task is done.\n`;
 }
+
+/** How much checking a task does. In 44 turns of over five minutes (December 2026), running tests took 43% of the time. */
+export const ENOUGH_TESTING = "Check what you changed, not everything. While you work, run only the tests that cover your change; at the end, run the project's full check once, and stop when it passes. If a test fails, run it once more. If it passes then, or fails without your change too, it isn't yours: say so in one line and move on, without tracing it or rerunning it to see how often it fails.";
 
 /** Every agent, whatever AI it runs on: commits and pull requests read as the owner's own work. */
 export const NO_AI_RULE = '- Commit messages and pull request text never mention AI, Claude, Codex, Gemini, Grok or any assistant: no "Generated with" line and no Co-Authored-By trailer for an AI.\n';

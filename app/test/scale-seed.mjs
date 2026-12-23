@@ -19,7 +19,8 @@ const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env, stdio: ['
 await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('Open:') && r()));
 const call = async (method, p, body) => (await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' }, body: body ? JSON.stringify(body) : undefined })).json();
 const kl = (await call('POST', '/api/projects', { name: 'KL', folders: [repo] })).id;
-const other = (await call('POST', '/api/projects', { name: 'Other', kind: 'bot', folders: [] })).id;
+// The same repo, so both sit under Projects in the sidebar.
+const other = (await call('POST', '/api/projects', { name: 'Other', kind: 'bot', folders: [repo] })).id;
 server.kill('SIGTERM');
 await new Promise((r) => server.on('exit', r));
 const file = path.join(dataDir, 'state.json');

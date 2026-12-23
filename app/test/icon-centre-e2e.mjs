@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { measure, off } from './icon-ink.mjs';
+import { testPort } from './test-port.mjs';
 const pw = createRequire(import.meta.url)('playwright');
 const engine = process.env.BROWSER || 'webkit';
 const STRICT = process.env.STRICT !== '0';
@@ -26,7 +27,7 @@ const dir = path.join(root, 'kl'); fs.mkdirSync(dir);
 const g = (...a) => execFileSync('git', a, { cwd: dir });
 g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
 
-const port = 7300 + Math.floor(Math.random() * 600);
+const port = testPort(7300, 600);
 const env = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(root, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1' };
 delete env.SURFERS_PARENT_PIPE; // set when an agent of the app runs this; the server would quit at once
 delete env.AO_PARENT_PIPE;
