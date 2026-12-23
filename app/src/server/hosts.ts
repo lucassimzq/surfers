@@ -152,7 +152,7 @@ export class GitHub implements HostApi {
       ]);
       for (const r of [runs, status]) if (r.status === 'rejected' && r.reason instanceof RateLimited) throw r.reason;
       const list = [
-        ...githubChecks(runs.status === 'fulfilled' ? runs.value?.check_runs || [] : []),
+        ...githubChecks(await this.markNoRunner(repo, runs.status === 'fulfilled' ? runs.value?.check_runs || [] : [])),
         ...githubStatuses(status.status === 'fulfilled' ? status.value?.statuses || [] : []),
       ];
       checks = rollupChecks(list);
@@ -221,6 +221,22 @@ export class GitHub implements HostApi {
       { id: pr.node_id },
     );
   }
+  /**
+   * GitHub cancels a job it finds no free machine for, which says nothing about the code. Only the job's notes tell it
+   * apart from one a person cancelled, so those are read for cancelled jobs.
+   */
+  private async markNoRunner(repo: string, runs: any[]): Promise<any[]> {
+    return Promise.all(runs.map(async (c) => {
+      if (c.conclusion !== 'cancelled' || c.app?.slug !== 'github-actions' || !c.output?.annotations_count) return c;
+      try {
+        const notes: any[] = await conditional(this.f, `${repo}/check-runs/${c.id}/annotations`, this.h(), this.hints);
+        return notes.some((n) => /not acquired by Runner/i.test(n.message || '')) ? { ...c, noRunner: true } : c;
+      } catch (e) {
+        if (e instanceof RateLimited) throw e;
+        return c;
+      }
+    }));
+  }
   /** Lighter CI-only refresh for active PR workspace polling: 2 calls (check-runs + status) instead of 7. */
   async checksOnly(fo: Folder, number: number, headSha?: string): Promise<{ checks: PrCheck[]; headSha?: string }> {
     const repo = `${this.base}/repos/${fo.owner}/${fo.repo}`;
@@ -233,7 +249,7 @@ export class GitHub implements HostApi {
     ]);
     for (const r of [runs, status]) if (r.status === 'rejected' && r.reason instanceof RateLimited) throw r.reason;
     const checks = [
-      ...githubChecks(runs.status === 'fulfilled' ? runs.value?.check_runs || [] : []),
+      ...githubChecks(await this.markNoRunner(repo, runs.status === 'fulfilled' ? runs.value?.check_runs || [] : [])),
       ...githubStatuses(status.status === 'fulfilled' ? status.value?.statuses || [] : []),
     ];
     return { checks, headSha: sha };
@@ -258,7 +274,7 @@ export class GitHub implements HostApi {
     ]);
     for (const r of [runs, status, reviews, lineNotes, talk, compare]) if (r.status === 'rejected' && r.reason instanceof RateLimited) throw r.reason;
     const ok = <T>(r: PromiseSettledResult<T>): T | undefined => (r.status === 'fulfilled' ? r.value : undefined);
-    const checks = [...githubChecks(ok(runs)?.check_runs || []), ...githubStatuses(ok(status)?.statuses || [])];
+    const checks = [...githubChecks(await this.markNoRunner(repo, ok(runs)?.check_runs || [])), ...githubStatuses(ok(status)?.statuses || [])];
     const comments = [...githubLineComments(ok(lineNotes) || []), ...githubTalk(ok(talk) || [])].sort((a, b) => a.at - b.at);
     return {
       body: pr.body || undefined,
@@ -342,7 +358,7 @@ export function githubChecks(runs: any[]): PrCheck[] {
           ? 'pass'
           : c.conclusion === 'skipped'
             ? 'skipped'
-            : c.conclusion === 'neutral' || c.conclusion === 'stale'
+            : c.conclusion === 'neutral' || c.conclusion === 'stale' || c.noRunner
               ? 'neutral'
               : 'fail';
     return {
@@ -353,7 +369,7 @@ export function githubChecks(runs: any[]): PrCheck[] {
       ...(time(c.started_at) ? { startedAt: time(c.started_at) } : {}),
       ...(c.status === 'completed' && time(c.completed_at) ? { finishedAt: time(c.completed_at) } : {}),
       ...(c.html_url || c.details_url ? { url: c.html_url || c.details_url } : {}),
-      ...(c.conclusion === 'cancelled' ? { summary: 'Cancelled' } : short(c.output?.title || c.output?.summary) ? { summary: short(c.output?.title || c.output?.summary) } : {}),
+      ...(c.noRunner ? { summary: 'Didn’t run: GitHub had no free machine' } : c.conclusion === 'cancelled' ? { summary: 'Cancelled' } : short(c.output?.title || c.output?.summary) ? { summary: short(c.output?.title || c.output?.summary) } : {}),
       ...(c.app?.slug === 'github-actions' ? { job: Number(c.id) } : {}),
     };
   });

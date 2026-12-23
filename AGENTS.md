@@ -31,7 +31,10 @@ This repo is the Surfers Mac app in `app/` (it also builds for Windows), the iPh
 - Don't run every browser test (`make e2e ALL=1`), and don't check screens your change doesn't touch. All of them run every night.
 - A failed browser test gets a second try and a comparison with main by itself. Don't rerun it to see how often it fails, and don't trace it, unless the summary says it passes on main and fails with your change.
 - "Fails on main too": add a line to `app/test/known-bad.mjs` and move on. The same goes for a test you see fail now and then.
-- Run `make ios-test` only when you changed `ios/`. A failed test there gets a second try too, and the known ones are in the same list.
+- Changed `ios/`? The pull request can't merge without a pass from `make ios-check` on its newest commit. Push first (open or update the pull request), then run it once, in the background: it builds, runs the iPhone tests and posts the result on GitHub, which "CI ok" picks up by itself. Push again and it has to run again, so do it last, after `make check` and any merge from main.
+- Don't also run `make ios-test` on that commit: it's the same tests. Use `make ios-test` only to try something before it's pushed. A failed test gets a second try, and the known ones are in the same list.
+- `make ios-check` waits its turn when another task is using the simulator. Let it wait. Never post the result by hand.
+- "iPhone (build; report only)" on GitHub can't block a merge. Red means the code doesn't compile on GitHub's older Xcode, so fix it. Cancelled means GitHub had no free Mac: leave it, don't rerun it.
 - A new browser test or screen gets a line in `app/test/e2e-list.mjs`.
 
 ## When you decide something
