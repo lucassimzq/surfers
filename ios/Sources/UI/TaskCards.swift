@@ -3,13 +3,12 @@ import SwiftUI
 // What a task's chat shows about where it got to, from the Mac: the steps the agent suggests next (Next), its
 // "Fixed and left" list, and the quiet "Reopened" line when you wrote to a Done task.
 
-/// Under the agent's latest reply: up to three next steps, each a full-width button. The recommended one is filled.
+/// Under the agent's latest reply: its next steps, each a full-width button. The first one is filled.
 /// Just the buttons, no card or label around them: they read as the reply's own offer, and the chat stays calm.
-/// Tapping sends its label as your message. Once you wrote after that reply, they go quiet, like an answered question.
+/// Tapping sends its label as your message, and they go as soon as you write or the task works again.
 @MainActor
 struct NextStepsCard: View {
     let steps: [NextStep]
-    let answered: Bool
     /// Returns whether the message went out.
     let send: (String) async -> Bool
     @State private var sending: String?
@@ -18,11 +17,11 @@ struct NextStepsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(steps, id: \.label) { step in
-                let filled = step.recommended == true && !answered
+                let filled = step.recommended == true
                 Button {
                     sending = step.label
                     Task { @MainActor in
-                        // Locked until the chat shows it went (answered): given back between the send and the new
+                        // Locked until the chat shows it went (this card goes): given back between the send and the new
                         // state, a second tap sent it again. Only a failed send gives them back at once.
                         if await send(step.label) {
                             sent += 1
@@ -57,11 +56,9 @@ struct NextStepsCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .opacity(answered ? 0.55 : 1)
-        .disabled(answered || sending != nil)
-        .onChange(of: answered) { if answered { sending = nil } }
+        .disabled(sending != nil)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(answered ? "Next, answered" : "Next")
+        .accessibilityLabel("Next")
         .sensoryFeedback(.success, trigger: sent)
     }
 }

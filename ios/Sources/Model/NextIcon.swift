@@ -6,10 +6,10 @@ import Foundation
 enum NextIcon {
     private static let table: [(String, String)] = [
         (#"^merge\b"#, "arrow.triangle.merge"),
+        (#"^(fix|repair)\b"#, "wrench.and.screwdriver"),
         (#"\b(pull request|pr)\b"#, "arrow.triangle.pull"),
         (#"\bscreenshots?\b"#, "camera"),
         (#"\btests?\b"#, "flask"),
-        (#"^(fix|repair)\b"#, "wrench.and.screwdriver"),
         (#"^(search|find|look up|research)\b"#, "magnifyingglass"),
     ]
 

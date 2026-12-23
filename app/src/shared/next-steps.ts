@@ -1,43 +1,118 @@
-// Where a task's Next card sits and whether it still takes taps. Worked out from the task and its chat alone,
-// so the Mac and the iPhone show the same (docs/phone-api.md, "Done, reopening, Fixed and left, Next").
+// Next steps: at most one step for the work's pull request, worked out from its real state, and one idea of the agent's.
+// Also where a task's Next card sits, worked out from the task and its chat alone, so the Mac and the iPhone show the
+// same (docs/phone-api.md, "Done, reopening, Fixed and left, Next").
 
-import type { Message, NextStep, Task } from './types.js';
+import type { Message, NextStep, PullRequest, Task } from './types.js';
+import { prStage } from './pr-status.js';
 
 export interface NextCardPlace {
   /** The agent reply the card goes under. Empty: at the end of the chat (the task finished without a reply). */
   replyId: string;
-  /** Takes taps: nothing came from the owner since the task finished, and it isn't working. */
-  open: boolean;
-  /** Once answered: the step whose label the owner sent, or -1. */
-  picked: number;
 }
 
-// A step the crew member sent its task reads "From <its name>: …" (older ones "From the lead: …").
-const norm = (s: string) => s.replace(/^From [^:\n]{1,60}:\s*/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** The task takes a next step now: it isn't working or asking you something. */
+export const takesSteps = (t: Pick<Task, 'busy' | 'status' | 'question'>): boolean =>
+  !t.busy && !t.question && (t.status === 'ready' || t.status === 'done' || t.status === 'needs');
 
 /**
- * The card belongs to the task's last finish (readyAt). It goes under the last agent reply before the owner's first
- * message after that finish (or the last reply, when there is none yet), and goes quiet once the owner writes.
+ * The card goes under the task's last agent reply, and only while it can be tapped: once you write, or the task
+ * works again, it is gone (the app drops the steps then, and works out new ones when the turn ends).
  * Progress notes don't count as replies: they fold away.
  */
 export function nextCardPlace(t: Task, msgs: Pick<Message, 'id' | 'role' | 'text' | 'at' | 'progress'>[]): NextCardPlace | null {
-  if (!t.nextSteps?.length) return null;
-  const since = t.readyAt ?? 0;
-  const firstOwner = msgs.findIndex((m) => m.role === 'user' && m.at > since);
-  const before = firstOwner < 0 ? msgs : msgs.slice(0, firstOwner);
-  let replyId = '';
-  for (let i = before.length - 1; i >= 0; i--) {
-    if (before[i].role === 'assistant' && !before[i].progress && before[i].text.trim()) {
-      replyId = before[i].id;
-      break;
-    }
+  if (!t.nextSteps?.length || !takesSteps(t)) return null;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role === 'assistant' && !m.progress && m.text.trim()) return { replyId: m.id };
   }
-  const answer = firstOwner < 0 ? '' : norm(msgs[firstOwner].text);
-  return {
-    replyId,
-    open: firstOwner < 0 && !t.busy && (t.status === 'ready' || t.status === 'done'),
-    picked: answer ? t.nextSteps.findIndex((s: NextStep) => norm(s.label) === answer) : -1,
-  };
+  return { replyId: '' };
+}
+
+/** What a step's words ask for: shipping the work is the app's own step, so an agent's idea never is one. */
+export function stepAction(label: string): 'merge' | 'open_pr' | '' {
+  if (/^(auto-?)?merge\b|^squash\b/i.test(label)) return 'merge';
+  if (/\b(open|make|create|raise)\b.*\b(pull request|pr)\b/i.test(label)) return 'open_pr';
+  return '';
+}
+
+/** What the app knows about a task's work that isn't in main yet. */
+export interface ShipState {
+  /** Its pull requests that are open, or pushed and not opened yet. */
+  prs: PullRequest[];
+  /** Repos with changes no pull request carries: whether a pull request can go there, and the branch it came from. */
+  repos: { hosted: boolean; base?: string }[];
+  /** The brief or the owner said no pull request. */
+  noPr: boolean;
+  /** Autofix is on this one, or about to be. */
+  autofixing: (pr: PullRequest) => boolean;
+}
+
+const named = (prs: PullRequest[]) => (prs.length === 1 ? 'PR #' + prs[0].number : 'PRs ' + prs.map((r) => '#' + r.number).join(prs.length === 2 ? ' and ' : ', '));
+
+/** The one true step for the work, from its real state, or null when there is nothing for you to do about it. */
+export function shipStep({ prs, repos, noPr, autofixing }: ShipState): NextStep | null {
+  const unopened = repos.some((r) => r.hosted) || prs.some((r) => r.state === 'untracked');
+  if (unopened && !noPr) return { label: 'Open a pull request', line: 'Pushes the branch and opens one for review.' };
+  // Drafts wait on purpose, and an armed one merges by itself.
+  const open = prs.filter((r) => r.state === 'open' && r.number && !r.draft && !(r.autoMerge && !r.autoMerge.paused));
+  if (open.length) {
+    const at = (stage: string) => open.filter((r) => prStage(r) === stage);
+    const failed = at('fail');
+    if (failed.length) {
+      const stuck = failed.filter((r) => !autofixing(r));
+      return stuck.length ? { label: 'Fix the failed checks on ' + named(stuck), line: 'Finds out why and pushes a fix.' } : null;
+    }
+    const clash = at('conflicts');
+    if (clash.length) return { label: 'Fix the conflicts on ' + named(clash), line: 'Brings in the latest changes and sorts out the clashes.' };
+    // A review by someone else is missing: nothing for the task to do.
+    if (at('blocked').length) return null;
+    const it = open.length === 1 ? 'it' : 'them';
+    const line = `Merges ${it} on ${open.every((r) => r.host === 'bitbucket') ? 'Bitbucket' : 'GitHub'}.`;
+    if (at('run').length) return { label: `Merge ${named(open)} when checks pass`, line: `Merges ${it} once the checks are green.` };
+    return { label: 'Merge ' + named(open), line };
+  }
+  const local = !prs.length && repos.length > 0 && !repos.some((r) => r.hosted);
+  return local ? { label: 'Merge into ' + (repos[0].base || 'main'), line: "Merges it into your folder's branch." } : null;
+}
+
+export const sameStep = (label: string): string => label.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Steps that aren't ideas: options of a question ("A · List"), and closing the task, which the app offers itself. */
+const NOT_IDEAS = /^[A-E]\s*·|^mark (?:it|this|as)\b|^(?:close|resolve) (?:it|this|(?:the|this) task)$/i;
+
+/** The first of the agent's suggestions worth showing: something new it can do, that isn't about shipping the work. */
+export function pickIdea(raw: unknown, skip: (label: string) => boolean = () => false): NextStep | undefined {
+  for (const s of Array.isArray(raw) ? raw.slice(0, 3) : []) {
+    const label = String(s?.label || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!label || s.action === 'merge' || s.action === 'open_pr' || stepAction(label) || NOT_IDEAS.test(label) || skip(label)) continue;
+    const line = String(s.line || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    return { label, ...(line ? { line } : {}) };
+  }
+  return undefined;
+}
+
+/** A reply without its `> [!NEXT]` block, and the steps that were in it. The app checks them; chats never draw the block. */
+export function cutNext(text: string): { text: string; steps: NextStep[] } {
+  if (!/\[!NEXT\]/i.test(text)) return { text, steps: [] };
+  const out: string[] = [];
+  const steps: NextStep[] = [];
+  let inside = false;
+  let fence = false;
+  for (const raw of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(raw)) fence = !fence;
+    if (!fence && /^[ \t]*>[ \t]*\[!NEXT\]/i.test(raw)) {
+      inside = true;
+      continue;
+    }
+    if (inside && /^[ \t]*>/.test(raw)) {
+      const item = /^[ \t]*>[ \t]*(?:[-*+•]|\d+[.)])[ \t]+(.+)$/.exec(raw);
+      if (item) steps.push({ label: item[1].replace(/[*`]/g, '').trim() });
+      continue;
+    }
+    inside = false;
+    out.push(raw);
+  }
+  return { text: out.join('\n').replace(/\n{3,}/g, '\n\n').trim(), steps };
 }
 
 /** "3 of 4" for a task's Fixed and left list, or '' when it has none. */
@@ -53,10 +128,10 @@ export function checklistCount(t: Pick<Task, 'checklist'>): string {
  */
 const NEXT_ICONS: [RegExp, string][] = [
   [/^merge\b/i, 'git-merge'],
+  [/^(fix|repair)\b/i, 'wrench'],
   [/\b(pull request|pr)\b/i, 'git-pull-request'],
   [/\bscreenshots?\b/i, 'camera'],
   [/\btests?\b/i, 'flask-conical'],
-  [/^(fix|repair)\b/i, 'wrench'],
   [/^(search|find|look up|research)\b/i, 'search'],
 ];
 

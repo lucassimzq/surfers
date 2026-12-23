@@ -19,6 +19,7 @@ import { replyText } from '../shared/reply-text';
 import { pausedUntil, shimmerTitle } from '../shared/task-meta';
 import { stepLine } from './workflows';
 import { timeOf } from '../shared/format';
+import { takesSteps } from '../shared/next-steps';
 import { prStatus } from '../shared/pr-status';
 import { digestLine, lastSaid, runSaid, updatesTitle } from '../shared/crew-chat';
 
@@ -155,7 +156,7 @@ export function LooseWork({ ctx, project, tasks, asking, sent, face, fresh, plai
 export function NewsReply({ ctx, project, m, live, latest, face, fresh, onLink, plain }: { ctx: Ctx; project: Project; m: Message; live: boolean; latest: boolean; face: boolean; fresh: boolean; onLink: (u: string, w: 'here' | 'external') => void; plain?: boolean }) {
   const t = ctx.snap.tasks.find((x) => x.id === m.fromTask!.id);
   const ask = m.news!.kind === 'ask';
-  const steps = !ask && latest && t?.status === 'ready' ? t.nextSteps || [] : [];
+  const steps = !ask && latest && t && takesSteps(t) ? t.nextSteps || [] : [];
   const send = (text: string) => t && void ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }));
   const title = t?.title || m.fromTask!.title;
   const openIt = () => t && ctx.openTask(t.id);

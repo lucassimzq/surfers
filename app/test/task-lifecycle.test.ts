@@ -18,6 +18,8 @@ import { PR_DESC } from './pr-desc';
 
 /** The fake engine, keeping every turn. A test can hand task turns to its own script instead. */
 class ScriptEngine extends FakeEngine {
+  /** The main chat's turns, when a test scripts them. */
+  leadScript?: (req: TurnRequest) => Promise<TurnResult>;
   reqs: TurnRequest[] = [];
   script?: (req: TurnRequest) => Promise<TurnResult | undefined>;
   async run(req: TurnRequest): Promise<TurnResult> {
@@ -26,6 +28,7 @@ class ScriptEngine extends FakeEngine {
       const r = await this.script(req);
       if (r) return r;
     }
+    if (req.role !== 'task' && this.leadScript) return this.leadScript(req);
     return super.run(req);
   }
 }
@@ -138,7 +141,8 @@ describe('automatic Done', { timeout: 20_000 }, () => {
     await api('POST', '/api/prs/refresh');
     const s = await state();
     expect(s.tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged on github.' });
-    expect(s.tasks[0].nextSteps).toEqual([{ label: 'Mark it done', line: 'Closes the task.', recommended: true }]);
+    // The merge step is gone; the idea it hasn't been asked for yet stays.
+    expect(s.tasks[0].nextSteps?.map((x: { label: string }) => x.label)).toEqual(['Take screenshots', 'Mark it done']);
     expect(app.store.project(p.id).pending.some((x) => x.includes('is merged:'))).toBe(true);
     await settle();
     expect(app.store.task(t.id).worktrees[0].removed).toBe(true);
@@ -214,7 +218,7 @@ describe('automatic Done', { timeout: 20_000 }, () => {
     };
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'Make the hero darker' });
     await app.orch.idle();
-    expect(app.store.task(t.id).nextSteps?.map((s) => s.label)).toEqual(['Add the files to app', 'Save the files to Downloads', 'Mark it done']);
+    expect(app.store.task(t.id).nextSteps?.map((s) => s.label)).toEqual(['Add the files to app', 'Mark it done']);
   });
 
   it('waits Ready while you are still sending changes, even with nothing to merge, until you say it is done', async () => {
@@ -537,46 +541,113 @@ describe('next steps', { timeout: 20_000 }, () => {
     };
   };
 
-  it('keeps valid steps, the first one recommended', async () => {
+  const labels = (id: string) => app.store.task(id).nextSteps?.map((s) => s.label);
+  const say = async (id: string, text: string) => {
+    await api('POST', `/api/tasks/${id}/messages`, { text });
+    await app.orch.idle();
+  };
+
+  it('shows one true step for the work, in the app’s own words, and one idea of the agent’s', async () => {
     const p = await project();
     finishWith([
-      { label: 'Open a pull request', action: 'open_pr', line: 'For review.' },
-      { label: 'Merge it', action: 'merge' },
-      { label: 'Take screenshots', action: 'screenshots' },
-      { label: 'One too many', action: 'other' },
+      { label: 'Open a pull request', line: 'For review.' },
+      { label: 'Merge it' },
+      { label: 'Add a test' },
+      { label: 'One too many' },
     ]);
     const t = await task(p.id);
-    expect(t.nextSteps).toEqual([
-      { label: 'Open a pull request', line: 'For review.', recommended: true },
-      { label: 'Merge it' },
-      { label: 'Take screenshots' },
-    ]);
+    expect(t.nextSteps).toEqual([{ label: 'Open a pull request', line: 'Pushes the branch and opens one for review.', recommended: true }, { label: 'Add a test' }]);
   });
 
-  it('drops open_pr once a pull request is open, and falls back to "Merge PR #n" when nothing is left', async () => {
+  it('never offers what is done: opening a pull request turns into merging it, with no finish in between', async () => {
     const p = await project();
-    finishWith([{ label: 'Open a pull request', action: 'open_pr' }, { label: 'Add a test', action: 'other' }]);
+    finishWith([{ label: 'Open a pull request' }, { label: 'Add a test' }]);
+    const t = await task(p.id);
+    // The tapped step: the agent opens it and only replies.
+    engine.script = async (req) => {
+      expect(app.store.task(t.id).nextSteps).toBeUndefined();
+      await toolOf(req, 'open_pr').run(PR_DESC);
+      req.onText('The pull request is open: #7.');
+      return { sessionId: 's1' };
+    };
+    await say(t.id, 'Open a pull request');
+    expect(labels(t.id)).toEqual(['Merge PR #7']);
+  });
+
+  it('shows no old idea under an answer, and never offers the same one twice', async () => {
+    const p = await project();
+    finishWith([{ label: 'Add a test' }]);
+    const t = await task(p.id);
+    expect(labels(t.id)).toEqual(['Open a pull request', 'Add a test']);
+    engine.script = async (req) => {
+      req.onText('It is x.md.');
+      return { sessionId: 's1' };
+    };
+    await say(t.id, 'which file is it?');
+    expect(labels(t.id)).toEqual(['Open a pull request']);
+    finishWith([{ label: 'add a  test' }, { label: 'Write the docs' }]);
+    await say(t.id, 'one more thing');
+    expect(labels(t.id)).toEqual(['Open a pull request', 'Write the docs']);
+  });
+
+  it('takes the merge step away while auto-merge is on, and brings it back when that is cancelled', async () => {
+    const p = await project();
+    finishWith(undefined);
     const t = await task(p.id);
     await api('POST', `/api/tasks/${t.id}/open-pr`);
-    await api('POST', `/api/tasks/${t.id}/messages`, { text: 'one more thing' });
+    await api('POST', '/api/prs/refresh');
     await app.orch.idle();
-    expect(app.store.task(t.id).nextSteps).toEqual([{ label: 'Add a test', recommended: true }]);
-
-    finishWith([{ label: 'Open a pull request', action: 'open_pr' }]);
-    await api('POST', `/api/tasks/${t.id}/messages`, { text: 'and another' });
-    await app.orch.idle();
-    expect(app.store.task(t.id).nextSteps).toEqual([{ label: 'Merge PR #7', line: 'Merges it on GitHub. The task is Resolved after.', recommended: true }]);
+    expect(labels(t.id)).toEqual(['Merge PR #7']);
+    const pr = app.store.data.prs[0];
+    pr.autoMerge = { mode: 'host', method: 'squash', armedAt: 1 };
+    await app.orch.refreshPrs();
+    expect(labels(t.id)).toBeUndefined();
+    await api('DELETE', `/api/prs/${pr.id}/auto-merge`);
+    expect(labels(t.id)).toEqual(['Merge PR #7']);
   });
 
-  it('falls back to "Open a pull request" with no steps, and to merging into main without a remote', async () => {
+  it('takes a [!NEXT] block out of the words and checks its idea like any other', async () => {
+    const p = await project();
+    engine.script = async (req) => {
+      fs.appendFileSync(path.join(req.cwd, 'app', 'x.md'), 'x\n');
+      await toolOf(req, 'finish').run({ summary: 'Changed x.' });
+      req.onText('Changed x.\n\n> [!NEXT]\n> - Merge it\n> - Add a test');
+      return { sessionId: 's1' };
+    };
+    const t = await task(p.id);
+    expect(app.store.data.messages.filter((m) => m.taskId === t.id && m.role === 'assistant').at(-1)!.text).toBe('Changed x.');
+    expect(labels(t.id)).toEqual(['Open a pull request', 'Add a test']);
+  });
+
+  it('keeps one checked idea on the main chat’s last reply, until you write', async () => {
+    const p = await project();
+    engine.leadScript = async (req) => {
+      req.onText('Three tasks are open.\n\n> [!NEXT]\n> - Merge #7\n> - Tidy the old branches\n> - Something else');
+      return { sessionId: 'l1' };
+    };
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'what is open?' });
+    await app.orch.idle();
+    const reply = () => app.store.data.messages.find((m) => !m.taskId && m.role === 'assistant')!;
+    expect(reply()).toMatchObject({ text: 'Three tasks are open.', next: [{ label: 'Tidy the old branches' }] });
+    engine.leadScript = async (req) => {
+      expect(reply().next).toBeUndefined();
+      req.onText('Done.');
+      return { sessionId: 'l1' };
+    };
+    await api('POST', `/api/projects/${p.id}/messages`, { text: 'Tidy the old branches' });
+    await app.orch.idle();
+    expect(app.store.data.messages.some((m) => m.next)).toBe(false);
+  });
+
+  it('offers a pull request or a local merge when the agent has no idea', async () => {
     const p = await project();
     finishWith(undefined);
     expect((await task(p.id)).nextSteps).toEqual([{ label: 'Open a pull request', line: 'Pushes the branch and opens one for review.', recommended: true }]);
 
     fs.rmSync(path.join(tmp, 'app'), { recursive: true, force: true });
     const q = await project('local');
-    finishWith([{ label: 'Open a pull request', action: 'open_pr' }]);
-    expect((await task(q.id)).nextSteps).toEqual([{ label: 'Merge into main', line: "Merges it into your folder's branch. The task is Resolved after.", recommended: true }]);
+    finishWith([{ label: 'Open a pull request' }]);
+    expect((await task(q.id)).nextSteps).toEqual([{ label: 'Merge into main', line: "Merges it into your folder's branch.", recommended: true }]);
   });
 
   it('offers no pull request or merge for a task with nothing to ship', async () => {
@@ -598,7 +669,7 @@ describe('next steps', { timeout: 20_000 }, () => {
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'install it again' });
     await app.orch.idle();
     t = app.store.task(t.id);
-    expect(t.nextSteps).toEqual([{ label: 'Run the tests', recommended: true }]);
+    expect(labels(t.id)).toEqual(['Run the tests', 'Mark it done']);
     engine.script = async (req) => {
       fs.appendFileSync(path.join(req.cwd, 'app', 'README.md'), 'again\n');
       await toolOf(req, 'finish').run({ summary: 'Installed it.', nothing_to_merge: true });
@@ -606,7 +677,7 @@ describe('next steps', { timeout: 20_000 }, () => {
     };
     await api('POST', `/api/tasks/${t.id}/messages`, { text: 'and once more' });
     await app.orch.idle();
-    expect(app.store.task(t.id).nextSteps).toBeUndefined();
+    expect(labels(t.id)).toEqual(['Mark it done']);
   });
 
   it('offers no pull request when the brief says no PR, even with changes on a GitHub repo', async () => {
@@ -997,17 +1068,16 @@ describe('where the Next card sits', () => {
   const t = (over: Partial<Task> = {}) => ({ status: 'ready', busy: false, readyAt: 100, nextSteps: [{ label: 'Merge PR #7', recommended: true }, { label: 'Take screenshots' }], ...over }) as Task;
   const m = (id: string, role: Message['role'], text: string, at: number) => ({ id, role, text, at });
 
-  it('goes under the last reply of the finish and takes taps until the owner writes', () => {
+  it('goes under the last reply, and is gone while the task works or asks', () => {
     const msgs = [m('a', 'assistant', 'Working on it', 50), m('b', 'assistant', 'Done, ready to merge.', 101), m('c', 'system', 'Pull request opened.', 102)];
-    expect(nextCardPlace(t(), msgs)).toEqual({ replyId: 'b', open: true, picked: -1 });
-    const answered = [...msgs, m('d', 'user', 'Take screenshots', 200), m('e', 'assistant', 'Here they are.', 300)];
-    expect(nextCardPlace(t({ status: 'working', busy: true }), answered)).toEqual({ replyId: 'b', open: false, picked: 1 });
-    expect(nextCardPlace(t(), [...msgs, m('d', 'user', 'something else', 200)])).toEqual({ replyId: 'b', open: false, picked: -1 });
+    expect(nextCardPlace(t(), msgs)).toEqual({ replyId: 'b' });
+    expect(nextCardPlace(t({ status: 'working', busy: true }), msgs)).toBeNull();
+    expect(nextCardPlace(t({ question: { id: 'q', text: 'Which?' } as Task['question'] }), msgs)).toBeNull();
   });
 
   it('is left out with no steps, and sits at the end with no reply', () => {
     expect(nextCardPlace(t({ nextSteps: undefined }), [])).toBeNull();
-    expect(nextCardPlace(t(), [])).toEqual({ replyId: '', open: true, picked: -1 });
+    expect(nextCardPlace(t(), [])).toEqual({ replyId: '' });
   });
 });
 

@@ -10,6 +10,8 @@ struct ReplyText: View {
     /// When the reply was sent (ms since 1970). Shown in the long-press menu, matching your own bubbles.
     var at: Double? = nil
     /// Sends a follow-up the agent offered. Only the latest reply gets one; without it the buttons are hidden.
+    /// The steps to offer under it (Message.next), sent through onNext.
+    var steps: [NextStep] = []
     var onNext: ((String) -> Void)?
     /// Sends the option tapped on this reply's choice card. Left out, the card only shows what was offered.
     var onPick: ((String) -> Void)? = nil
@@ -76,8 +78,8 @@ struct ReplyText: View {
             if grouped.cards.count > 1, let onPick, !picks.isEmpty {
                 sendPicks(grouped.cards, onPick: onPick).padding(.top, 4)
             }
-            if let onNext, !grouped.next.isEmpty {
-                nextSteps(grouped.next, onNext: onNext).padding(.top, 6)
+            if let onNext, !steps.isEmpty {
+                nextSteps(steps.map(\.label), onNext: onNext).padding(.top, 6)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

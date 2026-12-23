@@ -52,6 +52,7 @@ import { asksNothing, chooseQuestion, replyLine, replyText, waitsForPick } from 
 import { consumeRestartIntent } from './daemon.js';
 import { TurnNotes, canBeNote, makesNotes } from '../shared/progress.js';
 import { prOfTask } from '../shared/pr-status.js';
+import { cutNext, pickIdea, sameStep, shipStep, stepAction } from '../shared/next-steps.js';
 import { PAUSED_LINE } from '../shared/task-meta.js';
 import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
@@ -98,10 +99,9 @@ import {
   prNews,
   realOr,
   saveWork,
-  stepAction,
   writtenFiles,
 } from './orchestrator-helpers.js';
-export { autofixPrompt, cleanChecklist, imagesOn, isTransientError, modelRefused, namesGonePr, noPrWanted, plainSummary, planLimit, prIgnoreKeys, stepAction };
+export { autofixPrompt, cleanChecklist, imagesOn, isTransientError, modelRefused, namesGonePr, noPrWanted, plainSummary, planLimit, prIgnoreKeys };
 
 /** The pull request description an agent writes (open_pr, merge, finish's pr, the lead's open_task_pr and merge_task). */
 const PR_SHAPE = {
@@ -120,8 +120,6 @@ const MERGE_METHODS = ['squash', 'merge', 'rebase'] as const;
 const LINK_EVERY = 5 * 60_000;
 /** How long a settled task (merged, or finished with nothing to merge) stays Ready with nothing new before it resolves by itself. */
 const QUIET_RESOLVE_MS = Number(process.env.AO_QUIET_RESOLVE_MS) || 3 * 864e5;
-/** What a next step does, so the app can drop ones that can't happen (merge with nothing to merge, a second pull request). */
-const NEXT_ACTIONS = ['merge', 'open_pr', 'screenshots', 'other'] as const;
 /** The step that closes a task kept Ready with nothing to merge (files it made, or changes still coming). */
 /** How a task was before you wrote to it after it finished: a question alone puts it back (backToReady). */
 type AskedAfter = { status: 'ready' | 'done'; line: string; settled?: Task['settled']; reopenedAt?: number };
@@ -267,7 +265,8 @@ export class Orchestrator {
       checkPrsSoon: () => this.checkPrsSoon(),
       doneBy: (t) => this.doneBy(t),
       settleBy: (t, how) => this.settleBy(t, how),
-      pruneSteps: (t) => this.pruneSteps(t),
+      showSteps: (t, force) => this.loosely(this.showSteps(t, force)),
+      refreshPrSteps: (pr) => this.loosely(this.refreshPrSteps(pr)),
       queueTurn: (t, fn) => this.queueTurn(t, fn),
       taskTurn: (t, prompt) => this.taskTurn(t, prompt),
       waitOnOwner: (t, line) => this.waitOnOwner(t, line),
@@ -2050,6 +2049,8 @@ export class Orchestrator {
     t.busy = true;
     // An open form still needs you while the agent works; a turn that only waited on your pick is over.
     if (t.status !== 'needs' || !t.question) t.status = 'working';
+    // Steps never show while it works: they are worked out again when the turn ends.
+    delete t.nextSteps;
     this.finished.delete(t.id);
     this.cardShown.delete(t.id);
     // Anything but a check-in (you wrote, a job reported back) starts over: no check-in waits any more.
@@ -2268,6 +2269,7 @@ export class Orchestrator {
     } else if (pick && ended === 'done') {
       // Resolved, but it still offers a choice: no Next card under it.
       delete t.nextSteps;
+      delete t.nextIdea;
     } else if (!this.finished.has(t.id) && t.status === 'working' && !answered) {
       const runningJobs = this.jobs.runningFor(t.id);
       if (runningJobs.length > 0) {
@@ -2302,6 +2304,8 @@ export class Orchestrator {
       this.askedAfterReady.delete(t.id);
     }
     await this.wrapUp(t, () => this.refreshOverlaps(t).catch(() => undefined));
+    // Next steps come last, from where the work stands now. A turn that only answered you shows the same true step.
+    await this.showSteps(t).catch(() => undefined);
     // The plan moves on now that the status has settled (its reply went up above).
     if (t.threadId && !halted) this.settleThread(t.threadId);
     this.plainTold.delete(t.id);
@@ -2386,7 +2390,6 @@ export class Orchestrator {
     const keepOpen = was?.status === 'done' && !!t.reopenedAt;
     t.status = keepOpen ? 'ready' : was?.status || 'ready';
     if (was) t.line = keepOpen ? (t.summary ? replyText(t.summary) : 'Answered.') : was.line;
-    if (keepOpen) t.nextSteps = this.openSteps(t, t.nextSteps, writtenFiles(t).length > 0);
     t.question = undefined;
     t.updatedAt = Date.now();
     if (was?.settled) {
@@ -2394,7 +2397,6 @@ export class Orchestrator {
       t.settled = was.settled;
       if (was.reopenedAt) t.reopenedAt = was.reopenedAt;
       else delete t.reopenedAt;
-      if (t.settled.kind !== 'finished') t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
     }
     if (t.status === 'done' || was?.settled) void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
     this.store.changed();
@@ -2408,8 +2410,9 @@ export class Orchestrator {
   private waitOnOwner(t: Task, what: string) {
     // An open form already asks you, with its own card.
     if (t.question?.kind === 'form') return;
-    // Next steps from an earlier finish would only sit under the choice card.
+    // Next steps would only sit under the choice card.
     delete t.nextSteps;
+    delete t.nextIdea;
     t.status = 'needs';
     t.question = undefined;
     t.line = replyText(what);
@@ -2673,14 +2676,12 @@ export class Orchestrator {
           next_steps: z
             .array(
               z.object({
-                label: z.string().describe('Short tappable label, e.g. "Merge PR #12"'),
+                label: z.string().describe('Short tappable label, e.g. "Add a test for empty lists"'),
                 line: z.string().optional().describe('Short line on what happens'),
-                action: z.enum(NEXT_ACTIONS).optional().describe('merge, open_pr, screenshots or other'),
               }),
             )
-            .max(3)
             .optional()
-            .describe('Up to 3 tappable next steps, recommendation first.'),
+            .describe('At most one idea for what to do next. Leave it out when none is really useful. Never opening, merging or fixing a pull request, or closing the task: the app offers those itself.'),
         },
         run: async (a) => {
           if (a.waiting_on_owner) {
@@ -2997,8 +2998,10 @@ export class Orchestrator {
     t.updatedAt = Date.now();
     const kept = notes.map((x) => (typeof x === 'string' ? { text: x } : { text: String(x?.text || ''), path: x?.path })).filter((x) => x.text.trim());
     t.report = { files: made, notes: kept.length, ...(incomplete?.trim() ? { incomplete: incomplete.trim() } : {}), ...(copied ? { addedToRepo: copied } : {}) };
-    t.nextSteps = open ? this.openSteps(t, steps, made.length > 0) : this.checkSteps(t, steps, left, done || nothingToMerge);
-    if (!t.nextSteps.length) delete t.nextSteps;
+    const idea = this.ideaOf(t, steps);
+    if (idea) t.nextIdea = idea;
+    if (nothingToMerge || outputs) t.nothingToMerge = true;
+    else delete t.nothingToMerge;
     const p = this.store.project(t.projectId);
     const told = this.crewNews(t, 'done', t.summary || incomplete || '');
     for (const n of kept) {
@@ -3023,6 +3026,7 @@ export class Orchestrator {
       void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
     } else delete t.settled;
     t.status = 'ready';
+    this.setSteps(t, left);
     const said = replyText(t.summary);
     t.line = files ? `${files} ${files === 1 ? 'file' : 'files'} changed. ${said}` : said;
     if (t.routineId) this.routines.recordFinished(t.routineId, t.id, 'ready', said);
@@ -3074,64 +3078,119 @@ export class Orchestrator {
     return w.branch || t.branch;
   }
 
-  /**
-   * The agent's next steps, checked against what is really there: merge needs something to merge, open_pr needs
-   * a repo with changes and no pull request open for it. A step that only reads like one ("Open a pull request"
-   * with another action) is checked the same. The first one left is the recommendation. A Ready code task with
-   * none left gets one step from the app: Merge PR #n, or Open a pull request. Nothing to ship (no changes, or
-   * the agent said nothing_to_merge; done is true for both) means no pull request or merge steps at all.
-   */
-  private checkSteps(t: Task, raw: unknown, left: { prs: PullRequest[]; repos: Worktree[] }, done: boolean, prOk?: boolean): NextStep[] {
-    const hosted = (w: Worktree) => this.hosted(t, w);
-    const canMerge = !done && (left.prs.length > 0 || left.repos.length > 0);
-    // The brief or the owner said no pull request: none is offered, whatever the agent suggests.
-    const noPr = this.noPr(t);
-    const canPr = prOk ?? (!done && !noPr && left.repos.some(hosted));
-    const out: NextStep[] = [];
-    for (const s of Array.isArray(raw) ? raw.slice(0, 3) : []) {
-      const label = String(s?.label || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-      if (!label || out.some((x) => x.label.toLowerCase() === label.toLowerCase())) continue;
-      const action = s?.action === 'merge' || s?.action === 'open_pr' ? s.action : stepAction(label);
-      if (action === 'merge' && !canMerge) continue;
-      if (action === 'open_pr' && !canPr) continue;
-      // "Merge PR #1" or "Review PR #1" for one that is merged or closed already, whatever the agent thought.
-      if (namesGonePr(label, this.prsOf(t))) continue;
-      const line = String(s?.line || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-      out.push({ label, ...(line ? { line } : {}) });
-    }
-    if (!out.length && !done && t.worktrees.some((w) => !w.inPlace) && canMerge) {
-      const pr = left.prs.find((r) => r.state === 'open' && r.number);
-      if (pr) out.push({ label: `Merge PR #${pr.number}`, line: 'Merges it on ' + (pr.host === 'bitbucket' ? 'Bitbucket' : 'GitHub') + '. The task is Resolved after.' });
-      // Only for a repo whose changes no pull request carries yet, or one pushed but never opened on the host.
-      else if (canPr || (!noPr && left.prs.some((r) => r.state === 'untracked'))) out.push({ label: 'Open a pull request', line: 'Pushes the branch and opens one for review.' });
-      else if (left.repos.length && !left.repos.some(hosted)) out.push({ label: 'Merge into ' + (left.repos[0]?.baseBranch || 'main'), line: "Merges it into your folder's branch. The task is Resolved after." });
-    }
-    if (out.length) out[0].recommended = true;
-    return out;
+  /** The agent's idea for this task, if one is worth showing: new here, and not about a pull request that is gone. */
+  private ideaOf(t: Task, raw: unknown): NextStep | undefined {
+    return pickIdea(raw, (label) => !!t.ideasOffered?.includes(sameStep(label)) || namesGonePr(label, this.prsOf(t)));
   }
 
   /**
-   * A Ready task's next steps after its pull requests changed on the host (merged or closed, or found merged): steps
-   * to merge with nothing left to merge, to open a pull request for work one already carries, or naming a pull
-   * request that is merged or closed, go. Only removes: the agent's other steps stay as they were.
+   * Works out a task's next steps from what is really there: the one step for its pull request (shipStep), then the
+   * agent's idea. With nothing left to ship, Mark it done closes the list, so closing it is one tap.
    */
-  private async pruneSteps(t: Task): Promise<void> {
-    if (t.status !== 'ready' || !t.nextSteps?.length) return;
-    if (!t.nextSteps.some((s) => stepAction(s.label) || /#\d/.test(s.label))) return;
-    const left = await this.unmerged(t);
-    const prs = this.prsOf(t);
-    const canMerge = left.prs.length > 0 || left.repos.length > 0;
-    const kept = t.nextSteps.filter((s) => {
-      const a = stepAction(s.label);
-      if (a === 'merge' && !canMerge) return false;
-      if (a === 'open_pr' && prs.length && !left.repos.length && !left.prs.some((r) => r.state === 'untracked')) return false;
-      return !namesGonePr(s.label, prs);
-    });
-    if (kept.length === t.nextSteps.length) return;
-    if (kept.length && !kept.some((s) => s.recommended)) kept[0].recommended = true;
-    if (kept.length) t.nextSteps = kept;
+  private setSteps(t: Task, left: { prs: PullRequest[]; repos: Worktree[] }): void {
+    const was = JSON.stringify(t.nextSteps);
+    const out: NextStep[] = [];
+    const ready = t.status !== 'done';
+    const shipping = ready && !t.settled && (left.prs.length > 0 || !t.nothingToMerge);
+    if (shipping) {
+      const ship = shipStep({
+        prs: left.prs,
+        repos: left.repos.map((w) => ({ hosted: this.hosted(t, w), base: w.baseBranch })),
+        noPr: this.noPr(t),
+        autofixing: (r) => this.prWork.autofixing(r),
+      });
+      if (ship) out.push(ship);
+    }
+    if (t.nextIdea && namesGonePr(t.nextIdea.label, this.prsOf(t))) delete t.nextIdea;
+    if (t.nextIdea) out.push({ ...t.nextIdea });
+    const nothingLeft = !shipping || (!left.prs.length && !left.repos.length);
+    if (ready && nothingLeft && t.settled?.kind !== 'finished' && !t.report?.incomplete) {
+      const made = writtenFiles(t).length > 0;
+      if (!out.length && made && !t.settled) {
+        const files = this.filesStep(t);
+        if (!t.ideasOffered?.includes(sameStep(files.label))) out.push(files);
+      }
+      out.push(MARK_DONE(made));
+    }
+    if (out.length) out[0].recommended = true;
+    if (out.length) t.nextSteps = out;
     else delete t.nextSteps;
-    this.store.changed();
+    if (JSON.stringify(t.nextSteps) !== was) this.store.changed();
+  }
+
+  /** What to do with files a task made for you, when the agent has no idea of its own: into its repo, or Downloads. */
+  private filesStep(t: Task): NextStep {
+    const repo = this.noPr(t) ? undefined : t.worktrees.find((w) => !w.inPlace && !w.removed && !w.merged && this.hosted(t, w));
+    if (repo) return { label: `Add the files to ${repo.folderName}`, line: 'Puts them on a branch and opens a pull request.' };
+    return { label: 'Save the files to Downloads', line: 'Copies them to your Downloads folder.' };
+  }
+
+  /**
+   * Shows a task's next steps, worked out again: when its turn ends, and each time its pull requests change (checks,
+   * auto-merge, autofix, a merge). Never while it works or waits on your answer. force: also when it only just
+   * started waiting on you (autofix gave up).
+   */
+  private async showSteps(t: Task, force = false): Promise<void> {
+    const live = () => this.data.tasks.includes(t) && !this.running(t) && !t.question && (t.status === 'ready' || (t.status === 'done' && !!t.routineId) || (t.status === 'needs' && (force || !!t.nextSteps?.length)));
+    if (!live()) return;
+    // Steps from before the app kept the idea on its own.
+    if (!t.nextIdea && t.nextSteps) t.nextIdea = this.ideaOf(t, t.nextSteps);
+    const left = t.status === 'done' || t.settled ? { prs: [], repos: [] } : await this.unmerged(t);
+    if (live()) this.setSteps(t, left);
+  }
+
+  /** A pull request changed: the steps of its tasks, and the idea under the main chat's last reply, are looked at again. */
+  private async refreshPrSteps(pr: PullRequest): Promise<void> {
+    for (const t of this.data.tasks.filter((x) => prOfTask(pr, x.id))) await this.showSteps(t).catch(() => undefined);
+    const m = this.chatNext(pr.projectId);
+    if (m?.next?.some((s) => this.goneInChat(pr.projectId, s.label))) {
+      delete m.next;
+      this.store.changed();
+    }
+  }
+
+  /** The reply in a project's main chat that carries a suggestion. */
+  private chatNext(projectId: string): Message | undefined {
+    for (let i = this.data.messages.length - 1; i >= 0; i--) {
+      const m = this.data.messages[i];
+      if (m.next && m.projectId === projectId) return m;
+    }
+    return undefined;
+  }
+
+  /** The label names a pull request of the project that is merged or closed. Numbers repeat across its repos: an open one counts. */
+  private goneInChat(projectId: string, label: string): boolean {
+    const prs = this.data.prs.filter((r) => r.projectId === projectId);
+    const open = new Set(prs.filter((r) => r.state === 'open').map((r) => r.number));
+    return namesGonePr(label, prs.filter((r) => !open.has(r.number)));
+  }
+
+  /**
+   * A message about to go in a chat: what you write takes away the steps on offer there, and an agent's [!NEXT] block
+   * comes out of its words. Its idea is checked and kept beside them, so a chat never shows one the app didn't check.
+   */
+  private takeSteps(m: Omit<Message, 'id' | 'at'>): Omit<Message, 'id' | 'at'> {
+    if (m.role !== 'user' && m.role !== 'assistant') return m;
+    const t = m.taskId ? this.data.tasks.find((x) => x.id === m.taskId) : undefined;
+    const chat = !m.taskId && !m.groupId && !m.threadId;
+    if (m.role === 'user') {
+      if (t) this.dropSteps(t);
+    }
+    if (chat) delete this.chatNext(m.projectId)?.next;
+    if (m.role === 'user') return m;
+    const { text, steps } = cutNext(m.text);
+    if (!steps.length || !text) return m;
+    if (t) t.nextIdea ??= this.ideaOf(t, steps);
+    const idea = chat ? pickIdea(steps, (label) => this.goneInChat(m.projectId, label)) : undefined;
+    return { ...m, text, ...(idea ? { next: [idea] } : {}) };
+  }
+
+  /** You wrote to the task: its steps go at once, and the idea among them isn't offered again. */
+  private dropSteps(t: Task): void {
+    const seen = (t.nextSteps || []).filter((s) => pickIdea([s])).map((s) => sameStep(s.label));
+    if (seen.length) t.ideasOffered = [...new Set([...(t.ideasOffered || []), ...seen])].slice(-30);
+    delete t.nextSteps;
+    delete t.nextIdea;
   }
 
   /** A repo on GitHub or Bitbucket, where a pull request can go. */
@@ -3153,23 +3212,6 @@ export class Orchestrator {
   private saidDone(t: Task): boolean {
     const m = this.data.messages.filter((x) => x.taskId === t.id && x.role === 'user').at(-1);
     return !!m && saysDone(m.text);
-  }
-
-  /**
-   * Steps for a task that stays Ready with nothing to merge: the agent's own (a pull request only when its files
-   * could go to a hosted repo), else the app's: put the files in a repo, save them to Downloads. Mark it done always
-   * comes last when there is room, so closing it is one tap. Going on needs no step: the owner just writes.
-   */
-  private openSteps(t: Task, raw: unknown, made: boolean): NextStep[] {
-    const repo = made && !this.noPr(t) ? t.worktrees.find((w) => !w.inPlace && !w.removed && !w.merged && this.hosted(t, w)) : undefined;
-    const out = this.checkSteps(t, raw, { prs: [], repos: [] }, true, !!repo);
-    if (!out.length) {
-      if (repo) out.push({ label: `Add the files to ${repo.folderName}`, line: 'Puts them on a branch and opens a pull request.' });
-      if (made) out.push({ label: 'Save the files to Downloads', line: 'Copies them to your Downloads folder.' });
-    }
-    if (out.length < 3 && !out.some((s) => /\b(done|resolved?|close)\b/i.test(s.label))) out.push(MARK_DONE(made));
-    out.forEach((s, i) => (i === 0 ? (s.recommended = true) : delete s.recommended));
-    return out;
   }
 
   /** My browser sites the owner allowed for one task only ("Just this task"), by task id. */
@@ -4247,7 +4289,7 @@ export class Orchestrator {
     t.question = undefined;
     how = how.replace(/[.!]+$/, '');
     t.line = how + '.';
-    t.nextSteps = [{ ...MARK_DONE(false), recommended: true }];
+    this.setSteps(t, { prs: [], repos: [] });
     t.updatedAt = now;
     const p = this.store.project(t.projectId);
     p.pending.push(`Task "${t.title}" (${t.id}) is ${kind}: ${how}. It stays Ready until the owner resolves it.`);
@@ -4296,7 +4338,7 @@ export class Orchestrator {
     for (const id of [...this.idleSince.keys()]) if (!this.data.tasks.some((t) => t.id === id)) this.idleSince.delete(id);
   }
 
-  /** finished: it became Done by finishing (nothing to merge), so its next steps stay. Merged or closed, they're moot. */
+  /** finished: it became Done by finishing, with nothing to merge. */
   private markDone(t: Task, how: string, finished = false, quiet = false) {
     void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
     // Its temporary files go too, once a turn that is still ending has ended. Reopened, it gets a fresh scratch folder.
@@ -4307,7 +4349,12 @@ export class Orchestrator {
     t.question = undefined;
     how = how.replace(/[.!]+$/, '');
     t.line = how + '.';
-    if (!finished) delete t.nextSteps;
+    // A routine's run keeps its idea (it finished by itself); one you closed is over.
+    if (finished && t.routineId) this.setSteps(t, { prs: [], repos: [] });
+    else {
+      delete t.nextSteps;
+      delete t.nextIdea;
+    }
     const now = Date.now();
     t.updatedAt = now;
     const p = this.store.project(t.projectId);
@@ -4528,6 +4575,9 @@ export class Orchestrator {
     return { checked: 0 };
   }
 
+  /** The first round after the app opens looks at every Ready task's steps, so none from before it closed is out of date. */
+  private stepsSwept = false;
+
   /**
    * Ready tasks with no open pull request, looked at again on every round: a pull request merged from the app, or on
    * the host while the task was still working, still makes it Done. Now and then (every LINK_EVERY) each also looks
@@ -4545,8 +4595,9 @@ export class Orchestrator {
       }
       const how = await this.doneBy(t).catch(() => null);
       if (how?.startsWith('Merged') && t.status === 'ready') this.settleBy(t, how);
-      else await this.pruneSteps(t).catch(() => undefined);
+      else if (!this.stepsSwept || t.nextSteps?.some((s) => stepAction(s.label) || /#\d/.test(s.label))) await this.showSteps(t).catch(() => undefined);
     }
+    this.stepsSwept = true;
   }
 
   /** settle: tasks tracking it are made Done (or their steps pruned) when it changed. markReady does that itself. */
@@ -4616,6 +4667,7 @@ export class Orchestrator {
       }
       await this.evaluateAutoMerge(pr);
       await this.considerAutofix(pr);
+      await this.refreshPrSteps(pr);
       return;
     }
     const prevChecks = pr.checks;
@@ -4641,12 +4693,12 @@ export class Orchestrator {
       if (how) this.settleBy(t, how);
       else {
         if (news) t.line = news;
-        await this.pruneSteps(t);
       }
     }
     this.store.changed();
     if (pr.state === 'open') await this.evaluateAutoMerge(pr);
     await this.considerAutofix(pr);
+    await this.refreshPrSteps(pr);
   }
 
   /**
@@ -5490,6 +5542,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   }
 
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
+    m = this.takeSteps(m);
     const msg = { ...m, id: newId('m'), at: Date.now() };
     if (m.role === 'user' && !m.groupId) {
       // Replying directly in chat supersedes any open form so it collapses quietly instead of lingering.

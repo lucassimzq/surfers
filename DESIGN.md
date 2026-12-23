@@ -287,7 +287,7 @@ Long replies are laid out for skimming (`reply-format.ts`, `REPLY_LAYOUT` in `pr
 4. **List labels**: a short line ending in ":" right before a list becomes a 14px semibold label.
 5. **Warning box**: `> [!WARNING] Title` is a box tinted with `del`. Never yellow, which means needs you. NOTE and TIP stay plain quotes.
 6. **Not checked**: `:unchecked[claim]` gets a dotted underline and a dashed "Not checked" tag.
-7. **Next steps**: `> [!NEXT]` with up to three bullets become buttons under the latest reply only; a click sends the step as your message.
+7. **Next steps**: under the latest reply only, and only while the task isn't working. At most two: the step the pull request really needs (worked out by the app) and one idea of the agent's. None is fine. A tap sends the step as your message and the buttons go.
 8. **Choices**: `> [!CHOOSE] Question` with 2 to 5 lines `- key · name: one line` (key and line optional, `(recommended)` on one) become a card under the reply's bubbles: `raised`, radius 16, the question in 600 with an 8px yellow dot while it is the unanswered latest reply, one full-width button per option (key and name in 600, the line in `ink2`, a quiet Recommended tag on `hover`), then a quiet "Something else…" that focuses the message box. A tap sends "key · name" as your message. After you send anything, the option you sent keeps a check and a 1px `ink` border and the rest dim. Older cards never take taps. Use it when the agent waits on a pick; Next steps stay for optional follow-ups.
 
 ## What was tried and dropped

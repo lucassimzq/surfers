@@ -533,8 +533,14 @@ export interface Task {
   handedFrom?: string;
   /** Fixed and left: what the task has done and what is still open, kept by the agent with update_checklist. Each call replaces the whole list. */
   checklist?: ChecklistItem[];
-  /** What the agent suggests doing next, from its last finish, checked by the app. Shown as the Next card under its final reply. */
+  /** What to do next, at most two: the step for its pull request (the app's, from its real state) and one idea of the agent's. Shown as the Next card under its last reply; gone once you write or it works again. */
   nextSteps?: NextStep[];
+  /** The agent's idea in nextSteps, kept while the app itself starts a turn (a job reporting back), until you write. */
+  nextIdea?: NextStep;
+  /** Ideas you saw and passed over or took, so none is offered twice. */
+  ideasOffered?: string[];
+  /** It changed files but said there is nothing to merge, so no pull request step is offered. */
+  nothingToMerge?: true;
   /** Set when this task was spawned by a scheduled routine. */
   routineId?: string;
   /** True when a routine run finished with nothing new to report (suppresses unread badge and notifications). */
@@ -705,6 +711,8 @@ export interface Message {
    * A tap opens that task, or the lead chat.
    */
   handoff?: Handoff;
+  /** For role 'assistant' in a lead or bot chat: the step it suggests, checked by the app and gone once it's done or you write. */
+  next?: NextStep[];
   /** For role 'assistant' in a lead or bot chat: this reply answers a request a task passed on. */
   fromTask?: { id: string; title: string };
   /**

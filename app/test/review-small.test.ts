@@ -43,13 +43,3 @@ describe('thread steps', () => {
     expect(hints).toContainEqual({ threads: ['th1'] });
   });
 });
-
-describe('next steps sent by the crew member', () => {
-  it('count as a pick whether signed with its name or, in older chats, "From the lead"', async () => {
-    const { nextCardPlace } = await import('../src/shared/next-steps');
-    const t = { id: 't', projectId: 'p', status: 'ready', busy: false, readyAt: 10, nextSteps: [{ label: 'Add the pricing page' }] } as never;
-    const msgs = (text: string) => [{ id: 'a', projectId: 'p', taskId: 't', role: 'assistant', text: 'Done.', at: 20 }, { id: 'u', projectId: 'p', taskId: 't', role: 'user', text, at: 30 }] as never;
-    expect(nextCardPlace(t, msgs('From Ana: Add the pricing page'))?.picked).toBe(0);
-    expect(nextCardPlace(t, msgs('From the lead: Add the pricing page'))?.picked).toBe(0);
-  });
-});

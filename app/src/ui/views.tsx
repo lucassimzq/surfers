@@ -31,7 +31,7 @@ import { NotesTray, mergeAsk, mergeable, sendToTask } from './job';
 import { setReplyTo, useReplyTo } from './job-state';
 import { prOfLink } from '../shared/links';
 import { ChecklistCard, NextCard } from './task-cards';
-import { nextCardPlace } from '../shared/next-steps';
+import { nextCardPlace, takesSteps } from '../shared/next-steps';
 import { jobQuietMs, shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
@@ -214,11 +214,11 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     // and the work's next steps under its latest word. What you tap goes in the chat, as if you had typed it.
     if (plain && plainSaid(m)) {
       const t = ctx.snap.tasks.find((x) => x.id === m.fromTask!.id);
-      const steps = t && t.status === 'ready' && newsLatest.get(t.id) === m.id && m.id === lastReply ? plainSteps(t.nextSteps) : [];
+      const steps = t && takesSteps(t) && newsLatest.get(t.id) === m.id && m.id === lastReply ? plainSteps(t.nextSteps) : [];
       return (
         <div key={m.id} className={'reply said' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id} data-said>
           {heads.has(m.id) && <CrewFace project={project} />}
-          <Text text={m.text} reply onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} />
+          <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} />
           {steps.length > 0 && <div className="next news-next">{steps.map((s) => <button key={s.label} type="button" onClick={() => sendStep(s.label)} data-tip={s.line}>{s.label}</button>)}</div>}
           <MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} />
         </div>
@@ -230,10 +230,9 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       return lines ? <UpdatesCard key={m.id} ctx={ctx} project={project} m={m} lines={lines} face={heads.has(m.id)} fresh={!!fresh(m.id)} /> : null;
     }
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} plain={plain} />;
-    const onNext = m.id === lastReply ? sendStep : undefined;
     const work = crew.rows.get(m.id);
     const host = work ? askedBy(msgs, m.id)?.id || '' : '';
-    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply onNext={onNext} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} />{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
+    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} />{m.id === lastReply && m.next && <div className="next">{m.next.map((s) => <button key={s.label} type="button" onClick={() => sendStep(s.label)} data-tip={s.line}>{s.label}</button>)}</div>}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -1413,7 +1412,7 @@ export function useScrollbarWidth(box: { current: HTMLDivElement | null }) {
   }, [box]);
 }
 
-/** The agent's reply, when it is the last thing said in the chat. Only it shows follow-up buttons. */
+/** The agent's reply, when it is the last thing said in the chat. Only it shows a next step. */
 function lastReplyId(msgs: Message[]): string {
   const last = [...msgs].reverse().find((m) => m.role === 'user' || m.role === 'assistant');
   return last?.role === 'assistant' ? last.id : '';
@@ -1743,7 +1742,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const prs = taskPrs(ctx.snap, t.id);
   const sendStep = (text: string) => void ctx.run(() => api('POST', `/api/tasks/${t.id}/messages`, { text }));
   const next = nextCardPlace(t, msgs);
-  const nextCard = next && t.nextSteps ? <NextCard steps={t.nextSteps} place={next} onPick={sendStep} /> : null;
+  const nextCard = next && t.nextSteps ? <NextCard steps={t.nextSteps} onPick={sendStep} /> : null;
   // Handoff and crew-talk rows show other crew members' names and faces, not what they are doing.
   const crewKey = JSON.stringify(ctx.snap.projects.map((p) => [p.id, p.name, p.avatar, p.face]));
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
@@ -1797,7 +1796,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} onNext={m.id === lastReply ? sendStep : undefined} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} choice={choiceOf(msgs, m)} onChoose={sendStep} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}

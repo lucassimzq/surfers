@@ -39,7 +39,7 @@ let n = 0;
 const msg = (role, extra = {}) => ({ id: 'sm' + ++n, projectId: scene.pid, role, text: '', at: T0 + n * 60e3, ...extra });
 const para = (i, k) => Array.from({ length: k }, (_, j) => `Paragraph ${j + 1} of reply ${i}. The fake engine wrote this so the chat is long enough to scroll; it says what changed and why, in a few plain sentences.`).join('\n\n');
 const exchanges = (extra) => Array.from({ length: 8 }, (_, i) => [msg('user', { text: `Msg ${i + 1}: what about part ${i + 1}?`, ...extra }), msg('assistant', { text: para(i + 1, 2 + (i % 3)), ...extra })]).flat();
-const NEXT = '\n\n> [!NEXT]\n> - What is this project about, in one line?\n> - Explain how the folders are laid out';
+const NEXT = [{ label: 'What is this project about, in one line?' }];
 
 const res = {};
 const fails = [];
@@ -70,7 +70,7 @@ try {
       if (scene.seenAt !== undefined) s.projects = s.projects.map((p) => (p.id === scene.pid ? { ...p, seenAt: scene.seenAt } : p));
       // The lead's newest reply offers next steps, as real replies often do.
       const last = [...s.messages].reverse().find((m) => m.projectId === scene.pid && !m.taskId && (m.role === 'assistant' || m.role === 'user'));
-      if (scene.next && last?.role === 'assistant' && !last.text.includes('[!CHOOSE]')) last.text += NEXT;
+      if (scene.next && last?.role === 'assistant' && !last.text.includes('[!CHOOSE]')) last.next = NEXT;
       s.settings = { ...s.settings, tipsSeen: ['first-task', 'first-ask'] };
     }
   });
@@ -168,7 +168,7 @@ try {
 
   // A reply that offers next steps: tapping one sends it.
   scene.next = true; await push(200);
-  await sending('lead: Next step', lead, async () => { await page.locator(lead + ' nav.next button').first().click(); }, { done: replyAfter(lead, await replies(lead)) });
+  await sending('lead: Next step', lead, async () => { await page.locator(lead + ' .reply .next button').first().click(); }, { done: replyAfter(lead, await replies(lead)) });
   scene.next = false; await push(200);
 
   // A decision card: tapping an option sends it, and the card goes quiet.
@@ -228,9 +228,9 @@ try {
 
   await sending('task: Enter', taskSc, async () => { await taskBox.fill('Also fix the logout button'); await taskBox.press('Enter'); }, { done: taskDone });
   await sending('task: Send button', taskSc, async () => { await taskBox.fill('And the sign-up button\n\nwith a second line\n\nand a third'); await page.waitForTimeout(900); await page.locator('[aria-label="Task"] button.send').click(); }, { done: taskDone });
-  // The Next card under its final reply: tapping a step sends it, and the card goes quiet.
+  // The Next card under its final reply: tapping a step sends it, and the card goes. Its idea was passed over already.
   await page.locator('nav.next-card.open').waitFor();
-  await sending('task: Next step', taskSc, async () => { await page.locator('nav.next-card.open .choice', { hasText: 'Take screenshots' }).click(); }, { done: taskDone });
+  await sending('task: Next step', taskSc, async () => { await page.locator('nav.next-card.open .choice', { hasText: 'Merge into main' }).click(); }, { done: taskDone });
   await sending('task: while it is still working', taskSc, async () => {
     await taskBox.fill('Also fix the header'); await taskBox.press('Enter');
     await page.waitForTimeout(150);

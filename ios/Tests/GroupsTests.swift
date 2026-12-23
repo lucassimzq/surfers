@@ -260,8 +260,7 @@ final class GroupsTests: XCTestCase {
         XCTAssertEqual(Groups.made(l).map(\.id), ["v3", "other"])
     }
 
-    func testThreadNextStepsOpenClosedAndPicked() throws {
-        let bots: [(id: String, name: String)] = [("a", "Surfers Dev"), ("b", "Designer")]
+    func testThreadNextStepsOnlyWhileTheyCanBeTapped() throws {
         let base = #"""
           {"id":"u1","projectId":"g","threadId":"th","role":"user","text":"Fix it","at":1},
           {"id":"r1","projectId":"g","threadId":"th","botId":"a","role":"assistant","text":"Fixed","at":5},
@@ -270,32 +269,16 @@ final class GroupsTests: XCTestCase {
         let ready = try botTask("ta", bot: "a", status: "ready", readyAt: 4, steps: ["Merge PR #4", "Open pull request"])
         let none = try botTask("tb", bot: "b", status: "ready", readyAt: 4)
 
-        let open = Groups.next(th, messages: try msgs("[" + base + "]"), tasks: [ready, none], bots: bots)
+        let open = Groups.next(th, messages: try msgs("[" + base + "]"), tasks: [ready, none])
         XCTAssertEqual(open.count, 1, "a task with no steps has none")
         XCTAssertEqual(open[0].replyId, "r1", "under the bot's last reply with words")
-        XCTAssertTrue(open[0].open)
-        XCTAssertEqual(open[0].picked, -1)
+        XCTAssertTrue(Groups.next(th, messages: try msgs("[" + base + "]"), tasks: [try botTask("ta", bot: "a", status: "ready", busy: true, readyAt: 4, steps: ["Merge PR #4"])]).isEmpty, "not while it works")
+        XCTAssertTrue(Groups.next(th, messages: try msgs("[" + base + "]"), tasks: [try botTask("ta", bot: "a", status: "working", readyAt: 4, steps: ["Merge PR #4"])]).isEmpty)
 
-        let busy = Groups.next(th, messages: try msgs("[" + base + "]"), tasks: [try botTask("ta", bot: "a", status: "ready", busy: true, readyAt: 4, steps: ["Merge PR #4"])], bots: bots)
-        XCTAssertFalse(busy[0].open, "not while it works")
-        let working = Groups.next(th, messages: try msgs("[" + base + "]"), tasks: [try botTask("ta", bot: "a", status: "working", readyAt: 4, steps: ["Merge PR #4"])], bots: bots)
-        XCTAssertFalse(working[0].open)
-
-        let picked = Groups.next(th, messages: try msgs("[" + base + #", {"id":"u2","projectId":"g","threadId":"th","role":"user","text":"@surfers dev  open Pull request ","at":7}, {"id":"r3","projectId":"g","threadId":"th","botId":"a","role":"assistant","text":"Opened","at":8}]"#), tasks: [ready], bots: bots)
-        XCTAssertFalse(picked[0].open, "you wrote in the thread")
-        XCTAssertEqual(picked[0].picked, 1, "\"@Bot Label\" counts as picking Label")
-        XCTAssertEqual(picked[0].replyId, "r1", "the reply before your message, not after")
-
-        let typed = Groups.next(th, messages: try msgs("[" + base + #", {"id":"u2","projectId":"g","threadId":"th","role":"user","text":"something else","at":7}]"#), tasks: [ready], bots: bots)
-        XCTAssertFalse(typed[0].open)
-        XCTAssertEqual(typed[0].picked, -1)
-
-        let noReply = Groups.next(th, messages: try msgs(#"[{"id":"u1","projectId":"g","threadId":"th","role":"user","text":"Fix it","at":1}]"#), tasks: [ready], bots: bots)
+        let noReply = Groups.next(th, messages: try msgs(#"[{"id":"u1","projectId":"g","threadId":"th","role":"user","text":"Fix it","at":1}]"#), tasks: [ready])
         XCTAssertEqual(noReply[0].replyId, "", "finished without a reply in the thread: at the end")
 
         XCTAssertEqual(Groups.stepMessage("Surfers Dev", "Merge PR #4"), "@Surfers Dev Merge PR #4")
-        let sent = Groups.next(th, messages: try msgs("[" + base + #", {"id":"u2","projectId":"g","threadId":"th","role":"user","text":"\#(Groups.stepMessage("Surfers Dev", "Merge PR #4"))","at":7}]"#), tasks: [ready], bots: bots)
-        XCTAssertEqual(sent[0].picked, 0, "a tapped step reads back as picked")
     }
 
     func testThreadPrsProgressAndHiddenTasks() throws {
