@@ -22,8 +22,10 @@ concurrency:
 jobs:
   browser:
     name: Browser (every test)
-    runs-on: ${{ vars.IOS_RUNNER || vars.MAC_RUNNER || 'macos-15' }}
-    timeout-minutes: 45
+    # Intel, like the app's own tests: GitHub's Apple Silicon Macs are sometimes all taken, and a job that waits too long
+    # for one is cancelled before it starts.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
