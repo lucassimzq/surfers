@@ -136,6 +136,14 @@ try {
   near(comp.h, 42, 'the message box is 42px');
   near(send.h, 28, 'Send is S');
   near(comp.r - send.r, 7, 'Send sits 7px in from the end');
+  // Its outline is a hairline, at rest and while you type: no ring, just a slightly stronger line.
+  const outline = () => page.locator('.main .composer').first().evaluate((el) => { el.getAnimations().forEach((a) => a.finish()); return getComputedStyle(el).boxShadow.split(' inset')[0]; });
+  await page.evaluate(() => document.activeElement?.blur());
+  const rest = await outline();
+  await msg.focus();
+  const typing = await outline();
+  for (const line of [rest, typing]) assert.match(line, /0px 0px 0px 0\.5px$/, `the message box has a hairline outline: ${line}`);
+  assert.notEqual(rest, typing, 'it is a little stronger while you type');
   await page.mouse.move(900, 300);
   await wait(400);
   await onScale('project chat');

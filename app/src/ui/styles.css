@@ -50,6 +50,9 @@
      box's own background would paint over; nothing is rounded or inset. Adjust it here. */
   /* Keyboard focus, everywhere: a ring around buttons and rows, the same colour as a border on text fields. */
   --focus: var(--work);
+  /* The message box's outline (owner's pick, 2026-12-23, from Grok): the thinnest line the screen can draw, a soft grey,
+     one small step stronger while you type. The text cursor shows the focus, so the box has no ring. */
+  --box-w: 1px; --box-edge: color-mix(in srgb, var(--ink3) 16%, transparent); --box-edge-on: color-mix(in srgb, var(--ink3) 26%, transparent);
   --side-w: 302px; --panel-w: clamp(320px, 28vw, 400px);
   /* Control scale (owner's pick, 2026-12-21): every button, icon button, chip and tab is one of two heights. S for
      anything inside a card, a row or the message box; M for bars and headers and the one main action of a card. All
@@ -66,6 +69,10 @@
   /* Crew reply bubbles have their own fill (Messages style, owner's pick 2026-12-08): Apple's grey on a pure sheet, about
      twice the contrast --raised had on the old sheet. */
   --crew: #E9E9EB;
+}
+/* Sharp screens: half as thick, so a little stronger to stay visible. */
+@media (min-resolution: 2dppx) {
+  :root { --box-w: .5px; --box-edge: color-mix(in srgb, var(--ink3) 28%, transparent); --box-edge-on: color-mix(in srgb, var(--ink3) 40%, transparent); }
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -521,12 +528,12 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
    so every round button is concentric with the rounded end), smoothly expands upward into stacked multi-line when text
    wraps or files wait in it. That taller box has 22px corners and 8px clear all round (8 + the 14px button radius), so the
    corner buttons stay concentric with it; half its height would make balloon corners (2026-12-22). */
-.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 999px; padding: 7px 7px 7px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
-.composer:focus-within { background: color-mix(in srgb, var(--raised) 92%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 50%, transparent), 0 4px 16px rgba(0, 0, 0, .06); }
+.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 999px; padding: 7px 7px 7px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
+.composer:focus-within { background: color-mix(in srgb, var(--raised) 92%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge-on), 0 4px 16px rgba(0, 0, 0, .06); }
 .composer:is(.is-expanded, .has-files) { border-radius: 22px; }
 @media (prefers-color-scheme: dark) {
-  .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 60%, transparent); }
-  .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink3) 55%, transparent), 0 6px 20px rgba(0, 0, 0, .24); }
+  .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge); }
+  .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge-on), 0 6px 20px rgba(0, 0, 0, .24); }
 }
 .composer-row { display: grid; grid-template-columns: var(--ctl-s) minmax(0, 1fr) auto; grid-template-rows: auto; align-items: center; column-gap: 8px; row-gap: 0; min-height: var(--ctl-s); }
 .composer-row.no-plus { grid-template-columns: minmax(0, 1fr) auto; }
