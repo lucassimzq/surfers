@@ -16,10 +16,4 @@ describe('short names for links', () => {
     expect(shortLink('https://docs.stripe.com/payments')).toBeUndefined();
     expect(shortLink('not a url')).toBeUndefined();
   });
-
-  it('finds the task PR a link points at', () => {
-    const pr = { url: 'https://github.com/me/app/pull/9' } as never;
-    expect(prOfLink('https://github.com/me/app/pull/9/files#diff', [pr])).toBe(pr);
-    expect(prOfLink('https://github.com/me/app/pull/90', [pr])).toBeUndefined();
-  });
 });

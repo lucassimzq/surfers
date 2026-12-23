@@ -56,14 +56,19 @@ final class PullRequestTests: XCTestCase {
         }
     }
 
-    func testPillCountsOpenOnesElseAllOfThem() throws {
+    func testPillNamesOnePullRequestAndCountsSeveral() throws {
         let open = try pr(state: "open"), merged = try pr(state: "merged"), untracked = try pr(state: "untracked")
-        XCTAssertEqual(PullRequest.pillCount([open, merged]), 1)
-        XCTAssertEqual(PullRequest.pillCount([untracked]), 1)
-        // All merged: "PRs 1" with the merge icon, not "PRs 0".
-        XCTAssertEqual(PullRequest.pillCount([merged]), 1)
+        let failing = try pr(#","checks":"fail""#)
+        func says(_ prs: [PullRequest]) -> String { let s = PullRequest.pillSays(prs); return "\(s.main) | \(s.note) | \(s.tone)" }
+        XCTAssertEqual(says([open, merged]), "PR #214 | Ready to merge | ready")
+        XCTAssertEqual(says([untracked]), "PR #214 | PR not created yet | quiet")
+        XCTAssertEqual(says([merged]), "PR #214 | Merged | merged")
+        XCTAssertEqual(says([open, open, failing]), "3 PRs | 1 failing | fail")
+        XCTAssertEqual(says([open, open]), "2 PRs | 2 ready | ready")
+        XCTAssertEqual(says([merged, merged]), "2 PRs | Merged | merged")
         XCTAssertEqual(PullRequest.pillTone([merged]), "merged")
     }
+
 
     func testNextCardDropsStepsNamingAMergedPullRequest() throws {
         let steps = [

@@ -14,6 +14,8 @@ struct Snapshot: Decodable {
     var mcpServers: [McpServer] = []
     /// One-time tips already seen, on the Mac or here. Missing on older Mac apps.
     var tipsSeen: [String] = []
+    /// Linked pull requests found to be merged (PrRef.key), so their links are purple from the start. Missing on older Mac apps.
+    var mergedPrs: [String] = []
     /// Workflows from Settings: steps a project's or bot's tasks follow. Missing on older Mac apps.
     var workflows: [Workflow] = []
     /// The workflow new projects and bots start with.
@@ -65,7 +67,7 @@ struct Snapshot: Decodable {
 
     enum CodingKeys: String, CodingKey { case projects, tasks, messages, prs, notes, mcpServers, settings, workflows, usage, queued, jobs, groups, threads, sideOrder }
 
-    private struct SettingsPart: Decodable { var tipsSeen: [String]?; var defaultWorkflow: String?; @Lenient var prAutofix: Bool? }
+    private struct SettingsPart: Decodable { var tipsSeen: [String]?; var defaultWorkflow: String?; @Lenient var prAutofix: Bool?; @Lenient var mergedPrs: [String]? }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -79,6 +81,7 @@ struct Snapshot: Decodable {
         tipsSeen = settings?.tipsSeen ?? []
         defaultWorkflow = settings?.defaultWorkflow
         prAutofix = settings?.prAutofix
+        mergedPrs = settings?.mergedPrs ?? []
         workflows = (try? c.decodeIfPresent([Workflow].self, forKey: .workflows)) ?? []
         usage = (try? c.decodeIfPresent([String: PlanUsage].self, forKey: .usage)) ?? [:]
         queued = (try? c.decodeIfPresent([QueuedPrompt].self, forKey: .queued)) ?? []
@@ -370,19 +373,25 @@ struct PullRequest: Decodable, Identifiable, Hashable {
     /// The PRs pill's icon colour, as the Mac's prPillTone: red if any is red, else amber if any is amber,
     /// else green if any is ready (merged ones don't stop it), else purple when all are merged. Grey ones don't count;
     /// nil when every one is grey.
-    /// The PRs pill's number, as the Mac's: the open ones (not opened yet included), or all of them once none is
-    /// open, so a merged one reads "PRs 1" with the purple merge icon rather than "PRs 0".
-    static func pillCount(_ prs: [PullRequest]) -> Int {
-        let live = prs.filter(\.isOpen).count
-        return live > 0 ? live : prs.count
-    }
-
     static func pillTone(_ prs: [PullRequest]) -> String? {
         // A failing one autofix is working on is amber, like checks running: it is being handled.
         let tones = prs.map { $0.autofixing && $0.tone == "fail" ? "wait" : $0.tone }.filter { $0 != "quiet" }
         if tones.isEmpty { return nil }
         for t in ["fail", "wait", "ready"] where tones.contains(t) { return t }
         return "merged"
+    }
+
+    /// The PRs pill in words, as the Mac's prPillSays. One: its number and where it stands ("PR #147", "Ready to merge").
+    /// Several: the count and what matters most ("3 PRs", "1 failing"). Open ones, or all of them once none is open.
+    static func pillSays(_ prs: [PullRequest]) -> (main: String, note: String, tone: String) {
+        let live = prs.filter(\.isOpen)
+        let shown = live.isEmpty ? prs : live
+        let tone = pillTone(shown) ?? "quiet"
+        if shown.count == 1, let pr = shown.first {
+            return (pr.number.map { "PR #\($0)" } ?? "PR", pr.autofixing ? "Fixing" : pr.statusWord, tone)
+        }
+        let note = pillNote(shown)
+        return ("\(shown.count) PRs", note.map { String($0.text.dropFirst(2)) } ?? (tone == "merged" ? "Merged" : ""), note?.tone ?? tone)
     }
 
     /// What the PRs pill says after its count, as the Mac's prPillNote: "· N failing" in red, else "· N fixing" in

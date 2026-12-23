@@ -57,6 +57,7 @@ import { PAUSED_LINE } from '../shared/task-meta.js';
 import { cleanCommitMessage, fallbackPrBody, prBody, prTextGap, prTextOf, stripAttribution, type PrText } from '../shared/pr-text.js';
 import { orderByIds, sideIds } from '../shared/order.js';
 import { PrWorkspace } from './pr-workspace.js';
+import { PrCards } from './pr-cards.js';
 import { HostHints, IN_FLIGHT, dueAt, nextDelay, pool } from './pr-poll.js';
 import type { PrNudge } from './relay-crypto.js';
 import { artifactMime, artifactTool, type ArtifactInput } from './artifacts.js';
@@ -155,6 +156,7 @@ type ArtifactWhere = { projectId: string; taskId?: string; groupId?: string };
 
 export class Orchestrator {
   private prWork: PrWorkspace;
+  readonly prCards: PrCards;
   private queues: QueueManager;
   private groups: GroupOrchestrator;
   private chains = new Map<string, Promise<unknown>>();
@@ -270,6 +272,13 @@ export class Orchestrator {
       queueTurn: (t, fn) => this.queueTurn(t, fn),
       taskTurn: (t, prompt) => this.taskTurn(t, prompt),
       waitOnOwner: (t, line) => this.waitOnOwner(t, line),
+    });
+    this.prCards = new PrCards({
+      get data() { return store.data; },
+      hints: this.hints,
+      host: (f, h) => this.host(f, h),
+      changed: () => this.store.changed(),
+      recheck: (pr) => void this.loosely(this.checkPr(pr, true, false).then(() => this.settleReady())).catch(() => undefined),
     });
     const self = this;
     this.queues = new QueueManager({

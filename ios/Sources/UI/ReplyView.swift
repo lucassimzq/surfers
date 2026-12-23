@@ -95,6 +95,7 @@ struct ReplyText: View {
         }
         .font(.callout)
         .textSelection(.enabled)
+        .prLinkHolds(PrLinkText.mayHave(text))
         .padding(.horizontal, plain ? 0 : bubble.kind == .wide ? 6 : 13)
         .padding(.vertical, plain ? 2 : bubble.kind == .wide ? 6 : 8)
         .frame(maxWidth: bubble.kind == .wide ? CGFloat.infinity : nil, alignment: .leading)
@@ -120,7 +121,7 @@ struct ReplyText: View {
 
     /// An option's name, with "Recommended" flowing after it on the same line, so a long name keeps the row's width.
     private func choiceName(_ c: ReplyChoice) -> Text {
-        let name = Text(inl(c.name)).font(.subheadline.weight(.semibold))
+        let name = said(c.name).font(.subheadline.weight(.semibold))
         guard c.recommended else { return name }
         return name + Text("  Recommended").font(.caption2.weight(.medium)).foregroundColor(Theme.ink2)
     }
@@ -136,14 +137,14 @@ struct ReplyText: View {
     private func chooseCard(_ question: String, _ choices: [ReplyChoice], onPick: ((String) -> Void)?) -> some View {
         let going = onPick == nil ? nil : self.going
         return VStack(alignment: .leading, spacing: 8) {
-            Text(inl(question)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+            said(question).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
             ForEach(Array(choices.enumerated()), id: \.offset) { _, c in
                 Button { onPick?(c.text) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize() }
                         VStack(alignment: .leading, spacing: 2) {
                             choiceName(c)
-                            if let line = c.line { Text(inl(line)).font(.footnote).foregroundStyle(Theme.ink2) }
+                            if let line = c.line { said(line).font(.footnote).foregroundStyle(Theme.ink2) }
                         }
                         Spacer(minLength: 0)
                         if going == c.text { ProgressView().controlSize(.small).tint(Theme.ink) }
@@ -173,7 +174,7 @@ struct ReplyText: View {
     /// so the other cards keep taking taps. sendPicks sends them all in one message.
     private func pickCard(_ card: ReplyCard, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(inl(card.question)).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+            said(card.question).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
             ForEach(Array(card.choices.enumerated()), id: \.offset) { _, c in
                 let held = picks[index] == c.text
                 Button {
@@ -184,7 +185,7 @@ struct ReplyText: View {
                         if let key = c.key { Text(key).font(.footnote.weight(.bold)).foregroundStyle(held ? Theme.ink : Theme.ink2).lineLimit(1).fixedSize() }
                         VStack(alignment: .leading, spacing: 2) {
                             choiceName(c)
-                            if let line = c.line { Text(inl(line)).font(.footnote).foregroundStyle(Theme.ink2) }
+                            if let line = c.line { said(line).font(.footnote).foregroundStyle(Theme.ink2) }
                         }
                         Spacer(minLength: 0)
                         if held { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(Theme.ink) }
@@ -264,22 +265,22 @@ struct ReplyText: View {
     private func view(_ block: ReplyBlock, first: Bool) -> some View {
         switch block {
         case let .answer(s):
-            Text(inl(s))
+            said(s)
                 .font(.headline)
         case let .heading(s):
             // Always first in its bubble: a small label.
-            Text(inl(s)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
+            said(s).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
         case let .label(s):
-            Text(inl(s)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
+            said(s).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
                 .padding(.top, first ? 0 : 4)
         case let .paragraph(s):
-            Text(inl(s)).lineSpacing(3)
+            said(s).lineSpacing(3)
         case let .bullets(items):
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("•").foregroundStyle(Theme.ink3)
-                        Text(inl(item)).lineSpacing(3)
+                        said(item).lineSpacing(3)
                     }
                 }
             }
@@ -288,7 +289,7 @@ struct ReplyText: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { k, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(start + k).").monospacedDigit().foregroundStyle(Theme.ink3)
-                        Text(inl(item)).lineSpacing(3)
+                        said(item).lineSpacing(3)
                     }
                 }
             }
@@ -298,12 +299,12 @@ struct ReplyText: View {
                 Label(title, systemImage: "exclamationmark.triangle")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.del)
-                if !body.isEmpty { Text(inl(body)).lineSpacing(3) }
+                if !body.isEmpty { said(body).lineSpacing(3) }
             }
         case let .quote(s):
             HStack(alignment: .top, spacing: 10) {
                 Rectangle().fill(Theme.line).frame(width: 3)
-                Text(inl(s)).foregroundStyle(Theme.ink2).lineSpacing(3)
+                said(s).foregroundStyle(Theme.ink2).lineSpacing(3)
             }
             .fixedSize(horizontal: false, vertical: true)
         case let .code(s):
@@ -318,6 +319,11 @@ struct ReplyText: View {
             // Outside a chat (flat): shown, not tappable. In a chat it sits under the last bubble (chooseCard).
             chooseCard(question, choices, onPick: nil)
         }
+    }
+
+    /// Inline Markdown as text, with the icon in front of each pull request link.
+    private func said(_ text: String) -> Text {
+        PrLinkText.mayHave(text) ? PrLinkText.text(inl(text)) { store.linkState($0) } : Text(inl(text))
     }
 
     /// Inline Markdown, with @mentions tagged in a group (cached).

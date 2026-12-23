@@ -167,7 +167,7 @@ try {
   await page.locator('.aw').getByRole('button', { name: 'Picture in picture' }).click(); await page.locator('.aw.aw-pip').waitFor();
   await look('artifact, picture in picture');
   await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
-  const changes = page.locator('.task-panel').getByRole('button', { name: 'Changes', exact: true });
+  const changes = page.locator('.task-panel .pr-pill');
   {
     await changes.first().click(); await page.locator('.prw').waitFor();
     await look('changes beside the job');
@@ -257,7 +257,7 @@ try {
     // The button works over a full screen artifact too.
     await toggle.click(); await wait(300); near((await box('.aw.aw-full')).l, 302, 'opening the sidebar moves the artifact over'); await toggle.click(); await wait(300);
     await page.locator('.aw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
-    await page.locator('.task-panel').getByRole('button', { name: 'Changes', exact: true }).click(); await page.locator('.prw').waitFor();
+    await page.locator('.task-panel .pr-pill').click(); await page.locator('.prw').waitFor();
     await page.locator('.prw').getByRole('button', { name: 'Full screen' }).click(); await page.locator('.prw.aw-full').waitFor(); await wait(300);
     await clear('.prw-top > *', 'a pull request\'s name'); await look('closed, changes', { hover: false });
     await page.locator('.prw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);

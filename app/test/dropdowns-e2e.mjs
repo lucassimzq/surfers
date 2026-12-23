@@ -36,7 +36,7 @@ const until = async (fn, what, ms = 30000) => {
   assert.fail('timed out: ' + what);
 };
 // Everything that floats: menus and popovers, wherever they are drawn.
-const FLOATS = '.ctx-menu, .menu, .pop, .plus-pop, .lnk-menu, .prw-pop, .ra-pop, .dock-pop';
+const FLOATS = '.ctx-menu, .menu, .pop, .plus-pop, .prw-pop, .ra-pop, .dock-pop';
 try {
   await api('POST', '/api/projects', { name: 'Movie' });
   const dev = await api('POST', '/api/projects', { name: 'Surfers', folders: [dir] });
@@ -100,7 +100,7 @@ try {
   await page.getByRole('button', { name: 'Close panel' }).click(); await wait(400);
   await page.locator('.crew-chat .wrow').first().click(); await page.locator('.task-panel').waitFor(); await wait(500);
   await all('open job', '.task-panel [aria-haspopup="menu"], .task-panel [aria-haspopup="dialog"], .task-panel .pill[aria-expanded]', 4);
-  await page.locator('.task-panel').getByRole('button', { name: 'Changes', exact: true }).click(); await page.locator('.prw').waitFor(); await wait(400);
+  await page.locator('.task-panel .pr-pill').click(); await page.locator('.prw').waitFor(); await wait(400);
   await all('pull requests', '.prw [aria-haspopup]', 1);
   await page.locator('.prw').getByRole('button', { name: 'Close', exact: true }).click(); await wait(300);
   await page.locator('.task-panel .artifact-card').first().click(); await page.locator('.aw.aw-full').waitFor(); await wait(400);

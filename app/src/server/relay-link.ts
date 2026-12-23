@@ -109,6 +109,7 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   // The PR workspace: a task's or a pull request's changes and one file's diff, checks, reviews, a CI log, re-run, untrack.
   ['GET', /^\/api\/tasks\/[\w-]+\/changes(\/file)?$/],
   ['GET', /^\/api\/prs\/[\w-]+\/(changes|file|details)$/],
+  ['GET', /^\/api\/pr-card$/],
   ['GET', /^\/api\/prs\/[\w-]+\/checks\/[\w-]+\/log$/],
   ['POST', /^\/api\/prs\/[\w-]+\/(untrack|autofix|fix|checks\/[\w-]+\/rerun)$/],
   // Settings, Pull requests: autofix on or off for every pull request (not the rest of PATCH /api/settings).

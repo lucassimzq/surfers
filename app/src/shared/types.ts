@@ -1579,6 +1579,8 @@ export interface AppSettings {
   defaultAgent?: AgentId;
   /** One-time tips you've seen, like 'first-task' or 'first-ask'. Shared with the phone. */
   tipsSeen?: string[];
+  /** Linked pull requests found to be merged (PrRef.key), newest last, so their links are purple from the start. */
+  mergedPrs?: string[];
   /** The workflow new projects and bots start with. Missing means none. */
   defaultWorkflow?: string;
   /** Auto-start OrbStack or Docker Desktop when a crew needs its sandbox computer. Default true. */

@@ -45,6 +45,7 @@ struct SnapshotSettingsDelta: Decodable {
     var tipsSeen: [String]?
     var defaultWorkflow: String?
     @Lenient var prAutofix: Bool?
+    @Lenient var mergedPrs: [String]?
 }
 
 /// Answer from `GET /api/state/delta?since=<cursor>`.
@@ -153,6 +154,7 @@ extension Snapshot {
             tipsSeen = delta.settings?.tipsSeen ?? []
             defaultWorkflow = delta.settings?.defaultWorkflow
             prAutofix = delta.settings?.prAutofix
+            mergedPrs = delta.settings?.mergedPrs ?? []
         }
         if delta.hasUsage {
             usage = delta.usage ?? [:]

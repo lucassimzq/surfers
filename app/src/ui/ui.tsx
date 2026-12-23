@@ -4,9 +4,8 @@ import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { D, EASE, Glide, reduced, usePresence } from './motion';
-import { confirmFirst, copyText, copyToast, onMenu, quoteInReply } from './menu';
+import { D, EASE, reduced } from './motion';
+import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, quoteInReply } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
@@ -16,13 +15,14 @@ import { cmd, keys } from './platform';
 import { mentionsIn } from '../shared/groups';
 import type { Attachment, Effort, PullRequest, QueuedPrompt, Snapshot, Task, TaskStatus } from '../shared/types';
 import { ALL_EFFORTS, EFFORTS, STATUS_LABEL, agentLabel, resetLabel } from '../shared/types';
-import { docUrlTransform, isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, prOfLink, shortLink } from '../shared/links';
+import { docUrlTransform, isAnchorLink, isFileLink, isMailtoLink, isWebLink, markdownUrlTransform, shortLink } from '../shared/links';
 import { colourCode } from './review-colour';
-import { prPillTone, prStatus, prTone } from '../shared/pr-status';
+import { prStatus, prTone, type PrTone } from '../shared/pr-status';
+import { prRef } from '../shared/pr-link';
+import { PrLink } from './pr-link';
 import { LUCIDE } from './lucide';
 import { SHOW_IN_FINDER } from './platform';
 import { endLook, pausedUntil } from '../shared/task-meta';
-export { prOfLink, shortLink };
 
 const PATHS: Record<string, ReactNode> = {
   search: <><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></>,
@@ -64,6 +64,8 @@ const PATHS: Record<string, ReactNode> = {
   grip: <><circle cx="6" cy="4" r=".9" fill="currentColor" /><circle cx="10" cy="4" r=".9" fill="currentColor" /><circle cx="6" cy="8" r=".9" fill="currentColor" /><circle cx="10" cy="8" r=".9" fill="currentColor" /><circle cx="6" cy="12" r=".9" fill="currentColor" /><circle cx="10" cy="12" r=".9" fill="currentColor" /></>,
   camera: <><path d="M2.5 5.5h2.2l1.2-1.8h4.2l1.2 1.8h2.2v7h-11z" /><circle cx="8" cy="8.8" r="2.1" /></>,
   pr: <><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="12.5" r="1.6" /><path d="M4 5.1v5.8M12 10.9V6.5a2 2 0 0 0-2-2H7.5M9 3 7.5 4.5 9 6" /></>,
+  'pr-closed': <><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="12.5" r="1.6" /><path d="M4 5.1v5.8M12 10.9V7.6M10.4 1.9l3.2 3.2M13.6 1.9l-3.2 3.2" /></>,
+  'pr-draft': <><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="12.5" r="1.6" /><path d="M4 5.1v5.8M12 9.4V8.6M12 6V5.2M12 2.7V1.9" /></>,
   merged: <><circle cx="4" cy="3.5" r="1.6" /><circle cx="4" cy="12.5" r="1.6" /><circle cx="12" cy="8" r="1.6" /><path d="M4 5.1v5.8M4 5.5c0 2 2 2.5 6.4 2.5" /></>,
   link: <path d="M7 9a2.6 2.6 0 0 0 3.7 0l2-2A2.6 2.6 0 0 0 9 3.3l-.8.8M9 7a2.6 2.6 0 0 0-3.7 0l-2 2A2.6 2.6 0 0 0 7 12.7l.8-.8" />,
   note: <path d="M3.5 3.5h9v9h-9zM6 6.5h4M6 9.5h2.5" />,
@@ -331,7 +333,7 @@ export function useOutside(open: boolean, close: () => void) {
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => {
-      // A link menu is drawn on the page itself (see LinkMenu), so a click in one never counts as outside.
+      // A pull request link's card is drawn on the page itself (pr-link.tsx), so a click in one never counts as outside.
       if ((e.target as Element | null)?.closest?.('[data-floating]')) return;
       if (ref.current && !ref.current.contains(e.target as Node)) close();
     };
@@ -435,33 +437,21 @@ export function PrWords({ pr }: { pr: PullRequest }) {
   return <span className={'pr-w ' + prTone(pr)}>{prStatus(pr)}</span>;
 }
 
-/** The PRs pill's icon, coloured from all its pull requests (prPillTone): red, else amber, else green, else purple with the merged icon. */
-export function PrPillIcon({ prs }: { prs: PullRequest[] }) {
-  const tone = prPillTone(prs);
-  return <Icon name={tone === 'merged' ? 'merged' : 'pr'} size={14} className={tone ? 'pr-ic-' + tone : undefined} />;
+/** The PRs pill's icon in the pill's tone (prPillSays), with the merged icon once every one is merged. */
+export function PrPillIcon({ tone }: { tone: PrTone }) {
+  return <Icon name={tone === 'merged' ? 'merged' : 'pr'} size={14} className={'pr-ic-' + tone} />;
 }
 
-/** What a link shows: a short name with the pull request icon for PR and issue links written as a bare address, else what was written. */
-function linkLabel(href: string | undefined, children: ReactNode, prs?: PullRequest[]): ReactNode {
+/** What a link shows: a short name for a PR or issue link written as a bare address, else what was written. */
+function linkLabel(href: string, children: ReactNode): ReactNode {
   const written = typeof children === 'string' ? children : Array.isArray(children) && children.length === 1 && typeof children[0] === 'string' ? children[0] : null;
-  const short = href && written && written.replace(/\/+$/, '') === href.replace(/\/+$/, '') ? shortLink(href) : undefined;
-  if (!short) return children;
-  const pr = prOfLink(href!, prs);
-  return (
-    <span className="lnk-pr">
-      <Icon name="pr" size={13} sw={1.6} />
-      {short}
-      {pr && <PrDot pr={pr} />}
-    </span>
-  );
+  return (written && written.replace(/\/+$/, '') === href.replace(/\/+$/, '') && shortLink(href)) || children;
 }
 
 type TextProps = {
   text: string;
   /** A group's bot names: "@Name" for one of them (and "@you") shows as an orange tag. */
   mentions?: string[];
-  /** This task's pull requests, so a link to one of them shows its status dot. */
-  prs?: PullRequest[];
   onLink?: (url: string, where: 'here' | 'external') => void;
   breaks?: boolean;
   /** An agent reply: answer line, list labels, warning boxes, "Not checked" marks (reply-format.ts). */
@@ -531,7 +521,7 @@ function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
 }
 
 function MdLink({ href, children }: Tag<'a'>) {
-  const { onRelative, onLink, onFile, prs } = useContext(TextCtx);
+  const { onRelative, onLink, onFile } = useContext(TextCtx);
   // Empty href (e.g. stripped unsafe scheme): never render <a href=""> which resolves to the app's own URL.
   if (!href) return <span>{children}</span>;
   // Same-page anchor: stay in-page, never open an external browser window.
@@ -561,8 +551,11 @@ function MdLink({ href, children }: Tag<'a'>) {
   }
   if (isMailtoLink(href)) return <a href={href}>{children}</a>;
   if (isWebLink(href)) {
-    if (onLink) return <LinkMenu href={href} onLink={onLink}>{linkLabel(href, children, prs)}</LinkMenu>;
-    return <a href={href} target="_blank" rel="noreferrer noopener">{linkLabel(href, children, prs)}</a>;
+    const label = linkLabel(href, children);
+    const ref = prRef(href);
+    if (ref) return <PrLink href={href} to={ref} onLink={onLink}>{label}</PrLink>;
+    if (onLink) return <WebLink href={href} onLink={onLink}>{label}</WebLink>;
+    return <a href={href} target="_blank" rel="noreferrer noopener">{label}</a>;
   }
   return <span>{children}</span>;
 }
@@ -769,30 +762,8 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions }: { 
   );
 }
 
-export function LinkMenu({ href, onLink, children }: { href: string; onLink: (url: string, where: 'here' | 'external') => void; children: ReactNode }) {
-  // Fixed to the window, so a table that scrolls sideways does not clip it.
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  const open = !!at;
-  const [shownAt, closing] = usePresence(at, 100);
-  const setOpen = (o: boolean | ((o: boolean) => boolean), el?: HTMLElement) => {
-    const next = typeof o === 'function' ? o(open) : o;
-    if (!next || !el) return setAt(null);
-    const r = el.getBoundingClientRect();
-    setAt({ left: Math.max(8, Math.min(r.left, window.innerWidth - 230)), top: r.bottom + 220 > window.innerHeight ? r.top - 6 - 150 : r.bottom + 6 });
-  };
-  const [copied, setCopied] = useState(false);
-  const ref = useOutside(open, () => setOpen(false));
-  useEffect(() => {
-    if (!open) return;
-    const close = () => setAt(null);
-    window.addEventListener('scroll', close, true);
-    window.addEventListener('resize', close);
-    return () => (window.removeEventListener('scroll', close, true), window.removeEventListener('resize', close));
-  }, [open]);
-  const pick = (where: 'here' | 'external') => {
-    setOpen(false);
-    onLink(href, where);
-  };
+/** A web link in a chat: a click opens your browser (owner's pick, 2026-12-23). The sandbox is on right-click. */
+export function WebLink({ href, onLink, children }: { href: string; onLink: (url: string, where: 'here' | 'external') => void; children: ReactNode }) {
   let host = href;
   try {
     host = new URL(href).host;
@@ -800,47 +771,21 @@ export function LinkMenu({ href, onLink, children }: { href: string; onLink: (ur
     /* keep it */
   }
   return (
-    <span className="lnk" ref={ref as any}>
-      <button
-        type="button"
-        className="lnk-btn"
-        title={href}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={(e) => setOpen((o) => !o, e.currentTarget)}
-        onContextMenu={onMenu(() => [
-          { head: host },
-          { label: 'Open in the sandbox', run: () => onLink(href, 'here') },
-          { label: 'Open in your browser', run: () => onLink(href, 'external') },
-          '-',
-          { label: 'Copy link', run: () => void copyToast(href, 'Link copied') },
-        ])}
-      >
-        {children}
-      </button>
-      {/* Drawn on the page itself: inside a popover or dialog (which animate with transforms), a fixed menu
-          would be placed and clipped by that box instead of the window, so it could not be clicked. */}
-      {shownAt && createPortal(
-        <Glide as="span" items="button" className={'lnk-menu' + (closing ? ' closing' : '')} role="menu" data-floating="" style={{ left: shownAt.left, top: shownAt.top }}>
-          <span className="lnk-host">{host}</span>
-          <button type="button" role="menuitem" autoFocus onClick={() => pick('here')}>Open in the sandbox</button>
-          <button type="button" role="menuitem" onClick={() => pick('external')}>Open in your browser</button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              void navigator.clipboard?.writeText(href).then(() => {
-                setCopied(true);
-                setTimeout(() => (setCopied(false), setOpen(false)), 700);
-              });
-            }}
-          >
-            {copied ? 'Copied' : 'Copy link'}
-          </button>
-        </Glide>,
-        document.body,
-      )}
-    </span>
+    <button
+      type="button"
+      className="lnk-btn"
+      title={href}
+      onClick={() => onLink(href, 'external')}
+      onContextMenu={onLinkMenu(() => [
+        { head: host },
+        { label: 'Open in browser', run: () => onLink(href, 'external') },
+        { label: 'Open in the sandbox', run: () => onLink(href, 'here') },
+        '-',
+        { label: 'Copy link', run: () => void copyToast(href, 'Link copied') },
+      ])}
+    >
+      {children}
+    </button>
   );
 }
 

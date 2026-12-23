@@ -47,26 +47,16 @@ struct PrsPill: View {
 
     var body: some View {
         let prs = store.prs(of: task.id)
-        let note = PullRequest.pillNote(prs)
-        let tone = PullRequest.pillTone(prs)
         let changed = (task.worktrees ?? []).contains { $0.merged != true && !($0.changed ?? []).isEmpty }
         if !prs.isEmpty || changed {
             HStack {
                 Button { open = true } label: {
                     HStack(spacing: 6) {
-                        // Coloured from all the PRs: red, else amber, else green, else purple (all merged).
-                        Image(systemName: prs.isEmpty ? "chevron.left.forwardslash.chevron.right" : tone == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
-                            .foregroundStyle(tone == nil ? Theme.ink2 : Theme.pr(tone))
-                            .accessibilityHidden(true)
                         if prs.isEmpty {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Theme.ink2).accessibilityHidden(true)
                             Text("Changes").foregroundStyle(Theme.ink2)
                         } else {
-                            Text("PRs").foregroundStyle(Theme.ink2)
-                            Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
-                        }
-                        // "· 2 failing" red, "· 1 fixing" amber (autofix is on them), or "· 1 ready" green, as the Mac's.
-                        if let note {
-                            Text(note.text).fontWeight(.semibold).foregroundStyle(Theme.pr(note.tone, words: true))
+                            PrPillLabel(prs: prs)
                         }
                     }
                 }

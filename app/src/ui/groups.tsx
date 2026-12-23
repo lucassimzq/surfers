@@ -36,7 +36,6 @@ import { FormCard } from './forms';
 import { ChecklistCard, NextCard } from './task-cards';
 import { PrsListPill, groupOpenPrs, hasChanges, prLabel } from './task-prs';
 import { PrWorkspaceHost, openPrWorkspace } from './pr-workspace';
-import { prOfLink } from '../shared/links';
 import { D, Glide, reduced, usePresence } from './motion';
 import { choiceState } from './reply-format';
 import { AgentMark, modelsOf, useAgents } from './agents';
@@ -1344,7 +1343,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
             </div>
           )}
           <div className="reply g-reply">
-            <Text text={m.text} reply prs={prs} mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('thread-prs:' + th.id, hit.id); else ctx.openLink(b?.id || members[0]?.id || '', u, w); }} onFile={(href, action) => ctx.openFile({ projectId: b?.id || members[0]?.id, taskId: b ? tasks.filter((t) => t.projectId === b.id).pop()?.id : undefined, groupId: group.id, href, action })} />
+            <Text text={m.text} reply mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => ctx.openLink(b?.id || members[0]?.id || '', u, w)} onFile={(href, action) => ctx.openFile({ projectId: b?.id || members[0]?.id, taskId: b ? tasks.filter((t) => t.projectId === b.id).pop()?.id : undefined, groupId: group.id, href, action })} />
             <MessageActions text={m.text} at={m.at} />
           </div>
           {madeBy(lay.under.get(m.id))}
