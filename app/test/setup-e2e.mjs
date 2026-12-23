@@ -59,6 +59,10 @@ try {
 
   // 1. Everything found: one screen, one button.
   let port = await start('found');
+  // Signed in to GitHub, with the fake engine's own sign-in: not whoever gh is signed in as on this computer.
+  const device = async (method) => (await fetch(`http://127.0.0.1:${port}/api/accounts/github/device`, { method, headers: { 'x-surfers-token': 'e2e', 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined })).json();
+  await device('POST');
+  for (let i = 0; (await device('GET')).status !== 'done'; i++) { assert.ok(i < 100, 'signed in to GitHub'); await new Promise((r) => setTimeout(r, 100)); }
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const screen = page.locator('[data-setup]');
   await screen.getByRole('heading', { name: "You're all set" }).waitFor();

@@ -37,7 +37,8 @@ jobs:
             relay/package-lock.json
       # Tests make throwaway repos and commits.
       - run: git config --global user.name "Surfers CI" && git config --global user.email "ci@users.noreply.github.com" && git config --global init.defaultBranch main
-      # The speed budgets are set for a real Mac; GitHub's are slower, so here those two tests only print their numbers.
+      # The speed and smoothness budgets are set for a real Mac. GitHub's are slower and drop frames with nothing going on,
+      # so here those tests check everything but the budgets, and print the numbers.
       - name: Run every browser test
         run: |
           set -o pipefail
@@ -45,6 +46,7 @@ jobs:
         env:
           SPEED_STRICT: '0'
           SCALE_STRICT: '0'
+          SMOOTH_STRICT: '0'
       - name: Summary
         if: always()
         run: |

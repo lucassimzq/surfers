@@ -85,8 +85,9 @@ try {
   await split.getByRole('button', { name: 'Picture in picture' }).click();
   const pip = page.locator('.aw.aw-pip[aria-label="Server routing mock"]');
   await pip.waitFor();
-  await page.waitForTimeout(300);
-  const before = await pip.boundingBox();
+  // Where it floats once it has stopped sliding out of the split, which takes longer on a slow computer.
+  let before = await pip.boundingBox();
+  for (let still = 0, i = 0; still < 3 && i < 100; i++) { await page.waitForTimeout(100); const b = await pip.boundingBox(); still = JSON.stringify(b) === JSON.stringify(before) ? still + 1 : 0; before = b; }
   const head = pip.locator('.aw-head');
   const hb = await head.boundingBox();
   await page.mouse.move(hb.x + 40, hb.y + 20); await page.mouse.down();
