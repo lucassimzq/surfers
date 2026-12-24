@@ -23,7 +23,7 @@
   "devDependencies": {
     "@tiptap/core": "^2.27.3",
     "@tiptap/extension-code-block": "^2.27.3",
-    "@tiptap/extension-placeholder": "^2.27.3",
+    "@tiptap/extension-placeholder": "^3.35.1",
     "@tiptap/starter-kit": "^2.27.3",
     "@types/node": "^22.10.1",
     "@types/react": "^18.3.12",
