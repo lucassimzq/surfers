@@ -14,7 +14,7 @@ import { confirmFirst, toast, toastError } from './menu';
 import { usePresence } from './motion';
 import { MAC, isMac } from './platform';
 import { WaitSteps } from './sign-in';
-import { Icon, useOutside, when } from './ui';
+import { Icon, NeedMark, useOutside, when } from './ui';
 
 export function useRemoteAccounts() {
   const [accounts, setAccounts] = useState<RemoteAccountView[]>([]);
@@ -191,7 +191,7 @@ export function AccountSwitcher({
         <span className="me-t">
           <b>{label}</b>
           <small data-account-line={active ? activeStatus || 'offline' : 'local'}>
-            {other ? <span className="ra-ydot" aria-hidden="true" /> : active ? <span className={activeDot} aria-hidden="true" /> : null}
+            {other ? <NeedMark bare /> : active ? <span className={activeDot} aria-hidden="true" /> : null}
             <span>{other ? `${other} needs you` : here}</span>
           </small>
         </span>
@@ -216,7 +216,7 @@ export function AccountSwitcher({
               <b>{localLabel}</b>
               <small>{localSub}</small>
             </span>
-            {localNeeds > 0 && active && <span className="ra-ydot" aria-label={`${localNeeds} needs you`} />}
+            {localNeeds > 0 && active && <NeedMark />}
             {!active ? <Icon name="check" size={15} /> : <kbd>{switchKey(1)}</kbd>}
           </button>
 
@@ -273,7 +273,7 @@ export function AccountSwitcher({
                     <span>{sub}</span>
                   </small>
                 </span>
-                {needs > 0 && !isCur && <span className="ra-ydot" aria-label={`${needs} needs you`} />}
+                {needs > 0 && !isCur && <NeedMark />}
                 {isCur ? <Icon name="check" size={15} /> : idx < 8 ? <kbd>{switchKey(idx + 2)}</kbd> : null}
               </button>
               {/* The account you are in runs on one of several computers: pick which. */}

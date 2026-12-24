@@ -571,7 +571,7 @@ struct TaskNamePill: View {
     let action: () -> Void
 
     var body: some View {
-        NamePill(title: task.title, status: task.status, crowded: BackToLead.news(store, task).shows, action: action)
+        NamePill(title: task.title, status: task.status, mark: TaskSections.mark(task), crowded: BackToLead.news(store, task).shows, action: action)
     }
 }
 
@@ -586,7 +586,7 @@ struct BackToLead: View {
         let slice = store.index.project(task.projectId)
         let others = slice.ownTasks.filter { $0.id != task.id }
         let count = slice.leadUnread + others.reduce(0) { $0 + store.index.task($1.id).new }
-        let needs = others.contains { $0.status == "needs" }
+        let needs = others.contains { TaskSections.needsNow($0) }
         return (count, needs, count > 0 || needs)
     }
 

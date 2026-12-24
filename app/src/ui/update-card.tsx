@@ -8,7 +8,7 @@ import { LogoMark } from './avatar';
 import { useEscape } from './escape';
 import { withUndo } from './menu';
 import { SavedSwitch } from './saved-switch';
-import { Icon } from './ui';
+import { Icon, NeedMark } from './ui';
 
 /**
  * The update card (owner's pick 2026-12-24): above your name, for the AI tools and Surfers itself. The server writes its
@@ -37,7 +37,7 @@ function Mark({ id }: { id: UpdateItemId }) {
 }
 
 function Lead({ c }: { c: Card }) {
-  if (c.tone === 'need') return <span className="dot" aria-hidden="true" />;
+  if (c.tone === 'need') return <NeedMark bare />;
   if (c.tone === 'ok') return <span className="up-ok" aria-hidden="true"><Icon name="check" size={16} sw={1.8} /></span>;
   return c.icon ? <Mark id={c.icon} /> : null;
 }
@@ -105,7 +105,7 @@ export function UpdateButton({ ctx }: { ctx: Ctx }) {
     if (!c) setOpen(false);
   }, [c?.kind]);
   if (!c) return null;
-  const lead = c.kind === 'updating' || c.kind === 'waiting' || c.kind === 'finishing' ? <span className="btn-spin" /> : c.tone === 'ok' ? <Icon name="check" size={14} sw={1.8} /> : c.tone === 'need' ? <span className="dot" /> : null;
+  const lead = c.kind === 'updating' || c.kind === 'waiting' || c.kind === 'finishing' ? <span className="btn-spin" /> : c.tone === 'ok' ? <Icon name="check" size={14} sw={1.8} /> : c.tone === 'need' ? <NeedMark bare /> : null;
   return (
     <>
       <div ref={box} className={'up-mini' + (c.tone === 'need' ? ' need' : c.act && c.tone !== 'bad' ? '' : ' soft') + (c.tone === 'bad' ? ' bad' : '')} data-update-button={c.kind}>
@@ -124,7 +124,7 @@ export function UpdateStrip({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
   if (c?.tone !== 'need' || c.agent !== agent) return null;
   return (
     <div className="composer-limit" role="status" data-update-strip={agent}>
-      <span className="up-t"><span className="dot" aria-hidden="true" /><span>{c.title}</span></span>
+      <span className="up-t"><NeedMark bare /><span>{c.title}</span></span>
       <button type="button" className="btn small" disabled={!!acts.busy} onClick={() => void acts.go('install')}>Update</button>
     </div>
   );

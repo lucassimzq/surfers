@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e spaces-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e spaces-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -292,7 +292,7 @@ usage-e2e: build ## Usage in Details on the fake engine: no row before a turn, t
 usage-tab-e2e: build ## Settings, Usage on the fake engine: the Usage tab next to AI, Claude's limits card, a close warning, where the tokens went by crew member and task, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-tab-e2e.mjs
 
-spaces-e2e: build ## Crews and Projects on the fake engine: the switch, Search, New and the chat's pill on one line, Crews without job rows, Projects with each project's jobs under it (one line each: needs you, working, ready, resolved folded), no job tabs, each space remembering what was open, a folded project counting its jobs, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+spaces-e2e: build ## Crews and Projects on the fake engine: the switch, Search, New and the chat's pill on one line, Crews without job rows, Projects with the open project's jobs in sections (needs you, ready, working, then idle and resolved folded), no job tabs, each space remembering what was open, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/spaces-e2e.mjs
 
 corners-e2e: build ## Every corner button on every screen sits as far from the side as from the top, no square hovers, and the sidebar closes completely, in WebKit; screenshots in $$SHOTS; BROWSER=chrome for Chrome (needs Playwright)
@@ -315,6 +315,9 @@ icon-centre-e2e: build ## Every icon is exactly centred in its button or box, me
 
 handoff-wait-e2e: build ## A task's request waits while its lead's AI is out of usage: the waiting card in the task and the lead, then one tap runs the lead on another AI; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/handoff-wait-e2e.mjs
+
+message-buttons-e2e: build ## Copy, Quote and … beside every message: 8px off the bubble, level with its last line, nothing moves, long replies, narrow windows, menu and keyboard, in a crew chat, a task and a group thread; WebKit, BROWSER=chrome for Chrome (needs Playwright)
+	cd $(APP) && npx playwright install webkit >/dev/null && node test/message-buttons-e2e.mjs
 
 plus-menu-e2e: build ## The one-line message box: + holds only Attach and Run later (no usage ring, no Model row or plan limits), the model chip and its usage ring open the model menu, no plan usage at the bottom left, in a chat and a task, plain, close and limited plans; Chrome, BROWSER=webkit for WebKit (needs Playwright)
 	cd $(APP) && node test/plus-menu-e2e.mjs

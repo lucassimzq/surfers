@@ -734,7 +734,7 @@ final class StateIndex {
             let taskUnread = plainChat ? 0 : pOwnTasks.reduce(0) { $0 + (taskData[$1.id]?.new ?? 0) }
             let busy = p.leadBusy || pAllTasks.contains { $0.busy || $0.status == "working" }
             let blocked = blockedByProject[p.id]
-            let needs = pOwnTasks.contains { $0.status == "needs" }
+            let needs = pOwnTasks.contains { TaskSections.needsNow($0) }
                 || openFormProjects.contains(p.id)
                 || blocked != nil
             let apps = Apps.of(p.id, in: appMessagesByProject[p.id] ?? [])

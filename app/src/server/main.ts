@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
 import type { AccountsView, Folder, ClaudeCodeView, SandboxViewport, Project, RemoteAccountSummary } from '../shared/types.js';
+import { needsNow } from '../shared/task-sections.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
 import { usageSpend } from '../shared/usage-spend.js';
@@ -690,9 +691,10 @@ export async function startApp(opts: AppOptions = {}) {
     let needs = 0;
     let ready = 0;
     let unread = 0;
+    const now = Date.now();
     for (const t of store.data.tasks) {
       if (t.status === 'working') working++;
-      else if (t.status === 'needs') needs++;
+      else if (needsNow(t, now)) needs++;
       else if (t.status === 'ready') ready++;
     }
     for (const p of store.data.projects) {

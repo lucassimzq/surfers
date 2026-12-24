@@ -295,6 +295,20 @@ export function replyBubbles() {
   };
 }
 
+/**
+ * After replyBubbles, for a reply with its own buttons (Text's `actions`): everything up to the last bubble goes in one
+ * box, which the buttons sit beside. A choice card that ends the reply stays outside, under the words it belongs to.
+ */
+export function wordsBox() {
+  return (tree: Node) => {
+    const all = tree.children || [];
+    const isBubble = (n: Node) => n.type === 'bubble';
+    const end = all.some(isBubble) ? all.length - [...all].reverse().findIndex(isBubble) : all.length;
+    if (!end) return;
+    tree.children = [{ type: 'words', children: all.slice(0, end), data: { hName: 'div', hProperties: { className: ['words'] } } }, ...all.slice(end)];
+  };
+}
+
 /** A code block that needs the full column: more than 12 lines, or a line longer than about 60 characters. */
 const wideCode = (code: string) => {
   const lines = code.split('\n');

@@ -1198,19 +1198,30 @@ enum HomeTab: Hashable {
         }
     }
 
-    /// A tab icon with the Needs you dot at its top right, as one picture in its own colours (the tab bar tints a
+    /// A tab icon with the Needs you mark at its top right, as one picture in its own colours (the tab bar tints a
     /// plain symbol whole, and its own badge is red and can't be recoloured on iOS 26).
     @MainActor static func dotted(_ symbol: String, dark: Bool) -> UIImage {
         let ink = UIColor(Theme.ink).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
         let glyph = (UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 23, weight: .medium)) ?? UIImage())
             .withTintColor(ink, renderingMode: .alwaysOriginal)
-        let dot: CGFloat = 8
-        // Room on both sides, so the glyph stays in the middle of its tab with the dot hanging off its corner.
+        let dot: CGFloat = 13
+        // Room on both sides, so the glyph stays in the middle of its tab with the mark hanging off its corner.
         let size = CGSize(width: glyph.size.width + dot * 2, height: glyph.size.height + dot)
         return UIGraphicsImageRenderer(size: size).image { _ in
             glyph.draw(at: CGPoint(x: dot, y: dot / 2))
-            UIColor(Theme.signal).setFill()
-            UIBezierPath(ovalIn: CGRect(x: size.width - dot - 1, y: 0, width: dot, height: dot)).fill()
+            // The mark the task itself wears (MarkArt), small.
+            let yellow = UIColor(Theme.need).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+            guard let cg = UIGraphicsGetCurrentContext() else { return }
+            cg.translateBy(x: size.width - dot, y: 0)
+            cg.scaleBy(x: dot / MarkArt.grid, y: dot / MarkArt.grid)
+            cg.setLineCap(.round)
+            cg.setLineWidth(2.6)
+            cg.setStrokeColor(yellow.cgColor)
+            cg.setFillColor(yellow.cgColor)
+            cg.addPath(MarkArt.arc(0.5).cgPath)
+            cg.strokePath()
+            cg.addPath(MarkArt.dots([3, 4, 5], radius: 1.3).cgPath)
+            cg.fillPath()
         }.withRenderingMode(.alwaysOriginal)
     }
 }

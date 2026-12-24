@@ -3,7 +3,7 @@
 //     Projects (crew with a repo): two dots that grow into two round buttons when pointed at (owner's pick
 //     2026-12-21), and it marks what waits in the other space;
 //   - Projects lists each project as a heading you can fold, with its jobs under it: one line each, status and title,
-//     what needs you first, then working, then ready, and the resolved ones behind one "Resolved" line;
+//     in sections (Needs you, Ready, Working, Idle, Resolved), with when each task last replied;
 //   - there is no row of job tabs any more, in the project's chat or in an open job;
 //   - each space remembers what you had open, and the rail follows whatever opens (⌘K, a card in a chat);
 //   - ⌘\ closes the sidebar and opens it again at its width (the rest of that is in corners-e2e);
@@ -61,7 +61,7 @@ try {
   // The scene: more jobs than the fake engine makes, in every status, put on top of the real state. `real` is the job
   // the fake engine really ran (it can be opened); the rest only fill the list.
   let real = null;
-  const extra = (pid, id, title, status, at) => ({ ...real, id, projectId: pid, title, status, createdAt: at, updatedAt: at, readyAt: status === 'ready' ? at : undefined, seenAt: at + 1, question: undefined });
+  const extra = (pid, id, title, status, at) => ({ ...real, id, projectId: pid, title, status, createdAt: at, updatedAt: at, readyAt: status === 'ready' ? at : undefined, seenAt: at + 1, repliedAt: at, settled: undefined, question: undefined, summary: undefined });
   await routeScene(page, (s) => {
     if (!real) return;
     const t0 = real.createdAt;
@@ -71,6 +71,9 @@ try {
       extra(surfers.id, 'x-work1', 'Pinned row air', 'working', t0 - 20),
       extra(surfers.id, 'x-work2', 'A job with a very long title that has to be cut off before the edge of the list', 'working', t0 - 30),
       extra(surfers.id, 'x-ready', 'Bump deps', 'ready', t0 - 40),
+      { ...extra(surfers.id, 'x-old', 'Windows installer icon', 'needs', t0 - 61 * 864e5) },
+      { ...extra(surfers.id, 'x-merged', 'Smart links', 'ready', t0 - 864e5), settled: { kind: 'merged', at: t0 } },
+      { ...extra(surfers.id, 'x-stop', 'Ship to TestFlight', 'needs', t0 - 3.5 * 36e5), question: { id: 'q1', kind: 'error', text: 'The signing profile has expired. Renew it.', options: ['Continue'] } },
       ...Array.from({ length: 24 }, (_, i) => extra(surfers.id, 'x-done' + i, 'Resolved job ' + (i + 1), 'done', t0 - 100 - i)),
       extra(midway.id, 'm-work', 'Wallet limits', 'working', t0 - 50),
       extra(midway.id, 'm-ready', 'Lobby reconnect', 'ready', t0 - 60),
@@ -167,27 +170,41 @@ try {
   await page.mouse.move(900, 600);
   await wait(600);
 
-  // Under Surfers: needs you, then working (newest started first), then ready (latest active first).
+  // Under Surfers, in sections: needs you, ready, working, idle and resolved, the latest reply on top. The last two start folded.
   const surfersBlock = page.locator('.pgroup.proj[data-project="Surfers"]');
+  const heads = () => surfersBlock.locator('.ssec-h').evaluateAll((els) => els.map((e) => `${e.children[0].textContent} ${e.children[1].textContent} ${e.getAttribute('aria-expanded')}`));
+  assert.deepEqual(await heads(), ['Needs you 2 true', 'Ready 2 true', 'Working 2 true', 'Idle 2 false', 'Resolved 24 false']);
   const order = await surfersBlock.locator('.srow.job[data-job]').evaluateAll((els) => els.map((e) => e.dataset.job));
-  assert.deepEqual(order, ['x-need', 'x-work1', 'x-work2', real.id, 'x-ready']);
-  // One line each: 32px, a status mark and a title, nothing under it.
+  assert.deepEqual(order, ['x-need', 'x-stop', real.id, 'x-ready', 'x-work1', 'x-work2']);
+  assert.equal(await page.locator('.pgroup.proj:not([data-project="Surfers"]) .srow').count(), 0, 'only the project you are in lists its tasks');
+  // A mark per state, never two alike.
+  const markOf = (id) => job(id).locator('.sicon').getAttribute('class');
+  assert.match(await markOf('x-need'), /mk-needs/); assert.match(await markOf('x-stop'), /mk-failed/); assert.match(await markOf('x-ready'), /mk-ready/); assert.match(await markOf('x-work1'), /mk-working/);
+  // One line, 32px, or two when it is yours to act on; every row says when it last replied.
   const rows = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job]');
-  for (const r of rows) near(r.h, 32, 'a job row is 32px');
-  for (let i = 1; i < rows.length; i++) near(rows[i].t, rows[i - 1].b, 'job rows sit one under the other');
-  assert.equal(await surfersBlock.locator('.srow.job .bmeta, .srow.job .srow-when, .srow.job .srow-main').count(), 0, 'no second line, time or preview on a job row');
-  // The status mark sits under the project's face and the title under its name.
+  const two = await surfersBlock.locator('.srow.job[data-job]').evaluateAll((els) => els.map((e) => e.classList.contains('two')));
+  rows.forEach((r, i) => near(r.h, two[i] ? 50 : 32, 'row height'));
+  assert.equal(await job('x-stop').locator('.srow-says').innerText(), 'The signing profile has expired.');
+  assert.equal(await surfersBlock.locator('[data-section="working"] .srow-says').count(), 0, 'no second line on a working task');
+  assert.equal(await surfersBlock.locator('.srow.job[data-job] .srow-at').count(), rows.length);
+  assert.equal(await job('x-stop').locator('.srow-at').innerText(), '3h');
+  for (const t of await boxes('.pgroup.proj[data-project="Surfers"] .srow-at')) near(t.r, 285, 'times end on one line');
+  // The mark sits under the project's face, the title under its name, and both on one line with the time.
   const headFace = await box('.pgroup.proj[data-project="Surfers"] .proj-head .avatar');
   const headName = await page.locator('.pgroup.proj[data-project="Surfers"] .proj-head .prow-name').evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
   const marks = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job] > .sicon');
-  const titles = await surfersBlock.locator('.srow.job[data-job] .srow-name').evaluateAll((els) => els.map((el) => { const r = document.createRange(); r.selectNodeContents(el); const b = r.getBoundingClientRect(); const p = el.closest('.srow').getBoundingClientRect(); return { l: b.left, dy: b.top + b.height / 2 - (p.top + p.height / 2) }; }));
+  const tops = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job] .srow-top');
+  const titles = await boxes('.pgroup.proj[data-project="Surfers"] .srow.job[data-job] .srow-name');
   near(headFace.w, 24, 'a project\'s face is 24px');
   for (const m of marks) (near(m.cx, headFace.cx, 'status mark under the project\'s face'), near(m.w, 24, 'status box'));
-  for (let i = 0; i < marks.length; i++) near(marks[i].cy, rows[i].cy, 'status mark on the row\'s middle');
-  for (const t of titles) (near(t.l, headName, 'job title under the project\'s name'), near(t.dy, 0, 'job title on the row\'s middle', 1));
-  // A long title is cut inside the row.
-  const long = await page.locator('.srow.job[data-job="x-work2"] .srow-name').evaluate((el) => ({ cut: el.scrollWidth > el.clientWidth, r: el.getBoundingClientRect().right, row: el.closest('.srow').getBoundingClientRect().right }));
-  assert.ok(long.cut && long.r <= long.row - 8.5, 'a long title is cut 9px before the row ends');
+  marks.forEach((m, i) => near(m.cy, tops[i].cy, 'mark, title and time on one line'));
+  for (const t of titles) near(t.l, headName, 'task title under the project\'s name');
+  // A section's words start where the marks' circles do.
+  const firstWord = await box('.pgroup.proj[data-project="Surfers"] .ssec-h > span');
+  near(firstWord.l, 20, 'section names start 20px in');
+  // A long title is cut before the time.
+  const long = await job('x-work2').evaluate((el) => { const n = el.querySelector('.srow-name'); return { cut: n.scrollWidth > n.clientWidth, r: n.getBoundingClientRect().right, at: el.querySelector('.srow-at').getBoundingClientRect().left }; });
+  assert.ok(long.cut && long.r <= long.at - 5.5, 'a long title is cut before the time');
   near(marks[0].cx, 28, 'faces and status marks centre 28px from the edge'); near(headName, 48, 'names and titles start at 48px');
   // The heading: face and name on one line, 36px tall; the fold shows at its end while you point at it, a 28px round target.
   await page.locator('.pgroup.proj[data-project="Surfers"] .proj-head').hover();
@@ -196,11 +213,11 @@ try {
   near(head.h, 36, 'a project heading is 36px');
   near(fold.w, 28, 'fold width'); near(fold.h, 28, 'fold height'); near(fold.cx, 276, 'the fold is on the badges\' line');
   near(fold.cy, head.cy, 'fold on the heading\'s middle'); near(headFace.cy, head.cy, 'face on the heading\'s middle');
-  near(rows[0].t, head.b, 'the first job sits right under its heading');
+  near((await box('.pgroup.proj[data-project="Surfers"] .ssec-h')).t, head.b + 4, 'the first section sits 4px under its project');
   await page.mouse.move(900, 600);
   // How much is new in a job, at the end of its row: two replies since you last looked. Its title turns bold.
   assert.equal((await job('x-work1').locator('.nb').innerText()).trim(), '2');
-  near((await box('.srow.job[data-job="x-work1"] .nb')).cx, 276, 'counts sit under New');
+  near((await box('.srow.job[data-job="x-work1"] .nb')).r, 241, 'counts sit just before the time');
   assert.equal(await job('x-work1').locator('.srow-name').evaluate((el) => getComputedStyle(el).fontWeight), '600');
   assert.equal(await job('x-work2').locator('.nb').count(), 0, 'nothing new, no count');
   // No tabs anywhere.
@@ -208,21 +225,34 @@ try {
   await noSideways('Projects');
   await shoot('projects');
 
-  // Resolved jobs fold into one line; open, it shows the latest 20 and offers the rest.
-  const resolvedLine = surfersBlock.locator('.srow.job.fold', { hasText: 'resolved' });
-  assert.equal((await resolvedLine.innerText()).trim(), '24 resolved');
-  assert.equal(await page.locator('.pgroup.proj:not([data-project="Surfers"]) .srow.job.fold').count(), 0, 'only the open project says how many are resolved');
-  assert.equal(await resolvedLine.getAttribute('aria-expanded'), 'false');
-  await resolvedLine.click();
+  // Idle holds what is over and what nobody touched in two weeks, and says how many of those still wait for you.
+  const section = (s) => surfersBlock.locator(`[data-section="${s}"]`);
+  assert.equal(await section('idle').locator('.ssec-note').innerText(), '1 still waiting');
+  await section('idle').locator('.ssec-h').click();
+  assert.match(await markOf('x-merged'), /mk-idle/); assert.match(await markOf('x-old'), /mk-waiting/);
+  await shoot('projects-idle');
+  // Resolving the finished ones asks first, and leaves the one that waits alone.
+  const resolved = [];
+  await page.route('**/api/tasks/*/done', (r) => { resolved.push(r.request().url().split('/').at(-2)); return r.fulfill({ json: {} }); });
+  await section('idle').locator('.more', { hasText: 'Resolve 1 finished' }).click();
+  assert.deepEqual(resolved, [], 'it asks first');
+  await page.locator('.dialog').getByRole('button', { name: 'Resolve', exact: true }).click();
+  for (let i = 0; i < 50 && !resolved.length; i++) await wait(50);
+  assert.deepEqual(resolved, ['x-merged']);
+  await page.unroute('**/api/tasks/*/done');
+  await page.locator('.dialog').waitFor({ state: 'detached' });
+  await section('idle').locator('.ssec-h').click();
+  assert.equal(await section('idle').locator('.srow.job').count(), 0, 'folded again');
+  // Resolved shows the latest 20 and offers the rest.
+  await section('resolved').locator('.ssec-h').click();
   assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 20);
-  const all = surfersBlock.locator('.srow.job.more', { hasText: 'Show all 24' });
-  await wait(500);
+  const all = section('resolved').locator('.more', { hasText: 'Show all 24' });
   const allText = await all.locator('.srow-name').evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; });
   near(allText, headName, '"Show all" starts under the titles');
   await all.click();
   assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 24);
   await shoot('projects-resolved');
-  await resolvedLine.click();
+  await section('resolved').locator('.ssec-h').click();
   assert.equal(await surfersBlock.locator('.srow.job[data-job^="x-done"]').count(), 0);
 
   // ---- An open job: it takes the chat's place, its row is the current one, and there are no tabs over it. ----
@@ -251,27 +281,26 @@ try {
   await go('projects');
   await page.locator('.task-panel').waitFor();
   assert.equal(await job(real.id).getAttribute('aria-current'), 'page', 'back in the job you left');
-  assert.equal(await rail('projects').locator('.rail-dot, .rail-nb').count(), 0, 'no mark on the space you are in');
+  assert.equal(await rail('projects').locator('.rail-need, .rail-nb').count(), 0, 'no mark on the space you are in');
 
-  // ---- Fold a project: its jobs go, the heading counts them and speaks for them. ----
-  await foldOf('Midway');
-  assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .srow').count(), 0);
-  assert.equal((await page.locator('.pgroup.proj[data-project="Midway"] .proj-count').innerText()).trim(), '2 jobs');
-  assert.equal(await page.locator('.task-panel').count(), 1, 'folding does not open the project');
-  await foldOf('Kioskuno');
-  assert.equal(await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-head .dot').count(), 1, 'a folded project shows that a job of its needs you');
-  const counts = await boxes('.proj-head .proj-count');
-  const firstHead = await box('.proj-head');
-  assert.equal(counts.length, 2);
-  for (const c of counts) assert.ok(c.r <= firstHead.r - 8.5, 'the number of jobs stays inside the heading');
+  // ---- Another project shows only its heading, which speaks for its tasks; its fold opens them beside yours. ----
+  const tasksIn = (name) => page.locator(`.pgroup.proj[data-project="${name}"] .srow.job[data-job]`);
+  assert.equal(await tasksIn('Midway').count(), 0);
+  assert.equal(await page.locator('.pgroup.proj[data-project="Kioskuno"] .proj-head .need-mark').count(), 1, 'a folded project shows that a task of its needs you');
+  assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .proj-head .need-mark').count(), 0);
   await shoot('projects-folded');
-  await page.reload();
-  await page.locator('.pgroup.proj[data-project="Midway"] .proj-head').waitFor();
-  assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .srow').count(), 0, 'a fold is kept across a restart');
-  assert.equal(await title(), 'Projects', 'and the list is the open job\'s');
   await foldOf('Midway');
-  await foldOf('Kioskuno');
-  assert.equal(await page.locator('.pgroup.proj[data-project="Midway"] .srow.job').count(), 2);
+  assert.equal(await tasksIn('Midway').count(), 2);
+  assert.equal(await page.locator('.task-panel').count(), 1, 'opening its list does not open the project');
+  await page.reload();
+  await tasksIn('Midway').first().waitFor();
+  assert.equal(await title(), 'Projects', 'kept across a restart, and the list is the open task\'s');
+  await foldOf('Midway');
+  assert.equal(await tasksIn('Midway').count(), 0);
+  // The one you are in folds too.
+  await foldOf('Surfers');
+  assert.equal(await tasksIn('Surfers').count(), 0);
+  await foldOf('Surfers');
 
   // ---- The rail follows whatever opens: ⌘K to a crew lands in Crews. ----
   await page.keyboard.press(`${MOD}+k`);
@@ -293,6 +322,7 @@ try {
   assert.equal(await page.locator('.side .proj-head[aria-current="page"], .side .srow.job[aria-current="page"]').count(), 1, 'another project is open');
 
   // ---- Every icon in the sidebar is centred in its button, from its pixels. ----
+  await page.locator('.pgroup.proj[data-project="Surfers"] .proj-head').click();
   await job(real.id).click();
   await page.locator('.task-panel').waitFor();
   await page.mouse.move(700, 500);
@@ -367,9 +397,9 @@ try {
   assert.equal(await slides(), n + 1, 'it slides when something else changes the list');
   await rests('crews');
   // Pressing gives the icon a push, never the mark on the corner.
-  const mark0 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-dot');
+  const mark0 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-need');
   await rail('projects').hover(); await page.mouse.down(); await wait(200);
-  const mark1 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-dot');
+  const mark1 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-need');
   near(mark1.cx, mark0.cx, 'the mark stays still while pressed', 0.01); near(mark1.w, mark0.w, 'the mark keeps its size while pressed', 0.01);
   await page.mouse.up(); await away();
   await rests('projects');

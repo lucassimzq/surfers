@@ -9,9 +9,10 @@ import { showInSidebar } from '../shared/active-chats';
 import { api, followState, getActiveRemote, isAborted, localApi, setActiveRemote, subscribe, subscribeRemote, token, type ApiError } from './api';
 import { openQuestionKeys, settleAnswers } from './pending-answer';
 import { escapeTaken } from './escape';
-import { Badge, Icon, JobMark, RowPin, when } from './ui';
+import { Badge, Icon, NeedMark, RowPin, when } from './ui';
+import { TaskSections } from './task-list';
 import { AppAvatar, ProjectAvatar } from './avatar';
-import { Chat, TaskPanel, deleteTask, editNext, taskMenu, useMinute } from './views';
+import { Chat, TaskPanel, editNext, useMinute } from './views';
 import { MenuHost, confirmFirst, onMenu, openMenu, setToaster, withUndo, type MenuItem, type ToastOpts } from './menu';
 import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
@@ -25,10 +26,11 @@ import { ComputerPane } from './pane';
 import { Head, SidePanel, panelPlace, panelTabs, type PanelTab } from './frame';
 import { closeArtifact, useOpenArtifact } from './artifact-window';
 import { useLiquid } from './liquid';
-import { D, EASE, reduced, useExiting, usePresence } from './motion';
+import { D, EASE, reduced, usePresence } from './motion';
 import { LatestList } from './latest-list';
-import { heldOrder, latestFirst } from '../shared/order';
-import { RESOLVED_SHOWN, SPACES, SPACE_LABEL, projectJobs, resolvedJobs, spaceOf, type Space } from '../shared/spaces';
+import { latestFirst } from '../shared/order';
+import { SPACES, SPACE_LABEL, spaceOf, type Space } from '../shared/spaces';
+import { needsNow } from '../shared/task-sections';
 import { recall, remember } from './storage';
 import { Foam, PaddleOut } from './surf';
 import { ApproveHost, Motto, SignInScreen, SignInSheet, gated, useRelay } from './sign-in';
@@ -141,6 +143,7 @@ const SIDE_SNAP_CLOSE = 190;
 const SPACE_KEY = 'surfers-space';
 const SPACE_LAST_KEY = 'surfers-space-last';
 const FOLDED_KEY = 'surfers-projects-folded';
+const UNFOLDED_KEY = 'surfers-projects-unfolded';
 
 /** What was open last in Crews and in Projects, so the rail brings you back to it. */
 type SpaceLast = Partial<Record<Space, { gid?: string; pid?: string; open?: string | null }>>;
@@ -206,12 +209,18 @@ export function App() {
   // (this computer's is kept for the next launch; another computer's lasts while the window is open).
   const [space, setSpace] = useState<Space>(() => (recall(SPACE_KEY) === 'projects' ? 'projects' : 'crews'));
   const spaceLast = useRef<Record<string, SpaceLast>>({ local: readJson<SpaceLast>(SPACE_LAST_KEY, {}) });
-  // Projects whose jobs you folded away, and the ones whose resolved jobs you opened ('all' once you asked for every one).
+  // Projects whose tasks you folded away while you were in them, and others whose tasks you opened from the list.
   const [folded, setFolded] = useState<string[]>(() => {
     const v = readJson<string[]>(FOLDED_KEY, []);
     return Array.isArray(v) ? v : [];
   });
-  const [resolvedOpen, setResolvedOpen] = useState<Record<string, 'some' | 'all'>>({});
+  const [unfolded, setUnfolded] = useState<string[]>(() => {
+    const v = readJson<string[]>(UNFOLDED_KEY, []);
+    return Array.isArray(v) ? v : [];
+  });
+  useEffect(() => {
+    remember(UNFOLDED_KEY, unfolded.length ? JSON.stringify(unfolded) : null);
+  }, [unfolded]);
   useEffect(() => {
     remember(SPACE_KEY, space === 'crews' ? null : space);
   }, [space]);
@@ -532,7 +541,7 @@ export function App() {
     let needs = 0;
     for (const t of snap.tasks) {
       if (t.status === 'working') working++;
-      else if (t.status === 'needs') needs++;
+      else if (needsNow(t, Date.now())) needs++;
     }
     for (const p of snap.projects) if (p.leadBusy) working++;
     for (const m of snap.messages) if ((m.role === 'form' && m.form?.status === 'open') || m.blocked) needs++;
@@ -1078,17 +1087,15 @@ export function App() {
   // A task waiting on you, or a form the lead or bot asked that you haven't sent.
   const leadNeeds = (p: Project) =>
     perList(leadMessages(snapNow.messages, p.id), 'needs', () => leadMessages(snapNow.messages, p.id).some((m) => ((m.role === 'form' && m.form?.status === 'open') || !!m.blocked)));
-  const needs = (p: Project) => snapNow.tasks.some((t) => t.projectId === p.id && t.status === 'needs' && !t.threadId) || leadNeeds(p);
+  const needs = (p: Project) => snapNow.tasks.some((t) => t.projectId === p.id && !t.threadId && needsNow(t, Date.now())) || leadNeeds(p);
   // A message waiting for an AI says so in the sidebar, in place of the last line.
   const blockedLine = (p: Project) => {
     const b = perList(leadMessages(snapNow.messages, p.id), 'blocked', () => leadMessages(snapNow.messages, p.id).find((m) => m.blocked))?.blocked;
     return b ? (b.why === 'off' ? 'Connect an AI' : b.why === 'signin' ? `${agentLabel(b.agent)} sign-in expired` : b.why === 'error' ? `${agentLabel(b.agent)} stopped` : `${agentLabel(b.agent)} hit its usage limit`) : '';
   };
-  // A project's jobs, listed under it in Projects: what needs you, then working, then ready (projectJobs), with the
-  // resolved ones folded into one line. A bot's work for a group thread stays hidden: it shows in the thread. A crew
+  // A project's jobs, listed under it in Projects, in sections (task-list.tsx). A bot's work for a group thread stays hidden: it shows in the thread. A crew
   // with no repo has no jobs to list: its work lives in its chat.
   const tasksOf = (p: Project) => (chatShape(p) === 'plain' ? [] : snapNow.tasks.filter((t) => t.projectId === p.id && !t.threadId));
-  const subs = (p: Project) => projectJobs(tasksOf(p));
 
   // Right-click menus for the sidebar, and ⌘⌫ on a focused row.
   const busy = (p: Project) => projectRunning(p, snapNow.tasks);
@@ -1166,28 +1173,6 @@ export function App() {
     }
   };
 
-  // A job under its project: one line, its status and its title (owner's pick 2026-12-20). What it is doing, what it
-  // asks and its pull request show once it is open; the tip carries the status word for when the dot isn't enough.
-  const jobRow = (t: Task, leaving = false) => (
-    <button
-      key={t.id}
-      className={'srow job' + (leaving ? ' leaving' : '')}
-      aria-current={taskId === t.id ? 'page' : undefined}
-      data-job={t.id}
-      data-tip={t.title}
-      data-tip-cut=""
-      data-tip-pos="right"
-      onClick={() => ctx.openTask(t.id)}
-      onContextMenu={onMenu(() => taskMenu(ctx, t))}
-      onKeyDown={delKey(() => deleteTask(ctx, t))}
-      tabIndex={leaving ? -1 : undefined}
-    >
-      <JobMark t={t} usage={snapNow.usage} />
-      <span className="srow-name" data-cut="">{t.title}</span>
-      {jobNew(t) > 0 && !(taskId === t.id && looking) && <Badge n={jobNew(t)} />}
-    </button>
-  );
-
   const openDeleteGroup = (g: Group) => {
     setDeleteTarget(g);
     setModal('deletegroup');
@@ -1263,8 +1248,8 @@ export function App() {
             </span>
             <span className="prow-line">
               <span>{subLine}</span>
-              {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
-              {needNow && <span className="dot" aria-label="Needs you" />}
+              {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb">New</span>}
+              {needNow && <NeedMark />}
             </span>
           </span>
           {renaming !== p.id && <RowPin pinned={!!p.pinnedAt} onToggle={() => void run(() => api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinnedAt }))} />}
@@ -1345,7 +1330,7 @@ export function App() {
         if (x.p) {
           const p = x.p;
           if (leadNeeds(p)) spots.push({ key: p.id, go: () => pick(p, null) });
-          for (const t of snapNow.tasks) if (t.projectId === p.id && t.status === 'needs' && !t.threadId) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
+          for (const t of snapNow.tasks) if (t.projectId === p.id && !t.threadId && needsNow(t, Date.now())) spots.push({ key: p.id + ':' + t.id, go: () => ctx.openTask(t.id) });
         } else if (x.g) {
           const g = x.g;
           for (const th of snapNow.threads || []) if (th.groupId === g.id && threadStatus(th, snapNow.tasks) === 'needs') spots.push({ key: g.id + ':' + th.id, go: () => pickGroup(g, th.id) });
@@ -1397,14 +1382,16 @@ export function App() {
   // A project in the Projects list (owner's pick 2026-12-20): its name is a heading you can fold, and its jobs sit
   // under it, one line each, with how much is new in each (2026-12-22). The name opens the project's own chat, where new
   // jobs start. The fold shows at the row's end when you point at it (or ← and →); folded, the row counts for its jobs.
-  const toggleFold = (id: string) => setFolded((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
+  // Only the project you are in shows its tasks, so the list stays short; the fold opens another one's beside it.
+  const projFolded = (id: string) => (!group && project?.id === id ? folded.includes(id) : !unfolded.includes(id));
+  const toggleFold = (id: string) => {
+    const flip = (f: string[]) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]);
+    if (!group && project?.id === id) setFolded(flip);
+    else setUnfolded(flip);
+  };
   const projectBlock = (p: Project) => {
     const open = !group && project?.id === p.id;
-    const isFolded = folded.includes(p.id);
-    const jobs = subs(p);
-    const resolved = resolvedJobs(tasksOf(p));
-    const showing = resolvedOpen[p.id];
-    const shownResolved = !showing ? [] : showing === 'all' ? resolved : resolved.slice(0, RESOLVED_SHOWN);
+    const isFolded = projFolded(p.id);
     // Its jobs carry their own badges and dots, so the heading counts its chat's replies only. Folded, the jobs are
     // out of sight, so the heading speaks for them too.
     const fresh = (open ? (looking && chatShown ? 0 : leadNew) : unreadOf(p)) + (isFolded ? rowTasksUnread(p, snapNow.tasks, jobNew) : 0);
@@ -1438,9 +1425,8 @@ export function App() {
             )}
             {p.muted && <Icon name="bell-off" size={11} className="prow-pin" label="Notifications muted" />}
           </span>
-          {isFolded && jobs.length > 0 && <span className="proj-count">{jobs.length === 1 ? '1 job' : `${jobs.length} jobs`}</span>}
-          {needNow && <span className="dot" aria-label="Needs you" />}
-          {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb nb-dot" aria-label="Marked unread" />}
+          {needNow && <NeedMark />}
+          {fresh > 0 ? <Badge n={fresh} /> : marked(p, open) && <span className="nb">New</span>}
           <span
             className="proj-fold"
             aria-hidden="true"
@@ -1455,33 +1441,7 @@ export function App() {
             <Icon name={isFolded ? 'fwd' : 'chev'} size={16} />
           </span>
         </RowTag>
-        {!isFolded && <JobRows label={'Jobs of ' + p.name} kids={jobs} row={jobRow} />}
-        {/* Resolved jobs only under the project you are in: a line per project said nothing you act on. */}
-        {!isFolded && open && resolved.length > 0 && (
-          <div className="subs" aria-label={'Resolved jobs of ' + p.name}>
-            <button
-              type="button"
-              className="srow job fold"
-              aria-expanded={!!showing}
-              aria-label={`Resolved jobs, ${resolved.length}`}
-              onClick={() =>
-                setResolvedOpen((o) => {
-                  const { [p.id]: was, ...rest } = o;
-                  return was ? rest : { ...rest, [p.id]: 'some' };
-                })
-              }
-            >
-              <span className="srow-name">{resolved.length} resolved</span>
-              <Icon name={showing ? 'chev' : 'fwd'} size={16} />
-            </button>
-            {shownResolved.map((t) => jobRow(t))}
-            {showing === 'some' && resolved.length > RESOLVED_SHOWN && (
-              <button type="button" className="srow job more" onClick={() => setResolvedOpen((o) => ({ ...o, [p.id]: 'all' }))}>
-                <span className="srow-name">Show all {resolved.length}</span>
-              </button>
-            )}
-          </div>
-        )}
+        {!isFolded && <TaskSections ctx={ctx} project={p} tasks={tasksOf(p)} newIn={(t) => (taskId === t.id && looking ? 0 : jobNew(t))} />}
       </div>
     );
   };
@@ -1559,7 +1519,7 @@ export function App() {
       onClick={() => setSideCollapsed((c) => !c)}
     >
       <Icon name="panel-left" size={16} />
-      {says.waiting > 0 ? <span className="side-dot need" aria-hidden="true" /> : says.fresh > 0 ? <span className="side-dot" aria-hidden="true" /> : null}
+      {says.waiting > 0 ? <NeedMark className="side-need" bare /> : says.fresh > 0 ? <span className="side-nb" aria-hidden="true">{says.fresh > 99 ? '99+' : says.fresh}</span> : null}
     </button>
   );
 
@@ -1597,7 +1557,7 @@ export function App() {
                 onClick={() => goSpace(s)}
               >
                 <Icon name={s === 'crews' ? 'message-square' : 'git-branch'} size={16} />
-                {mark?.fresh ? <span className="rail-nb" aria-hidden="true">{mark.fresh > 99 ? '99+' : mark.fresh}</span> : mark?.waiting ? <span className="rail-dot" aria-hidden="true" /> : null}
+                {mark?.fresh ? <span className="rail-nb" aria-hidden="true">{mark.fresh > 99 ? '99+' : mark.fresh}</span> : mark?.waiting ? <NeedMark className="rail-need" bare /> : null}
               </button>
             );
           })}
@@ -1965,33 +1925,6 @@ function Toasts({ list, onDismiss, onPause, onResume }: { list: Toast[]; onDismi
           )}
         </div>
       ))}
-    </div>
-  );
-}
-
-/**
- * A project's open jobs under its heading. While the pointer is on them (or you tab through them) they keep their
- * places, so a row never moves under a click; the list's own order comes back once you leave.
- */
-function JobRows({ label, kids, row }: { label: string; kids: Task[]; row: (t: Task, leaving?: boolean) => JSX.Element }) {
-  const [hover, setHover] = useState(false);
-  const [keys, setKeys] = useState(false);
-  const held = hover || keys;
-  const shownIds = useRef<string[]>([]);
-  const ordered = held ? heldOrder(shownIds.current, kids) : kids;
-  shownIds.current = ordered.map((t) => t.id);
-  const rows = useExiting(ordered, (t) => t.id);
-  if (!rows.length) return null;
-  return (
-    <div
-      className="subs"
-      aria-label={label}
-      onPointerEnter={() => setHover(true)}
-      onPointerLeave={() => setHover(false)}
-      onFocus={(e) => setKeys(e.target.matches(':focus-visible'))}
-      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setKeys(false)}
-    >
-      {rows.map((r) => row(r.item, r.leaving))}
     </div>
   );
 }

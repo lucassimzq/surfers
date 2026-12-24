@@ -76,7 +76,7 @@ const scenes = [
     const c = await box('.up-card');
     near(c.l, 8, 'the card starts on the rows’ line');
     near((await box('.side')).r - c.r, 9, 'and ends 8px before the sidebar’s edge', 1.1);
-    assert.equal(await page.locator('.up-card .dot').count(), 0, 'nothing yellow on a routine update');
+    assert.equal(await page.locator('.up-card .need-mark').count(), 0, 'nothing yellow on a routine update');
     await shoot('one');
     // Later, and back with Undo.
     await click(page, 'Later');
@@ -130,7 +130,7 @@ const scenes = [
     await card.waitFor();
     await api('POST', `/api/projects/${trip.id}/messages`, { text: 'Plan three days in Penang' });
     await page.locator('.up-card', { hasText: 'Claude Code needs an update' }).waitFor();
-    assert.equal(await page.locator('.up-card .dot').count(), 1, 'yellow, because work waits on it');
+    assert.equal(await page.locator('.up-card .need-mark').count(), 1, 'yellow, because work waits on it');
     assert.equal(await card.getByRole('button', { name: 'Later' }).count(), 0);
     await page.locator('.rail-btn[data-space="crews"]').click();
     await page.locator('.side .prow', { hasText: 'Trip planner' }).first().click();

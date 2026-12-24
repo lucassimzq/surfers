@@ -485,6 +485,8 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     /// "closed" or "finished". Missing on older Macs.
     @Lenient var settled: TaskSettled? = nil
     var seenAt: Double?
+    /// When it last said something to you: a reply, a question, a form, or something it made. Missing on older Macs.
+    @Lenient var repliedAt: Double? = nil
     /// One per repo it works in. Empty for research and bot work.
     var worktrees: [WorktreeRef]?
     /// False when it ended without changing anything in your repos. Missing on older tasks.
@@ -533,6 +535,7 @@ struct AgentTask: Decodable, Identifiable, Hashable {
         var t = self
         t.line = ""
         t.updatedAt = 0
+        t.repliedAt = nil
         t.computerAt = nil
         return t
     }

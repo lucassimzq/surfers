@@ -514,6 +514,8 @@ export interface Task {
   autoResolved?: boolean;
   /** True while this resolved task's message history lives on disk under archive/<id>.json (restored on open). */
   archived?: boolean;
+  /** When it last said something to you: a reply, a question, a form, or something it made. Missing on older tasks. */
+  repliedAt?: number;
   /** When you last opened it. Ready after this means an unread badge. */
   seenAt?: number;
   /** What the task left behind when it finished, shown at the end of its thread. */

@@ -244,10 +244,10 @@ try {
     near((await box('.main .head-pill')).cx, 680.5, 'the pill sits in the middle of the window', 1);
     assert.match(await toggle.getAttribute('aria-label'), /^Open sidebar/);
     await look('closed, chat', { hover: false });
-    // Something needs you: the button says so, and it is the yellow dot, inside the button's corner.
-    assert.equal(await page.locator('.side-toggle .side-dot.need').count(), 0, 'no dot while nothing waits');
+    // Something needs you: the button says so, and it is the yellow mark, inside the button's corner.
+    assert.equal(await page.locator('.side-toggle .side-need').count(), 0, 'no dot while nothing waits');
     asks = true; await api('POST', '/api/projects', { name: 'Nudge' });
-    await page.locator('.side-toggle .side-dot.need').waitFor({ timeout: 8000 });
+    await page.locator('.side-toggle .side-need').waitFor({ timeout: 8000 });
     assert.match(await toggle.getAttribute('aria-label'), /1 needs you/);
     await look('closed, needs you', { hover: false });
     // The other headers on the left keep clear of it.

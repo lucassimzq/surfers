@@ -17,6 +17,7 @@
  * The Dock badge and the push badge are the number of things that need you.
  */
 import type { Message, Project, Snapshot, Task, TaskStatus } from '../shared/types.js';
+import { needsNow } from '../shared/task-sections.js';
 import { chooseQuestion, replyLines, replyText } from '../shared/reply-text.js';
 import { taskUnread } from '../shared/unread.js';
 import type { PushNote } from './phone-push.js';
@@ -241,7 +242,9 @@ export class Notifier {
     const gone = [...this.live.keys()].filter((k) => !keys.has(k));
     const fresh = things.filter((t) => !this.live.has(t.key));
     this.live = new Map(things.map((t) => [t.key, t]));
-    this.needs = things.filter((t) => t.kind === 'needs').length;
+    // A task that has waited for weeks rests in Idle (shared/task-sections.ts): still yours to answer, but not counted.
+    const old = new Set(data.tasks.filter((t) => t.status === 'needs' && !needsNow(t, now)).map((t) => t.id));
+    this.needs = things.filter((t) => t.kind === 'needs' && !(t.taskId && old.has(t.taskId))).length;
     if (this.started) for (const t of fresh) this.queue(t);
     this.started = true;
     this.takeBack(gone);
