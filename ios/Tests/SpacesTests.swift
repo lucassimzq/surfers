@@ -25,50 +25,66 @@ final class SpacesTests: XCTestCase {
         XCTAssertEqual(Spaces.rows(rows, in: .projects).map(\.id), ["surfers"])
     }
 
-    func testOpenJobsAreNeedsYouThenWorkingThenReady() throws {
+    func testTasksAreSortedIntoSectionsTheLatestReplyOnTop() throws {
+        let day: Double = 86_400_000
+        let now: Double = 100 * day
         let tasks = [
-            try job("r1", "ready", created: 1, updated: 10),
-            try job("w1", "working", created: 2, updated: 90),
-            try job("d1", "done", created: 3, updated: 95),
-            try job("n1", "needs", created: 4, updated: 20),
+            try job("r-old", "ready", created: 1, updated: now - 5 * day),
+            try job("w1", "working", created: 2, updated: now),
+            try job("n1", "needs", created: 3, updated: now - 3 * day),
             try job("w2", "working", created: 5, updated: 30),
-            try job("r2", "ready", created: 6, updated: 40),
+            try job("n2", "needs", created: 4, updated: now - 1),
+            try job("n-idle", "needs", created: 4, updated: now - 14 * day),
+            try job("d1", "done", created: 3, updated: 10),
+            try job("d2", "done", created: 3, updated: 20),
+            try job("r-new", "ready", created: 6, updated: now - day),
         ]
-        // Working: newest started first (not by its last step). Ready: the one that changed last first.
-        XCTAssertEqual(Spaces.projectJobs(tasks).map(\.id), ["n1", "w2", "w1", "r2", "r1"])
+        let split = TaskSections.split(tasks, now: now).mapValues { $0.map(\.id) }
+        XCTAssertEqual(split, [.needs: ["n2", "n1"], .ready: ["r-new", "r-old"], .working: ["w2", "w1"], .idle: ["n-idle"], .resolved: ["d2", "d1"]])
+        XCTAssertEqual(TaskSections.mark(tasks[5], now: now), .waiting)
+        XCTAssertFalse(TaskSections.needsNow(tasks[5], now: now))
     }
 
-    func testResolvedJobsAreLatestResolvedFirst() throws {
-        let tasks = [
-            try job("a", "done", created: 1, updated: 10),
-            try job("open", "ready", created: 2, updated: 99),
-            try job("b", "done", created: 3, updated: 30),
-            try job("c", "done", created: 4, updated: 30),
-        ]
-        XCTAssertEqual(Spaces.resolvedJobs(tasks).map(\.id), ["c", "b", "a"])
+    func testAMergedTaskIsIdleAndAFinishedOneStaysReady() throws {
+        var t = try job("a", "ready", created: 1, updated: 5)
+        t.settled = TaskSettled(kind: "merged", at: 5)
+        XCTAssertEqual(TaskSections.section(t, now: 10), .idle)
+        XCTAssertEqual(TaskSections.finished([t], prs: { _ in [] }).map(\.id), ["a"])
+        t.settled = TaskSettled(kind: "finished", at: 5)
+        XCTAssertEqual(TaskSections.section(t, now: 10), .ready)
+        let asks = try job("b", "needs", created: 1, updated: 5)
+        XCTAssertTrue(TaskSections.finished([asks], prs: { _ in [] }).isEmpty, "one that waits for you is never offered")
     }
 
-    func testTheListShowsHeadingsJobsAndResolvedBehindOneLine() throws {
+    func testAgesAreShort() {
+        let now: Double = 1_798_120_500_000
+        let ages: [Double] = [0, 4 * 60_000, 5 * 3_600_000, 6 * 86_400_000]
+        XCTAssertEqual(ages.map { TaskSections.age(now - $0, now: now) }, ["now", "4m", "5h", "6d"])
+        XCTAssertFalse(TaskSections.age(now - 34 * 86_400_000, now: now).hasSuffix("d"))
+    }
+
+    func testTheListShowsHeadingsSectionsAndTheirTasks() throws {
         let a = try bot("a", git: true), b = try bot("b", git: true)
         var own: [String: [AgentTask]] = [
             "a": [try job("a-ready", "ready", created: 1, updated: 5, project: "a"), try job("a-needs", "needs", created: 2, updated: 6, project: "a")],
             "b": [try job("b-work", "working", created: 1, updated: 5, project: "b")],
         ]
         for i in 0..<24 { own["a"]!.append(try job("a-done\(i)", "done", created: Double(i), updated: Double(100 + i), project: "a")) }
-        func ids(folded: Set<String> = [], open: Set<String> = [], all: Set<String> = []) -> [String] {
-            Spaces.items([a, b], tasks: { own[$0] ?? [] }, folded: folded, resolvedOpen: open, showAll: all).map(\.id)
+        func ids(folded: Set<String> = [], flipped: Set<String> = [], all: Set<String> = []) -> [String] {
+            Spaces.items([a, b], tasks: { own[$0] ?? [] }, folded: folded, flipped: flipped, showAll: all, now: 200).map(\.id)
         }
-        XCTAssertEqual(ids(), ["head:a", "a-needs", "a-ready", "resolved:a", "head:b", "b-work"])
-        // Folded, a project is its heading alone, which counts its open jobs and says one needs you.
-        XCTAssertEqual(ids(folded: ["a"]), ["head:a", "head:b", "b-work"])
-        let folded = Spaces.items([a], tasks: { own[$0] ?? [] }, folded: ["a"], resolvedOpen: [], showAll: [])
-        XCTAssertEqual(folded, [.head(a, folded: true, open: 2, needs: true)])
-        // Opened, Resolved shows the latest 20 and "Show all"; then all 24.
-        let opened = ids(open: ["a"])
-        XCTAssertEqual(opened.count, 4 + 20 + 1 + 2)
-        XCTAssertEqual(opened[4], "a-done23")
-        XCTAssertEqual(opened[24], "more:a")
-        XCTAssertEqual(ids(open: ["a"], all: ["a"]).count, 4 + 24 + 2)
+        let restOfB = ["head:b", "clear:b", "section:b:working", "b-work"]
+        XCTAssertEqual(ids(), ["head:a", "section:a:needs", "a-needs", "section:a:ready", "a-ready", "section:a:resolved"] + restOfB)
+        // Folded, a project is its heading alone, which says one needs you.
+        XCTAssertEqual(ids(folded: ["a"]), ["head:a"] + restOfB)
+        XCTAssertEqual(Spaces.items([a], tasks: { own[$0] ?? [] }, folded: ["a"], flipped: [], showAll: [], now: 200), [.head(a, folded: true, needs: true)])
+        // A section you fold keeps its heading; Resolved, opened, shows the latest 20 and "Show all"; then all 24.
+        XCTAssertFalse(ids(flipped: ["a:needs"]).contains("a-needs"))
+        let opened = ids(flipped: ["a:resolved"])
+        XCTAssertEqual(opened.count, 6 + 20 + 1 + 4)
+        XCTAssertEqual(opened[6], "a-done23")
+        XCTAssertEqual(opened[26], "more:a:resolved")
+        XCTAssertEqual(ids(flipped: ["a:resolved"], all: ["a:resolved"]).count, 6 + 24 + 4)
     }
 
     func testFoldedProjectsAreKeptAsText() {

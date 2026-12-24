@@ -7,6 +7,8 @@ import UIKit
 struct NamePill<Lead: View>: View {
     let title: String
     var status: String?
+    /// The task's own mark, over its plain status: an old or a stopped one looks like it (TaskSections).
+    var mark: TaskMark?
     /// A quiet blue dot when the project has new memory notes waiting inside the pill.
     var dot = false
     /// The back button beside it is wider than usual (it shows a count): the pill gives up that room.
@@ -32,7 +34,7 @@ struct NamePill<Lead: View>: View {
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if let status { StatusIcon(status: status, snug: true) }
+            if let mark { StatusIcon(mark: mark) } else if let status { StatusIcon(status: status) }
             if dot {
                 Circle()
                     .fill(Theme.work)
@@ -82,9 +84,10 @@ private extension View {
 }
 
 extension NamePill where Lead == EmptyView {
-    init(title: String, status: String?, crowded: Bool = false, action: (() -> Void)? = nil) {
+    init(title: String, status: String?, mark: TaskMark? = nil, crowded: Bool = false, action: (() -> Void)? = nil) {
         self.title = title
         self.status = status
+        self.mark = mark
         self.crowded = crowded
         self.lead = EmptyView()
         self.action = action

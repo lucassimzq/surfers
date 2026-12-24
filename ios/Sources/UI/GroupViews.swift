@@ -523,7 +523,7 @@ struct PlanCard: View {
             if let status {
                 StatusIcon(status: status)
             } else {
-                Circle().strokeBorder(Theme.ink3, lineWidth: 1.5).frame(width: 8, height: 8).frame(width: 18, height: 12)
+                Circle().strokeBorder(Theme.ink3, lineWidth: 1.5).frame(width: 8, height: 8).frame(width: 18, height: 18)
                     .accessibilityLabel("Not started")
             }
         }

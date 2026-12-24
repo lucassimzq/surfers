@@ -10,7 +10,7 @@ import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
 import { api } from './api';
-import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
+import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
@@ -1937,7 +1937,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
           onClick={onPill}
           onContextMenu={onMenu(() => taskMenu(ctx, t))}
         >
-          {!showComputer && <span className="g-pmeta"><StatusIcon status={t.status} /></span>}
+          {!showComputer && <span className="g-pmeta"><JobMark t={t} usage={ctx.snap.usage} /></span>}
           <b>{showComputer ? project.name + "'s computer" : t.title}</b>
           {!showComputer && <span className="head-at">{'· ' + STATUS_LABEL[t.status]}</span>}
         </button>

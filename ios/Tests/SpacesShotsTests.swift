@@ -3,7 +3,7 @@ import XCTest
 @testable import Surfers
 
 /// Shots of Home's two lists behind the tab bar: Crews (who you talk to) and Projects (each project with its jobs
-/// under it), light and dark, and Projects once more with a project folded and Resolved opened. Only with
+/// under it), light and dark, and Projects once more with a project folded and Idle opened. Only with
 /// TEST_RUNNER_SURFERS_SHOTS=<folder>; each shot leaves a <name>.ready file there for a few seconds, so a script can
 /// take the simulator's own screenshot (as HomeShotsTests).
 @MainActor
@@ -46,6 +46,11 @@ final class SpacesShotsTests: XCTestCase {
             task("t_print", "p_kiosk", "Receipt printer", "needs", ago: 30 * min, more: ["question": ["id": "q_2", "kind": "question", "text": "Epson or Star?", "options": ["Epson", "Star"]]]),
             task("t_tax", "p_kiosk", "Tax rounding", "ready", ago: 3 * hour, more: ["readyAt": now - 3 * hour]),
         ]
+        tasks += [
+            task("t_ship", "p_surfers", "Ship 2.4 to TestFlight", "needs", ago: 2 * hour, more: ["question": ["id": "q_3", "kind": "error", "text": "The signing profile has expired.", "options": ["Continue"]]]),
+            task("t_links", "p_surfers", "Smart links in chat", "ready", ago: day, more: ["settled": ["kind": "merged", "at": now - day]]),
+            task("t_win", "p_surfers", "Windows installer icon", "needs", ago: 61 * day, more: ["question": ["id": "q_4", "kind": "question", "text": "Do you have a Windows machine?", "options": ["Yes", "No"]]]),
+        ]
         for i in 0..<24 { tasks.append(task("t_done\(i)", "p_surfers", "Resolved job \(i + 1)", "done", ago: Double(i + 1) * day)) }
         return ["projects": projects, "groups": [group], "tasks": tasks, "messages": []]
     }
@@ -57,11 +62,14 @@ final class SpacesShotsTests: XCTestCase {
         defer {
             keep.removeObject(forKey: "surfers-space")
             keep.removeObject(forKey: "surfers-projects-folded")
+            keep.removeObject(forKey: "surfers-sections")
         }
         for style in [UIUserInterfaceStyle.dark, .light] {
             for (name, space, folded) in [("crews", "crews", ""), ("projects", "projects", ""), ("projects-folded", "projects", "p_kiosk")] {
                 keep.set(space, forKey: "surfers-space")
                 keep.set(folded, forKey: "surfers-projects-folded")
+                // Folded away: what needs you and Ready, so Idle, opened, is on screen.
+                keep.set(folded.isEmpty ? "" : "p_surfers:needs,p_surfers:ready,p_surfers:idle", forKey: "surfers-sections")
                 let store = AppStore()
                 store.preview(BigChat.snapshot(Self.state()))
                 store.setReachForTests(.live)

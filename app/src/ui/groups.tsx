@@ -25,7 +25,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, MessageActions, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, MessageActions, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -113,8 +113,8 @@ export function GroupRow({ ctx, group, open, onOpen, onMenu, onPin }: { ctx: Ctx
               <span>{replyText(group.lastLine)}</span>
             )}
             {live.workingCount > 1 && <span className="wb" title={`${live.workingCount} threads working`}>{live.workingCount}</span>}
-            {fresh > 0 ? <span className="nb">{fresh > 99 ? '99+' : fresh}</span> : group.unread && <span className="nb nb-dot" aria-label="Marked unread" />}
-            {needs && <span className="dot" aria-label="Needs you" />}
+            {fresh > 0 ? <span className="nb">{fresh > 99 ? '99+' : fresh}</span> : group.unread && <span className="nb">New</span>}
+            {needs && <NeedMark />}
           </span>
         </span>
         <RowPin pinned={!!group.pinnedAt} onToggle={onPin} />

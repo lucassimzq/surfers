@@ -33,6 +33,8 @@ enum Theme {
     /// Inverted motto orange for @mentions inside your ink bubble (light on dark bubble, dark on light bubble).
     static let mottoOnInk = pair(0xFF8A4F, 0xC2501A)
     static let signal = pair(0xFFD60A, 0xFFD60A)
+    /// The "needs you" mark (the Mac's --need): the signal yellow, a darker gold on light grounds where a thin yellow line fades away.
+    static let need = pair(0xC29700, 0xFFD60A)
     static let sigSoft = pair(0xFFF4C2, 0x3A3211)
     static let sigInk = pair(0x5C4600, 0xFFE27A)
     static let add = pair(0x17753A, 0x5FD38D)
@@ -295,42 +297,6 @@ struct WorkDots: View {
     }
 }
 
-/// The yellow "needs you" dot. 8pt: saturated yellow only ever as a small dot.
-struct NeedsDot: View {
-    @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
-
-    var body: some View {
-        Circle().fill(Theme.signal).frame(width: 8 * scale, height: 8 * scale).accessibilityLabel("Needs you")
-    }
-}
-
-/// A task's status as one small icon, the same everywhere: the rippling dots for Working, the yellow dot for
-/// Needs you, an ink ring for Ready and a green check for Resolved. Its word is its accessibility label.
-/// A fixed 18x12 box, so rows line up whichever it shows.
-struct StatusIcon: View {
-    let status: String
-    /// Its own width instead of the shared 18pt column: beside a number, so every icon sits the same gap from it.
-    var snug = false
-    /// Grows with the text size.
-    @ScaledMetric(relativeTo: .footnote) private var scale: CGFloat = 1
-
-    var body: some View {
-        let kind = StatusKind(status)
-        Group {
-            switch kind {
-            case .working: WorkDots()
-            case .needs: Circle().fill(Theme.signal).frame(width: 8 * scale, height: 8 * scale)
-            case .ready: Circle().strokeBorder(Theme.ink, lineWidth: 2 * scale).frame(width: 9 * scale, height: 9 * scale)
-            case .resolved: CentredSymbol("checkmark", size: 11 * scale, weight: .bold).foregroundStyle(Theme.add)
-            case nil: Circle().strokeBorder(Theme.ink3, lineWidth: 1.5).frame(width: 8 * scale, height: 8 * scale)
-            }
-        }
-        .frame(width: snug ? nil : 18 * scale, height: 12 * scale)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Words.status(status))
-    }
-}
-
 /// The ink count of finished work you haven't seen.
 /// A status icon and how many tasks have it, as in the counts on a Home row: every icon the same gap from its number.
 struct StatusCount: View {
@@ -338,7 +304,7 @@ struct StatusCount: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            StatusIcon(status: count.kind.raw, snug: true)
+            StatusIcon(status: count.kind.raw, size: 14)
             Text("\(count.count)").fontWeight(.semibold).monospacedDigit().fixedSize()
         }
     }

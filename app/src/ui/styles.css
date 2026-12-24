@@ -26,7 +26,7 @@
   --page: #FFFFFF;
   --bg: #FAFAF9; --raised: #EFEFEC; --hover: #E2E2DE; --line: #E6E6E2; --card: #FFFFFF; --edge: #D6D6D1;
   --ink: #141518; --ink2: #50545C; --ink3: #666A73; --ink4: #7E828B; --on-ink: #FFFFFF;
-  --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
+  --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --need: #C29700; --sigsoft: #FFF4C2; --sigink: #5C4600;
   --sea: #2F8FCB;
   --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --add-on-ink: #5FD38D; --merge-on-ink: #A371F7; --backdrop: rgba(214, 214, 210, 0.7);
   --mask: #000; --paper: #fff;
@@ -81,7 +81,7 @@
     /* Tone steps, not lines (owner, 2026-12-19, from Grok): ground #0E0E10, chat sheet #141416, raised #1E1E21. */
     --bg: #0E0E10; --raised: #1E1E21; --hover: #28282C; --line: #1C1C1F; --card: #1E1E21; --edge: #2C2C31;
     --ink: #F3F3F5; --ink2: #A1A2AA; --ink3: #80828C; --ink4: #63656E; --on-ink: #0B0B0D;
-    --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
+    --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --need: #FFD60A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6;
     --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --add-on-ink: #17753A; --merge-on-ink: #8250DF; --backdrop: rgba(4, 4, 5, 0.76);
     --ai-claude: #338CED; --ai-codex: #E76624; --ai-antigravity: #00A888; --ai-grok: #9887EF; --ai-gemini: #E24D8B;
@@ -177,12 +177,12 @@ html.less-glass .rail-glint { display: none; }
 }
 /* What waits in the space you aren't in: how much is new, or the yellow dot when something there only needs you. On the
    switch's outer corners, clear of both icons. */
-.rail-dot, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
-.rail-dot { top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--signal); }
+.rail-need, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
+.need-mark.rail-need { top: -4px; right: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); }
 .rail-nb { top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .side .rail-nb { top: -10px; right: auto; left: 26px; }
-.side .rail-btn[data-space='crews'] :is(.rail-dot, .rail-nb) { right: auto; }
-.side .rail-btn[data-space='crews'] .rail-dot { left: -2px; }
+.side .rail-btn[data-space='crews'] :is(.rail-need, .rail-nb) { right: auto; }
+.side .rail-btn[data-space='crews'] .rail-need { left: -4px; }
 .side .rail-btn[data-space='crews'] .rail-nb { left: -12px; }
 .side-col { grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .side-foot { grid-row: 2; min-width: 0; padding: 4px 0; }
@@ -200,8 +200,8 @@ html.side-closed .side { display: none; }
 /* No divider against a sidebar that isn't there. */
 html.side-closed :is(.main, .g-panel.g-promoted, .aw.aw-full) { border-left: 0; }
 .iconbtn.side-toggle { position: fixed; z-index: 16; left: var(--side-btn-x); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); width: var(--ctl-m); height: var(--ctl-m); }
-.side-toggle .side-dot { position: absolute; top: 1px; right: 1px; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
-.side-toggle .side-dot.need { background: var(--signal); }
+.need-mark.side-need { position: absolute; top: -1px; right: -1px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.side-toggle .side-nb { position: absolute; top: -3px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* A full screen artifact or PR covers the chat, and the button with it, so the button goes over it. */
 .iconbtn.side-toggle.over { z-index: 26; }
 /* Closed, this strip under the button still drags the window, on the screens that have no header of their own. */
@@ -231,8 +231,6 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
 .prow-top > .prow-name { flex: 0 1 auto; }
 .prow-top > .prow-when { margin-left: auto; }
 .prow-pin { flex: none; color: var(--ink3); align-self: center; }
-/* Marked unread by you: the badge with no number. */
-.nb.nb-dot { min-width: 10px; width: 10px; height: 10px; padding: 0; }
 .prow-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink3); }
 .prow-line span:first-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
@@ -285,18 +283,33 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
    are inside a task and not the crew's chat (whose row lets go of its highlight while a task is open). */
 .srow[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); font-weight: 600; }
 .srow[aria-current='page']::before { content: ''; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
-/* A job under its project in Projects (owner's picks 2026-12-20 and 2026-12-22): one line, its status right under the
-   project's face, its title right under the project's name, and how much is new in it at the end. Rows don't slide in:
-   the whole list is drawn again on every press of the switch, and a list that grows as you arrive reads as a jump. */
-.srow.job { align-items: center; height: 32px; min-height: 0; padding: 0 9px 0 8px; animation: none; }
-.srow.job > .sicon { width: 24px; margin-top: 0; }
+/* A task under its project (owner's pick 2026-12-24): its mark right under the project's face, its title right under the
+   project's name, how much is new in it, and when it last replied. One you can act on has a second line. Rows don't
+   slide in: the whole list is drawn again on every press of the switch, and a list that grows as you arrive reads as a
+   jump. */
+.srow.job { min-height: 32px; padding: 6px 9px 6px 8px; line-height: 20px; animation: none; }
+.srow.job.two { padding-block: 7px; }
+.srow.job > .sicon { width: 24px; height: 20px; margin-top: 0; }
 .srow.job[aria-current='page']::before { left: 0; }
-/* A job that waits for its AI's plan to reset: Working, but standing still. */
-.sicon.paused { color: var(--work); }
-/* The line that opens a project's resolved jobs, and "Show all" under them. */
-.srow.job:is(.fold, .more) { padding-left: 40px; color: var(--ink3); }
-.srow.job.fold > svg:last-child { flex: none; margin-right: 1px; }
-.srow.job:is(.fold, .more):hover { color: var(--ink); }
+.srow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.srow-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.srow-at { flex: none; min-width: 38px; text-align: right; font-size: 12px; font-weight: 400; color: var(--ink4); font-variant-numeric: tabular-nums; }
+.srow:has(.srow-top .nb) .srow-at { color: var(--ink2); }
+.srow-says { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow-says.pr-ready { color: var(--add); } .srow-says.pr-wait { color: var(--waitink); } .srow-says.pr-fail { color: var(--del); }
+.ssec:is([data-section='needs'], [data-section='ready']) .srow-name { color: var(--ink); }
+.ssec:is([data-section='idle'], [data-section='resolved']) .srow.job { color: var(--ink3); }
+/* A section's heading: its name, how many, and the fold. Its words start where the marks do. */
+.srow.ssec-h { align-items: center; gap: 6px; height: 28px; min-height: 0; margin-top: 12px; padding: 0 9px 0 12px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink3); animation: none; }
+.ssec:first-child > .ssec-h { margin-top: 4px; }
+.ssec[data-section='needs'] > .ssec-h { color: var(--ink); }
+.ssec-n, .ssec-note { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ssec-note { margin-left: auto; }
+.ssec-h > .nb { margin-left: auto; } .ssec-note + .nb { margin-left: 0; }
+.ssec-none { margin: 0; padding: 8px 9px 4px 12px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+/* "Show all" and "Resolve finished", under a section's rows. */
+.srow.job.more { padding-left: 40px; color: var(--ink3); }
+.srow.job.more:hover { color: var(--ink); }
 /* A project's heading: face, name, then what is new in its chat. Folded, it also counts its open jobs. */
 .pgroup.proj { margin-bottom: 8px; }
 .pgroup.proj > .subs { margin: 0; }
@@ -314,7 +327,6 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
   .proj-head:hover > .nb { display: none; }
 }
 .prow:has(.proj-fold:active) { transform: none; }
-.proj-count { flex: none; font-size: 12px; line-height: 16px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srow:has(.nb) .srow-name { color: var(--ink); font-weight: 600; }
 .grow textarea { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none; resize: none; field-sizing: content; min-height: 3lh; max-height: 50vh; font: inherit; line-height: 1.45; }
@@ -490,14 +502,21 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .wdots i { animation: none; } }
 .chip.needs { background: var(--sigsoft); color: var(--sigink); }
 .chip.done { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink2); }
-/* One status icon set (StatusIcon in ui.tsx): a fixed box per status, so a change never shifts the row. */
-.sicon { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 14px; min-width: 14px; }
-.sicon.working { width: 18px; }
-.sicon .wdots { margin-left: 0; }
-.sicon.needs i { width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
-.sicon.ready i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink); }
-.sicon.done { color: var(--add); }
-.chip.done .sicon { color: var(--add); }
+/* One status mark set (StatusIcon in ui.tsx): one circle, one size, so a change never shifts the row. The line takes the
+   mark's colour; only what waits for you, stopped or is working has one. */
+.sicon, .need-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+.sicon svg, .need-mark svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.sicon .fill, .need-mark .fill { fill: currentColor; stroke: none; }
+.need-mark { width: 16px; height: 16px; color: var(--need); }
+.need-mark svg { width: 100%; height: 100%; }
+.chip .sicon, .chip .sicon svg { width: 14px; height: 14px; }
+.mk-needs { color: var(--need); } .mk-failed { color: var(--del); } .mk-ready { color: var(--ink); }
+.mk-working, .mk-paused { color: var(--work); }
+.mk-idle, .mk-waiting, .mk-resolved { color: var(--ink4); }
+.sicon .track { opacity: .28; }
+.sicon .tick { stroke: var(--bg); }
+.sicon .turn { transform-origin: 9px 9px; animation: run-spin 1.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .sicon .turn { animation: none; } }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--ctl-m); border: 0; border-radius: 999px; padding: 0 16px; background: var(--ink); color: var(--on-ink); font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; }
 .btn > svg { flex: none; }
@@ -3329,7 +3348,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-stat .chip.done { background: color-mix(in srgb, var(--add) 14%, transparent); color: var(--add); }
 .g-stat .chip.needs { background: var(--sigsoft); color: var(--sigink); }
 .g-stat .chip.ready { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
-.g-stat .chip.ready .sicon i { box-shadow: inset 0 0 0 2px currentColor; }
 .g-post-ask { flex: 1 1 220px; min-width: 0; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-post-stat .cpill { height: 25px; }
 /* The thread/task panel width is kept on this Mac (--pw) and resized by the sibling .split-gutter. */
