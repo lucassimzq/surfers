@@ -1,0 +1,33 @@
+# Builds the iPhone app on GitHub for pull requests that change it. It reports and can't block a merge: "CI ok" doesn't
+# look at it, because GitHub's Apple-chip Macs are often all taken (the job then shows as cancelled after 15 minutes,
+# "not acquired by Runner", which says nothing about the code). What a merge needs is `make ios-check` on a Mac.
+# Still worth reading when it's red: GitHub's Xcode is older than ours and catches code that only the newest one takes.
+name: iPhone build
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: iPhone (build; report only)
+    # Standard Apple Silicon runners are free on public repos and compile much faster than Intel. Override with IOS_RUNNER or MAC_RUNNER.
+    runs-on: ${{ vars.IOS_RUNNER || vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # The newest Xcode on the runner. Full simulator tests run on main and nightly in ios-tests.yml.
+      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+      - name: Build app and tests
+        timeout-minutes: 10
+        run: make -C ios build-tests DERIVED_DATA="$RUNNER_TEMP/ios-dd"

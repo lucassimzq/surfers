@@ -26,7 +26,7 @@ make demo        # the same on a fake engine: no AI plan, no agent calls
 make check       # typecheck, tests, style scale, and the browser tests for the screens you changed
 ```
 
-The iPhone app: `make -C ios dev` opens it in Xcode, `make phone TEAM=<your team id>` installs it on your iPhone. Run `make` to list every command.
+The iPhone app: `make -C ios dev` opens it in Xcode, `make phone TEAM=<your team id>` installs it on your iPhone. After pushing a change to `ios/`, run `make ios-check`: it tests the app on your Mac and posts the result the pull request needs to merge ([how](docs/releasing.md#the-iphone-app-is-tested-on-a-mac-of-ours)). Run `make` to list every command.
 
 On a Windows PC (Node 22+) you want to pair as a remote test sandbox in **Settings → Computers**:
 

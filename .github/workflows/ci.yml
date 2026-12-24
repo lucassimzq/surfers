@@ -1,6 +1,7 @@
 # Checks every pull request and every push to main. The one check to require on main is "CI ok": it passes only when
 # every job below passed or was skipped, so the jobs that only run for some folders never block a merge.
-# The same checks run on your Mac with `make check` (app and relay), `make app` and `make ios-test`.
+# The iPhone app is tested on a Mac of ours instead (`make ios-check`), and "CI ok" asks for that result when ios/ changed.
+# The other checks run on your Mac with `make check` (app and relay) and `make app`.
 name: CI
 
 on:
@@ -206,22 +207,6 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  ios:
-    name: iPhone (build)
-    needs: changes
-    if: needs.changes.outputs.ios == 'true'
-    # Standard Apple Silicon runners are free on public repos and compile much faster than Intel. Override with IOS_RUNNER or MAC_RUNNER.
-    runs-on: ${{ vars.IOS_RUNNER || vars.MAC_RUNNER || 'macos-15' }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      # The newest Xcode on the runner. Full simulator tests run on main and nightly in ios-tests.yml.
-      - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && xcodebuild -version
-      - run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
-      - name: Build app and tests
-        timeout-minutes: 10
-        run: make -C ios build-tests DERIVED_DATA="$RUNNER_TEMP/ios-dd"
-
   image:
     name: Sandbox image (builds)
     needs: changes
@@ -239,13 +224,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # Pull requests that change ios/ also need a pass from `make ios-check` on their newest commit (scripts/ios-gate.mjs).
+  # A result that comes in after this job ended makes it run again (ios-result.yml).
   ok:
     name: CI ok
-    needs: [changes, app, app-windows, relay, shell, shell-windows, ios, image]
+    needs: [changes, app, app-windows, relay, shell, shell-windows, image]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      statuses: read
     steps:
       - name: Every job passed or was skipped
         run: |
           echo '${{ toJSON(needs) }}' | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           ! echo '${{ toJSON(needs) }}' | jq -e 'to_entries | map(.value.result) | any(. == "failure" or . == "cancelled")' >/dev/null
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'
+      - name: The iPhone tests passed on a Mac
+        if: github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'
+        run: node scripts/ios-gate.mjs wait "$SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}

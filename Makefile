@@ -336,6 +336,10 @@ turn-timing: build ## How long Claude turns take to start: spawned, ready, first
 ios-test: ## Run the iPhone app's tests on a simulator (SIM_ID=<udid> to pick one)
 	$(MAKE) -C ios test
 
+.PHONY: ios-check
+ios-check: ## Test the iPhone app at the pushed commit and post the result on GitHub (a pull request that changes ios/ needs it to merge)
+	@node scripts/ios-check.mjs
+
 phone: ## Build, install and open the iPhone app on your iPhone (TEAM=<id> or ios/.team)
 	$(MAKE) -C ios phone
 

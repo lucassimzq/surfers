@@ -11,12 +11,49 @@
 | Relay | Linux | always | typecheck, tests, and a dry-run bundle of the Worker |
 | Mac shell | macOS | `app/src-tauri/**`, `Makefile` | `cargo clippy`, then `make app` with its bundle checks |
 | Windows shell | Windows | `app/src-tauri/**`, `Makefile`, `app/src/ui/**`, `app/src/shared/**`, `app/src/server/**` (the app's own text can have changed), or a manual run (`gh workflow run ci.yml --ref <branch>`) | `cargo clippy`, then the NSIS installer (`node app/src-tauri/scripts/build-windows.mjs`), then installs and starts it and fails on Mac-only words in the window (`scripts/windows-smoke.mjs`). The unsigned installer stays on the run for a week as **Surfers-windows-installer**, to try on a PC |
-| iPhone | macOS (Apple Silicon) | `ios/**` | `make -C ios build-tests` on PRs; full simulator tests run on `main` and nightly in `ios-tests.yml` |
 | Sandbox image | Linux | Dockerfile, server code | `docker build` of `scripts/Dockerfile.node`, no push |
-| **CI ok** | Linux | always | passes when every job above passed or was skipped |
+| **CI ok** | Linux | always | passes when every job above passed or was skipped and, when `ios/**` changed, the newest commit has a pass from `make ios-check` (below) |
 
 Require only **CI ok** on main (see setup below), so the folder-only jobs never block a merge when they're skipped.
-On your Mac the same checks are `make check`, `make app` and `make ios-test`. `make check` also runs the browser tests for the screens you changed; every browser test runs each night on GitHub (`browser-tests.yml`), not on pull requests.
+On your Mac the same checks are `make check` and `make app`. `make check` also runs the browser tests for the screens you changed; every browser test runs each night on GitHub (`browser-tests.yml`), not on pull requests.
+
+## The iPhone app is tested on a Mac of ours
+
+GitHub's Apple-chip Macs are often all taken, so a pull request that changes `ios/` is tested on your Mac instead:
+
+```sh
+make ios-check     # after pushing; about as long as make ios-test
+```
+
+It builds the app, runs its tests on the test simulator and posts **iPhone tests (Mac)** on that commit with your GitHub
+sign-in (`gh`). **CI ok** needs that pass on the pull request's newest commit, so a new push needs a new run.
+
+- It refuses when there are uncommitted changes, when the commit isn't the newest one pushed, or when either stops
+  being true while it tests. A build or simulator problem on the Mac posts nothing.
+- A commit that has a pass isn't tested again. Checks from several tasks on one Mac take turns.
+- A failed test gets a second try. Tests listed in `app/test/known-bad.mjs` don't fail it.
+- **CI ok** waits up to 30 minutes for the result, then goes red and says what to run. A result that comes later
+  starts it again by itself (`ios-result.yml`). The newest result counts, so a later fail takes a pass back.
+- A Release pull request changes the iPhone app's version, so it needs a run too.
+
+It tests the branch as pushed, not merged with main; `ios-tests.yml` runs the full tests on main after each merge that
+touches `ios/`, and every night, as a report.
+
+**iPhone (build; report only)** (`ios-build.yml`) still compiles the app on GitHub, and can't block a merge. Red means
+the code doesn't compile on GitHub's older Xcode: read it. Cancelled after 15 minutes means no Mac was free, and says
+nothing about the code.
+
+### Pull requests from outside
+
+A result only counts from someone who can write to this repo, so an outside pull request can't pass itself. You run it,
+and that runs their code on your Mac with your account, so read all of it first: `ios/` (also `Makefile`,
+`project.yml` and `scripts/`, which run while building), `scripts/`, the root `Makefile`, `app/test/known-bad.mjs` and
+`.github/`. A change to `.github/workflows` or `scripts/ios-gate.mjs` can switch the gate off for that pull request, so don't
+merge one you don't understand. Then:
+
+```sh
+gh pr checkout 151 && make ios-check
+```
 
 ## Putting out a release
 

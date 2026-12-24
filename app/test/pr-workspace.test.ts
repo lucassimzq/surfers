@@ -8,7 +8,7 @@ import { startApp } from '../src/server/main';
 import { FakeEngine, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 import { copyChanges } from '../src/server/git';
-import { githubChecks, githubReviews, githubStatuses, logTail } from '../src/server/hosts';
+import { GitHub, githubChecks, githubReviews, githubStatuses, logTail } from '../src/server/hosts';
 import { autoMergeLabel, checkCounts, commentsAt, fileTree, groupPrsForNav, navModeFor, parseUnifiedDiff, reviewVerdict, took, zebraRow } from '../src/shared/pr-view';
 import type { PrComment, PrDetails, PullRequest } from '../src/shared/types';
 import { PR_DESC } from './pr-desc';
@@ -74,6 +74,22 @@ describe("GitHub's answers in the workspace's words", () => {
       ['ci/old', 'running'],
       ['sonar', 'fail'],
     ]);
+  });
+
+  it('takes a job GitHub had no machine for as not run, and a cancelled one as failed', async () => {
+    const job = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'cancelled', app: { slug: 'github-actions' }, output: { annotations_count: 1 } });
+    const notes: Record<string, string> = { 1: 'The job was not acquired by Runner of type hosted even after multiple attempts', 2: 'The run was canceled by @someone.' };
+    let runs = [job(1, 'iPhone')];
+    const gh = new GitHub('t', (async (url: string) => {
+      const id = /check-runs\/(\d+)\/annotations/.exec(url)?.[1];
+      const body = id ? [{ message: notes[id] }] : url.includes('/check-runs') ? { check_runs: runs } : url.includes('/status') ? { statuses: [] } : { state: 'open', head: { sha: 'abc' } };
+      return new Response(JSON.stringify(body));
+    }) as typeof fetch);
+    const fo = { name: 'r', path: '/r', owner: 'o', repo: 'r' } as any;
+    expect((await gh.refresh(fo, 1)).checks).toBe('pass');
+    expect((await gh.checksOnly(fo, 1, 'abc')).checks[0]).toMatchObject({ state: 'neutral', summary: 'Didn’t run: GitHub had no free machine' });
+    runs = [job(1, 'iPhone'), job(2, 'App')];
+    expect((await gh.refresh(fo, 1)).checks).toBe('fail');
   });
 
   it('drops pending and empty comment-only reviews', () => {

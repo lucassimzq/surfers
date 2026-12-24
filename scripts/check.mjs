@@ -2,7 +2,7 @@
 // unit tests, the relay and the design scale always run; the browser tests only for the screens the change touches
 // (app/test/e2e-run.mjs picks them, and skips the ones that passed already). The browser tests that measure time wait
 // until the rest is done, so a busy Mac doesn't fail them. E2E=0 leaves the browser tests out.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,4 +45,8 @@ const browser = process.env.E2E === '0' ? [] : [run('Browser tests', `make --no-
 const all = (await Promise.all([rest, ...browser])).flat();
 const failed = all.filter((r) => !r.ok).map((r) => r.name.toLowerCase());
 console.log(failed.length ? `\nFailed: ${failed.join(', ')}. ${secs(Date.now() - t0)} in all.` : `\nAll good. ${secs(Date.now() - t0)} in all.`);
+// The iPhone app isn't tested here: its result belongs to a pushed commit.
+const git = (...a) => { try { return execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+const base = git('merge-base', 'HEAD', 'origin/main');
+if (base && (git('diff', '--name-only', base, '--', 'ios') || git('ls-files', '--others', '--exclude-standard', '--', 'ios'))) console.log('You changed ios/: once it is pushed, run make ios-check. The pull request needs its pass to merge.');
 process.exit(failed.length ? 1 : 0);
