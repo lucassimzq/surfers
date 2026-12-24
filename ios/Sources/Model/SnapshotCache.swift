@@ -316,7 +316,7 @@ enum StateJSON {
             }
         }
         // Present means changed; null means none.
-        for name in ["settings", "usage", "sideOrder"] where delta.keys.contains(name) {
+        for name in ["settings", "usage", "sideOrder", "updateCard"] where delta.keys.contains(name) {
             state[name] = delta[name] is NSNull ? nil : delta[name]
         }
     }

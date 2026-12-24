@@ -101,7 +101,7 @@ Each update is a `Surfers_<version>_<arch>.app.tar.gz` of the signed, notarized 
 
 To put out a version: `make release VERSION=0.2.0 NOTES="What changed"`. On main, level with GitHub, it sets the version, runs `make dmg`, packs and signs the update, commits "Release v0.2.0", tags and pushes it, and makes the GitHub release with the .dmg, the .tar.gz and latest.json. `DRY_RUN=1` builds everything and stops before git and GitHub.
 
-The update key: `node src-tauri/scripts/update-key.mjs` keeps it in this Mac's Keychain as "Surfers update key" (`new` made it; `export` prints it for a backup, `import` brings a backup onto another Mac). Back it up in a password manager: without it no installed app can update again. On the fake engine, `SURFERS_FAKE_APP_UPDATE=1` (or `=fail`) shows the dot, the card and About without a release.
+The update key: `node src-tauri/scripts/update-key.mjs` keeps it in this Mac's Keychain as "Surfers update key" (`new` made it; `export` prints it for a backup, `import` brings a backup onto another Mac). Back it up in a password manager: without it no installed app can update again. On the fake engine, `SURFERS_FAKE_APP_UPDATE=1` (or `=fail`) shows the update card and About without a release, and `SURFERS_FAKE_UPDATES=one`, `many`, `fail`, `homebrew` or `needed` does the same for the AI tools (`SURFERS_FAKE_UPDATE_MS` is how long each takes).
 
 Claude Code isn't inside the app. Claude on your plan uses the Claude Code you install. Claude on an API key uses that one too if it's there, otherwise the app downloads Claude Code (about 140 MB) when you save the key, into its data folder.
 

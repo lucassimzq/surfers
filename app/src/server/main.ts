@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
-import type { AccountsView, Folder, ClaudeCodeUpdateView, ClaudeCodeView, SandboxViewport, Project, RemoteAccountSummary } from '../shared/types.js';
+import type { AccountsView, Folder, ClaudeCodeView, SandboxViewport, Project, RemoteAccountSummary } from '../shared/types.js';
 import { needsNow } from '../shared/task-sections.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
@@ -37,7 +37,9 @@ import { fakeSignIn as fakeAiSignIn } from './sign-in-errors.js';
 import { macSignInScript, windowsSignInScript } from './terminal-script.js';
 import { CliEngine, ClaudeEngine, claudeCodeStatus, claudeSignOut, claudeCodeUpdate, claudeVersion, findClaude, updateClaudeCode } from './cli-engine.js';
 import { askClaudeModels } from './claude-models.js';
-import { ClaudeUpdateWatch } from './claude-update.js';
+import { UpdateCenter } from './updates.js';
+import { fakeUpdateTools, updateTools } from './update-tools.js';
+import { isUpdateTool } from '../shared/updates.js';
 import { AppUpdateWatch, fakeShell, type ShellReport } from './app-update.js';
 import { TurnToolServer } from './turn-tools.js';
 import { makeSecrets, type Secrets } from './secrets.js';
@@ -422,28 +424,6 @@ export async function startApp(opts: AppOptions = {}) {
   usage.onReset = () => void orch.checkWaiting().catch(() => undefined);
   orch.usage = usage;
   usage.start();
-  // Is a newer Claude Code out: checked in the background (claude-update.ts) for the gear's dot. Not on the fake
-  // engine, unless SURFERS_FAKE_CLAUDE_UPDATE is set to show the dot and card in the demo (=fail makes the update fail).
-  /** Asks Claude Code for Claude's models again when due (or now when fresh); open windows hear when the list changed. */
-  const claudeModelsAgain = (fresh: boolean, version?: string) => void agents.refreshClaude(fresh, version);
-  const claudeUpdates = new ClaudeUpdateWatch(store, {
-    check: (fresh) => (fakeMode ? Promise.resolve(fakeClaudeUpdate.view()) : claudeCodeUpdate({ fresh })),
-    update: async () => {
-      ccStatus = null;
-      claudeForSdk.forget();
-      const r = fakeMode ? await fakeClaudeUpdate.run() : await updateClaudeCode();
-      ccStatus = null;
-      claudeForSdk.forget();
-      return r;
-    },
-    // A Claude Code updated outside the app (or by itself) gets its model list asked again too.
-    onChecked: (v) => claudeModelsAgain(false, v.current),
-    onUpdated: () => {
-      claudeModelsAgain(true);
-      tell('agents');
-    },
-  });
-  if (!fakeMode || process.env.SURFERS_FAKE_CLAUDE_UPDATE) claudeUpdates.start(fakeMode ? 1500 : 20_000);
   // Updates of the Mac app itself (app-update.ts): the shell does the work, asked with "Update: {json}" on stdout.
   // On the fake engine, SURFERS_FAKE_APP_UPDATE=1 (or =fail) stands in for the shell, for the demo and e2e scripts.
   const fakeAppUpdate = fakeMode ? process.env.SURFERS_FAKE_APP_UPDATE : undefined;
@@ -458,7 +438,46 @@ export async function startApp(opts: AppOptions = {}) {
     fakeAppUpdate ? process.env.SURFERS_APP_VERSION || '0.1.0' : process.env.SURFERS_APP_VERSION,
   );
   fakeReport = (r) => appUpdates.report(r);
-  appUpdates.start(fakeAppUpdate ? 1500 : 20_000);
+  // Newer versions of the AI tools, and the update card for them and for Surfers (updates.ts). Not on the fake engine
+  // unless SURFERS_FAKE_UPDATES says so (update-tools.ts).
+  const fakeUpdates = fakeMode ? process.env.SURFERS_FAKE_UPDATES : undefined;
+  const updates = new UpdateCenter(store, {
+    tools: fakeMode
+      ? fakeUpdates ? fakeUpdateTools(fakeUpdates) : {}
+      : updateTools({
+          fx,
+          installs,
+          find: findProgram,
+          claudeCheck: () => claudeCodeUpdate({ fresh: true, fetchFn: fx }),
+          claudeUpdate: async () => {
+            const r = await updateClaudeCode();
+            ccStatus = null;
+            claudeForSdk.forget();
+            cliEngine.renew();
+            return r;
+          },
+          // A new version that starts but can't list its models any more is broken; a sign-in or a slow answer isn't that.
+          verify: async (id) => {
+            if (!(await agents.ready(id)) || agents.modelsBroke(id)) return undefined;
+            await agents.refreshModels(id, true);
+            return agents.modelsBroke(id);
+          },
+          changed: (id) => forgetProgram(id === 'antigravity' ? 'agy' : id),
+        }),
+    app: appUpdates,
+    jobs: (id) => (id ? orch.turnsOf(id) : orch.activeWork().count),
+    // A Claude Code updated outside the app (or by itself) gets its model list asked again too.
+    onChecked: (id, current) => id === 'claude' && current && void agents.refreshClaude(false, current),
+    onUpdated: (id, needed) => {
+      if (needed) orch.programUpdated(id);
+      void agents.refreshModels(id, true).catch(() => undefined);
+      tell('agents');
+    },
+  });
+  orch.updates = updates;
+  appUpdates.onSet = () => updates.refresh();
+  if (!fakeMode || fakeUpdates) updates.start(fakeMode ? 500 : 20_000);
+  appUpdates.start(fakeAppUpdate ? 500 : 20_000);
   // Every connected AI's model list: asked at start (a few seconds in, from the copy on disk until then), then
   // again whenever it's an hour old. Checked every 5 minutes so a Mac waking from sleep catches up promptly without
   // churning background CLI checks.
@@ -753,6 +772,7 @@ export async function startApp(opts: AppOptions = {}) {
     activeCount: () => orch.activeWork().count,
     onState: (state) => {
       store.data.daemon = state;
+      updates.refresh();
       store.changed();
     },
     onSwap: async (target, { force }) => {
@@ -975,38 +995,24 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     // Your installed Claude Code: found or not, and signed in or not. Never its token.
     ['GET', /^\/api\/accounts\/claude-code$/, async () => (engine.kind === 'fake' ? fakeClaudeCode() : { ...(await claudeCodeStatus()), appCopy: !!claudeForSdk.ownPath() })],
-    // Is a newer Claude Code out? The background check's answer (also in the snapshot as claudeCode); ?fresh=1 checks again.
-    [
-      'GET',
-      /^\/api\/accounts\/claude-code\/update$/,
-      async (_m, _b, url): Promise<ClaudeCodeUpdateView> =>
-        (await claudeUpdates.check(url.searchParams.get('fresh') === '1')) ||
-        claudeUpdates.state.update || { channel: 'latest', install: 'unknown', available: false, canUpdate: false, error: "Couldn't check for a newer Claude Code." },
-    ],
-    // Updates it the way it was installed. Waits until done, then reports the new version. Progress is in the snapshot.
-    [
-      'POST',
-      /^\/api\/accounts\/claude-code\/update$/,
-      async () => {
-        const r = await claudeUpdates.update();
-        if (r.error) throw new HttpError(400, r.error);
-        return r;
-      },
-    ],
     // The Mac app's own update: Update (Ask) or Restart now (Download first), Later, Check now, and the "Updated" note seen.
     ['POST', /^\/api\/app-update\/install$/, async () => appUpdates.install()],
     ['POST', /^\/api\/app-update\/later$/, async (_m, b) => (appUpdates.later(typeof b?.version === 'string' ? b.version : undefined), appUpdates.state)],
     ['POST', /^\/api\/app-update\/check$/, async () => (appUpdates.check(true), appUpdates.state)],
     ['POST', /^\/api\/app-update\/seen$/, async () => (appUpdates.seen(), appUpdates.state)],
-    // Later on the gear's card: no dot until a newer version than this one is out.
-    [
-      'POST',
-      /^\/api\/accounts\/claude-code\/update\/later$/,
-      async (_m, b) => {
-        claudeUpdates.dismiss(typeof b?.version === 'string' ? b.version : undefined);
-        return claudeUpdates.state;
-      },
-    ],
+    // The update card's buttons (updates.ts), from any window or the phone. install takes a tool's id from Settings.
+    ['POST', /^\/api\/updates\/install$/, async (_m, b) => {
+      const c = store.data.updateCard;
+      // Restarting Surfers takes its window: with only the background server running there's nothing to restart.
+      if (!b?.id && c?.icon === 'surfers' && !fakeAppUpdate && !pipeShell && !shellClients.size) throw new HttpError(409, `Open Surfers on your ${isWin ? 'PC' : 'Mac'} to update it.`);
+      const r = updates.install(isUpdateTool(b?.id) ? b.id : undefined);
+      if (!r.ok) throw new HttpError(409, r.error || 'There’s nothing to update any more.');
+      return r;
+    }],
+    ['POST', /^\/api\/updates\/later$/, async () => (updates.later(), { ok: true })],
+    ['POST', /^\/api\/updates\/undo-later$/, async () => (updates.undoLater(), { ok: true })],
+    ['POST', /^\/api\/updates\/close$/, async () => (updates.close(), { ok: true })],
+    ['POST', /^\/api\/updates\/check$/, async () => (await updates.check(), updates.state)],
     // Sign-in happens in Claude Code's own flow, in Terminal: the app only opens it.
     [
       'POST',
@@ -1286,9 +1292,13 @@ export async function startApp(opts: AppOptions = {}) {
       }
       const modeChanged = (b.appUpdates === 'auto' || b.appUpdates === 'ask' || b.appUpdates === 'download') && b.appUpdates !== next.appUpdates;
       if (modeChanged) next.appUpdates = b.appUpdates;
+      const autoChanged = typeof b.toolUpdates === 'boolean' && b.toolUpdates !== next.toolUpdates;
+      if (autoChanged) next.toolUpdates = b.toolUpdates;
       store.data.settings = next;
       store.changed();
       if (modeChanged) appUpdates.modeChanged();
+      if (modeChanged || autoChanged) updates.refresh();
+      if (autoChanged) void updates.auto();
       // Turning Ego mode on closes Surfers' own Ego Lite, so ego-browser can only reach your everyday one.
       if (egoChanged && b.myBrowserEgoTools) await macBrowser.stop().catch(() => undefined);
       if (switchBrowser || egoChanged) tell('computers');
@@ -2103,7 +2113,7 @@ export async function startApp(opts: AppOptions = {}) {
     clearInterval(modelsTimer);
     orch.stop();
     usage.stop();
-    claudeUpdates.stop();
+    updates.stop();
     appUpdates.stop();
     // Don't rely on the aborts above finishing before the process exits: stop every agent process now.
     cliEngine.close();
@@ -2438,7 +2448,7 @@ function fakeClaudeUsage(): ClaudeUsageReply {
 }
 
 /** The fake engine's stand-in for your installed Claude Code, so Settings can be tried without one. SURFERS_FAKE_CLAUDE_CODE=signed-out signs it out. */
-let fakeClaudeVersion = '2.5.3';
+const fakeClaudeVersion = '2.5.3';
 /** Who the fake Claude Code is signed in with: signing in again moves to the other organization. */
 const fakeClaudeAccount = { out: false, org: 0 };
 function fakeClaudeCode(): ClaudeCodeView {
@@ -2446,20 +2456,6 @@ function fakeClaudeCode(): ClaudeCodeView {
   const account = [{ org: 'Example Studio', plan: 'Team plan' }, { org: 'Northwind', plan: 'Enterprise plan' }][fakeClaudeAccount.org % 2];
   return { path: '/Users/you/.local/bin/claude', version: fakeClaudeVersion, signedIn, ...(signedIn ? { account: { email: 'sam@example.com', ...account } } : {}) };
 }
-/** On the fake engine a newer version is out until you update, which takes two seconds. */
-const fakeClaudeUpdate = {
-  view(): ClaudeCodeUpdateView {
-    const available = fakeClaudeVersion !== '2.6.0';
-    return { current: fakeClaudeVersion, latest: '2.6.0', channel: 'latest', install: 'homebrew', available, canUpdate: true };
-  },
-  async run() {
-    await new Promise((r) => setTimeout(r, Number(process.env.SURFERS_FAKE_CLAUDE_UPDATE_MS) || 2000));
-    if (process.env.SURFERS_FAKE_CLAUDE_UPDATE === 'fail') return { error: "The update didn't finish: Homebrew couldn't reach the internet." } as { version?: string; error?: string };
-    fakeClaudeVersion = '2.6.0';
-    return { version: fakeClaudeVersion } as { version?: string; error?: string };
-  },
-};
-
 /**
  * macOS: opens Terminal running one command, through a small .command file that deletes itself.
  * Opening a file needs no Automation permission, unlike scripting Terminal.

@@ -40,6 +40,7 @@ export interface StateDeltaResponse {
   settings?: Snapshot['settings'] | null;
   usage?: Snapshot['usage'] | null;
   sideOrder?: string[] | null;
+  updateCard?: Snapshot['updateCard'] | null;
   /** Window only (TrackerOptions.window): every other top-level part that changed, null when it is gone. */
   values?: Record<string, unknown>;
   /** Window only: how many items each list has now, so the window can tell when its copy went wrong. */
@@ -66,7 +67,7 @@ export function recentState(data: Snapshot, keep: number): Snapshot {
 }
 
 /** Top-level parts sent field by field, or as their own fields above; the window gets the rest in `values`. */
-const OWN_FIELDS = new Set<string>([...DELTA_COLLECTIONS, 'settings', 'usage', 'sideOrder']);
+const OWN_FIELDS = new Set<string>([...DELTA_COLLECTIONS, 'settings', 'usage', 'sideOrder', 'updateCard']);
 
 export interface TrackerOptions {
   /**
@@ -91,6 +92,7 @@ interface Baseline {
   settings: string;
   usage: string;
   sideOrder: string;
+  updateCard: string;
   /** Window only: JSON of every other top-level part. */
   values?: Map<string, string>;
 }
@@ -102,6 +104,7 @@ interface StepDelta {
   settings?: { value: Snapshot['settings'] | null };
   usage?: { value: Snapshot['usage'] | null };
   sideOrder?: { value: string[] | null };
+  updateCard?: { value: Snapshot['updateCard'] | null };
   values?: Record<string, unknown>;
 }
 
@@ -149,6 +152,7 @@ function captureBaseline(data: Snapshot, window = false): Baseline {
     settings: JSON.stringify(data.settings ?? null),
     usage: JSON.stringify(data.usage ?? null),
     sideOrder: JSON.stringify(data.sideOrder ?? null),
+    updateCard: JSON.stringify(data.updateCard ?? null),
     ...(window ? { values: otherValues(data) } : {}),
   };
 }
@@ -521,6 +525,9 @@ export class StateDeltaTracker {
     const nextSideOrder = JSON.stringify(data.sideOrder ?? null);
     if (nextSideOrder !== prev.sideOrder) step.sideOrder = { value: data.sideOrder ?? null };
 
+    const nextUpdateCard = JSON.stringify(data.updateCard ?? null);
+    if (nextUpdateCard !== prev.updateCard) step.updateCard = { value: data.updateCard ?? null };
+
     let nextValues: Map<string, string> | undefined;
     if (this.window) {
       nextValues = otherValues(data);
@@ -533,7 +540,7 @@ export class StateDeltaTracker {
 
     // Something changed without a hint and nothing likely did: it is one of the other items (you ticked a box in an
     // old chat, say). Looked for now, so the window shows it at once; nothing was brought up to date above.
-    if (dirty !== 'all' && dirty.rest && !Object.keys(collections).length && !step.settings && !step.usage && !step.sideOrder && !step.values) {
+    if (dirty !== 'all' && dirty.rest && !Object.keys(collections).length && !step.settings && !step.usage && !step.sideOrder && !step.updateCard && !step.values) {
       nextCollections = {} as Record<DeltaCollectionKey, CollectionBaseline>;
       for (const key of DELTA_COLLECTIONS) {
         const { delta, next } = diffCollection(prev.collections[key], itemsOf(data, key), 'all');
@@ -548,6 +555,7 @@ export class StateDeltaTracker {
       settings: nextSettings,
       usage: nextUsage,
       sideOrder: nextSideOrder,
+      updateCard: nextUpdateCard,
       ...(nextValues ? { values: nextValues } : {}),
     };
     this.lastSeq = seq;
@@ -560,7 +568,7 @@ export class StateDeltaTracker {
     if (steps.length === 1) {
       const s = steps[0];
       const hasCollections = Object.keys(s.collections).length > 0;
-      if (!hasCollections && !s.settings && !s.usage && !s.sideOrder && !s.values) {
+      if (!hasCollections && !s.settings && !s.usage && !s.sideOrder && !s.updateCard && !s.values) {
         return { full: false, cursor: cur, unchanged: true };
       }
       const out: StateDeltaResponse = { full: false, cursor: cur };
@@ -568,6 +576,7 @@ export class StateDeltaTracker {
       if (s.settings) out.settings = s.settings.value;
       if (s.usage) out.usage = s.usage.value;
       if (s.sideOrder) out.sideOrder = s.sideOrder.value;
+      if (s.updateCard) out.updateCard = s.updateCard.value;
       if (s.values) out.values = s.values;
       return out;
     }
@@ -577,6 +586,7 @@ export class StateDeltaTracker {
     let settings: { value: Snapshot['settings'] | null } | undefined;
     let usage: { value: Snapshot['usage'] | null } | undefined;
     let sideOrder: { value: string[] | null } | undefined;
+    let updateCard: { value: Snapshot['updateCard'] | null } | undefined;
 
     for (const key of DELTA_COLLECTIONS) {
       const upserted = new Map<string, IdItem>();
@@ -615,11 +625,12 @@ export class StateDeltaTracker {
       if (s.settings) settings = s.settings;
       if (s.usage) usage = s.usage;
       if (s.sideOrder) sideOrder = s.sideOrder;
+      if (s.updateCard) updateCard = s.updateCard;
       if (s.values) values = { ...values, ...s.values };
     }
 
     const hasCollections = Object.keys(mergedCollections).length > 0;
-    if (!hasCollections && !settings && !usage && !sideOrder && !values) {
+    if (!hasCollections && !settings && !usage && !sideOrder && !updateCard && !values) {
       return { full: false, cursor: cur, unchanged: true };
     }
     const out: StateDeltaResponse = { full: false, cursor: cur };
@@ -627,6 +638,7 @@ export class StateDeltaTracker {
     if (settings) out.settings = settings.value;
     if (usage) out.usage = usage.value;
     if (sideOrder) out.sideOrder = sideOrder.value;
+    if (updateCard) out.updateCard = updateCard.value;
     if (values) out.values = values;
     return out;
   }
