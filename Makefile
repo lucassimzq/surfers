@@ -292,7 +292,7 @@ usage-e2e: build ## Usage in Details on the fake engine: no row before a turn, t
 usage-tab-e2e: build ## Settings, Usage on the fake engine: the Usage tab next to AI, Claude's limits card, a close warning, where the tokens went by crew member and task, icons centred; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/usage-tab-e2e.mjs
 
-spaces-e2e: build ## Crews and Projects on the fake engine: the switch, Search, New and the chat's pill on one line, Crews without job rows, Projects with each project's jobs under it (one line each: needs you, working, ready, resolved folded), no job tabs, each space remembering what was open, a folded project counting its jobs, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
+spaces-e2e: build ## Crews and Projects on the fake engine: the switch, Search, New and the chat's pill on one line, Crews without job rows, Projects with the open project's jobs in sections (needs you, ready, working, then idle and resolved folded), no job tabs, each space remembering what was open, ⌘\ closing and opening the sidebar, every sidebar icon centred from pixels; WebKit, BROWSER=chrome for Chrome; light and dark screenshots in $$SHOTS (needs Playwright)
 	cd $(APP) && npx playwright install webkit >/dev/null && node test/spaces-e2e.mjs
 
 corners-e2e: build ## Every corner button on every screen sits as far from the side as from the top, no square hovers, and the sidebar closes completely, in WebKit; screenshots in $$SHOTS; BROWSER=chrome for Chrome (needs Playwright)

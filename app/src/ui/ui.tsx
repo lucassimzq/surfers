@@ -25,6 +25,7 @@ import { TapLand, Undo, fillStyle, pressTap, useHeld, type Tap } from './tap';
 import { usePendingList } from './pending-send';
 import { SHOW_IN_FINDER } from './platform';
 import { endLook, pausedUntil } from '../shared/task-meta';
+import { MARK_LABEL, markOf, type Mark } from '../shared/task-sections';
 
 const PATHS: Record<string, ReactNode> = {
   search: <><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></>,
@@ -186,16 +187,70 @@ export function Chip({ status, compact, ended }: { status: TaskStatus; compact?:
   );
 }
 
+// The marks' drawings, on an 18 grid around its middle (9, 9): eight places on one circle, each a dot or part of a line.
+const spot = (i: number, r: number) => <circle key={i} cx={9 + 7 * Math.cos((i * Math.PI) / 4)} cy={9 + 7 * Math.sin((i * Math.PI) / 4)} r={r} />;
+const dotted = (r: number) => <g className="fill">{[0, 1, 2, 3, 4, 5, 6, 7].map((i) => spot(i, r))}</g>;
+const half = (r: number) => (
+  <>
+    <path d="M9 2a7 7 0 0 1 0 14" strokeWidth={r * 2} />
+    <g className="fill">{[3, 4, 5].map((i) => spot(i, r))}</g>
+  </>
+);
+const MARKS: Record<Mark | 'paused', JSX.Element> = {
+  needs: half(1.05),
+  waiting: half(0.95),
+  failed: (
+    <>
+      <circle cx="9" cy="9" r="7" strokeWidth="2.1" />
+      <path d="M9 5.4v3.9" strokeWidth="1.7" />
+      <circle className="fill" cx="9" cy="12.45" r="1" />
+    </>
+  ),
+  ready: dotted(1.05),
+  idle: dotted(0.95),
+  working: (
+    <>
+      <circle className="track" cx="9" cy="9" r="7" strokeWidth="1.8" />
+      <path className="turn" d="M9 2a7 7 0 0 1 7 7" strokeWidth="1.8" />
+    </>
+  ),
+  paused: (
+    <>
+      <circle className="track" cx="9" cy="9" r="7" strokeWidth="1.8" />
+      <path d="M9 2a7 7 0 0 1 7 7" strokeWidth="1.8" />
+    </>
+  ),
+  resolved: (
+    <>
+      <circle className="fill" cx="9" cy="9" r="7.8" />
+      <path className="tick" d="m5.9 9.15 2.15 2.15 4.05-4.6" strokeWidth="1.7" />
+    </>
+  ),
+};
+const MARK_OF: Record<TaskStatus, Mark> = { working: 'working', needs: 'needs', ready: 'ready', done: 'resolved' };
+
 /**
- * A task's status in compact form, the same everywhere (sidebar rows, the task's name pill, the board, the Tasks
- * pill, the palette): Working's wave dots in `work`, Needs you's 8px yellow dot, Ready's 9px ring in `ink`,
- * Resolved's check in `add`. Its word is the label and the hover tip. bare: the word is already next to it.
+ * A task's status as one small circle, the same everywhere (sidebar rows, the task's name pill, cards in the chat, the
+ * palette; owner's pick, 2026-12-24). Needs you: half a line, half dots, in yellow. Ready: dots, in ink. Working: a
+ * turning ring. Stopped with an error: a red ring with "!". Idle is the same drawing gone grey, Resolved a grey disc
+ * with a check. mark: what the task's own times say (markOf), over its plain status. Its word is the label and the
+ * hover tip; bare: the word is already next to it.
  */
-export function StatusIcon({ status, bare }: { status: TaskStatus; bare?: boolean }) {
-  const word = STATUS_LABEL[status];
+export function StatusIcon({ status, mark, bare, says }: { status: TaskStatus; mark?: Mark | 'paused'; bare?: boolean; says?: string }) {
+  const m = mark || MARK_OF[status];
+  const word = says || (m === 'paused' ? 'Working' : MARK_LABEL[m]);
   return (
-    <span className={'sicon ' + status} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': word })}>
-      {status === 'working' ? <WorkDots /> : status === 'done' ? <Icon name="check" size={13} sw={2.2} /> : <i />}
+    <span className={`sicon ${status} mk-${m}`} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': word, 'data-tip': word })}>
+      <svg viewBox="0 0 18 18" aria-hidden="true">{MARKS[m]}</svg>
+    </span>
+  );
+}
+
+/** Something here needs you: the same mark as on the task itself. */
+export function NeedMark({ className, bare }: { className?: string; bare?: boolean }) {
+  return (
+    <span className={'need-mark' + (className ? ' ' + className : '')} {...(bare ? { 'aria-hidden': true } : { role: 'img', 'aria-label': 'Needs you' })}>
+      <svg viewBox="0 0 18 18" aria-hidden="true">{MARKS.needs}</svg>
     </span>
   );
 }
@@ -408,13 +463,8 @@ export { messageTime };
 /** A job's status on its row, or a pause while its AI's plan has run out and it waits for the reset. */
 export function JobMark({ t, usage }: { t: Task; usage: Snapshot['usage'] }) {
   const until = pausedUntil(t, usage);
-  if (!until) return <StatusIcon status={t.status} />;
-  const says = `Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`;
-  return (
-    <span className="sicon paused" role="img" aria-label={says} data-tip={says}>
-      <Icon name="pause" size={14} />
-    </span>
-  );
+  if (!until) return <StatusIcon status={t.status} mark={markOf(t, Date.now())} />;
+  return <StatusIcon status={t.status} mark="paused" says={`Working · waits for ${agentLabel(t.agent)}, back at ${resetLabel(until)}`} />;
 }
 
 /** The unread count on a row. Neutral ink, because yellow only means "needs you". */
@@ -737,7 +787,7 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions }: { 
   return (
     <>
       <nav className={'choose choose-lite' + (open ? ' open' : '') + (going ? ' going' : '')} aria-label={question}>
-        <div className="choose-q">{open && !(many && held >= 0) && <span className="dot" aria-label="Needs you" />}{question}</div>
+        <div className="choose-q">{open && !(many && held >= 0) && <NeedMark />}{question}</div>
         {choices.map((c, i) => {
           const key = c.key || String.fromCharCode(65 + i);
           const isHeld = !many && waits?.tap.label === choiceText(c);

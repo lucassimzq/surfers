@@ -20,6 +20,7 @@ import { OverlapLine } from './copy-ui';
 import { taskNew } from '../shared/unread';
 import { replyText } from '../shared/reply-text';
 import { pausedUntil, shimmerTitle } from '../shared/task-meta';
+import { lastReply, replyAge } from '../shared/task-sections';
 import { stepLine } from './workflows';
 import { timeOf } from '../shared/format';
 import { takesSteps, tapKey } from '../shared/next-steps';
@@ -85,7 +86,8 @@ function JobLine({ ctx, t, ask, at, sent }: { ctx: Ctx; t: Task; ask?: string; a
   const openIt = () => !window.getSelection()?.toString() && ctx.openTask(t.id);
   const replying = useReplyTo(t.projectId) === t.id;
   const stop = (f: () => void) => (e: MouseEvent) => (e.stopPropagation(), f());
-  const when = at || (t.status === 'working' ? 0 : t.status === 'needs' ? t.updatedAt : t.readyAt || t.updatedAt);
+  const now = useMinute();
+  const when = at || (t.status === 'working' ? 0 : lastReply(t));
   return (
     <div className={'wrow ' + t.status + (open ? ' open' : '') + (fresh ? ' fresh' : '') + (replying ? ' replying' : '')} data-task={t.id} data-thread={t.title} role="button" tabIndex={0} onClick={openIt} onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && openIt()} onContextMenu={onMenu(() => taskMenu(ctx, t))}>
       <span className="wrow-ic"><JobMark t={t} usage={ctx.snap.usage} /></span>
@@ -102,7 +104,7 @@ function JobLine({ ctx, t, ask, at, sent }: { ctx: Ctx; t: Task; ask?: string; a
       </button>
       {ask !== undefined && <button type="button" className="btn small" onClick={stop(openIt)}>Open</button>}
       <RowPr ctx={ctx} t={t} />
-      {!!when && <span className="wrow-at">{timeOf(when)}</span>}
+      {!!when && <span className="wrow-at">{replyAge(when, now)}</span>}
       {fresh > 0 && <Badge n={fresh} />}
     </div>
   );

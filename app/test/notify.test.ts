@@ -12,7 +12,7 @@ import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
 
 const project = (id: string, o: Partial<Project> = {}): Project => ({ id, name: id === 'p1' ? 'Route planner' : 'Job bot', face: {} as any, folders: [], model: 'm', effort: 'medium' as any, leadBusy: false, pending: [], createdAt: 1, lastActivity: 1, lastLine: '', seenAt: 1, ...o });
-const task = (id: string, o: Partial<Task> = {}): Task => ({ id, projectId: 'p1', title: 'Task ' + id, brief: '', model: 'm', effort: 'medium' as any, status: 'working', busy: true, line: '', steps: [], branch: '', dir: '', folders: [], worktrees: [], allowShell: false, createdAt: 1, updatedAt: 1, seenAt: 1, ...o });
+const task = (id: string, o: Partial<Task> = {}): Task => ({ id, projectId: 'p1', title: 'Task ' + id, brief: '', model: 'm', effort: 'medium' as any, status: 'working', busy: true, line: '', steps: [], branch: '', dir: '', folders: [], worktrees: [], allowShell: false, createdAt: 1, updatedAt: 1, repliedAt: Date.now(), seenAt: 1, ...o });
 let at = 10;
 const msg = (o: Partial<Message>): Message => ({ id: 'm' + at, projectId: 'p1', role: 'assistant', text: '', at: at++, ...o });
 const snap = (o: Partial<Snapshot> = {}): Snapshot => ({ projects: [project('p1'), project('p2')], tasks: [], messages: [], prs: [], notes: [], ...o });
@@ -122,6 +122,15 @@ describe('notifying', () => {
     expect(h.hidden).toEqual([['needs:t1:q1']]);
     expect(h.clears).toEqual([]);
     expect(h.badges).toEqual([1, 2, 1]);
+  });
+
+  it('leaves a task that has waited for weeks out of the count, and counts it again once it asks anew', () => {
+    const h = harness();
+    const old = Date.now() - 20 * 86_400_000;
+    h.n.check(snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('old'), repliedAt: old }), task('t1', { status: 'needs', busy: false, question: permission() })] }));
+    expect(h.badges.at(-1)).toBe(1);
+    h.n.check(snap({ tasks: [task('t0', { status: 'needs', busy: false, question: permission('new') }), task('t1', { status: 'needs', busy: false, question: permission() })] }));
+    expect(h.badges.at(-1)).toBe(2);
   });
 
   it('stays quiet for kinds turned off in Settings and for muted crew members, but still counts them', async () => {

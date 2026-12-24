@@ -157,9 +157,10 @@ final class IconCentreTests: XCTestCase {
 
     func testStatusIconsChipsAndBadgesAreCentred() throws {
         var results: [(String, Double, Double)] = []
-        for status in ["needs", "ready", "done"] {
-            let o = try offset(StatusIcon(status: status), name: "status-\(status)")
-            results.append(("StatusIcon \(status)", o.dx, o.dy))
+        // Working turns, so only its full ring is there to measure; every other mark is drawn about its middle.
+        for mark in TaskMark.allCases where mark != .working {
+            let o = try offset(StatusIcon(mark: mark), name: "status-\(mark.rawValue)")
+            results.append(("StatusIcon \(mark.rawValue)", o.dx, o.dy))
         }
         // The filled Resolved chip: the check on its pale green capsule, drawn over the colour that capsule makes on white.
         var c: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)

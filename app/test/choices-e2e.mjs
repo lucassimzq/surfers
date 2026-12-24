@@ -51,8 +51,8 @@ try {
   await card.locator('.choice').nth(2).waitFor();
   assert.equal(await card.locator('.choice').count(), 3);
   // The dot shows once the reply has finished arriving.
-  await card.locator('.choose-q .dot').waitFor({ timeout: 8000 }).catch(() => {});
-  assert.equal(await card.locator('.choose-q .dot').count(), 1, 'yellow dot while unanswered');
+  await card.locator('.choose-q .need-mark').waitFor({ timeout: 8000 }).catch(() => {});
+  assert.equal(await card.locator('.choose-q .need-mark').count(), 1, 'yellow dot while unanswered');
   assert.equal(await card.locator('.choice-rec').count(), 1);
   await page.waitForTimeout(500);
   for (const scheme of ['light', 'dark']) {
@@ -95,7 +95,7 @@ try {
   await page.waitForTimeout(1500);
   assert.equal(await card.locator('.choice.picked').count(), 1);
   assert.match(await card.locator('.choice.picked').innerText(), /Close at the top/);
-  assert.equal(await card.locator('.choose-q .dot').count(), 0);
+  assert.equal(await card.locator('.choose-q .need-mark').count(), 0);
   assert.equal(await card.locator('.choice:disabled').count(), 3, 'an answered card takes no taps');
   await card.scrollIntoViewIfNeeded();
   for (const scheme of ['light', 'dark']) {
@@ -123,7 +123,7 @@ try {
   assert.equal(await page.locator('.bubble').count(), bubblesBefore, 'a pick on one of two cards sends nothing yet');
   assert.equal(await c2.locator('.choice:disabled').count(), 0, 'the other card still takes taps');
   assert.equal(await c1.locator('.choice.picked').count(), 1);
-  assert.equal(await c2.locator('.choose-q .dot').count(), 1, 'the unpicked card still needs you');
+  assert.equal(await c2.locator('.choose-q .need-mark').count(), 1, 'the unpicked card still needs you');
   await page.locator('.choose-send').waitFor();
   assert.match(await page.locator('.choose-count').innerText(), /1 of 2 picked/);
   assert.match(await page.locator('.choose-go').innerText(), /Send answer$/);

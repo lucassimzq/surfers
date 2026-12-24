@@ -53,7 +53,7 @@ export const E2E = {
   scale: { covers: ['ui/msg-index.ts', 'ui/state-apply.ts', 'server/store.ts'], alone: true },
   'server-down': { covers: ['ui/api.ts', 'ui/load-failed.tsx'] },
   setup: { covers: ['ui/setup.tsx', 'shared/setup.ts'] },
-  spaces: { covers: ['ui/App.tsx', 'ui/job.tsx', 'shared/spaces.ts', 'shared/order.ts'] },
+  spaces: { covers: ['ui/App.tsx', 'ui/task-list.tsx', 'ui/job.tsx', 'shared/task-sections.ts', 'shared/spaces.ts', 'shared/order.ts'] },
   speed: { covers: ['ui/per-list.ts', 'ui/state-apply.ts'], alone: true },
   tap: { covers: ['ui/tap.tsx', 'ui/offers.ts', 'ui/task-cards.tsx', 'ui/pending-send.ts', 'shared/next-steps.ts'] },
   'thread-artifact-split': { covers: ['ui/threads.tsx', 'ui/groups.tsx', 'ui/artifact-window.tsx'], needs: 'chrome' },

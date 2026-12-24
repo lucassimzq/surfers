@@ -59,7 +59,7 @@ try {
   // The repo has no remote, so the one true step is merging into main; the agent's own idea comes after it.
   assert.deepEqual(await next.locator('.choice').allInnerTexts(), ['Merge into main', 'Take screenshots']);
   assert.equal(await next.locator('.choice.rec').count(), 1);
-  assert.equal(await next.locator('.choose-q .dot').count(), 0, 'no yellow dot: a suggestion is not needs you');
+  assert.equal(await next.locator('.choose-q .need-mark').count(), 0, 'no yellow dot: a suggestion is not needs you');
   assert.equal(await page.getByRole('button', { name: 'Mark done' }).count(), 0);
   assert.equal(await page.locator('.ready-box').count(), 0);
   await next.scrollIntoViewIfNeeded();
