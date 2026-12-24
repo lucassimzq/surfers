@@ -1,0 +1,168 @@
+// The update card (owner's pick 2026-12-24), on the fake engine with made-up newer versions (SURFERS_FAKE_UPDATES):
+//   - above your name: what's new, Later and Update; one click updates, it says so and goes away by itself;
+//   - several at once with Surfers last, whose restart stays a click of its own; a failure and Try again; Later and Undo;
+//   - an update a job waits on is the only yellow one: the job's chat says so too, and it carries on by itself after;
+//   - with the sidebar closed a small button sits after the sidebar's own, 8px from it and on the top line, and the
+//     header beside it moves over;
+//   - by itself: the card only says so once; Settings, About has the switch and each tool.
+// WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { calm } from './calm.mjs';
+import { testPort } from './test-port.mjs';
+const pw = createRequire(import.meta.url)('playwright');
+const engine = process.env.BROWSER || 'webkit';
+const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-updates-'));
+const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots, { recursive: true });
+const browser = engine === 'chrome' ? await pw.chromium.launch({ channel: 'chrome' }) : await pw[engine].launch();
+const near = (a, b, what, by = 0.5) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a} vs ${b}`);
+const base = testPort(8900, 80);
+
+/** One server with its own made-up updates, and a window on it. */
+async function scene(n, name, env, { auto = false } = {}, run) {
+  const port = base + n;
+  const dir = path.join(root, name); fs.mkdirSync(dir);
+  const e = { ...process.env, SURFERS_ENGINE: 'fake', SURFERS_DATA_DIR: path.join(dir, 'data'), SURFERS_PORT: String(port), SURFERS_TOKEN: 'e2e', SURFERS_FILE_SECRETS: '1', SURFERS_FAKE_UPDATE_MS: '700', ...env };
+  // Set when an agent of the app runs this; the server would quit at once.
+  delete e.SURFERS_PARENT_PIPE; delete e.AO_PARENT_PIPE;
+  // Asking first has to be set before the first check, or it updates by itself.
+  fs.mkdirSync(e.SURFERS_DATA_DIR);
+  fs.writeFileSync(path.join(e.SURFERS_DATA_DIR, 'state.json'), JSON.stringify({ projects: [], tasks: [], messages: [], prs: [], notes: [], settings: { toolUpdates: auto } }));
+  const server = spawn('node', ['dist/server/main.js'], { cwd: APP, env: e, stdio: ['pipe', 'pipe', 'inherit'] });
+  const context = await browser.newContext({ viewport: { width: 1180, height: 740 }, deviceScaleFactor: 2, colorScheme: 'light' });
+  try {
+    await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('Open:') && r()));
+    const api = async (method, p, body) => {
+      const r = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers: { 'content-type': 'application/json', 'x-surfers-token': 'e2e' }, body: body ? JSON.stringify(body) : undefined });
+      assert.ok(r.ok, `${method} ${p}: ${await r.clone().text()}`);
+      return r.json().catch(() => ({}));
+    };
+    const repo = path.join(dir, 'shop'); fs.mkdirSync(repo);
+    const g = (...a) => execFileSync('git', a, { cwd: repo });
+    g('init', '-q', '-b', 'main'); fs.writeFileSync(path.join(repo, 'README.md'), '# x\n'); g('add', '.'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init');
+    const trip = await api('POST', '/api/projects', { name: 'Trip planner' });
+    const shop = await api('POST', '/api/projects', { name: 'Web shop', folders: [repo] });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (x) => !/ResizeObserver loop/.test(x.message) && errors.push(x.message));
+    await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
+    const shoot = async (what) => {
+      for (const scheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await calm(page);
+        await page.screenshot({ path: path.join(shots, `${what}-${scheme}.png`) });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    };
+    const box = (sel) => page.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height, cy: r.top + r.height / 2 }; });
+    await run({ page, api, trip, shop, shoot, box, card: page.locator('.up-card') });
+    assert.deepEqual(errors, [], 'no errors in the page');
+  } finally {
+    await context.close();
+    server.kill();
+  }
+  console.log(`ok  ${name}`);
+}
+const click = (page, name) => page.locator('.up-card').getByRole('button', { name, exact: true }).click();
+
+const scenes = [
+  scene(0, 'one', { SURFERS_FAKE_UPDATES: 'one' }, {}, async ({ page, box, card, shoot }) => {
+    await card.waitFor();
+    assert.match(await card.innerText(), /Claude Code 2\.1\.354\s+Added Claude Opus 5\.6/);
+    await calm(page);
+    const c = await box('.up-card');
+    near(c.l, 8, 'the card starts on the rows’ line');
+    near((await box('.side')).r - c.r, 9, 'and ends 8px before the sidebar’s edge', 1.1);
+    assert.equal(await page.locator('.up-card .dot').count(), 0, 'nothing yellow on a routine update');
+    await shoot('one');
+    // Later, and back with Undo.
+    await click(page, 'Later');
+    await card.waitFor({ state: 'detached' });
+    await page.locator('.toast-undo').click();
+    await card.waitFor();
+    // The sidebar closed: the small button, the header beside it moved over.
+    await page.locator('.side-toggle').click();
+    const mini = page.locator('.up-mini');
+    await mini.waitFor();
+    await calm(page);
+    const [b, t] = [await box('.up-mini'), await box('.side-toggle')];
+    near(b.l - t.r, 8, 'the button sits 8px after the sidebar’s');
+    near(b.cy, 26, 'on the top line');
+    near(b.h, 28, 'and is one of the two control sizes');
+    near(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--up-w'))), b.w + 8, 'the header is moved over by its width', 1);
+    await page.getByRole('button', { name: 'What’s new' }).click();
+    await page.locator('.up-pop').waitFor();
+    await shoot('closed');
+    await page.keyboard.press('Escape');
+    await page.locator('.up-pop').waitFor({ state: 'detached' });
+    await mini.getByRole('button', { name: 'Update', exact: true }).click();
+    await page.locator('.up-mini[data-update-button="done"]').waitFor();
+    await mini.waitFor({ state: 'detached', timeout: 9000 });
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--up-w')), '', 'the header moves back');
+  }),
+  scene(1, 'many', { SURFERS_FAKE_UPDATES: 'many', SURFERS_FAKE_APP_UPDATE: '1' }, {}, async ({ page, card, shoot }) => {
+    await page.locator('.up-card', { hasText: '3 updates' }).waitFor();
+    await shoot('many');
+    await click(page, 'Update all');
+    await page.locator('.up-card', { hasText: 'Updating 1 of 2' }).waitFor();
+    // Looked for while the pictures are taken: on a busy computer they outlast the few seconds it shows.
+    await Promise.all([page.locator('.up-card', { hasText: 'are updated' }).waitFor(), shoot('many-updating')]);
+    await page.locator('.up-card', { hasText: 'Surfers 9.9.0 is ready' }).waitFor({ timeout: 9000 });
+    await shoot('surfers');
+    await click(page, 'Restart');
+    await page.locator('.up-card', { hasText: 'Restarting Surfers' }).waitFor();
+    assert.equal(await card.getByRole('button').count(), 0);
+  }),
+  scene(2, 'fail', { SURFERS_FAKE_UPDATES: 'fail' }, {}, async ({ page, card, shoot }) => {
+    await card.waitFor();
+    await click(page, 'Update');
+    await page.locator('.up-card', { hasText: 'Couldn’t update Claude Code' }).waitFor();
+    assert.match(await card.innerText(), /You’re still on 2\.1\.353/);
+    await shoot('fail');
+    await click(page, 'Try again');
+    await page.locator('.up-card[data-update-card="done"]').waitFor();
+    await card.waitFor({ state: 'detached', timeout: 9000 });
+  }),
+  scene(3, 'needed', { SURFERS_FAKE_UPDATES: 'needed' }, {}, async ({ page, api, trip, shop, card, shoot }) => {
+    await card.waitFor();
+    await api('POST', `/api/projects/${trip.id}/messages`, { text: 'Plan three days in Penang' });
+    await page.locator('.up-card', { hasText: 'Claude Code needs an update' }).waitFor();
+    assert.equal(await page.locator('.up-card .dot').count(), 1, 'yellow, because work waits on it');
+    assert.equal(await card.getByRole('button', { name: 'Later' }).count(), 0);
+    await page.locator('.rail-btn[data-space="crews"]').click();
+    await page.locator('.side .prow', { hasText: 'Trip planner' }).first().click();
+    await page.locator('[data-update-strip="claude"]').waitFor();
+    await shoot('needed');
+    await page.locator('[data-update-strip]').getByRole('button', { name: 'Update' }).click();
+    await page.locator('.up-card', { hasText: 'Waiting work carried on' }).waitFor();
+    // Your message went out by itself and got its answer.
+    for (let i = 0; ; i++) {
+      const s = await api('GET', '/api/state');
+      if (s.messages.some((m) => m.projectId === trip.id && m.role === 'assistant') && !s.messages.some((m) => m.waiting)) break;
+      assert.ok(i < 60, 'the waiting message is answered after the update');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    void shop;
+  }),
+  scene(4, 'auto', { SURFERS_FAKE_UPDATES: 'one' }, { auto: true }, async ({ page, card, shoot }) => {
+    await page.locator('.up-card', { hasText: 'Claude Code updated itself' }).waitFor();
+    await shoot('auto');
+    await click(page, 'OK');
+    await card.waitFor({ state: 'detached' });
+    await page.locator('.side-gear').click();
+    await page.getByRole('button', { name: 'General', exact: true }).click();
+    const rows = page.locator('[data-tool-updates]');
+    await rows.scrollIntoViewIfNeeded();
+    assert.match(await rows.innerText(), /Claude Code 2\.1\.354\s+You have the latest version/);
+    assert.equal(await rows.getByRole('checkbox').isChecked(), true, 'on unless you turn it off');
+    await shoot('settings');
+  }),
+];
+let bad = 0;
+for (const r of await Promise.allSettled(scenes)) if (r.status === 'rejected') (bad++, console.error(r.reason));
+await browser.close();
+console.log(bad ? `${bad} scene(s) failed` : `All good. Screenshots: ${shots}`);
+process.exit(bad ? 1 : 0);

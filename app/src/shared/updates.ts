@@ -1,0 +1,228 @@
+/**
+ * Updates you notice (owner's pick 2026-12-24, option A): one card above your name on the Mac and on top of Home on the
+ * iPhone, for the AI tools and for Surfers itself. The server makes the card (updateCard) and puts it in the snapshot
+ * with its words, so the Mac, the phone and another computer's window all say the same thing and only draw it.
+ *
+ * Yellow (tone 'need') is only for an update something waits on. A routine one is plain ink.
+ */
+import { AGENTS, appUpdateMode, type AppSettings, type AppUpdateState, type DaemonState } from './types.js';
+
+/** The AI tools Surfers can update. Codex isn't one: its version is fixed in each Surfers release. */
+export const UPDATE_TOOLS = ['claude', 'grok', 'gemini', 'antigravity'] as const;
+export type UpdateToolId = (typeof UPDATE_TOOLS)[number];
+export const isUpdateTool = (x: unknown): x is UpdateToolId => (UPDATE_TOOLS as readonly unknown[]).includes(x);
+
+const DAY = 24 * 60 * 60 * 1000;
+/** With automatic updates on, one that found no quiet moment for this long shows on the card. */
+export const SHOW_AFTER = DAY;
+/** Later: this tool says nothing for a week (Claude Code has a new version almost every weekday). */
+export const QUIET_FOR = 7 * DAY;
+
+/** What the last check said about one AI tool on this computer. */
+export interface ToolUpdate {
+  current?: string;
+  latest?: string;
+  available: boolean;
+  /** Surfers can run the update itself. */
+  canUpdate: boolean;
+  /** Updating takes the old version's files away, so running turns end first (Homebrew, the app's own copies). */
+  replaces?: boolean;
+  /** What's new, in a line. */
+  notes?: string;
+  error?: string;
+  /** When an update was first seen waiting; kept while a newer one takes its place. */
+  since?: number;
+  /** Later was pressed: nothing on the card until then. */
+  quietUntil?: number;
+  /** The tool stopped working until it's updated. */
+  needed?: boolean;
+  /** The last automatic try, and whether it worked. */
+  autoAt?: number;
+  autoFailed?: boolean;
+}
+
+export interface UpdatesState {
+  tools: Partial<Record<UpdateToolId, ToolUpdate>>;
+  checkedAt?: number;
+  /** Going on now. auto: started by itself, so the card stays away. */
+  run?: { ids: UpdateToolId[]; at: number; waiting?: boolean; auto?: boolean };
+  failed?: { ids: UpdateToolId[]; error: string };
+  done?: { items: { id: UpdateToolId; version?: string; notes?: string }[]; auto?: boolean; needed?: boolean };
+}
+
+export type UpdateItemId = UpdateToolId | 'surfers';
+
+export interface UpdateCardItem {
+  id: UpdateItemId;
+  name: string;
+  version?: string;
+  notes?: string;
+  state?: 'done' | 'now';
+}
+
+/** The card as every screen draws it. No card: nothing to say. */
+export interface UpdateCard {
+  kind: 'offer' | 'waiting' | 'updating' | 'failed' | 'finishing' | 'done';
+  title: string;
+  note?: string;
+  sub?: string;
+  /** One update: whose logo. */
+  icon?: UpdateItemId;
+  /** Several: a row each. */
+  items?: UpdateCardItem[];
+  tone?: 'need' | 'bad' | 'ok';
+  /** 0 to 100 when known, for the bar; missing while updating means a moving bar. */
+  progress?: number;
+  /** The main button, Later, and Close, OK or Cancel. */
+  act?: string;
+  later?: boolean;
+  close?: string;
+  /** A few words, for the small button when the sidebar is closed. */
+  short: string;
+  /** For 'need': the AI its chats wait on. */
+  agent?: UpdateToolId;
+}
+
+export const toolName = (id: UpdateItemId) => (id === 'surfers' ? 'Surfers' : AGENTS[id].program);
+
+export interface UpdateCardInput {
+  updates?: UpdatesState;
+  app?: AppUpdateState;
+  daemon?: DaemonState;
+  settings?: AppSettings;
+  win?: boolean;
+  now: number;
+  /** Work going on now: on one AI, or all of it. */
+  jobs: (id?: UpdateToolId) => number;
+}
+
+/** Automatic updates of the AI tools. On unless you turned it off. */
+export const autoTools = (s: AppSettings | undefined) => s?.toolUpdates !== false;
+
+/** The AI tools whose update the card offers now. */
+export function offeredTools({ updates, settings, now }: Pick<UpdateCardInput, 'updates' | 'settings' | 'now'>): UpdateToolId[] {
+  return UPDATE_TOOLS.filter((id) => {
+    const t = updates?.tools[id];
+    if (!t?.available || !t.canUpdate || !t.latest) return false;
+    if (t.needed) return true;
+    if ((t.quietUntil || 0) > now) return false;
+    return !autoTools(settings) || now - (t.since ?? now) >= SHOW_AFTER;
+  });
+}
+
+/** Whether the card offers Surfers itself: out (Ask) or downloaded (Download first), and not put off with Later. */
+export function appOffered(u: AppUpdateState | undefined, settings: AppSettings | undefined, win = false): boolean {
+  const mode = appUpdateMode(settings, win);
+  if (!u?.shell || !u.version || mode === 'auto' || u.dismissed === u.version) return false;
+  // A check going on over an update that's out keeps the card where it is.
+  return u.state === 'ready' || (mode === 'ask' && (u.state === 'available' || u.state === 'checking'));
+}
+
+const jobsWord = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`;
+const list = (names: string[]) => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]);
+
+export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
+  const { updates: u, app } = i;
+  const tool = (id: UpdateToolId) => u?.tools[id];
+  const row = (id: UpdateToolId): UpdateCardItem => ({ id, name: toolName(id), version: tool(id)?.latest, notes: tool(id)?.notes });
+
+  if (i.daemon?.pendingUpdate && !i.daemon.swapping) {
+    const n = i.daemon.pendingUpdate.activeCount;
+    return { kind: 'finishing', icon: 'surfers', title: `Surfers${i.daemon.pendingUpdate.version ? ' ' + i.daemon.pendingUpdate.version : ''}`, sub: `The last part goes in when ${n ? jobsWord(n) + (n === 1 ? ' finishes' : ' finish') : 'the work going on finishes'}. Nothing to do.`, short: 'Finishing…' };
+  }
+
+  const run = u?.run;
+  if (run && !run.auto) {
+    const id = run.ids[Math.min(run.at, run.ids.length - 1)];
+    const n = i.jobs(id);
+    if (run.waiting) return { kind: 'waiting', icon: id, title: `${toolName(id)} updates soon`, sub: `It goes in when ${n ? jobsWord(n) + (n === 1 ? ' finishes its' : ' finish their') : 'the work going on finishes its'} turn, so nothing is cut off.`, close: 'Cancel', short: 'Waiting…' };
+    if (run.ids.length > 1) return { kind: 'updating', title: `Updating ${run.at + 1} of ${run.ids.length}…`, items: run.ids.map((x, at) => ({ ...row(x), ...(at < run.at ? { state: 'done' as const } : at === run.at ? { state: 'now' as const } : {}) })), progress: Math.round((run.at / run.ids.length) * 100), short: 'Updating…' };
+    return { kind: 'updating', icon: id, title: `Updating ${toolName(id)}…`, sub: tool(id)?.needed ? 'Waiting work starts again when it’s done.' : n ? `${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working.` : 'Usually under a minute. You can keep working.', short: 'Updating…' };
+  }
+  if (app?.shell && app.state === 'installing') return { kind: 'updating', icon: 'surfers', title: 'Restarting Surfers…', sub: 'Back in a few seconds.', short: 'Restarting…' };
+  if (app?.shell && app.asked && app.state === 'downloading') return { kind: 'updating', icon: 'surfers', title: `Downloading Surfers ${app.version || ''}…`.replace(' …', '…'), sub: 'You can keep working.', progress: Math.round((app.progress || 0) * 100), short: 'Updating…' };
+
+  if (u?.failed) {
+    const { ids, error } = u.failed;
+    const on = ids.length === 1 ? tool(ids[0])?.current : undefined;
+    return { kind: 'failed', title: `Couldn’t update ${list(ids.map(toolName))}`, note: error + (on && !error.includes(on) ? ` You’re still on ${on}.` : ''), tone: 'bad', act: 'Try again', close: 'Close', short: 'Try again' };
+  }
+  // Check now in Settings, About says its own failure there; with a version known it was the update that failed.
+  if (app?.shell && app.asked && app.state === 'error' && app.version) return { kind: 'failed', icon: 'surfers', title: 'Couldn’t update Surfers', note: `${app.error || 'The update didn’t finish.'} You’re still on ${app.current}.`, tone: 'bad', act: 'Try again', close: 'Close', short: 'Try again' };
+
+  const offered = offeredTools(i);
+  const need = offered.find((id) => tool(id)?.needed);
+  if (need) return { kind: 'offer', title: `${toolName(need)} needs an update`, note: 'This version stopped working. Waiting work carries on by itself after the update.', tone: 'need', act: 'Update', short: 'Update needed', agent: need };
+
+  if (u?.done) {
+    const { items, auto, needed } = u.done;
+    const one = items.length === 1 ? items[0] : undefined;
+    const names = list(items.map((x) => toolName(x.id)));
+    if (auto) return { kind: 'done', tone: 'ok', title: `${names} updated ${one ? 'itself' : 'themselves'}`, note: one ? [one.version, one.notes].filter(Boolean).join(' · ') : undefined, items: one ? undefined : items.map((x) => ({ id: x.id, name: toolName(x.id), version: x.version, notes: x.notes })), close: 'OK', short: 'Updated' };
+    const n = one ? i.jobs(one.id) : 0;
+    return { kind: 'done', tone: 'ok', title: one ? `${names} ${one.version || ''}`.trim() : `${names} are updated`, sub: needed ? 'Updated. Waiting work carried on.' : n ? `Updated. ${jobsWord(n)} ${n === 1 ? 'switches on its' : 'switch on their'} next turn.` : 'Updated. New turns use it.', short: 'Updated' };
+  }
+
+  const surfers = appOffered(app, i.settings, i.win);
+  const ready = app?.state === 'ready';
+  if (surfers && !offered.length) {
+    const n = i.jobs();
+    // On a Mac the server lives on in the background; on Windows it stops with the window.
+    const sub = ready ? (n ? (i.win ? `Restarting stops ${jobsWord(n)}.` : `The window is back in a few seconds. ${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working.`) : 'The window is back in a few seconds.') : 'Downloads, then restarts the window.';
+    return { kind: 'offer', icon: 'surfers', title: `Surfers ${app!.version} is ${ready ? 'ready' : 'out'}`, note: releaseLine(app!.notes), sub, act: ready ? 'Restart' : 'Update', later: true, short: ready ? 'Restart' : 'Update' };
+  }
+  if (offered.length + (surfers ? 1 : 0) > 1) {
+    const items = [...offered.map(row), ...(surfers ? [{ id: 'surfers' as const, name: 'Surfers', version: app!.version, notes: releaseLine(app!.notes) }] : [])];
+    return { kind: 'offer', title: `${items.length} updates`, items, act: 'Update all', later: true, short: `Update ${items.length}` };
+  }
+  if (offered.length) {
+    const id = offered[0];
+    const n = i.jobs(id);
+    return { kind: 'offer', icon: id, title: `${toolName(id)} ${tool(id)!.latest}`, note: tool(id)!.notes, sub: n ? `${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working, and ${n === 1 ? 'uses' : 'use'} it from the next turn.` : undefined, act: 'Update', later: true, short: 'Update' };
+  }
+  return undefined;
+}
+
+// ---------- what's new, in a line ----------
+
+/** Plain words of one release note line: no code marks, links or brackets, cut at a clause, never long. */
+function plainNote(line: string): string {
+  let s = line.replace(/^\s*[-*]\s+/, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s*\([^()]*\)/g, '').replace(/[`*_]{1,2}([^`*_]+)[`*_]{1,2}/g, '$1').trim();
+  s = s.split(/\s[—–]\s|;\s|(?<=[a-z0-9])\.\s/)[0].trim();
+  if (s.length > 110) s = s.slice(0, 110).replace(/\s+\S*$/, '') + '…';
+  return s.replace(/[.,:;]$/, '') + (s.endsWith('…') ? '' : '.');
+}
+
+/**
+ * What changed in Claude Code between two versions, from its CHANGELOG.md ("## 2.1.354" headings, newest first, with
+ * "- Added …" lines): the first thing added since yours, else the first line that isn't only "Bug fixes".
+ */
+export function changelogLine(md: string, isNew: (version: string) => boolean): string | undefined {
+  const lines: string[] = [];
+  let on = false;
+  for (const l of md.split('\n')) {
+    const h = l.match(/^##\s+v?(\d+(?:\.\d+)+)/);
+    if (h) on = isNew(h[1]);
+    else if (on && /^\s*-\s/.test(l)) lines.push(l);
+  }
+  const said = lines.find((l) => /^\s*-\s+Add(ed|s)\b/.test(l)) || lines.find((l) => !/^\s*-\s+Bug fixes/i.test(l)) || lines[0];
+  return said && plainNote(said);
+}
+
+/** What's new in Surfers, from its release notes: the bold names of the first New lines, else the first sentence. */
+export function releaseLine(md: string | undefined): string | undefined {
+  if (!md?.trim()) return undefined;
+  const bold = [...(md.split(/^##\s+New\s*$/m)[1]?.split(/^##\s/m)[0] || '').matchAll(/^\s*[-*]\s+\*\*(.+?)\*\*/gm)].map((m) => m[1].replace(/[.,:]$/, ''));
+  if (bold.length) return bold.slice(0, 2).join('. ') + '.';
+  const first = md.split('\n').find((l) => l.trim() && !l.startsWith('#'));
+  return first && plainNote(first);
+}
+
+/**
+ * Does this error from an AI's program say it is too old to run? Claude Code: "It looks like your version of Claude Code
+ * (2.1.1) needs an update. A newer version (2.1.9 or higher) is required to continue."
+ */
+export function isTooOldError(text: string | undefined): boolean {
+  if (!text) return false;
+  return /\bversion of (claude code|grok|gemini|antigravity)[^\n]{0,60}\b(needs an update|is too old|is outdated|is no longer supported)|\bnewer version (\([^)]*\) )?(of (claude code|grok|gemini|antigravity)[^\n]{0,40} )?is required\b|\b(claude code|grok build|gemini cli|antigravity cli)\b[^\n]{0,60}\b(needs to be updated|is too old|is no longer supported)/i.test(text);
+}

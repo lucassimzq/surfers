@@ -18,6 +18,8 @@ import type { Engine, Permission, PreCheck, ToolSpec, TurnRequest, TurnResult } 
 import type { Recorder } from './recorder.js';
 import type { PlanUsageWatch } from './plan-usage.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
+import { isTooOldError } from '../shared/updates.js';
+import type { UpdateCenter } from './updates.js';
 import { checkCommand, riskOf, scratchOnly, type TaskPaths } from './safe-commands.js';
 import { privacyQuestion, privacyRefusal, toolHit, type PrivacyHit, type PrivacyScope } from './mac-privacy.js';
 import { Scratch } from './scratch.js';
@@ -226,6 +228,9 @@ export class Orchestrator {
   agents?: MainAgents;
   /** Plan limits for the AIs that report them (Claude Code, Codex). Set by main; tests may leave it out. */
   usage?: PlanUsageWatch;
+  /** Updates of the AIs' programs: turns wait while one is replaced, and work an old one refused carries on after (updates.ts). */
+  updates?: Pick<UpdateCenter, 'ready' | 'turned' | 'needed'>;
+  private turnsOn = new Map<AgentId, number>();
   /** Watchdog thresholds (ms) and transient-error retry backoff delays. Overridable in tests. */
   /** The gh CLI: the app's only way to GitHub (pull requests, merging, checks). Set by main. */
   gh?: GhRun;
@@ -619,6 +624,23 @@ export class Orchestrator {
     const leads = this.data.projects.filter((p) => p.leadBusy).map((p) => p.id);
     const jobs = this.jobs.list().filter((j) => j.status === 'running').length;
     return { count: tasks.length + leads.length + jobs, tasks, leads, jobs };
+  }
+
+  /** Turns running on one AI's program now, of any kind (a chat, a task, a thread, a crew question). */
+  turnsOf(agent: AgentId): number {
+    return this.turnsOn.get(agent) || 0;
+  }
+
+  /** The AI's program was too old and is updated now: what stopped on it goes on by itself. */
+  programUpdated(agent: AgentId) {
+    for (const t of this.data.tasks) if (t.question?.update === agent) this.answer(t.id, t.question.id, 'Retry');
+    for (const m of this.data.messages.filter((x) => !x.taskId && x.blocked?.update && x.blocked.agent === agent)) this.retryWaiting(m.projectId);
+  }
+
+  /** Did this turn fail because the AI's program is too old, with an update Surfers can install? The words for its card. */
+  private async tooOld(agent: AgentId, error: string | undefined): Promise<string | undefined> {
+    if (!isTooOldError(error) || !(await this.updates?.needed(agent).catch(() => false))) return undefined;
+    return `${AGENTS[agent].program} needs an update. This carries on by itself after it.`;
   }
 
   /**
@@ -1372,12 +1394,13 @@ export class Orchestrator {
       }
       this.block(p, { agent, why: 'limit', resetAt: limit.resetAt || this.usage?.limited(agent) });
     } else if (res.error && !halted) {
+      const old = await this.tooOld(agent, res.error);
       // Turn failed: keep the message so Try again or switching to another AI resends it cleanly.
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
       if (last && !handoff) {
         last.waiting = true;
         last.delivery = 'queued';
-        this.block(p, { agent, why: 'error', error: res.error });
+        this.block(p, { agent, why: 'error', error: old || res.error, ...(old ? { update: true } : {}) });
       } else {
         this.addMessage({ projectId: p.id, role: 'system', text: res.error });
       }
@@ -2255,7 +2278,8 @@ export class Orchestrator {
       this.setQuestion(t, { kind: 'error', signIn: agent, text: signInLine(AGENTS[agent].label, via).replace(/ to carry on\.$/, ', and it carries on from here.'), options: ['Continue'] });
       p.pending.push(`Task "${t.title}" (${t.id}) stopped: its ${AGENTS[agent].label} sign-in expired.`);
     } else if (res.error) {
-      this.setQuestion(t, { kind: 'error', text: res.error, options: ['Retry'] });
+      const old = await this.tooOld(agent, res.error);
+      this.setQuestion(t, { kind: 'error', text: old || res.error, options: ['Retry'], ...(old ? { update: agent } : {}) });
       p.pending.push(`Task "${t.title}" (${t.id}) stopped: ${res.error}`);
     } else if (lost) {
       this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: 'Its reply had no options to pick from, so the app asked it to send them.' });
@@ -5690,6 +5714,18 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
    */
   private async runEngine(where: { projectId: string; taskId?: string }, req: TurnRequest): Promise<TurnResult> {
     const agent: AgentId = req.agent || 'claude';
+    await this.updates?.ready(agent);
+    this.turnsOn.set(agent, this.turnsOf(agent) + 1);
+    this.updates?.turned(agent);
+    try {
+      return await this.runOn(agent, where, req);
+    } finally {
+      this.turnsOn.set(agent, this.turnsOf(agent) - 1);
+      this.updates?.turned(agent);
+    }
+  }
+
+  private async runOn(agent: AgentId, where: { projectId: string; taskId?: string }, req: TurnRequest): Promise<TurnResult> {
     // A model the AI dropped since the last turn: carry on with its default (fitModel says so in the chat).
     if (req.model) req = { ...req, model: this.fitModel(where) ?? req.model };
     const res = await this.runLimited(where, req);

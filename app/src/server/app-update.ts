@@ -1,19 +1,19 @@
 /**
  * Updates of the Mac app itself. The shell does the work (src-tauri/src/update.rs: Tauri's updater, the release's
  * latest.json, a signed Surfers.app.tar.gz); this decides when, from Settings' update choice, and keeps the state
- * in the snapshot (`appUpdate`) for the gear's dot and card and Settings, About.
+ * in the snapshot (`appUpdate`) for the update card (shared/updates.ts) and Settings, About.
  *
  * They talk in lines: we write `Update: {"op":"check"|"download"|"install"}` on stdout, the shell answers with
  * `Update: {"state":…}` on our stdin. Checks run a little after the start, then every 6 hours and after a wake,
- * like Claude Code's (claude-update.ts).
+ * like the AI tools' (updates.ts).
  *
  *   Auto            available -> download -> ready; installed when the app quits; "Updated" once after.
- *   Ask             available -> dot and card: Update -> download -> restart.
- *   Download first  available -> download -> ready -> dot and card: Restart now, or Later (installs on quit).
+ *   Ask             available -> card: Update -> download -> restart.
+ *   Download first  available -> download -> ready -> card: Restart, or Later (installs on quit).
  */
 import { isWin } from './platform.js';
 import { appUpdateMode, compareVersions, type AppUpdateMode, type AppUpdateState } from '../shared/types.js';
-import { checkDue, TICK } from './claude-update.js';
+import { checkDue, TICK } from './updates.js';
 import type { Store } from './store.js';
 
 export type ShellOp = { op: 'check' | 'download' | 'install' };
@@ -30,6 +30,8 @@ export class AppUpdateWatch {
   private timer: NodeJS.Timeout | null = null;
   private first: NodeJS.Timeout | null = null;
   private lastTick = 0;
+  /** The update card follows it (updates.ts). */
+  onSet?: () => void;
 
   /**
    * send: writes one op to the shell, or null outside the Mac app (the browser version can't update itself).
@@ -62,6 +64,7 @@ export class AppUpdateWatch {
 
   private set(patch: Partial<AppUpdateState>) {
     this.store.data.appUpdate = { ...this.state, ...patch };
+    this.onSet?.();
     this.store.changed();
   }
 
@@ -120,10 +123,20 @@ export class AppUpdateWatch {
     return { ok: true };
   }
 
-  /** Later on the card: no dot for this version. */
-  later(version?: string) {
-    const v = version || this.state.version;
-    if (v) this.set({ dismissed: v, asked: false });
+  /** Update all: fetches it now, so only the restart is left to click. */
+  download() {
+    if (this.state.state === 'available') this.send?.({ op: 'download' });
+  }
+
+  /** Later on the card: no card for this version. put: sets it as given (Undo). */
+  later(version?: string, put = false) {
+    const v = put ? version : version || this.state.version;
+    if (v || put) this.set({ dismissed: v, asked: false });
+  }
+
+  /** Close on "Couldn't update Surfers": the next check starts afresh. */
+  closeError() {
+    if (this.state.state === 'error') this.set({ state: 'none', error: undefined, asked: false });
   }
 
   /** The "Updated" note was shown. */

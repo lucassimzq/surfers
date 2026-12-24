@@ -63,10 +63,10 @@ describe('applyDelta', () => {
 
   it('sets and removes top-level parts, keeping equal ones', () => {
     const s = { ...snap(), settings: { tipsSeen: ['a'] }, routines: [] } as unknown as Snapshot;
-    const next = applyDelta(s, { full: false, cursor: 'e:2', settings: wire(s.settings) ?? null, values: { routines: null, claudeCode: { latest: '1' } } });
+    const next = applyDelta(s, { full: false, cursor: 'e:2', settings: wire(s.settings) ?? null, values: { routines: null, daemon: { buildId: '1' } } });
     expect(next.settings).toBe(s.settings);
     expect('routines' in next).toBe(false);
-    expect(next.claudeCode).toEqual({ latest: '1' });
+    expect(next.daemon).toEqual({ buildId: '1' });
     expect(next.projects).toBe(s.projects);
   });
 
@@ -128,8 +128,8 @@ describe('the window following the server', () => {
           store.changed();
         } else if (what < 0.72) {
           // A part only the window gets (values).
-          if (r() < 0.5) data.claudeCode = { latest: String(step) } as Snapshot['claudeCode'];
-          else delete data.claudeCode;
+          if (r() < 0.5) data.updateCard = { kind: 'offer', title: String(step), short: 'Update' };
+          else delete data.updateCard;
           store.changed();
         } else if (what < 0.74) {
           data.groups = r() < 0.5 ? [{ id: 'g' + step, name: 'G' } as never] : [];

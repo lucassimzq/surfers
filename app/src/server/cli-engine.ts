@@ -427,9 +427,11 @@ export async function claudeCodeUpdate(opts: { find?: typeof findClaude; fetchFn
   const view: ClaudeCodeUpdateView = { current, channel, install, available: false, canUpdate: install !== 'unknown' };
   const fetchFn = opts.fetchFn || fetch;
   // Homebrew's cask often trails npm by a release or more, and brew upgrade can only install what the cask has, so a
-  // Homebrew install is offered the cask's version. npm is the fallback when Homebrew's API can't be reached.
-  if (install === 'homebrew') view.latest = await caskVersion(fetchFn, cask || 'claude-code');
-  if (!view.latest) {
+  // Homebrew install is only ever offered the cask's version, never npm's.
+  if (install === 'homebrew') {
+    view.latest = await caskVersion(fetchFn, cask || 'claude-code');
+    if (!view.latest) view.error = "Couldn't check for a newer Claude Code: Homebrew didn't answer.";
+  } else {
     try {
       const r = await fetchFn(NPM_TAGS, { signal: AbortSignal.timeout(10000) });
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -662,6 +664,8 @@ function userLine(req: TurnRequest): string {
 export class CliEngine implements Engine {
   kind = 'sdk' as const;
   private pool = new Map<string, WarmSlot>();
+  /** Counts updates of Claude Code (renew), so a warm process of an older one never matches. */
+  private build = 0;
   private warmMax: number;
   private warmIdleMs: number;
 
@@ -678,6 +682,12 @@ export class CliEngine implements Engine {
   /** Number of warm Claude Code processes currently held in the pool. */
   get poolSize(): number {
     return this.pool.size;
+  }
+
+  /** Claude Code was updated: warm processes still run the old version, so no later turn reuses one. A turn going on ends in peace. */
+  renew(): void {
+    this.build++;
+    for (const slot of [...this.pool.values()]) if (!slot.busy) this.disposeSlot(slot);
   }
 
   /** Stops every pooled warm process and clears their temp files and MCP turn keys. */
@@ -887,7 +897,7 @@ export class CliEngine implements Engine {
   private async once(req: TurnRequest): Promise<TurnResult> {
     const bin = await this.find();
     if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
-    const fp = slotFingerprint(bin, req);
+    const fp = `${this.build} ${slotFingerprint(bin, req)}`;
 
     // Warm pool lookup: reuse an already-running Claude Code process for the same session and launch config.
     if (this.warmMax > 0 && req.sessionId) {

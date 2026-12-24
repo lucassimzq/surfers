@@ -25,6 +25,7 @@ export interface StateDelta {
   settings?: Snapshot['settings'] | null;
   usage?: Snapshot['usage'] | null;
   sideOrder?: string[] | null;
+  updateCard?: Snapshot['updateCard'] | null;
   /** Any other top-level part that changed (null: gone). */
   values?: Record<string, unknown>;
   /** How many items each list has after the change, to catch a copy that went wrong. */
@@ -159,6 +160,7 @@ export function applyDelta(prev: Snapshot | null, d: StateDelta): Snapshot {
   if (d.settings !== undefined) values.settings = d.settings;
   if (d.usage !== undefined) values.usage = d.usage;
   if (d.sideOrder !== undefined) values.sideOrder = d.sideOrder;
+  if (d.updateCard !== undefined) values.updateCard = d.updateCard;
   for (const [k, v] of Object.entries(values)) {
     if (v === null || v === undefined) {
       if (k in out) delete out[k], (changed = true);

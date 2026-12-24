@@ -17,6 +17,7 @@ import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
 import { ConnLost, SideDock } from './side-dock';
+import { UpdateButton } from './update-card';
 import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
 import type { SettingsSection } from './settings';
@@ -1568,6 +1569,7 @@ export function App() {
       {toggleOver ? createPortal(sideToggle, document.body) : sideToggle}
       {sideClosed && <div className="side-strip" data-tauri-drag-region={drag('deep')} />}
       {sideClosed && <ConnLost down={down} alone />}
+      {sideClosed && <UpdateButton ctx={ctx} />}
       <nav className="side" aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
         {/* Crews and Projects, in the top row right after the button. */}
         <div className="rail-tabs" data-space={space} role="group" aria-label="Crews and Projects">

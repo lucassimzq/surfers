@@ -33,6 +33,8 @@ struct Snapshot: Decodable {
     var threads: [GroupThread] = []
     /// Your order of bots and groups in one mixed list of ids, from your last drag. Missing on older Mac apps.
     var sideOrder: [String]?
+    /// The update card, words and all, as the Mac made it (UpdateCard). Missing: nothing to say, or an older Mac app.
+    var updateCard: UpdateCard?
     /// Where each message is, kept from one change to the next (MessageIndex), and this state's stamp on it.
     var messageIndex: MessageIndex?
     var messageStamp = 0
@@ -65,7 +67,7 @@ struct Snapshot: Decodable {
 
     init() {}
 
-    enum CodingKeys: String, CodingKey { case projects, tasks, messages, prs, notes, mcpServers, settings, workflows, usage, queued, jobs, groups, threads, sideOrder }
+    enum CodingKeys: String, CodingKey { case projects, tasks, messages, prs, notes, mcpServers, settings, workflows, usage, queued, jobs, groups, threads, sideOrder, updateCard }
 
     private struct SettingsPart: Decodable { var tipsSeen: [String]?; var defaultWorkflow: String?; @Lenient var prAutofix: Bool?; @Lenient var mergedPrs: [String]? }
 
@@ -89,6 +91,7 @@ struct Snapshot: Decodable {
         groups = (try? c.decodeIfPresent(Lossy<ChatGroup>.self, forKey: .groups))?.items ?? []
         threads = (try? c.decodeIfPresent(Lossy<GroupThread>.self, forKey: .threads))?.items ?? []
         sideOrder = try? c.decodeIfPresent([String].self, forKey: .sideOrder)
+        updateCard = try? c.decodeIfPresent(UpdateCard.self, forKey: .updateCard)
     }
 }
 
@@ -1206,6 +1209,8 @@ struct AgentBlock: Decodable, Hashable {
     var resetAt: Double?
     /// Plain error message when why == "error".
     @Lenient var error: String?
+    /// For "error": the AI's program on the Mac is too old. The message sends by itself once that is updated.
+    @Lenient var update: Bool?
     /// Requests tasks passed on that wait with it, so the card can say so. Missing on older Macs.
     @Lenient var requests: [BlockRequest]?
 }
