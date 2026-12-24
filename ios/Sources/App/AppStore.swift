@@ -22,6 +22,8 @@ final class AppStore {
     let index = StateIndex()
     /// The lists a screen may watch whole, each telling its screens only when it changed.
     let live = LiveState()
+    /// What pull request links in chats say when you hold one.
+    let prCards = PrCards()
     /// The whole state, watched: whoever reads this redraws on every update. Only for Search, which looks through
     /// everything while its sheet is open.
     var everything: Snapshot {

@@ -28,7 +28,7 @@
   --ink: #141518; --ink2: #50545C; --ink3: #666A73; --ink4: #7E828B; --on-ink: #FFFFFF;
   --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
   --sea: #2F8FCB;
-  --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --backdrop: rgba(214, 214, 210, 0.7);
+  --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --add-on-ink: #5FD38D; --merge-on-ink: #A371F7; --backdrop: rgba(214, 214, 210, 0.7);
   --mask: #000; --paper: #fff;
   /* A pressed button waiting to send (tap.tsx): a grey no resting button has. */
   --tap-wait: #D6D6D1;
@@ -83,7 +83,7 @@
     --ink: #F3F3F5; --ink2: #A1A2AA; --ink3: #80828C; --ink4: #63656E; --on-ink: #0B0B0D;
     --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6;
-    --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --backdrop: rgba(4, 4, 5, 0.76);
+    --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --add-on-ink: #17753A; --merge-on-ink: #8250DF; --backdrop: rgba(4, 4, 5, 0.76);
     --ai-claude: #338CED; --ai-codex: #E76624; --ai-antigravity: #00A888; --ai-grok: #9887EF; --ai-gemini: #E24D8B;
     --sx-kw: #C4A2FF; --sx-str: #FFAE80; --sx-num: #8FA8FF; --sx-fn: #8FA8FF; --sx-type: #5ED6BC; --sx-com: #9AA0AA;
     --tap-wait: #3A3A41;
@@ -813,7 +813,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
    showed through Settings). Giving every floating layer its own layer keeps it on top. None of
    these hold a fixed child that would be thrown off: the fixed ones already fill the window or
    sit at window coordinates themselves. */
-.backdrop, .lightbox, .toasts, .ctx-wrap, .lnk-menu, .menu, .pop, .task-peek, .g-model-pop, .tip-bubble { will-change: transform; }
+.backdrop, .lightbox, .toasts, .ctx-wrap, .menu, .pop, .task-peek, .g-model-pop, .tip-bubble { will-change: transform; }
 .dialog { width: 560px; max-width: 100%; max-height: 100%; overflow-y: auto; background: var(--bg); border-radius: 18px; box-shadow: var(--shadow); padding: 22px; display: flex; flex-direction: column; gap: 18px; animation: win-in var(--d3) var(--e-out); }
 /* Children keep their height and the dialog scrolls instead: a tall dialog in a short window squashed the Name field to nothing. */
 .dialog:not(.setwin) > * { flex-shrink: 0; }
@@ -1026,7 +1026,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
     scroll-behavior: auto !important;
   }
   /* Things that open or close still fade, briefly. */
-  .pop, .menu, .lnk-menu, .ctx-menu, .dialog, .backdrop, .toast, .fresh, .nb { animation-name: fade !important; animation-duration: 100ms !important; animation-timing-function: linear !important; }
+  .pop, .menu, .ctx-menu, .dialog, .backdrop, .toast, .fresh, .nb { animation-name: fade !important; animation-duration: 100ms !important; animation-timing-function: linear !important; }
   .closing, .leaving, .closing .dialog { animation-name: fade-out !important; animation-duration: 100ms !important; }
   .cm-bar.indet span { animation: none !important; width: 100% !important; opacity: .5; }
   .run-ph.is-live .run-label { animation: none !important; background: none !important; color: var(--ink) !important; }
@@ -1127,13 +1127,8 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .md-table td a { overflow-wrap: anywhere; }
 
 /* Links in replies ask where to open */
-.lnk { position: relative; display: inline; }
 .lnk-btn { display: inline; border: 0; padding: 0; margin: 0; background: none; font: inherit; color: inherit; text-align: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: var(--ink2); text-underline-offset: 2px; overflow-wrap: anywhere; }
-.lnk-btn:hover, .lnk-btn[aria-expanded="true"] { text-decoration-color: currentColor; }
-.lnk-menu { position: fixed; z-index: 20; display: flex; flex-direction: column; min-width: 210px; padding: 6px; background: var(--bg); border-radius: 12px; box-shadow: var(--shadow); animation: drop-down var(--d2) var(--e-out); transform-origin: top left; font-size: 14px; line-height: 1.3; white-space: nowrap; }
-.lnk-host { padding: 6px 10px 4px; font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
-.lnk-menu button { border: 0; background: none; text-align: left; font: inherit; color: var(--ink); padding: 8px 10px; border-radius: 10px; }
-.lnk-menu button:hover, .lnk-menu button:focus-visible { background: var(--raised); outline: none; }
+.lnk-btn:hover { text-decoration-color: currentColor; }
 
 /* Native feel. The window never moves as a whole: the app is pinned to it, and only real scroll
    areas scroll. Content panes keep a small bounce at their own edge, like Mac lists; chrome lists don't. */
@@ -1466,7 +1461,7 @@ button.set-li:hover { background: var(--hover); }
 /* ───────────── Motion ───────────── */
 
 /* Hover fades in and out; a small press-down on click. */
-.prow, .srow, .poprow, .iconbtn, .head-pill, .pn-row, .task-back, .btn, .pill, .bcard, .set-nav button, .set-li, .cm-pick, .modeltag, .linkbtn, .cm-add, .cm-image, .lnk-menu button, .card {
+.prow, .srow, .poprow, .iconbtn, .head-pill, .pn-row, .task-back, .btn, .pill, .bcard, .set-nav button, .set-li, .cm-pick, .modeltag, .linkbtn, .cm-add, .cm-image, .card {
   transition: background-color var(--d2) var(--e-io), color var(--d2) var(--e-io), filter var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), transform var(--d1) var(--e-out);
 }
 .prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .srow:active, .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
@@ -1485,8 +1480,7 @@ button.set-li:hover { background: var(--hover); }
 .plist.glide > .glide-hl { border-radius: 14px; background: color-mix(in srgb, var(--raised) 60%, transparent); }
 .set-nav.glide > .glide-hl, .set-nav.glide > .glide-sel { border-radius: 10px; }
 .group.glide > .glide-hl { border-radius: 0; background: var(--hover); }
-.glide .prow:not([aria-current]):hover, .glide .srow:not([aria-current]):hover, .glide .poprow:hover, .glide .lnk-menu button:hover,
-.lnk-menu.glide button:hover, .set-nav.glide button:hover, .glide button.set-li:hover:not([aria-selected='true']) { background: transparent; }
+.glide .prow:not([aria-current]):hover, .glide .srow:not([aria-current]):hover, .glide .poprow:hover,
 .glide-cur [aria-current] { background: transparent !important; }
 
 /* The sidebar's rows (LatestList in latest-list.tsx): latest worked on top; rows slide when the order changes. */
@@ -1542,7 +1536,7 @@ button.set-li:hover { background: var(--hover); }
 .set-body > .set-detail, .set-body > .set-list { animation: msg-in-soft var(--d2) var(--e-out); }
 
 /* Menus close with a short fade. */
-.closing.pop, .closing.menu, .closing.lnk-menu { animation: shrink-out 100ms var(--e-in) forwards; pointer-events: none; }
+.closing.pop, .closing.menu { animation: shrink-out 100ms var(--e-in) forwards; pointer-events: none; }
 
 /* Sandbox install: the bar eases, the step words crossfade, and a check draws when it is ready. */
 .cm-bar span { transition: width var(--d3) var(--e-out); }
@@ -2514,6 +2508,8 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .pill-fail { color: var(--del); font-weight: 600; }
 .pill-ready { color: var(--add); font-weight: 600; }
 .pill-wait { color: var(--waitink); font-weight: 600; }
+.pill-merged { color: var(--merge); font-weight: 600; }
+.pill-quiet { color: var(--ink3); font-weight: 600; }
 /* Status dot and words (prTone in shared/pr-status.ts): green ready to merge, amber checks running or waiting for review,
    red a failed check or conflicts, purple merged (as on GitHub), grey closed, not opened yet or draft.
    Amber is its own token, never signal: yellow only means needs you. Green, amber and purple are only ever dots, icons and words. */
@@ -2536,10 +2532,30 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .pill > svg.pr-ic-wait { color: var(--wait); }
 .pill > svg.pr-ic-fail { color: var(--del); }
 .pill > svg.pr-ic-merged { color: var(--merge); }
-/* A bare pull request or issue link in a message: "repo #12" with the PR icon, and its dot when it's this task's. */
-.lnk-pr { display: inline; font-weight: 600; white-space: normal; }
-.lnk-pr svg { display: inline; vertical-align: -2px; margin-right: 3px; }
-.lnk-pr .pr-dot { margin-left: 5px; vertical-align: 1px; }
+.pill > svg.pr-ic-quiet { color: var(--ink3); }
+/* A pull request link in a chat (pr-link.tsx): its icon says open (green), merged (purple) or draft and closed (grey).
+   The line goes under the words only. In your own bubble the ground is the other way round, so the icon takes the other theme's green and purple. */
+.pr-link { text-decoration: none; }
+.pr-link u { text-decoration-color: var(--ink2); text-underline-offset: 2px; }
+.pr-link:hover u { text-decoration-color: currentColor; }
+.pr-link-head { white-space: nowrap; }
+.pr-link svg { display: inline-block; vertical-align: -1.75px; margin-right: 4px; transition: color var(--d2) var(--e-out); }
+.pr-link.pr-ready svg { color: var(--add); } .pr-link.pr-merged svg { color: var(--merge); } .pr-link.pr-quiet svg { color: var(--ink3); }
+.bubble .pr-link.pr-ready svg { color: var(--add-on-ink); } .bubble .pr-link.pr-merged svg { color: var(--merge-on-ink); } .bubble .pr-link.pr-quiet svg { color: color-mix(in srgb, var(--on-ink) 62%, transparent); }
+.bubble .pr-link u { text-decoration-color: color-mix(in srgb, var(--on-ink) 50%, transparent); }
+/* Its card, while you point at it. */
+.pr-card { position: fixed; top: 0; left: 0; z-index: 100; display: flex; flex-direction: column; align-items: flex-start; width: 340px; max-width: calc(100vw - 16px); padding: 14px 16px 16px; border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: var(--shadow); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; animation: fade var(--d1) var(--e-out); }
+.pr-card b { font-size: 15px; line-height: 20px; font-weight: 600; margin-bottom: 4px; }
+.pr-card p { margin: 6px 0 0; color: var(--ink2); }
+.pr-card-repo { color: var(--ink3); }
+.pr-card-by { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--ink2); }
+.pr-card-by img { flex: none; display: block; border-radius: 50%; }
+.pr-card-add { color: var(--add); } .pr-card-del { color: var(--del); }
+.pr-card-badge { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-s); padding: 0 12px; margin-top: 12px; border-radius: 999px; font-weight: 600; background: color-mix(in srgb, currentColor 14%, transparent); }
+.pr-card-badge.pr-ready { color: var(--add); } .pr-card-badge.pr-merged { color: var(--merge); } .pr-card-badge.pr-quiet { color: var(--ink2); }
+.pr-sk { display: block; border-radius: 10px; background: var(--hover); animation: cm-pulse 1.2s ease-in-out infinite; }
+.pr-sk-title { width: 86%; height: 16px; margin: 2px 0 6px; } .pr-sk-line { width: 70%; height: 14px; margin-top: 10px; } .pr-sk-badge { width: 92px; height: var(--ctl-s); margin-top: 14px; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .pr-sk { animation: none; } }
 
 /* Plan usage beside Send (usage.tsx). The ring is ink on edge in every state: yellow only ever means needs you. */
 .usage-ring { flex: none; display: block; transform: rotate(-90deg); }

@@ -131,6 +131,19 @@ export function onMenu(build: () => MenuItem[]) {
   };
 }
 
+/**
+ * onMenu for a link. WebKit selects the word under a right-click before saying so, which would bring up the selection
+ * menu instead of the link's: a selection that lies inside the link is that one, so it goes.
+ */
+export function onLinkMenu(build: () => MenuItem[]) {
+  const open = onMenu(build);
+  return (e: ReactMouseEvent<HTMLElement>) => {
+    const sel = window.getSelection();
+    if (sel?.rangeCount && e.currentTarget.contains(sel.getRangeAt(0).commonAncestorContainer)) sel.removeAllRanges();
+    open(e);
+  };
+}
+
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);

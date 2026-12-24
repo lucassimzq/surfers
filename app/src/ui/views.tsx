@@ -25,15 +25,14 @@ import { botApps } from '../shared/apps';
 import { RoutineChatCard } from './routines';
 import { ArtifactWindow, closeArtifactFor } from './artifact-window';
 import { OverlapLine } from './copy-ui';
-import { PrsListPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
-import { PrWorkspaceHost, openPrWorkspace, togglePrWorkspace, usePrWorkspaceOpen } from './pr-workspace';
+import { PrsListPill, PrsPill, hasChanges, prLabel, projectDirectPrs, projectOpenPrs, taskPrs } from './task-prs';
+import { PrWorkspaceHost } from './pr-workspace';
 import { NotesTray, mergeable } from './job';
 import { setReplyTo, useReplyTo } from './job-state';
-import { prOfLink } from '../shared/links';
 import { ChecklistCard, IdeaRow, NextCard } from './task-cards';
 import { TapButton, TapLand, TapStatus, type Tap } from './tap';
 import { lastOfYours, mergeTap, prTap, staleStep } from './offers';
-import { nextCardPlace, takesSteps, tapKey } from '../shared/next-steps';
+import { nextCardPlace, stepAction, takesSteps, tapKey } from '../shared/next-steps';
 import { jobQuietMs, shimmerTitle, taskMeta } from '../shared/task-meta';
 import { StepBars, TaskSteps, stepLine } from './workflows';
 import { choiceState } from './reply-format';
@@ -1640,6 +1639,7 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
   if (!taskPrs(ctx.snap, task.id).length && !changed && !hasJobs && !hasApps && !hasComputer && !msgs.some((m) => m.role === 'artifact')) return null;
   return (
     <div className="pills" ref={ref}>
+      <PrsPill ctx={ctx} task={task} />
       <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />
       {hasComputer && (
         <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
@@ -1756,7 +1756,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, prs.length, ...(m.role === 'assistant' ? prs : []), m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1804,7 +1804,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply prs={prs} choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => { const hit = w !== 'external' ? prOfLink(u, prs) : undefined; if (hit) openPrWorkspace('task:' + t.id, hit.id); else ctx.openLink(m.projectId, u, w, true); }} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
@@ -1907,12 +1907,12 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
     onComputer?.(false);
     return true;
   });
-  const changesOpen = usePrWorkspaceOpen('task:' + taskId);
   if (!t) return null;
   const agent = t.agent || 'claude';
   const prs = taskPrs(ctx.snap, t.id);
-  const toMerge = t.status !== 'done' ? mergeable(prs) : undefined;
-  const changed = prs.length > 0 || t.worktrees.some((w) => !w.merged && (w.changed?.length || 0) > 0);
+  // One Merge on screen: while the next steps under the reply offer it, the header doesn't.
+  const offered = takesSteps(t) && !!t.nextSteps?.some((s) => stepAction(s.label) === 'merge');
+  const toMerge = t.status !== 'done' && !offered ? mergeable(prs) : undefined;
   return (
     <>
       <aside className="g-panel task-panel g-promoted" aria-label={'Task: ' + t.title}>
@@ -1943,18 +1943,6 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
           {!showComputer && <span className="head-at">{'· ' + STATUS_LABEL[t.status]}</span>}
         </button>
         <div className="head-side head-end">
-        {!showComputer && changed && (
-          <button
-            type="button"
-            className={'iconbtn' + (changesOpen ? ' on' : '')}
-            aria-label="Changes"
-            aria-pressed={changesOpen}
-            data-tip={changesOpen ? 'Hide the changes' : 'Changes: the diff beside the talk'}
-            onClick={() => togglePrWorkspace('task:' + t.id)}
-          >
-            <Icon name="dock" size={16} />
-          </button>
-        )}
         {!showComputer && toMerge && (
           <TapButton tap={mergeTap(t, toMerge)} className="btn primary" tip={'Asks the crew to merge ' + prLabel(toMerge)}>
             <Icon name="merged" size={14} />Merge

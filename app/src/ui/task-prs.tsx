@@ -1,7 +1,7 @@
 import type { PullRequest, Snapshot, Task, Worktree } from '../shared/types';
 import { api } from './api';
 import { Icon, PrPillIcon } from './ui';
-import { prOfTask, prPillNote } from '../shared/pr-status';
+import { prOfTask, prPillSays } from '../shared/pr-status';
 import { togglePrWorkspace, usePrWorkspaceOpen } from './pr-workspace';
 
 /* A chat's pull requests: the PRs pill over its message box opens the PR workspace beside the chat (pr-workspace.tsx),
@@ -56,14 +56,12 @@ export function PrsPill({ ctx, task }: { ctx: { snap: Snapshot }; task: Task }) 
 export function PrsListPill({ prs, chat, changes }: { prs: PullRequest[]; chat: string; changes?: boolean }) {
   const open = usePrWorkspaceOpen(chat);
   if (!prs.length && !changes) return null;
-  const live = prs.filter(isOpen);
-  const note = prPillNote(prs);
+  const says = prs.length ? prPillSays(prs) : undefined;
   return (
-    <button className="pill" aria-expanded={open} aria-label={prs.length ? `${live.length || prs.length} pull requests${note ? ', ' + note.text : ''}` : 'Changes'} data-tip={prs.length ? 'Pull requests' : undefined} onClick={() => togglePrWorkspace(chat)}>
-      {prs.length ? <PrPillIcon prs={prs} /> : <Icon name="code" size={14} />}
-      {prs.length ? <b>{live.length || prs.length}</b> : 'Changes'}
-      {prs.length > 0 && !note && <span className="pill-word">{(live.length || prs.length) === 1 ? 'PR' : 'PRs'}</span>}
-      {note && <span className={'pill-' + note.tone}>{note.text}</span>}
+    <button className="pill pr-pill" aria-expanded={open} aria-label={says ? `Pull requests: ${says.main}${says.note ? ', ' + says.note : ''}` : 'Changes'} data-tip={open ? 'Hide the changes' : 'Show the changes'} onClick={() => togglePrWorkspace(chat)}>
+      {says ? <PrPillIcon tone={says.tone} /> : <Icon name="code" size={14} />}
+      <b>{says ? says.main : 'Changes'}</b>
+      {says?.note && <span className={'pill-' + says.tone}>{says.note}</span>}
     </button>
   );
 }

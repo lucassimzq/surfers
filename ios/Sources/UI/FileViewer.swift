@@ -426,7 +426,7 @@ struct MarkdownTable: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
                 GridRow {
                     ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                        Text(ReplyText.inline(cell))
+                        PrInlineText(text: cell)
                             .font(r == 0 ? .footnote.weight(.semibold) : .footnote)
                             .foregroundStyle(r == 0 ? Theme.ink2 : Theme.ink)
                             .padding(.vertical, 7)
@@ -445,7 +445,7 @@ struct MarkdownTable: View {
                 GridRow {
                     ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
                         let align = c < aligns.count ? aligns[c] : .leading
-                        Text(ReplyText.inline(cell))
+                        PrInlineText(text: cell)
                             .font(r == 0 ? .subheadline.weight(.semibold) : .subheadline)
                             .fixedSize()
                             .foregroundStyle(Theme.ink)

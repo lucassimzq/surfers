@@ -1471,6 +1471,8 @@ export async function startApp(opts: AppOptions = {}) {
     ['GET', /^\/api\/tasks\/([\w-]+)\/changes\/file$/, async (m, _b, url) => orch.taskFileDiff(m[1], url.searchParams.get('folder') || '', url.searchParams.get('path') || '')],
     ['GET', /^\/api\/prs\/([\w-]+)\/changes$/, async (m) => orch.prChanges(m[1])],
     ['GET', /^\/api\/prs\/([\w-]+)\/file$/, async (m, _b, url) => orch.prFileDiff(m[1], url.searchParams.get('path') || '')],
+    // What a pull request link in a chat shows when you point at it.
+    ['GET', /^\/api\/pr-card$/, async (_m, _b, url) => orch.prCards.get(url.searchParams.get('url') || '')],
     ['GET', /^\/api\/prs\/([\w-]+)\/details$/, async (m, _b, url) => orch.prDetails(m[1], url.searchParams.get('fresh') === '1')],
     ['GET', /^\/api\/prs\/([\w-]+)\/checks$/, async (m) => orch.prChecks(m[1])],
     ['GET', /^\/api\/prs\/([\w-]+)\/checks\/(\d+)\/log$/, async (m) => orch.prCheckLog(m[1], Number(m[2]))],

@@ -113,15 +113,16 @@ try {
     await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
     await page.locator('.task-panel').waitFor();
 
-    // A job's pull requests and changes open beside its talk from the round Changes button in its header (owner,
-    // 2026-12-19): no PRs pill in the task.
-    assert.equal(await page.locator('.task-panel .pills').getByRole('button', { name: 'Pull requests' }).count(), 0, 'no PRs pill in a task');
-    const changesBtn = page.locator('.task-panel .g-phead').getByRole('button', { name: 'Changes' });
+    // A job's pull requests and changes open beside its talk from the pill over its message box (owner, 2026-12-23):
+    // no Changes button in its header.
+    assert.equal(await page.locator('.task-panel .g-phead').getByRole('button', { name: 'Changes' }).count(), 0, 'no Changes button in the header');
+    const changesBtn = page.locator('.task-panel .pills .pr-pill');
+    assert.equal((await changesBtn.innerText()).replace(/\s+/g, ' '), 'PR #231 Needs a fix');
     await changesBtn.click();
     const ws = page.locator('.aw.prw.aw-split');
     await ws.waitFor();
     assert.equal(await page.locator('.fv-dim').count(), 0, 'no sheet over the window');
-    assert.equal(await changesBtn.getAttribute('aria-pressed'), 'true', 'Changes shows pressed');
+    assert.equal(await changesBtn.getAttribute('aria-expanded'), 'true', 'Changes shows pressed');
     // Beside the talk: the task panel moves left, the workspace on its right (measured once the slide settles).
     await page.waitForTimeout(500);
     const panelBox = await page.locator('.g-panel.g-promoted').boundingBox();

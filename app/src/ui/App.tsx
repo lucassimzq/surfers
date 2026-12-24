@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { knowPrs } from './pr-link';
 import { createPortal } from 'react-dom';
 import type { AccountsView, Group, Project, RemoteAccountView, Snapshot, Task } from '../shared/types';
 import { agentLabel } from '../shared/types';
@@ -166,6 +167,8 @@ function openedOnMac(): Record<string, string> {
 export function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [acc, setAcc] = useState<AccountsView | null>(null);
+  // Links to pull requests anywhere in the window take their colour from here.
+  useLayoutEffect(() => knowPrs(snap), [snap?.prs, snap?.settings?.mergedPrs]);
   const [pid, setPid] = useState<string | null>(recall('surfers-project'));
   // A group open in the sheet instead of a bot, and the thread open in it (null: its list of threads).
   const [gid, setGid] = useState<string | null>(recall('surfers-group'));

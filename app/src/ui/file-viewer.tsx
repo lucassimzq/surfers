@@ -125,7 +125,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
 
   useEscape(true, (e) => {
     const t = e.target as HTMLElement | null;
-    if (t?.closest('input, textarea, [contenteditable="true"]') || document.querySelector('.ctx-wrap, .lnk-menu')) return false;
+    if (t?.closest('input, textarea, [contenteditable="true"]') || document.querySelector('.ctx-wrap')) return false;
     onClose();
     return true;
   });
@@ -137,7 +137,7 @@ export function FileViewer({ source, files, index, onIndex, onClose, onLink }: F
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement;
       if (t.closest('input, textarea, [contenteditable="true"]')) return;
-      if (document.querySelector('.ctx-wrap, .lnk-menu')) return;
+      if (document.querySelector('.ctx-wrap')) return;
       const space = e.key === ' ' && !t.closest('button');
       if (!space && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();

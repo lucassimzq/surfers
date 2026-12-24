@@ -836,25 +836,10 @@ struct ThreadPills: View {
     }
 
     private var prsPill: some View {
-        let live = prs.filter(\.isOpen)
-        let fails = live.filter { $0.tone == "fail" }.count
-        let ready = live.filter(\.isReady).count
-        let tone = PullRequest.pillTone(prs)
-        return Button { sheet = .prs } label: {
-            pill {
-                Image(systemName: tone == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull")
-                    .foregroundStyle(tone == nil ? Theme.ink2 : Theme.pr(tone))
-                Text("PRs").foregroundStyle(Theme.ink2)
-                Text("\(PullRequest.pillCount(prs))").fontWeight(.semibold).foregroundStyle(Theme.ink)
-                if fails > 0 {
-                    Text("· \(fails) failing").fontWeight(.semibold).foregroundStyle(Theme.del)
-                } else if ready > 0 {
-                    Text("· \(ready) ready").fontWeight(.semibold).foregroundStyle(Theme.add)
-                }
-            }
-        }
-        .buttonStyle(GlassPillPress())
-        .accessibilityLabel("Pull requests, \(PullRequest.pillCount(prs))\(fails > 0 ? ", \(fails) failing" : ready > 0 ? ", \(ready) ready" : "")")
+        let says = PullRequest.pillSays(prs)
+        return Button { sheet = .prs } label: { pill { PrPillLabel(prs: prs) } }
+            .buttonStyle(GlassPillPress())
+            .accessibilityLabel("Pull requests: \(says.main)\(says.note.isEmpty ? "" : ", " + says.note)")
     }
 
     @ViewBuilder

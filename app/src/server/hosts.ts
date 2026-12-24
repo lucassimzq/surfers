@@ -1,4 +1,5 @@
 import type { Folder, HostFile, PrCheck, PrComment, PrDetails, PrReview, PullRequest } from '../shared/types.js';
+import type { PrCard } from '../shared/pr-link.js';
 import type { Secrets } from './secrets.js';
 import { HostHints, RateLimited, isRateLimit } from './pr-poll.js';
 import { type GhRun, ghFetch, ghPooledFetch, isRealGh } from './gh-cli.js';
@@ -23,6 +24,8 @@ export interface HostApi {
   disableAutoMerge?(f: Folder, number: number): Promise<void>;
   /** For the PR workspace: checks, reviews and comments. Pieces the host refuses are left empty. */
   details?(f: Folder, number: number): Promise<HostDetails>;
+  /** What a link to a pull request shows when you point at it: one or two requests, any repo the sign-in can see. */
+  card?(f: Folder, number: number): Promise<PrCard>;
   /** Lighter CI-only refresh for active workspace polling (only checks & commit statuses, skipping reviews/comments/compare). */
   checksOnly?(f: Folder, number: number, headSha?: string): Promise<{ checks: PrCheck[]; headSha?: string }>;
   /** The pull request's changed files with their patches, for one with no copy on this Mac. */
@@ -111,6 +114,8 @@ export function githubMergeable(pr: { mergeable_state?: string }): PullRequest['
   return 'unknown';
 }
 
+const httpsOnly = (url: unknown): { avatar?: string } => (typeof url === 'string' && url.startsWith('https://') ? { avatar: url } : {});
+
 export class GitHub implements HostApi {
   constructor(private token: string, private f: Fetch = fetch, private base = 'https://api.github.com', private hints?: HostHints) {}
   private h() {
@@ -172,6 +177,18 @@ export class GitHub implements HostApi {
       draft: !!pr.draft,
       mergeable: state === 'open' ? githubMergeable(pr) : undefined,
       ...(hostAutoMerge !== undefined ? { hostAutoMerge } : {}),
+    };
+  }
+  async card(fo: Folder, number: number): Promise<PrCard> {
+    const pr = await conditional(this.f, `${this.base}/repos/${fo.owner}/${fo.repo}/pulls/${number}`, this.h(), this.hints);
+    return {
+      title: String(pr.title || ''),
+      state: pr.merged ? 'merged' : pr.state === 'closed' ? 'closed' : pr.draft ? 'draft' : 'open',
+      ...(pr.user?.login ? { author: pr.user.login } : {}),
+      ...httpsOnly(pr.user?.avatar_url),
+      ...(time(pr.created_at) ? { createdAt: time(pr.created_at) } : {}),
+      ...(typeof pr.additions === 'number' ? { added: pr.additions, removed: pr.deletions || 0 } : {}),
+      ...(typeof pr.changed_files === 'number' ? { files: pr.changed_files } : {}),
     };
   }
   async findPr(fo: Folder, branch: string) {
@@ -477,6 +494,23 @@ export class Bitbucket implements HostApi {
     }
     // Bitbucket's pull request has no mergeable field, so mergeable stays unknown (undefined) there.
     return { state, checks, headSha: pr.source?.commit?.hash, base: pr.destination?.branch?.name, draft: !!pr.draft };
+  }
+  async card(fo: Folder, number: number): Promise<PrCard> {
+    const at = `${this.base}/repositories/${fo.owner}/${fo.repo}/pullrequests/${number}`;
+    const pr = await conditional(this.f, at, this.h(), this.hints);
+    // The line counts are a second question there. Without them the card still says the rest.
+    const diff = await conditional(this.f, `${at}/diffstat?pagelen=100`, this.h(), this.hints).catch(() => undefined);
+    const rows: any[] | undefined = Array.isArray(diff?.values) ? diff.values : undefined;
+    const sum = (k: string) => rows!.reduce((n, r) => n + (Number(r[k]) || 0), 0);
+    return {
+      title: String(pr.title || ''),
+      state: pr.state === 'MERGED' ? 'merged' : pr.state !== 'OPEN' ? 'closed' : pr.draft ? 'draft' : 'open',
+      ...(pr.author?.display_name ? { author: pr.author.display_name } : {}),
+      ...httpsOnly(pr.author?.links?.avatar?.href),
+      ...(time(pr.created_on) ? { createdAt: time(pr.created_on) } : {}),
+      // More than one page: the counts of the first would be wrong, so they are left out.
+      ...(rows && !diff.next ? { added: sum('lines_added'), removed: sum('lines_removed'), files: rows.length } : {}),
+    };
   }
   async findPr(fo: Folder, branch: string) {
     const q = new URLSearchParams({ q: `source.branch.name="${branch.replace(/"/g, '')}"`, sort: '-updated_on' });

@@ -112,7 +112,7 @@ part('rows', async () => {
       s.messages.push({ id: 'wcard', projectId: pid, role: 'card', cardTaskId: 'wt1', text: '', at: NOW - 1000 });
       s.messages.push({ id: 'tu1', projectId: pid, taskId: 'wt1', role: 'user', text: 'Tidy it', at: T + 1000 });
       s.messages.push({ id: 'tr1', projectId: pid, taskId: 'wt1', role: 'assistant', text: 'Opened https://github.com/a/b/pull/3', at: T + 2000 });
-      s.prs.push({ id: 'pr1', projectId: pid, taskId: 'wt1', folderName: 'kl', host: 'github', number: 3, url: 'https://github.com/a/b/pull/3', title: 'Tidy', state: 'open', checks: sc.checks, ...(sc.conflicts ? { mergeable: 'conflicts' } : {}), updatedAt: T });
+      s.prs.push({ id: 'pr1', projectId: pid, taskId: 'wt1', folderName: 'kl', host: 'github', number: 3, url: 'https://github.com/a/b/pull/3', title: 'Tidy', state: 'open', checks: sc.checks, ...(sc.conflicts ? { mergeable: 'conflicts' } : {}), ...(sc.merged ? { state: 'merged' } : {}), updatedAt: T });
       if (sc.mcp) s.mcpServers = [...(s.mcpServers || []), { id: 'mcp1', name: 'Linear', key: 'linear', kind: 'remote', url: 'https://x', transport: 'http', secrets: [], useBy: 'all' }];
     },
   });
@@ -140,13 +140,16 @@ part('rows', async () => {
     r.memory = { before: await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count() };
     sc.note = false; await changed();
     r.memory.after = await page.locator(`${lead} .mem-line .linkbtn`, { hasText: 'Edit' }).count();
-    // The thread strip no longer repeats PRs (threads.tsx CountPills); the PR dot in the task chat still follows it.
+    // The thread strip no longer repeats PRs (threads.tsx CountPills); the PRs pill and the PR link in the task chat still follow it.
     sc.conflicts = true; await changed();
     await page.locator(`${lead} :is(.wrow, .task-card .card-title)`).last().evaluate((el) => el.click());
-    await page.locator('[aria-label="Task"] .reply .pr-dot').first().waitFor({ timeout: 5000 });
-    r.dot = { conflicts: await cls('[aria-label="Task"] .reply .pr-dot') };
+    await page.locator('[aria-label="Task"] .reply .pr-link').first().waitFor({ timeout: 5000 });
+    const pr = async () => `${await txt('[aria-label="Task"] .pr-pill')}, ${/pr-(ready|merged|quiet)/.exec(await cls('[aria-label="Task"] .reply .pr-link'))?.[1]}`;
+    r.pr = [await pr()];
     sc.conflicts = false; sc.checks = 'pass'; await changed();
-    r.dot.pass = await cls('[aria-label="Task"] .reply .pr-dot');
+    r.pr.push(await pr());
+    sc.merged = true; await changed();
+    r.pr.push(await pr());
     await call('PATCH', `/api/projects/${pid}`, { name: 'Kuala' });
     await page.waitForTimeout(1500);
     r.rename = {
@@ -161,7 +164,7 @@ part('rows', async () => {
   assert.equal(r.routine.enabledAfter2nd, true, 'a second click resumes it, not pauses again');
   assert.notEqual(r.access.after, r.access.before, 'the access card shows the app connected');
   assert.deepEqual([r.memory.before, r.memory.after], [1, 0], 'the memory line drops Edit when its note goes');
-  assert.notEqual(r.dot.pass, r.dot.conflicts, 'the PR dot in the task chat follows its PR');
+  assert.deepEqual(r.pr.map((x) => x.replace(/\s+/g, ' ')), ['PR #3 Has conflicts, ready', 'PR #3 Ready to merge, ready', 'PR #3 Merged, merged'], 'the pill and the link in the task chat follow their PR');
   assert.ok(!r.rename.lead.includes('KL') && r.rename.lead.includes('Kuala'), `lead header shows the new name (${r.rename.lead})`);
   assert.ok(!r.rename.side.includes('KL') && r.rename.side.includes('Kuala'), `sidebar shows the new name (${r.rename.side})`);
   assert.deepEqual(r.errors, [], 'no page errors');

@@ -86,6 +86,20 @@ export function prPillNote(prs: PullRequest[]): { text: string; tone: 'fail' | '
 }
 
 /**
+ * The PRs pill in words. It counts the open ones, or all of them once none is open. One: its number and where it
+ * stands ("PR #147", "Ready to merge"). Several: the count and what matters most ("3 PRs", "1 failing"). The iPhone's
+ * PullRequest.pillSays says the same.
+ */
+export function prPillSays(prs: PullRequest[]): { main: string; note: string; tone: PrTone } {
+  const live = prs.filter((r) => r.state === 'open' || r.state === 'untracked');
+  const shown = live.length ? live : prs;
+  const tone = prPillTone(shown) || 'quiet';
+  if (shown.length === 1) return { main: shown[0].number ? 'PR #' + shown[0].number : 'PR', note: autofixing(shown[0]) ? 'Fixing' : prStatus(shown[0]), tone };
+  const note = prPillNote(shown);
+  return { main: shown.length + ' PRs', note: note ? note.text.replace(/^· /, '') : tone === 'merged' ? 'Merged' : '', tone: note?.tone || tone };
+}
+
+/**
  * The task copy (git worktree) a pull request's branch lives in, while it is still on this Mac: from the task that
  * opened it or one that pushed to it, same repo folder, preferring the copy on the PR's own branch.
  */

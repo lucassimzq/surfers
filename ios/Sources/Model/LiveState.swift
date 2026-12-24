@@ -15,6 +15,8 @@ final class LiveState {
     private(set) var tipsSeen: [String] = []
     /// Settings, Pull requests: autofix for every pull request. Missing means on.
     private(set) var prAutofix: Bool?
+    /// Linked pull requests known to be merged (PrRef.key).
+    private(set) var mergedPrs: Set<String> = []
     private(set) var usage: [String: PlanUsage] = [:]
     private(set) var queued: [QueuedPrompt] = []
     private(set) var jobs: [BackgroundJob] = []
@@ -31,6 +33,8 @@ final class LiveState {
         if mcpServers != s.mcpServers { mcpServers = s.mcpServers }
         if tipsSeen != s.tipsSeen { tipsSeen = s.tipsSeen }
         if prAutofix != s.prAutofix { prAutofix = s.prAutofix }
+        let merged = Set(s.mergedPrs)
+        if mergedPrs != merged { mergedPrs = merged }
         if usage != s.usage { usage = s.usage }
         if queued != s.queued { queued = s.queued }
         if jobs != s.jobs { jobs = s.jobs }
