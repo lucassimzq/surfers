@@ -22,6 +22,7 @@ import type http from 'node:http';
 // The MCP server SDK is loaded on the first call from a Claude Code turn, not at start.
 import { z } from 'zod';
 import type { Permission, PreCheck, ToolSpec } from './engine.js';
+import { TOOLS_SERVER } from './tools-server.js';
 
 export const TOOLS_PATH = /^\/surfers-tools\/([a-f0-9]{64})(\/pre-check)?$/;
 export const APPROVE_TOOL = 'approve';
@@ -36,6 +37,13 @@ export interface TurnTools {
   dropped?(name: string): void;
 }
 
+/** What a program kept open between two turns finds there: no tools, and no to everything. */
+export const NO_TURN: TurnTools = {
+  tools: [],
+  canUseTool: async () => ({ allow: false, message: 'No active turn.' }),
+  server: TOOLS_SERVER,
+};
+
 /** How often a waiting call says it is still there. Well under the five minutes a CLI waits in silence. */
 export const KEEP_ALIVE_MS = 15_000;
 
@@ -43,7 +51,7 @@ export interface TurnToolHandle {
   url: string;
   preCheckUrl: string;
   headers: Record<string, string>;
-  /** Replaces the active turn's tool handlers on the same endpoint (used when reusing a warm Claude Code process). */
+  /** Replaces the active turn's tool handlers on the same endpoint (for a program kept open between turns). */
   swap(next: TurnTools): void;
   close(): void;
 }

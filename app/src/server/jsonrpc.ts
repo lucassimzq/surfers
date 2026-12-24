@@ -67,6 +67,11 @@ export class RpcProcess {
     lines.on('line', (line) => this.onLine(line));
   }
 
+  /** It can still take a request: it hasn't ended, and nothing told it to. */
+  get running(): boolean {
+    return !this.closed && this.child.exitCode === null && this.child.signalCode === null && !this.child.killed;
+  }
+
   /** The last lines it printed to stderr, for an error message. */
   lastWords(n = 3): string {
     return this.stderr

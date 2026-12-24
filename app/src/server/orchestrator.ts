@@ -3856,7 +3856,7 @@ export class Orchestrator {
       }
     }
     w.merged = true;
-    if (!w.removed) await removeWorktree(w.folderPath, w.path);
+    if (!w.removed) await this.dropCopy(t, w);
     this.unlinkCopy(t, w);
     if (!p.keepMergedBranches) await deleteMergedBranchIn(w.folderPath, branch, w.baseBranch);
     this.store.changed();
@@ -4140,7 +4140,7 @@ export class Orchestrator {
         if (!w.inPlace && !w.merged && !w.removed) {
           await saveWork(w, t.title, () => this.whoOf(t.projectId)).catch((e) => console.error('[remove anyway]', t.id, e));
           w.branch = (await headBranch(w.path)) || w.branch || t.branch;
-          await removeWorktree(w.folderPath, w.path);
+          await this.dropCopy(t, w);
           saved.push(`${w.folderName} on branch ${w.branch}`);
         }
         this.unlinkCopy(t, w);
@@ -4417,7 +4417,7 @@ export class Orchestrator {
     for (const w of t.worktrees.filter((x) => !x.merged && !x.removed && !x.inPlace)) {
       await saveWork(w, t.title, () => this.whoOf(t.projectId));
       w.branch = (await headBranch(w.path)) || w.branch || t.branch;
-      await removeWorktree(w.folderPath, w.path);
+      await this.dropCopy(t, w);
       w.removed = true;
       this.unlinkCopy(t, w);
       if (p && !p.keepMergedBranches) await deleteMergedBranchIn(w.folderPath, w.branch, w.baseBranch);
@@ -4434,6 +4434,12 @@ export class Orchestrator {
     } catch (e) {
       console.error('[scratch]', t.id, e);
     }
+  }
+
+  /** Removes a copy. The task's agent may still be open for the next message, with this copy as its folder: it stops first. */
+  private async dropCopy(t: Task, w: Worktree) {
+    if (t.sessionId) this.engine.release?.(t.sessionId);
+    await removeWorktree(w.folderPath, w.path);
   }
 
   /** The task folder's entry that pointed at a removed copy. */
@@ -4844,6 +4850,7 @@ export class Orchestrator {
         const agent: AgentId = p.agent || 'claude';
         const res = await this.engine.run({
           role: 'lead',
+          oneOff: true,
           agent,
           agentKey: await this.agents?.key(agent),
           prompt: this.memory.sortPrompt(p),
@@ -5247,6 +5254,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     try {
       const res = await this.runEngine({ projectId: p.id }, {
         role: 'lead',
+        oneOff: true,
         agent,
         agentKey: await this.agents?.key(agent),
         prompt: `[question from ${from.name}] ${ask}`,
@@ -5352,6 +5360,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     this.jobs.stopForTask(t.id);
     if (this.running(t)) this.halt(t.id, 'deleted');
     await this.chains.get('task:' + t.id);
+    if (t.sessionId) this.engine.release?.(t.sessionId);
     for (const w of t.worktrees.filter((x) => !x.merged && !x.removed && !x.inPlace)) await removeWorktree(w.folderPath, w.path);
     // The task folder's entries point at copies or your folders: take the links away before the folder goes.
     for (const w of t.worktrees) this.unlinkCopy(t, w);

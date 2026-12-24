@@ -170,15 +170,18 @@ export async function startApp(opts: AppOptions = {}) {
       if (a === 'grok' && !installs.state('grok')) void agents.refreshModels('grok', true).catch(() => undefined);
       tell('agents');
     },
+    onReplace: (a) => a === 'antigravity' && antigravityEngine.renew(),
   });
+  // Claude Code and Antigravity stay open for a conversation's next message: a few at a time, for ten minutes.
+  const keep = { max: 4, idleMs: 10 * 60_000 };
   const grokEngine = new AcpEngine({ agent: 'grok', find: () => findProgram('grok'), dataDir, signedIn: async () => grokPlanSignedIn(await findProgram('grok'), true) }, turnTools, procs);
   // Your own Gemini CLI first; else the copy the app installed.
   const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
   // Antigravity: your own agy first; else the copy the app installed. It runs on your Google AI plan when signed in.
-  const antigravityEngine = new AcpEngine({ agent: 'antigravity', find: async () => (await findProgram('agy')) || installs.ownAgy(), dataDir, signedIn: () => agySignedIn() }, turnTools, procs);
+  const antigravityEngine = new AcpEngine({ agent: 'antigravity', find: async () => (await findProgram('agy')) || installs.ownAgy(), dataDir, signedIn: () => agySignedIn() }, turnTools, procs, keep);
   // Set once the Claude Code finder below exists.
   let sdkClaudePath: () => Promise<string | undefined> = async () => undefined;
-  const cliEngine = new CliEngine(turnTools, undefined, procs, { max: 4, idleMs: 10 * 60_000 });
+  const cliEngine = new CliEngine(turnTools, undefined, procs, keep);
   const engine =
     opts.engine ||
     (fakeMode
