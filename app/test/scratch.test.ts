@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -154,14 +155,82 @@ describe('deletes in the system temp folders', () => {
 });
 
 describe('the scratch folder itself', () => {
-  it('is made on demand, gives TMPDIR, TMP and TEMP, and goes', () => {
+  it('is made on demand, gives TMPDIR, TMP and TEMP, and goes', async () => {
     const s = new Scratch(path.join(tmp, 'root'));
     const env = s.env('t_a');
     expect(env.TMPDIR).toBe(path.join(tmp, 'root', 't_a'));
     expect(env).toEqual({ TMPDIR: env.TMPDIR, TMP: env.TMPDIR, TEMP: env.TMPDIR });
     expect(fs.statSync(env.TMPDIR).isDirectory()).toBe(true);
-    s.remove('t_a');
-    expect(fs.existsSync(env.TMPDIR)).toBe(false);
+    fs.writeFileSync(path.join(env.TMPDIR, 'out.txt'), 'x');
+    await s.remove('t_a');
+    expect(fs.readdirSync(path.join(tmp, 'root'))).toEqual([]);
+    await s.remove('t_never_made');
+  });
+
+  /** A program started with this working folder, as a task's shell leaves a test server behind. */
+  const program = async (cwd: string, script = 'setInterval(() => {}, 1000)') => {
+    const child = spawn(process.execPath, ['-e', script + '; console.log("up")'], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise((r) => child.stdout.once('data', r));
+    const gone = new Promise<string | null>((r) => child.once('exit', (_c, sig) => r(sig)));
+    return { child, gone };
+  };
+
+  it.skipIf(WIN)('stops what the task left running in it, and nothing else', { timeout: 20_000 }, async () => {
+    const s = new Scratch(path.join(tmp, 'root'));
+    const inside = path.join(s.make('t_a'), 'data');
+    fs.mkdirSync(inside);
+    // Another task whose id starts the same.
+    const server = await program(inside);
+    const stubborn = await program(inside, 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)');
+    const other = await program(s.make('t_ab'));
+    try {
+      await s.remove('t_a');
+      expect(await server.gone).toBe('SIGTERM');
+      expect(await stubborn.gone).toBe('SIGKILL');
+      expect(other.child.exitCode).toBeNull();
+      expect(other.child.signalCode).toBeNull();
+      expect(fs.readdirSync(path.join(tmp, 'root'))).toEqual(['t_ab']);
+      // A task picked up again before that keeps its folder and its programs.
+      fs.writeFileSync(path.join(s.dir('t_ab'), 'out.txt'), 'x');
+      await s.remove('t_ab', () => false);
+      expect(other.child.signalCode).toBeNull();
+      expect(fs.readdirSync(s.dir('t_ab'))).toEqual(['out.txt']);
+      // The sweep at start and once a day does the same for a Done task, and leaves a stranger's programs alone.
+      await s.sweepLater(() => [{ id: 't_ab', status: 'done' }]);
+      expect(await other.gone).toBe('SIGTERM');
+      const stranger = await program(s.make('t_x'));
+      const week = Date.now() / 1000 - 8 * 86400;
+      fs.utimesSync(s.dir('t_x'), week, week);
+      expect(await s.sweepLater(() => [])).toEqual(['t_x']);
+      expect(stranger.child.signalCode).toBeNull();
+      stranger.child.kill('SIGKILL');
+    } finally {
+      for (const p of [server, stubborn, other]) p.child.kill('SIGKILL');
+    }
+  });
+
+  it('gives a task picked up again a fresh folder while the old one is still going', async () => {
+    const s = new Scratch(path.join(tmp, 'root'));
+    fs.writeFileSync(path.join(s.make('t_a'), 'old.txt'), 'x');
+    const realRm = fs.promises.rm;
+    let made = '';
+    const spy = vi.spyOn(fs.promises, 'rm').mockImplementation(async (...a: Parameters<typeof realRm>) => {
+      // You write to the task again while its old files are being removed: its next command makes a new file.
+      made = path.join(s.env('t_a').TMPDIR, 'new.txt');
+      fs.writeFileSync(made, 'y');
+      return realRm(...a);
+    });
+    try {
+      await s.remove('t_a');
+      expect(fs.readdirSync(s.dir('t_a'))).toEqual(['new.txt']);
+      expect(fs.readdirSync(path.join(tmp, 'root'))).toEqual(['t_a']);
+      // One the app was closed on half way goes at the next sweep, without waiting a week.
+      fs.mkdirSync(path.join(tmp, 'root', 't_a.going-1'));
+      await s.sweepLater(() => [{ id: 't_a', status: 'working' }]);
+      expect(fs.readdirSync(path.join(tmp, 'root'))).toEqual(['t_a']);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('sweeps Done tasks and week-old strangers on start, keeping live tasks and recent strangers', () => {
@@ -262,7 +331,7 @@ describe('a task and its scratch folder', { timeout: 20_000 }, () => {
     expect(fs.existsSync(dir)).toBe(true);
     await app.orch.resolveTask(t.id);
     expect(app.store.task(t.id).status).toBe('done');
-    await new Promise((r) => setTimeout(r, 50));
+    await app.orch.idle();
     expect(fs.existsSync(dir)).toBe(false);
   });
 
@@ -328,6 +397,7 @@ describe('a task and its scratch folder', { timeout: 20_000 }, () => {
     await app.orch.idle();
     app.orch.scratch.make(t.id);
     await app.orch.deleteTask(t.id);
+    await app.orch.idle();
     expect(fs.existsSync(path.join(tmp, 'root', t.id))).toBe(false);
   });
 });

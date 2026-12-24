@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { FakeEngine } from '../src/server/engine';
+import { startApp } from '../src/server/main';
+import { FileSecrets } from '../src/server/secrets';
 import { Store } from '../src/server/store';
 import { ARCHIVE_AGE_MS, COMPACT_RUN_AGE_MS, archiveColdTasks, compactOldRuns, deleteTaskArchive, fileOlderNotes, pruneDoneTasks, restoreArchivedTask } from '../src/server/state-compact';
 import { MemoryLibrary } from '../src/server/memory';
@@ -186,12 +189,13 @@ describe('state compaction & lazy archival', () => {
     const oldAt = now - ARCHIVE_AGE_MS - 3600_000;
     const initial: Snapshot = {
       projects: [{ id: 'p1', name: 'P', folders: [], agent: 'claude', model: '', effort: 'medium', createdAt: oldAt } as any],
-      tasks: [makeTask('t_cold', { status: 'done', updatedAt: oldAt })],
+      tasks: [makeTask('t_cold', { status: 'done', updatedAt: oldAt, seenAt: oldAt })],
       messages: [
         { id: 'm1', projectId: 'p1', taskId: 't_cold', role: 'assistant', text: 'archived reply', at: oldAt },
       ],
       prs: [],
       notes: [],
+      migrated: ['job-counts'],
     };
     fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(initial));
 
@@ -202,6 +206,46 @@ describe('state compaction & lazy archival', () => {
     expect(store.task('t_cold').archived).toBeUndefined();
     expect(store.data.messages.some((m) => m.id === 'm1')).toBe(true);
     store.close();
+  });
+
+  it('does the same once a day while it runs, telling the window, and opening a task brings its chat back for two weeks', async () => {
+    const dir = mkDir();
+    const now = Date.now();
+    const app = await startApp({ dataDir: dir, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(dir), token: 'tok', noMcpCheck: true });
+    try {
+      const { store, orch } = app;
+      const p = await orch.createProject({ name: 'P' });
+      const oldAt = now - ARCHIVE_AGE_MS - 3600_000;
+      const say = (id: string, taskId: string, at: number): Message => ({ id, projectId: p.id, taskId, role: 'assistant', text: 'reply ' + id, at });
+      store.data.tasks.push(makeTask('t_cold', { projectId: p.id, updatedAt: oldAt, seenAt: oldAt }), makeTask('t_now', { projectId: p.id, status: 'ready', updatedAt: oldAt }));
+      store.data.messages.push(say('m1', 't_cold', oldAt), say('m2', 't_now', oldAt), {
+        id: 'm_run', projectId: p.id, taskId: 't_now', role: 'run', text: '', at: oldAt,
+        run: { startedAt: oldAt, endedAt: oldAt, live: false, phases: [{ title: 'Look', state: 'done', steps: ['Read a.ts'] }] },
+      });
+      store.changed();
+      // A window that has everything so far.
+      const get = async (path: string, init?: RequestInit) => (await fetch(`http://127.0.0.1:${app.port}${path}`, { ...init, headers: { 'x-surfers-token': 'tok' } })).json();
+      const first = await get('/api/state/window');
+      expect(first.state.messages.map((m: Message) => m.id)).toEqual(expect.arrayContaining(['m1', 'm2', 'm_run']));
+
+      await orch.tidyDaily();
+      expect(store.task('t_cold').archived).toBe(true);
+      expect(store.data.messages.find((m) => m.id === 'm_run')!.run!.phases[0]).toMatchObject({ steps: [], stepCount: 1 });
+      const next = await get('/api/state/window?since=' + encodeURIComponent(first.cursor));
+      expect(next.collections.messages.remove).toEqual(['m1']);
+
+      // You open it (the window asks on any archived task): its chat is back, and the next days leave it.
+      await get('/api/tasks/t_cold/seen', { method: 'POST' });
+      expect(store.task('t_cold').archived).toBeUndefined();
+      expect(store.data.messages.some((m) => m.id === 'm1')).toBe(true);
+      const seq = store.seq;
+      await orch.tidyDaily();
+      expect(store.task('t_cold').archived).toBeUndefined();
+      // Nothing to tidy: nobody is told of a change.
+      expect(store.seq).toBe(seq);
+    } finally {
+      await app.close();
+    }
   });
 
   it('migrates large piles of pre-library unsorted notes (>10) into older-notes.md, deduplicating repeats, while keeping small sets untouched', () => {

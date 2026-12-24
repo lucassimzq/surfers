@@ -881,11 +881,11 @@ export function App() {
     }
     if (leadNew || chatTasksNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
   }, [project, looking, chatShown, leadNew, chatTasksNew]);
-  // An open task counts as seen.
+  // An open task counts as seen. That also brings back the chat of one resolved long ago (state-compact.ts).
   useEffect(() => {
     if (!snap || !looking || !taskId) return;
     const t = snap.tasks.find((x) => x.id === taskId);
-    if (t && jobNew(t)) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
+    if (t && (t.archived || jobNew(t))) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
   }, [snap, looking, taskId]);
   // Coming back to the window checks open pull requests now (one may have merged meanwhile), at most every 15 seconds.
   const prsChecked = useRef(0);
