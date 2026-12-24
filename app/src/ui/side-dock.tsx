@@ -4,6 +4,7 @@ import { CaptainAvatar } from './avatar';
 import { YOU_NAME } from './threads';
 import { useAgents } from './agents';
 import { SettingsGear } from './app-update';
+import { UpdateCard } from './update-card';
 
 /**
  * A lost connection shows whatever else the dock says (it used to hide behind running work), after a moment so a blink
@@ -57,6 +58,7 @@ export function SideDock({
     <div className="side-dock">
       {top}
       <ConnLost down={down} />
+      <UpdateCard ctx={ctx} />
       {none && account && connect}
       <div className="side-foot-wrap">
         {account ||

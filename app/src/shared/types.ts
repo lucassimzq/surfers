@@ -1,5 +1,6 @@
 import type { SetupState } from './setup.js';
 import type { PrText } from './pr-text.js';
+import type { UpdateCard, UpdatesState } from './updates.js';
 // Types shared by the sidecar and the UI. Status words follow docs/spec.md exactly.
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
@@ -352,6 +353,8 @@ export interface Question {
   step?: boolean;
   /** For kind 'error': the task stopped because this AI's sign-in expired (or its key was refused). The card offers Sign in. */
   signIn?: AgentId;
+  /** For kind 'error': this AI's program is too old to run. The task carries on by itself once it's updated. */
+  update?: AgentId;
 }
 
 // ---------- forms ----------
@@ -985,6 +988,8 @@ export interface AgentBlock {
   resetAt?: number;
   /** For why 'error': plain-language error message shown in the recovery card. */
   error?: string;
+  /** For why 'error': the AI's program is too old. It sends by itself once that is updated (updates.ts). */
+  update?: boolean;
   /** Requests tasks passed on that wait with it (Project.heldHandoffs), so the card can say so. */
   requests?: { taskId: string; title: string }[];
 }
@@ -1304,9 +1309,11 @@ export interface Snapshot {
   workflows?: Workflow[];
   /** Plan limits per AI, as its own program last reported them (Claude Code, Codex). Only AIs on a plan that reports them. */
   usage?: Partial<Record<AgentId, PlanUsage>>;
-  /** Is a newer Claude Code out, from the background check (claude-update.ts). The gear's dot and Settings share it. Mac only. */
-  claudeCode?: ClaudeCodeState;
-  /** Updates of the Mac app itself (app-update.ts): the gear's dot, its card and Settings, About read it. */
+  /** The AI tools' updates (updates.ts), for Settings, About. */
+  updates?: UpdatesState;
+  /** The update card above your name and on the iPhone's Home, words and all (shared/updates.ts). Missing: nothing to say. */
+  updateCard?: UpdateCard;
+  /** Updates of the Mac app itself (app-update.ts): the update card and Settings, About read it. */
   appUpdate?: AppUpdateState;
   /** Persistent daemon build & pending drain-swap status (Mac app). */
   daemon?: DaemonState;
@@ -1438,19 +1445,6 @@ export interface BackgroundJob {
   lateToldAt?: number;
 }
 
-/** The background Claude Code update check and the update the app runs, as the gear's card and Settings show them. */
-export interface ClaudeCodeState {
-  /** The last check's answer. */
-  update?: ClaudeCodeUpdateView;
-  checkedAt?: number;
-  /** The version Later was pressed on: no dot until a newer one than this comes out. */
-  dismissed?: string;
-  /** An update is running now. */
-  updating?: boolean;
-  /** How the last update the app ran ended. */
-  result?: { at: number; version?: string; error?: string };
-}
-
 /** Compares two versions like 2.1.327. Positive when a is newer. */
 export function compareVersions(a: string, b: string): number {
   const pa = a.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
@@ -1460,32 +1454,6 @@ export function compareVersions(a: string, b: string): number {
     if (d) return d;
   }
   return 0;
-}
-
-/** The gear's yellow dot: a newer Claude Code is out and you haven't pressed Later on it (or a newer one came since). */
-export function claudeUpdateDot(cc: ClaudeCodeState | undefined): boolean {
-  const u = cc?.update;
-  if (!cc || !u?.available || !u.latest || cc.updating) return false;
-  return !cc.dismissed || compareVersions(u.latest, cc.dismissed) > 0;
-}
-
-export type ClaudeCardState =
-  | { kind: 'offer'; latest: string; current?: string; canUpdate: boolean }
-  | { kind: 'updating'; latest?: string }
-  | { kind: 'done'; version: string }
-  | { kind: 'error'; error: string };
-
-/**
- * What the gear's card shows, from the shared state and when the card opened: the offer, the update running,
- * how an update finished since the card opened, or nothing (null) when there's nothing to say.
- */
-export function claudeCardState(cc: ClaudeCodeState | undefined, openedAt: number): ClaudeCardState | null {
-  if (cc?.updating) return { kind: 'updating', latest: cc.update?.latest };
-  const r = cc?.result;
-  if (r && r.at >= openedAt) return r.error ? { kind: 'error', error: r.error } : { kind: 'done', version: r.version || cc?.update?.current || '' };
-  const u = cc?.update;
-  if (u?.available && u.latest) return { kind: 'offer', latest: u.latest, current: u.current, canUpdate: u.canUpdate };
-  return null;
 }
 
 /** One plan limit window: how much is used, 0 to 100, and when it resets (ms). */
@@ -1591,6 +1559,8 @@ export interface AppSettings {
   autoStartDocker?: boolean;
   /** How the Mac app updates itself (app-update.ts). Missing means 'download'. */
   appUpdates?: AppUpdateMode;
+  /** Update the AI tools by themselves when nothing runs on them (updates.ts). Missing means on. */
+  toolUpdates?: boolean;
   /** Experimental: My browser, a Chrome on this Mac with your sign-ins that crew can use (mac-browser.ts). */
   myBrowser?: boolean;
   /** Which browser My browser uses, by bundle id ("com.brave.Browser"). Missing means the first one found. */
@@ -1619,14 +1589,14 @@ export interface NotifyPrefs {
 
 /**
  * How Surfers updates itself. auto: downloads and installs when you quit, then says "Updated" once.
- * ask: a dot on the gear when one is out, nothing downloads until you press Update.
- * download: downloads in the background, then the gear's dot offers Restart now (or it installs when you quit).
+ * ask: the update card when one is out, nothing downloads until you press Update.
+ * download: downloads in the background, then the update card offers Restart (or it installs when you quit).
  */
 export type AppUpdateMode = 'auto' | 'ask' | 'download';
 
 export const APP_UPDATE_MODES: { id: AppUpdateMode; label: string; line: string }[] = [
   { id: 'auto', label: 'Auto', line: 'Downloads updates and installs them when you quit. You’ll see “Updated” once.' },
-  { id: 'ask', label: 'Ask', line: 'A dot on the gear when an update is out. Nothing downloads until you say.' },
+  { id: 'ask', label: 'Ask', line: 'A card above your name when an update is out. Nothing downloads until you say.' },
   { id: 'download', label: 'Download first', line: 'Downloads updates in the background, then asks you to restart.' },
 ];
 
@@ -1657,36 +1627,12 @@ export interface AppUpdateState {
   checkedAt?: number;
   /** You pressed Update or Restart now (or Check now): errors and progress show on the card. */
   asked?: boolean;
-  /** The version Later was pressed on: no dot for it. */
+  /** The version Later was pressed on: no card for it. */
   dismissed?: string;
   /** The version that ran last time, to notice an update happened. */
   lastRun?: string;
   /** This launch is a newer version than the last one: says "Updated" once. */
   updated?: { from: string; to: string; seen?: boolean };
-}
-
-export type AppUpdateCard =
-  | { kind: 'offer'; version: string; current?: string }
-  | { kind: 'downloading'; version: string; progress?: number }
-  | { kind: 'ready'; version: string }
-  | { kind: 'installing'; version?: string }
-  | { kind: 'error'; error: string };
-
-/** The gear's dot for Surfers itself: an update waits for you (Ask: out; Download first: downloaded), not put off with Later. */
-export function appUpdateDot(u: AppUpdateState | undefined, mode: AppUpdateMode): boolean {
-  if (!u?.shell || !u.version || mode === 'auto' || u.dismissed === u.version) return false;
-  return mode === 'ask' ? u.state === 'available' : u.state === 'ready';
-}
-
-/** What the gear's Surfers card shows now, or null. Progress and errors only once you asked for the update. */
-export function appUpdateCard(u: AppUpdateState | undefined, mode: AppUpdateMode): AppUpdateCard | null {
-  if (!u?.shell) return null;
-  if (u.state === 'installing') return { kind: 'installing', version: u.version };
-  if (u.asked && u.state === 'error') return { kind: 'error', error: u.error || 'The update didn’t finish.' };
-  if (u.asked && u.state === 'downloading' && u.version) return { kind: 'downloading', version: u.version, progress: u.progress };
-  if (u.state === 'ready' && u.version && mode !== 'auto') return { kind: 'ready', version: u.version };
-  if (u.state === 'available' && u.version) return { kind: 'offer', version: u.version, current: u.current };
-  return null;
 }
 
 /**

@@ -51,6 +51,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/agents\/[\w-]+\/models$/],
   // Sign in again after a sign-in expired: the phone only starts it; it opens on the Mac (Terminal or browser).
   ['POST', /^\/api\/agents\/[\w-]+\/sign-in-again$/],
+  // The update card: its buttons. The computer does the updating.
+  ['POST', /^\/api\/updates\/(install|later|undo-later|close)$/],
   // Avatars: the faces on offer.
   ['GET', /^\/api\/avatars$/],
   // Projects and bots: make, change, stop, delete, talk to.

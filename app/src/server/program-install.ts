@@ -119,6 +119,23 @@ export class ProgramInstalls {
     }
   }
 
+  /** The versions of the app's own copies. */
+  ownAgyVersion(): string | undefined {
+    try {
+      return this.ownAgy() && fs.readFileSync(path.join(this.agyRoot, 'version'), 'utf8').trim();
+    } catch {
+      return undefined;
+    }
+  }
+
+  ownGeminiVersion(): string | undefined {
+    try {
+      return fs.readdirSync(this.root).filter((d) => /^\d/.test(d) && fs.existsSync(path.join(this.root, d, 'package', 'bundle', 'gemini.js'))).sort(byVersion).pop();
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Which system's build to get: this one's, unless a test names another. */
   private get os(): string {
     return this.o.os || process.platform;

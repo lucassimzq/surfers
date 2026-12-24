@@ -68,11 +68,16 @@ struct BlockCard: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 NeedsDot()
-                Text(block.why == "off" ? "\(name) isn't connected" : block.why == "error" ? "\(name) stopped" : "\(name) hit its usage limit").font(.callout.weight(.semibold))
+                Text(tooOld ? "\(name) needs an update" : block.why == "off" ? "\(name) isn't connected" : block.why == "error" ? "\(name) stopped" : "\(name) hit its usage limit").font(.callout.weight(.semibold))
             }
             Text(detail(name, project)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             if let project {
-                if block.why == "error" {
+                if tooOld {
+                    // Gone once it's updating: the message sends by itself after that.
+                    if let card = store.live.updateCard, card.tone == "need", card.agent == block.agent {
+                        UpdateButton(label: "Update").buttonStyle(InkButton(wide: true))
+                    }
+                } else if block.why == "error" {
                     Button("Try again") { Task { @MainActor in await store.retry(project: project) } }
                         .buttonStyle(InkButton(wide: true))
                 }
@@ -106,8 +111,12 @@ struct BlockCard: View {
         return reqs.count == 1 ? ("The request from \u{201C}\(reqs[0].title)\u{201D} is saved", "it") : ("\(reqs.count) requests from tasks are saved", "them")
     }
 
+    /// The AI's program on the Mac is too old to run: updating it is the way out, not trying again.
+    private var tooOld: Bool { block.update == true }
+
     private func detail(_ name: String, _ project: Project?) -> String {
         let (what, it) = saved
+        if tooOld { return "The version on your \(Desktop.word) stopped working. \(what) and sends by itself after the update." }
         if block.why == "off" {
             return "This crew member runs on \(name), which isn't set up on your \(Desktop.word). \(what) and sends as soon as an AI is ready."
         }

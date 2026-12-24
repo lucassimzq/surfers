@@ -6,7 +6,11 @@ import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { AppUpdateWatch, type ShellOp } from '../src/server/app-update';
 import { Store } from '../src/server/store';
-import { appUpdateCard, appUpdateDot, appUpdateMode, type AppUpdateMode } from '../src/shared/types';
+import { appUpdateMode, type AppUpdateMode, type AppUpdateState } from '../src/shared/types';
+import { appOffered, updateCard } from '../src/shared/updates';
+
+const offered = (u: AppUpdateState, appUpdates: AppUpdateMode) => appOffered(u, { appUpdates });
+const card = (app: AppUpdateState, appUpdates: AppUpdateMode) => updateCard({ app, settings: { appUpdates }, now: 0, jobs: () => 0 });
 
 // Skipped on Windows for now: the update key lives in the Mac Keychain.
 const WIN = process.platform === 'win32';
@@ -29,44 +33,44 @@ describe('the update choice', () => {
 });
 
 describe('what happens when a newer version is out', () => {
-  it('Download first: downloads straight away, then the dot offers Restart now', () => {
+  it('Download first: downloads straight away, then the card offers Restart', () => {
     const { w, sent } = setup();
     w.check();
     expect(sent).toEqual(['check']);
     w.report({ state: 'available', version: '0.2.0', current: '0.1.0' });
     expect(sent).toEqual(['check', 'download']);
-    expect(appUpdateDot(w.state, 'download')).toBe(false);
+    expect(offered(w.state, 'download')).toBe(false);
     w.report({ state: 'downloading', version: '0.2.0', progress: 0.5 });
     // A background download shows no card of its own.
-    expect(appUpdateCard(w.state, 'download')).toBeNull();
+    expect(card(w.state, 'download')).toBeUndefined();
     w.report({ state: 'ready', version: '0.2.0' });
-    expect(appUpdateDot(w.state, 'download')).toBe(true);
-    expect(appUpdateCard(w.state, 'download')).toEqual({ kind: 'ready', version: '0.2.0' });
+    expect(offered(w.state, 'download')).toBe(true);
+    expect(card(w.state, 'download')).toMatchObject({ kind: 'offer', title: 'Surfers 0.2.0 is ready', act: 'Restart' });
     w.install();
     expect(sent.at(-1)).toBe('install');
   });
 
-  it('Ask: shows the dot and downloads nothing until Update', () => {
+  it('Ask: shows the card and downloads nothing until Update', () => {
     const { w, sent } = setup('ask');
     w.check();
     w.report({ state: 'available', version: '0.2.0', current: '0.1.0' });
     expect(sent).toEqual(['check']);
-    expect(appUpdateDot(w.state, 'ask')).toBe(true);
-    expect(appUpdateCard(w.state, 'ask')).toEqual({ kind: 'offer', version: '0.2.0', current: '0.1.0' });
+    expect(offered(w.state, 'ask')).toBe(true);
+    expect(card(w.state, 'ask')).toMatchObject({ kind: 'offer', title: 'Surfers 0.2.0 is out', act: 'Update' });
     w.install();
     expect(sent).toEqual(['check', 'install']);
     // Pressed Update: the download's progress shows on the card.
     w.report({ state: 'downloading', version: '0.2.0', progress: 0.4 });
-    expect(appUpdateCard(w.state, 'ask')).toEqual({ kind: 'downloading', version: '0.2.0', progress: 0.4 });
+    expect(card(w.state, 'ask')).toMatchObject({ kind: 'updating', progress: 40 });
   });
 
-  it('Auto: downloads, never shows a dot, and says Updated once after the next launch', () => {
+  it('Auto: downloads, never shows a card, and says Updated once after the next launch', () => {
     const { store, w, sent } = setup('auto');
     w.report({ state: 'available', version: '0.2.0' });
     w.report({ state: 'ready', version: '0.2.0' });
     expect(sent).toEqual(['download']);
-    expect(appUpdateDot(w.state, 'auto')).toBe(false);
-    expect(appUpdateCard(w.state, 'auto')).toBeNull();
+    expect(offered(w.state, 'auto')).toBe(false);
+    expect(card(w.state, 'auto')).toBeUndefined();
     // Quit installed it; the next launch runs 0.2.0.
     const next = setup('auto', '0.2.0', store).w;
     expect(next.state.updated).toEqual({ from: '0.1.0', to: '0.2.0' });
@@ -77,22 +81,23 @@ describe('what happens when a newer version is out', () => {
     expect(setup('auto', '0.2.0', store).w.state.updated?.seen).toBe(true);
   });
 
-  it('Later hides the dot for that version only', () => {
+  it('Later hides the card for that version only', () => {
     const { w } = setup('ask');
     w.report({ state: 'available', version: '0.2.0' });
     w.later('0.2.0');
-    expect(appUpdateDot(w.state, 'ask')).toBe(false);
+    expect(offered(w.state, 'ask')).toBe(false);
     w.report({ state: 'available', version: '0.3.0' });
-    expect(appUpdateDot(w.state, 'ask')).toBe(true);
+    expect(offered(w.state, 'ask')).toBe(true);
   });
 
   it('keeps background errors off the card, but shows them once you asked', () => {
     const { w } = setup();
+    w.report({ state: 'available', version: '0.2.0', current: '0.1.0' });
     w.report({ state: 'error', error: 'offline' });
-    expect(appUpdateCard(w.state, 'download')).toBeNull();
+    expect(card(w.state, 'download')).toBeUndefined();
     w.install();
     w.report({ state: 'error', error: 'offline' });
-    expect(appUpdateCard(w.state, 'download')).toEqual({ kind: 'error', error: 'offline' });
+    expect(card(w.state, 'download')).toMatchObject({ kind: 'failed', note: 'offline You’re still on 0.1.0.', act: 'Try again' });
   });
 
   it('switching from Ask fetches an update that was waiting', () => {
@@ -110,7 +115,7 @@ describe('outside the Mac app', () => {
     const w = new AppUpdateWatch(store, null, undefined);
     w.check();
     expect(w.state.shell).toBe(false);
-    expect(appUpdateCard(w.state, 'download')).toBeNull();
+    expect(card(w.state, 'download')).toBeUndefined();
     expect(w.install()).toEqual({ ok: false });
   });
 });
