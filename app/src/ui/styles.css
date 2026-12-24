@@ -153,13 +153,28 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 html.not-mac { --side-btn-x: 8px; }
 .side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; min-height: 0; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; user-select: none; }
 .rail-tabs { position: absolute; z-index: 2; left: var(--side-clear); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--raised); }
-.rail-btn { position: relative; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); display: flex; align-items: center; justify-content: center; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.rail-btn { position: relative; z-index: 1; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); display: flex; align-items: center; justify-content: center; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
 .rail-btn:hover { color: var(--ink); }
-.rail-btn[aria-pressed='true'] { background: var(--sel); color: var(--ink); }
+.rail-btn[aria-pressed='true'] { color: var(--ink); }
 .rail-btn:disabled { opacity: .45; pointer-events: none; }
-/* The picked half: the ground showing through in light, one tone up from the track in dark. */
-.side { --sel: var(--card); }
-@media (prefers-color-scheme: dark) { .side { --sel: var(--edge); } }
+/* The picked half: a drop of glass that slides from one icon to the other (liquid.ts plays the way there, this is where
+   it rests). One fill, a little lighter where the light comes in, with a hairline rim: white in light, one tone up from
+   the track in dark. It has no backdrop blur, which WebKit redraws all the time. The glint shows only on the way. */
+.side { --sel: var(--card); --sel-hi: var(--sel); --sel-lo: color-mix(in srgb, var(--sel) 96%, var(--ink)); --sel-rim: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 7%, transparent), 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent); --sel-glint: radial-gradient(60% 45% at 50% 100%, color-mix(in srgb, var(--ink) 13%, transparent), transparent); }
+@media (prefers-color-scheme: dark) {
+  .side { --sel: var(--edge); --sel-hi: color-mix(in srgb, var(--sel) 94%, var(--ink)); --sel-lo: color-mix(in srgb, var(--sel) 93%, var(--bg)); --sel-rim: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 7%, transparent), inset 0 .5px 0 color-mix(in srgb, var(--ink) 22%, transparent), 0 1px 2px color-mix(in srgb, var(--mask) 40%, transparent); --sel-glint: radial-gradient(60% 70% at 50% 0%, color-mix(in srgb, var(--ink) 30%, transparent), transparent), radial-gradient(50% 40% at 50% 100%, color-mix(in srgb, var(--ink) 14%, transparent), transparent); }
+}
+.rail-drop { position: absolute; left: 4px; top: 4px; width: 32px; height: 28px; border-radius: 999px; pointer-events: none; will-change: transform; background: linear-gradient(var(--sel-hi), var(--sel) 45%, var(--sel-lo)) var(--sel); box-shadow: var(--sel-rim); }
+.rail-tabs[data-space='projects'] .rail-drop { transform: translateX(34px); }
+.rail-drop.off { opacity: .45; }
+.rail-glint { position: absolute; inset: 0; border-radius: inherit; opacity: 0; background: var(--sel-glint); }
+/* Reduce transparency: a flat fill. The Mac's web view doesn't know the setting, so the window says it (glass.rs). */
+html.less-glass .rail-drop { background: var(--sel); box-shadow: none; }
+html.less-glass .rail-glint { display: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .rail-drop { background: var(--sel); box-shadow: none; }
+  .rail-glint { display: none; }
+}
 /* What waits in the space you aren't in: how much is new, or the yellow dot when something there only needs you. On the
    switch's outer corners, clear of both icons. */
 .rail-dot, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
@@ -1466,9 +1481,11 @@ button.set-li:hover { background: var(--hover); }
 }
 .prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .srow:active, .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
 .btn:not(:disabled):active, .pill:active, .linkbtn:active, .toast-undo:active { transform: scale(.97); transition-duration: 60ms; }
-.iconbtn:active, .rail-btn:active, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
+.iconbtn:active, .rail-btn:active > svg, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
 .ctx-menu button, .mact button, .toast-undo, button.ps-row { transition: transform var(--d1) var(--e-out); }
 .send { transition: transform var(--d1) var(--e-out), opacity var(--d2) var(--e-io); }
+/* Only the icon gives: the mark on the switch's corner stays still. */
+.rail-btn > svg { transition: transform var(--d1) var(--e-out); }
 
 /* Glide: one highlight per list that flows between items (see Glide in motion.tsx). */
 .glide { isolation: isolate; }

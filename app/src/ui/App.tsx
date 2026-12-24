@@ -24,6 +24,7 @@ import type { SettingsSection } from './settings';
 import { ComputerPane } from './pane';
 import { Head, SidePanel, panelPlace, panelTabs, type PanelTab } from './frame';
 import { closeArtifact, useOpenArtifact } from './artifact-window';
+import { useLiquid } from './liquid';
 import { D, EASE, reduced, useExiting, usePresence } from './motion';
 import { LatestList } from './latest-list';
 import { heldOrder, latestFirst } from '../shared/order';
@@ -664,6 +665,8 @@ export function App() {
   useLayoutEffect(() => {
     if (openSpace && openAt) setSpace(openSpace);
   }, [openSpace, openAt]);
+  const railRef = useRef<HTMLDivElement>(null);
+  useLiquid(railRef, SPACES.indexOf(space), !!snap);
   // And it remembers what was open in each space, for this account.
   const lastKey = activeRemoteId || 'local';
   useEffect(() => {
@@ -1572,7 +1575,10 @@ export function App() {
       {sideClosed && <UpdateButton ctx={ctx} />}
       <nav className="side" aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
         {/* Crews and Projects, in the top row right after the button. */}
-        <div className="rail-tabs" data-space={space} role="group" aria-label="Crews and Projects">
+        <div className="rail-tabs" ref={railRef} data-space={space} role="group" aria-label="Crews and Projects">
+          <span className={'rail-drop' + (remoteNotLive ? ' off' : '')} aria-hidden="true">
+            <span className="rail-glint" />
+          </span>
           {SPACES.map((s) => {
             const on = space === s;
             const mark = on ? null : spaceMark(s);
