@@ -36,6 +36,7 @@ export const E2E = {
   'local-models': { covers: ['ui/image-makers.tsx'] },
   'long-chat-scroll': { covers: ['ui/scrollbars.ts', 'ui/msg-index.ts'] },
   'md-artifact': { covers: ['ui/markdown.ts', 'ui/artifact.tsx', 'ui/file-viewer.tsx', 'ui/review-syntax*.ts', 'shared/syntax.ts'] },
+  'message-buttons': { covers: ['ui/message-keys.ts', 'ui/reply-format.ts'] },
   'my-browser': { covers: ['ui/pane.tsx', 'ui/screen-watch.ts', 'shared/my-browser.ts', 'server/mac-browser.ts'], needs: 'chrome' },
   'panel-perf': { covers: ['ui/frame.tsx', 'ui/scoped-ctx.ts'], alone: true },
   'pdf-artifact': { covers: ['ui/pdf-view.tsx', 'shared/pdf-zoom.ts'] },

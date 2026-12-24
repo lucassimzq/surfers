@@ -650,7 +650,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .pend-item:not(.is-img) .pend-x:hover { background: var(--hover); color: var(--ink); }
 .pend-x::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
 /* Files on a sent message. */
-.user-msg { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); margin: 4px 0; }
+.user-msg { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%), 100% - var(--lane)); margin: 4px 0; }
 .user-msg > .bubble { max-width: 100%; margin-top: 4px; }
 .sent-files { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .sent-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
@@ -1113,7 +1113,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .reply .answer strong { font-weight: inherit; }
 /* "These look strongest:" right before a list. */
 .reply .lead-label { font-size: 14px; font-weight: 600; color: var(--ink2); margin: 22px 0 8px; }
-.reply > .lead-label:first-child { margin-top: 0; }
+:is(.reply, .words) > .lead-label:first-child { margin-top: 0; }
 /* A risk the agent wants you to see. Not yellow: yellow means "needs you". */
 .reply .callout { margin: 4px 0 18px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--del) 9%, var(--bg)); }
 .reply .callout-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--del); margin-bottom: 4px; }
@@ -1127,9 +1127,8 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .reply .next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
 .reply .next button { min-height: var(--ctl-s); border: 0; background: var(--raised); color: var(--ink); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; transition: background var(--d1) var(--e-out); }
 .reply .next button:hover { background: var(--hover); }
-.reply > :first-child { margin-top: 0; }
+:is(.reply, .words) > :first-child { margin-top: 0; }
 .reply > :is(h1, h2, h3, h4):first-child { padding-top: 0; border-top: 0; }
-.reply > :has(+ .mact) { margin-bottom: 0; }
 .reply a { color: inherit; text-decoration: underline; text-decoration-color: var(--ink2); text-underline-offset: 2px; }
 .reply a:hover { text-decoration-color: currentColor; }
 .reply blockquote { margin: 0 0 16px; padding-left: 12px; border-left: 3px solid var(--line, var(--ink3)); color: var(--ink2); }
@@ -1206,21 +1205,34 @@ img, svg, a, button { -webkit-user-drag: none; }
 @media (max-width: 460px) { .confirm-keys { display: none; } }
 input.rename { font: inherit; font-weight: 600; color: var(--ink); background: var(--bg); border: 0; outline: 2px solid var(--focus); border-radius: 10px; padding: 0 4px; margin: -1px -5px; min-width: 0; flex: 1; }
 
-/* Copy and Quote under a message, on hover: one floating card, like a tooltip. It overlaps the message's bottom edge, so the pointer reaches it without crossing a gap, and floats over whatever is below. Nothing in the chat moves. */
-.reply, .bubble { position: relative; }
-/* The bar rides the message's top right corner, half over the edge. It used to hang below the message, on top of
-   whatever came next: an artifact's preview, the Next card's title. */
-.mact { position: absolute; top: -20px; display: flex; align-items: center; padding: 2px; background: var(--card); border-radius: 10px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink3) 22%, transparent), 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 14px rgba(0, 0, 0, 0.12); color: var(--ink2); opacity: 0; pointer-events: none; transition: opacity var(--d1) var(--e-out); z-index: 3; user-select: none; -webkit-user-select: none; white-space: normal; }
-.reply > .mact { right: 10px; }
-/* A reply is as wide as its widest bubble, so its corner (where the bar sits) is the bubbles' corner, not the column's. */
-.reply:has(> .ab):not(:has(> .ab.wide)) { width: fit-content; max-width: 100%; }
-.bubble > .mact { right: 10px; }
-.reply:hover > .mact, .bubble:hover > .mact, .mact:focus-within { opacity: 1; pointer-events: auto; }
-/* The bar only fades: it never moves as it shows, so hovering can't change the chat's scroll height. */
-.mact button { width: var(--ctl-s); height: var(--ctl-s); border: 0; border-radius: 999px; background: transparent; color: inherit; display: grid; place-items: center; }
-.mact button:hover { background: var(--raised); color: var(--ink); }
+/* Copy, Quote and … beside a message (owner's pick, 2026-12-24): right of a reply, left of your bubble, 8px off its edge.
+   Their room, --lane, is always kept, also while a reply is still being written, so nothing moves or wraps again when
+   they show: 8px and three S buttons, or 8px and … alone where the chat has less than 732px for messages. */
+.reply, .bubble, .words { position: relative; }
+.reply, .user-msg { --lane: calc(8px + 3 * var(--ctl-s)); }
+@container (max-width: 731px) {
+  .reply, .user-msg { --lane: calc(8px + var(--ctl-s)); }
+}
+/* A reply's bubbles, as wide as the widest one, so the buttons clear all of them. What hangs under them (jobs, next
+   steps) keeps the whole column. */
+.words { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: calc(100% - var(--lane)); }
+.words:has(> .ab.wide) { width: 100%; }
+.reply:has(> .ab):not(:has(> .ab.wide)) { width: fit-content; max-width: calc(100% - var(--lane)); }
+.reply.live-reply { max-width: calc(100% - var(--lane)); }
+.reply > .choose { max-width: calc(100% - var(--lane)); }
+/* The lane is as tall as the message and the buttons are sticky in it: level with the last line, or 36px above the
+   message box (clear of the fade) while that line is still further down. The top padding leaves a one-line message no
+   slack, so its buttons never shift as it scrolls in. */
+.mact { position: absolute; top: 0; bottom: 0; left: 100%; width: var(--lane); display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; padding: 6px 0 0 8px; white-space: normal; user-select: none; -webkit-user-select: none; }
+.mact.mine { left: auto; right: 100%; align-items: flex-end; padding: 4px 8px 0 0; }
+.mact-row { position: sticky; bottom: 36px; margin-bottom: 6px; display: flex; color: var(--ink3); opacity: 0; pointer-events: none; transition: opacity var(--d1) var(--e-out); }
+.mact.mine > .mact-row { flex-direction: row-reverse; margin-bottom: 4px; }
+.words:hover > .mact > .mact-row, .bubble:hover > .mact > .mact-row, .mact-row:has(:focus-visible), .mact-row:has([data-menu]) { opacity: 1; pointer-events: auto; }
+.mact button { flex: none; width: var(--ctl-s); height: var(--ctl-s); padding: 0; border: 0; border-radius: 999px; background: transparent; color: inherit; display: grid; place-items: center; }
+.mact button:hover, .mact button[data-menu] { background: var(--raised); color: var(--ink); }
+.mact button[data-menu]:not(:focus-visible) { outline: 0; }
 .mact button.ok { color: var(--add); }
-.mact .sep { width: 1px; height: 14px; margin: 0 1px; background: color-mix(in srgb, var(--ink3) 30%, transparent); }
+@container (max-width: 731px) { .mact button.mact-wide { display: none; } }
 /* Mac app: the app lays the real tab over this spot. */
 
 /* sandbox computers */
@@ -2176,9 +2188,9 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 /* Agent replies as bubbles on the left (reply-format.ts replyBubbles). Your messages stay in the ink bubble on the right. */
 .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .reply + .reply { margin-top: -8px; }
-.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--crew); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
-.reply > .ab:has(+ .ab) { border-bottom-left-radius: 10px; }
-.reply > .ab + .ab { border-top-left-radius: 10px; }
+:is(.reply, .words) > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--crew); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
+:is(.reply, .words) > .ab:has(+ .ab) { border-bottom-left-radius: 10px; }
+:is(.reply, .words) > .ab + .ab { border-top-left-radius: 10px; }
 .reply .ab p, .reply .ab ul, .reply .ab ol, .reply .ab blockquote { margin: 0 0 8px; }
 .reply .ab li { margin: 0 0 3px; }
 .reply .ab > :last-child { margin-bottom: 0; }
@@ -2189,11 +2201,11 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .reply .ab code, .reply .ab pre { background: var(--bg); }
 .reply .ab pre code { background: none; }
 .reply .ab pre { margin: 4px 0 8px; }
-.reply > .ab.wide { width: 100%; max-width: 100%; padding: 6px; }
+:is(.reply, .words) > .ab.wide { width: 100%; max-width: 100%; padding: 6px; }
 .reply .ab.wide pre { margin: 0; border-radius: 10px; }
 .reply .ab.wide .md-table { margin: 0; background: var(--bg); border-radius: 10px; padding: 0 12px; }
 .reply .ab.wide .md-table tr:last-child td { border-bottom: 0; }
-.reply > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--crew)); }
+:is(.reply, .words) > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--crew)); }
 .reply .ab.warn .callout { background: none; padding: 0; margin: 0; border-radius: 0; }
 .reply > .next { margin-top: 6px; }
 /* Options the agent offered (> [!CHOOSE]): a card of buttons under the reply. Tapping one sends it. */
@@ -2268,6 +2280,10 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .reply[data-msg].found { border-radius: 14px; }
 [data-msg].found { outline: 2px solid var(--ink3); outline-offset: 6px; }
 @media (prefers-reduced-motion: no-preference) { [data-msg].found { animation: msg-found 2.4s ease-out forwards; } }
+/* Round a reply's words, not the empty rest of the column. */
+.reply[data-msg].found:has(> .words) { outline: 0; animation: none; }
+.reply[data-msg].found > .words { border-radius: 14px; outline: 2px solid var(--ink3); outline-offset: 6px; }
+@media (prefers-reduced-motion: no-preference) { .reply[data-msg].found > .words { animation: msg-found 2.4s ease-out forwards; } }
 @keyframes msg-found { 0%, 55% { outline-color: var(--ink3); } 100% { outline-color: transparent; } }
 
 /* Search results with a second line: where a message was said, when, and the words around the match. */
@@ -2676,7 +2692,6 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .send.is-stop:hover { opacity: .88; }
 
 .user-msg > .waiting-line { padding-right: 4px; }
-.mact-time { font-size: 11px; color: var(--ink3); padding: 0 7px 0 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Jump-to-bottom button: centred above the dock when scrolled up. */
 .jump-down { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: var(--ctl-m); height: var(--ctl-m); padding: 0; border-radius: 50%; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); display: grid; place-items: center; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .24); z-index: 4; animation: jump-in var(--d2) var(--e-out); transition: background var(--d1), transform var(--d1), opacity var(--d1); }
@@ -3153,10 +3168,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* Same 24px sides as the main chat, so two panes side by side read evenly. */
 .g-panel:not(.task-panel) .dock { width: 100%; margin-left: 0; padding: 10px 24px 22px; }
 .g-text { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
-/* Your message in a thread: Copy and Quote on hover, like in a bot's chat. */
-.g-text { position: relative; }
-.g-text > .mact { left: 0; }
-.g-text:hover > .mact { opacity: 1; pointer-events: auto; }
 .g-body > .sent-files { margin: 4px 0; align-items: flex-start; }
 .g-post-body > .sent-files { margin: 0 0 2px; align-items: flex-end; }
 .g-prs { display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
@@ -3212,8 +3223,8 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-threadcol { gap: 14px; }
 .g-msg { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
 .g-msg.grouped { margin-top: -10px; }
-.g-msg.grouped .g-reply > .ab:first-child { border-top-left-radius: 10px; }
-.g-msg:has(+ .g-msg.grouped) .g-reply > .ab:last-of-type { border-bottom-left-radius: 10px; }
+.g-msg.grouped :is(.g-reply, .g-reply > .words) > .ab:first-child { border-top-left-radius: 10px; }
+.g-msg:has(+ .g-msg.grouped) :is(.g-reply, .g-reply > .words) > .ab:last-of-type { border-bottom-left-radius: 10px; }
 .g-who { flex: none; width: 28px; padding-top: 2px; display: flex; justify-content: center; }
 .g-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 /* A thread's names, replies and Next cards read as in a task's feed (.feed .reply, .reply .choose). */
@@ -3251,7 +3262,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-switch b { font-weight: 600; color: var(--ink2); }
 .model-tag { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .model-tag .ag-mark { width: 13px; height: 13px; }
-.g-reply { max-width: var(--text-w); }
+.g-reply { max-width: calc(var(--text-w) + var(--lane)); }
 .g-needs { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--sigsoft); color: var(--sigink); max-width: 560px; overflow-wrap: anywhere; }
 .g-needs b { font-weight: 600; }
 .g-live-line { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink2); min-height: 28px; }

@@ -2,10 +2,10 @@ import { FLOATS_CLOSE, closeFloats } from './backdrop';
 import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
-import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
+import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, wordsBox, replyMarks, type Choice, type ChoiceState } from './reply-format';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { D, EASE, reduced } from './motion';
-import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, quoteInReply } from './menu';
+import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, type MenuItem } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { keepPreview } from './sent-previews';
 import { RichBox, type MentionKey, type MentionQuery, type MentionTag, type RichBoxHandle } from './editor';
@@ -458,6 +458,8 @@ type TextProps = {
   breaks?: boolean;
   /** An agent reply: answer line, list labels, warning boxes, "Not checked" marks (reply-format.ts). */
   reply?: boolean;
+  /** A reply's own buttons (MessageActions), drawn beside its words. */
+  actions?: ReactNode;
   /** Where this reply's choice card stands (choiceState). Left out, the card shows but can't be tapped. */
   choice?: ChoiceState;
   /** What an option tapped on an open choice card sends, as if typed (tap.tsx). */
@@ -482,10 +484,12 @@ type Tag<T extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[T] & { n
 const MD_PLAIN = [remarkGfm];
 const MD_BREAKS = [remarkGfm, remarkBreaks];
 const MD_REPLY = [remarkGfm, replyMarks, replyBubbles];
+const MD_SAID = [...MD_REPLY, wordsBox];
 
 // A reply's bubble (replyBubbles): right-click copies just this part, or the whole reply.
 function MdDiv({ node: _n, className, children, ...rest }: Tag<'div'>) {
-  const { reply, text } = useContext(TextCtx);
+  const { reply, text, actions } = useContext(TextCtx);
+  if (actions && className === 'words') return <div className="words">{children}{actions}</div>;
   if (!reply || typeof className !== 'string' || className.split(' ')[0] !== 'ab') return <div className={className} {...rest}>{children}</div>;
   return (
     <div
@@ -674,7 +678,7 @@ const MD_PARTS = { div: MdDiv, nav: MdNav, a: MdLink, pre: MdPre, table: MdTable
 /** One remark plugin list per set of group names, kept, so the same names don't parse every message again. */
 const MD_MENTIONS = new Map<string, unknown[]>();
 function withMentions(base: unknown[], names: string[]): unknown[] {
-  const key = (base === MD_REPLY ? 'r' : base === MD_BREAKS ? 'b' : 'p') + '\n' + names.join('\n');
+  const key = (base === MD_REPLY ? 'r' : base === MD_SAID ? 's' : base === MD_BREAKS ? 'b' : 'p') + '\n' + names.join('\n');
   let list = MD_MENTIONS.get(key);
   if (!list) MD_MENTIONS.set(key, (list = [...base, mentionMarks(names)]));
   return list;
@@ -683,16 +687,17 @@ function withMentions(base: unknown[], names: string[]): unknown[] {
 export function Text(props: TextProps) {
   const { text, breaks, reply, mentions, doc } = props;
   const names = mentions?.join('\n') || '';
+  const said = !!props.actions;
   // Re-parse Markdown only when the text or its mode changes; interactive props (links, choices, PR dots) flow via TextCtx.
   const body = useMemo(() => {
-    const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
+    const base = breaks ? MD_BREAKS : reply ? (said ? MD_SAID : MD_REPLY) : MD_PLAIN;
     return (
       <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={doc ? docUrlTransform : markdownUrlTransform}>
         {text}
       </Markdown>
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, breaks, reply, names, doc]);
+  }, [text, breaks, reply, said, names, doc]);
   // A reply with several choice cards: the picks so far, one per card, until you send them together.
   const [picks, setPicks] = useState<{ text: string; by: (string | undefined)[] }>({ text, by: [] });
   const by = picks.text === text ? picks.by : [];
@@ -1470,41 +1475,48 @@ export function Composer({
   );
 }
 
-/** Copy and Quote in one floating card, over the bottom edge of a chat message when you hover it. Not tab stops (Tab goes
- * straight to the message box); right-click on the message has the same actions. In developer mode a recorded turn's last reply also gets Inspect. Replies also show their sent time here on hover. */
 /** Reply in thread (your message) or Move to a thread (a bot's reply) in a bot's chat. */
 export interface ThreadAction { label: string; run: () => void }
 
-export function MessageActions({ text, at, onInspect, thread }: { text: string; at?: number; onInspect?: () => void; thread?: ThreadAction }) {
+/**
+ * Copy, Quote and … beside a message (owner's pick, 2026-12-24): left of your bubble (`mine`), right of a reply, level
+ * with its last line, in room that is always kept (--lane in styles.css), so nothing moves when they show. … has the
+ * time and everything else; where the chat is narrow it is the only button, so it has Copy and Quote too.
+ * Not Tab stops: Shift+Tab in the message box goes to them, and the arrow keys move between them (message-keys.ts).
+ */
+export function MessageActions({ text, at, mine, onInspect, thread }: { text: string; at?: number; mine?: boolean; onInspect?: () => void; thread?: ThreadAction }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const t = window.setTimeout(() => setCopied(false), 1400);
     return () => clearTimeout(t);
   }, [copied]);
+  const more = (el: HTMLElement) => {
+    const items: MenuItem[] = [
+      ...(at !== undefined ? [{ head: stampLabel(at) }] : []),
+      { label: 'Copy', run: () => void copyToast(plainReply(text)) },
+      { label: 'Quote in reply', run: () => quoteInReply(plainReply(text), el) },
+      ...(thread || onInspect ? ['-' as const] : []),
+      ...(thread ? [{ label: thread.label, run: thread.run }] : []),
+      ...(onInspect ? [{ label: 'Inspect requests', run: onInspect }] : []),
+    ];
+    if (mine) return openMenuUnder(el, items);
+    const r = el.getBoundingClientRect();
+    openMenu(r.left, r.bottom + 6, items, el);
+  };
   return (
-    <span className="mact">
-      <button type="button" tabIndex={-1} aria-label={copied ? 'Copied' : 'Copy'} data-tip={copied ? 'Copied' : 'Copy'} className={copied ? 'ok' : undefined} onClick={() => void copyText(plainReply(text)).then(setCopied)}>
-        <Icon name={copied ? 'check' : 'copy'} size={16} sw={copied ? 1.8 : 1.5} />
-      </button>
-      <span className="sep" aria-hidden="true" />
-      <button type="button" tabIndex={-1} aria-label="Quote in reply" data-tip="Quote in reply" onClick={(e) => quoteInReply(plainReply(text), e.currentTarget)}>
-        <Icon name="quote" size={16} />
-      </button>
-      {thread && <span className="sep" aria-hidden="true" />}
-      {thread && (
-        <button type="button" tabIndex={-1} aria-label={thread.label} data-tip={thread.label} data-thread-action onClick={thread.run}>
-          <Icon name="chat" size={16} />
+    <span className={'mact' + (mine ? ' mine' : '')}>
+      <span className="mact-row" role="group" aria-label="Message actions">
+        <button type="button" tabIndex={-1} aria-label={copied ? 'Copied' : 'Copy'} data-tip={copied ? 'Copied' : 'Copy'} className={'mact-wide' + (copied ? ' ok' : '')} onClick={() => void copyText(plainReply(text)).then(setCopied)}>
+          <Icon name={copied ? 'check' : 'copy'} size={16} sw={copied ? 1.8 : 1.5} />
         </button>
-      )}
-      {onInspect && <span className="sep" aria-hidden="true" />}
-      {onInspect && (
-        <button type="button" tabIndex={-1} aria-label="Inspect requests" data-tip="Inspect requests" onClick={onInspect}>
-          <Icon name="code" size={16} />
+        <button type="button" tabIndex={-1} aria-label="Quote in reply" data-tip="Quote in reply" className="mact-wide" onClick={(e) => quoteInReply(plainReply(text), e.currentTarget)}>
+          <Icon name="quote" size={16} />
         </button>
-      )}
-      {at !== undefined && <span className="sep" aria-hidden="true" />}
-      {at !== undefined && <span className="mact-time" title={stampLabel(at)}>{messageTime(at)}</span>}
+        <button type="button" tabIndex={-1} aria-label="Message menu" data-tip="More" aria-haspopup="menu" aria-expanded="false" onClick={(e) => more(e.currentTarget)}>
+          <Icon name="more" size={16} />
+        </button>
+      </span>
     </span>
   );
 }

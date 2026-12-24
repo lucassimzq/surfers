@@ -5,6 +5,7 @@ import { App } from './App';
 import './styles.css';
 import { watchScrolling } from './scrollbars';
 import { watchTooltips } from './tooltip';
+import { watchMessageKeys } from './message-keys';
 import { guardDrops } from './attach';
 import { isMac } from './platform';
 import { startTheme } from './theme';
@@ -14,6 +15,7 @@ if (!isMac) document.documentElement.classList.add('not-mac');
 startTheme();
 watchScrolling();
 watchTooltips();
+watchMessageKeys();
 guardDrops();
 
 createRoot(document.getElementById('root')!).render(
