@@ -30,9 +30,10 @@ final class PrLinkTests: XCTestCase {
         XCTAssertFalse(open.fresh(ageMs: PrCard.keepMs, tracked: nil))
         XCTAssertFalse(open.fresh(ageMs: 0, tracked: .merged))
         XCTAssertTrue(merged.fresh(ageMs: PrCard.keepMs * 1000, tracked: .open))
-        let day = 86_400_000.0
-        XCTAssertEqual([0, 12 * 60_000, day / 8, day * 1.3, day * 3, day * 40, day * 70, day * 400].map { PrCard.age(0, now: $0) },
-                       ["just now", "12 min ago", "3 h ago", "yesterday", "3 days ago", "last month", "2 months ago", "last year"])
+        // Typed on its own line: older Xcodes can't work out a list that mixes whole numbers and Doubles.
+        let days: [Double] = [0, 12.0 / 1440.0, 0.125, 1.3, 3, 40, 70, 400]
+        let ages: [String] = days.map { (d: Double) -> String in PrCard.age(0, now: d * 86_400_000) }
+        XCTAssertEqual(ages, ["just now", "12 min ago", "3 h ago", "yesterday", "3 days ago", "last month", "2 months ago", "last year"])
     }
 
     func testColourStartsGreenAndMergedIsFinal() throws {
