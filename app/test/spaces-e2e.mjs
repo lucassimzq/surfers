@@ -126,7 +126,7 @@ try {
   assert.equal(btns.length, 2);
   for (const b of btns) (near(b.w, 32, 'switch button width'), near(b.h, 28, 'switch button height'), near(b.cy, 26, 'switch button on the top line'));
   near(btns[0].l - track.l, 4, 'first button 4px in'); near(track.r - btns[1].r, 4, 'last button 4px in'); near(btns[1].l - btns[0].r, 2, 'buttons 2px apart');
-  assert.equal(await bg('.rail-btn[data-space="crews"]'), await token('--sel'), 'the list you are in is filled');
+  assert.equal(await bg('.rail-drop'), await token('--sel'), 'the list you are in is filled');
   const plus = await box('.side-bar .iconbtn[aria-label="New"]');
   const search = await box('.side-bar .iconbtn[aria-label="Search"]');
   near(plus.cy, 26, 'New is on the top line'); near(search.cy, 26, 'Search is on the top line');
@@ -337,6 +337,84 @@ try {
     assert.deepEqual(bad.map((m) => `${m.what} dx ${m.dx?.toFixed(2)} dy ${m.dy?.toFixed(2)}`), [], `every sidebar icon is centred (${scheme})`);
   }
   await page.emulateMedia({ colorScheme: 'light' });
+
+  // ---- The drop of glass behind the picked half: it slides over on any change, turns back midway, and rests exactly
+  //      behind the icon. The list changes at once. ----
+  await page.addInitScript(() => {
+    window.__slides = 0;
+    const play = Element.prototype.animate;
+    Element.prototype.animate = function (...a) { if (this.classList.contains('rail-drop')) window.__slides++; return play.apply(this, a); };
+  });
+  const slides = () => page.evaluate(() => window.__slides);
+  const moving = () => page.locator('.rail-drop').evaluate((el) => el.getAnimations().length);
+  const rests = async (s) => {
+    await page.waitForFunction(() => !document.querySelector('.rail-drop').getAnimations().length);
+    const d = await box('.rail-drop'); const b = await box(`.rail-btn[data-space="${s}"]`); const i = await box(`.rail-btn[data-space="${s}"] > svg`);
+    for (const k of ['l', 'r', 't', 'b']) near(d[k], b[k], `the drop fills the ${s} half (${k})`, 0.01);
+    near(d.cx, i.cx, `the drop is centred behind the ${s} icon`, 0.01); near(d.cy, i.cy, `the drop is centred behind the ${s} icon`, 0.01);
+  };
+  for (const s of ['crews', 'projects']) {
+    await go(s);
+    await rests(s);
+    await page.reload();
+    await page.locator('.side .prow').first().waitFor();
+    await wait(400);
+    assert.equal(await title(), s === 'crews' ? 'Crews' : 'Projects');
+    assert.equal(await slides(), 0, `nothing slides on launch (${s})`);
+    await rests(s);
+  }
+  // Clicked: the list is the other one in the same frame, with the drop still on its way. Clicked again halfway, it
+  // carries on from where it is.
+  const turn = await page.evaluate(async () => {
+    const btn = (s) => document.querySelector(`.rail-btn[data-space="${s}"]`);
+    const drop = document.querySelector('.rail-drop');
+    const now = () => { const m = new DOMMatrix(getComputedStyle(drop).transform); return { x: m.e, w: m.a, h: m.d }; };
+    btn('crews').click();
+    await new Promise((r) => requestAnimationFrame(r));
+    const title = document.querySelector('nav.side').getAttribute('aria-label');
+    const a = drop.getAnimations()[0];
+    a.pause(); a.currentTime = 110;
+    const before = now();
+    btn('projects').click();
+    await new Promise((r) => queueMicrotask(r));
+    const b = drop.getAnimations()[0];
+    b.pause(); b.currentTime = 0;
+    const after = now();
+    b.play();
+    return { title, before, after, fresh: a !== b };
+  });
+  assert.equal(turn.title, 'Crews', 'the list changes at once');
+  assert.ok(turn.fresh, 'the second click plays a new slide');
+  assert.ok(turn.before.x > 4 && turn.before.x < 30 && turn.before.w > 1.1 && turn.before.h < 1, `halfway it is stretched: ${JSON.stringify(turn.before)}`);
+  for (const k of ['x', 'w', 'h']) near(turn.after[k], turn.before[k], `it turns back from where it is (${k})`, 0.05);
+  await rests('projects');
+  // From elsewhere: a crew opened with ⌘K.
+  const n = await slides();
+  await page.keyboard.press(`${MOD}+k`);
+  await page.keyboard.type('Spending');
+  await page.keyboard.press('Enter');
+  await page.getByRole('textbox', { name: 'Message Spending Tracker' }).waitFor();
+  assert.equal(await slides(), n + 1, 'it slides when something else changes the list');
+  await rests('crews');
+  // Pressing gives the icon a push, never the mark on the corner.
+  const mark0 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-need');
+  await rail('projects').hover(); await page.mouse.down(); await wait(200);
+  const mark1 = await box('.rail-btn[data-space="projects"] .rail-nb, .rail-btn[data-space="projects"] .rail-need');
+  near(mark1.cx, mark0.cx, 'the mark stays still while pressed', 0.01); near(mark1.w, mark0.w, 'the mark keeps its size while pressed', 0.01);
+  await page.mouse.up(); await away();
+  await rests('projects');
+  // Reduce motion: straight there. Reduce transparency: a flat fill.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const m = await slides();
+  await rail('crews').click();
+  assert.equal(await moving(), 0, 'no slide with Reduce motion');
+  assert.equal(await slides(), m);
+  await rests('crews');
+  await page.emulateMedia({ reducedMotion: null });
+  await page.evaluate(() => document.documentElement.classList.add('less-glass'));
+  assert.deepEqual(await page.locator('.rail-drop').evaluate((el) => { const c = getComputedStyle(el); return [c.backgroundImage, c.boxShadow, getComputedStyle(el.firstElementChild).display]; }), ['none', 'none', 'none'], 'flat with Reduce transparency');
+  await page.evaluate(() => document.documentElement.classList.remove('less-glass'));
+  await go('projects');
 
   // ---- ⌘\ closes the sidebar and opens it again as it was. ----
   await page.keyboard.press(`${MOD}+\\`);
