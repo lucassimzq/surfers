@@ -1,3 +1,5 @@
+import type { AppSent } from '../shared/types';
+import { steers } from '../shared/app-sent';
 import { chooseQuestion } from '../shared/reply-text';
 
 /**
@@ -248,12 +250,12 @@ export function answerFor(questions: string[], index: number, answer: string): s
  *   'closed'    a newer reply has its own card, which is the one to answer. Never tappable.
  */
 export type ChoiceState = { kind: 'open' } | { kind: 'answered'; answer: string } | { kind: 'closed' };
-export function choiceState(msgs: { id: string; role: string; text: string; progress?: true }[], replyId: string): ChoiceState {
+export function choiceState(msgs: { id: string; role: string; text: string; progress?: true; app?: AppSent }[], replyId: string): ChoiceState {
   const at = msgs.findIndex((m) => m.id === replyId);
   if (at < 0) return { kind: 'closed' };
   const after = msgs.slice(at + 1);
-  const answer = after.find((m) => m.role === 'user');
-  if (answer) return { kind: 'answered', answer: answer.text };
+  const answer = after.find(steers);
+  if (answer) return { kind: 'answered', answer: answer.app?.words ?? answer.text };
   return after.some((m) => m.role === 'assistant' && !m.progress && chooseQuestion(m.text) !== null) ? { kind: 'closed' } : { kind: 'open' };
 }
 

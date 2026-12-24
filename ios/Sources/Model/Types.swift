@@ -639,7 +639,7 @@ enum NextCard {
             return Place(replyId: nil, answered: false)
         }
         let after = messages[messages.index(after: i)...]
-        return Place(replyId: messages[i].id, answered: after.contains { $0.role == "user" })
+        return Place(replyId: messages[i].id, answered: after.contains { $0.steers })
     }
 }
 
@@ -800,6 +800,10 @@ struct MessageFields: Decodable, Hashable {
     /// For role "assistant" in a bot's own chat: the bot telling you its work is done or waits on you, written by the
     /// Mac (CrewChat). Unread only in a plain chat (Unread); elsewhere the task's own state counts it. Missing on older Macs.
     @Lenient var news: CrewNews? = nil
+    /// For role "system": the app sent this to the agent, not you (AppSent). Missing on older Macs.
+    @Lenient var app: AppSent? = nil
+    /// For role "user": you scheduled it. Missing on older Macs.
+    @Lenient var scheduled: ScheduledFor? = nil
     let at: Double
 }
 
@@ -834,7 +838,7 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
         init(_ f: MessageFields) {
             self.f = f
             note = f.role == "assistant" && f.progress == true && !ProgressNotes.neverFolds(f.text)
-            if f.role == "user" || f.role == "assistant" {
+            if f.role == "user" || f.role == "assistant" || f.app?.words != nil {
                 var h = Hasher()
                 h.combine(f.id); h.combine(f.text.utf8.count); h.combine(f.progress); h.combine(f.taskId); h.combine(f.projectId)
                 searchKey = h.finalize()
@@ -916,6 +920,8 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var switched: ModelSwitch? { box.f.switched }
     var fromTask: FromTask? { box.f.fromTask }
     var news: CrewNews? { box.f.news }
+    var app: AppSent? { box.f.app }
+    var scheduled: ScheduledFor? { box.f.scheduled }
     var at: Double { box.f.at }
 }
 
@@ -1125,6 +1131,8 @@ struct QueuedPrompt: Decodable, Identifiable, Hashable {
     var paused: Bool?
     /// The key it was sent with: a tapped offer's, so the offer isn't shown again while it waits here.
     var idempotencyKey: String?
+    /// The app or an agent put it there, not you. Missing on older Macs.
+    @Lenient var app: AppSent? = nil
     let createdAt: Double
 }
 

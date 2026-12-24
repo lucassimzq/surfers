@@ -93,7 +93,7 @@ enum ChoiceCards {
         // doesn't have took most of that time.
         guard m.role == "assistant", m.progress != true, asks(m.text), let at = msgs.firstIndex(where: { $0.id == m.id }) else { return false }
         return !msgs[(at + 1)...].contains { x in
-            x.role == "user" || (x.role == "assistant" && x.progress != true && same(x) && asks(x.text))
+            x.steers || (x.role == "assistant" && x.progress != true && same(x) && asks(x.text))
         }
     }
 
@@ -118,7 +118,7 @@ enum ChoiceCards {
         // The newest card, unless you wrote after it. Read from the end up to your last message: in a chat with no
         // card at all this used to look through the text of every reply, on every update.
         for m in msgs.reversed() {
-            if m.role == "user" { return nil }
+            if m.steers { return nil }
             if m.role == "assistant", m.progress != true, asks(m.text) { return m.id }
         }
         return nil

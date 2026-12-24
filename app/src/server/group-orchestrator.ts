@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type {
+import type { AppSent,
   AgentId,
   AgentModel,
   Effort,
@@ -26,6 +26,7 @@ import type { MainAgents } from './agents.js';
 import { attachmentNote, type Attachments } from './attachments.js';
 import type { DataStores } from './data-store.js';
 import type { ToolSpec, TurnRequest, TurnResult } from './engine.js';
+import { shownText, type SendOpts } from './queue-manager.js';
 import { FILES_NOTE_RE, attachedTo, filesLine, filesNote } from './orchestrator-helpers.js';
 import { coordSystem } from './prompts.js';
 import type { Secrets } from './secrets.js';
@@ -58,7 +59,7 @@ export interface GroupHost {
   coordPick(model?: string, effort?: string): Promise<ModelPick | undefined>;
   runEngine(where: { projectId: string; taskId?: string }, req: TurnRequest): Promise<TurnResult>;
   setTaskModel(taskId: string, model?: string, effort?: Effort, agent?: AgentId): Task;
-  sendTask(taskId: string, text: string, from?: string, attachments?: unknown): void;
+  sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: SendOpts): void;
   startTask(p: Project, opts: { title: string; brief: string; threadId?: string; planItemId?: string; agent?: AgentId; model?: string; effort?: Effort }): Promise<Task>;
   stopTask(taskId: string): void;
   resolveTask(taskId: string): Promise<void>;
@@ -296,14 +297,16 @@ export class GroupOrchestrator {
     const files = this.h.files.share(g.id, bot.id, threadMessages(th, this.h.data.messages).flatMap((m) => (m.role === 'user' && m.attachments) || []));
     const plain = text.replace(FILES_NOTE_RE, '');
     const ask = (from ? `[from ${from.name} in the thread] ${plain}` : plain) + (note ? `\n\n(${note})` : '');
+    // Another bot asks, not you: a note in this one's own chat.
+    const app: AppSent | undefined = from ? { kind: 'note', from: from.name, words: plain } : undefined;
     const open = item ? undefined : threadTasks(th, this.h.data.tasks).filter((t) => t.projectId === bot.id).pop();
     if (open) {
       // A pick moves its open work, only when it comes from you (not another bot's ask) and differs.
       if (pick && !from && (pick.agent !== (open.agent || 'claude') || (pick.model && pick.model !== open.model) || (pick.effort && pick.effort !== open.effort)))
         this.h.setTaskModel(open.id, pick.model || undefined, pick.effort, pick.agent);
       // Waiting on the owner's answer: the ask waits behind it instead of being taken as the answer.
-      if (open.question || this.h.running(open)) this.h.enqueuePrompt({ projectId: open.projectId, taskId: open.id, text: ask, ...attachedTo(files), kind: 'next' });
-      else this.h.sendTask(open.id, ask, undefined, files);
+      if (open.question || this.h.running(open)) this.h.enqueuePrompt({ projectId: open.projectId, taskId: open.id, text: shownText(ask, app), ...(app ? { app, prompt: ask } : {}), ...attachedTo(files), kind: 'next' });
+      else this.h.sendTask(open.id, ask, undefined, files, { app });
       if (from) this.askedBy.set(open.id, [...(this.askedBy.get(open.id) || []), from.id]);
       return open;
     }
@@ -622,8 +625,9 @@ export class GroupOrchestrator {
         const theirs = threadTasks(th, this.h.data.tasks).filter((x) => x.projectId === id).pop();
         if (!theirs || theirs.status === 'done' || !bot) continue;
         const text = `[from ${bot.name} in the thread] ${said}`;
-        if (theirs.question || this.h.running(theirs)) this.h.enqueuePrompt({ projectId: theirs.projectId, taskId: theirs.id, text, kind: 'next' });
-        else this.h.sendTask(theirs.id, text);
+        const app: AppSent = { kind: 'note', from: bot.name, words: said };
+        if (theirs.question || this.h.running(theirs)) this.h.enqueuePrompt({ projectId: theirs.projectId, taskId: theirs.id, text: shownText(text, app), app, prompt: text, kind: 'next' });
+        else this.h.sendTask(theirs.id, text, undefined, undefined, { app });
       }
     }
   }

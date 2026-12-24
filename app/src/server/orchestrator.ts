@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import type { AccessKind, CardSent, CrewNews, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, RoutineGithubEvent, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
+import type { AccessKind, AppSent, JobReport, CardSent, CrewNews, DiffText, HostFile, PrDetails, RepoChanges, TaskChanges, Group, RoutineGithubEvent, Thread, AgentBlock, AgentId, AgentModel, BackgroundJob, CopySettingsView, CopyView, DataMutation, DataStoreSnapshot, Effort, Folder, MemoryChange, Message, ModelStamp, NextStep, Note, QueuedPrompt, RunHealth, SortedFile, HeldHandoff, Project, PullRequest, ReviewFile, CommitAsView, CommitPerson, ReviewView, Task, Question, Run, Worktree } from '../shared/types.js';
 import { RoutineManager } from './routines.js';
-import { QueueManager } from './queue-manager.js';
+import { QueueManager, sentAs, shownText, type SendOpts } from './queue-manager.js';
+import { JOB_TAIL_CHARS, JOB_TAIL_LINES, isSaid, jobLine, jobTime, saidBy, steers } from '../shared/app-sent.js';
 import { GroupOrchestrator } from './group-orchestrator.js';
 import { SkillLibrary } from './skills.js';
 import { DataStores, type MutateOutcome } from './data-store.js';
@@ -334,7 +335,7 @@ export class Orchestrator {
       coordPick: (m, e) => this.coordPick(m, e),
       runEngine: (where, req) => this.runEngine(where, req),
       setTaskModel: (id, m, e, a) => this.setTaskModel(id, m, e, a),
-      sendTask: (id, text, from, files) => this.sendTask(id, text, from, files),
+      sendTask: (id, text, from, files, opts) => this.sendTask(id, text, from, files, opts),
       startTask: (p, opts) => this.startTask(p, opts),
       stopTask: (id) => this.stopTask(id),
       resolveTask: (id) => this.resolveTask(id),
@@ -421,12 +422,12 @@ export class Orchestrator {
    * starts with the conversation so far, so it can carry on.
    */
   private recap(projectId: string, taskId: string | undefined, to: AgentId): string {
-    const msgs = this.data.messages.filter((m) => m.projectId === projectId && (m.taskId || undefined) === taskId && (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
+    const msgs = this.data.messages.filter((m) => m.projectId === projectId && (m.taskId || undefined) === taskId && isSaid(m) && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
     for (let i = msgs.length - 1; i >= 0 && lines.length < 30; i--) {
       const m = msgs[i];
-      const line = (m.role === 'user' ? 'Owner: ' : 'Agent: ') + m.text.trim().replace(/\s+/g, ' ').slice(0, 800);
+      const line = (m.role === 'assistant' ? 'Agent: ' : saidBy(m)) + m.text.trim().replace(/\s+/g, ' ').slice(0, 800);
       if (size + line.length > 12000) break;
       lines.unshift(line);
       size += line.length;
@@ -447,13 +448,13 @@ export class Orchestrator {
    */
   private async handover(t: Task, to: AgentId): Promise<string> {
     const full = t.handover === 'full';
-    const msgs = this.data.messages.filter((m) => m.taskId === t.id && (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
+    const msgs = this.data.messages.filter((m) => m.taskId === t.id && isSaid(m) && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
     for (let i = msgs.length - 1; i >= 0 && (full || lines.length < 30); i--) {
       const m = msgs[i];
       const text = m.text.trim();
-      const line = (m.role === 'user' ? 'Owner: ' : 'Agent: ') + (full ? text : text.replace(/\s+/g, ' ').slice(0, 800));
+      const line = (m.role === 'assistant' ? 'Agent: ' : saidBy(m)) + (full ? text : text.replace(/\s+/g, ' ').slice(0, 800));
       if (size + line.length > (full ? 600_000 : 12_000)) break;
       lines.unshift(line);
       size += line.length;
@@ -500,11 +501,11 @@ export class Orchestrator {
    * the conversation so far, shortened, plus its Fixed and left list, so a fresh session carries on.
    */
   private resumeRecap(t: Task): string {
-    const msgs = this.data.messages.filter((m) => m.taskId === t.id && (m.role === 'user' || m.role === 'assistant') && m.text?.trim());
+    const msgs = this.data.messages.filter((m) => m.taskId === t.id && isSaid(m) && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
     for (let i = msgs.length - 1; i >= 0 && lines.length < 20; i--) {
-      const line = (msgs[i].role === 'user' ? 'Owner: ' : 'You: ') + msgs[i].text.trim().replace(/\s+/g, ' ').slice(0, 500);
+      const line = (msgs[i].role === 'assistant' ? 'You: ' : saidBy(msgs[i])) + msgs[i].text.trim().replace(/\s+/g, ' ').slice(0, 500);
       if (size + line.length > 6000) break;
       lines.unshift(line);
       size += line.length;
@@ -549,9 +550,7 @@ export class Orchestrator {
     // A crew's question still waiting on an answer when the app quit gets none now.
     for (const m of this.data.messages) if (m.talk?.state === 'asking') m.talk = { ...m.talk, state: 'failed', doneAt: m.at };
     // Queued follow-ups left over from a previous launch stay visible in the tray, paused until you resume or send them.
-    for (const q of this.data.queued || []) {
-      if (q.kind === 'next' && !q.paused) q.paused = true;
-    }
+    this.queues.pauseLeftovers();
   }
 
   /** Per-bot/project lightweight JSON data stores backing live artifacts (window.surfers.data). */
@@ -941,7 +940,7 @@ export class Orchestrator {
 
   // ---------- lead ----------
 
-  sendLead(projectId: string, text: string, attachments?: unknown, opts?: { mode?: 'queue' | 'interrupt'; idempotencyKey?: string }): void {
+  sendLead(projectId: string, text: string, attachments?: unknown, opts?: SendOpts): void {
     const p = this.store.project(projectId);
     const files = this.files.resolve(p.id, attachments);
     if (!text.trim() && !files.length) throw new HttpError(400, 'Type a message first');
@@ -950,13 +949,13 @@ export class Orchestrator {
     if (p.hiddenFromSidebar) delete p.hiddenFromSidebar;
     if (this.leadRunning(p)) {
       if (opts?.mode === 'interrupt') {
-        this.interjectLead(p, text, files, opts.idempotencyKey);
+        this.interjectLead(p, text, files, opts.idempotencyKey, opts);
         return;
       }
-      this.enqueuePrompt({ projectId: p.id, text, ...attachedTo(files), kind: 'next', ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
+      this.enqueuePrompt({ projectId: p.id, text, ...attachedTo(files), kind: 'next', ...(opts?.app ? { app: opts.app } : {}), ...(opts?.scheduled ? { scheduled: opts.scheduled } : {}), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
       return;
     }
-    const msg = this.addMessage({ projectId, role: 'user', text, delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
+    const msg = this.addMessage({ projectId, ...sentAs(text, opts || {}), delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
     this.touch(p, text || files.map((f) => f.name).join(', '));
     this.queueLead(p, async () => {
       // Messages already waiting go first, together with this one, once the project's AI can take them.
@@ -988,7 +987,7 @@ export class Orchestrator {
   /** Your lead-chat messages kept because the project's AI couldn't take them yet, oldest first. */
   private waitingIn(projectId: string): Message[] {
     if (!this.mayHaveWaiting) return [];
-    return this.data.messages.filter((m) => m.projectId === projectId && !m.taskId && m.role === 'user' && m.waiting);
+    return this.data.messages.filter((m) => m.projectId === projectId && !m.taskId && (m.role === 'user' || m.app) && m.waiting);
   }
 
   /**
@@ -1126,7 +1125,7 @@ export class Orchestrator {
     // Build waiting projects in one O(M) pass instead of O(P*M) per-project filters every 3 seconds.
     const waitingByProject = new Set<string>();
     for (const m of this.data.messages) {
-      if (m.waiting && !m.taskId && m.role === 'user') waitingByProject.add(m.projectId);
+      if (m.waiting && !m.taskId && (m.role === 'user' || m.app)) waitingByProject.add(m.projectId);
     }
     let anyWaiting = waitingByProject.size > 0;
     for (const p of this.data.projects) {
@@ -1253,7 +1252,7 @@ export class Orchestrator {
       model: p.model,
       effort: p.effort,
       system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered[delivered.length - 1]?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
@@ -1357,7 +1356,7 @@ export class Orchestrator {
       this.addMessage({ projectId: p.id, role: 'system', text: 'Interjected mid-turn.' });
     } else if (signIn) {
       // Sign-in expired: your message waits, and the card offers Sign in, then Try again (never sent by itself).
-      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && (m.role === 'user' || m.app));
       if (last) {
         last.waiting = true;
         last.delivery = 'queued';
@@ -1365,7 +1364,7 @@ export class Orchestrator {
       this.block(p, { agent, why: 'signin' });
     } else if (limit) {
       // Out of plan usage: your message waits, and the chat offers your other AIs.
-      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && (m.role === 'user' || m.app));
       if (last) {
         last.waiting = true;
         last.delivery = 'queued';
@@ -1373,7 +1372,7 @@ export class Orchestrator {
       this.block(p, { agent, why: 'limit', resetAt: limit.resetAt || this.usage?.limited(agent) });
     } else if (res.error && !halted) {
       // Turn failed: keep the message so Try again or switching to another AI resends it cleanly.
-      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && m.role === 'user');
+      const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && (m.role === 'user' || m.app));
       if (last && !handoff) {
         last.waiting = true;
         last.delivery = 'queued';
@@ -1493,7 +1492,7 @@ export class Orchestrator {
           const h = this.handoffs.get(p.id);
           if (h?.task.id === t.id) h.sentBack = true;
           // Signed with the crew member's name, as the Mac shows it (older saved ones say "From the lead").
-          this.sendTask(t.id, a.text, 'From ' + p.name);
+          this.sendTask(t.id, a.text, p.name);
           // Sent back to the task that passed the request on: you're in that task, so the lead chat needs no card.
           if (h?.task.id !== t.id) this.sentCard(p, t, was === 'done' ? 'reopened' : 'sent', from);
           return was === 'done'
@@ -1668,6 +1667,7 @@ export class Orchestrator {
     const req = request.replace(/\s+/g, ' ').trim();
     if (!req) throw new Error('Say what the owner asked for in request.');
     // Started by the lead for a request another task passed on: passing it straight back would go round in circles.
+    // Notes saved before Message.app existed are your messages, with who wrote them in front.
     const fromCrew = (text: string) => /^From the lead:/.test(text) || text.startsWith(`From ${p.name}: `);
     if (t.handedFrom && !this.data.messages.some((m) => m.taskId === t.id && m.role === 'user' && !fromCrew(m.text)))
       return 'Not passed on: the lead started this task for exactly this kind of request, passed on by another task. Do it here with the folders you have, or ask the owner with ask_user if you are blocked.';
@@ -2090,6 +2090,8 @@ export class Orchestrator {
     if (computer?.egoTools) prompt = `[Ego Lite] Start the name of every new Task Space you open with "${spacePrefix(p.name)}", like "${spacePrefix(p.name)}Apply to Xero".\n\n` + prompt;
     const notes = new TurnNotes();
     const run = this.startRun({ projectId: t.projectId, taskId: t.id });
+    // The job reports this turn is about show in its activity row.
+    for (const m of delivered) if (m.app?.job) m.app.job.runId = this.runMessages.get(run);
     const agent: AgentId = t.agent || 'claude';
     const switched = !!t.sessionId && (t.sessionAgent || 'claude') !== agent;
     const by = this.stampOf(agent, t.model, t.effort);
@@ -2331,7 +2333,7 @@ export class Orchestrator {
     const end = all.indexOf(last);
     if (at < 0 || end < at || last.progress || chooseQuestion(last.text) !== null) return last;
     const mine = (m: Message) => m.projectId === card.projectId && m.taskId === card.taskId;
-    if (all.slice(at + 1, end).some((m) => mine(m) && (m.role === 'user' || m.role === 'form'))) return last;
+    if (all.slice(at + 1, end).some((m) => mine(m) && (steers(m) || m.role === 'form'))) return last;
     last.text = card.text.trimEnd() + '\n\n' + last.text.trimStart();
     all.splice(at, 1);
     this.store.changed();
@@ -2831,7 +2833,7 @@ export class Orchestrator {
         run: async (a) => {
           const j = this.jobs.get(String(a.job_id));
           if (!j || j.taskId !== t.id) return 'No such background job in this task.';
-          this.jobs.stop(j.id);
+          this.jobs.stop(j.id, 'agent');
           return `Stopping "${j.label}" (${j.id}).`;
         },
       },
@@ -2843,10 +2845,14 @@ export class Orchestrator {
     const t = this.data.tasks.find((x) => x.id === job.taskId);
     if (!t) return;
     const sec = Math.max(1, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 1000));
-    const dur = sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+    const dur = jobTime(sec * 1000);
     const outcome = job.status === 'done' ? 'passed' : job.status === 'stopped' ? 'stopped' : `failed (exit ${job.exitCode ?? '?'})`;
-    this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Background job finished: ${job.label} · ${outcome} in ${dur}.` });
+    const app = this.jobReport(job, job.status === 'done' ? 'passed' : job.status === 'stopped' ? 'stopped' : 'failed', sec * 1000);
     if (job.status === 'stopped' || t.status === 'done') {
+      const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
+      // The agent stopped it itself: that belongs to the turn it is in.
+      const live = job.stoppedBy === 'agent' ? this.data.messages.find((m) => m.taskId === t.id && m.run?.live) : undefined;
+      if (live) msg.app!.job!.runId = live.id;
       // If the user stopped the job and no other jobs are running, clear the "Waiting on ..." line.
       if (!this.jobs.runningFor(t.id).length && t.status === 'working' && !t.busy) {
         this.setQuestion(t, { kind: 'error', text: `You stopped "${job.label}".`, options: ['Continue'] });
@@ -2861,12 +2867,13 @@ export class Orchestrator {
       `[Background job "${job.label}" (${job.id}) finished: ${outcome} in ${dur}. Full log: ${job.logPath || '(none)'}]\n\n` +
       `Last lines of output:\n\`\`\`\n${tail || '(no output)'}\n\`\`\`\n\nCarry on from here.`;
     if (this.running(t)) {
-      this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: prompt, kind: 'next' });
+      this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: jobLine(app.job!), prompt, app, kind: 'next' });
     } else {
       t.question = undefined;
       t.status = 'working';
+      const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
       this.store.changed();
-      this.queueTurn(t, () => this.taskTurn(t, prompt));
+      this.queueTurn(t, () => this.taskTurn(t, prompt, [], [msg]));
     }
   }
 
@@ -2883,7 +2890,7 @@ export class Orchestrator {
         return m < 60 ? `${m} minutes` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
       };
       const said = why === 'late' ? `has run for ${mins(now - job.startedAt)}` : `has printed nothing for ${mins(now - (job.lastOutputAt || job.startedAt))}`;
-      this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Background job "${job.label}" ${said}. Asked the task to look at it.` });
+      const app = this.jobReport(job, 'running', now - job.startedAt);
       let tail = job.tail || '';
       try {
         tail = this.jobs.readLog(job.id, 40).text;
@@ -2893,8 +2900,55 @@ export class Orchestrator {
         `Last lines of output:\n\`\`\`\n${tail || '(no output)'}\n\`\`\`\n\n` +
         `Look at what it is waiting on. If it hangs or can never finish (it waits on something only the owner can do, say), stop it with stop_job and tell the owner what is needed. ` +
         `If it is fine, say in one short line what it waits on and end your turn: the app wakes you when it exits, and does not ask about this job again.`;
-      if (this.running(t) || this.turnsLeft.has(t.id)) this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: prompt, kind: 'next' });
-      else this.queueTurn(t, () => this.taskTurn(t, prompt));
+      if (this.running(t) || this.turnsLeft.has(t.id)) this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: jobLine(app.job!), prompt, app, kind: 'next' });
+      else {
+        const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
+        this.queueTurn(t, () => this.taskTurn(t, prompt, [], [msg]));
+      }
+    }
+  }
+
+  /** What a job's report shows in the chat. The agent gets the full one, in its prompt. */
+  private jobReport(job: BackgroundJob, state: JobReport['state'], ms: number): AppSent {
+    let tail = job.tail || '';
+    try {
+      tail = this.jobs.readLog(job.id, JOB_TAIL_LINES).text;
+    } catch {}
+    tail = tail.split('\n').slice(-JOB_TAIL_LINES).join('\n').slice(-JOB_TAIL_CHARS).trimEnd();
+    return {
+      kind: 'job',
+      job: {
+        id: job.id,
+        label: job.label,
+        state,
+        ms,
+        ...(typeof job.exitCode === 'number' && state === 'failed' ? { exitCode: job.exitCode } : {}),
+        ...(tail ? { tail } : {}),
+        ...(state === 'stopped' && job.stoppedBy !== 'agent' ? { byYou: true as const } : {}),
+      },
+    };
+  }
+
+  /**
+   * A job's output for its row: the newest lines from memory, or with `full` its log file (the last 1 MB). The file is
+   * there after a restart too, until its task is resolved and its scratch folder goes.
+   */
+  jobLog(id: string, lines: number, full: boolean): { job?: BackgroundJob; text: string } {
+    if (!full) return this.jobs.readLog(id, lines);
+    const job = this.jobs.get(id);
+    const taskId = job?.taskId || this.data.messages.find((m) => m.app?.job?.id === id)?.taskId;
+    if (!taskId) throw new HttpError(404, 'No such background job');
+    const file = path.join(this.scratch.dir(taskId), `${id}.log`);
+    if (!fs.existsSync(file)) throw new HttpError(404, 'This log is gone. Logs are cleared when the task is resolved.');
+    const max = 1024 * 1024;
+    const fd = fs.openSync(file, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, max));
+      fs.readSync(fd, buf, 0, buf.length, Math.max(0, size - max));
+      return { ...(job ? { job } : {}), text: buf.toString('utf8') };
+    } finally {
+      fs.closeSync(fd);
     }
   }
 
@@ -3179,14 +3233,15 @@ export class Orchestrator {
    * comes out of its words. Its idea is checked and kept beside them, so a chat never shows one the app didn't check.
    */
   private takeSteps(m: Omit<Message, 'id' | 'at'>): Omit<Message, 'id' | 'at'> {
-    if (m.role !== 'user' && m.role !== 'assistant') return m;
+    const asks = steers(m);
+    if (!asks && m.role !== 'assistant') return m;
     const t = m.taskId ? this.data.tasks.find((x) => x.id === m.taskId) : undefined;
     const chat = !m.taskId && !m.groupId && !m.threadId;
-    if (m.role === 'user') {
+    if (asks) {
       if (t) this.dropSteps(t);
     }
     if (chat) delete this.chatNext(m.projectId)?.next;
-    if (m.role === 'user') return m;
+    if (asks) return m;
     const { text, steps } = cutNext(m.text);
     if (!steps.length || !text) return m;
     if (t) t.nextIdea ??= this.ideaOf(t, steps);
@@ -3209,18 +3264,18 @@ export class Orchestrator {
 
   /** The brief or the owner said no pull request. */
   private noPr(t: Task): boolean {
-    return noPrWanted([t.brief, ...this.data.messages.filter((m) => m.taskId === t.id && m.role === 'user').map((m) => m.text)]);
+    return noPrWanted([t.brief, ...this.data.messages.filter((m) => m.taskId === t.id && steers(m)).map((m) => m.text)]);
   }
 
   /** The owner wrote to the task since it last finished (at): change notes on that work, so it isn't over. */
   private ownerSince(t: Task, at: number | undefined): boolean {
-    return at !== undefined && this.data.messages.some((m) => m.taskId === t.id && m.role === 'user' && m.at > at);
+    return at !== undefined && this.data.messages.some((m) => m.taskId === t.id && steers(m) && m.at > at);
   }
 
   /** The owner's latest message to the task says it's done (the Mark it done step, or the same in their words). */
   private saidDone(t: Task): boolean {
-    const m = this.data.messages.filter((x) => x.taskId === t.id && x.role === 'user').at(-1);
-    return !!m && saysDone(m.text);
+    const m = this.data.messages.filter((x) => x.taskId === t.id && steers(x)).at(-1);
+    return !!m && saysDone(m.app?.words ?? m.text);
   }
 
   /** My browser sites the owner allowed for one task only ("Just this task"), by task id. */
@@ -3413,7 +3468,7 @@ export class Orchestrator {
     return answer === 'Allow' ? { allow: true } : { allow: false, message: 'The owner said no.' };
   }
 
-  answer(taskId: string, questionId: string, answer: string, files: AttachedFile[] = []): void {
+  answer(taskId: string, questionId: string, answer: string, files: AttachedFile[] = [], by: SendOpts = {}): void {
     const t = this.store.task(taskId);
     if (!t.question || t.question.id !== questionId) throw new HttpError(409, 'That question was already answered');
     const q = t.question;
@@ -3425,7 +3480,7 @@ export class Orchestrator {
     // A step question nobody waits for any more (it stopped partway, or the app was closed): skipping happens here.
     const skip = q.step && answer === SKIP_STEP && !liveWaiter;
     const next = skip && t.workflow ? advance(t.workflow, 'skipped') : undefined;
-    const msg = q.kind !== 'permission' ? this.addMessage({ projectId: t.projectId, taskId, role: 'user', text: answer, delivery: liveWaiter ? 'read' : 'queued', ...attachedTo(files) }) : undefined;
+    const msg = q.kind !== 'permission' ? this.addMessage({ projectId: t.projectId, taskId, ...sentAs(shownText(answer, by.app), by), delivery: liveWaiter ? 'read' : 'queued', ...attachedTo(files) }) : undefined;
     this.store.changed();
     if (liveWaiter && w) {
       this.waiters.delete(taskId);
@@ -3452,17 +3507,20 @@ export class Orchestrator {
     }
   }
 
-  sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: { mode?: 'queue' | 'interrupt'; idempotencyKey?: string }): void {
+  sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: SendOpts): void {
     const t = this.store.task(taskId);
     if (t.archived) this.store.restoreArchived(taskId);
     const files = this.files.resolve(t.projectId, attachments);
     if (!text.trim() && !files.length) throw new HttpError(400, 'Type a message first');
     if (this.seenIdempotencyKey(opts?.idempotencyKey)) return;
-    const displayText = from ? from + ': ' + text : text;
+    // The main chat's message_task: a note from that crew member, not something you said.
+    const app: AppSent | undefined = opts?.app || (from ? { kind: 'note', from, words: text } : undefined);
+    const by: SendOpts = { app, scheduled: opts?.scheduled };
+    const displayText = shownText(text, app);
     const w = this.waiters.get(taskId);
     if (w && t.question?.kind === 'question') {
       // An answer goes back as the question's result, so files are passed by path only.
-      this.answer(taskId, t.question.id, text, files);
+      this.answer(taskId, t.question.id, text, files, by);
       return;
     }
     if (w && t.question?.kind === 'permission') {
@@ -3470,7 +3528,7 @@ export class Orchestrator {
       t.question = undefined;
       t.status = 'working';
       t.line = 'Back to work.';
-      this.addMessage({ projectId: t.projectId, taskId, role: 'user', text: displayText, delivery: 'read', ...attachedTo(files) });
+      this.addMessage({ projectId: t.projectId, taskId, ...sentAs(displayText, by), delivery: 'read', ...attachedTo(files) });
       this.waiters.delete(taskId);
       this.store.changed();
       w.resolve(OWNER_REPLY_PREFIX + text + attachmentNote(files));
@@ -3478,13 +3536,13 @@ export class Orchestrator {
     }
     if (this.running(t)) {
       if (opts?.mode === 'interrupt') {
-        this.interjectTask(t, displayText, files, opts.idempotencyKey);
+        this.interjectTask(t, text, files, opts.idempotencyKey, by);
         return;
       }
-      this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: displayText, ...attachedTo(files), kind: 'next', ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
+      this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: displayText, ...(app ? { app, ...(displayText !== text ? { prompt: opts?.app ? text : displayText } : {}) } : {}), ...(opts?.scheduled ? { scheduled: opts.scheduled } : {}), ...attachedTo(files), kind: 'next', ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
       return;
     }
-    const msg = this.addMessage({ projectId: t.projectId, taskId, role: 'user', text: displayText, delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
+    const msg = this.addMessage({ projectId: t.projectId, taskId, ...sentAs(displayText, by), delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
     if (t.settled && t.status === 'ready' && !files.length && saysDone(text)) {
       // Mark it done on a merged or finished task: nothing for the agent to do, so it resolves without a turn.
       msg.delivery = 'read';
@@ -5147,8 +5205,8 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   private pauseQueued(projectId: string, taskId?: string): void { this.queues.pauseQueued(projectId, taskId); }
   private drainLeadQueue(p: Project): boolean { return this.queues.drainLeadQueue(p); }
   private drainTaskQueue(t: Task): boolean { return this.queues.drainTaskQueue(t); }
-  private interjectLead(p: Project, text: string, files: AttachedFile[], key?: string): void { this.queues.interjectLead(p, text, files, key); }
-  private interjectTask(t: Task, text: string, files: AttachedFile[], key?: string): void { this.queues.interjectTask(t, text, files, key); }
+  private interjectLead(p: Project, text: string, files: AttachedFile[], key?: string, by?: SendOpts): void { this.queues.interjectLead(p, text, files, key, by); }
+  private interjectTask(t: Task, text: string, files: AttachedFile[], key?: string, by?: SendOpts): void { this.queues.interjectTask(t, text, files, key, by); }
   editQueued(id: string, text: string): QueuedPrompt { return this.queues.editQueued(id, text); }
   cancelQueued(id: string): { ok: true } { return this.queues.cancelQueued(id); }
   sendQueuedNow(id: string): { ok: true } { return this.queues.sendQueuedNow(id); }
@@ -5259,11 +5317,11 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
 
   /** A bot's recent chat with the owner, oldest first, for its crew answers. */
   private chatLines(projectId: string): string {
-    const msgs = this.data.messages.filter((m) => m.projectId === projectId && !m.taskId && (m.role === 'user' || m.role === 'assistant') && !m.progress && m.text?.trim());
+    const msgs = this.data.messages.filter((m) => m.projectId === projectId && !m.taskId && isSaid(m) && !m.progress && m.text?.trim());
     const lines: string[] = [];
     let size = 0;
     for (let i = msgs.length - 1; i >= 0 && lines.length < 20; i--) {
-      const line = (msgs[i].role === 'user' ? 'Owner: ' : 'You: ') + msgs[i].text.trim().replace(/\s+/g, ' ').slice(0, 600);
+      const line = (msgs[i].role === 'assistant' ? 'You: ' : saidBy(msgs[i])) + msgs[i].text.trim().replace(/\s+/g, ' ').slice(0, 600);
       if (size + line.length > 8000) break;
       lines.unshift(line);
       size += line.length;
@@ -5556,7 +5614,8 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
     m = this.takeSteps(m);
     const msg = { ...m, id: newId('m'), at: Date.now() };
-    if (m.role === 'user' && !m.groupId) {
+    const asks = steers(m);
+    if (asks && !m.groupId) {
       // Replying directly in chat supersedes any open form so it collapses quietly instead of lingering.
       for (const x of this.data.messages) {
         if (x.role === 'form' && x.form?.status === 'open' && x.projectId === m.projectId && (x.taskId || '') === (m.taskId || '')) {
@@ -5570,7 +5629,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     }
     // You wrote while the agent is still at work (an answer to its question, say): its live steps move
     // below your message and carry on there, so what it does next reads in order.
-    if (m.role === 'user') {
+    if (asks) {
       let i = -1;
       for (let k = this.data.messages.length - 1; k >= 0; k--) {
         const x = this.data.messages[k];
@@ -5581,7 +5640,10 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
       }
       if (i >= 0) {
         const [live] = this.data.messages.splice(i, 1);
-        this.data.messages.push(msg, live);
+        // The job reports it shows go along, so a turn's row and what is in it stay side by side.
+        const jobs = this.data.messages.filter((x) => x.app?.job?.runId === live.id);
+        if (jobs.length) this.data.messages = this.data.messages.filter((x) => !jobs.includes(x));
+        this.data.messages.push(msg, ...jobs, live);
         this.store.changed();
         this.store.keepNow('messages', msg);
         return msg;
@@ -5611,7 +5673,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     this.data.messages.push(msg);
     this.store.changed();
     // What you typed is on disk before the answer goes back, so a crash right after never loses it.
-    if (m.role === 'user') this.store.keepNow('messages', msg);
+    if (asks || m.app) this.store.keepNow('messages', msg);
     return msg;
   }
 
@@ -5628,7 +5690,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     const id = this.runMessages.get(tracker);
     this.runMessages.delete(tracker);
     const keep = tracker.end(cut);
-    if (!keep && id) {
+    if (!keep && id && !this.data.messages.some((m) => m.app?.job?.runId === id)) {
       // Scan from the end: live runs are almost always near the tail of messages.
       for (let i = this.data.messages.length - 1; i >= 0; i--) {
         if (this.data.messages[i].id === id) {

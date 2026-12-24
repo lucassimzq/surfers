@@ -1404,7 +1404,7 @@ final class AppStore {
 
     /// Prompts queued for a chat (lead when taskId is nil, or a task).
     func queued(projectId: String, taskId: String? = nil) -> [QueuedPrompt] {
-        live.queued.filter { $0.projectId == projectId && $0.taskId == taskId }
+        live.queued.filter { $0.projectId == projectId && $0.taskId == taskId && $0.yoursToSee }
     }
 
     @discardableResult
