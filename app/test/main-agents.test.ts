@@ -463,7 +463,7 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
       const { e, log } = keeping('not');
       const again = async (n: number) => {
         const file = log(n);
-        await e.run(more().req);
+        expect(await e.run(more().req), String(n)).toEqual({ sessionId: 'ses_new' });
         expect(calls(file), String(n)).toContain('session/load');
         e.release('ses_new');
       };

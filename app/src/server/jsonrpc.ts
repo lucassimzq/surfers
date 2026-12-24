@@ -37,6 +37,7 @@ export class RpcProcess {
   private waiting = new Map<number | string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private stderr: string[] = [];
   private closed = false;
+  private told = false;
   readonly exited: Promise<number | null>;
 
   constructor(
@@ -67,9 +68,9 @@ export class RpcProcess {
     lines.on('line', (line) => this.onLine(line));
   }
 
-  /** It can still take a request: it hasn't ended, and nothing told it to. */
+  /** It can still take a request: it hasn't ended, and stop() didn't tell it to (on Windows it takes a moment to go). */
   get running(): boolean {
-    return !this.closed && this.child.exitCode === null && this.child.signalCode === null && !this.child.killed;
+    return !this.closed && !this.told && this.child.exitCode === null && this.child.signalCode === null;
   }
 
   /** The last lines it printed to stderr, for an error message. */
@@ -104,6 +105,7 @@ export class RpcProcess {
   }
 
   stop() {
+    this.told = true;
     if (this.child.exitCode === null && !this.child.killed) killTree(this.child);
   }
 
