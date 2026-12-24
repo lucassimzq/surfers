@@ -10,7 +10,7 @@ import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
 import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
 import { api } from './api';
-import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, StatusIcon, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
+import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
 import { AgentMark, connectAgent, defaultEntry, modelsOf, refreshModels, signInAgain, signInWord, useAgents } from './agents';
 import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
@@ -226,9 +226,8 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       return (
         <div key={m.id} className={'reply said' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id} data-said>
           {heads.has(m.id) && <CrewFace project={project} />}
-          <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} />
+          <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} actions={<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} />} />
           {steps.length > 0 && <IdeaRow className="news-next" steps={steps} tap={idea} queued={queuedKeys} />}
-          <MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} />
         </div>
       );
     }
@@ -240,7 +239,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} plain={plain} />;
     const work = crew.rows.get(m.id);
     const host = work ? askedBy(msgs, m.id)?.id || '' : '';
-    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} /></div>;
+    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} />} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}</div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -1682,11 +1681,11 @@ function Pills({ ctx, project, msgs }: { ctx: Ctx; project: Project; msgs: Messa
   );
 }
 
-/** Your message: attached files above the bubble, then the text. The time shows in the hover bar with Copy and Quote. */
+/** Your message: attached files above the bubble, then the text. The time is in the … menu beside it. */
 export function UserMessage({ m, className = '', onLink, thread, mentions, children }: { m: Message; className?: string; onLink: (url: string, where: 'here' | 'external') => void; thread?: ThreadAction; mentions?: string[]; children?: ReactNode }) {
   const files = m.attachments?.length ? <SentFiles projectId={m.projectId} files={m.attachments} /> : null;
   // What you typed is markdown (the box formats it as you go), so it shows formatted here too.
-  const bubble = m.text ? <div className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} /></div> : null;
+  const bubble = m.text ? <div className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} mine /></div> : null;
   const meta = m.waiting ? <span className="waiting-line" role="status">Waiting to send</span> : null;
   return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}<ScheduledLine m={m} />{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} /></div>;
 }
@@ -1811,7 +1810,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} />{next?.replyId === m.id && nextCard}<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} /></div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} />} />{next?.replyId === m.id && nextCard}</div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}
@@ -1946,7 +1945,7 @@ export function TaskPanel({ ctx, stable, taskId, computer, panelOpen, onPill, on
           onClick={onPill}
           onContextMenu={onMenu(() => taskMenu(ctx, t))}
         >
-          {!showComputer && <span className="g-pmeta"><StatusIcon status={t.status} /></span>}
+          {!showComputer && <span className="g-pmeta"><JobMark t={t} usage={ctx.snap.usage} /></span>}
           <b>{showComputer ? project.name + "'s computer" : t.title}</b>
           {!showComputer && <span className="head-at">{'· ' + STATUS_LABEL[t.status]}</span>}
         </button>

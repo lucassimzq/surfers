@@ -213,7 +213,7 @@ struct SearchResults: View {
         return Button { go(.task(t.id)) } label: {
             HStack(spacing: 8) {
                 // As wide as a crew row's face, so every section's words start on one line.
-                StatusIcon(status: t.status)
+                StatusIcon(task: t)
                     .frame(width: Self.faceColumn)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.body.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)

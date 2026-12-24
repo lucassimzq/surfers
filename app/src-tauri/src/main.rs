@@ -25,6 +25,8 @@ mod update;
 #[cfg(target_os = "macos")]
 mod daemon;
 #[cfg(target_os = "macos")]
+mod glass;
+#[cfg(target_os = "macos")]
 mod notify;
 /// Windows-only pieces: the sidecar's job (everything it starts ends with the app) and no console windows.
 #[cfg(windows)]
@@ -83,7 +85,12 @@ fn main() {
             let builder = builder
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
-                .traffic_light_position(tauri::LogicalPosition::new(20.0, 28.0));
+                .traffic_light_position(tauri::LogicalPosition::new(20.0, 28.0))
+                .on_page_load(|window, page| {
+                    if page.event() == tauri::webview::PageLoadEvent::Finished {
+                        glass::tell(&window);
+                    }
+                });
             // Windows, for the start-up check (scripts/windows-smoke.mjs): extra switches for the web view, like a
             // DevTools port, on top of the ones Tauri sets itself. Nothing sets this in normal use.
             #[cfg(windows)]
@@ -167,9 +174,13 @@ fn main() {
         .expect("could not build the app");
 
     app.run(|handle, event| {
-        // Coming back to the window: macOS's notification permission may have changed in System Settings.
+        // Coming back to the window: macOS's notification permission (and Reduce transparency) may have changed in System Settings.
         if let RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(true), .. } = event {
             notify::report_status();
+            #[cfg(target_os = "macos")]
+            if let Some(window) = handle.get_webview_window("main") {
+                glass::tell(&window);
+            }
         }
         if let RunEvent::Exit = event {
             stop_sidecar(handle);

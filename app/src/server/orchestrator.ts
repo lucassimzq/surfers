@@ -67,6 +67,7 @@ import type { DataScope } from './data-store.js';
 import { askedBy, botThreads, quietTurn, threadBrief } from '../shared/bot-threads.js';
 import { chatShape, stripBlocks } from '../shared/crew-chat.js';
 import { chatSeesTasks } from '../shared/unread.js';
+import { REPLY_ROLES } from '../shared/task-sections.js';
 import type { ImageSize } from './openai.js';
 import type { ImageMakers } from './image-makers.js';
 import { SKIP_STEP, TRY_AGAIN, Workflows, advance, liveStep, prWords, stepLabel, stepTools, workflowDone, workflowRules, type PrOutcome } from './workflows.js';
@@ -3356,7 +3357,7 @@ export class Orchestrator {
     t.question = question;
     t.status = 'needs';
     t.line = q.kind === 'permission' ? 'Wants to run a command.' : replyText(q.text);
-    t.updatedAt = Date.now();
+    t.updatedAt = t.repliedAt = Date.now();
     if (q.kind === 'error' && t.routineId && !this.halted.has(t.id) && !q.text.startsWith('You stopped')) {
       this.routines.recordFinished(t.routineId, t.id, 'failed', undefined, replyText(q.text));
     }
@@ -5614,6 +5615,10 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
   private addMessage(m: Omit<Message, 'id' | 'at'>): Message {
     m = this.takeSteps(m);
     const msg = { ...m, id: newId('m'), at: Date.now() };
+    if (m.taskId && REPLY_ROLES.has(m.role)) {
+      const t = this.data.tasks.find((x) => x.id === m.taskId);
+      if (t) t.repliedAt = msg.at;
+    }
     const asks = steers(m);
     if (asks && !m.groupId) {
       // Replying directly in chat supersedes any open form so it collapses quietly instead of lingering.

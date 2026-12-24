@@ -11,7 +11,7 @@ import { panelTabs, type PanelTab } from './frame';
 import { chatShape } from '../shared/crew-chat';
 import { GroupFace } from './groups';
 import { AgentMark, connectAgent, useAgents } from './agents';
-import { Icon, StatusIcon, when } from './ui';
+import { Icon, JobMark, when } from './ui';
 import { ProjectAvatar } from './avatar';
 import { toast } from './menu';
 import { YOU_NAME } from './threads';
@@ -266,7 +266,7 @@ function findThings(ctx: Ctx, words: string[], onOpen: (p: Project, at?: OpenAt)
   for (const t of tasks) {
     const p = byId.get(t.projectId);
     if (!p || !has(t.title)) continue;
-    out.push({ id: 't-' + t.id, group: 'Tasks', label: t.title, hay: '', hint: p.name, icon: <StatusIcon status={t.status} />, run: () => onOpen(p, { taskId: t.id }) });
+    out.push({ id: 't-' + t.id, group: 'Tasks', label: t.title, hay: '', hint: p.name, icon: <JobMark t={t} usage={ctx.snap.usage} />, run: () => onOpen(p, { taskId: t.id }) });
   }
   let n = 0;
   for (let i = messages.length - 1; i >= 0 && n < MAX_MESSAGES; i--) {

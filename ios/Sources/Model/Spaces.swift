@@ -2,7 +2,7 @@ import Foundation
 
 /// One app, two features (owner's pick 2026-12-20, "Crews and Projects"; the Mac's rules are app/src/shared/spaces.ts,
 /// keep the two in step). Crews is who you talk to: crew with no repo, and groups. Projects is where code gets built:
-/// every crew that has a git repo, with its jobs under it. On iPhone the tab bar at the bottom of Home switches
+/// every crew that has a git repo, with its tasks under it in sections (TaskSections). On iPhone the tab bar at the bottom of Home switches
 /// between the two (owner's pick 2026-12-22, icons only).
 enum Space: String, CaseIterable, Hashable {
     case crews, projects
@@ -13,9 +13,6 @@ enum Space: String, CaseIterable, Hashable {
 }
 
 enum Spaces {
-    /// How many resolved jobs a project's list shows once you open them; the rest stay behind "Show all".
-    static let resolvedShown = 20
-
     /// Where a crew lives: a repo makes it a project, anything else is a crew you chat with.
     static func of(_ p: Project?) -> Space { CrewChat.chatShape(p) == .work ? .projects : .crews }
 
@@ -46,71 +43,61 @@ enum Spaces {
         }.map(\.element)
     }
 
-    /// A project's open jobs in the order its list shows them: what needs you first, then what is working, then what
-    /// is ready. Inside each, latest active first. Resolved jobs are left out: they fold into one line.
-    static func projectJobs(_ tasks: [AgentTask]) -> [AgentTask] {
-        func rank(_ t: AgentTask) -> Int {
-            switch t.status {
-            case "needs": return 0
-            case "working": return 1
-            case "ready": return 2
-            default: return 3
-            }
-        }
-        return latest(tasks.filter { $0.status != "done" }).enumerated().sorted { a, b in
-            rank(a.element) != rank(b.element) ? rank(a.element) < rank(b.element) : a.offset < b.offset
-        }.map(\.element)
-    }
-
-    /// A project's resolved jobs, the one resolved last on top.
-    static func resolvedJobs(_ tasks: [AgentTask]) -> [AgentTask] {
-        tasks.enumerated().filter { $0.element.status == "done" }.sorted { a, b in
-            let (x, y) = (a.element, b.element)
-            if x.updatedAt != y.updatedAt { return x.updatedAt > y.updatedAt }
-            if x.createdAt != y.createdAt { return x.createdAt > y.createdAt }
-            return a.offset < b.offset
-        }.map(\.element)
-    }
-
     /// One line of the Projects list.
     enum Item: Identifiable, Hashable {
-        /// A project's heading. `open` counts its open jobs (shown when folded) and `needs` says one of them waits on you.
-        case head(Project, folded: Bool, open: Int, needs: Bool)
-        case job(AgentTask)
-        /// The line that folds a project's resolved jobs away, with how many there are.
-        case resolved(project: String, count: Int, open: Bool)
-        /// "Show all N", under the first `resolvedShown` resolved jobs.
-        case more(project: String, count: Int)
+        /// A project's heading. `needs` says one of its tasks waits on you (shown when folded).
+        case head(Project, folded: Bool, needs: Bool)
+        /// A section's heading: how many tasks, how many of them still wait for you (Idle), and, folded, whose tasks it hides.
+        case section(project: String, TaskSection, count: Int, folded: Bool, waiting: Int, hidden: [String])
+        case job(AgentTask, TaskSection)
+        /// Nothing waits for you in this project.
+        case clear(project: String)
+        /// "Show all N", under a section's first rows.
+        case more(project: String, TaskSection, count: Int)
+        /// "Resolve N finished…", under Idle.
+        case finished(project: String, [AgentTask])
 
         var id: String {
             switch self {
-            case .head(let p, _, _, _): return "head:" + p.id
-            case .job(let t): return t.id
-            case .resolved(let p, _, _): return "resolved:" + p
-            case .more(let p, _): return "more:" + p
+            case .head(let p, _, _): return "head:" + p.id
+            case .section(let p, let s, _, _, _, _): return "section:\(p):\(s.rawValue)"
+            case .job(let t, _): return t.id
+            case .clear(let p): return "clear:" + p
+            case .more(let p, let s, _): return "more:\(p):\(s.rawValue)"
+            case .finished(let p, _): return "finished:" + p
             }
         }
     }
 
-    /// The Projects list as it is drawn: each project's heading, then (unless it is folded) its open jobs, the
-    /// "Resolved" line when it has any, the resolved jobs once that line is opened, and "Show all" past the first 20.
-    static func items(_ projects: [Project], tasks: (String) -> [AgentTask], folded: Set<String>, resolvedOpen: Set<String>, showAll: Set<String>) -> [Item] {
+    /// A section of a project, as `flipped` and `showAll` keep it.
+    static func key(_ project: String, _ section: TaskSection) -> String { project + ":" + section.rawValue }
+
+    /// The Projects list as it is drawn: each project's heading, then (unless it is folded) its tasks in sections.
+    /// `flipped`: the sections you folded or opened against how they start.
+    static func items(_ projects: [Project], tasks: (String) -> [AgentTask], prs: (AgentTask) -> [PullRequest] = { _ in [] }, folded: Set<String>, flipped: Set<String>, showAll: Set<String>, now: Double = TaskSections.ms()) -> [Item] {
         var out: [Item] = []
         for p in projects {
             let own = tasks(p.id)
-            let open = projectJobs(own)
+            let split = TaskSections.split(own, now: now)
             let isFolded = folded.contains(p.id)
-            out.append(.head(p, folded: isFolded, open: open.count, needs: open.contains { $0.status == "needs" }))
-            if isFolded { continue }
-            out += open.map(Item.job)
-            let done = resolvedJobs(own)
-            guard !done.isEmpty else { continue }
-            let shown = resolvedOpen.contains(p.id)
-            out.append(.resolved(project: p.id, count: done.count, open: shown))
-            guard shown else { continue }
-            let all = showAll.contains(p.id) || done.count <= resolvedShown
-            out += (all ? done : Array(done.prefix(resolvedShown))).map(Item.job)
-            if !all { out.append(.more(project: p.id, count: done.count)) }
+            out.append(.head(p, folded: isFolded, needs: split[.needs] != nil))
+            if isFolded || own.isEmpty { continue }
+            if split[.needs] == nil { out.append(.clear(project: p.id)) }
+            for section in TaskSection.allCases {
+                guard let list = split[section] else { continue }
+                let key = key(p.id, section)
+                let shut = section.foldedAtFirst != flipped.contains(key)
+                let waiting = section == .idle ? list.filter { $0.status == "needs" }.count : 0
+                out.append(.section(project: p.id, section, count: list.count, folded: shut, waiting: waiting, hidden: shut ? list.map(\.id) : []))
+                if shut { continue }
+                let cut = list.count > section.shown && !showAll.contains(key)
+                out += (cut ? Array(list.prefix(section.shown)) : list).map { Item.job($0, section) }
+                if cut { out.append(.more(project: p.id, section, count: list.count)) }
+                if section == .idle {
+                    let done = TaskSections.finished(list, prs: prs)
+                    if !done.isEmpty { out.append(.finished(project: p.id, done)) }
+                }
+            }
         }
         return out
     }
@@ -121,7 +108,7 @@ enum Spaces {
 }
 
 /// The sizes of the Projects list (in step with the Mac's project and job rows): a heading with a fold arrow, a 32pt
-/// face and the name; under it one line per job, its status mark centred under the face and its title under the name.
+/// face and the name; under it the tasks in sections, each with its mark centred under the face and its title under the name.
 enum ProjectsLook {
     /// From the screen's edge to the fold arrow's box.
     static let side: CGFloat = 12
@@ -131,6 +118,10 @@ enum ProjectsLook {
     static let gap: CGFloat = 12
     static let head: CGFloat = 52
     static let job: CGFloat = 44
+    static let mark: CGFloat = 22
+    static let section: CGFloat = 40
+    /// A section's words start where the marks do.
+    static var sectionX: CGFloat { faceX + (face - mark) / 2 }
     /// Room over every project but the first.
     static let between: CGFloat = 10
     /// Where a job's status column starts: under the project's face.

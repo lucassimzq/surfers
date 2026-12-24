@@ -138,7 +138,7 @@ struct PlainRow: View {
             HStack(spacing: 8) {
                 // The icon sits in a square as tall as the line, so it centres on it exactly.
                 // Over is over: Ready and Resolved differ only for work with something to merge.
-                StatusIcon(status: task.status == "ready" ? "done" : task.status, snug: true).frame(width: icon, height: icon)
+                StatusIcon(status: task.status == "ready" ? "done" : task.status, size: 16).frame(width: icon, height: icon)
                 Text(Self.line(task)).font(.footnote).lineLimit(1)
                     .foregroundStyle(task.status == "needs" ? Theme.sigInk : task.status == "working" ? Theme.ink2 : Theme.ink3)
             }
@@ -181,7 +181,7 @@ struct WorkRow: View {
             NavigationLink(value: Route.task(task.id)) {
                 HStack(alignment: .top, spacing: 10) {
                     // The icon sits in a square as tall as the title's line, so it centres on it exactly.
-                    StatusIcon(status: task.status, snug: true)
+                    StatusIcon(task: task)
                         .frame(width: icon, height: icon)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .center, spacing: 6) {
@@ -189,7 +189,7 @@ struct WorkRow: View {
                             Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                             Spacer(minLength: 4)
                             HStack(spacing: 5) {
-                                if fresh { Circle().fill(Theme.work).frame(width: 6, height: 6) }
+                                if fresh { UnreadBadge(count: slice.new) }
                                 Text(made.replies == 0 ? "Open" : "\(made.replies) \(made.replies == 1 ? "reply" : "replies")")
                             }
                             .font(.caption.weight(fresh ? .semibold : .regular))
@@ -406,11 +406,11 @@ private struct UpdateRow: View {
             NavigationLink(value: Route.task(task.id)) {
                 HStack(alignment: .top, spacing: 10) {
                     // The icon sits in a square as tall as the title's line, so it centres on it exactly.
-                    StatusIcon(status: task.status, snug: true).frame(width: icon, height: icon)
+                    StatusIcon(task: task).frame(width: icon, height: icon)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            if store.index.task(task.id).new > 0 { Circle().fill(Theme.work).frame(width: 7, height: 7).accessibilityLabel("New") }
                             Text(task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                            if store.index.task(task.id).new > 0 { UnreadBadge(count: store.index.task(task.id).new) }
                         }
                         .frame(minHeight: icon)
                         if line.ask != nil {
@@ -639,7 +639,7 @@ private struct DigestRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            StatusIcon(status: "done", snug: true).frame(width: icon, height: icon)
+            StatusIcon(status: "done").frame(width: icon, height: icon)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(one ? RunMessage.time(task.createdAt) : task.title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink).lineLimit(1)

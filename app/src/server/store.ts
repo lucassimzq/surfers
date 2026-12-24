@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import type { Message, Snapshot } from '../shared/types.js';
 import { giveFaces } from '../shared/avatars.js';
 import { taskUnread } from '../shared/unread.js';
+import { fillReplied } from '../shared/task-sections.js';
 import { markOldProgress } from '../shared/progress.js';
 import { markOldQuiet } from '../shared/bot-threads.js';
 import { markOldReports } from '../shared/app-sent.js';
@@ -159,6 +160,11 @@ export class Store {
     if (!(this.data.migrated || []).includes('job-counts')) {
       for (const t of this.data.tasks) t.seenAt = taskUnread(t) ? Math.max(t.seenAt!, t.readyAt! - 1) : now;
       this.data.migrated = [...(this.data.migrated || []), 'job-counts'];
+    }
+    // The task list says when each task last replied (shared/task-sections.ts): old tasks take it from their messages, once.
+    if (!(this.data.migrated || []).includes('replied-at')) {
+      fillReplied(this.data.tasks, this.data.messages);
+      this.data.migrated = [...(this.data.migrated || []), 'replied-at'];
     }
     // Projects with large pre-library unsorted note piles (>10) move them into an indexed older-notes.md file once
     // so every turn stops paying thousands of tokens for them inline.

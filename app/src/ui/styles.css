@@ -26,7 +26,7 @@
   --page: #FFFFFF;
   --bg: #FAFAF9; --raised: #EFEFEC; --hover: #E2E2DE; --line: #E6E6E2; --card: #FFFFFF; --edge: #D6D6D1;
   --ink: #141518; --ink2: #50545C; --ink3: #666A73; --ink4: #7E828B; --on-ink: #FFFFFF;
-  --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --sigsoft: #FFF4C2; --sigink: #5C4600;
+  --work: #2F5BFF; --motto: #C2501A; --motto-on-ink: #FF8A4F; --signal: #FFD60A; --need: #C29700; --sigsoft: #FFF4C2; --sigink: #5C4600;
   --sea: #2F8FCB;
   --add: #17753A; --del: #B42318; --wait: #E8930C; --waitink: #8A4B00; --merge: #8250DF; --add-on-ink: #5FD38D; --merge-on-ink: #A371F7; --backdrop: rgba(214, 214, 210, 0.7);
   --mask: #000; --paper: #fff;
@@ -81,7 +81,7 @@
     /* Tone steps, not lines (owner, 2026-12-19, from Grok): ground #0E0E10, chat sheet #141416, raised #1E1E21. */
     --bg: #0E0E10; --raised: #1E1E21; --hover: #28282C; --line: #1C1C1F; --card: #1E1E21; --edge: #2C2C31;
     --ink: #F3F3F5; --ink2: #A1A2AA; --ink3: #80828C; --ink4: #63656E; --on-ink: #0B0B0D;
-    --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --sigsoft: #3A3211; --sigink: #FFE27A;
+    --work: #8FA8FF; --motto: #FF8A4F; --motto-on-ink: #C2501A; --need: #FFD60A; --sigsoft: #3A3211; --sigink: #FFE27A;
     --sea: #58A6D6;
     --add: #5FD38D; --del: #FF8B82; --wait: #F5A623; --waitink: #FFC266; --merge: #A371F7; --add-on-ink: #17753A; --merge-on-ink: #8250DF; --backdrop: rgba(4, 4, 5, 0.76);
     --ai-claude: #338CED; --ai-codex: #E76624; --ai-antigravity: #00A888; --ai-grok: #9887EF; --ai-gemini: #E24D8B;
@@ -153,21 +153,36 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
 html.not-mac { --side-btn-x: 8px; }
 .side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; min-height: 0; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; user-select: none; }
 .rail-tabs { position: absolute; z-index: 2; left: var(--side-clear); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--raised); }
-.rail-btn { position: relative; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); display: flex; align-items: center; justify-content: center; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
+.rail-btn { position: relative; z-index: 1; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink3); display: flex; align-items: center; justify-content: center; transition: background-color var(--d1) var(--e-out), color var(--d1) var(--e-out); }
 .rail-btn:hover { color: var(--ink); }
-.rail-btn[aria-pressed='true'] { background: var(--sel); color: var(--ink); }
+.rail-btn[aria-pressed='true'] { color: var(--ink); }
 .rail-btn:disabled { opacity: .45; pointer-events: none; }
-/* The picked half: the ground showing through in light, one tone up from the track in dark. */
-.side { --sel: var(--card); }
-@media (prefers-color-scheme: dark) { .side { --sel: var(--edge); } }
+/* The picked half: a drop of glass that slides from one icon to the other (liquid.ts plays the way there, this is where
+   it rests). One fill, a little lighter where the light comes in, with a hairline rim: white in light, one tone up from
+   the track in dark. It has no backdrop blur, which WebKit redraws all the time. The glint shows only on the way. */
+.side { --sel: var(--card); --sel-hi: var(--sel); --sel-lo: color-mix(in srgb, var(--sel) 96%, var(--ink)); --sel-rim: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 7%, transparent), 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent); --sel-glint: radial-gradient(60% 45% at 50% 100%, color-mix(in srgb, var(--ink) 13%, transparent), transparent); }
+@media (prefers-color-scheme: dark) {
+  .side { --sel: var(--edge); --sel-hi: color-mix(in srgb, var(--sel) 94%, var(--ink)); --sel-lo: color-mix(in srgb, var(--sel) 93%, var(--bg)); --sel-rim: inset 0 0 0 .5px color-mix(in srgb, var(--ink) 7%, transparent), inset 0 .5px 0 color-mix(in srgb, var(--ink) 22%, transparent), 0 1px 2px color-mix(in srgb, var(--mask) 40%, transparent); --sel-glint: radial-gradient(60% 70% at 50% 0%, color-mix(in srgb, var(--ink) 30%, transparent), transparent), radial-gradient(50% 40% at 50% 100%, color-mix(in srgb, var(--ink) 14%, transparent), transparent); }
+}
+.rail-drop { position: absolute; left: 4px; top: 4px; width: 32px; height: 28px; border-radius: 999px; pointer-events: none; will-change: transform; background: linear-gradient(var(--sel-hi), var(--sel) 45%, var(--sel-lo)) var(--sel); box-shadow: var(--sel-rim); }
+.rail-tabs[data-space='projects'] .rail-drop { transform: translateX(34px); }
+.rail-drop.off { opacity: .45; }
+.rail-glint { position: absolute; inset: 0; border-radius: inherit; opacity: 0; background: var(--sel-glint); }
+/* Reduce transparency: a flat fill. The Mac's web view doesn't know the setting, so the window says it (glass.rs). */
+html.less-glass .rail-drop { background: var(--sel); box-shadow: none; }
+html.less-glass .rail-glint { display: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .rail-drop { background: var(--sel); box-shadow: none; }
+  .rail-glint { display: none; }
+}
 /* What waits in the space you aren't in: how much is new, or the yellow dot when something there only needs you. On the
    switch's outer corners, clear of both icons. */
-.rail-dot, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
-.rail-dot { top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--signal); }
+.rail-need, .rail-nb { position: absolute; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
+.need-mark.rail-need { top: -4px; right: -4px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); }
 .rail-nb { top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .side .rail-nb { top: -10px; right: auto; left: 26px; }
-.side .rail-btn[data-space='crews'] :is(.rail-dot, .rail-nb) { right: auto; }
-.side .rail-btn[data-space='crews'] .rail-dot { left: -2px; }
+.side .rail-btn[data-space='crews'] :is(.rail-need, .rail-nb) { right: auto; }
+.side .rail-btn[data-space='crews'] .rail-need { left: -4px; }
 .side .rail-btn[data-space='crews'] .rail-nb { left: -12px; }
 .side-col { grid-row: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .side-foot { grid-row: 2; min-width: 0; padding: 4px 0; }
@@ -185,8 +200,8 @@ html.side-closed .side { display: none; }
 /* No divider against a sidebar that isn't there. */
 html.side-closed :is(.main, .g-panel.g-promoted, .aw.aw-full) { border-left: 0; }
 .iconbtn.side-toggle { position: fixed; z-index: 16; left: var(--side-btn-x); top: calc(var(--top-h) / 2 - var(--ctl-m) / 2); width: var(--ctl-m); height: var(--ctl-m); }
-.side-toggle .side-dot { position: absolute; top: 1px; right: 1px; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
-.side-toggle .side-dot.need { background: var(--signal); }
+.need-mark.side-need { position: absolute; top: -1px; right: -1px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
+.side-toggle .side-nb { position: absolute; top: -3px; right: -5px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 /* A full screen artifact or PR covers the chat, and the button with it, so the button goes over it. */
 .iconbtn.side-toggle.over { z-index: 26; }
 /* Closed, this strip under the button still drags the window, on the screens that have no header of their own. */
@@ -216,8 +231,6 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
 .prow-top > .prow-name { flex: 0 1 auto; }
 .prow-top > .prow-when { margin-left: auto; }
 .prow-pin { flex: none; color: var(--ink3); align-self: center; }
-/* Marked unread by you: the badge with no number. */
-.nb.nb-dot { min-width: 10px; width: 10px; height: 10px; padding: 0; }
 .prow-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink3); }
 .prow-line span:first-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
@@ -270,18 +283,33 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
    are inside a task and not the crew's chat (whose row lets go of its highlight while a task is open). */
 .srow[aria-current='page'] { background: color-mix(in srgb, var(--work) 14%, var(--raised)); font-weight: 600; }
 .srow[aria-current='page']::before { content: ''; position: absolute; left: 5px; top: 7px; bottom: 7px; width: 3px; border-radius: 999px; background: var(--work); }
-/* A job under its project in Projects (owner's picks 2026-12-20 and 2026-12-22): one line, its status right under the
-   project's face, its title right under the project's name, and how much is new in it at the end. Rows don't slide in:
-   the whole list is drawn again on every press of the switch, and a list that grows as you arrive reads as a jump. */
-.srow.job { align-items: center; height: 32px; min-height: 0; padding: 0 9px 0 8px; animation: none; }
-.srow.job > .sicon { width: 24px; margin-top: 0; }
+/* A task under its project (owner's pick 2026-12-24): its mark right under the project's face, its title right under the
+   project's name, how much is new in it, and when it last replied. One you can act on has a second line. Rows don't
+   slide in: the whole list is drawn again on every press of the switch, and a list that grows as you arrive reads as a
+   jump. */
+.srow.job { min-height: 32px; padding: 6px 9px 6px 8px; line-height: 20px; animation: none; }
+.srow.job.two { padding-block: 7px; }
+.srow.job > .sicon { width: 24px; height: 20px; margin-top: 0; }
 .srow.job[aria-current='page']::before { left: 0; }
-/* A job that waits for its AI's plan to reset: Working, but standing still. */
-.sicon.paused { color: var(--work); }
-/* The line that opens a project's resolved jobs, and "Show all" under them. */
-.srow.job:is(.fold, .more) { padding-left: 40px; color: var(--ink3); }
-.srow.job.fold > svg:last-child { flex: none; margin-right: 1px; }
-.srow.job:is(.fold, .more):hover { color: var(--ink); }
+.srow-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.srow-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.srow-at { flex: none; min-width: 38px; text-align: right; font-size: 12px; font-weight: 400; color: var(--ink4); font-variant-numeric: tabular-nums; }
+.srow:has(.srow-top .nb) .srow-at { color: var(--ink2); }
+.srow-says { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow-says.pr-ready { color: var(--add); } .srow-says.pr-wait { color: var(--waitink); } .srow-says.pr-fail { color: var(--del); }
+.ssec:is([data-section='needs'], [data-section='ready']) .srow-name { color: var(--ink); }
+.ssec:is([data-section='idle'], [data-section='resolved']) .srow.job { color: var(--ink3); }
+/* A section's heading: its name, how many, and the fold. Its words start where the marks do. */
+.srow.ssec-h { align-items: center; gap: 6px; height: 28px; min-height: 0; margin-top: 12px; padding: 0 9px 0 12px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink3); animation: none; }
+.ssec:first-child > .ssec-h { margin-top: 4px; }
+.ssec[data-section='needs'] > .ssec-h { color: var(--ink); }
+.ssec-n, .ssec-note { font-weight: 400; font-variant-numeric: tabular-nums; }
+.ssec-note { margin-left: auto; }
+.ssec-h > .nb { margin-left: auto; } .ssec-note + .nb { margin-left: 0; }
+.ssec-none { margin: 0; padding: 8px 9px 4px 12px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+/* "Show all" and "Resolve finished", under a section's rows. */
+.srow.job.more { padding-left: 40px; color: var(--ink3); }
+.srow.job.more:hover { color: var(--ink); }
 /* A project's heading: face, name, then what is new in its chat. Folded, it also counts its open jobs. */
 .pgroup.proj { margin-bottom: 8px; }
 .pgroup.proj > .subs { margin: 0; }
@@ -299,7 +327,6 @@ html.side-closed .g-panel.g-promoted:not(.task-panel) > .g-phead, html.side-clos
   .proj-head:hover > .nb { display: none; }
 }
 .prow:has(.proj-fold:active) { transform: none; }
-.proj-count { flex: none; font-size: 12px; line-height: 16px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .srow-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .srow:has(.nb) .srow-name { color: var(--ink); font-weight: 600; }
 .grow textarea { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; outline: none; resize: none; field-sizing: content; min-height: 3lh; max-height: 50vh; font: inherit; line-height: 1.45; }
@@ -475,14 +502,21 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .wdots i { animation: none; } }
 .chip.needs { background: var(--sigsoft); color: var(--sigink); }
 .chip.done { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink2); }
-/* One status icon set (StatusIcon in ui.tsx): a fixed box per status, so a change never shifts the row. */
-.sicon { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 14px; min-width: 14px; }
-.sicon.working { width: 18px; }
-.sicon .wdots { margin-left: 0; }
-.sicon.needs i { width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
-.sicon.ready i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink); }
-.sicon.done { color: var(--add); }
-.chip.done .sicon { color: var(--add); }
+/* One status mark set (StatusIcon in ui.tsx): one circle, one size, so a change never shifts the row. The line takes the
+   mark's colour; only what waits for you, stopped or is working has one. */
+.sicon, .need-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
+.sicon svg, .need-mark svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.sicon .fill, .need-mark .fill { fill: currentColor; stroke: none; }
+.need-mark { width: 16px; height: 16px; color: var(--need); }
+.need-mark svg { width: 100%; height: 100%; }
+.chip .sicon, .chip .sicon svg { width: 14px; height: 14px; }
+.mk-needs { color: var(--need); } .mk-failed { color: var(--del); } .mk-ready { color: var(--ink); }
+.mk-working, .mk-paused { color: var(--work); }
+.mk-idle, .mk-waiting, .mk-resolved { color: var(--ink4); }
+.sicon .track { opacity: .28; }
+.sicon .tick { stroke: var(--bg); }
+.sicon .turn { transform-origin: 9px 9px; animation: run-spin 1.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .sicon .turn { animation: none; } }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--ctl-m); border: 0; border-radius: 999px; padding: 0 16px; background: var(--ink); color: var(--on-ink); font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; }
 .btn > svg { flex: none; }
@@ -635,7 +669,7 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .pend-item:not(.is-img) .pend-x:hover { background: var(--hover); color: var(--ink); }
 .pend-x::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
 /* Files on a sent message. */
-.user-msg { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%)); margin: 4px 0; }
+.user-msg { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; max-width: min(var(--text-w), max(min(520px, 85%), 70%), 100% - var(--lane)); margin: 4px 0; }
 .user-msg > .bubble { max-width: 100%; margin-top: 4px; }
 .sent-files { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .sent-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
@@ -1112,7 +1146,7 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .reply .answer strong { font-weight: inherit; }
 /* "These look strongest:" right before a list. */
 .reply .lead-label { font-size: 14px; font-weight: 600; color: var(--ink2); margin: 22px 0 8px; }
-.reply > .lead-label:first-child { margin-top: 0; }
+:is(.reply, .words) > .lead-label:first-child { margin-top: 0; }
 /* A risk the agent wants you to see. Not yellow: yellow means "needs you". */
 .reply .callout { margin: 4px 0 18px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--del) 9%, var(--bg)); }
 .reply .callout-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--del); margin-bottom: 4px; }
@@ -1126,9 +1160,8 @@ section.col[aria-label='Task'] { container-type: inline-size; }
 .reply .next { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
 .reply .next button { min-height: var(--ctl-s); border: 0; background: var(--raised); color: var(--ink); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; line-height: 20px; text-align: left; transition: background var(--d1) var(--e-out); }
 .reply .next button:hover { background: var(--hover); }
-.reply > :first-child { margin-top: 0; }
+:is(.reply, .words) > :first-child { margin-top: 0; }
 .reply > :is(h1, h2, h3, h4):first-child { padding-top: 0; border-top: 0; }
-.reply > :has(+ .mact) { margin-bottom: 0; }
 .reply a { color: inherit; text-decoration: underline; text-decoration-color: var(--ink2); text-underline-offset: 2px; }
 .reply a:hover { text-decoration-color: currentColor; }
 .reply blockquote { margin: 0 0 16px; padding-left: 12px; border-left: 3px solid var(--line, var(--ink3)); color: var(--ink2); }
@@ -1205,21 +1238,34 @@ img, svg, a, button { -webkit-user-drag: none; }
 @media (max-width: 460px) { .confirm-keys { display: none; } }
 input.rename { font: inherit; font-weight: 600; color: var(--ink); background: var(--bg); border: 0; outline: 2px solid var(--focus); border-radius: 10px; padding: 0 4px; margin: -1px -5px; min-width: 0; flex: 1; }
 
-/* Copy and Quote under a message, on hover: one floating card, like a tooltip. It overlaps the message's bottom edge, so the pointer reaches it without crossing a gap, and floats over whatever is below. Nothing in the chat moves. */
-.reply, .bubble { position: relative; }
-/* The bar rides the message's top right corner, half over the edge. It used to hang below the message, on top of
-   whatever came next: an artifact's preview, the Next card's title. */
-.mact { position: absolute; top: -20px; display: flex; align-items: center; padding: 2px; background: var(--card); border-radius: 10px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink3) 22%, transparent), 0 1px 2px rgba(0, 0, 0, 0.08), 0 4px 14px rgba(0, 0, 0, 0.12); color: var(--ink2); opacity: 0; pointer-events: none; transition: opacity var(--d1) var(--e-out); z-index: 3; user-select: none; -webkit-user-select: none; white-space: normal; }
-.reply > .mact { right: 10px; }
-/* A reply is as wide as its widest bubble, so its corner (where the bar sits) is the bubbles' corner, not the column's. */
-.reply:has(> .ab):not(:has(> .ab.wide)) { width: fit-content; max-width: 100%; }
-.bubble > .mact { right: 10px; }
-.reply:hover > .mact, .bubble:hover > .mact, .mact:focus-within { opacity: 1; pointer-events: auto; }
-/* The bar only fades: it never moves as it shows, so hovering can't change the chat's scroll height. */
-.mact button { width: var(--ctl-s); height: var(--ctl-s); border: 0; border-radius: 999px; background: transparent; color: inherit; display: grid; place-items: center; }
-.mact button:hover { background: var(--raised); color: var(--ink); }
+/* Copy, Quote and … beside a message (owner's pick, 2026-12-24): right of a reply, left of your bubble, 8px off its edge.
+   Their room, --lane, is always kept, also while a reply is still being written, so nothing moves or wraps again when
+   they show: 8px and three S buttons, or 8px and … alone where the chat has less than 732px for messages. */
+.reply, .bubble, .words { position: relative; }
+.reply, .user-msg { --lane: calc(8px + 3 * var(--ctl-s)); }
+@container (max-width: 731px) {
+  .reply, .user-msg { --lane: calc(8px + var(--ctl-s)); }
+}
+/* A reply's bubbles, as wide as the widest one, so the buttons clear all of them. What hangs under them (jobs, next
+   steps) keeps the whole column. */
+.words { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: calc(100% - var(--lane)); }
+.words:has(> .ab.wide) { width: 100%; }
+.reply:has(> .ab):not(:has(> .ab.wide)) { width: fit-content; max-width: calc(100% - var(--lane)); }
+.reply.live-reply { max-width: calc(100% - var(--lane)); }
+.reply > .choose { max-width: calc(100% - var(--lane)); }
+/* The lane is as tall as the message and the buttons are sticky in it: level with the last line, or 36px above the
+   message box (clear of the fade) while that line is still further down. The top padding leaves a one-line message no
+   slack, so its buttons never shift as it scrolls in. */
+.mact { position: absolute; top: 0; bottom: 0; left: 100%; width: var(--lane); display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; padding: 6px 0 0 8px; white-space: normal; user-select: none; -webkit-user-select: none; }
+.mact.mine { left: auto; right: 100%; align-items: flex-end; padding: 4px 8px 0 0; }
+.mact-row { position: sticky; bottom: 36px; margin-bottom: 6px; display: flex; color: var(--ink3); opacity: 0; pointer-events: none; transition: opacity var(--d1) var(--e-out); }
+.mact.mine > .mact-row { flex-direction: row-reverse; margin-bottom: 4px; }
+.words:hover > .mact > .mact-row, .bubble:hover > .mact > .mact-row, .mact-row:has(:focus-visible), .mact-row:has([data-menu]) { opacity: 1; pointer-events: auto; }
+.mact button { flex: none; width: var(--ctl-s); height: var(--ctl-s); padding: 0; border: 0; border-radius: 999px; background: transparent; color: inherit; display: grid; place-items: center; }
+.mact button:hover, .mact button[data-menu] { background: var(--raised); color: var(--ink); }
+.mact button[data-menu]:not(:focus-visible) { outline: 0; }
 .mact button.ok { color: var(--add); }
-.mact .sep { width: 1px; height: 14px; margin: 0 1px; background: color-mix(in srgb, var(--ink3) 30%, transparent); }
+@container (max-width: 731px) { .mact button.mact-wide { display: none; } }
 /* Mac app: the app lays the real tab over this spot. */
 
 /* sandbox computers */
@@ -1480,9 +1526,11 @@ button.set-li:hover { background: var(--hover); }
 }
 .prow:active, .poprow:active, .bcard:active, .pn-row:active, .head-pill:active, .tap:active:not(:has(.btn:active)), .srow:active, .set-nav button:active, .ctx-menu button:not(:disabled):active, .mem-item:active, button.ps-row:active, .wrow:not(.still):active { transform: scale(.985); transition-duration: 60ms; }
 .btn:not(:disabled):active, .pill:active, .linkbtn:active, .toast-undo:active { transform: scale(.97); transition-duration: 60ms; }
-.iconbtn:active, .rail-btn:active, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
+.iconbtn:active, .rail-btn:active > svg, .send:not(:disabled):active, .mact button:active, .x:active, .code-copy:active { transform: scale(.92); transition-duration: 60ms; }
 .ctx-menu button, .mact button, .toast-undo, button.ps-row { transition: transform var(--d1) var(--e-out); }
 .send { transition: transform var(--d1) var(--e-out), opacity var(--d2) var(--e-io); }
+/* Only the icon gives: the mark on the switch's corner stays still. */
+.rail-btn > svg { transition: transform var(--d1) var(--e-out); }
 
 /* Glide: one highlight per list that flows between items (see Glide in motion.tsx). */
 .glide { isolation: isolate; }
@@ -2173,9 +2221,9 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 /* Agent replies as bubbles on the left (reply-format.ts replyBubbles). Your messages stay in the ink bubble on the right. */
 .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .reply + .reply { margin-top: -8px; }
-.reply > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--crew); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
-.reply > .ab:has(+ .ab) { border-bottom-left-radius: 10px; }
-.reply > .ab + .ab { border-top-left-radius: 10px; }
+:is(.reply, .words) > .ab { max-width: min(var(--text-w), 100%); min-width: 0; background: var(--crew); border-radius: 16px; padding: 9px 13px; line-height: 22px; }
+:is(.reply, .words) > .ab:has(+ .ab) { border-bottom-left-radius: 10px; }
+:is(.reply, .words) > .ab + .ab { border-top-left-radius: 10px; }
 .reply .ab p, .reply .ab ul, .reply .ab ol, .reply .ab blockquote { margin: 0 0 8px; }
 .reply .ab li { margin: 0 0 3px; }
 .reply .ab > :last-child { margin-bottom: 0; }
@@ -2186,11 +2234,11 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .reply .ab code, .reply .ab pre { background: var(--bg); }
 .reply .ab pre code { background: none; }
 .reply .ab pre { margin: 4px 0 8px; }
-.reply > .ab.wide { width: 100%; max-width: 100%; padding: 6px; }
+:is(.reply, .words) > .ab.wide { width: 100%; max-width: 100%; padding: 6px; }
 .reply .ab.wide pre { margin: 0; border-radius: 10px; }
 .reply .ab.wide .md-table { margin: 0; background: var(--bg); border-radius: 10px; padding: 0 12px; }
 .reply .ab.wide .md-table tr:last-child td { border-bottom: 0; }
-.reply > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--crew)); }
+:is(.reply, .words) > .ab.warn { background: color-mix(in srgb, var(--del) 10%, var(--crew)); }
 .reply .ab.warn .callout { background: none; padding: 0; margin: 0; border-radius: 0; }
 .reply > .next { margin-top: 6px; }
 /* Options the agent offered (> [!CHOOSE]): a card of buttons under the reply. Tapping one sends it. */
@@ -2265,6 +2313,10 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .reply[data-msg].found { border-radius: 14px; }
 [data-msg].found { outline: 2px solid var(--ink3); outline-offset: 6px; }
 @media (prefers-reduced-motion: no-preference) { [data-msg].found { animation: msg-found 2.4s ease-out forwards; } }
+/* Round a reply's words, not the empty rest of the column. */
+.reply[data-msg].found:has(> .words) { outline: 0; animation: none; }
+.reply[data-msg].found > .words { border-radius: 14px; outline: 2px solid var(--ink3); outline-offset: 6px; }
+@media (prefers-reduced-motion: no-preference) { .reply[data-msg].found > .words { animation: msg-found 2.4s ease-out forwards; } }
 @keyframes msg-found { 0%, 55% { outline-color: var(--ink3); } 100% { outline-color: transparent; } }
 
 /* Search results with a second line: where a message was said, when, and the words around the match. */
@@ -2673,7 +2725,6 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .send.is-stop:hover { opacity: .88; }
 
 .user-msg > .waiting-line { padding-right: 4px; }
-.mact-time { font-size: 11px; color: var(--ink3); padding: 0 7px 0 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Jump-to-bottom button: centred above the dock when scrolled up. */
 .jump-down { position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); width: var(--ctl-m); height: var(--ctl-m); padding: 0; border-radius: 50%; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); display: grid; place-items: center; cursor: pointer; box-shadow: 0 6px 20px rgba(0, 0, 0, .24); z-index: 4; animation: jump-in var(--d2) var(--e-out); transition: background var(--d1), transform var(--d1), opacity var(--d1); }
@@ -3150,10 +3201,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 /* Same 24px sides as the main chat, so two panes side by side read evenly. */
 .g-panel:not(.task-panel) .dock { width: 100%; margin-left: 0; padding: 10px 24px 22px; }
 .g-text { font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
-/* Your message in a thread: Copy and Quote on hover, like in a bot's chat. */
-.g-text { position: relative; }
-.g-text > .mact { left: 0; }
-.g-text:hover > .mact { opacity: 1; pointer-events: auto; }
 .g-body > .sent-files { margin: 4px 0; align-items: flex-start; }
 .g-post-body > .sent-files { margin: 0 0 2px; align-items: flex-end; }
 .g-prs { display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
@@ -3209,8 +3256,8 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-threadcol { gap: 14px; }
 .g-msg { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
 .g-msg.grouped { margin-top: -10px; }
-.g-msg.grouped .g-reply > .ab:first-child { border-top-left-radius: 10px; }
-.g-msg:has(+ .g-msg.grouped) .g-reply > .ab:last-of-type { border-bottom-left-radius: 10px; }
+.g-msg.grouped :is(.g-reply, .g-reply > .words) > .ab:first-child { border-top-left-radius: 10px; }
+.g-msg:has(+ .g-msg.grouped) :is(.g-reply, .g-reply > .words) > .ab:last-of-type { border-bottom-left-radius: 10px; }
 .g-who { flex: none; width: 28px; padding-top: 2px; display: flex; justify-content: center; }
 .g-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 /* A thread's names, replies and Next cards read as in a task's feed (.feed .reply, .reply .choose). */
@@ -3248,7 +3295,7 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-switch b { font-weight: 600; color: var(--ink2); }
 .model-tag { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .model-tag .ag-mark { width: 13px; height: 13px; }
-.g-reply { max-width: var(--text-w); }
+.g-reply { max-width: calc(var(--text-w) + var(--lane)); }
 .g-needs { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--sigsoft); color: var(--sigink); max-width: 560px; overflow-wrap: anywhere; }
 .g-needs b { font-weight: 600; }
 .g-live-line { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink2); min-height: 28px; }
@@ -3315,7 +3362,6 @@ html.anim-paused *, html.anim-paused *::before, html.anim-paused *::after { anim
 .g-stat .chip.done { background: color-mix(in srgb, var(--add) 14%, transparent); color: var(--add); }
 .g-stat .chip.needs { background: var(--sigsoft); color: var(--sigink); }
 .g-stat .chip.ready { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
-.g-stat .chip.ready .sicon i { box-shadow: inset 0 0 0 2px currentColor; }
 .g-post-ask { flex: 1 1 220px; min-width: 0; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-post-stat .cpill { height: 25px; }
 /* The thread/task panel width is kept on this Mac (--pw) and resized by the sibling .split-gutter. */

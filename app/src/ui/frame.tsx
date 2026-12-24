@@ -7,7 +7,7 @@ import { memoryUnseen } from '../shared/memory';
 import { api } from './api';
 import type { Ctx } from './App';
 import { useEscape } from './escape';
-import { Icon, StatusIcon } from './ui';
+import { Icon, JobMark } from './ui';
 import { ProjectAvatar } from './avatar';
 import { chatShape } from '../shared/crew-chat';
 import { D, reduced } from './motion';
@@ -82,7 +82,7 @@ export function Head({ ctx, project, task, where, leadNew, panelOpen, onPill, on
       >
         {!task && <ProjectAvatar project={project} size={26} bump={`${avatarOf(project)}:${accessoryOf(project)}`} />}
         {task ? <h2>{task.title}</h2> : <h1>{project.name}</h1>}
-        {task ? <StatusIcon status={task.status} /> : at && <span className="head-at">{'· ' + at}</span>}
+        {task ? <JobMark t={task} usage={ctx.snap.usage} /> : at && <span className="head-at">{'· ' + at}</span>}
         {!task && <Icon name="chev" size={12} className="head-chev" />}
       </button>
       <div className="head-side head-end">
