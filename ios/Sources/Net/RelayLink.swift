@@ -178,6 +178,10 @@ final class RelayLink {
     private var awaySince: Date?
     /// When the connection held now was started.
     private var socketAt: Date?
+    /// When anything last came in, the answer to a ping too.
+    private var heardAt: Date?
+    /// Calls with more time than a ping gets, like a file on its way: a ping waits behind them.
+    private var slowCalls = 0
     private var parts = RelayParts()
     /// Messages being opened off the main thread (big ones), and the last of them, so the rest wait their turn.
     private var reading = 0
@@ -609,11 +613,26 @@ final class RelayLink {
                 await self?.dropped(ws)
             }
         }
-        pinger = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(20))
-                guard let self, self.socket === ws else { return }
-                try? await ws.send(.string("{\"t\":\"ping\"}"))
+        pinger = Self.pulse(ws, heard: { [weak self] in self?.heardAt }, busy: { [weak self] in (self?.slowCalls ?? 0) > 0 })
+    }
+
+    /// Seconds between pings, and how long one may go unanswered.
+    nonisolated static let pingEvery: Double = 20
+
+    /// Pings the relay, which answers every one, and cuts a connection that stopped answering. A phone that changed
+    /// networks can hold one that looks open for minutes while nothing comes through; cut, it fails at once and
+    /// `dropped` connects again. While `busy` nothing is cut: the ping may wait behind a file, and iOS doesn't show
+    /// the bytes of a message still on its way, so that call's own time limit decides.
+    static func pulse(_ ws: URLSessionWebSocketTask, every: Double = pingEvery, heard: @escaping () -> Date?, busy: @escaping () -> Bool) -> Task<Void, Never> {
+        Task {
+            var asked: Date?
+            while true {
+                try? await Task.sleep(for: .seconds(every))
+                guard !Task.isCancelled else { return }
+                if let asked, !busy(), (heard() ?? .distantPast) < asked { return ws.cancel() }
+                asked = Date()
+                // Not waited for: a dead connection stops taking messages, and the wait would never end.
+                ws.send(.string("{\"t\":\"ping\"}")) { _ in }
             }
         }
     }
@@ -699,6 +718,7 @@ final class RelayLink {
     }
 
     private func received(_ text: String) {
+        heardAt = Date()
         guard let m = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let t = m["t"] as? String else { return }
         switch t {
         case "hello", "presence":
@@ -794,6 +814,9 @@ final class RelayLink {
         }
         // A big body (an attached file) is encoded, sealed and split off the main thread, as big answers are opened.
         let msgs = (body?.count ?? 0) > RelayCrypto.bigBody ? try await Task.detached(priority: .userInitiated, operation: make).value : try make()
+        let slow = timeout > Self.pingEvery
+        if slow { slowCalls += 1 }
+        defer { if slow { slowCalls -= 1 } }
         return try await withCheckedThrowingContinuation { done in
             pending[id] = done
             Task { [weak self] in
