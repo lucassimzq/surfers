@@ -18,7 +18,7 @@ import { chooseQuestion } from '../shared/reply-text';
  * All of it is plain Markdown, so a copied reply still reads fine elsewhere.
  */
 
-type Node = { type: string; value?: string; children?: Node[]; data?: Record<string, unknown> };
+type Node = { type: string; value?: string; children?: Node[]; data?: Record<string, unknown>; position?: { start: { offset?: number }; end: { offset?: number } } };
 
 // Any [!WORD] mark. Ones we don't know are drawn as a plain quote without the mark, never as raw text.
 const ALERT = /^\s*\[!(\w+)\][ \t]*/;
@@ -76,7 +76,9 @@ function quoteMarks(tree: Node) {
     if (!t || t.type !== 'text' || !t.value || !ALERT.test(t.value)) continue;
     const next = kids[i + 1];
     const take = next?.type === 'list' ? 2 : 1;
-    kids.splice(i, take, { type: 'blockquote', children: kids.slice(i, i + take) });
+    const put = kids.slice(i, i + take);
+    const [start, end] = [put[0].position?.start, put[take - 1].position?.end];
+    kids.splice(i, take, { type: 'blockquote', children: put, ...(start && end ? { position: { start, end } } : {}) });
   }
 }
 
@@ -293,22 +295,18 @@ export function replyBubbles() {
       size += textOf(n).length;
     }
     close();
+    // Each bubble and choice card has its own buttons (MessageActions): it knows its own words, and whether it is one of several.
+    const parts = out.filter((n) => n.type === 'bubble' || (n.data?.hProperties as { className?: string[] } | undefined)?.className?.[0] === 'choose');
+    for (const n of parts) Object.assign(n.data!.hProperties as object, spanOf(n.type === 'bubble' ? n.children! : [n]), { dataParts: String(parts.length) });
     tree.children = out;
   };
 }
 
-/**
- * After replyBubbles, for a reply with its own buttons (Text's `actions`): everything up to the last bubble goes in one
- * box, which the buttons sit beside. A choice card that ends the reply stays outside, under the words it belongs to.
- */
-export function wordsBox() {
-  return (tree: Node) => {
-    const all = tree.children || [];
-    const isBubble = (n: Node) => n.type === 'bubble';
-    const end = all.some(isBubble) ? all.length - [...all].reverse().findIndex(isBubble) : all.length;
-    if (!end) return;
-    tree.children = [{ type: 'words', children: all.slice(0, end), data: { hName: 'div', hProperties: { className: ['words'] } } }, ...all.slice(end)];
-  };
+/** Where a block was written in the reply's text, so a bubble's Copy gives its own Markdown. */
+function spanOf(nodes: Node[]) {
+  const from = nodes[0]?.position?.start.offset;
+  const to = nodes[nodes.length - 1]?.position?.end.offset;
+  return from === undefined || to === undefined ? {} : { dataFrom: String(from), dataTo: String(to) };
 }
 
 /** A code block that needs the full column: more than 12 lines, or a line longer than about 60 characters. */

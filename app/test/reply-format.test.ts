@@ -135,7 +135,7 @@ describe('plainReply', () => {
   });
 });
 
-const bub = (md: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, replyMarks, replyBubbles] }, md)).replace(/>\n</g, '><');
+const bub = (md: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, replyMarks, replyBubbles] }, md)).replace(/>\n</g, '><').replace(/ data-(from|to|parts)="\d+"/g, '');
 
 describe('replyBubbles', () => {
   it('keeps a short reply in one bubble', () => {
@@ -193,3 +193,24 @@ describe('a reply that waits on a pick it does not show', () => {
   });
 });
 
+
+describe('each bubble knows its own words', () => {
+  const parts = async (text: string) => {
+    const { unified } = await import('unified');
+    const { default: remarkParse } = await import('remark-parse');
+    const { default: remarkGfm } = await import('remark-gfm');
+    const p = unified().use(remarkParse).use(remarkGfm).use(replyMarks as never).use(replyBubbles as never);
+    const tree = p.runSync(p.parse(text)) as unknown as { children: { data: { hProperties: { dataFrom: string; dataTo: string; dataParts: string } } }[] };
+    return tree.children.map(({ data: { hProperties: h } }) => [h.dataParts, text.slice(Number(h.dataFrom), Number(h.dataTo))]);
+  };
+  it('cuts a reply where its bubbles are: text, a warning, a table, a choice', async () => {
+    const said = ['Two **things**.\n\n- one\n- two', '> [!WARNING] Careful\n> It restarts.', '| A | B |\n| - | - |\n| 1 | 2 |', 'Last line.', '> [!CHOOSE] Which?\n> - A · Left\n> - B · Right'];
+    expect(await parts(said.join('\n\n'))).toEqual(said.map((s) => ['5', s]));
+  });
+  it('also for a warning written without quote marks', async () => {
+    expect(await parts('First.\n\n[!WARNING] Careful\nIt restarts.\n\nLast.')).toEqual([['3', 'First.'], ['3', '[!WARNING] Careful\nIt restarts.'], ['3', 'Last.']]);
+  });
+  it('counts a short reply as one', async () => {
+    expect(await parts('All tests pass.')).toEqual([['1', 'All tests pass.']]);
+  });
+});

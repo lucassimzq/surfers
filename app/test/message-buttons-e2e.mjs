@@ -1,7 +1,8 @@
-// Copy, Quote and … beside each message (MessageActions in src/ui/ui.tsx, message-keys.ts): 8px off the bubble, level
-// with its last line, inside the chat, in a crew chat, a task chat and a group thread, wide and narrow. Showing them
-// moves nothing, a reply being written keeps the same room, they stay in view beside a long reply, and the … menu and
-// the keyboard work. Runs the built app on the fake engine in WebKit (what the Mac app runs in), or BROWSER=chrome.
+// Copy, Quote and … beside each bubble (MessageActions in src/ui/ui.tsx, message-keys.ts): every bubble of a reply has
+// its own set, 8px off its own edge, level with its last line, inside the chat, in a crew chat, a task chat and a group
+// thread, wide and narrow. Only the bubble you point at shows them, on the way to them too, and showing them moves
+// nothing. Copy and Quote take that bubble alone, … can copy the whole reply, a reply being written keeps the same room,
+// they stay in view beside a long bubble, and the keyboard works. Runs the built app on the fake engine in WebKit (what the Mac app runs in), or BROWSER=chrome.
 // Run: npm run build && node test/message-buttons-e2e.mjs   (or make message-buttons-e2e). SHOTS=<dir> keeps pictures.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -32,12 +33,13 @@ const SAID = [
   ['user', 'Ok'], ['user', 'Also check the narrow window'],
   ['user', PARA],
   ['assistant', 'Two things.'],
+  ['assistant', PARA + '\n\n> [!WARNING] Your Mac runs its own copy\n> The update replaces **that** copy. ' + PARA + '\n\nIf it still shows an older version, use Check now.'],
   ['assistant', PARA],
   ['assistant', 'This is the change:\n\n```css\n.pr-pill { min-width: 0; max-width: min(100%, 420px); overflow: hidden; text-overflow: ellipsis; }\n```\n\nIt now shrinks with the box.'],
   ['assistant', '| Window | Before | Now |\n| --- | --- | --- |\n| Wide | Fits | Fits |\n| Narrow | Over the edge | Fits |'],
   ['assistant', 'Which one?\n\n> [!CHOOSE] Pick one\n> - A · Left: on the left\n> - B · Right: on the right'],
   ['user', 'A · Left'],
-  ['assistant', Array.from({ length: 9 }, (_, i) => `## Part ${i + 1}\n\n${PARA}`).join('\n\n')],
+  ['assistant', Array.from({ length: 34 }, (_, i) => `- Line ${i + 1}`).join('\n')],
   ['user', 'Merge it'], ['assistant', 'Merged. Nothing else is waiting on you.'],
 ];
 let scene = null;
@@ -62,12 +64,11 @@ try {
     return {
       room: col.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), sideways: box.scrollWidth - box.clientWidth, tall: box.scrollHeight,
       rows: [...box.querySelectorAll('.mact')].map((m) => {
-        const mine = m.classList.contains('mine'); const bubble = m.parentElement.getBoundingClientRect();
+        const mine = m.classList.contains('mine'); const card = m.parentElement.classList.contains('choose'); const bubble = m.parentElement.getBoundingClientRect();
         const all = [...m.querySelectorAll('button')].filter((b) => b.offsetWidth).map((b) => b.getBoundingClientRect());
         const left = Math.min(...all.map((r) => r.left)), right = Math.max(...all.map((r) => r.right));
-        const end = mine ? bubble : [...m.parentElement.querySelectorAll(':scope > .ab')].pop().getBoundingClientRect();
         const mid = all[0].top + all[0].height / 2;
-        return { text: m.parentElement.textContent.slice(0, 24), mine, n: all.length, gap: mine ? bubble.left - right : left - bubble.right, up: end.bottom - mid, mid, x: left, inside: left >= cr.left && right <= cr.right, size: [...new Set(all.map((r) => r.width + 'x' + r.height))].join(), pinned: end.bottom > view.bottom - 60, top: bubble.top, w: bubble.width, bottom: view.bottom };
+        return { text: m.parentElement.textContent.slice(0, 24), mine, card, n: all.length, gap: mine ? bubble.left - right : left - bubble.right, up: bubble.bottom - mid, over: Math.max(0, bubble.top - all[0].top, all[0].bottom - bubble.bottom), mid, x: left, inside: left >= cr.left && right <= cr.right, size: [...new Set(all.map((r) => r.width + 'x' + r.height))].join(), pinned: bubble.bottom > view.bottom - 60, top: bubble.top, w: bubble.width, bottom: view.bottom };
       }),
     };
   });
@@ -82,11 +83,11 @@ try {
       assert.equal(r.size, '28x28', at + 'size');
       assert.ok(Math.abs(r.gap - 8) <= 0.05, at + `8px off the bubble (${r.gap})`);
       assert.ok(r.inside, at + 'inside the chat');
-      if (!r.pinned) assert.ok(Math.abs(r.up - (r.mine ? 18 : 20)) <= 0.05, at + `level with the last line (${r.up})`);
+      assert.equal(r.over, 0, at + 'no taller than the bubble');
+      if (!r.pinned) assert.ok(Math.abs(r.up - (r.mine ? 18 : r.card ? 28 : 20)) <= 0.05, at + `level with the last line (${r.up})`);
     }
-    // Every reply that fills the width has its buttons on one line.
-    const full = l.rows.filter((r) => !r.mine && r.w >= Math.max(...l.rows.filter((x) => !x.mine).map((x) => x.w)) - 0.5);
-    assert.equal(new Set(full.map((r) => r.x)).size, 1, `${where}: one line down the chat`);
+    const bare = await page.locator(sel).evaluate((b) => [...b.querySelectorAll('.reply[data-msg]:not(.news):not(.run-msg) > .ab:not(.work), .reply[data-msg] > .choose')].filter((x) => x.querySelectorAll(':scope > .mact').length !== 1).length);
+    assert.equal(bare, 0, `${where}: one set on every bubble`);
     return l;
   };
 
@@ -103,7 +104,7 @@ try {
   assert.ok(Math.abs(card[0] - card[1]) <= 0.5, `a job card still ends where the message box does (${card})`);
 
   // Showing them moves nothing, and they go again.
-  const last = page.locator(chat + ' .words').last();
+  const last = page.locator(chat + ' .reply > .ab:not(.work)').last();
   const faint = (l) => l.locator('.mact-row').evaluate((e) => getComputedStyle(e).opacity);
   assert.equal(await faint(last), '0', 'hidden until you point at the message');
   const gap = () => page.locator(chat).evaluate((b) => b.scrollHeight - b.clientHeight - b.scrollTop);
@@ -117,10 +118,45 @@ try {
   await last.getByRole('button', { name: 'Quote in reply' }).hover(); await calm(page);
   assert.equal(await faint(last), '1');
 
+  // A reply in three bubbles: each has its own set, and only the one under the pointer shows.
+  const three = page.locator(chat + ' .reply', { hasText: 'Your Mac runs its own copy' });
+  await page.locator(chat).hover(); await page.mouse.wheel(0, -40); await page.waitForTimeout(100);
+  await three.evaluate((r) => { const b = r.closest('.scroll'); b.scrollTop += r.getBoundingClientRect().top - b.getBoundingClientRect().top - 140; });
+  const bubbles = three.locator(':scope > .ab'); assert.equal(await bubbles.count(), 3);
+  const lit = () => three.locator('.mact-row').evaluateAll((l) => l.map((e) => getComputedStyle(e).opacity).join(''));
+  await page.evaluate(() => { window.__copied = []; navigator.clipboard.writeText = async (t) => { window.__copied.push(t); }; });
+  const copied = () => page.evaluate(() => window.__copied.pop());
+  for (const i of [0, 1, 2]) {
+    const b = await bubbles.nth(i).boundingBox(); const y = b.y + b.height - 20;
+    await page.mouse.move(b.x + 40, y); await calm(page);
+    assert.equal(await lit(), [0, 1, 2].map((n) => +(n === i)).join(''), 'only this bubble');
+    // Straight across to Copy, a few pixels at a time: they never go.
+    for (let x = b.x + b.width - 6; x <= b.x + b.width + 22; x += 4) { await page.mouse.move(x, y); assert.equal((await lit())[i], '1', `still there ${Math.round(x - b.x - b.width)}px past the edge`); }
+    if (i === 1) await shot('crew-split');
+    await page.mouse.click(b.x + b.width + 22, y);
+    assert.equal(await until('copied', copied), [PARA, '> **Your Mac runs its own copy**\n> The update replaces **that** copy. ' + PARA, 'If it still shows an older version, use Check now.'][i], 'Copy takes this bubble alone');
+  }
+  const menu = page.getByRole('menu');
+  await bubbles.nth(2).getByRole('button', { name: 'Message menu' }).click(); await menu.waitFor();
+  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['Copy', 'Quote in reply', 'Copy whole reply', 'Move to a thread']);
+  await shot('crew-split-menu');
+  await menu.getByRole('menuitem', { name: 'Copy whole reply' }).click();
+  const whole = await until('copied', copied); assert.ok(whole.startsWith(PARA) && whole.includes('that** copy') && whole.endsWith('use Check now.'), 'the whole reply');
+  await bubbles.nth(1).hover({ position: { x: 30, y: 12 } }); await bubbles.nth(1).getByRole('button', { name: 'Quote in reply' }).click();
+  await until('the quote', async () => (await box.innerText()).includes('The update replaces')); assert.ok(!(await box.innerText()).includes('Check now'), 'Quote takes this bubble alone');
+  await box.fill('');
+  // The choice card has a set too.
+  const pick = page.locator(chat + ' .choose').first(); await pick.hover({ position: { x: 30, y: 12 } }); await calm(page); await shot('crew-choice');
+  assert.equal(await faint(pick), '1');
+  await page.locator('.jump-down').click(); await until('the chat at its end', async () => (await gap()) < 0.5);
+  // The toast sits over the last message: pressing … under it would scroll the chat, and a scroll closes the menu.
+  await page.locator('.toast').first().waitFor({ state: 'detached' });
+  await last.hover();
+
   // The … menu.
   const more = last.getByRole('button', { name: 'Message menu' });
   await more.click();
-  const menu = page.getByRole('menu'); await menu.waitFor();
+  await menu.waitFor();
   assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['Copy', 'Quote in reply', 'Move to a thread']);
   assert.match(await menu.locator('.ctx-head').innerText(), /\d:\d\d/, 'the time');
   await page.mouse.move(5, 400); await calm(page);
@@ -132,7 +168,10 @@ try {
 
   // The keyboard.
   const on = () => page.evaluate(() => { const b = document.activeElement; return [b.getAttribute('aria-label'), b.closest('.mact')?.parentElement.textContent.slice(0, 8) || '']; });
-  await box.focus(); await page.keyboard.press('Shift+Tab');
+  // Quote puts the cursor in the box a frame or two later (focusEnd): let it, or it takes the keyboard back.
+  await box.focus(); await page.waitForTimeout(250);
+  assert.ok(await box.evaluate((e) => e.contains(document.activeElement)));
+  await page.keyboard.press('Shift+Tab');
   assert.deepEqual(await on(), ['Copy', 'Merged. ']); await calm(page); assert.equal(await faint(last), '1', 'shown on keyboard focus');
   await page.keyboard.press('ArrowRight'); assert.equal((await on())[0], 'Quote in reply');
   await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter'); await menu.waitFor();
@@ -145,19 +184,19 @@ try {
   await page.keyboard.press('Escape'); await until('back in the box', () => box.evaluate((e) => e.contains(document.activeElement)));
 
   // A long reply with its end further down: the buttons wait 36px over the end of the view.
-  const long = page.locator(chat + ' .words', { hasText: 'Part 9' });
+  const long = page.locator(chat + ' .ab', { hasText: 'Line 34' });
   await page.locator(chat).hover(); await page.mouse.wheel(0, -40); await page.waitForTimeout(100);
-  await page.locator(chat).evaluate((b) => { const w = [...b.querySelectorAll('.words')].find((x) => x.textContent.includes('Part 9')); b.scrollTop += w.getBoundingClientRect().top - b.getBoundingClientRect().top - 120; });
+  await page.locator(chat).evaluate((b) => { const w = [...b.querySelectorAll('.ab')].find((x) => x.textContent.includes('Line 34')); b.scrollTop += w.getBoundingClientRect().top - b.getBoundingClientRect().top - 120; });
   await page.waitForTimeout(300);
-  const mid = (await look(chat)).rows.find((r) => r.text.startsWith('Part 1'));
+  const mid = (await look(chat)).rows.find((r) => r.text.includes('Line 1'));
   assert.ok(Math.abs(mid.bottom - 36 - 14 - mid.mid) <= 0.5, `in view beside a long reply (${mid.bottom - mid.mid})`);
-  await long.hover({ position: { x: 200, y: 200 } }); await shot('crew-long');
-  await page.locator(chat).evaluate((b) => { const w = [...b.querySelectorAll('.words')].find((x) => x.textContent.includes('This is the change')); b.scrollTop += w.getBoundingClientRect().top - b.getBoundingClientRect().top - 120; });
-  await page.locator(chat + ' .words', { hasText: 'This is the change' }).hover({ position: { x: 60, y: 12 } }); await shot('crew-code');
+  await long.hover({ position: { x: 40, y: 200 } }); await shot('crew-long');
+  await page.locator(chat).evaluate((b) => { const w = [...b.querySelectorAll('.ab')].find((x) => x.textContent.includes('This is the change')); b.scrollTop += w.getBoundingClientRect().top - b.getBoundingClientRect().top - 120; });
+  await page.locator(chat + ' .ab', { hasText: 'This is the change' }).hover({ position: { x: 60, y: 12 } }); await shot('crew-code');
 
   // Narrow, and with the side panel open.
   await page.setViewportSize({ width: 960, height: 760 }); await check(chat, 'crew chat, narrow');
-  await page.locator(chat + ' .words').last().hover(); await shot('crew-narrow');
+  await page.locator(chat + ' .reply > .ab:not(.work)').last().hover(); await shot('crew-narrow');
   await page.locator('.head-pill').first().click(); await page.waitForTimeout(500); await check(chat, 'crew chat, narrow with the panel');
   await page.locator('.head-pill').first().click();
   await page.setViewportSize({ width: 1440, height: 860 });
@@ -170,10 +209,10 @@ try {
     f();
   });
   await box.fill('Please give me a long answer'); await box.press('Enter');
-  const done = page.locator(chat + ' .words', { hasText: 'That is all for now.' }); await done.waitFor({ timeout: 20000 }); await idle(); await calm(page);
-  const live = await page.evaluate(() => window.__live); const saved = await done.boundingBox();
+  const done = page.locator(chat + ' .reply[data-msg]', { hasText: 'That is all for now.' }); await done.waitFor({ timeout: 20000 }); await idle(); await calm(page);
+  const live = await page.evaluate(() => window.__live); const saved = await done.evaluate((r) => Math.max(...[...r.querySelectorAll(':scope > .ab')].map((a) => a.getBoundingClientRect().right)));
   assert.equal(live.buttons, 0);
-  assert.ok(live.right > 0 && Math.abs(live.right - (saved.x + saved.width)) <= 0.5, `written as wide as it ends up (${live.right} vs ${saved.x + saved.width})`);
+  assert.ok(live.right > 0 && Math.abs(live.right - saved) <= 0.5, `written as wide as it ends up (${live.right} vs ${saved})`);
 
   // ---------- a task chat ----------
   scene = { key: 'task', pid: kl.id, taskId: t.id };
@@ -181,7 +220,7 @@ try {
   const task = '[aria-label="Task"] .chatbody > .scroll';
   await poke(); await page.locator(task).getByText('Merged. Nothing else').waitFor();
   await check(task, 'task chat');
-  await page.locator(task + ' .words').last().hover(); await page.locator(task + ' .words').last().getByRole('button', { name: 'Message menu' }).click(); await menu.waitFor();
+  await page.locator(task + ' .reply > .ab:not(.work)').last().hover(); await page.locator(task + ' .reply > .ab:not(.work)').last().getByRole('button', { name: 'Message menu' }).click(); await menu.waitFor();
   assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['Copy', 'Quote in reply']);
   await shot('task-wide'); await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 960, height: 760 }); await check(task, 'task chat, narrow');
@@ -193,9 +232,9 @@ try {
   await call('POST', `/api/groups/${group.id}/messages`, { text: '@KL what is this about?' });
   await idle();
   await page.locator('.rail-btn[data-space="crews"]').click(); await page.getByRole('button', { name: /^Harbour\b/ }).first().click();
-  await page.locator('.g-replies').last().click(); await page.locator('.g-thread-body .words').first().waitFor();
+  await page.locator('.g-replies').last().click(); await page.locator('.g-thread-body .reply > .ab').first().waitFor();
   await check('.g-thread-body > .scroll', 'group thread', 1);
-  await page.locator('.g-thread-body .words').last().hover(); await shot('group-thread');
+  await page.locator('.g-thread-body .reply > .ab').last().hover(); await shot('group-thread');
   assert.deepEqual(errors, []);
   console.log('Message buttons sit beside every bubble, level with its last line, and move nothing.');
 } catch (e) {
