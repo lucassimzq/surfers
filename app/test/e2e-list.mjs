@@ -13,6 +13,7 @@ export const E2E = {
   'ai-account': { covers: ['ui/agents.tsx', 'ui/connect-stage.ts', 'shared/ai-account.ts', 'server/sign-in-errors.ts'] },
   'artifact-window': { covers: ['ui/artifact-window.tsx', 'ui/artifact-place.ts', 'ui/artifact.tsx', 'shared/artifact-notes.ts', 'shared/page-frame.ts'] },
   attach: { covers: ['ui/attach.tsx', 'ui/sent-previews.ts'] },
+  'box-grow': { covers: ['ui/box-motion.ts', 'ui/editor.tsx', 'ui/attach.tsx'], alone: true },
   'chat-jump': { covers: ['ui/palette.tsx', 'ui/msg-index.ts', 'ui/find.tsx'] },
   'chat-pin': { covers: ['ui/live-text.ts', 'ui/scrollbars.ts'] },
   'chat-scroll': { covers: ['ui/crew-chat.tsx', 'ui/msg-index.ts', 'ui/scoped-ctx.ts'] },
