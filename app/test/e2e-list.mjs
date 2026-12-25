@@ -51,7 +51,7 @@ export const E2E = {
   'remote-accounts': { covers: ['ui/remote-accounts.tsx', 'ui/active-remote.ts', 'ui/surf.tsx', 'server/remote-accounts.ts', 'server/relay-link.ts'], needs: 'relay' },
   review: { covers: ['ui/lazy-screen.tsx', 'ui/per-list.ts', 'ui/groups.tsx', 'ui/routines.tsx', 'ui/scoped-ctx.ts', 'ui/box-focus.ts'] },
   'sandbox-offline': { covers: ['ui/computers.tsx'] },
-  'sandbox-screen': { covers: ['ui/computers.tsx', 'ui/pane.tsx', 'ui/screen-watch.ts'], needs: 'sandbox' },
+  'sandbox-screen': { covers: ['ui/computers.tsx', 'ui/pane.tsx', 'ui/screen-watch.ts', 'server/sandbox-network.ts', 'server/sandbox-proxy.ts'], needs: 'sandbox' },
   scale: { covers: ['ui/msg-index.ts', 'ui/state-apply.ts', 'server/store.ts'], alone: true },
   'server-down': { covers: ['ui/api.ts', 'ui/load-failed.tsx'] },
   setup: { covers: ['ui/setup.tsx', 'shared/setup.ts'] },
