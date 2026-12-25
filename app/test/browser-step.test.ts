@@ -64,6 +64,8 @@ describe('a step you finish in the browser', () => {
     expect(page.status).toBe(400);
     expect(page.text).toContain('out of date');
     expect((await s.browser('', '/favicon.ico')).status).toBe(404);
+    // An address that can't be read gets an answer too, and the step goes on.
+    expect((await s.browser('', '//')).status).toBe(400);
     expect(s.got).toEqual([]);
     await s.browser('flow=flow1&code=right');
     expect(s.got).toEqual(['Lucas']);

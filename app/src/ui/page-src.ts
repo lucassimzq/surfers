@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react';
 import { UNREACHABLE, token } from './api';
 
-/** Addresses of the pages handed over lately, by their text, so showing one again doesn't send it again. */
+/**
+ * Addresses of the pages handed over lately, by their text, so showing one again doesn't send it again. The server lets
+ * go of the oldest ones once it holds too much (KEEP_BYTES in frame-server.ts). This remembers far less than that, so an
+ * address in here still works.
+ */
 const given = new Map<string, Promise<string>>();
 const KEEP = 40;
+const KEEP_CHARS = 48 * 1024 * 1024;
 
-function addressOf(html: string): Promise<string> {
+/** Exported for its test. */
+export function addressOf(html: string): Promise<string> {
   const had = given.get(html);
   const p =
     had ||
@@ -21,7 +27,13 @@ function addressOf(html: string): Promise<string> {
   given.delete(html);
   given.set(html, p);
   p.catch(() => given.delete(html));
-  if (given.size > KEEP) given.delete(given.keys().next().value!);
+  let chars = 0;
+  for (const text of given.keys()) chars += text.length;
+  for (const old of given.keys()) {
+    if ((given.size <= KEEP && chars <= KEEP_CHARS) || old === html) break;
+    given.delete(old);
+    chars -= old.length;
+  }
   return p;
 }
 

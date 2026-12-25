@@ -58,7 +58,10 @@ export class BrowserStep<T> {
       server.listen(0, '127.0.0.1', resolve);
     });
     const it = new BrowserStep(server, step);
-    server.on('request', (req, res) => void it.back(req, res));
+    server.on('request', (req, res) => {
+      // An address that can't be read is refused, not thrown.
+      it.back(req, res).catch(() => (res.headersSent ? void res.destroy() : void res.writeHead(400, { Connection: 'close' }).end()));
+    });
     try {
       const { flow, url, expiresAt } = await step.start({ returnTo: 'local', port: (server.address() as AddressInfo).port });
       it.flow = flow;
