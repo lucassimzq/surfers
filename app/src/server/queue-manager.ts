@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type {
   AgentBlock,
   AgentId,
+  AppSent,
   Message,
   Project,
   PullRequest,
@@ -18,6 +19,7 @@ import { resetLabel } from '../shared/types.js';
 import { formatNextRun, formatSchedule, formatTrigger } from '../shared/routines.js';
 import { attachmentNote, type AttachedFile, type Attachments } from './attachments.js';
 import type { ToolSpec } from './engine.js';
+import { jobLine } from '../shared/app-sent.js';
 import { attachedTo } from './orchestrator-helpers.js';
 import type { PlanUsageWatch } from './plan-usage.js';
 import { MAC } from './platform.js';
@@ -30,6 +32,27 @@ export interface AskedAfterState {
   settled?: Task['settled'];
   reopenedAt?: number;
 }
+
+export interface SendOpts {
+  mode?: 'queue' | 'interrupt';
+  idempotencyKey?: string;
+  /** The app or an agent sends this, not you (shared/app-sent.ts). */
+  app?: AppSent;
+  /** You scheduled it. */
+  scheduled?: Message['scheduled'];
+}
+
+/** The message a sent prompt becomes: yours, or the app's own line. */
+export function sentAs(text: string, by: Pick<SendOpts, 'app' | 'scheduled'>): Pick<Message, 'role' | 'text' | 'app' | 'scheduled'> {
+  if (by.app) return { role: 'system', text, app: { ...by.app } };
+  return { role: 'user', text, ...(by.scheduled ? { scheduled: by.scheduled } : {}) };
+}
+
+/** The line a message shows on its own (and on an older iPhone) for the words the agent gets. */
+export const shownText = (text: string, app?: AppSent) => (app?.kind === 'job' && app.job ? jobLine(app.job) : app?.kind === 'note' && app.from ? `From ${app.from}: ${app.words ?? text}` : text);
+
+/** What the agent reads for a queued prompt. */
+const promptOf = (q: QueuedPrompt) => q.prompt || q.app?.words || q.text;
 
 export interface QueueHost {
   readonly store: Store;
@@ -55,8 +78,8 @@ export interface QueueHost {
   halt(key: string, why: 'stopped' | 'deleted' | 'interjected'): void;
   running(t: Task): boolean;
   leadRunning(p: Project): boolean;
-  sendLead(projectId: string, text: string, attachments?: unknown, opts?: { mode?: 'queue' | 'interrupt'; idempotencyKey?: string }): void;
-  sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: { mode?: 'queue' | 'interrupt'; idempotencyKey?: string }): void;
+  sendLead(projectId: string, text: string, attachments?: unknown, opts?: SendOpts): void;
+  sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: SendOpts): void;
   startTask(p: Project, opts: { title: string; brief: string; routineId?: string; readOnly?: boolean }): Promise<Task>;
 }
 
@@ -109,6 +132,7 @@ export class QueueManager {
       }
     }
     if (changed) this.h.store.changed();
+    this.settleReports();
   }
 
   /** Drains all non-paused 'next' queued items for a lead into one combined follow-up turn. */
@@ -125,9 +149,9 @@ export class QueueManager {
         qFiles = this.h.files.resolve(p.id, q.attachments || []);
       } catch {}
       files = files.concat(qFiles);
-      msgs.push(this.h.addMessage({ projectId: p.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles), ...(q.idempotencyKey ? { idempotencyKey: q.idempotencyKey } : {}) }));
+      msgs.push(this.h.addMessage({ projectId: p.id, ...sentAs(q.text, q), delivery: 'queued', ...attachedTo(qFiles), ...(q.idempotencyKey ? { idempotencyKey: q.idempotencyKey } : {}) }));
     }
-    const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
+    const combined = list.map(promptOf).filter((s) => s.trim()).join('\n\n');
     this.h.touch(p, combined || files.map((f) => f.name).join(', '));
     this.h.queueLead(p, async () => {
       const until = this.h.usage?.limited(p.agent || 'claude');
@@ -150,7 +174,8 @@ export class QueueManager {
 
   /** Drains all non-paused 'next' queued items for a task into one combined follow-up turn. */
   drainTaskQueue(t: Task): boolean {
-    const list = this.nextQueued(t.projectId, t.id);
+    // Job reports last, right above the run that shows them.
+    const list = this.nextQueued(t.projectId, t.id).sort((a, b) => Number(a.app?.kind === 'job') - Number(b.app?.kind === 'job'));
     if (!list.length) return false;
     const ids = new Set(list.map((q) => q.id));
     this.h.data.queued = (this.h.data.queued || []).filter((q) => !ids.has(q.id));
@@ -162,9 +187,9 @@ export class QueueManager {
         qFiles = this.h.files.resolve(t.projectId, q.attachments || []);
       } catch {}
       files = files.concat(qFiles);
-      msgs.push(this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text: q.text, delivery: 'queued', ...attachedTo(qFiles), ...(q.idempotencyKey ? { idempotencyKey: q.idempotencyKey } : {}) }));
+      msgs.push(this.h.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(q.text, q), delivery: 'queued', ...attachedTo(qFiles), ...(q.idempotencyKey ? { idempotencyKey: q.idempotencyKey } : {}) }));
     }
-    const combined = list.map((q) => q.text).filter((s) => s.trim()).join('\n\n');
+    const combined = list.map(promptOf).filter((s) => s.trim()).join('\n\n');
     const wasDone = t.status === 'done';
     const settled = t.status === 'ready' ? t.settled : undefined;
     if (settled) {
@@ -181,32 +206,36 @@ export class QueueManager {
     return true;
   }
 
-  interjectLead(p: Project, text: string, files: AttachedFile[], key?: string) {
+  interjectLead(p: Project, text: string, files: AttachedFile[], key?: string, by: Pick<SendOpts, 'app' | 'scheduled'> = {}) {
     this.h.halt('lead:' + p.id, 'interjected');
     this.h.touch(p, text || files.map((f) => f.name).join(', '));
     this.h.queueLead(p, async () => {
-      const msg = this.h.addMessage({ projectId: p.id, role: 'user', text, delivery: 'queued', ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
-      await this.h.leadTurn(p, `[The owner interjected while you were working:]\n${text}${attachmentNote(files)}`, files, undefined, [msg]);
+      const msg = this.h.addMessage({ projectId: p.id, ...sentAs(shownText(text, by.app), by), delivery: 'queued', ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
+      await this.h.leadTurn(p, `${by.app ? '' : '[The owner interjected while you were working:]\n'}${text}${attachmentNote(files)}`, files, undefined, [msg]);
     });
   }
 
-  interjectTask(t: Task, text: string, files: AttachedFile[], key?: string) {
+  interjectTask(t: Task, text: string, files: AttachedFile[], key?: string, by: Pick<SendOpts, 'app' | 'scheduled'> = {}) {
     this.h.halt(t.id, 'interjected');
     t.question = undefined;
     t.status = 'working';
     this.h.store.changed();
     this.h.queueTurn(t, async () => {
-      const msg = this.h.addMessage({ projectId: t.projectId, taskId: t.id, role: 'user', text, delivery: 'queued', ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
-      await this.h.taskTurn(t, `[The owner interjected while you were working:]\n${text}${attachmentNote(files)}`, files, [msg]);
+      const msg = this.h.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(shownText(text, by.app), by), delivery: 'queued', ...attachedTo(files), ...(key ? { idempotencyKey: key } : {}) });
+      await this.h.taskTurn(t, `${by.app ? '' : '[The owner interjected while you were working:]\n'}${text}${attachmentNote(files)}`, files, [msg]);
     });
   }
 
   editQueued(id: string, text: string): QueuedPrompt {
     const q = (this.h.data.queued || []).find((x) => x.id === id);
     if (!q) throw new HttpError(404, 'No such queued message');
+    if (q.app?.kind === 'job') throw new HttpError(409, 'The app wrote this one');
     const clean = text.trim();
     if (!clean && !(q.attachments?.length)) throw new HttpError(400, 'Type a message first');
     q.text = clean;
+    // What you changed is what goes.
+    delete q.prompt;
+    if (q.app?.words !== undefined) q.app = { ...q.app, words: clean };
     this.h.store.changed();
     return q;
   }
@@ -221,6 +250,26 @@ export class QueueManager {
     return { ok: true };
   }
 
+  /** Job reports held back by a stop or a restart: shown as they are, and told to the agent when it next has a turn. */
+  private settleReports(): void {
+    const held = (this.h.data.queued || []).filter((q) => q.app?.kind === 'job' && q.paused);
+    if (!held.length) return;
+    this.h.data.queued = (this.h.data.queued || []).filter((q) => !held.includes(q));
+    for (const q of held) {
+      const t = this.h.data.tasks.find((x) => x.id === q.taskId);
+      if (!t) continue;
+      this.h.addMessage({ projectId: q.projectId, taskId: t.id, ...sentAs(q.text, q) });
+      (t.notices ||= []).push(promptOf(q));
+    }
+    this.h.store.changed();
+  }
+
+  /** Pauses what a previous launch left queued, until you resume or send it. */
+  pauseLeftovers(): void {
+    for (const q of this.h.data.queued || []) if (q.kind === 'next' && !q.paused) q.paused = true;
+    this.settleReports();
+  }
+
   /** Promotes a queued prompt to run right now, interjecting mid-turn if the agent is currently busy. */
   sendQueuedNow(id: string): { ok: true } {
     const q = (this.h.data.queued || []).find((x) => x.id === id);
@@ -231,10 +280,10 @@ export class QueueManager {
     if (q.idempotencyKey) this.seenKeys.delete(q.idempotencyKey);
     if (q.taskId) {
       const t = this.h.store.task(q.taskId);
-      this.h.sendTask(t.id, q.text, undefined, q.attachments, { mode: 'interrupt', idempotencyKey: q.idempotencyKey });
+      this.h.sendTask(t.id, promptOf(q), undefined, q.attachments, { mode: 'interrupt', idempotencyKey: q.idempotencyKey, app: q.app, scheduled: q.scheduled });
     } else {
       const p = this.h.store.project(q.projectId);
-      this.h.sendLead(p.id, q.text, q.attachments, { mode: 'interrupt', idempotencyKey: q.idempotencyKey });
+      this.h.sendLead(p.id, promptOf(q), q.attachments, { mode: 'interrupt', idempotencyKey: q.idempotencyKey, app: q.app, scheduled: q.scheduled });
     }
     return { ok: true };
   }
@@ -269,6 +318,8 @@ export class QueueManager {
     kind: 'scheduled' | 'after_task' | 'paused';
     runAt?: number;
     afterTaskId?: string;
+    /** An agent scheduled it for itself. */
+    byAgent?: boolean;
   }): QueuedPrompt {
     const p = this.h.store.project(input.projectId);
     if (input.taskId) {
@@ -278,10 +329,11 @@ export class QueueManager {
     const files = this.h.files.resolve(p.id, input.attachments);
     const clean = String(input.text || '').trim();
     if (!clean && !files.length) throw new HttpError(400, 'Type a message first');
+    const own = input.byAgent ? { app: { kind: 'followup' as const, words: clean, ...(input.runAt ? { at: Number(input.runAt) } : {}) } } : {};
     if (input.kind === 'scheduled') {
       const at = Number(input.runAt);
       if (!Number.isFinite(at) || at <= 0) throw new HttpError(400, 'Pick a time to run this prompt');
-      const q = this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'scheduled', runAt: at });
+      const q = this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'scheduled', runAt: at, ...own });
       if (at <= Date.now()) this.checkScheduled();
       return q;
     }
@@ -289,11 +341,11 @@ export class QueueManager {
       const depId = String(input.afterTaskId || '');
       const dep = this.h.data.tasks.find((x) => x.id === depId && x.projectId === p.id);
       if (!dep) throw new HttpError(404, 'No such task to wait for');
-      const q = this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'after_task', afterTaskId: dep.id });
+      const q = this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'after_task', afterTaskId: dep.id, ...own });
       if (dep.status === 'ready' || dep.status === 'done') this.checkScheduled();
       return q;
     }
-    return this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'paused', paused: true });
+    return this.enqueuePrompt({ projectId: p.id, ...(input.taskId ? { taskId: input.taskId } : {}), text: clean, ...attachedTo(files), kind: 'paused', paused: true, ...own });
   }
 
   /** Fires any due scheduled or after_task queued prompts, plus due recurring routines. Safe to call repeatedly. */
@@ -327,11 +379,14 @@ export class QueueManager {
     this.h.data.queued = list.filter((q) => !ids.has(q.id));
     this.h.store.changed();
     for (const q of due) {
+      // One you scheduled stays yours, with a word on when; one an agent set for itself is the app's.
+      const after = q.afterTaskId ? this.h.data.tasks.find((x) => x.id === q.afterTaskId)?.title : undefined;
+      const by: SendOpts = q.app ? { app: q.app } : { scheduled: { ...(q.runAt ? { at: q.runAt } : {}), ...(after ? { after } : {}) } };
       try {
         if (q.taskId) {
-          if (this.h.data.tasks.some((x) => x.id === q.taskId)) this.h.sendTask(q.taskId, q.text, undefined, q.attachments);
+          if (this.h.data.tasks.some((x) => x.id === q.taskId)) this.h.sendTask(q.taskId, promptOf(q), undefined, q.attachments, by);
         } else if (this.h.data.projects.some((x) => x.id === q.projectId)) {
-          this.h.sendLead(q.projectId, q.text, q.attachments);
+          this.h.sendLead(q.projectId, promptOf(q), q.attachments, by);
         }
       } catch (e) {
         console.error('[scheduled prompt]', q.id, e);
@@ -352,17 +407,17 @@ export class QueueManager {
       },
       run: async (a) => {
         if (a.after_task_id) {
-          const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'after_task', afterTaskId: a.after_task_id });
+          const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'after_task', byAgent: true, afterTaskId: a.after_task_id });
           const dep = this.h.data.tasks.find((x) => x.id === a.after_task_id);
           return `Scheduled (${q.id}): will run after "${dep?.title || a.after_task_id}" finishes.`;
         }
         if (a.paused) {
-          const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'paused' });
+          const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'paused', byAgent: true });
           return `Saved paused (${q.id}) in the queue tray.`;
         }
         const runAt = typeof a.in_minutes === 'number' ? Date.now() + Math.round(a.in_minutes * 60_000) : a.run_at_iso ? Date.parse(a.run_at_iso) : NaN;
         if (!Number.isFinite(runAt)) return 'Give in_minutes, run_at_iso, after_task_id, or paused: true.';
-        const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'scheduled', runAt });
+        const q = this.schedulePrompt({ projectId, taskId, text: a.text, kind: 'scheduled', byAgent: true, runAt });
         return `Scheduled (${q.id}) for ${resetLabel(runAt)}.`;
       },
     };

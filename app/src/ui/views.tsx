@@ -17,6 +17,8 @@ import { switchTo } from './palette';
 import { confirmFirst, copyToast, onMenu, openMenu, toast, type MenuItem } from './menu';
 import { reduced, useAutoHeight, usePresence } from './motion';
 import { RunBlock, runShowsAtEnd } from './runs';
+import { AppLine, ScheduledLine, WaitingOnJobs } from './app-sent';
+import { jobLayout, steers, yoursToSee } from '../shared/app-sent';
 import { leadUnread } from '../shared/unread';
 import { MadeImage, SentFiles } from './attach';
 import { TaskReport, reviewsInThread } from './task-report';
@@ -190,6 +192,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       return loose ? [you, <LooseWork key={'work-' + m.id} ctx={ctx} project={project} tasks={loose} asking={crew.asking} sent={sentOf(m.id)} face={heads.has('work-' + m.id)} fresh={!!fresh(m.id)} plain={plain} />] : you;
     }
     if (m.role === 'system' && m.blocked) return <BlockCard key={m.id} ctx={ctx} project={project} m={m} className={fresh(m.id)} />;
+    if (m.role === 'system' && m.app) return <AppLine key={m.id} m={m} className={fresh(m.id)} />;
     if (m.role === 'system') return <SystemLine key={m.id} m={m} className={fresh(m.id)} resume={m.resume && m.id === resumeId && !project.leadBusy ? { ...offer(tapKey.resume(m.id), 'Continue where you left off.')('Continue') } : undefined} />;
     if (m.role === 'run') return m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={chatKey} run={m.run} project={project} fallback={prog.live ? noteLine(prog.live.text) : undefined} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} run={m.run} project={project} fresh={!!fresh(m.id)} notes={prog.notes.get(m.id)} />) : null;
     if (m.role === 'routine') return <RoutineChatCard key={m.id} ctx={ctx} m={m} />;
@@ -330,7 +333,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
         <JumpDown show={away} onClick={jumpToBottom} />
         <Pills ctx={ctx} project={project} msgs={artMsgs} />
         <QueueTray
-          items={(ctx.snap.queued || []).filter((q) => q.projectId === project.id && !q.taskId)}
+          items={(ctx.snap.queued || []).filter((q) => q.projectId === project.id && !q.taskId && yoursToSee(q))}
           tasks={ctx.snap.tasks.filter((x) => x.projectId === project.id)}
           busy={project.leadBusy}
           onSendNow={(id) => void ctx.run(() => api('POST', `/api/queued/${id}/send-now`))}
@@ -1423,7 +1426,7 @@ export function useScrollbarWidth(box: { current: HTMLDivElement | null }) {
 
 /** The agent's reply, when it is the last thing said in the chat. Only it shows a next step. */
 function lastReplyId(msgs: Message[]): string {
-  const last = [...msgs].reverse().find((m) => m.role === 'user' || m.role === 'assistant');
+  const last = [...msgs].reverse().find((m) => steers(m) || m.role === 'assistant');
   return last?.role === 'assistant' ? last.id : '';
 }
 
@@ -1483,7 +1486,7 @@ export function TaskCard({ ctx, task, fresh, sent }: { ctx: Ctx; task: Task; fre
 }
 
 /** You wrote to the task after it finished. Its report belongs to that finish, so it doesn't follow the newer answer down. */
-const answeredSince = (t: Task, msgs: Message[]) => !!t.readyAt && msgs.some((m) => m.role === 'user' && m.at > t.readyAt!);
+const answeredSince = (t: Task, msgs: Message[]) => !!t.readyAt && msgs.some((m) => steers(m) && m.at > t.readyAt!);
 
 export function QuestionBody({ ctx, task, onComputer }: { ctx: Ctx; task: Task; onComputer?: () => void }) {
   const { view } = useAgents();
@@ -1629,10 +1632,10 @@ function JobsPill({ ctx, task, open, onToggle }: { ctx: Ctx; task: Task; open: b
 }
 
 /** The task's pills over its message box: its pull requests, background jobs, computer, and the artifacts it showed. */
-function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs: Message[]; onComputer?: () => void }) {
+function TaskPills({ ctx, task, msgs, onComputer, waiting }: { ctx: Ctx; task: Task; msgs: Message[]; onComputer?: () => void; /** The chat already says which job it waits on. */ waiting?: boolean }) {
   const [open, setOpen] = useState<'' | 'jobs' | 'artifacts' | 'apps'>('');
   const ref = useOutside(!!open, () => setOpen(''));
-  const hasJobs = (ctx.snap.jobs || []).some((j) => j.taskId === task.id);
+  const hasJobs = !waiting && (ctx.snap.jobs || []).some((j) => j.taskId === task.id);
   const project = ctx.snap.projects.find((p) => p.id === task.projectId);
   useComputerExpiry([task]);
   const hasComputer = !!(project?.computer && onComputer);
@@ -1644,7 +1647,7 @@ function TaskPills({ ctx, task, msgs, onComputer }: { ctx: Ctx; task: Task; msgs
   return (
     <div className="pills" ref={ref}>
       <PrsPill ctx={ctx} task={task} />
-      <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />
+      {hasJobs && <JobsPill ctx={ctx} task={task} open={open === 'jobs'} onToggle={() => setOpen(open === 'jobs' ? '' : 'jobs')} />}
       {hasComputer && (
         <button className="pill pill-ic" data-computer-pill onClick={onComputer} aria-label={livePc ? 'Computer, in use now' : 'Computer'} data-tip={livePc ? 'Computer · in use now' : 'Computer'}>
           {livePc && <span className="g-livedot" aria-hidden="true" />}
@@ -1689,7 +1692,7 @@ export function UserMessage({ m, className = '', onLink, thread, mentions, child
   // What you typed is markdown (the box formats it as you go), so it shows formatted here too.
   const bubble = m.text ? <div className="bubble"><Text text={m.text} breaks mentions={mentions} onLink={onLink} /><MessageActions text={m.text} at={m.at} thread={thread} mine /></div> : null;
   const meta = m.waiting ? <span className="waiting-line" role="status">Waiting to send</span> : null;
-  return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} /></div>;
+  return <div className={'user-msg' + className} data-msg={m.id}>{files}{bubble}<ScheduledLine m={m} />{meta}<TapStatus m={m} />{children}<TapLand k={m.idempotencyKey} /></div>;
 }
 
 // ---------- task ----------
@@ -1736,7 +1739,9 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const all = withPending(tail.msgs, usePendingSends('task:' + taskId, ctx.snap).pending, t?.projectId || '', { taskId });
   // Progress notes fold away, as in the lead chat. While it waits on you, what it wrote shows as it is.
   const prog = progressLayout(all, !!t?.busy && !t.question);
-  const msgs = prog.hidden.size ? all.filter((m) => !prog.hidden.has(m.id)) : all;
+  // A background job's report goes in the activity row of the turn it started, not in the list.
+  const reports = jobLayout(all);
+  const msgs = prog.hidden.size || reports.hidden.size ? all.filter((m) => !prog.hidden.has(m.id) && !reports.hidden.has(m.id)) : all;
   // The reply being written (M06), until the chat draws the message it became.
   const writing = useLiveBubble('task:' + taskId, msgs);
   const lastReply = lastReplyId(msgs);
@@ -1760,7 +1765,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   const depsOf = (m: Message): unknown[] => {
     const n = prog.notes.get(m.id);
-    return [m, m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
+    return [m, ...(reports.jobs.get(m.id) || []), m.id === lastReply, next?.replyId === m.id ? JSON.stringify([next, t.nextSteps]) : '', t.status, t.threadId, m.role === 'user' ? crewKey : '', n?.length, n?.[n.length - 1], m.role === 'run' && m.run?.live ? t.appStep : '', m.role === 'run' && m.run?.live ? prog.live?.id : '', m.role === 'run' && m.run?.live ? prog.live?.text : '', arts.hidden.has(m.id), arts.version.get(m.id), arts.older.has(m.id), m.role === 'assistant' ? JSON.stringify(choiceOf(msgs, m) ?? null) : '', ctx.acc, m.handoff || m.talk ? crewKey : null];
   };
   const withStamp = (m: Message, stamp: string, item: React.ReactNode) => [
     stamp ? <div key={'at-' + m.id} className="stamp">{stamp}</div> : null,
@@ -1772,6 +1777,8 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
   const runAtEnd = runShowsAtEnd(msgs);
   const stepInRun = runAtEnd && t.appStep ? t.appStep + '…' : undefined;
   const live = t.busy && !t.question && (!runAtEnd || taskHealthAlert) && project;
+  // Resting until its background jobs end: the end of the chat says so, and the job pill steps aside.
+  const waitingJobs = t.status === 'working' && !t.busy && !t.question && !t.appStep ? (ctx.snap.jobs || []).filter((j) => j.taskId === t.id && j.status === 'running') : [];
   return (
     <section className="col task-focus" aria-label="Task">
       <div className="chatbody">
@@ -1789,11 +1796,11 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
               </div>
             )}
             {arts.order.slice(from).flatMap((m, j) => withStamp(m, stampBefore(arts.order, from + j), m.role === 'run' ? (
-                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} project={project} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} /> : <RunBlock key={m.id} run={m.run} project={project} waiting={!!t.question} notes={prog.notes.get(m.id)} />) : null
+                m.run ? (m.run.live ? <LiveRunBlock key={m.id} chatKey={'task:' + taskId} run={m.run} project={project} waiting={!!t.question} fixed={t.question ? 'Waiting for your answer' : stepInRun} fallback={prog.live ? noteLine(prog.live.text) : undefined} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} /> : <RunBlock key={m.id} run={m.run} project={project} waiting={!!t.question} notes={prog.notes.get(m.id)} jobs={reports.jobs.get(m.id)} />) : null
               ) : m.role === 'user' ? (
                 <UserMessage key={m.id} m={m} className={isPendingId(m.id) ? ' pending' : ''} mentions={t.threadId ? undefined : ctx.snap.projects.filter((p) => p.id !== t.projectId).map((p) => p.name)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} />
               ) : m.role === 'system' ? (
-                m.handoff ? <HandoffLine key={m.id} ctx={ctx} m={m} /> : <p key={m.id} className={'sys' + (/^(Reopened|Picked up again)( · |$)/.test(m.text) ? ' sys-mid' : '')}>{m.text}</p>
+                m.app ? <AppLine key={m.id} m={m} /> : m.handoff ? <HandoffLine key={m.id} ctx={ctx} m={m} /> : <p key={m.id} className={'sys' + (/^(Reopened|Picked up again)( · |$)/.test(m.text) ? ' sys-mid' : '')}>{m.text}</p>
               ) : m.role === 'memory' ? (
                 m.memory ? <MemoryLine key={m.id} ctx={ctx} m={m} /> : null
               ) : m.role === 'data' ? (
@@ -1831,6 +1838,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 })}
               />
             )}
+            {waitingJobs.length > 0 && <WaitingOnJobs jobs={waitingJobs} onStop={(id) => void ctx.run(() => api('POST', `/api/jobs/${id}/stop`))} />}
             {/* The turn is over but the app is still at work for it (saving, checking its pull request): say so. */}
             {t.appStep && !live && <div className="reply app-step-row"><AppStepLine step={t.appStep} /></div>}
             {project?.computer && usingComputer(t) && onComputer && <ComputerCard bot={project} onOpen={onComputer} />}
@@ -1840,9 +1848,9 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
         <div className="dock">
           <JumpDown show={away} onClick={jumpToBottom} />
           <NotesTray ctx={ctx} t={t} />
-          <TaskPills ctx={ctx} task={t} msgs={artMsgs} onComputer={onComputer} />
+          <TaskPills ctx={ctx} task={t} msgs={artMsgs} onComputer={onComputer} waiting={waitingJobs.length > 0} />
           <QueueTray
-            items={(ctx.snap.queued || []).filter((q) => q.taskId === t.id)}
+            items={(ctx.snap.queued || []).filter((q) => q.taskId === t.id && yoursToSee(q))}
             tasks={ctx.snap.tasks.filter((x) => x.projectId === t.projectId)}
             busy={t.busy || t.status === 'working'}
             onSendNow={(id) => void ctx.run(() => api('POST', `/api/queued/${id}/send-now`))}

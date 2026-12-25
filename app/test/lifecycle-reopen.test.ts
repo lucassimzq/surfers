@@ -145,7 +145,8 @@ describe('reopening a Done task', { timeout: 20_000 }, () => {
     expect((await state()).messages.some((m: Message) => m.cardSent)).toBe(false);
     const msgs = (await state()).messages.filter((m: Message) => m.taskId === t.id);
     // Signed with the crew member's name, as the Mac calls it, not "the lead".
-    expect(msgs.some((m: Message) => m.role === 'user' && m.text === `From ${p.name}: Add the pricing page too`)).toBe(true);
+    expect(msgs.some((m: Message) => m.role === 'system' && m.text === `From ${p.name}: Add the pricing page too` && m.app?.kind === 'note' && m.app.from === p.name)).toBe(true);
+    expect(msgs.some((m: Message) => m.role === 'user')).toBe(false);
     expect(msgs.some((m: Message) => /^From the lead:/.test(m.text))).toBe(false);
     expect(msgs.some((m: Message) => m.role === 'system' && m.text === 'Reopened')).toBe(true);
     expect(taskTurns().at(-1)!.prompt).toContain('Add the pricing page too');

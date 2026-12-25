@@ -5,6 +5,8 @@ import { shimmerTitle } from '../shared/task-meta';
 import { timeOf } from '../shared/format';
 export { runShowsAtEnd } from '../shared/run-at-end';
 import { ProjectAvatar } from './avatar';
+import { JobReports, JobsBit } from './app-sent';
+import { jobsTitle } from '../shared/app-sent';
 import { Icon, Text } from './ui';
 
 /** "38s", "1m 52s". */
@@ -82,14 +84,15 @@ export function liveRunTitle(run: Run, liveNote?: string): string {
  * that expands on click to show full phases, technical steps and thinking. Once the turn ends it
  * folds into the quiet duration toggle ("27m 0s · 3") that opens the same details.
  */
-export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }: { run: Run; fresh?: boolean; notes?: Message[]; project?: Project; liveNote?: string; /** The turn is paused on a question to the owner: the line says so and stands still. */ waiting?: boolean }) {
+export function RunBlock({ run, fresh, notes = [], jobs: reports = [], project, liveNote, waiting }: { run: Run; fresh?: boolean; notes?: Message[]; /** The job reports this turn was about (jobLayout). */ jobs?: Message[]; project?: Project; liveNote?: string; /** The turn is paused on a question to the owner: the line says so and stands still. */ waiting?: boolean }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const [folded, setFolded] = useState(true);
   // Collapse when the turn transitions from live to finished.
   useEffect(() => {
     if (!run.live) setFolded(true);
   }, [run.live]);
-  if (!run.phases.length && !notes.length) return null;
+  const jobs = reports.flatMap((m) => (m.app?.job ? [m.app.job] : []));
+  if (!run.phases.length && !notes.length && (run.live || !jobs.length)) return null;
   const toggle = (i: number) =>
     setOpen((o) => {
       const n = new Set(o);
@@ -119,19 +122,21 @@ export function RunBlock({ run, fresh, notes = [], project, liveNote, waiting }:
           className="run-sum"
           aria-expanded={!folded}
           onClick={() => setFolded((f) => !f)}
-          aria-label={`${run.cut ? 'Stopped after' : 'Worked for'} ${duration(total)}${notes.length ? ', ' + updatesLabel(notes.length) : ''}`}
+          aria-label={`${run.cut ? 'Stopped after' : 'Worked for'} ${duration(total)}${jobs.length ? ', ' + jobsTitle(jobs) : ''}${notes.length ? ', ' + updatesLabel(notes.length) : ''}`}
           data-tip={`${run.cut ? 'Stopped after' : 'Worked for'} ${duration(total)}${notes.length ? ' · ' + updatesLabel(notes.length) : ''}`}
         >
           <Icon name="chev" size={14} sw={1.6} />
           <Icon name={run.cut ? 'circle-stop' : 'timer'} size={13} className="run-ic" />
           <span>{duration(total)}</span>
-          {notes.length > 0 && (
+          {jobs.length > 0 && <JobsBit jobs={jobs} />}
+          {notes.length > 0 && !jobs.length && (
             <span className="run-count"><span aria-hidden="true">·</span><Icon name="message-square-text" size={13} className="run-ic" />{notes.length}</span>
           )}
         </button>
       )}
       {!folded && (
-        <div className={'run-phases' + (run.live ? ' run-live-drawer' : '') + (notes.length ? ' has-notes' : '')}>
+        <div className={'run-phases' + (run.live ? ' run-live-drawer' : '') + (notes.length || (jobs.length && !run.live) ? ' has-notes' : '')}>
+          {jobs.length > 0 && <JobReports jobs={jobs} />}
           {withNotes(notes, run.phases, (p, i) => {
             if (p.state === 'todo') {
               return (

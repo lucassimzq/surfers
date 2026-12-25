@@ -212,6 +212,17 @@ The phone shows it in two places, never in the message box or on Home: a Plan us
 
 Since 2026-11-22 (docs/token-usage.md, "Built so far"). New optional fields, only when the agent's program reports usage (Claude Code does): **`Run.tokens`**, **`Task.tokens`** and **`Project.leadTokens`** are `TokenUse` (`input`, `cacheWrite`, `cacheRead`, `output`, and `cost?` at API prices); **`Task.context`** and **`Project.leadContext`** are how many tokens the session holds now, and **`Task.modelWindow`** and **`Project.leadModelWindow`** the context window Claude Code reports for its model (the meter's size is the smaller of that and 500k for a task, 150k for a lead). `sessionTokens` and `leadSessionTokens` are the server's own bookkeeping. The Mac shows it in one place only: a Usage row in Details with a page behind it (docs/screens.md, "Usage"; `app/src/ui/token-usage.tsx`, labels in `app/src/shared/token-use.ts`). Nothing in the chat. The phone can do the same, or leave it out.
 
+## Messages the app sends an agent
+
+Since 2026-12-24 (docs/decisions.md, "Messages the app sends an agent"). Rules in `app/src/shared/app-sent.ts`, mirrored in `ios/Sources/Model/AppSent.swift`.
+
+- **`Message.app?: { kind: job | note | followup, job?, from?, words?, at? }`** on `role: "system"`: the app sent this, not you. `text` is one plain line of it ("Full check failed after 1s."), which is what an app that doesn't know the field shows.
+- **Job reports** (`app.job: { id, label, state: passed | failed | stopped | running, ms, exitCode?, tail?, byYou?, runId? }`): with a `runId` whose run is in the chat, draw it in that run's worked row and not as a message; otherwise on a row of its own. Such a run is kept even with no phases.
+- **`app.kind: "note"`** (the main chat wrote to a task) counts as you writing for choice cards and next steps. Jobs and follow-ups don't.
+- **`Message.scheduled?: { at?, after? }`** on `role: "user"`: a prompt you scheduled.
+- **`queued[].app`**: put there by the app or an agent. Leave out `job`, and the others while `kind` is `next` and not paused.
+- **`GET /api/jobs/:id/log?full=1`**: the log file (last 1 MB), there until the task is resolved. Without `full`, the newest lines from memory, as before.
+
 ## Progress notes
 
 Since 2026-11-22 (docs/decisions.md, "Progress notes"). One new field: **`Message.progress?: true`**, on `role: "assistant"` messages only. The rule lives in `app/src/shared/progress.ts`; the Mac's chat is `progressLayout` there and `RunBlock` in `app/src/ui/runs.tsx`.

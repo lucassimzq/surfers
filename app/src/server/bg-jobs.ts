@@ -181,11 +181,12 @@ export class BackgroundJobs {
     return { job: { ...entry.job }, text };
   }
 
-  stop(id: string): BackgroundJob {
+  stop(id: string, by: 'you' | 'agent' = 'you'): BackgroundJob {
     const entry = this.entries.get(id);
     if (!entry) throw new HttpError(404, 'No such background job');
     if (entry.job.status !== 'running') return { ...entry.job };
     entry.manuallyStopped = true;
+    entry.job.stoppedBy = by;
     const child = entry.child;
     if (child && child.pid) {
       killTree(child.pid, 'SIGTERM');

@@ -750,7 +750,40 @@ export interface Message {
   by?: ModelStamp;
   /** For role 'system': a bot moved to another model or AI. The chat shows from → to with the AIs' logos. */
   switched?: ModelSwitch;
+  /** For role 'system': the app sent this to the agent, not you (shared/app-sent.ts). text is one plain line of it. */
+  app?: AppSent;
+  /** For role 'user': you scheduled it, and this is when it ran or the task it waited for. */
+  scheduled?: { at?: number; after?: string };
   at: number;
+}
+
+/** Something the app sent an agent in a chat that you didn't write. */
+export interface AppSent {
+  /** 'job': a background job's report. 'note': the main chat wrote to a task. 'followup': the agent set it for itself. */
+  kind: 'job' | 'note' | 'followup';
+  job?: JobReport;
+  /** For 'note': the crew member that sent it. */
+  from?: string;
+  /** For 'note' and 'followup': the words, as sent. */
+  words?: string;
+  /** For 'followup': when it was set for. */
+  at?: number;
+}
+
+/** What a background job's report shows. The agent got more: the log's path and up to 120 lines. */
+export interface JobReport {
+  id: string;
+  label: string;
+  /** 'running': it ran long or printed nothing for a while, so the agent was asked to look. */
+  state: 'passed' | 'failed' | 'stopped' | 'running';
+  ms: number;
+  exitCode?: number;
+  /** The last lines it printed. */
+  tail?: string;
+  /** You pressed Stop job, not the agent. */
+  byYou?: true;
+  /** The run (activity row) of the turn that got this report, which shows it. */
+  runId?: string;
 }
 
 /** Which AI and model wrote a reply. */
@@ -904,6 +937,12 @@ export interface QueuedPrompt {
   paused?: boolean;
   /** Optional dedup key from a client (e.g. phone offline outbox retry). */
   idempotencyKey?: string;
+  /** The app or an agent put it here, not you. The tray leaves these out while they are next in line. */
+  app?: AppSent;
+  /** What the agent gets, when that is more than text says (a job's full report). */
+  prompt?: string;
+  /** You scheduled it: kept for the message it becomes when it has to wait for a turn. */
+  scheduled?: Message['scheduled'];
   createdAt: number;
 }
 
@@ -1440,6 +1479,8 @@ export interface BackgroundJob {
   lastOutputAt?: number;
   /** How long it may run before its task is asked whether it should go on, in minutes (run_background max_minutes). */
   maxMinutes?: number;
+  /** Who stopped it, once stopped. */
+  stoppedBy?: 'you' | 'agent';
   /** When the task was woken about it: quiet for a long time, or past its limit. Once each. */
   quietToldAt?: number;
   lateToldAt?: number;

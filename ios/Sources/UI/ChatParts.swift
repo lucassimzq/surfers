@@ -299,7 +299,7 @@ struct MessageList: View {
         if let crew, (rows.crew?.folded.contains(m.id) == true && crew.digest == nil) || (crew.newsFolded && crew.updates == nil) {
             EmptyView()
         } else {
-        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
+        SameRow(row: MessageRow(message: m, notes: rows.notes[m.id] ?? [], jobs: rows.jobs[m.id] ?? [], onNext: m.id == rows.latest ? onNext : nil, onPick: m.id == rows.openCard ? onPick : nil, onContinue: m.id == rows.rows.last?.id && m.resume == true ? onContinue : nil, quoteKey: quoteKey, canThread: !plain && rows.threadable.contains(m.id), crew: crew, runLabel: runLabel))
             .equatable()
             .modifier(CrewGutter(face: crew != nil && m.role != "user" ? crewFace : nil, on: crew != nil && m.role != "user", head: crew?.head == true))
             .background {
@@ -629,7 +629,7 @@ struct SameRow: View, Equatable {
     var body: some View { row }
     nonisolated static func == (a: SameRow, b: SameRow) -> Bool {
         MainActor.assumeIsolated {
-            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew && a.row.runLabel == b.row.runLabel
+            a.row.message == b.row.message && a.row.notes == b.row.notes && a.row.jobs == b.row.jobs && a.row.quoteKey == b.row.quoteKey && a.row.canThread == b.row.canThread && a.row.crew == b.row.crew && a.row.runLabel == b.row.runLabel
                 && (a.row.onNext == nil) == (b.row.onNext == nil)
                 && (a.row.onPick == nil) == (b.row.onPick == nil)
                 && (a.row.onContinue == nil) == (b.row.onContinue == nil)
@@ -642,6 +642,8 @@ struct MessageRow: View {
     let message: Message
     /// For a run: the progress notes of its turn, folded into its worked row.
     var notes: [Message] = []
+    /// For a run: the background job reports its turn was about.
+    var jobs: [Message] = []
     var onNext: ((String, String) -> Void)?
     var onPick: ((String, String) -> Void)? = nil
     var onContinue: ((String) -> Void)?
@@ -696,6 +698,16 @@ struct MessageRow: View {
                 ForEach(others, id: \.id) { file in
                     SentFile(projectId: message.projectId, file: file)
                 }
+                if let scheduled = message.scheduled {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                        Text(scheduled.words(sent: message.at))
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.ink3)
+                    .padding(.trailing, feed ? 0 : 4)
+                    .accessibilityElement(children: .combine)
+                }
                 if message.waiting == true {
                     WaitingLine().padding(.trailing, feed ? 0 : 4)
                 }
@@ -739,7 +751,7 @@ struct MessageRow: View {
                 if let tip = tipFor(task, in: store) { TaskTip(id: tip, task: task) }
             }
         case "run":
-            if let run = message.run { RunBlock(run: run, notes: notes, liveLabel: runLabel) }
+            if let run = message.run { RunBlock(run: run, notes: notes, jobs: jobs.compactMap { $0.app?.job }, liveLabel: runLabel) }
         case "memory":
             if message.memory != nil { MemoryLine(message: message) }
         case "data":
@@ -757,6 +769,8 @@ struct MessageRow: View {
                 BlockCard(message: message, block: block)
             } else if let wait = message.handoff?.wait {
                 HandoffWaitCard(message: message, block: wait)
+            } else if let app = message.app {
+                AppLine(message: message, app: app)
             } else if HairlineNote.shows(message) {
                 HairlineNote(text: message.text)
             } else if let onContinue {
@@ -989,6 +1003,8 @@ struct RunBlock: View {
     let run: Run
     /// The turn's progress notes, oldest first.
     var notes: [Message] = []
+    /// The background job reports this turn was about: they show here, not as messages.
+    var jobs: [JobReport] = []
     /// While the run is live and ends the chat: what its live phase says (the newest progress note, or the Mac's own
     /// step), since no working line shows under it then. Nil: the phase's own title.
     var liveLabel: String? = nil
@@ -997,12 +1013,13 @@ struct RunBlock: View {
 
     private var title: String {
         var t = "\(run.cut == nil ? "Worked for" : "Stopped after") \(Words.duration(ms: (run.endedAt ?? run.startedAt) - run.startedAt))"
+        if !jobs.isEmpty { t += " · " + JobReport.title(jobs) }
         if !notes.isEmpty { t += " · " + ProgressNotes.count(notes.count) }
         return t
     }
 
     var body: some View {
-        if !run.phases.isEmpty || (!run.live && !notes.isEmpty) {
+        if !run.phases.isEmpty || (!run.live && !(notes.isEmpty && jobs.isEmpty)) {
             VStack(alignment: .leading, spacing: 4) {
                 if !run.live {
                     Button {
@@ -1014,9 +1031,13 @@ struct RunBlock: View {
                                 .rotationEffect(.degrees(unfolded ? 90 : 0))
                             // Fewer words, more icons: a timer (or stop) and the time, a bubble and the note count.
                             // The words stay in the VoiceOver label (title).
-                            Image(systemName: run.cut == nil ? "timer" : "stop.circle")
+                            RowSymbol(run.cut == nil ? "timer" : "stop.circle")
                             Text(Words.duration(ms: (run.endedAt ?? run.startedAt) - run.startedAt))
-                            if !notes.isEmpty {
+                            if !jobs.isEmpty {
+                                Text("·")
+                                Image(systemName: JobReport.symbol(JobReport.state(jobs)))
+                                Text(JobReport.title(jobs)).lineLimit(1)
+                            } else if !notes.isEmpty {
                                 Text("·")
                                 Image(systemName: "text.bubble")
                                 Text("\(notes.count)")
@@ -1036,10 +1057,11 @@ struct RunBlock: View {
                 // While the turn runs, its notes stay out: the newest is the live phase's label (liveLabel), or the
                 // working line at the end of the chat when the run isn't the last thing there.
                 if run.live || unfolded {
-                    if run.live || notes.isEmpty {
+                    if run.live || (notes.isEmpty && jobs.isEmpty) {
                         phases
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
+                            if !jobs.isEmpty { JobReports(jobs: jobs) }
                             ForEach(Array(ProgressNotes.timeline(phases: run.phases, notes: notes).enumerated()), id: \.offset) { _, entry in
                                 switch entry {
                                 case let .phase(i): phaseRow(i)

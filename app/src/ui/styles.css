@@ -758,6 +758,20 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 .run.fresh { animation: msg-in-soft var(--d3) var(--e-out); }
 /* Progress notes folded into a finished turn (shared/progress.ts): "· 3 updates", then the notes between the phases on a quiet rule. */
 .run-count { display: inline-flex; align-items: center; gap: 5px; color: var(--ink3); }
+/* What the app sent an agent (app-sent.tsx): the activity row's own look, one line that cuts with an ellipsis. */
+.run-sum { max-width: 100%; }
+.run-sum > svg { flex: none; }
+.run-jobs { min-width: 0; color: inherit; }
+.run-jobs > :first-child, .run-jobs > svg { flex: none; color: var(--ink3); }
+.run-jobs > svg { margin-right: 0 !important; }
+.run-jobs > :first-child { margin-right: 3px; }
+.run-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.run-sum > .wdots { margin: 0; height: 4px; }
+.jobout { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 4px 0; min-width: 0; }
+.jobout-cap { font-size: 13px; line-height: 20px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.jobout-log { align-self: stretch; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--raised); color: var(--ink2); font: 12px/18px var(--mono); max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }
+.jobout-acts { display: flex; flex-wrap: wrap; gap: var(--ctl-gap); }
+.sched-line { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; padding-right: 2px; font-size: 12px; line-height: 16px; color: var(--ink3); }
 .run-sum .run-ic { color: var(--ink3); margin-right: -3px; }
 .run-phases.has-notes { margin: 2px 0 4px 8px; padding-left: 14px; border-left: 2px solid var(--raised); animation: msg-in-soft var(--d2) var(--e-out); }
 .run-note { display: flex; gap: 10px; padding: 4px 0; font-size: 14px; color: var(--ink2); min-width: 0; }

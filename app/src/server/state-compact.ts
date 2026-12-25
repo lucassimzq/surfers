@@ -1,3 +1,4 @@
+import { markOldReports } from '../shared/app-sent.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -132,6 +133,8 @@ export function restoreArchivedTask(dir: string, data: Snapshot, taskId: string)
         const seen = new Set(data.messages.map((m) => m.id));
         const add = parsed.filter((m: Message) => m && typeof m.id === 'string' && !seen.has(m.id));
         if (add.length) {
+          // Put away before job reports stopped being saved as your messages.
+          markOldReports(add);
           data.messages.push(...add);
           data.messages.sort((a, b) => (a.at || 0) - (b.at || 0));
           restored = true;

@@ -120,8 +120,8 @@ describe('hand_to_lead', { timeout: 20_000 }, () => {
       return { sessionId: 's-lead' };
     };
     await ask();
-    expect(taskLines(t).map((x) => x.text)).toEqual(['Passed to AO: Fix the Open PR card on the Mac']);
-    expect(app.store.data.messages.some((m) => m.taskId === t.id && m.role === 'user' && m.text.includes('fix the phone one'))).toBe(true);
+    expect(taskLines(t).map((x) => x.text)).toEqual(['Passed to AO: Fix the Open PR card on the Mac', 'From AO: The card is on the phone too; fix the phone one.']);
+    expect(app.store.data.messages.some((m) => m.taskId === t.id && m.app?.kind === 'note' && m.text.includes('fix the phone one'))).toBe(true);
   });
 
   it('says "The lead replied" when the lead answers in its chat, and the reply sends no notification', async () => {
