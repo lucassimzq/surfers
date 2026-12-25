@@ -4,7 +4,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import StarterKit from '@tiptap/starter-kit';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { docToMarkdown, looksLikeMarkdown, markdownToHtml, type DocNode } from './markdown';
 import { mentionPattern, splitMentions } from './mention-marks';
 import { looseEscape } from './escape';
@@ -201,6 +201,8 @@ export const RichBox = forwardRef<
     placeholder: string;
     disabled?: boolean;
     onChange: (md: string) => void;
+    /** The text looks different but its markdown is the same (an empty line at the end), so nothing else draws again. */
+    onReshape?: () => void;
     onSend: () => void;
     /** Files on the clipboard. Return true when they were taken, so the paste stops there. */
     onPasteFiles?: (files: File[]) => boolean;
@@ -220,14 +222,14 @@ export const RichBox = forwardRef<
     /** Model words in a block's text, lightly marked. */
     modelSpans?: (text: string) => { from: number; to: number }[];
   }
->(function RichBox({ id, value, placeholder, disabled, onChange, onSend, onPasteFiles, onPasteText, mentionNames, onMention, onMentionKey, onEmptyUp, mentionTags, onTag, modelSpans }, ref) {
+>(function RichBox({ id, value, placeholder, disabled, onChange, onReshape, onSend, onPasteFiles, onPasteText, mentionNames, onMention, onMentionKey, onEmptyUp, mentionTags, onTag, modelSpans }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const ed = useRef<Editor | null>(null);
   // The markdown the box last sent out. A value that differs came from outside (switching chats, Quote, a cleared or restored draft).
   const last = useRef(value);
   // Latest callbacks, so the editor (made once) always calls the current ones.
-  const cb = useRef({ onChange, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans });
-  cb.current = { onChange, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans };
+  const cb = useRef({ onChange, onReshape, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans });
+  cb.current = { onChange, onReshape, onSend, onPasteFiles, onPasteText, onMention, onMentionKey, onEmptyUp, names: mentionNames || [], tags: mentionTags, onTag, spans: modelSpans };
   // Whether a mention list shows, so its keys go to the list first.
   const mentioning = useRef<MentionQuery | null>(null);
   const tellMention = (editor: Editor) => {
@@ -315,8 +317,10 @@ export const RichBox = forwardRef<
       },
       onUpdate: ({ editor }) => {
         const md = docToMarkdown(editor.getJSON() as DocNode);
+        const same = md === last.current;
         last.current = md;
         cb.current.onChange(md);
+        if (same) cb.current.onReshape?.();
         tellMention(editor);
       },
       onSelectionUpdate: ({ editor }) => tellMention(editor),
@@ -334,7 +338,8 @@ export const RichBox = forwardRef<
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  // Before the paint, and before the message box measures itself for it (Composer's layout effect).
+  useLayoutEffect(() => {
     const editor = ed.current;
     if (!editor || value === last.current) return;
     last.current = value;
