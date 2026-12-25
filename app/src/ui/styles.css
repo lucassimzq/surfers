@@ -562,12 +562,18 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .empty-pop { padding: 10px 12px; color: var(--ink2); font-size: 14px; }
 
 /* Soft capsule composer: a 42px single-line oval (26px round buttons, 8px clear all round, radius 21 = half the height,
-   so every round button is concentric with the rounded end), smoothly expands upward into stacked multi-line when text
-   wraps or files wait in it. That taller box has 22px corners and 8px clear all round (8 + the 14px button radius), so the
-   corner buttons stay concentric with it; half its height would make balloon corners (2026-12-22). */
-.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 999px; padding: 7px 7px 7px 16px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io), border-radius var(--d3) var(--e-out); }
+   so every round button is concentric with the rounded end), grows upward into stacked multi-line when text wraps or
+   files wait in it. That taller box has 22px corners and 8px clear all round (8 + the 14px button radius), so the
+   corner buttons stay concentric with it; half its height would make balloon corners (2026-12-22).
+   The radius is 22px at every height and never animates: the browser caps it at half the height, which is the one-line
+   oval's exact 21px. A 999px radius there stayed a balloon until the end of the movement, then snapped (2026-12-25).
+   .composer-in always has its full new size, held to the bottom; box-motion.ts moves the box and its parts there. */
+.composer { position: relative; display: flex; flex-direction: column; justify-content: flex-end; background: color-mix(in srgb, var(--raised) 76%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge), 0 1px 2px rgba(0, 0, 0, .03); border-radius: 22px; transition: background-color var(--d2) var(--e-io), box-shadow var(--d2) var(--e-io); }
+.composer-in { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 7px 7px 7px 16px; }
+/* On its way: nothing outside the box's own shape. The caret can be past its bottom edge for a moment, and with somewhere
+   to scroll to, WebKit would move the whole window up to show it; overflow: clip leaves nothing to scroll. */
+.composer[data-moving] { overflow: clip; }
 .composer:focus-within { background: color-mix(in srgb, var(--raised) 92%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge-on), 0 4px 16px rgba(0, 0, 0, .06); }
-.composer:is(.is-expanded, .has-files) { border-radius: 22px; }
 @media (prefers-color-scheme: dark) {
   .composer { background: color-mix(in srgb, var(--raised) 72%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge); }
   .composer:focus-within { background: color-mix(in srgb, var(--raised) 94%, var(--bg)); box-shadow: inset 0 0 0 var(--box-w) var(--box-edge-on), 0 6px 20px rgba(0, 0, 0, .24); }
@@ -579,16 +585,16 @@ button.from-task:hover { color: var(--ink2); text-decoration: underline; }
 .composer-row.no-plus .composer-input { grid-column: 1; }
 .composer-send { grid-column: 3; grid-row: 1; height: var(--ctl-s); display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
 .composer-row.no-plus .composer-send { grid-column: 2; }
-/* Expanded: row 1 fills available height (align-items: flex-start) so text stays visible and glides continuously upward with the card top while + / model / Send stay anchored on row 2. */
-.composer.is-expanded .composer-row { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) var(--ctl-s); align-items: end; row-gap: 0; }
-.composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; height: 100%; min-height: 0; align-items: flex-start; }
+/* Expanded: the text on row 1 across the whole box, + / model / Send on row 2. */
+.composer.is-expanded .composer-row { grid-template-rows: auto var(--ctl-s); align-items: end; }
+.composer.is-expanded .composer-input { grid-column: 1 / -1; grid-row: 1; }
 .composer.is-expanded .composer-plus { grid-row: 2; }
 .composer.is-expanded .composer-send { grid-row: 2; justify-self: end; }
 .composer.is-expanded .rich-host { padding: 4px 8px 8px; }
 .composer.is-expanded .composer-row.no-plus .rich-host { padding: 4px 8px 8px 0; }
-.composer:has(.attach) { padding-left: 7px; }
-.composer:is(.is-expanded, .has-files) { padding: 8px; }
-.composer:is(.is-expanded, .has-files):not(:has(.attach)) { padding-left: 16px; }
+.composer:has(.attach) .composer-in { padding-left: 7px; }
+.composer:is(.is-expanded, .has-files) .composer-in { padding: 8px; }
+.composer:is(.is-expanded, .has-files):not(:has(.attach)) .composer-in { padding-left: 16px; }
 /* The + menu: Attach files and Run later, opening upward above the box from its left edge. */
 .plus-wrap { flex: none; display: flex; }
 .plus-btn { position: relative; }

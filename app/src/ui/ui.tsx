@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { D, EASE, reduced } from './motion';
+import { boxMotion, type BoxMotion } from './box-motion';
 import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, type MenuItem } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { keepPreview } from './sent-previews';
@@ -934,10 +935,9 @@ function measureComposerExpand(
   text: string,
   currentlyExpanded: boolean,
 ): boolean {
-  if (!text) return false;
   if (text.includes('\n')) return true;
   const rich = inputSlotEl?.querySelector<HTMLElement>('.rich');
-  if (!rowEl || !rich) return currentlyExpanded;
+  if (!rowEl || !rich) return !!text && currentlyExpanded;
   // Multi-block documents or non-paragraph blocks (lists, quotes, code blocks) always expand.
   if (rich.children.length > 1) return true;
   const first = rich.firstElementChild as HTMLElement | null;
@@ -947,6 +947,7 @@ function measureComposerExpand(
   for (const br of Array.from(first.querySelectorAll('br'))) {
     if (!br.classList.contains('ProseMirror-trailingBreak')) return true;
   }
+  if (!text) return false;
   const rowW = rowEl.clientWidth;
   if (rowW <= 0) return currentlyExpanded;
   const rightW = rightSlotEl ? Math.max(26, rightSlotEl.offsetWidth) : 26;
@@ -1056,11 +1057,10 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const expandedRef = useRef(false);
-  const prevDraftKeyRef = useRef(draftKey);
-  const justSwitchedRef = useRef(false);
-  const flipRef = useRef<{ boxH: number; richLeft: number; richTop: number } | null>(null);
-  const flipCleanupRef = useRef<(() => void) | null>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const motion = useRef<BoxMotion | null>(null);
+  // The chat the box was last laid out for, the layout it was just switched to, and whether to be there at once.
+  const laidOut = useRef<{ key: string; expanded: boolean | null; snap: boolean }>({ key: '', expanded: null, snap: true });
   // The + menu: Attach files and Run later (when scheduling is available). Model lives in its own inline chip beside Send.
   const [plusAt, setPlusAt] = useState<null | 'main' | 'later'>(null);
   const closePlus = useCallback(() => setPlusAt(null), []);
@@ -1072,97 +1072,46 @@ export function Composer({
   const hasMenu = !!onSchedule;
   const hasPlus = !!(hasMenu || projectId);
   const canAttach = !!projectId && !disabled;
-  const syncExpand = useCallback(
-    (animate: boolean) => {
-      const nextExpanded = measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, expandedRef.current);
-      if (nextExpanded === expandedRef.current) return;
-      if (animate && !reduced() && box.current && inputSlotRef.current) {
-        flipCleanupRef.current?.();
-        flipCleanupRef.current = null;
-        const richEl = inputSlotRef.current.querySelector<HTMLElement>('.rich') || inputSlotRef.current;
-        const r = richEl.getBoundingClientRect();
-        flipRef.current = {
-          boxH: box.current.getBoundingClientRect().height,
-          richLeft: r.left,
-          richTop: r.top,
-        };
-      } else {
-        flipRef.current = null;
-      }
-      expandedRef.current = nextExpanded;
-      setExpanded(nextExpanded);
-    },
-    [hasPlus, text],
-  );
-  // Instant check on live typing (ProseMirror DOM is already updated); skip animation when switching chats.
+  const menuRef = useRef(false);
+  menuRef.current = !!plusAt || modelOpen || !!tagOpen || (!!mq && mlist.length > 0);
+  const isExpanded = () => measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, expanded);
+  // After anything that can change the box's size, before the paint: pick the layout, then move to it (box-motion.ts).
+  // Another chat's draft, the first draw and Reduce motion are there at once.
+  const under = [...hints, ...named.map((b) => b.id + b.model)].join('\n');
   useLayoutEffect(() => {
-    const switched = prevDraftKeyRef.current !== draftKey;
-    prevDraftKeyRef.current = draftKey;
-    justSwitchedRef.current = switched;
-    syncExpand(!switched);
-  }, [draftKey, syncExpand, tagsByName, next?.label]);
-  // Follow-up check after RichBox's own useEffect syncs programmatic text changes (Quote, inline paste, Send).
+    if (!box.current || !innerRef.current) return;
+    motion.current ??= boxMotion(box.current, innerRef.current, () => menuRef.current);
+    const l = laidOut.current;
+    if (l.key !== draftKey) l.snap = true;
+    l.key = draftKey;
+    const next = l.expanded === expanded ? expanded : isExpanded();
+    l.expanded = null;
+    if (next !== expanded) {
+      l.expanded = next; // drawn again right away, still before the paint
+      return setExpanded(next);
+    }
+    motion.current.sync(!l.snap && !reduced());
+    l.snap = false;
+  }, [draftKey, text, files, expanded, tagsByName, next?.label, hasPlus, under]);
+  // The box changed size without a draw: an empty line in the text, or (at once) the window or a panel changing its
+  // width, the editor or a font arriving.
+  const reshape = useRef((_animate: boolean) => {});
+  reshape.current = (animate) => {
+    if (!motion.current || motion.current.current()) return;
+    const next = isExpanded();
+    if (next === expanded) return motion.current.sync(animate && !reduced());
+    if (!animate) laidOut.current.snap = true;
+    laidOut.current.expanded = next;
+    setExpanded(next);
+  };
   useEffect(() => {
-    const animate = !justSwitchedRef.current;
-    justSwitchedRef.current = false;
-    syncExpand(animate);
-  }, [draftKey, syncExpand]);
-  // Re-evaluate when the composer narrows or widens (window resize, side panel / split panel drag).
-  useEffect(() => {
-    const el = rowRef.current;
+    reshape.current(false); // the editor is made after the first draw
+    const el = innerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => syncExpand(false));
+    const ro = new ResizeObserver(() => reshape.current(false));
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [syncExpand]);
-  // Smooth continuous text flow + upward height animation: text starts at its exact pre-transition (x, y) and glides into place while +, model chip and Send stay anchored on the bottom row.
-  useLayoutEffect(() => {
-    const first = flipRef.current;
-    flipRef.current = null;
-    const boxEl = box.current;
-    const rowEl = rowRef.current;
-    const inputEl = inputSlotRef.current;
-    if (!first || !boxEl || !rowEl || !inputEl) return;
-    const richEl = inputEl.querySelector<HTMLElement>('.rich') || inputEl;
-    const endH = boxEl.getBoundingClientRect().height;
-    const clipRow = expanded && !plusAt && !modelOpen;
-
-    boxEl.style.height = `${first.boxH}px`;
-    if (clipRow) rowEl.style.overflow = 'hidden';
-    // Measure where the text sits once the box is pinned to its start height, then invert back to exact pre-transition (x, y).
-    const startRect = richEl.getBoundingClientRect();
-    const dx = first.richLeft - startRect.left;
-    const dy = first.richTop - startRect.top;
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-      inputEl.style.transition = 'none';
-      inputEl.style.transform = `translate(${dx}px, ${dy}px)`;
-    }
-    void boxEl.offsetHeight;
-
-    const ease = `${D.d3}ms ${EASE.out}`;
-    boxEl.style.transition = `height ${ease}, border-radius ${ease}, background-color ${D.d2}ms ${EASE.io}, box-shadow ${D.d2}ms ${EASE.io}`;
-    boxEl.style.height = `${endH}px`;
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-      inputEl.style.transition = `transform ${ease}`;
-      inputEl.style.transform = 'translate(0, 0)';
-    }
-    const cleanup = () => {
-      boxEl.style.height = '';
-      boxEl.style.transition = '';
-      rowEl.style.overflow = '';
-      inputEl.style.transition = '';
-      inputEl.style.transform = '';
-    };
-    const timer = window.setTimeout(() => {
-      cleanup();
-      flipCleanupRef.current = null;
-    }, D.d3 + 30);
-    flipCleanupRef.current = () => {
-      window.clearTimeout(timer);
-      cleanup();
-    };
-  }, [expanded, modelOpen, plusAt]);
-  useEffect(() => () => { flipCleanupRef.current?.(); }, []);
+    return () => (ro.disconnect(), motion.current?.stop());
+  }, []);
   const attach = (list: File[]) => {
     if (!canAttach || !list.length) return;
     attachFiles(draftKey, projectId!, list);
@@ -1275,6 +1224,7 @@ export function Composer({
         return true;
       }}
       onChange={setText}
+      onReshape={() => reshape.current(true)}
       onSend={() => void send()}
       mentionNames={mentions?.map((b) => b.name)}
       onMention={mentions ? (q) => (setMq(q), q?.query !== mq?.query && setMhi(0)) : undefined}
@@ -1483,42 +1433,44 @@ export function Composer({
             onHover={setMhi}
           />
         )}
-        <PendingFiles
-          draftKey={draftKey}
-          files={files}
-          onInline={(fileKey) => {
-            const raw = inlineSnippet(draftKey, fileKey);
-            if (!raw) return;
-            setText((t) => (t ? t + '\n' : '') + raw);
-            requestAnimationFrame(() => ref.current?.focusEnd());
-          }}
-        />
-        <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
-          {plus && <div className="composer-plus">{plus}</div>}
-          <div ref={inputSlotRef} className="composer-input">{input}</div>
-          <div ref={sendSlotRef} className="composer-send">
-            {modelControl}
-            {sendButton}
+        <div ref={innerRef} className="composer-in">
+          <PendingFiles
+            draftKey={draftKey}
+            files={files}
+            onInline={(fileKey) => {
+              const raw = inlineSnippet(draftKey, fileKey);
+              if (!raw) return;
+              setText((t) => (t ? t + '\n' : '') + raw);
+              requestAnimationFrame(() => ref.current?.focusEnd());
+            }}
+          />
+          <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
+            {plus && <div className="composer-plus">{plus}</div>}
+            <div ref={inputSlotRef} className="composer-input">{input}</div>
+            <div ref={sendSlotRef} className="composer-send">
+              {modelControl}
+              {sendButton}
+            </div>
           </div>
+          {hints.length > 0 && (
+            <div className="composer-to" aria-live="polite">
+              {hints.map((h) => <span key={h}>{h}</span>)}
+            </div>
+          )}
+          {named.length > 0 && (
+            <div className="composer-to" aria-live="polite">
+              {named.map((b, i) => (
+                <span key={b.id}>
+                  {i ? ', ' : 'Goes to '}
+                  <b>{b.name}</b> on {b.model}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         {tagOpen && modelTags && (
           <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
             {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
-          </div>
-        )}
-        {hints.length > 0 && (
-          <div className="composer-to" aria-live="polite">
-            {hints.map((h) => <span key={h}>{h}</span>)}
-          </div>
-        )}
-        {named.length > 0 && (
-          <div className="composer-to" aria-live="polite">
-            {named.map((b, i) => (
-              <span key={b.id}>
-                {i ? ', ' : 'Goes to '}
-                <b>{b.name}</b> on {b.model}
-              </span>
-            ))}
           </div>
         )}
       </div>
