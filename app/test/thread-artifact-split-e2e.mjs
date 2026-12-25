@@ -9,6 +9,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { calm } from './calm.mjs';
 import { testPort } from './test-port.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -86,7 +87,7 @@ try {
   await page.getByRole('button', { name: /Minimize/ }).click();
   const split = page.locator('.aw.aw-split[aria-label="Server routing mock"]');
   await split.waitFor();
-  await page.waitForTimeout(320);
+  await calm(page);
   assert.equal(await page.locator('.main.g-main-away').count(), 1, 'main chat hidden while thread is promoted');
   assert.equal(await page.locator('.g-panel.g-promoted').count(), 1, 'thread panel promoted');
 
@@ -183,7 +184,7 @@ try {
     await full.getByRole('button', { name: 'Minimize' }).click();
   }
   await split.waitFor();
-  await page.waitForTimeout(320);
+  await calm(page);
   assert.equal(await page.locator('.main.g-main-away').count(), 1, 'crew main chat hidden while a task is open');
   assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task in the chat\'s place');
   const taskBack = taskPanel.getByRole('button', { name: 'Back to Builder' });
@@ -208,7 +209,7 @@ try {
   // Clicking Close on the artifact leaves the task where it was, now alone in the chat's place.
   await split.getByRole('button', { name: 'Close' }).click();
   await split.waitFor({ state: 'detached' });
-  await page.waitForTimeout(320);
+  await calm(page);
   assert.equal(await page.locator('.main.g-main-away').count(), 1, 'the task keeps the chat\'s place when the artifact closes');
   assert.equal(await page.locator('.g-panel.task-panel.g-promoted').count(), 1, 'task stays in the chat\'s place');
   const alone = await taskPanel.boundingBox();
