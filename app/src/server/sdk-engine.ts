@@ -6,14 +6,15 @@ import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import { friendlySpawnError, isEnoexec, spawnBin } from './cli-engine.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
-import { forwardMessage, freshFrom, lostSession } from './engine.js';
+import { forwardMessage, freshFrom, lostSession, rulesFirst } from './engine.js';
+import { claudeFolder } from './claude-folder.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
 import { TurnTiming } from './turn-timing.js';
 import { MAC, isWin, killTree } from './platform.js';
 
-/** Runs the app's own rules before auto mode's check model. No decision leaves it to the check model. */
+/** Runs the app's own rules before Claude Code's. No decision leaves it to Claude Code, or to auto mode's check model. */
 function preCheckHook(check: NonNullable<TurnRequest['preCheck']>): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== 'PreToolUse') return {};
@@ -85,6 +86,9 @@ export class SdkEngine implements Engine {
         }),
       ),
     });
+    // What the folder it starts in may set (never its settings file), and the app's rules, asked first in every mode.
+    const folder = claudeFolder(req);
+    const first = rulesFirst(req);
     const abort = new AbortController();
     let activeQuery: { interrupt?: () => Promise<unknown> } | null = null;
     let killTimer: NodeJS.Timeout | null = null;
@@ -122,7 +126,7 @@ export class SdkEngine implements Engine {
         prompt: images.length ? withImages() : req.prompt,
         options: {
           cwd: req.cwd,
-          additionalDirectories: req.extraDirs,
+          additionalDirectories: folder.addDirs,
           model: req.model || undefined,
           effort: req.effort === 'ultra' ? 'max' : req.effort,
           // Summarized thinking, shown inside the phases of a run.
@@ -133,22 +137,21 @@ export class SdkEngine implements Engine {
           abortController: abort,
           ...this.spawner(timing),
           ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
-          // Only the repos' own CLAUDE.md and settings, not the user's global ones,
-          // so global allow rules cannot skip the permission checks below.
-          settingSources: ['project'],
+          // Never the user's global settings, so their allow rules cannot skip the permission checks below.
+          settingSources: folder.sources,
           // No "Co-Authored-By: Claude" or "Generated with Claude Code" in commits and pull requests.
-          settings: NO_ATTRIBUTION,
-          systemPrompt: { type: 'preset', preset: 'claude_code', append: req.system },
+          settings: { ...NO_ATTRIBUTION, ...folder.settings, ...(first ? { disableAllHooks: false } : {}) },
+          systemPrompt: { type: 'preset', preset: 'claude_code', append: req.system + folder.system },
           tools: req.role === 'lead' && !req.fullTools ? LEAD_TOOLS : { type: 'preset', preset: 'claude_code' },
           // Only the app's own server and the ones you switched on in Settings: never a repo's .mcp.json or ~/.claude.
           mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: server },
           strictMcpConfig: true,
-          disallowedTools: req.disallowedTools,
+          disallowedTools: [...(req.disallowedTools || []), ...folder.deny],
           allowedTools: req.tools.map((t) => `mcp__${TOOLS_SERVER}__${t.name}`),
           // 'default' keeps every decision with canUseTool; 'auto' lets the SDK's check model approve what it is sure of.
           permissionMode: req.permissionMode === 'auto' ? 'auto' : 'default',
-          ...(req.permissionMode === 'auto' && req.preCheck ? { hooks: { PreToolUse: [{ hooks: [preCheckHook(req.preCheck)] }] } } : {}),
-          env: { ...process.env, ...req.env, ANTHROPIC_API_KEY: req.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: 'surfers/0.1.0', ...(req.baseUrl ? { ANTHROPIC_BASE_URL: req.baseUrl } : {}) },
+          ...(first ? { hooks: { PreToolUse: [{ hooks: [preCheckHook(first)] }] } } : {}),
+          env: { ...process.env, ...req.env, ...folder.env, ANTHROPIC_API_KEY: req.apiKey, CLAUDE_AGENT_SDK_CLIENT_APP: 'surfers/0.1.0', ...(req.baseUrl ? { ANTHROPIC_BASE_URL: req.baseUrl } : {}) },
           canUseTool: async (name, input, opts) => {
             if (opts.mcpServer?.source === 'sdk' && opts.mcpServer.name === TOOLS_SERVER) return { behavior: 'allow', updatedInput: input };
             const p = await req.canUseTool(name, input);

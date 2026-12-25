@@ -45,22 +45,18 @@ describe('the same features on Windows as on a Mac', () => {
   });
 
   it('asks the app’s window to start what should outlive the app, only on Windows inside the app', () => {
-    const keep = { pipe: process.env.SURFERS_PARENT_PIPE, key: process.env.SURFERS_SHELL_KEY };
+    const keep = process.env.SURFERS_PARENT_PIPE;
     const said: string[] = [];
     try {
       process.env.SURFERS_PARENT_PIPE = '1';
-      process.env.SURFERS_SHELL_KEY = 'k1';
-      const asked = launchApart({ console: true, dir: 'C:\\code', line: 'docker exec -it x bash' }, (l) => said.push(l));
+      const asked = launchApart({ console: true, dir: 'C:\\code', line: 'docker exec -it x bash' }, (l) => said.push(l), 'k1');
       expect(asked).toBe(WIN);
       if (WIN) expect(said).toEqual(['Launch: {"key":"k1","console":true,"dir":"C:\\\\code","line":"docker exec -it x bash"}']);
       // No key from the window (the browser version): start it yourself.
-      delete process.env.SURFERS_SHELL_KEY;
-      expect(launchApart({ file: 'x.exe' }, (l) => said.push(l))).toBe(false);
+      expect(launchApart({ file: 'x.exe' }, (l) => said.push(l), '')).toBe(false);
     } finally {
-      for (const [name, v] of [['SURFERS_PARENT_PIPE', keep.pipe], ['SURFERS_SHELL_KEY', keep.key]] as const) {
-        if (v === undefined) delete process.env[name];
-        else process.env[name] = v;
-      }
+      if (keep === undefined) delete process.env.SURFERS_PARENT_PIPE;
+      else process.env.SURFERS_PARENT_PIPE = keep;
     }
   });
 

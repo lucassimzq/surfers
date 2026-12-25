@@ -4,7 +4,7 @@ import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import worker from '../src/index';
 import { ADMIN_TRIES } from '../src/admin';
-import { SENDS_PER_IP, WRONG_PER_DAY } from '../src/email';
+import { SENDS_PER_IP, WRONG_PER_DAY, WRONG_PER_DAY_ALL } from '../src/email';
 import { receiveGitHubWebhook } from '../src/github-app';
 import { SHORT_CODE_CLAIMS } from '../src/pair';
 import { MAX_JSON_BYTES, b64url, readBody, readJson, sha256b64url, subnetOf } from '../src/util';
@@ -231,31 +231,82 @@ describe('R7: email code limits', () => {
     expect(sent).toHaveLength(3);
   });
 
-  it(`stops an address after ${WRONG_PER_DAY} wrong codes in a day, however many codes were sent`, async () => {
-    const email = 'r7-wrong@example.com';
-    const start = async () => ((await (await post('/v1/auth/email/start', { email })).json()) as Json).testCode as string;
-    const wrong = (code: string) => post('/v1/auth/email/verify', { email, code: code === '000000' ? '111111' : '000000', device: device() });
-    let n = 0;
-    // Two codes, five wrong tries each; then four on a third.
-    for (const tries of [5, 5, 4]) {
-      const code = await start();
-      for (let i = 0; i < tries; i++, n++) expect((await wrong(code)).status).toBe(400);
-    }
-    expect(n).toBe(WRONG_PER_DAY - 1);
-    const last = await start();
-    expect((await wrong(last)).status).toBe(400);
+  /** The test host: the answer has the code. Each call says where it comes from. */
+  const askCode = async (email: string, ip: string) => {
+    const res = await post('/v1/auth/email/start', { email }, undefined, {}, from(ip));
+    return { status: res.status, code: ((await res.json()) as Json).testCode as string };
+  };
+  const type = (email: string, code: string, ip: string) => post('/v1/auth/email/verify', { email, code, device: device() }, undefined, {}, from(ip));
+  const not = (code: string) => (code === '000000' ? '111111' : '000000');
 
-    // The limit is reached: even the right code is refused now, and no new code goes out.
-    const right = await post('/v1/auth/email/verify', { email, code: last, device: device() });
-    expect(right.status).toBe(429);
-    expect(((await right.json()) as Json).message).toContain('Too many wrong codes');
-    expect((await post('/v1/auth/email/start', { email })).status).toBe(429);
+  it(`stops one place after ${WRONG_PER_DAY} wrong codes for an address in a day, however many codes were sent`, async () => {
+    const email = 'r7-wrong@example.com';
+    const [guesser, me] = ['198.51.100.20', '203.0.113.21'];
+    for (let n = 0; n < WRONG_PER_DAY; ) {
+      const { code } = await askCode(email, guesser);
+      for (let i = 0; i < 5 && n < WRONG_PER_DAY; i++, n++) expect((await type(email, not(code), guesser)).status).toBe(400);
+    }
+    // That place is done for the day: no right code, no new one.
+    const { code } = await askCode(email, me);
+    const theirs = await type(email, code, guesser);
+    expect(theirs.status).toBe(429);
+    expect(((await theirs.json()) as Json).message).toContain('Too many wrong codes');
+    expect((await askCode(email, guesser)).status).toBe(429);
+    // You, anywhere else, sign in as usual.
+    expect((await type(email, code, me)).status).toBe(200);
 
     // A right code never counts, so signing in again and again is fine.
     for (let i = 0; i < 3; i++) {
-      const ok = await post('/v1/auth/email/verify', { email: 'r7-right@example.com', code: ((await (await post('/v1/auth/email/start', { email: 'r7-right@example.com' })).json()) as Json).testCode, device: device() });
-      expect(ok.status).toBe(200);
+      const again = await askCode('r7-right@example.com', me);
+      expect((await type('r7-right@example.com', again.code, me)).status).toBe(200);
     }
+  });
+
+  it('keeps the code’s own tries for the place that asked for it', async () => {
+    const email = 'r7-elsewhere@example.com';
+    const [me, wifi] = ['203.0.113.31', '203.0.113.32'];
+    const { code } = await askCode(email, me);
+    const lefts: number[] = [];
+    // Tries from other places share five, and then none of them can use this code.
+    for (let i = 0; i < 5; i++) lefts.push(((await (await type(email, not(code), `198.51.100.${40 + i}`)).json()) as Json).triesLeft);
+    expect(lefts).toEqual([4, 3, 2, 1, 0]);
+    expect((await type(email, code, '198.51.100.60')).status).toBe(410);
+    // The code still works where it was asked for, with all its tries.
+    expect(((await (await type(email, not(code), me)).json()) as Json).triesLeft).toBe(4);
+    expect((await type(email, code, me)).status).toBe(200);
+
+    // Asked on mobile data, typed on Wi-Fi: fine.
+    const next = await askCode(email, me);
+    expect((await type(email, next.code, wifi)).status).toBe(200);
+    expect((await type(email, next.code, wifi)).status).toBe(410);
+  });
+
+  it(`stops everyone after ${WRONG_PER_DAY_ALL} wrong codes for one address in a day`, async () => {
+    const email = 'r7-everyone@example.com';
+    let ip = 0;
+    for (let n = 0; n < WRONG_PER_DAY_ALL; ) {
+      const place = `192.0.2.${++ip}`;
+      const { status, code } = await askCode(email, place);
+      expect(status).toBe(200);
+      for (let i = 0; i < 5; i++, n++) expect((await type(email, not(code), place)).status).toBe(400);
+    }
+    // Stopped by the wrong codes, not by the number of codes sent.
+    await env.DB.prepare('DELETE FROM rate_limits WHERE key = ?').bind(`send:email:${email}`).run();
+    const next = await post('/v1/auth/email/start', { email }, undefined, {}, from('203.0.113.90'));
+    expect(next.status).toBe(429);
+    expect(((await next.json()) as Json).message).toContain('Too many wrong codes');
+  });
+
+  it('sends a new code again to whoever asked for the last one, for as long as that one lives', async () => {
+    const sent: Json[] = [];
+    const over = { EMAIL: { send: async (m: Json) => void sent.push(m) } } as Over;
+    const email = 'r7-again@example.com';
+    await startLive(email, over, '203.0.113.41');
+    await startLive(email, over, '203.0.113.41');
+    // The first ask is long ago; the second code is still live.
+    await env.DB.prepare('UPDATE rate_limits SET window_start = window_start - 660000 WHERE key LIKE ?').bind(`%${email}%`).run();
+    await startLive(email, over, '203.0.113.41');
+    expect(sent).toHaveLength(3);
   });
 });
 

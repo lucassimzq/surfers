@@ -23,7 +23,8 @@ import { claudeAccount } from '../shared/ai-account.js';
 import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
-import { forwardMessage, freshFrom, lostSession } from './engine.js';
+import { forwardMessage, freshFrom, lostSession, rulesFirst } from './engine.js';
+import { claudeFolder, type ClaudeFolder } from './claude-folder.js';
 import { APPROVE_TOOL, NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
@@ -340,7 +341,7 @@ export async function claudeControl(
   fs.mkdirSync(dir, { recursive: true });
   let child: ChildProcess;
   try {
-    child = spawnBin(bin, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', 'project'], {
+    child = spawnBin(bin, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources='], {
       cwd: dir,
       env: claudeEnv(),
       stdio: ['pipe', 'pipe', 'ignore'],
@@ -536,7 +537,7 @@ function scopedToolAllows(req: TurnRequest): string[] {
 }
 
 /** The command line for one turn. Only documented flags; nothing that changes how Claude Code signs in. */
-export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { url: string; headers: Record<string, string> }): string[] {
+export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { url: string; headers: Record<string, string> }, folder: ClaudeFolder = claudeFolder(req)): string[] {
   const allowed = [...req.tools.map((t) => `mcp__${TOOLS_SERVER}__${t.name}`), ...scopedToolAllows(req)];
   const args = [
     '-p',
@@ -548,9 +549,10 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
     // No model: Claude Code runs its own default (the app hasn't heard the list yet).
     ...(req.model ? ['--model', req.model] : []),
     '--effort', req.effort === 'ultra' ? 'max' : req.effort,
-    '--append-system-prompt', req.system,
-    // Only the repos' own CLAUDE.md and settings, not your global ones, so global allow rules can't skip the app's checks.
-    '--setting-sources', 'project',
+    '--append-system-prompt', req.system + folder.system,
+    // Never your global settings, so their allow rules can't skip the app's checks; what the folder itself may set is
+    // decided in claude-folder.ts. With "=", so that none isn't an empty argument.
+    '--setting-sources=' + folder.sources.join(','),
     '--tools', req.role === 'lead' && !req.fullTools ? LEAD_TOOLS.join(',') : 'default',
     '--mcp-config', JSON.stringify(mcpConfig),
     '--strict-mcp-config',
@@ -558,14 +560,18 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
     '--permission-mode', req.permissionMode === 'auto' ? 'auto' : 'default',
   ];
   if (req.sessionId) args.push('--resume', req.sessionId);
-  for (const d of req.extraDirs) args.push('--add-dir', d);
+  for (const d of folder.addDirs) args.push('--add-dir', d);
   if (allowed.length) args.push('--allowedTools', allowed.join(','));
-  if (req.disallowedTools?.length) args.push('--disallowedTools', req.disallowedTools.join(','));
-  // Summarized thinking, shown inside the phases of a run, as with the Agent SDK. In auto mode the app's own rules
-  // run first, through an HTTP hook to the turn's endpoint (turn-tools.ts).
+  const off = [...(req.disallowedTools || []), ...folder.deny];
+  if (off.length) args.push('--disallowedTools', off.join(','));
+  // Summarized thinking, shown inside the phases of a run, as with the Agent SDK. The app's own rules run first,
+  // through an HTTP hook to the turn's endpoint (turn-tools.ts); hooks stay on whatever the folder's settings say.
   // No "Co-Authored-By: Claude" or "Generated with Claude Code" in commits and pull requests (NO_ATTRIBUTION).
-  const settings: Record<string, unknown> = { showThinkingSummaries: true, ...NO_ATTRIBUTION };
-  if (preCheckHook) settings.hooks = { PreToolUse: [{ matcher: '*', hooks: [{ type: 'http', url: preCheckHook.url, headers: preCheckHook.headers }] }] };
+  const settings: Record<string, unknown> = { showThinkingSummaries: true, ...NO_ATTRIBUTION, ...folder.settings };
+  if (preCheckHook) {
+    settings.disableAllHooks = false;
+    settings.hooks = { PreToolUse: [{ matcher: '*', hooks: [{ type: 'http', url: preCheckHook.url, headers: preCheckHook.headers }] }] };
+  }
   args.push('--settings', JSON.stringify(settings));
   return args;
 }
@@ -616,7 +622,7 @@ interface WarmSlot {
   onClose?: (code: number | null, err?: Error) => void;
 }
 
-function slotFingerprint(bin: string, req: TurnRequest): string {
+function slotFingerprint(bin: string, req: TurnRequest, folder: ClaudeFolder): string {
   const env = Object.entries(req.env || {}).sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify({
     bin,
@@ -626,8 +632,9 @@ function slotFingerprint(bin: string, req: TurnRequest): string {
     model: req.model || '',
     effort: req.effort,
     permissionMode: req.permissionMode === 'auto' ? 'auto' : 'default',
-    hasPreCheck: !!(req.permissionMode === 'auto' && req.preCheck),
-    extraDirs: req.extraDirs,
+    hasPreCheck: !!req.preCheck,
+    // A settings file that appeared, went or changed since the last turn starts a new process.
+    folder: { sources: folder.sources, addDirs: folder.addDirs, settings: folder.settings, deny: folder.deny },
     writeRoots: req.writeRoots || [],
     disallowedTools: req.disallowedTools || [],
     tools: req.tools.map((t) => t.name),
@@ -637,11 +644,10 @@ function slotFingerprint(bin: string, req: TurnRequest): string {
 }
 
 function turnToolsFor(req: TurnRequest): TurnTools {
-  const auto = req.permissionMode === 'auto' && !!req.preCheck;
   return {
     tools: req.tools,
     canUseTool: req.canUseTool,
-    preCheck: auto ? req.preCheck : undefined,
+    preCheck: rulesFirst(req),
     server: TOOLS_SERVER,
     dropped: (name) => req.onToolDropped?.(name),
   };
@@ -896,7 +902,8 @@ export class CliEngine implements Engine {
   private async once(req: TurnRequest): Promise<TurnResult> {
     const bin = await this.find();
     if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
-    const fp = `${this.build} ${slotFingerprint(bin, req)}`;
+    const folder = claudeFolder(req);
+    const fp = `${this.build} ${slotFingerprint(bin, req, folder)}`;
 
     // Warm pool lookup: reuse an already-running Claude Code process for the same session and launch config.
     if (this.warmMax > 0 && req.sessionId) {
@@ -922,10 +929,9 @@ export class CliEngine implements Engine {
       }
     }
 
-    const auto = req.permissionMode === 'auto' && !!req.preCheck;
     const turn = this.tools.open(turnToolsFor(req));
     const mcpConfig = { mcpServers: { ...(req.mcpServers || {}), [TOOLS_SERVER]: { type: 'http', url: turn.url, headers: turn.headers, timeout: 24 * 60 * 60 * 1000 } } };
-    let args = cliArgs(req, mcpConfig, auto ? { url: turn.preCheckUrl, headers: turn.headers } : undefined);
+    let args = cliArgs(req, mcpConfig, req.preCheck ? { url: turn.preCheckUrl, headers: turn.headers } : undefined, folder);
     // The long values go in files of this turn's own, in a folder only you can open (mkdtemp makes it 0700), removed
     // when the turn ends (or when a pooled process is evicted): they hold the turn's key and MCP secrets, which must not sit on a command line.
     let argDir: string | undefined;
@@ -937,7 +943,7 @@ export class CliEngine implements Engine {
     }
 
     const timing = new TurnTiming('cli', req.role);
-    const spawnOpts = { cwd: req.cwd, env: claudeEnv(req.env), stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'] };
+    const spawnOpts = { cwd: req.cwd, env: claudeEnv({ ...req.env, ...folder.env }), stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'] };
     let child: ChildProcess;
     try {
       child = spawnBin(bin, args, spawnOpts);

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { ToolSpec } from './engine.js';
 import { fileKind } from '../shared/file-kinds.js';
 import { cleanIcon, usesLiveData } from '../shared/apps.js';
+import { LIBRARY_NAMES, outOfReach } from '../shared/page-frame.js';
 import { realPath, MAC } from './platform.js';
 
 /** Biggest artifact the app keeps. */
@@ -109,7 +110,7 @@ export function artifactInput(a: { title?: string; content?: string; path?: stri
 export function artifactTool(roots: () => string[], show: (a: ArtifactInput) => Promise<{ app: boolean }>, canWrite: boolean): ToolSpec {
   return {
     name: 'show_artifact',
-    description: `Show a self-contained HTML page, Markdown doc, image or PDF inside Surfers (${MAC} & phone). Re-calling with the same title updates it in place. Pages using window.surfers.data become Apps automatically; pass kind 'app' + icon to keep other pages as Apps.`,
+    description: `Show a self-contained HTML page, Markdown doc, image or PDF inside Surfers (${MAC} & phone). Re-calling with the same title updates it in place. Pages using window.surfers.data become Apps automatically, and load nothing else from the web but scripts, styles and fonts from ${LIBRARY_NAMES} (pictures go in as data: URIs). Pass kind 'app' + icon to keep other pages as Apps.`,
     shape: {
       title: z.string().describe('Short sentence-case title'),
       content: z.string().optional().describe('Full HTML or Markdown' + (canWrite ? ' (prefer this unless file belongs in repo)' : '')),
@@ -122,8 +123,10 @@ export function artifactTool(roots: () => string[], show: (a: ArtifactInput) => 
     run: async (a) => {
       const input = artifactInput(a, roots());
       const { app } = await show(input);
-      if (app) return `Saved "${input.title}" as an App on this bot and opened it for the owner. It shows in the Apps pill and on the bot's page, and showing it again with the same title updates it with its data kept. Don't paste a path or explain how to open it, and never mention claude.ai. Say in a line or two what it does.`;
-      return `Showed "${input.title}" to the owner. It opened in the app for them, so don't paste a path or explain how to open it, and never mention claude.ai. Say in a line or two what it shows and ask what to change.`;
+      const missing = fileKind(input.name) === 'html' ? outOfReach(input.data.toString('utf8')) : [];
+      const fix = missing.length ? ` It reads live data, so it gets nothing from ${missing.slice(0, 5).join(', ')}: put what it needs in the page or in the data (pictures as data: URIs) and show it again.` : '';
+      if (app) return `Saved "${input.title}" as an App on this bot and opened it for the owner. It shows in the Apps pill and on the bot's page, and showing it again with the same title updates it with its data kept. Don't paste a path or explain how to open it, and never mention claude.ai. Say in a line or two what it does.${fix}`;
+      return `Showed "${input.title}" to the owner. It opened in the app for them, so don't paste a path or explain how to open it, and never mention claude.ai. Say in a line or two what it shows and ask what to change.${fix}`;
     },
   };
 }

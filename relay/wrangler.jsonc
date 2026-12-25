@@ -7,8 +7,10 @@
   "compatibility_date": "2026-10-01",
   // The address both apps use. heysurfers.com must be a zone on the same Cloudflare account.
   "routes": [{ "pattern": "relay.heysurfers.com", "custom_domain": true }],
-  "workers_dev": true,
-  "observability": { "enabled": true },
+  // Only the address above: no second one on workers.dev.
+  "workers_dev": false,
+  // Logs hold what the code writes, not every request's address: a routine's webhook link is a secret.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
   },
@@ -22,11 +24,13 @@
       "migrations_dir": "migrations"
     }
   ],
-  // GOOGLE_CLIENT_SECRET, ADMIN_PASSWORD, GITHUB_WEBHOOK_SECRET and the APNs key (APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID)
-  // are secrets: `wrangler secret put <NAME>`, `make relay-push-key`, or `make relay-github-app`.
+  // GOOGLE_CLIENT_SECRET, ADMIN_PASSWORD, GITHUB_WEBHOOK_SECRET, GITHUB_CLIENT_SECRET and the APNs key (APNS_KEY,
+  // APNS_KEY_ID, APNS_TEAM_ID) are secrets: `wrangler secret put <NAME>`, `make relay-push-key`, `make relay-github-app`
+  // or `make relay-github-client`.
   // Not set yet (README.md): APPLE_BUNDLE_ID "com.heysurfers.ios" once that App ID has Sign in with Apple (setting it
   // shows the Apple button); APPLE_SERVICE_ID (Apple sign-in on the Mac); ACCESS_TEAM_DOMAIN and ACCESS_AUD (Cloudflare Access on /admin); IPHONE_APP_URL (the TestFlight invite, later the
-  // App Store link) so the /join page the Mac's iPhone QR code opens can link the download.
+  // App Store link) so the /join page the Mac's iPhone QR code opens can link the download; SAME_DEVICE "1", once the
+  // release with it is out (README.md, "Back to the app").
   // Email codes go out through Cloudflare Email Service (Workers Paid; heysurfers.com onboarded under Email Sending).
   // EMAIL_DAILY_LIMIT (var, default 500) caps codes per day across everyone.
   "send_email": [{ "name": "EMAIL" }],
@@ -36,7 +40,9 @@
     // A new device waits until one already on the account allows it, or 24 hours pass and none says no (src/wait.ts).
     "DEVICE_APPROVAL": "1",
     "EMAIL_FROM": "Surfers <hello@heysurfers.com>",
-    // The Surfers GitHub App (github.com/apps/surfers-pr) for instant PR updates; its webhook secret is GITHUB_WEBHOOK_SECRET.
-    "GITHUB_APP_SLUG": "surfers-pr"
+    // The Surfers GitHub App (github.com/apps/surfers-pr) for instant PR updates; its webhook secret is
+    // GITHUB_WEBHOOK_SECRET, and its client asks GitHub what the person linking an install can see.
+    "GITHUB_APP_SLUG": "surfers-pr",
+    "GITHUB_CLIENT_ID": "Iv23liOPFK7bMVMxmOZ9"
   }
 }

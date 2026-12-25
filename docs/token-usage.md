@@ -149,7 +149,7 @@ Three small jobs, each run once on Sonnet 5.5 at medium effort, on copies of thi
 | | Claude Code, your settings | 3 | 64.2k | $0.145 |
 | | Claude Code, repo settings only | 3 | 20.7k | $0.073 |
 
-"Your settings" is plain `claude -p` as you run it, with your plugins and MCP servers. "Repo settings only" is `claude -p --setting-sources project --strict-mcp-config`, which is what the app starts from. The benchmark project had no memory and no sandbox, so its task started at 22.8k tokens, not 28.1k.
+"Your settings" is plain `claude -p` as you run it, with your plugins and MCP servers. "Repo settings only" is `claude -p --setting-sources project --strict-mcp-config`, which is what the app started from then. The benchmark project had no memory and no sandbox, so its task started at 22.8k tokens, not 28.1k.
 
 What it shows:
 

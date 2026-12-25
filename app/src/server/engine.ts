@@ -6,6 +6,7 @@ import type { ZodRawShape } from 'zod';
 import type { AgentId, ClaudeVia, Effort, TokenUse } from '../shared/types.js';
 import { AGENTS } from '../shared/types.js';
 import type { McpRunConfig } from './mcp.js';
+import type { FolderPrograms } from './folder-programs.js';
 import { inlineImage, sizeLabel, type AttachedFile } from './attachments.js';
 import { contextOf, totalsOf, windowOf } from './token-use.js';
 import { fakeSignIn, signInLine } from './sign-in-errors.js';
@@ -23,8 +24,22 @@ export interface ToolSpec {
 }
 
 export type Permission = { allow: true } | { allow: false; message: string };
-/** What the app's own rules say before auto mode's check model: allow, deny, ask you, or nothing (the check model decides). */
+/** What the app's own rules say before Claude Code's: allow, deny, ask you, or nothing (Claude Code decides, or auto mode's check model). */
 export type PreCheck = { decision: 'allow' } | { decision: 'deny'; message: string } | { decision: 'ask' } | undefined;
+
+/** Tools that run something. */
+const RUNS = /^(Bash|Monitor|PowerShell|mcp__.+)$/;
+
+/**
+ * The app's rules for a Claude turn, asked before Claude Code's own in every mode (a hook on each tool call, a
+ * helper's calls included). Asked only after them, a skill or helper that comes with a repo could allow itself more.
+ * What runs something and no rule decides is yours to decide, except in auto mode, whose check model does.
+ */
+export function rulesFirst(req: Pick<TurnRequest, 'preCheck' | 'permissionMode'>): TurnRequest['preCheck'] {
+  const check = req.preCheck;
+  if (!check || req.permissionMode === 'auto') return check;
+  return (name, input) => check(name, input) || (RUNS.test(name) ? { decision: 'ask' } : undefined);
+}
 
 export interface TurnRequest {
   role: 'lead' | 'task';
@@ -68,11 +83,13 @@ export interface TurnRequest {
   /** Developer mode: where the Claude Code process sends API calls, so they can be recorded. */
   baseUrl?: string;
   canUseTool(name: string, input: Record<string, unknown>): Promise<Permission>;
+  /** Whether this turn's AI may start the programs a folder it opens brings along (folder-programs.ts). Without an answer it may not. */
+  mayStart?(own: FolderPrograms): Promise<Permission>;
   /**
    * 'auto' turns on the Agent SDK's auto mode: a check model approves calls and canUseTool only hears about the ones it is unsure of.
-   * preCheck runs before that check, so the app's own rules (blocked tools, "ask each time", files outside the worktree) still hold.
    */
   permissionMode?: 'default' | 'auto';
+  /** The app's own rules (blocked tools, "ask each time", files outside the worktree), asked first in every mode: see rulesFirst. */
   preCheck?(name: string, input: Record<string, unknown>): PreCheck;
   onText(text: string): void;
   /**

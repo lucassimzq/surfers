@@ -108,6 +108,45 @@ final class ArtifactLayerTests: XCTestCase {
         XCTAssertEqual(marks, 1)
     }
 
+    private struct PageHost: View {
+        let store: AppStore
+        let html: String
+        var body: some View { PageView(html: html, projectId: "p", store: store) }
+    }
+
+    private func webView(in v: UIView) -> WKWebView? {
+        if let web = v as? WKWebView { return web }
+        for s in v.subviews { if let web = webView(in: s) { return web } }
+        return nil
+    }
+
+    /// A page asks for a message, a link and data as it opens and from a press a script makes up. None of it counts as yours.
+    func testAPageCannotPressForYou() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let w = UIWindow(windowScene: scene)
+        w.frame = scene.screen.bounds
+        w.rootViewController = UIHostingController(rootView: PageHost(store: AppStore(), html: """
+        <!doctype html><html><head></head><body><button id="b">Ask</button><script>
+          window.said = [];
+          function ask(how) { window.surfers.prompt('Hi').then(function () { said.push(how + ' went'); }, function (e) { said.push(how + ': ' + e.message); }); }
+          b.onclick = function () { ask('press'); };
+          ask('open'); b.click();
+          try { window.webkit.messageHandlers.surfersHands.postMessage('click'); said.push('reached'); } catch (e) { said.push('no hands here'); }
+        </script></body></html>
+        """))
+        w.makeKeyAndVisible()
+        defer { w.isHidden = true }
+        let found = await Wait.until(20) { self.webView(in: w) != nil }
+        XCTAssertTrue(found)
+        let web = try XCTUnwrap(webView(in: w))
+        var said: [String] = []
+        for _ in 0..<120 where said.count < 3 {
+            try await Task.sleep(for: .milliseconds(500))
+            said = (try? await web.evaluateJavaScript("window.said || []") as? [String]) ?? []
+        }
+        XCTAssertEqual(Set(said), ["open: " + PagePress.needed, "press: " + PagePress.needed, "no hands here"])
+    }
+
     /// The small window rests above a chat's message box, not on its Send button.
     func testPipRestsAboveTheDock() {
         let screen = CGSize(width: 440, height: 860)

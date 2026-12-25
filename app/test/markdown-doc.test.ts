@@ -61,12 +61,24 @@ describe('Markdown documents (artifacts)', () => {
 
   it('shows pictures, data: ones included, but never runs a script link', () => {
     expect(out).toMatch(/<img src="data:image\/png;base64,[^"]+" alt="Chart"/);
-    expect(doc('![x](https://example.com/a.png)')).toContain('src="https://example.com/a.png"');
     expect(docUrlTransform('data:image/png;base64,AAAA', 'src')).toBe('data:image/png;base64,AAAA');
     expect(docUrlTransform('data:image/png;base64,AAAA', 'href')).toBe('');
     expect(docUrlTransform('data:text/html;base64,AAAA', 'src')).toBe('');
     expect(docUrlTransform('javascript:alert(1)', 'href')).toBe('');
     expect(doc('[go](javascript:alert(1))')).not.toContain('javascript:');
+  });
+
+  it('shows a picture on another site as a link, in documents and replies', () => {
+    const reply = (text: string) => renderToStaticMarkup(createElement(Text, { text, reply: true }));
+    for (const draw of [doc, reply]) {
+      const out = draw('![The chart](https://example.com/a.png)');
+      expect(out).toContain('<a href="https://example.com/a.png"');
+      expect(out).toContain('The chart</a>');
+      expect(out).not.toContain('<img');
+      expect(draw('![](http://example.com/a.png)')).toContain('>Picture</a>');
+      // A picture that is a link itself (a badge): one link, to where it goes.
+      expect(draw('[![Build](https://example.com/b.svg)](https://example.com/ci)').match(/<a /g)).toHaveLength(1);
+    }
   });
 
   it('chat replies still drop data: pictures', () => {

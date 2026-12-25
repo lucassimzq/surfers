@@ -505,7 +505,7 @@ struct BriefCard: View {
 
     init(taskId: String, text: String, replied: Bool = false) {
         self.taskId = taskId
-        self.text = text
+        self.text = Outside.shown(text)
         self.replied = replied
         _folded = State(initialValue: FoldedBriefs.folded(taskId, replied: replied))
     }

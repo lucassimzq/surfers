@@ -99,10 +99,6 @@ try {
   });
   console.log('Sandbox running:', sb.name);
 
-  // The local proxy needs a ticket too.
-  assert.equal((await fetch('http://127.0.0.1:4610/sbx/not-a-real-ticket/vnc.html')).status, 403);
-
-
   for (const scheme of ['light', 'dark']) {
     const sfx = scheme === 'dark' ? '-dark' : '';
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, deviceScaleFactor: 2 });
@@ -140,7 +136,11 @@ try {
     const canvas = hp.frameLocator('iframe.cm-frame').locator('canvas').first();
     await canvas.waitFor({ timeout: 30_000 });
     await hp.waitForTimeout(2000);
-    assert.ok((await hp.locator('iframe.cm-frame').getAttribute('src')).startsWith('/sbx/'));
+    // The screen loads from the frames' own address (server/frame-server.ts), and only with a real ticket.
+    const src = await hp.locator('iframe.cm-frame').getAttribute('src');
+    assert.match(src, /^http:\/\/127\.0\.0\.1:\d+\/sbx\//);
+    assert.notEqual(new URL(src).port, '4610');
+    assert.equal((await fetch(new URL('/sbx/not-a-real-ticket/vnc.html', src))).status, 403);
     const homeProject = (await home.call('GET', '/api/state')).projects.find((p) => p.name === 'Home');
     assert.equal(homeProject.computer, 'local:' + id, 'the pick is saved on the project, for its agents');
 

@@ -18,6 +18,7 @@ import type { Secrets } from './secrets.js';
 
 /** The MCP SDK's auth(), loaded on first use rather than at start. */
 const auth: typeof import('@modelcontextprotocol/sdk/client/auth.js').auth = async (...a) => (await import('@modelcontextprotocol/sdk/client/auth.js')).auth(...a);
+import { BrowserStep, closingPage as page } from './browser-step.js';
 import { type GoogleBroker, missingScopes, newLinkKey, openTokens } from './google-relay.js';
 
 /**
@@ -27,8 +28,6 @@ import { type GoogleBroker, missingScopes, newLinkKey, openTokens } from './goog
 export const CALLBACK_PORTS = [33418, 33419, 33420];
 const CALLBACK_PATH = '/callback';
 const SIGN_IN_TIMEOUT = 10 * 60_000;
-/** How often a relay sign-in asks whether you finished in the browser. */
-const RELAY_POLL = 2000;
 /** Renew a token this long before it runs out. */
 const EARLY = 60_000;
 
@@ -194,10 +193,6 @@ class OAuthStore {
 }
 
 interface Pending {
-  /** null for a relay sign-in, which has no local listener. */
-  provider: Provider | null;
-  servers: http.Server[];
-  timer: NodeJS.Timeout;
   done: (err?: Error) => void;
 }
 
@@ -239,7 +234,7 @@ export class McpOAuth {
         s.close();
         setTimeout(() => s.closeAllConnections(), 1000).unref();
       }
-      if (this.pending.get(t.id)?.provider === provider) this.pending.delete(t.id);
+      if (this.pending.get(t.id)?.done === finish) this.pending.delete(t.id);
       onDone(err);
     };
     const timer = setTimeout(() => finish(new Error('Sign-in timed out. Try again.')), SIGN_IN_TIMEOUT);
@@ -272,7 +267,7 @@ export class McpOAuth {
             finish(new Error(shortOAuthError(e)));
           });
       });
-    this.pending.set(t.id, { provider, servers, timer, done: finish });
+    this.pending.set(t.id, { done: finish });
     try {
       const r = await auth(provider, { serverUrl: t.url, scope: t.scopes?.join(' '), fetchFn: this.fetchFn });
       if (r === 'AUTHORIZED') {
@@ -287,50 +282,40 @@ export class McpOAuth {
   }
 
   /**
-   * Google with Surfers' own client: the relay gives a link to open, then every 2 seconds we ask whether you
-   * finished. Its answer is sealed to a key made for this sign-in alone (google-relay.ts).
+   * Google with Surfers' own client: the relay gives a link to open and sends the browser back here when you're done
+   * (browser-step.ts). Its answer is sealed to a key made for this sign-in alone (google-relay.ts).
    */
   private async startViaRelay(t: SignInTarget, broker: GoogleBroker, onDone: (err?: Error) => void): Promise<{ url: string }> {
     const key = newLinkKey();
-    const { flow, url, expiresAt } = await broker.googleStart(t.scopes || [], key.publicKey);
     let finished = false;
-    let poller: NodeJS.Timeout | null = null;
-    const until = expiresAt || Date.now() + SIGN_IN_TIMEOUT;
     const finish = (err?: Error) => {
       if (finished) return;
       finished = true;
-      if (poller) clearTimeout(poller);
-      if (this.pending.get(t.id)?.done === finish) this.pending.delete(t.id);
+      if (this.pending.get(t.id)?.done === cancel) this.pending.delete(t.id);
       onDone(err);
     };
-    const ask = async () => {
-      if (finished) return;
-      if (Date.now() > until) return finish(new Error('Sign-in timed out. Try again.'));
-      let r: Awaited<ReturnType<GoogleBroker['googleFinish']>>;
-      try {
-        r = await broker.googleFinish(flow);
-      } catch (e) {
-        return finish(new Error((e as Error).message || 'Sign-in didn’t finish. Try again.'));
-      }
-      if (finished) return;
-      if (r.status === 'waiting') {
-        poller = setTimeout(() => void ask(), RELAY_POLL);
-        return;
-      }
-      try {
-        const tokens = openTokens(key, flow, r.epk, r.sealed);
-        const missing = missingScopes(t.scopes, tokens.scope);
-        if (missing.length) return finish(new Error('Google didn’t give access to everything this needs. Sign in again and leave every box ticked.'));
+    const step = await BrowserStep.start<OAuthTokens>({
+      start: (back) => broker.googleStart(t.scopes || [], key.publicKey, back),
+      collect: async (flow, code) => {
+        const r = await broker.googleFinish(flow, code);
+        return r.status === 'waiting' ? undefined : openTokens(key, flow, r.epk, r.sealed);
+      },
+      done: async (tokens) => {
+        if (missingScopes(t.scopes, tokens.scope).length) throw new Error('Google didn’t give access to everything this needs. Sign in again and leave every box ticked.');
         await this.saveRelayTokens(t.id, tokens);
         finish();
-      } catch (e) {
-        finish(new Error(shortOAuthError(e as Error)));
-      }
+      },
+      failed: (message) => finish(new Error(shortOAuthError(new Error(message)))),
+      title: 'Google is connected',
+      timedOut: 'Sign-in timed out. Try again.',
+    });
+    const cancel = (err?: Error) => {
+      step.cancel();
+      finish(err);
     };
-    poller = setTimeout(() => void ask(), RELAY_POLL);
-    this.pending.set(t.id, { provider: null, servers: [], timer: poller, done: finish });
-    this.open(url);
-    return { url };
+    this.pending.set(t.id, { done: cancel });
+    this.open(step.url);
+    return { url: step.url };
   }
 
   private saveRelayTokens(id: string, tokens: OAuthTokens) {
@@ -436,15 +421,6 @@ async function listen(): Promise<{ servers: http.Server[]; port: number }> {
     return { servers, port: (v4.address() as AddressInfo).port };
   }
   throw new Error(`Ports ${CALLBACK_PORTS.join(', ')} are all busy, so the sign-in can't come back to the app. Close whatever uses them and try again.`);
-}
-
-function page(res: http.ServerResponse, status: number, title: string, body: string) {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' });
-  res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
-<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#FAFAF9;color:#141518;display:grid;place-items:center;height:100vh;margin:0}
-@media (prefers-color-scheme:dark){body{background:#08080A;color:#F3F3F5}}div{text-align:center;padding:24px}h1{font-size:19px;margin:0 0 6px}p{margin:0;opacity:.7}</style>
-<div><h1>${esc(title)}</h1><p>${esc(body)}</p></div>`);
 }
 
 export function shortOAuthError(e: Error): string {

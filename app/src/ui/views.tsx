@@ -56,6 +56,7 @@ import { sendAnswer, usePendingAnswer } from './pending-answer';
 import { CrewTalkCard, crewMentionables } from './crew-talk';
 import { countDraw } from './scoped-ctx';
 import { dropLive, splitMarkdownBlocks, tidyPartial, useLive, useLiveMeta, useLiveNote, useThrottled, type LiveMeta } from './live-text';
+import { showOutside } from '../shared/outside';
 import { keys, SHOW_IN_FINDER, MAC, TERMINAL, shortHome, homeExample, drag, isMac } from './platform';
 
 /** Inspect, for a reply that ended a recorded turn, in builds with developer mode. */
@@ -2010,7 +2011,7 @@ function BriefCard({ taskId, text, from }: { taskId: string; text: string; from?
         <small>{head}</small>
         <Icon name="chev" size={14} sw={1.6} />
       </button>
-      <div className="brief-text">{text}</div>
+      <div className="brief-text">{showOutside(text)}</div>
     </div>
   );
 }

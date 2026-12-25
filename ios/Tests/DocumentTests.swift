@@ -99,6 +99,10 @@ final class DocumentTests: XCTestCase {
         XCTAssertEqual(DocFormat.blocks("> [!WARNING] Careful\n> It breaks."), [.quote([.paragraph("**Careful**"), .paragraph("It breaks.")])])
         // A picture inside running text reads as a link to it.
         XCTAssertEqual(DocFormat.blocks("See ![the chart](https://x.io/c.png) here"), [.paragraph("See [the chart](https://x.io/c.png) here")])
+        // So does one on a line of its own when it is on another site; one in the text itself is drawn.
+        XCTAssertEqual(DocFormat.blocks("![The chart](https://x.io/c.png \"Title\")"), [.paragraph("[The chart](https://x.io/c.png)")])
+        XCTAssertEqual(DocFormat.blocks("![](http://x.io/c.png)"), [.paragraph("[picture](http://x.io/c.png)")])
+        XCTAssertEqual(DocFormat.blocks("![Card](data:image/png;base64,AAAA)"), [.image(alt: "Card", url: "data:image/png;base64,AAAA")])
         // Two spaces at a line's end keep the break; one break alone is a space.
         XCTAssertEqual(DocFormat.blocks("one  \ntwo\nthree"), [.paragraph("one\ntwo three")])
         // An unclosed fence runs to the end.

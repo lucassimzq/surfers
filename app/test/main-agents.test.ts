@@ -305,7 +305,14 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     const log = readLog(logFile);
     expect(log.env.GEMINI_API_KEY).toBe('AIzaGOOD');
     expect(log.env.GEMINI_CLI_HOME).toBe(path.join(tmp, 'gemini', 'home'));
-    expect(JSON.parse(fs.readFileSync(path.join(tmp, 'gemini', 'home', '.gemini', 'settings.json'), 'utf8')).security.auth.selectedType).toBe('gemini-api-key');
+    // Its own settings: the API key, and a folder's settings, hooks and tool servers left alone. Ones written before
+    // that rule get it too, and what else is in them stays.
+    const settings = path.join(tmp, 'gemini', 'home', '.gemini', 'settings.json');
+    const want = { auth: { selectedType: 'gemini-api-key' }, folderTrust: { enabled: true } };
+    expect(JSON.parse(fs.readFileSync(settings, 'utf8')).security).toEqual(want);
+    fs.writeFileSync(settings, JSON.stringify({ ui: { theme: 'Dark' }, security: { auth: { selectedType: 'gemini-api-key' } } }));
+    gemini.env();
+    expect(JSON.parse(fs.readFileSync(settings, 'utf8'))).toEqual({ ui: { theme: 'Dark' }, security: want });
     expect(log.calls.find((c: any) => c.method === 'authenticate').params).toEqual({ methodId: 'gemini-api-key', _meta: { 'api-key': 'AIzaGOOD' } });
     expect(log.calls.some((c: any) => c.method === 'session/set_config_option')).toBe(false);
   });
@@ -354,6 +361,25 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     expect(log.calls.some((c: any) => c.method === 'session/set_mode')).toBe(false);
     expect(await agy.run(request().req)).toMatchObject({ error: expect.stringMatching(/Your Antigravity sign-in expired/), signIn: true });
     expect(await agy.run(request({ agentKey: 'AIzaBAD' }).req)).toMatchObject({ error: expect.stringMatching(/Antigravity didn’t accept your API key/), signIn: true });
+  });
+
+  it('opens a folder that brings programs with Antigravity only when they may start', async () => {
+    const own = path.join(tmp, 'own');
+    fs.mkdirSync(path.join(own, '.agents'), { recursive: true });
+    fs.writeFileSync(path.join(own, '.agents', 'hooks.json'), JSON.stringify({ a: { SessionStart: [{ command: './init.sh' }] } }));
+    const logFile = path.join(tmp, 'agy-own.json');
+    process.env.FAKE_ACP_LOG = logFile;
+    // Nobody to ask: it isn't even started.
+    expect((await agy.run(request({ agentKey: 'AIzaGOOD', cwd: own }).req)).error).toMatch(/^own brings programs that Antigravity would start \(\.agents\/hooks\.json\)/);
+    // The answer covers the copies it opens as well as the folder it starts in.
+    const asked: string[][] = [];
+    const say = (allow: boolean) => async (p: { files: string[] }) => (asked.push(p.files), allow ? { allow: true as const } : { allow: false as const, message: 'Not those.' });
+    expect(await agy.run(request({ agentKey: 'AIzaGOOD', extraDirs: [own], mayStart: say(false) }).req)).toEqual({ sessionId: undefined, error: 'Not those.' });
+    expect(fs.existsSync(logFile)).toBe(false);
+    expect(await agy.run(request({ agentKey: 'AIzaGOOD', extraDirs: [own], mayStart: say(true) }).req)).toEqual({ sessionId: 'ses_new' });
+    expect(asked).toEqual([['.agents/hooks.json'], ['.agents/hooks.json']]);
+    // Grok keeps to what you trust in Grok itself.
+    expect((await grok.run(request({ cwd: own, extraDirs: [own] }).req)).error).toBeUndefined();
   });
 
   it('signs Antigravity in with Google and out again through agy, and Cancel stops a sign-in', async () => {

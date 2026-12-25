@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { dataFolders } from '../server/data-move.js';
+import { alive } from '../server/platform.js';
 
 export interface LocalRuntime {
   url: string;
@@ -23,7 +24,9 @@ export function discoverRuntime(): LocalRuntime {
 
   for (const file of candidates) {
     try {
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { port?: number; token?: string };
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { port?: number; token?: string; pid?: number };
+      // A file left behind by an app that was killed: something else may have its port by now.
+      if (raw?.pid && !alive(raw.pid)) continue;
       if (raw?.port && raw?.token) return { url: `http://127.0.0.1:${raw.port}`, token: raw.token };
     } catch {}
   }

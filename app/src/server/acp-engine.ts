@@ -33,6 +33,7 @@ import type { McpRunConfig } from './mcp.js';
 import { NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { clearTemp, MAC } from './platform.js';
+import { type FolderPrograms, folderPrograms } from './folder-programs.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
 import { TurnTiming } from './turn-timing.js';
 
@@ -246,13 +247,25 @@ export class AcpEngine implements Engine {
     return LABEL[this.setup.agent];
   }
 
-  /** Gemini's own home folder, set to use an API key, so it never touches your ~/.gemini. */
+  /**
+   * Gemini's own home folder, so it never touches your ~/.gemini: set to use an API key, and to leave a folder's own
+   * settings, tool servers and hooks alone (folder trust, which nobody grants here).
+   */
   private geminiHome(): string {
     const home = path.join(this.setup.dataDir, 'gemini', 'home');
     const dir = path.join(home, '.gemini');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, 'settings.json');
-    if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ security: { auth: { selectedType: 'gemini-api-key' } } }, null, 2));
+    let have: any = {};
+    try {
+      have = JSON.parse(fs.readFileSync(file, 'utf8')) || {};
+    } catch {
+      // Not there yet, or unreadable: written below.
+    }
+    const s = have.security || {};
+    if (!s.auth?.selectedType || s.folderTrust?.enabled !== true) {
+      fs.writeFileSync(file, JSON.stringify({ ...have, security: { ...s, auth: { selectedType: 'gemini-api-key', ...s.auth }, folderTrust: { ...s.folderTrust, enabled: true } } }, null, 2));
+    }
     return home;
   }
 
@@ -380,8 +393,15 @@ export class AcpEngine implements Engine {
       Object.entries(req.env || {}).sort(([x], [y]) => (x < y ? -1 : 1)),
       req.mcpServers,
       req.tools.map((t) => [t.name, t.description, Object.keys(t.shape)]),
+      // A folder's own programs that changed are asked about again, and only a new program starts them.
+      this.brings(req).map((own) => [own.dir, own.id]),
     ];
     return crypto.createHash('sha256').update(JSON.stringify(what)).digest('hex');
+  }
+
+  /** The programs this turn's folders bring that the agent would start: only Antigravity does (folder-programs.ts). */
+  private brings(req: TurnRequest): FolderPrograms[] {
+    return this.setup.agent === 'antigravity' ? folderPrograms([req.cwd, ...(req.writeRoots || []), ...req.extraDirs]) : [];
   }
 
   /** Starts the program and opens the conversation in it: the one it was given, or a new one (`fresh`). */
@@ -466,6 +486,12 @@ export class AcpEngine implements Engine {
     };
     req.signal.addEventListener('abort', stop, { once: true });
     try {
+      // Antigravity starts what a folder brings as soon as it opens it, so that is settled first.
+      for (const own of this.brings(req)) {
+        const ok = (await req.mayStart?.(own)) || { allow: false, message: `${path.basename(own.dir)} brings programs that Antigravity would start (${own.files[0]}), so it didn’t open the folder.` };
+        if (req.signal.aborted) return { sessionId, error: 'Stopped' };
+        if (!ok.allow) return { sessionId, error: ok.message };
+      }
       let fresh = false;
       if (!open) {
         // What it says while it opens an earlier conversation is that conversation over again.

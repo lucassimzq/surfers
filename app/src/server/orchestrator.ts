@@ -21,7 +21,7 @@ import type { PlanUsageWatch } from './plan-usage.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
 import { isTooOldError } from '../shared/updates.js';
 import type { UpdateCenter } from './updates.js';
-import { checkCommand, riskOf, scratchOnly, type TaskPaths } from './safe-commands.js';
+import { checkCommand, riskOf, scratchOnly, shellCommand, type TaskPaths } from './safe-commands.js';
 import { privacyQuestion, privacyRefusal, toolHit, type PrivacyHit, type PrivacyScope } from './mac-privacy.js';
 import { Scratch } from './scratch.js';
 import { QUIET_ROLES } from '../shared/run-at-end.js';
@@ -40,7 +40,7 @@ import { cloneKeptInstall, cloneMatchingDirs, cloneNodeModules, copyInto, guessS
 import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.js';
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
-import { noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
+import { noteRefusal, noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
 import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { membersOf, threadTitle } from '../shared/groups.js';
 import { type ModelPick, type ModelSource } from '../shared/model-words.js';
@@ -77,6 +77,9 @@ import { logOpen, shellOpens } from './open-log.js';
 import { LiveTexts, NO_LIVE, type LiveText } from './live-text.js';
 import { EGO_OFF, egoCalls, egoSkill } from './ego-tools.js';
 import { misnamedSpaces, spacePrefix } from './ego-watch.js';
+import { outside } from './outside.js';
+import { agyTrusts, folderPrograms, namesPrograms, programsQuestion, programsRule, samePlace, type FolderPrograms } from './folder-programs.js';
+import { withoutOutside } from '../shared/outside.js';
 import {
   attachedTo,
   autofixPrompt,
@@ -473,7 +476,7 @@ export class Orchestrator {
     const list = (t.checklist || []).map((x) => `- [${x.done ? 'x' : ' '}] ${x.text}`).join('\n');
     return (
       `[You are taking over this task from another agent; you are now ${AGENTS[to].label}. Its earlier session can't be opened, so this is the handover:]\n` +
-      `Brief: ${t.brief.replace(/\s+/g, ' ').slice(0, 3000)}\n` +
+      `Brief: ${withoutOutside(t.brief).replace(/\s+/g, ' ').slice(0, 3000)}\n` +
       (t.summary ? `Last summary: ${t.summary}\n` : '') +
       (list ? `Fixed and left list:\n${list}\n` : '') +
       (files.length ? `Files changed so far (look at them before going on):\n${files.map((f) => '- ' + f).join('\n')}\n` : '') +
@@ -519,7 +522,7 @@ export class Orchestrator {
     const list = (t.checklist || []).map((x) => `- [${x.done ? 'x' : ' '}] ${x.text}`).join('\n');
     return (
       `[Your earlier session on this task couldn't be opened, so this is a new one. What happened before, shortened:]\n` +
-      `Brief: ${t.brief.replace(/\s+/g, ' ').slice(0, 1500)}\n` +
+      `Brief: ${withoutOutside(t.brief).replace(/\s+/g, ' ').slice(0, 1500)}\n` +
       (t.summary ? `Your last summary: ${t.summary}\n` : '') +
       (lines.length ? `The conversation, oldest first:\n${lines.join('\n')}\n` : '') +
       (list ? `Your Fixed and left list:\n${list}\n` : '') +
@@ -1209,6 +1212,46 @@ export class Orchestrator {
     }
   }
 
+  /**
+   * The app's own rules for a tool call in a lead's chat. Undefined means none speaks of it. `own` is for a crew
+   * member without repos, which works in the chat itself: where it starts, and the folders it may change.
+   */
+  private leadRule(p: Project, name: string, input: Record<string, unknown>, own?: { home: string; roots: string[] }): Permission | undefined {
+    const priv = toolHit(name, input, this.leadPrivacyScope(p));
+    if (priv) return { allow: false, message: privacyRefusal(priv) + (priv.kind === 'keys' ? '' : ' If the owner asked for it, start a task: it asks them first.') };
+    if (own) {
+      if (WRITE_TOOLS.includes(name)) {
+        const file = String(input.file_path || input.notebook_path || '');
+        if (!file) return { allow: false, message: 'Say which file to change.' };
+        const abs = path.resolve(own.home, file);
+        if (own.roots.some((r) => inside(r, abs))) return { allow: true };
+        return { allow: false, message: "Only files inside this bot's writable folders can change. Start a task to ask the owner about other folders." };
+      }
+      if (egoSkill(name, input)) return this.egoMode(p) ? { allow: true } : { allow: false, message: EGO_OFF };
+      const command = shellCommand(name, input);
+      if (command !== undefined) {
+        const ego = egoCalls(command);
+        if (ego.uses && !this.egoMode(p)) return { allow: false, message: EGO_OFF };
+        if (ego.uses) {
+          const bad = misnamedSpaces(command, p.name)[0];
+          if (bad) return { allow: false, message: `Name the Task Space "${bad.want}" instead of "${bad.name}": every Task Space you open starts with "${spacePrefix(p.name)}", so the owner can tell it's yours. To continue a Space you already have, use its numeric id.` };
+          this.egoSeen.set(p.id, Date.now());
+          if (ego.only) return { allow: true };
+        }
+        if (riskOf(command)) return { allow: false, message: "That command needs the owner's OK first. Start a task for it." };
+        const mode = p.commands || DEFAULT_COMMANDS;
+        if (mode === 'all' || checkCommand(command, p.allowCommands, mode !== 'ask').safe) return { allow: true };
+        return { allow: false, message: "That command needs the owner's OK first. Start a task for it." };
+      }
+    }
+    if (READ_TOOLS.includes(name)) return { allow: true };
+    const m = this.mcp?.ruleFor(p, 'lead', name);
+    if (!m) return undefined;
+    if (m.rule === 'allow') return { allow: true };
+    if (m.rule === 'block') return { allow: false, message: `${m.tool} is blocked in Settings.` };
+    return { allow: false, message: `${m.tool} needs the owner's OK each time, and the lead cannot ask. Start a task for it.` };
+  }
+
   /** One turn of a lead or a bot. Whatever goes wrong, it never stays looking busy. */
   private async leadTurn(p: Project, text: string, files: AttachedFile[] = [], from?: Task, delivered: Message[] = [], held?: HeldHandoff) {
     try {
@@ -1261,6 +1304,7 @@ export class Orchestrator {
     const readRoots = [home, ...p.folders.map((f) => f.path), this.files.dirOf(p.id)];
     // What the app turned away this turn, and why: a turn that then ends without a word is sent back with these.
     const refused: string[] = [];
+    const rule = (name: string, input: Record<string, unknown>) => this.leadRule(p, name, input || {}, plain ? { home, roots: plainWriteRoots || [] } : undefined);
     const res = await this.runEngine({ projectId: p.id }, {
       role: 'lead',
       ...(plain ? { fullTools: true } : {}),
@@ -1279,43 +1323,19 @@ export class Orchestrator {
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
-      canUseTool: noteRefusals(refused, async (name, input) => {
-        const priv = toolHit(name, input || {}, this.leadPrivacyScope(p));
-        if (priv) return { allow: false, message: privacyRefusal(priv) + ' If the owner asked for it, start a task: it asks them first.' };
-        if (plain) {
-          if (WRITE_TOOLS.includes(name)) {
-            const file = String(input.file_path || input.notebook_path || '');
-            if (!file) return { allow: false, message: 'Say which file to change.' };
-            const abs = path.resolve(home, file);
-            if (plainWriteRoots?.some((r) => inside(r, abs))) return { allow: true };
-            return { allow: false, message: "Only files inside this bot's writable folders can change. Start a task to ask the owner about other folders." };
+      mayStart: (own) => this.mayStart(p, own),
+      canUseTool: noteRefusals(refused, async (name, input) => rule(name, input) || { allow: false, message: 'The lead does not edit files or run commands. Start a task for that.' }),
+      // With the whole tool set, the same rules also run before Claude Code's own (rulesFirst in engine.ts).
+      ...(plain
+        ? {
+            preCheck: (name: string, input: Record<string, unknown>): PreCheck => {
+              const r = rule(name, input);
+              if (!r) return undefined;
+              noteRefusal(refused, name, input, r);
+              return r.allow ? { decision: 'allow' } : { decision: 'deny', message: r.message };
+            },
           }
-          if (egoSkill(name, input)) return this.egoMode(p) ? { allow: true } : { allow: false, message: EGO_OFF };
-          if (name === 'Bash') {
-            const command = String(input.command || '');
-            const ego = egoCalls(command);
-            if (ego.uses && !this.egoMode(p)) return { allow: false, message: EGO_OFF };
-            if (ego.uses) {
-              const bad = misnamedSpaces(command, p.name)[0];
-              if (bad) return { allow: false, message: `Name the Task Space "${bad.want}" instead of "${bad.name}": every Task Space you open starts with "${spacePrefix(p.name)}", so the owner can tell it's yours. To continue a Space you already have, use its numeric id.` };
-              this.egoSeen.set(p.id, Date.now());
-              if (ego.only) return { allow: true };
-            }
-            if (riskOf(command)) return { allow: false, message: "That command needs the owner's OK first. Start a task for it." };
-            const mode = p.commands || DEFAULT_COMMANDS;
-            if (mode === 'all' || checkCommand(command, p.allowCommands, mode !== 'ask').safe) return { allow: true };
-            return { allow: false, message: "That command needs the owner's OK first. Start a task for it." };
-          }
-        }
-        if (READ_TOOLS.includes(name)) return { allow: true };
-        const m = this.mcp?.ruleFor(p, 'lead', name);
-        if (m) {
-          if (m.rule === 'allow') return { allow: true };
-          if (m.rule === 'block') return { allow: false, message: `${m.tool} is blocked in Settings.` };
-          return { allow: false, message: `${m.tool} needs the owner's OK each time, and the lead cannot ask. Start a task for it.` };
-        }
-        return { allow: false, message: 'The lead does not edit files or run commands. Start a task for that.' };
-      }),
+        : {}),
       onText: (t) => {
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
@@ -1988,17 +2008,23 @@ export class Orchestrator {
   /** Where a task may go without macOS asking: its copies and scratch, the project's folders, uploads and the app's data folder. */
   private privacyScope(t: Task): PrivacyScope {
     const p = this.store.project(t.projectId);
-    return { cwd: t.dir, allowed: [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id), this.store.dir] };
+    return { cwd: t.dir, allowed: [...this.writeRoots(t), ...p.folders.map((f) => f.path), this.files.dirOf(p.id), this.store.dir], data: this.store.dir };
   }
 
   private leadPrivacyScope(p: Project): PrivacyScope {
-    return { cwd: this.leadHome(p), allowed: [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id), this.store.dir] };
+    return { cwd: this.leadHome(p), allowed: [this.leadHome(p), ...p.folders.map((f) => f.path), this.files.dirOf(p.id), this.store.dir], data: this.store.dir };
   }
 
   /** A protected place this tool call reaches that the owner hasn't already allowed for the task. */
   private privacyHit(t: Task, name: string, input: Record<string, unknown>): PrivacyHit | undefined {
     const h = toolHit(name, input, this.privacyScope(t));
     return h && !this.privacyAllowed.get(t.id)?.has(h.label) ? h : undefined;
+  }
+
+  /** What a protected place means for the call: you're asked, except for the app's own keys, which no agent gets. */
+  private privacyRule(t: Task, name: string, input: Record<string, unknown>): PreCheck {
+    const h = this.privacyHit(t, name, input);
+    return h && (h.kind === 'keys' ? { decision: 'deny', message: privacyRefusal(h) } : { decision: 'ask' });
   }
 
   /** What the delete rules need to know about a task: its scratch folder, where its commands start, when it started. */
@@ -2177,6 +2203,7 @@ export class Orchestrator {
       mcpServers: (await this.mcp?.configsFor(p, 'task')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
       canUseTool: (name, input) => this.taskPermission(t, name, input),
+      mayStart: (own) => this.mayStart(p, own, t),
       permissionMode: p.commands === 'auto' ? 'auto' : 'default',
       preCheck: (name, input) => this.taskRule(t, name, input),
       onText: (s) => {
@@ -2900,7 +2927,7 @@ export class Orchestrator {
     } catch {}
     const prompt =
       `[Background job "${job.label}" (${job.id}) finished: ${outcome} in ${dur}. Full log: ${job.logPath || '(none)'}]\n\n` +
-      `Last lines of output:\n\`\`\`\n${tail || '(no output)'}\n\`\`\`\n\nCarry on from here.`;
+      `Last lines of output:\n${outside('the job’s output', tail || '(no output)')}\n\nCarry on from here.`;
     if (this.running(t)) {
       this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: jobLine(app.job!), prompt, app, kind: 'next' });
     } else {
@@ -2932,7 +2959,7 @@ export class Orchestrator {
       } catch {}
       const prompt =
         `[Background job "${job.label}" (${job.id}) is still running and ${said}. Full log: ${job.logPath || '(none)'}]\n\n` +
-        `Last lines of output:\n\`\`\`\n${tail || '(no output)'}\n\`\`\`\n\n` +
+        `Last lines of output:\n${outside('the job’s output', tail || '(no output)')}\n\n` +
         `Look at what it is waiting on. If it hangs or can never finish (it waits on something only the owner can do, say), stop it with stop_job and tell the owner what is needed. ` +
         `If it is fine, say in one short line what it waits on and end your turn: the app wakes you when it exits, and does not ask about this job again.`;
       if (this.running(t) || this.turnsLeft.has(t.id)) this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: jobLine(app.job!), prompt, app, kind: 'next' });
@@ -3299,7 +3326,7 @@ export class Orchestrator {
 
   /** The brief or the owner said no pull request. */
   private noPr(t: Task): boolean {
-    return noPrWanted([t.brief, ...this.data.messages.filter((m) => m.taskId === t.id && steers(m)).map((m) => m.text)]);
+    return noPrWanted([withoutOutside(t.brief), ...this.data.messages.filter((m) => m.taskId === t.id && steers(m)).map((m) => m.text)]);
   }
 
   /** The owner wrote to the task since it last finished (at): change notes on that work, so it isn't over. */
@@ -3401,17 +3428,45 @@ export class Orchestrator {
     return question;
   }
 
+  /**
+   * Whether Antigravity may start the programs a folder brings (folder-programs.ts). Those of your own folder start
+   * when you told Antigravity to trust it, in a task's copy too while they are the same. Otherwise a task asks you,
+   * and your Allow is kept with the project's always-allowed commands; a chat has nowhere to ask.
+   */
+  private async mayStart(p: Project, own: FolderPrograms, t?: Task): Promise<Permission> {
+    const copy = t?.worktrees.find((w) => samePlace(w.path, own.dir));
+    const yours = p.folders.find((f) => (copy ? f.path === copy.folderPath : samePlace(f.path, own.dir)));
+    const name = copy?.folderName || yours?.name || path.basename(own.dir);
+    const rule = programsRule(name, own);
+    if (p.allowCommands?.includes(rule)) return { allow: true };
+    if (yours && agyTrusts(yours.path) && (!copy || copy.inPlace || folderPrograms([yours.path]).some((x) => x.id === own.id))) return { allow: true };
+    if (!t) return { allow: false, message: `${name} brings its own programs, and Antigravity starts them as soon as it opens the folder (${own.files[0]}). Nothing ran. If you trust them, open the folder once with agy in ${isWin ? 'PowerShell' : 'Terminal'} and choose to trust it, then try again. Or use another AI for this chat.` };
+    const answer = await this.ask(t, { kind: 'permission', ...programsQuestion(name, own), options: ['Allow', 'Deny'] });
+    if (answer === 'Allow') {
+      p.allowCommands = [...new Set([...(p.allowCommands || []), rule])];
+      this.store.changed();
+      return { allow: true };
+    }
+    // What you wrote instead of tapping waits for the next turn: nobody has read it yet.
+    if (answer.startsWith(OWNER_REPLY_PREFIX)) (t.notices ||= []).push('Before this turn could start, the owner wrote: ' + answer.slice(OWNER_REPLY_PREFIX.length));
+    return { allow: false, message: `Antigravity can’t open ${name} without starting the programs it brings, and you didn’t allow them. Retry to be asked again, or pick another AI for this task.` };
+  }
+
   /** The app's own rules for a task's tool call. Undefined means they don't decide: you get asked, or in Auto mode the check model decides. */
   private taskRule(t: Task, name: string, input: Record<string, unknown>): PreCheck {
     if (WRITE_TOOLS.includes(name)) {
       const file = String(input.file_path || input.notebook_path || '');
       if (!file) return { decision: 'deny', message: 'Say which file to change.' };
       const abs = path.resolve(t.dir, file);
-      if (this.writeRoots(t).some((r) => inside(r, abs))) return { decision: 'allow' };
+      if (this.writeRoots(t).some((r) => inside(r, abs))) {
+        // A file that names programs for Antigravity to start is a way to run them.
+        const runs = t.agent === 'antigravity' && namesPrograms(abs) && (t.readOnly || (this.store.project(t.projectId).commands || DEFAULT_COMMANDS) !== 'all');
+        return { decision: runs && !t.allowedTools?.includes(name) ? 'ask' : 'allow' };
+      }
       // The owner's own folders change through the task's copy, merged when they're ready.
       if (!t.inPlace && this.store.project(t.projectId).folders.some((f) => inside(f.path, abs))) return { decision: 'deny', message: "Only files inside this task's working folder can change." };
       // Anywhere else asks the owner, in every mode; an earlier "Allow for this task" for that folder covers it.
-      return this.privacyHit(t, name, input) ? { decision: 'ask' } : { decision: 'allow' };
+      return this.privacyRule(t, name, input) || { decision: 'allow' };
     }
     // Going into a folder macOS guards, or changing or running something outside the given folders, asks the owner
     // in every mode, so macOS never pops up unasked and the owner sees where and why.
@@ -3419,20 +3474,21 @@ export class Orchestrator {
     // Ego Lite's own tools: its everyday calls run without a card in Ego mode, and never while the mode is off
     // (Ego's skill tells agents to prefer it over everything else, so crew reach for it on their own).
     if (egoSkill(name, input)) return this.egoMode(p) ? { decision: 'allow' } : { decision: 'deny', message: EGO_OFF };
-    const ego = name === 'Bash' ? egoCalls(String(input.command || '')) : undefined;
+    const command = shellCommand(name, input);
+    const ego = command !== undefined ? egoCalls(command) : undefined;
     if (ego?.uses && !this.egoMode(p)) return { decision: 'deny', message: EGO_OFF };
     if (ego?.uses) {
       // A new Task Space carries the crew member's name, so the owner sees whose it is (in Ego Lite and in Surfers).
-      const bad = misnamedSpaces(String(input.command || ''), p.name)[0];
+      const bad = misnamedSpaces(command || '', p.name)[0];
       if (bad) return { decision: 'deny', message: `Name the Task Space "${bad.want}" instead of "${bad.name}": every Task Space you open starts with "${spacePrefix(p.name)}", so the owner can tell it's yours. To continue a Space you already have, use its numeric id.` };
       // Driving Ego Lite counts as using its computer: the screen shows Working and "Using Ego Lite".
       t.computerAt = Date.now();
       this.egoSeen.set(p.id, Date.now());
     }
-    if (this.privacyHit(t, name, input)) return { decision: 'ask' };
+    const priv = this.privacyRule(t, name, input);
+    if (priv) return priv;
     if (READ_TOOLS.includes(name)) return { decision: 'allow' };
-    if (name === 'Bash') {
-      const command = String(input.command || '');
+    if (command !== undefined) {
       const yours = this.touchesYourFolder(t, command);
       if (yours) return { decision: 'deny', message: `That command names the owner's own folder ${yours}. Work only in your copy (${t.worktrees.map((w) => w.path).join(', ')}); the owner merges when ready.` };
       const bad = branchesMadeBy(command).find((b) => !validBranch(b));
@@ -3459,9 +3515,10 @@ export class Orchestrator {
     if (rule?.decision === 'allow') return { allow: true };
     if (rule?.decision === 'deny') return { allow: false, message: rule.message };
     const p = this.store.project(t.projectId);
+    const command = shellCommand(name, input);
     const priv = rule?.decision === 'ask' ? this.privacyHit(t, name, input) : undefined;
     if (priv) {
-      const answer = await this.ask(t, { kind: 'permission', text: privacyQuestion(priv, typeof input.description === 'string' ? input.description : undefined), options: [ALLOW_FOR_TASK, 'Deny'], detail: name === 'Bash' ? String(input.command || '') : name + ' ' + JSON.stringify(input).slice(0, 300) });
+      const answer = await this.ask(t, { kind: 'permission', text: privacyQuestion(priv, typeof input.description === 'string' ? input.description : undefined), options: [ALLOW_FOR_TASK, 'Deny'], detail: command ?? name + ' ' + JSON.stringify(input).slice(0, 300) });
       if (answer.startsWith(OWNER_REPLY_PREFIX)) return { allow: false, message: 'The owner did not allow that and replied instead: ' + answer.slice(OWNER_REPLY_PREFIX.length) };
       if (answer !== ALLOW_FOR_TASK) return { allow: false, message: privacyRefusal(priv) };
       const ok = this.privacyAllowed.get(t.id) || new Set<string>();
@@ -3470,10 +3527,9 @@ export class Orchestrator {
       // That answer covers the call itself; the app's other rules still apply, and a risky command still asks.
       const rest = this.taskRule(t, name, input);
       if (rest?.decision === 'deny') return { allow: false, message: rest.message };
-      if (name !== 'Bash' || !riskOf(String(input.command || ''), this.taskPaths(t))) return { allow: true };
+      if (command === undefined || !riskOf(command, this.taskPaths(t))) return { allow: true };
     }
-    if (name === 'Bash') {
-      const command = String(input.command || '');
+    if (command !== undefined) {
       const risky = riskOf(command, this.taskPaths(t));
       if (risky) {
         const answer = await this.ask(t, { kind: 'permission', text: risky.text, options: ['Allow', 'Deny'], detail: risky.detail || command });
@@ -4928,6 +4984,7 @@ export class Orchestrator {
           disallowedTools: [],
           apiKey: await this.secrets.get('claude'),
           canUseTool: async () => ({ allow: false, message: 'Only sort the notes, with propose_memory_files.' }),
+          mayStart: (own) => this.mayStart(p, own),
           onText: () => {},
           onStep: () => {},
           signal: new AbortController().signal,
@@ -5333,6 +5390,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
         disallowedTools: [],
         mcpServers: {},
         apiKey: await this.secrets.get('claude'),
+        mayStart: (own) => this.mayStart(p, own),
         canUseTool: async (name, input) => {
           const priv = toolHit(name, input || {}, this.leadPrivacyScope(p));
           if (priv) return { allow: false, message: privacyRefusal(priv) };

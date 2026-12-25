@@ -10,7 +10,7 @@ struct RelayDevice: Codable, Equatable, Identifiable {
     let id: String
     let name: String
     let kind: String
-    let publicKey: String
+    var publicKey: String
     let createdAt: Double
     let lastSeenAt: Double?
     let push: Bool?
@@ -93,6 +93,8 @@ final class RelayLink {
         // Which system your computer runs, for "your Mac" or "your PC" in every sentence (Desktop).
         didSet { Desktop.note(os: mac?.osVersion) }
     }
+    /// The key each device was first seen with, by device id (firstKeys).
+    private var known: [String: String] = [:]
     private(set) var online: Set<String> = []
     private(set) var connected = false
     /// Signing in with Google right now.
@@ -207,6 +209,8 @@ final class RelayLink {
             account = s.account
             deviceId = s.deviceId
             devices = s.devices
+            // Saved by a version from before `known`: the keys it had.
+            known = s.known ?? Dictionary(s.devices.map { ($0.id, $0.publicKey) }, uniquingKeysWith: { a, _ in a })
             standing = s.standing ?? .approved
         }
         if key == nil || deviceId == nil { token = nil }
@@ -218,10 +222,11 @@ final class RelayLink {
         var deviceId: String?
         var devices: [RelayDevice]
         var standing: RelayStanding?
+        var known: [String: String]?
     }
 
     private func save() {
-        let s = Saved(account: account, deviceId: deviceId, devices: devices, standing: standing)
+        let s = Saved(account: account, deviceId: deviceId, devices: devices, standing: standing, known: known)
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: Self.savedKey)
         syncPushPeers()
     }
@@ -260,15 +265,15 @@ final class RelayLink {
         let verifier = B64URL.encode(Data(bytes))
         let challenge = B64URL.encode(Data(SHA256.hash(data: Data(verifier.utf8))))
         struct Started: Decodable { let flow: String; let url: String }
-        let started: Started = try await post("/v1/auth/start", ["provider": Self.local ? "test" : provider, "challenge": challenge, "returnTo": "app"])
+        let started: Started = try await post("/v1/auth/start", ["provider": Self.local ? "test" : provider, "challenge": challenge].merging(Self.backHere) { a, _ in a })
         guard let url = URL(string: started.url) else { throw RelayError(message: "The sign-in server sent a link this phone can't open.") }
 
-        try await webSheet(url)
+        let code = try await webSheet(url)
 
         let newKey = Curve25519.KeyAgreement.PrivateKey()
         // The relay usually has the answer already; if not, it says to wait, so ask again a few times.
         for _ in 0..<5 {
-            let (status, data) = try await raw("POST", "/v1/auth/finish", ["flow": started.flow, "verifier": verifier, "device": Self.device(newKey)])
+            let (status, data) = try await raw("POST", "/v1/auth/finish", ["flow": started.flow, "verifier": verifier, "device": Self.device(newKey)].merging(code) { a, _ in a })
             if status == 202 {
                 try await Task.sleep(for: .seconds(1))
                 continue
@@ -279,8 +284,22 @@ final class RelayLink {
         throw RelayError(message: "Sign-in didn't finish. Try again.")
     }
 
-    /// The sign-in sheet: Google (or Apple) on the web, until the relay sends it back to surfers://.
-    private func webSheet(_ url: URL) async throws {
+    /// Asks the relay to send the sheet back to surfers:// with a one-time code: only this phone gets it, and only the
+    /// code finishes (docs/relay-api.md, "Back to the app").
+    static let backHere: [String: Any] = ["returnTo": "app", "returnCode": true]
+
+    /// What a finish call adds from the link the sheet came back on. Empty with a relay from before the code; nil when
+    /// the step didn't work.
+    static func returned(_ back: URL) -> [String: Any]? {
+        let items = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if items.contains(where: { $0.name == "error" }) { return nil }
+        guard let code = items.first(where: { $0.name == "code" })?.value else { return [:] }
+        return ["code": code]
+    }
+
+    /// The sign-in sheet: Google (or Apple) on the web, until the relay sends it back to surfers://. Returns what the
+    /// finish call adds (`returned`).
+    private func webSheet(_ url: URL) async throws -> [String: Any] {
         let back: URL = try await withCheckedThrowingContinuation { done in
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "surfers") { url, error in
                 if let url { done.resume(returning: url) } else { done.resume(throwing: error ?? RelayError(message: "Sign-in stopped.")) }
@@ -290,9 +309,8 @@ final class RelayLink {
             if !session.start() { done.resume(throwing: RelayError(message: "Couldn't open the sign-in sheet.")) }
         }
         signInSession = nil
-        if URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "error" }) == true {
-            throw RelayError(message: "Sign-in didn't finish. Try again.")
-        }
+        guard let code = Self.returned(back) else { throw RelayError(message: "Sign-in didn't finish. Try again.") }
+        return code
     }
 
     // MARK: Ways to sign in (Settings)
@@ -305,11 +323,11 @@ final class RelayLink {
         let verifier = B64URL.encode(Data(bytes))
         let challenge = B64URL.encode(Data(SHA256.hash(data: Data(verifier.utf8))))
         struct Started: Decodable { let flow: String; let url: String }
-        let started: Started = try await post("/v1/account/link/start", ["provider": Self.local ? "test" : provider, "challenge": challenge, "returnTo": "app"])
+        let started: Started = try await post("/v1/account/link/start", ["provider": Self.local ? "test" : provider, "challenge": challenge].merging(Self.backHere) { a, _ in a })
         guard let url = URL(string: started.url) else { throw RelayError(message: "The sign-in server sent a link this phone can't open.") }
-        try await webSheet(url)
+        let code = try await webSheet(url)
         for _ in 0..<5 {
-            let (status, data) = try await raw("POST", "/v1/account/link/finish", ["flow": started.flow, "verifier": verifier])
+            let (status, data) = try await raw("POST", "/v1/account/link/finish", ["flow": started.flow, "verifier": verifier].merging(code) { a, _ in a })
             if status == 202 {
                 try await Task.sleep(for: .seconds(1))
                 continue
@@ -421,6 +439,7 @@ final class RelayLink {
         account = finished.account
         deviceId = finished.device.id
         devices = [finished.device]
+        known = [:]
         standing = finished.status == "waiting_for_approval" ? .waiting : .approved
         countsSent = false
         save()
@@ -513,10 +532,25 @@ final class RelayLink {
         account = nil
         deviceId = nil
         devices = []
+        known = [:]
         online = []
         keys = [:]
         save()
         onChange()
+    }
+
+    /// The devices the relay lists, each with the key it was first seen with. A device has one key for as long as it's
+    /// on the account (signing in again makes a new device with a new id), so whatever the relay says later about an id
+    /// we know, we keep talking to the key we know. The Mac does the same (firstKeys in relay-crypto.ts).
+    nonisolated static func firstKeys(_ listed: [RelayDevice], known: inout [String: String]) -> [RelayDevice] {
+        for d in listed where known[d.id] == nil { known[d.id] = d.publicKey }
+        // Far more than an account can have: only then are ones no longer listed let go.
+        if known.count > 500 { known = known.filter { id, _ in listed.contains { $0.id == id } } }
+        return listed.map { d in
+            var d = d
+            d.publicKey = known[d.id] ?? d.publicKey
+            return d
+        }
     }
 
     /// Reads the account, this iPhone's standing and the devices (GET /v1/me). Signed out or removed: forgets.
@@ -527,7 +561,7 @@ final class RelayLink {
         guard got.0 == 200, let me = try? JSONDecoder().decode(Me.self, from: got.1) else { return }
         let was = standing
         standing = me.status.flatMap(RelayStanding.init(rawValue:)) ?? .approved
-        if let list = me.devices { devices = list } else if let d = me.device { devices = [d] }
+        if let list = me.devices { devices = Self.firstKeys(list, known: &known) } else if let d = me.device { devices = [d] }
         if let a = me.account { account = a }
         keys = [:]
         save()

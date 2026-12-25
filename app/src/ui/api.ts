@@ -27,7 +27,7 @@ function readToken(): string {
 
 export const token = readToken();
 
-const LOCAL_ONLY_API = /^\/api\/(remote-accounts|relay|daemon|app-update|shell)(\/|$)/;
+const LOCAL_ONLY_API = /^\/api\/(remote-accounts|relay|daemon|app-update|shell|pages)(\/|$)/;
 
 /** Rewrites `/api/...` to `/api/r/<remoteId>/...` while viewing a remote account, leaving local-only management routes untouched. */
 export function apiPath(path: string): string {

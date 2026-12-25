@@ -61,11 +61,9 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        # Kept from when sandbox screens loaded over plain http inside web views. Not checked whether anything still needs it.
-        # Local addresses only, for a relay running on your Mac while developing (`make relay-dev`).
+        # Plain http only to local addresses, for a relay running on your Mac while developing (`make relay-dev`).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-          NSAllowsArbitraryLoadsInWebContent: true
         # Google sign-in comes back to the app on an surfers:// link.
         CFBundleURLTypes:
           - CFBundleURLName: com.heysurfers.ios.signin

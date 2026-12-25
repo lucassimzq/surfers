@@ -7,6 +7,7 @@ import { execFile, execFileSync, spawn, type ChildProcess, type SpawnOptions } f
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { takeEnv } from './take-env.js';
 
 export const isWin = process.platform === 'win32';
 
@@ -346,6 +347,17 @@ export function fileNameAnywhere(name: string): string {
 }
 
 /**
+ * Marks a file as one from the internet, the way a browser does, so macOS (Gatekeeper) and Windows check it the first
+ * time you open it. For files a sandbox's browser downloaded. Best effort: the file is yours either way.
+ */
+export async function markDownloaded(file: string): Promise<void> {
+  if (isWin) return void (await fs.promises.writeFile(file + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => undefined));
+  if (process.platform !== 'darwin') return;
+  const mark = `0081;${Math.floor(Date.now() / 1000).toString(16)};Surfers;`;
+  await new Promise<void>((done) => execFile('/usr/bin/xattr', ['-w', 'com.apple.quarantine', mark, file], { timeout: 5000 }, () => done()));
+}
+
+/**
  * Puts a finished file or folder in its place (rename over what was there). Windows refuses for a moment while an
  * antivirus, the search index or a backup tool has the old or the new one open (EPERM, EBUSY, EACCES), so there it
  * is tried again a few times, a moment apart, before giving up.
@@ -423,6 +435,9 @@ export const MAC = isWin ? 'PC' : 'Mac';
 /** Where a sign-in that needs typing happens, as a sentence names it: "Finish signing in, in Terminal". */
 export const TERMINAL = isWin ? 'the console window' : 'Terminal';
 
+/** The word the window wants on our "Launch:" lines (win.rs). Taken out of the environment, so nothing we start has it. */
+const shellKey = takeEnv('SURFERS_SHELL_KEY');
+
 /** What to start apart from the app: a program with its arguments, or a console window in a folder running a line. */
 export type Apart = { file: string; args?: string[]; dir?: string; quiet?: boolean } | { console: true; dir?: string; line?: string };
 
@@ -431,8 +446,7 @@ export type Apart = { file: string; args?: string[]; dir?: string; quiet?: boole
  * Desktop, your editor). Everything the server starts itself is ended with the app there (the shell's job, win.rs);
  * what the window starts is not. False when there is no window to ask (the browser version, a Mac): start it yourself.
  */
-export function launchApart(what: Apart, say: (line: string) => void = (l) => console.log(l)): boolean {
-  const key = process.env.SURFERS_SHELL_KEY;
+export function launchApart(what: Apart, say: (line: string) => void = (l) => console.log(l), key = shellKey): boolean {
   if (!isWin || process.env.SURFERS_PARENT_PIPE !== '1' || !key) return false;
   say('Launch: ' + JSON.stringify({ key, ...what }));
   return true;

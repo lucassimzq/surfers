@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { TEXT_LIMIT, fileKind, isTextKind, parseDelimited, type FileText } from '../shared/file-kinds';
 import { formatBytes } from '../shared/format';
-import { framedPage } from '../shared/page-frame';
+import { usePageSrc } from './page-src';
+import { pressedIn } from './page-tap';
 import { api, withTokenUrl } from './api';
 import { useEscape } from './escape';
 import { colourFile } from './review-colour';
@@ -263,17 +264,19 @@ function Cannot({ title, line, onOpen, onReveal }: { title: string; line: string
 /** An HTML page, running in a locked-down frame. */
 function HtmlPage({ html, title, onLink, onClose }: { html: string; title: string; onLink?: (url: string, where: 'here' | 'external') => void; onClose: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const doc = useMemo(() => framedPage(html), [html]);
+  const { src, error } = usePageSrc(html);
   useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || !e.data || typeof e.data !== 'object') return;
       if (e.data.aoPage === 'close') onClose();
-      else if (e.data.aoPage === 'link' && typeof e.data.url === 'string' && /^(https?:|mailto:)/i.test(e.data.url)) onLink?.(e.data.url, 'external');
+      else if (e.data.aoPage === 'link' && typeof e.data.url === 'string' && /^(https?:|mailto:)/i.test(e.data.url) && pressedIn(frame.current)) onLink?.(e.data.url, 'external');
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
   }, [onLink, onClose]);
-  return <iframe ref={frame} className="fv-page" title={title} sandbox="allow-scripts allow-forms" srcDoc={doc} />;
+  if (error) return <div className="fv-none"><b>Couldn't open this</b><p>{error}</p></div>;
+  if (!src) return <div className="fv-wait" aria-label="Loading" />;
+  return <iframe ref={frame} className="fv-page" title={title} sandbox="allow-scripts allow-forms" src={src} />;
 }
 
 /** Fits the sheet; click for actual size. */
