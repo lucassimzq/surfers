@@ -85,8 +85,8 @@ describe('security', () => {
     expect(await raw('//')).toBe(400);
     expect(await raw('//', 'POST')).toBe(400);
     expect(await raw('/api/%E0%A4%A')).toBe(401);
-    // The same address on a websocket.
-    expect(await raw('//', 'GET', { Connection: 'Upgrade', Upgrade: 'websocket' })).toBe(400);
+    // The same address on a websocket: there are none here, so it isn't even read.
+    expect(await raw('//', 'GET', { Connection: 'Upgrade', Upgrade: 'websocket' })).toBe(404);
     expect((await api('GET', '/api/state')).projects).toEqual([]);
     expect((await fetch(`http://127.0.0.1:${app.port}/`)).status).toBeLessThan(500);
     errors.mockRestore();

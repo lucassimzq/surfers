@@ -345,8 +345,8 @@ struct DocBlocks: View {
     }
 }
 
-/// A document's picture: an https one loads, a data: one decodes, and anything else (a path next to a file the phone
-/// doesn't have, or a type it can't draw) shows its words in a dashed box.
+/// A document's picture: a data: one decodes, and anything else (a path next to a file the phone doesn't have, or a
+/// type it can't draw) shows its words in a dashed box. One on another site is a link instead (DocFormat.image).
 @MainActor
 struct DocImage: View {
     let alt: String
@@ -355,14 +355,6 @@ struct DocImage: View {
     var body: some View {
         if let image = Self.inline(url) {
             picture(Image(uiImage: image))
-        } else if url.hasPrefix("https://") || url.hasPrefix("http://"), let u = URL(string: url) {
-            AsyncImage(url: u) { phase in
-                switch phase {
-                case let .success(image): picture(image)
-                case .failure: missing
-                default: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous).fill(Theme.raised).frame(height: 120)
-                }
-            }
         } else {
             missing
         }

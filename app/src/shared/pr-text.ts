@@ -4,6 +4,7 @@
  * "Generated with Claude Code", no "Co-Authored-By: Claude"). Every agent's pull request goes through
  * Orchestrator.openPrs, which builds the body here; commits not pushed yet are cleaned with cleanCommitMessage.
  */
+import { withoutOutside } from './outside.js';
 
 /** What an agent writes for a pull request (open_pr, merge, open_task_pr, finish). */
 export interface PrText {
@@ -89,7 +90,7 @@ export function prBody(t: PrText): string {
  * before this): the owner's request as the problem, the agent's summary as the solution, and the files it touched.
  */
 export function fallbackPrBody(o: { brief?: string; summary?: string; files?: string[] }): string {
-  const brief = stripAttribution(o.brief || '')
+  const brief = stripAttribution(withoutOutside(o.brief || ''))
     // App notes like "[Ego Lite] …" or "[GitHub event: …]" are not the owner's words.
     .replace(/^\[[^\]\n]*\].*$/gm, '')
     .replace(/^Folders?:.*$/gim, '')

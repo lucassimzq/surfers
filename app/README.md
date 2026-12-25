@@ -157,12 +157,15 @@ On the fake engine (`make demo`) the sign-in is faked and finishes by itself aft
 | Claude Agent SDK calls, tools as an in-process MCP server | `src/server/sdk-engine.ts` |
 | Runs on your own Claude Code sign-in: starts your `claude -p`, tools and permission prompts over a per-turn local MCP endpoint | `src/server/cli-engine.ts`, `src/server/turn-tools.ts` |
 | Fake engine for tests and demos | `src/server/engine.ts` |
-| Prompts for the lead and tasks | `src/server/prompts.ts` |
+| Prompts for the lead and tasks, and the block for text from outside | `src/server/prompts.ts`, `src/shared/outside.ts` |
+| What a folder's own AI settings and programs may do | `src/server/claude-folder.ts`, `src/server/folder-programs.ts` |
 | Session size limit (auto-compact window) and tokens used per turn ([token-usage.md](../docs/token-usage.md)) | `src/server/token-use.ts` |
 | Worktrees, commits, diffs, merge | `src/server/git.ts` |
 | GitHub (through gh) and Bitbucket REST | `src/server/hosts.ts`, `src/server/gh-cli.ts` |
 | Sign in with GitHub (runs `gh auth login --web`) | `src/server/github-auth.ts` |
 | Sandboxes in Docker, agent actions, ticketed screen proxy | `src/server/sandboxes.ts`, `src/server/sandbox-proxy.ts` |
+| What a sandbox can reach | `src/server/sandbox-network.ts` |
+| The address pages, Apps and sandbox screens load from, and the policies pages run under | `src/server/frame-server.ts`, `src/shared/page-frame.ts` |
 | Sandboxes on a paired remote computer | `src/server/remote-sandboxes.ts` |
 | Your account and devices (the iPhone) through the relay | `src/server/relay-link.ts`, `src/ui/devices-settings.tsx` |
 | Agent tools for the sandbox | `src/server/computer-tools.ts` |

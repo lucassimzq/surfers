@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { appMessages } from './per-list';
 import type { Attachment, DataStoreSnapshot, Message } from '../shared/types';
-import { framedPage } from '../shared/page-frame';
+import { readsLiveData } from '../shared/page-frame';
+import { usePageSrc } from './page-src';
 import { api, fileUrl } from './api';
 import { KIND_WORD, fileKind } from '../shared/file-kinds';
 import { chatArtifacts } from '../shared/chat-artifacts';
@@ -193,7 +194,8 @@ function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: str
   const page = kind === 'html';
   const slot = useSlot(page && near && !broken, compact ? 'pop' : 'card');
   const { text, failed } = useText(m, a, (page || kind === 'markdown') && near);
-  const doc = useMemo(() => (page && text !== undefined ? framedPage(text) : ''), [page, text]);
+  const { src, error: noPage } = usePageSrc(page && slot ? text : null);
+  const live = useMemo(() => page && !!text && readsLiveData(text), [page, text]);
   // Nothing in the thumbnail takes focus or clicks: the card is the one control.
   useEffect(() => box.current?.setAttribute('inert', ''), []);
   useEffect(() => setLoaded(false), [slot]);
@@ -204,7 +206,7 @@ function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: str
       if (e.source !== frame.current?.contentWindow || !e.data || typeof e.data !== 'object') return;
       const d = e.data;
       if (d.surfersBridge !== 'req' || typeof d.id !== 'number') return;
-      if (d.method === 'data.get') {
+      if (d.method === 'data.get' && live) {
         const col = typeof d.params?.collection === 'string' && d.params.collection ? d.params.collection : '';
         void api<DataStoreSnapshot>('GET', `/api/projects/${m.projectId}/data`)
           .then((store) => frame.current?.contentWindow?.postMessage({ surfersBridge: 'res', id: d.id, ok: true, data: col ? store.collections?.[col] : store }, '*'))
@@ -215,9 +217,9 @@ function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: str
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [slot, page, m.projectId]);
+  }, [slot, page, live, m.projectId]);
   const pdf = usePdfThumb(m, a, kind === 'pdf' && near, compact ? 72 : 400);
-  const calm = broken || failed || pdf === false || (kind !== 'html' && kind !== 'markdown' && kind !== 'image' && kind !== 'pdf');
+  const calm = broken || failed || !!noPage || pdf === false || (kind !== 'html' && kind !== 'markdown' && kind !== 'image' && kind !== 'pdf');
   return (
     <div ref={box} className={'art-thumb art-' + kind + (compact ? ' compact' : '') + (calm ? ' calm' : '')} aria-hidden="true">
       <span className="art-ph"><Icon name={icon} size={compact ? 18 : calm ? 30 : 22} /></span>
@@ -228,7 +230,7 @@ function Thumb({ m, kind, icon, compact }: { m: Message; kind: string; icon: str
       ) : kind === 'markdown' ? (
         text !== undefined && <div className="art-md md-doc"><Text doc text={text.slice(0, compact ? 900 : 1600)} /></div>
       ) : (
-        slot && doc && <iframe ref={frame} className={loaded ? 'on' : ''} title="" tabIndex={-1} sandbox="allow-scripts" srcDoc={doc} onLoad={() => setLoaded(true)} />
+        slot && src && <iframe ref={frame} className={loaded ? 'on' : ''} title="" tabIndex={-1} sandbox="allow-scripts" src={src} onLoad={() => setLoaded(true)} />
       )}
     </div>
   );

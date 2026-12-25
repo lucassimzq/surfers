@@ -2,15 +2,16 @@
 // the relay reads who they are, and the app collects the result with a one-time secret only it knows (like PKCE).
 // The iPhone's native Apple sheet posts Apple's ID token straight to POST /v1/auth/apple; email codes: email.ts.
 //
-// 1. App:    POST /v1/auth/start { provider, challenge, returnTo }  -> { flow, url }
+// 1. App:    POST /v1/auth/start { provider, challenge, returnTo, port | returnCode }  -> { flow, url }
 //            challenge = base64url(SHA-256(verifier)); the app keeps verifier.
 // 2. App opens url in the browser (Mac) or a sign-in sheet (iPhone).
-// 3. Google -> GET /v1/auth/google/callback (Apple -> POST /v1/auth/apple/callback) -> the relay notes who signed in, then shows "Go back to the app"
-//    (returnTo "page") or redirects to surfers://signed-in?flow=... (returnTo "app").
-// 4. App:    POST /v1/auth/finish { flow, verifier, device }  -> 202 waiting, or the account, device and token.
+// 3. Google -> GET /v1/auth/google/callback (Apple -> POST /v1/auth/apple/callback) -> the relay notes who signed in and
+//    sends the browser back to the app on that device with a one-time code (same-device.ts). An app from before the
+//    code gets a "Go back to the app" page (returnTo "page") or surfers://signed-in?flow=... (returnTo "app").
+// 4. App:    POST /v1/auth/finish { flow, verifier, code, device }  -> 202 waiting, or the account, device and token.
 //
 // Linking another way in from Settings is the same browser flow, started and finished by a signed-in device:
-// POST /v1/account/link/start { provider, challenge, returnTo }, then POST /v1/account/link/finish { flow, verifier }.
+// POST /v1/account/link/start, then POST /v1/account/link/finish { flow, verifier, code }.
 // The iPhone's native Apple sheet links with POST /v1/account/link/apple { identityToken, nonce }.
 
 import {
@@ -34,9 +35,12 @@ import {
 import { findLink, linkCallback } from './google';
 import { verifyJwt } from './jwt';
 import { askToAllow } from './push';
+import { backAddress, BAD_PORT, checkCode, endsWithCode, newCode, sameDeviceOnly, sendBack } from './same-device';
 import { type Env, esc, fail, ipKey, json, now, page, randomId, rateLimit, readJson, sameString, sha256, sha256b64url } from './util';
 
 const FLOW_TTL_MS = 10 * 60 * 1000;
+/** Browser sign-ins one address (an IPv6 /64 counts as one) may start in 10 minutes. */
+export const STARTS_PER_IP = 60;
 const APP_RETURN = 'surfers://signed-in';
 const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
@@ -49,7 +53,9 @@ interface SignInRow {
   state: string;
   provider: string;
   challenge: string;
-  return_to: 'page' | 'app';
+  /** Where the browser goes when it's done (same-device.ts), or "page" or "app" for an app from before the code. */
+  return_to: string;
+  return_hash: string | null;
   status: 'waiting' | 'done' | 'failed';
   provider_user_id: string | null;
   email: string | null;
@@ -81,6 +87,7 @@ function browserProviders(env: Env, req: Request): string[] {
 }
 
 export async function start(env: Env, req: Request): Promise<Response> {
+  if (!(await rateLimit(env, `start:ip:${ipKey(req)}`, STARTS_PER_IP, FLOW_TTL_MS))) return fail(429, 'slow_down', 'Too many tries. Wait a few minutes.');
   return startFlow(env, req, null);
 }
 
@@ -100,7 +107,12 @@ async function startFlow(env: Env, req: Request, linkAccount: string | null): Pr
   if (typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
     return fail(400, 'bad_challenge', 'challenge must be base64url(SHA-256(verifier)), 43 characters.');
   }
-  const returnTo = body.returnTo === 'app' ? 'app' : 'page';
+  const back = backAddress(body);
+  if (back === 'bad_port') return fail(400, 'bad_port', BAD_PORT);
+  if (!back && sameDeviceOnly(env)) {
+    return fail(400, 'update_needed', linkAccount ? 'Update Surfers to link another way to sign in.' : 'Update Surfers to sign in this way, or use your email.');
+  }
+  const returnTo = back ?? (body.returnTo === 'app' ? 'app' : 'page');
   const t = now();
   await env.DB.prepare('DELETE FROM sign_ins WHERE expires_at < ?').bind(t).run();
   const flow = randomId();
@@ -145,12 +157,24 @@ async function findByState(env: Env, state: string | null): Promise<SignInRow | 
   return row && row.status === 'waiting' && row.expires_at > now() ? row : null;
 }
 
-async function markDone(env: Env, row: SignInRow, who: { id: string; email: string | null; name: string | null }) {
-  await env.DB.prepare("UPDATE sign_ins SET status = 'done', provider_user_id = ?, email = ?, name = ? WHERE id = ?")
-    .bind(who.id, who.email, who.name, row.id)
+const expiredPage = () => page('Sign-in expired', '<h1>This sign-in link has expired</h1><p>Go back to Surfers and start again.</p>', 400);
+
+/** Notes who signed in, once, and sends the browser back to the app. */
+async function signInDone(env: Env, row: SignInRow, who: { id: string; email: string | null; name: string | null }): Promise<Response> {
+  const back = endsWithCode(row.return_to) ? await newCode() : null;
+  const did = await env.DB.prepare("UPDATE sign_ins SET status = 'done', provider_user_id = ?, email = ?, name = ?, return_hash = ? WHERE id = ? AND status = 'waiting'")
+    .bind(who.id, who.email, who.name, back?.hash ?? null, row.id)
     .run();
+  if (!did.meta.changes) return expiredPage();
+  return back ? sendBack(row.return_to, row.id, back.code) : backFromLink(row, true);
 }
 
+async function signInFailed(env: Env, row: SignInRow): Promise<Response> {
+  await env.DB.prepare("UPDATE sign_ins SET status = 'failed' WHERE id = ? AND status = 'waiting'").bind(row.id).run();
+  return endsWithCode(row.return_to) ? sendBack(row.return_to, row.id, null) : backToApp(row, false);
+}
+
+/** For an app from before the one-time code. */
 function backToApp(row: SignInRow, ok: boolean): Response {
   if (row.return_to === 'app') {
     return new Response(null, { status: 302, headers: { location: `${APP_RETURN}?flow=${encodeURIComponent(row.id)}${ok ? '' : '&error=1'}` } });
@@ -175,37 +199,20 @@ export async function googleCallback(env: Env, req: Request): Promise<Response> 
     const link = await findLink(env, q.get('state'));
     if (link) return linkCallback(env, req, link);
   }
-  if (!row || row.provider !== 'google') {
-    return page('Sign-in expired', '<h1>This sign-in link has expired</h1><p>Go back to Surfers and start again.</p>', 400);
-  }
+  if (!row || row.provider !== 'google') return expiredPage();
   const code = q.get('code');
-  if (!code) {
-    await env.DB.prepare("UPDATE sign_ins SET status = 'failed' WHERE id = ?").bind(row.id).run();
-    return backToApp(row, false);
-  }
-  const who = await exchangeGoogleCode(env, code, `${new URL(req.url).origin}/v1/auth/google/callback`);
-  if (!who) {
-    await env.DB.prepare("UPDATE sign_ins SET status = 'failed' WHERE id = ?").bind(row.id).run();
-    return backToApp(row, false);
-  }
-  await markDone(env, row, who);
-  return backFromLink(row, true);
+  const who = code ? await exchangeGoogleCode(env, code, `${new URL(req.url).origin}/v1/auth/google/callback`) : null;
+  return who ? signInDone(env, row, who) : signInFailed(env, row);
 }
 
 /** Apple posts here (form_post) after the person signs in on the web. Used by the Mac. */
 export async function appleCallback(env: Env, req: Request, fetcher: typeof fetch = fetch): Promise<Response> {
   const form = await req.formData().catch(() => null);
   const row = await findByState(env, String(form?.get('state') ?? '') || null);
-  if (!row || row.provider !== 'apple') {
-    return page('Sign-in expired', '<h1>This sign-in link has expired</h1><p>Go back to Surfers and start again.</p>', 400);
-  }
+  if (!row || row.provider !== 'apple') return expiredPage();
   const claims = await appleClaims(env, String(form?.get('id_token') ?? ''), [env.APPLE_SERVICE_ID ?? ''], fetcher);
-  if (!claims || claims.nonce !== (await sha256b64url(row.state))) {
-    await env.DB.prepare("UPDATE sign_ins SET status = 'failed' WHERE id = ?").bind(row.id).run();
-    return backToApp(row, false);
-  }
-  await markDone(env, row, { id: claims.sub, email: claims.email, name: appleName(form?.get('user')) });
-  return backFromLink(row, true);
+  if (!claims || claims.nonce !== (await sha256b64url(row.state))) return signInFailed(env, row);
+  return signInDone(env, row, { id: claims.sub, email: claims.email, name: appleName(form?.get('user')) });
 }
 
 /**
@@ -323,7 +330,7 @@ export async function testPage(env: Env, req: Request): Promise<Response> {
   if (!testSignInAllowed(env, req)) return fail(404, 'not_found');
   const url = new URL(req.url);
   const row = await findByState(env, url.searchParams.get('state'));
-  if (!row || row.provider !== 'test') return page('Sign-in expired', '<h1>This sign-in link has expired</h1>', 400);
+  if (!row || row.provider !== 'test') return expiredPage();
   const email = url.searchParams.get('email');
   if (!email) {
     return page(
@@ -333,15 +340,24 @@ export async function testPage(env: Env, req: Request): Promise<Response> {
 <input name="email" type="email" required placeholder="you@example.com" autofocus> <button>Sign in</button></form>`,
     );
   }
-  await markDone(env, row, { id: `test:${email.toLowerCase()}`, email: email.toLowerCase(), name: email.split('@')[0] ?? null });
-  return backFromLink(row, true);
+  return signInDone(env, row, { id: `test:${email.toLowerCase()}`, email: email.toLowerCase(), name: email.split('@')[0] ?? null });
 }
 
-/** The app collects the sign-in with its verifier and registers itself as a device. */
+/** The answer to a finish call that can't have the result (still waiting, or a wrong code). Null: it's used up now. */
+async function notYet(env: Env, row: SignInRow, code: unknown): Promise<Response | null> {
+  const may = row.status === 'done' ? await checkCode(row, code) : row.status === 'waiting' ? 'waiting' : 'ok';
+  if (may === 'waiting') return json({ status: 'waiting' }, 202);
+  if (may === 'wrong') return fail(403, 'wrong_code');
+  // Used once, done or failed.
+  const took = await env.DB.prepare('DELETE FROM sign_ins WHERE id = ?').bind(row.id).run();
+  return took.meta.changes ? null : fail(410, 'expired', 'This sign-in expired. Start again.');
+}
+
+/** The app collects the sign-in with its verifier and the browser's code, and registers itself as a device. */
 export async function finish(env: Env, req: Request): Promise<Response> {
   const body = await readJson(req);
   if (!body || typeof body.flow !== 'string' || typeof body.verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(body.verifier)) {
-    return fail(400, 'bad_request', 'Send { flow, verifier, device }. verifier is 43 to 128 base64url characters.');
+    return fail(400, 'bad_request', 'Send { flow, verifier, code, device }. verifier is 43 to 128 base64url characters.');
   }
   const device = parseDevice(body.device);
   if (typeof device === 'string') return fail(400, 'bad_device', device);
@@ -349,9 +365,8 @@ export async function finish(env: Env, req: Request): Promise<Response> {
   // A link flow only adds a way in to the account that started it; it never signs a new device in.
   if (!row || row.expires_at < now() || row.link_account) return fail(410, 'expired', 'This sign-in expired. Start again.');
   if (!sameString(await sha256b64url(body.verifier), row.challenge)) return fail(403, 'wrong_verifier');
-  if (row.status === 'waiting') return json({ status: 'waiting' }, 202);
-  // Used once, done or failed.
-  await env.DB.prepare('DELETE FROM sign_ins WHERE id = ?').bind(row.id).run();
+  const early = await notYet(env, row, body.code);
+  if (early) return early;
   if (row.status === 'failed' || !row.provider_user_id) return fail(400, 'sign_in_failed', 'Sign-in didn’t finish. Try again.');
 
   return signedIn(env, req, { provider: row.provider, providerUserId: row.provider_user_id, email: row.email, name: row.name }, device);
@@ -361,13 +376,13 @@ export async function finish(env: Env, req: Request): Promise<Response> {
 export async function linkFinish(env: Env, me: DeviceRow, req: Request): Promise<Response> {
   const body = await readJson(req);
   if (!body || typeof body.flow !== 'string' || typeof body.verifier !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(body.verifier)) {
-    return fail(400, 'bad_request', 'Send { flow, verifier }. verifier is 43 to 128 base64url characters.');
+    return fail(400, 'bad_request', 'Send { flow, verifier, code }. verifier is 43 to 128 base64url characters.');
   }
   const row = await env.DB.prepare('SELECT * FROM sign_ins WHERE id = ?').bind(body.flow).first<SignInRow>();
   if (!row || row.expires_at < now() || row.link_account !== me.account_id) return fail(410, 'expired', 'This link expired. Start again.');
   if (!sameString(await sha256b64url(body.verifier), row.challenge)) return fail(403, 'wrong_verifier');
-  if (row.status === 'waiting') return json({ status: 'waiting' }, 202);
-  await env.DB.prepare('DELETE FROM sign_ins WHERE id = ?').bind(row.id).run();
+  const early = await notYet(env, row, body.code);
+  if (early) return early;
   if (row.status === 'failed' || !row.provider_user_id) return fail(400, 'link_failed', 'Linking didn’t finish. Try again.');
   // The local test sign-in stands in for Google (testSignInAllowed: localhost and *.test only).
   const provider = row.provider === 'test' ? 'google' : row.provider;

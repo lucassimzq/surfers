@@ -2,6 +2,7 @@ import { SELF, env } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { pairNumber } from '../src/accounts';
+import { SENDS_PER_EMAIL } from '../src/email';
 import { forgetKeys } from '../src/jwt';
 import { b64url, randomId, sha256, sha256b64url } from '../src/util';
 
@@ -74,7 +75,7 @@ describe('email codes', () => {
   });
 
   it('limits how many codes one address gets', async () => {
-    for (let i = 0; i < 5; i++) await codeFor('limit@example.com');
+    for (let i = 0; i < SENDS_PER_EMAIL; i++) await codeFor('limit@example.com');
     const res = await post('/v1/auth/email/start', { email: 'limit@example.com' });
     expect(res.status).toBe(429);
     expect((await post('/v1/auth/email/start', { email: 'not an email' })).status).toBe(400);

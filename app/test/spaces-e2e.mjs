@@ -410,7 +410,8 @@ try {
   assert.equal(await moving(), 0, 'no slide with Reduce motion');
   assert.equal(await slides(), m);
   await rests('crews');
-  await page.emulateMedia({ reducedMotion: null });
+  // As the page started. null would take over this computer's own setting, and GitHub's Macs have Reduce motion on.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => document.documentElement.classList.add('less-glass'));
   assert.deepEqual(await page.locator('.rail-drop').evaluate((el) => { const c = getComputedStyle(el); return [c.backgroundImage, c.boxShadow, getComputedStyle(el.firstElementChild).display]; }), ['none', 'none', 'none'], 'flat with Reduce transparency');
   await page.evaluate(() => document.documentElement.classList.remove('less-glass'));

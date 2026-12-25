@@ -11,7 +11,7 @@ import { startApp } from '../src/server/main';
 import { RelayLink, encodeAnswer, pairNumber } from '../src/server/relay-link';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
-import { FRESH_MS, PART_CHARS, Parts, Replays, newKeyPair, open, seal, sharedKey, split } from '../src/server/relay-crypto';
+import { FRESH_MS, PART_CHARS, Parts, Replays, firstKeys, newKeyPair, open, seal, sharedKey, split } from '../src/server/relay-crypto';
 
 describe('sealing', () => {
   it('gives both devices the same key, and opens only what was sealed for this sender, receiver and id', () => {
@@ -48,6 +48,21 @@ describe('sealing', () => {
     expect(key).toBe('97379b7670b4e3ad821238d5be9b62eac3a60ae7ab032542c2fd0a0ce68c1ee5');
     const box = 'xQtDieAAEy_aI4Oj_jj0_nDeQZ6W4HXwMRDoWgv10-LD8rxm3Gb15ArFnaGkz9r3u6k2EeSkaB4GMA';
     expect(open(sharedKey(b, a.publicKey), box, 'macA', 'phoneB', 'e1')).toEqual({ t: 'event', what: 'changed' });
+  });
+
+  it('keeps the key each device was first seen with, removed ones too', () => {
+    const at = (id: string, publicKey: string) => ({ id, publicKey, name: id });
+    const one = firstKeys([at('mac', 'k1'), at('phone', 'k2')]);
+    expect(one.devices).toEqual([at('mac', 'k1'), at('phone', 'k2')]);
+    // Another key under an id we know, and a new device.
+    const two = firstKeys([at('phone', 'other'), at('new', 'k3')], one.known);
+    expect(two.devices).toEqual([at('phone', 'k2'), at('new', 'k3')]);
+    // Gone for a while, then back with another key: still the first.
+    const three = firstKeys([at('mac', 'other')], firstKeys([], two.known).known);
+    expect(three.devices).toEqual([at('mac', 'k1')]);
+    expect(three.known).toEqual([['mac', 'k1'], ['phone', 'k2'], ['new', 'k3']]);
+    // An id that is a word of JavaScript's own is an id like any other.
+    expect(firstKeys([at('__proto__', 'k')], firstKeys([at('__proto__', 'first')]).known).devices[0].publicKey).toBe('first');
   });
 
   it('splits big messages into parts and puts them back together', () => {
@@ -102,7 +117,8 @@ function fakeRelay() {
   const pushes: any[] = [];
   const sockets = new Map<string, WebSocket>();
   // Sign-up: email codes, a Mac that waits to be allowed, a phone that asks to join, counts and deleted accounts.
-  const o = { macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, phoneKind: 'iphone' as string, counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0, macWaitUntil: null as number | null, waits: 0, phoneWaitUntil: null as number | null, phoneLetInAt: null as number | null };
+  // `code`: this relay sends the browser back with a one-time code; empty, it's one from before that.
+  const o = { code: '', starts: [] as any[], gh: [] as any[], macWaits: false, macState: 'waiting' as string, phoneState: 'approved' as string, phoneKind: 'iphone' as string, phoneKey: '', counts: [] as any[], deleted: 0, offline: false, linkTaken: false, linkAsks: 0, macWaitUntil: null as number | null, waits: 0, phoneWaitUntil: null as number | null, phoneLetInAt: null as number | null };
   // Ways in on the account (Settings, Ways to sign in).
   let logins: { provider: string; email: string | null }[] = [{ provider: 'email', email: 'lucas@example.com' }];
   const account = () => ({ id: 'acc', email: 'lucas@example.com', name: 'Lucas', methods: [...new Set(logins.map((l) => l.provider))].sort(), logins });
@@ -125,17 +141,30 @@ function fakeRelay() {
       const account = { id: 'acc', email: b.email, name: 'Lucas', methods: ['email'] };
       return json(200, { status: o.macWaits ? 'waiting_for_approval' : 'signed_in', token: 'mac1.secret', account, device: { id: 'mac1' }, ...(o.macWaits ? { number: '00' } : {}) });
     }
-    if (req.url === '/v1/auth/start') return json(200, { flow: 'f1', url: 'https://accounts.example/sign-in', expiresAt: Date.now() + 60_000 });
+    /** The answer to a finish call this relay can't give the result to yet, or null. */
+    const notYet = () => {
+      const given = JSON.parse(body).code;
+      if (!o.code || given === o.code) return false;
+      return given === undefined ? json(202, { status: 'waiting' }) : json(403, { error: 'wrong_code' }), true;
+    };
+    if (req.url === '/v1/auth/start') return o.starts.push(JSON.parse(body)), json(200, { flow: 'f1', url: 'https://accounts.example/sign-in', expiresAt: Date.now() + 60_000 });
     if (req.url === '/v1/auth/finish') {
-      if (++finishes < 2) return json(202, { status: 'waiting' });
+      if (notYet() || (!o.code && ++finishes < 2 && !json(202, { status: 'waiting' }))) return;
       macKey = JSON.parse(body).device.publicKey;
       return json(200, { status: 'signed_in', token: 'mac1.secret', account: { id: 'acc', email: 'lucas@example.com', name: 'Lucas' }, device: { id: 'mac1' } });
     }
     if (!who || removed.has(who)) return json(401, { error: 'signed_out' });
     if (req.url === '/v1/me' && req.method === 'PUT') return o.counts.push(JSON.parse(body)), json(204);
-    if (req.url === '/v1/account/link/start') return json(200, { flow: 'l1', url: 'https://accounts.example/link', expiresAt: Date.now() + 60_000 });
+    if (req.url === '/v1/github/app') return json(200, { configured: true, slug: 'surfers-pr', installations: o.gh });
+    if (req.url === '/v1/github/app/install') return o.starts.push(JSON.parse(body)), json(200, { state: 'g1', url: 'https://github.com/apps/surfers-pr/installations/new?state=g1', expiresAt: Date.now() + 60_000 });
+    if (req.url === '/v1/github/app/finish') {
+      if (notYet()) return;
+      o.gh = [{ installationId: '7', accountLogin: 'lucas', repos: ['lucas/surfers'], updatedAt: 1 }];
+      return json(200, { configured: true, installations: o.gh });
+    }
+    if (req.url === '/v1/account/link/start') return o.starts.push(JSON.parse(body)), json(200, { flow: 'l1', url: 'https://accounts.example/link', expiresAt: Date.now() + 60_000 });
     if (req.url === '/v1/account/link/finish') {
-      if (++o.linkAsks < 2) return json(202, { status: 'waiting' });
+      if (notYet() || (!o.code && ++o.linkAsks < 2 && !json(202, { status: 'waiting' }))) return;
       if (o.linkTaken) return json(409, { error: 'taken', message: 'work@gmail.com already has its own Surfers account. Pick another, or sign in with it and delete that account first.' });
       logins = [...logins, { provider: 'google', email: 'work@gmail.com' }];
       return json(200, { account: account() });
@@ -153,7 +182,7 @@ function fakeRelay() {
         account: account(),
         devices: [
           { id: 'mac1', name: 'MacBook Pro', kind: 'mac', publicKey: macKey, createdAt: 1, lastSeenAt: 1 },
-          ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: o.phoneKind, publicKey: phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore', waitUntil: o.phoneWaitUntil, letInAt: o.phoneLetInAt }]),
+          ...(removed.has('phone1') ? [] : [{ id: 'phone1', name: 'Lucas’s iPhone', kind: o.phoneKind, publicKey: o.phoneKey || phoneKeys.publicKey, createdAt: 2, lastSeenAt: 2, push: true, state: o.phoneState, model: 'iPhone Air', place: 'Singapore', waitUntil: o.phoneWaitUntil, letInAt: o.phoneLetInAt }]),
         ],
       });
     }
@@ -201,7 +230,8 @@ function fakeRelay() {
     for (const c of wss.clients) c.terminate();
     server.closeAllConnections();
   };
-  return { server, phoneKeys, macKey: () => macKey, shut, pushes, o };
+  const tell = (m: unknown) => sockets.get('mac1')?.send(JSON.stringify(m));
+  return { server, phoneKeys, macKey: () => macKey, shut, pushes, o, tell };
 }
 
 /** The iPhone, as far as the relay and the Mac can tell. */
@@ -410,8 +440,8 @@ describe('your iPhone through the relay', () => {
     expect(page.body.toString()).toContain('noVNC_status');
     expect((await p.call('GET', `/sbx/${ticket}/app/ui.js`)).headers['content-type']).toBe('application/javascript');
     expect((await p.call('GET', '/sbx/notaticket123/app/ui.js')).status).toBe(403);
-    // The phone's ticket is no good on the Mac's own local server.
-    expect((await fetch(`http://127.0.0.1:${app.port}${url}`)).status).toBe(403);
+    // The Mac's own address has no screens: the window's are on the frames' address, for its own tickets only (frame-server.test.ts).
+    expect(await (await fetch(`http://127.0.0.1:${app.port}${url}`)).text()).not.toContain('noVNC_status');
 
     // The websocket rides sealed messages.
     const send = (inside: object) => {
@@ -457,6 +487,35 @@ describe('your iPhone through the relay', () => {
     const stranger = await phone(base, newKeyPair(), relay.macKey());
     await expect(Promise.race([stranger.call('GET', '/api/state'), new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 1500))])).rejects.toThrow('no answer');
     stranger.ws.close();
+  });
+
+  it('goes on using the key a device was first seen with, after a restart too', { timeout: 20_000 }, async () => {
+    await signIn();
+    const p = await phone(base, relay.phoneKeys, relay.macKey());
+    expect((await p.call('GET', '/api/state')).status).toBe(200);
+    // The same phone, now listed with another key: its own still works, the other one opens nothing.
+    const other = newKeyPair();
+    relay.o.phoneKey = other.publicKey;
+    relay.tell({ t: 'devices' });
+    await new Promise((r) => setTimeout(r, 200));
+    expect((await p.call('GET', '/api/state')).status).toBe(200);
+    p.ws.close();
+    const asks = async () => {
+      const q = await phone(base, other, relay.macKey());
+      q.sendSealed('x1', { t: 'req', method: 'GET', path: '/api/state', headers: {}, body: null, ts: Date.now() });
+      await new Promise((r) => setTimeout(r, 500));
+      const got = q.answers('x1').length;
+      q.ws.close();
+      return got;
+    };
+    expect(await asks()).toBe(0);
+    await app.close();
+    const data = path.join(tmp, 'data');
+    app = await startApp({ dataDir: data, port: 0, engine: new FakeEngine(), secrets: new FileSecrets(data), token: 'tok', relayUrl: base, noMcpCheck: true });
+    await until(async () => (await api('GET', '/api/relay')).connected);
+    expect(await asks()).toBe(0);
+    const again = await phone(base, relay.phoneKeys, relay.macKey());
+    expect((await again.call('GET', '/api/state')).status).toBe(200);
   });
 
   it('never answers a remote computer, which only this Mac drives', { timeout: 20_000 }, async () => {
@@ -765,6 +824,55 @@ describe('signing up', () => {
     });
     app = restarted;
     expect(restarted.relayLink.view().signedIn).toBe(true);
+  });
+
+  it('finishes a sign-in, a linked way in and a GitHub install with the code the browser brings back', { timeout: 20_000 }, async () => {
+    relay.o.code = 'right';
+    /** The relay sends the browser back to the address the app gave it. */
+    const browser = async (flow: string, code: string) => {
+      const { returnTo, port } = relay.o.starts.at(-1);
+      expect(returnTo).toBe('local');
+      return (await fetch(`http://127.0.0.1:${port}/back?flow=${flow}&code=${code}`)).text();
+    };
+    await api('POST', '/api/relay/sign-in');
+    expect(opened).toEqual(['https://accounts.example/sign-in']);
+    // Done in the browser, but it hasn't come back here: this Mac isn't signed in by it.
+    await new Promise((r) => setTimeout(r, 300));
+    expect((await api('GET', '/api/relay')).signedIn).toBe(false);
+    expect(await browser('f1', 'right')).toContain('You’re signed in');
+    expect((await api('GET', '/api/relay')).signedIn).toBe(true);
+
+    await api('POST', '/api/relay/link', { method: 'google' });
+    expect((await api('GET', '/api/relay')).linking).toMatchObject({ method: 'google', url: 'https://accounts.example/link' });
+    expect(await browser('l1', 'right')).toContain('Linked');
+    const v = await api('GET', '/api/relay');
+    expect(v.linking).toBeUndefined();
+    expect(v.account.logins).toContainEqual({ method: 'google', email: 'work@gmail.com' });
+
+    expect((await api('GET', '/api/github/app')).installations).toEqual([]);
+    const { url } = await api('POST', '/api/github/app/install');
+    expect(url).toBe('https://github.com/apps/surfers-pr/installations/new?state=g1');
+    expect(await browser('g1', 'right')).toContain('Instant PR updates are on');
+    expect(app.relayLink.isRepoCoveredByWebhook('lucas', 'surfers')).toBe(app.relayLink.view().connected);
+    expect((await api('GET', '/api/github/app')).installations).toHaveLength(1);
+  });
+
+  it('says so when a sign-in comes back with the wrong code, and starts over cleanly', { timeout: 20_000 }, async () => {
+    relay.o.code = 'right';
+    await api('POST', '/api/relay/sign-in');
+    const { port } = relay.o.starts.at(-1);
+    expect(await (await fetch(`http://127.0.0.1:${port}/back?flow=f1&code=nope`)).text()).toContain('That didn’t work');
+    const v = await api('GET', '/api/relay');
+    expect(v.signingIn).toBeUndefined();
+    expect(v.problem).toBeTruthy();
+    // Starting again closes the last address, and cancelling closes this one.
+    await api('POST', '/api/relay/sign-in');
+    await api('POST', '/api/relay/sign-in');
+    const [, one, two] = relay.o.starts.map((s: any) => s.port);
+    await expect(fetch(`http://127.0.0.1:${one}/back?flow=f1&code=right`)).rejects.toThrow();
+    await api('POST', '/api/relay/sign-in/cancel');
+    await expect(fetch(`http://127.0.0.1:${two}/back?flow=f1&code=right`)).rejects.toThrow();
+    expect((await api('GET', '/api/relay')).signedIn).toBe(false);
   });
 
   it('works out the same number as the relay', () => {

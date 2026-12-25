@@ -206,7 +206,10 @@ describe('autofix when CI fails', { timeout: 30_000 }, () => {
     expect(prompt).toContain('[Autofix · try 1 of 3] CI failed on your pull request app #7 (https://github.com/me/app/pull/7)');
     expect(prompt).toContain('- app tests: 1 test failed');
     expect(prompt).toContain('error: expected 200, got 500');
-    expect(prompt).toContain('call open_pr to push the fix');
+    // A check's words and log are outside text; what to do about them isn't.
+    const block = /<outside-([0-9a-f]{12})>\n([\s\S]*)\n<\/outside-\1>/.exec(prompt)!;
+    expect(block[2]).toContain('error: expected 200, got 500');
+    expect(prompt.slice(block.index + block[0].length)).toContain('call open_pr to push the fix');
     expect(messages(t)).toContain('Autofix try 1 of 3: app tests failed on app #7. Fixing it.');
     expect(pr().autofix).toMatchObject({ state: 'pushed', tries: 1, sha: 'abc', failed: ['app tests'] });
 

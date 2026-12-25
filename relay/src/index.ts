@@ -9,7 +9,7 @@ import { googleFinish, googleRefresh, googleStart } from './google';
 import { claimPair, createPair, joinPage } from './pair';
 import { letInWhenDue, startWait } from './wait';
 import { deleteWebhook, receiveWebhook, registerWebhook } from './webhooks';
-import { githubAppStatus, githubInstallCallback, githubInstallStart, githubUninstall, receiveGitHubWebhook } from './github-app';
+import { githubAppStatus, githubInstallCallback, githubInstallFinish, githubInstallStart, githubUninstall, receiveGitHubWebhook } from './github-app';
 import { type Env, fail, json, now, readJson } from './util';
 
 export { Room } from './room';
@@ -126,7 +126,8 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   // Instant GitHub PR webhooks via the official Surfers GitHub App (github-app.ts).
   if (pathname === '/v1/github/app' && method === 'GET') return githubAppStatus(env, me);
-  if (pathname === '/v1/github/app/install' && method === 'POST') return githubInstallStart(env, me);
+  if (pathname === '/v1/github/app/install' && method === 'POST') return githubInstallStart(env, me, req);
+  if (pathname === '/v1/github/app/finish' && method === 'POST') return githubInstallFinish(env, me, req);
   const delGh = /^\/v1\/github\/app\/(\d{1,20})$/.exec(pathname);
   if (delGh && method === 'DELETE') return githubUninstall(env, me, delGh[1]!);
 

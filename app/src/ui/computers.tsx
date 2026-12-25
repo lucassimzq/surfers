@@ -9,7 +9,7 @@ import { formatBytes } from '../shared/format';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import { usingComputer } from '../shared/groups';
 import type { Ctx } from './App';
-import { api } from './api';
+import { api, getActiveRemote } from './api';
 import { Avatar } from './avatar';
 import { Icon, useOutside } from './ui';
 import { Glide, usePresence } from './motion';
@@ -932,10 +932,11 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
     void loadStorage();
   }, [s.id, s.state, isRemote]);
 
-  const patch = (body: object, msg?: string) =>
+  const patch = (body: Partial<SandboxView>, msg?: string) =>
     void ctx.run(async () => {
-      await api('PATCH', base, body);
+      const now = await api<SandboxView>('PATCH', base, body);
       await refreshComputers();
+      if (body.localhostBridge === false && now.networkError) throw new Error(`Couldn't turn this off: ${now.networkError}`);
       if (msg) toast(msg);
     });
 
@@ -1032,7 +1033,11 @@ function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: (
             <label className="grow cm-share">
               <span className="frow-name">
                 <b>Reach apps on this {MAC}</b>
-                <span>Lets this sandbox open your local dev servers at http://host.docker.internal:&lt;port&gt;.</span>
+                <span>
+                  {s.networkError
+                    ? `Couldn't be turned off, so this sandbox still reaches apps on this ${MAC}: ${s.networkError}.`
+                    : `Lets this sandbox open your local dev servers at http://host.docker.internal:<port>. ${s.attached ? 'An attached container keeps its own network either way.' : `Off, it can't reach this ${MAC} or your other containers.`}`}
+                </span>
               </span>
               <input
                 type="checkbox"
@@ -1508,8 +1513,8 @@ export function SandboxScreen({
     if (!running || isRemote || onMyBrowser) return;
     let gone = false;
     api<{ url: string }>('POST', `/api/computers/${id}/screen`).then(
-      // Only our own screen page goes in the frame: this address can come from another computer.
-      (r) => !gone && (/^\/sbx\/[\w-]+\//.test(r.url) ? setUrl(r.url) : setError('This screen can’t be shown here.')),
+      // Only a sandbox's screen on this computer goes in the frame: while you view another computer, this address is its.
+      (r) => !gone && (!getActiveRemote() && /^http:\/\/127\.0\.0\.1:\d+\/sbx\/[\w-]+\//.test(r.url) ? setUrl(r.url) : setError('This screen can’t be shown here.')),
       (e) => !gone && setError((e as Error).message),
     );
     return () => void (gone = true);
@@ -1685,7 +1690,9 @@ export function SandboxScreen({
                 )}
               </div>
             ) : url ? (
-              <iframe ref={frame} key={frameKey} className="cm-frame" src={url} title={`${s.name} screen`} allow="clipboard-read; clipboard-write" />
+              // The container serves this page, from an address of its own (server/frame-server.ts). It may run and
+              // keep noVNC's settings there, but not open windows or take the app's window anywhere.
+              <iframe ref={frame} key={frameKey} className="cm-frame" src={url} title={`${s.name} screen`} sandbox="allow-scripts allow-same-origin allow-forms allow-pointer-lock" allow="clipboard-read; clipboard-write" />
             ) : (
               <span className="faint">{error || 'Connecting'}</span>
             )}

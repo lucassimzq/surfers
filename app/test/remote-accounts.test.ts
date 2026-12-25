@@ -8,6 +8,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { startApp } from '../src/server/main';
 import { FakeEngine } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
+import { newKeyPair } from '../src/server/relay-crypto';
 import { isHostTooOld } from '../src/server/remote-accounts';
 import { resolveRemoteStatus } from '../src/shared/remote-status';
 
@@ -469,6 +470,19 @@ describe('remote desktop accounts (two computers)', () => {
     await home.relayLink.removeDevice(viewer.id);
     expect(home.relayLink.view().devices.some((d) => d.id === viewer.id)).toBe(false);
     expect(await link.keyFor(viewer.id)).toBeNull();
+  });
+
+  it('goes on using the key the other computer was first seen with', async () => {
+    const id = await join();
+    const ask = async () => (await callApp(work, 'GET', `/api/r/${id}/state`)).status;
+    expect(await ask()).toBe(200);
+    const host = [...relay.devices.values()].find((d) => d.kind === 'mac')!;
+    const own = host.publicKey;
+    host.publicKey = newKeyPair().publicKey;
+    const link = work.remoteAccounts.get(id) as unknown as { refreshDevices(): Promise<void>; devices: { id: string; publicKey: string }[] };
+    await link.refreshDevices();
+    expect(link.devices.find((d) => d.id === host.id)!.publicKey).toBe(own);
+    expect(await ask()).toBe(200);
   });
 
   it('passes an event on as one event, even with line breaks in it', async () => {

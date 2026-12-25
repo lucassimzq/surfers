@@ -13,6 +13,19 @@ final class SignUpTests: XCTestCase {
         XCTAssertEqual(RelayLink.pairNumber("not base64 !"), "--")
     }
 
+    /// The sheet comes back with a one-time code, and only the code finishes a sign-in or a link (docs/relay-api.md,
+    /// "Back to the app").
+    func testComesBackWithTheCode() throws {
+        XCTAssertEqual(RelayLink.backHere["returnTo"] as? String, "app")
+        XCTAssertEqual(RelayLink.backHere["returnCode"] as? Bool, true)
+        func returned(_ link: String) throws -> [String: String]? {
+            RelayLink.returned(try XCTUnwrap(URL(string: link))) as? [String: String]
+        }
+        XCTAssertEqual(try returned("surfers://signed-in?flow=f1&code=a-b_c"), ["code": "a-b_c"])
+        XCTAssertEqual(try returned("surfers://signed-in?flow=f1"), [:], "a relay from before the code")
+        XCTAssertNil(try returned("surfers://signed-in?flow=f1&error=1"))
+    }
+
     func testReadsDeviceStates() throws {
         let json = #"""
         [{"id":"d_1","name":"Mac","kind":"mac","publicKey":"k","createdAt":1,"lastSeenAt":2,"push":false,"state":"approved","model":"MacBook Pro","appVersion":"0.1.0","osVersion":"macOS 26.1","place":"Austin, US"},
@@ -27,6 +40,18 @@ final class SignUpTests: XCTestCase {
         XCTAssertEqual(ds[0].kindName, "Mac", "it said it runs macOS")
         XCTAssertEqual(ds[1].kindName, "computer", "a desktop that didn't say its system could be a Mac or a PC")
         XCTAssertEqual(ds[2].kindName, "iPhone")
+    }
+
+    func testKeepsTheKeyADeviceWasFirstSeenWith() {
+        func at(_ id: String, _ key: String) -> RelayDevice {
+            RelayDevice(id: id, name: id, kind: "mac", publicKey: key, createdAt: 1, lastSeenAt: nil, push: nil)
+        }
+        var known: [String: String] = [:]
+        XCTAssertEqual(RelayLink.firstKeys([at("mac", "k1"), at("phone", "k2")], known: &known), [at("mac", "k1"), at("phone", "k2")])
+        XCTAssertEqual(RelayLink.firstKeys([at("mac", "other"), at("new", "k3")], known: &known), [at("mac", "k1"), at("new", "k3")])
+        XCTAssertEqual(RelayLink.firstKeys([], known: &known), [])
+        XCTAssertEqual(RelayLink.firstKeys([at("phone", "other")], known: &known), [at("phone", "k2")], "gone for a while, then back")
+        XCTAssertEqual(known, ["mac": "k1", "phone": "k2", "new": "k3"])
     }
 
     func testReadsTheAccountWithItsWaysIn() throws {

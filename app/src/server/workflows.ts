@@ -13,6 +13,7 @@ import type { Snapshot, StepProof, Task, TaskStep, TaskWorkflow, Workflow, Workf
 import type { ToolSpec } from './engine.js';
 import { HttpError, newId } from './store.js';
 import { runSetup } from './worktree-setup.js';
+import { outside } from './outside.js';
 import { realPath } from './platform.js';
 
 export const MAX_STEPS = 20;
@@ -289,7 +290,7 @@ export function stepTools(t: Task, d: StepToolDeps): ToolSpec[] {
           if (!r.ok) {
             s.sentBack = `\`${p.command}\` failed`;
             d.changed();
-            return `Not yet. The app ran \`${p.command}\` and it failed. Last lines:\n${r.output || '(no output)'}\nFix it, then call finish_step again.`;
+            return `Not yet. The app ran \`${p.command}\` and it failed. Last lines:\n${outside('its output', r.output || '(no output)')}\nFix it, then call finish_step again.`;
           }
         }
         const next = advance(tw, 'done');

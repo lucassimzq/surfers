@@ -61,10 +61,11 @@ try {
   const keys = rc.newKeyPair();
   const verifier = crypto.randomBytes(32).toString('base64url');
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-  const st = await (await fetch(RELAY + '/v1/auth/start', { method: 'POST', body: JSON.stringify({ provider: 'test', challenge, returnTo: 'app' }) })).json();
+  const st = await (await fetch(RELAY + '/v1/auth/start', { method: 'POST', body: JSON.stringify({ provider: 'test', challenge, returnTo: 'app', returnCode: true }) })).json();
   const back = await fetch(st.url + '&email=lucas@example.com', { redirect: 'manual' });
-  console.log('iPhone redirect:', back.headers.get('location'));
-  const fin = await (await fetch(RELAY + '/v1/auth/finish', { method: 'POST', body: JSON.stringify({ flow: st.flow, verifier, device: { name: 'Lucas’s iPhone', kind: 'iphone', publicKey: keys.publicKey } }) })).json();
+  const link = new URL(back.headers.get('location'));
+  console.log('iPhone comes back on:', link.protocol + '//' + link.host, 'with a code:', !!link.searchParams.get('code'));
+  const fin = await (await fetch(RELAY + '/v1/auth/finish', { method: 'POST', body: JSON.stringify({ flow: st.flow, verifier, code: link.searchParams.get('code'), device: { name: 'Lucas’s iPhone', kind: 'iphone', publicKey: keys.publicKey } }) })).json();
   const me = await (await fetch(RELAY + '/v1/me', { headers: { authorization: 'Bearer ' + fin.token } })).json();
   const mac = me.devices.filter((d) => d.kind === 'mac').sort((a, b) => b.createdAt - a.createdAt)[0];
   const key = rc.sharedKey(keys, mac.publicKey);

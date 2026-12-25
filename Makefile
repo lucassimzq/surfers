@@ -26,7 +26,7 @@ APP_VERSION = $(shell node -p "require('./$(APP)/src-tauri/tauri.conf.json').ver
 DMG = $(APP)/src-tauri/target/release/Surfers-$(APP_VERSION)-$(BUILD_ARCH).dmg
 
 .DEFAULT_GOAL := help
-.PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e relay-check relay-deploy relay-push-key relay-github-app help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e box-grow-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e spaces-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
+.PHONY: my-browser-e2e relay-dev relay-e2e join-wait-e2e relay-check relay-deploy relay-push-key relay-github-app relay-github-client help app-dev app dmg release version app-open app-stop app-debug start demo dev check style-check local-models-e2e devices-e2e offline-e2e screen-e2e scroll-e2e page-items-e2e chat-scroll-e2e wide-code-e2e job-reports-e2e talk-while-e2e long-chat-scroll-e2e chat-jump-e2e window-e2e speed-e2e scale-e2e live-reply-e2e review-e2e panel-perf-e2e box-grow-e2e chat-send-e2e tap-e2e chat-pin-e2e group-squeeze-e2e upload-e2e e2e e2e-browsers tooltips-e2e highlight-e2e choices-e2e code-copy-e2e artifact-window-e2e pdf-artifact-e2e md-artifact-e2e pr-workspace-e2e pr-link-e2e find-e2e thread-artifact-split-e2e progress-e2e plain-chat-e2e lifecycle-e2e usage-e2e usage-tab-e2e icon-centre-e2e pins-e2e updates-e2e spaces-e2e corners-e2e dropdowns-e2e control-scale-e2e handoff-wait-e2e message-buttons-e2e server-down-e2e plus-menu-e2e drop-e2e attach-e2e connect-e2e ai-account-e2e setup-e2e icons icons-refresh clean turn-timing ios-test phone \
 	install build typecheck test sidecar mac-tools
 
 help:
@@ -139,10 +139,11 @@ relay-push-key: relay/node_modules/.installed ## Give the live relay the app's A
 	test -n "$$KID" || { echo "KEY_ID is missing and the file name doesn't say it"; exit 1; }; \
 	cd relay && npx wrangler secret put APNS_KEY < "$(P8_PATH)" && printf %s "$$KID" | npx wrangler secret put APNS_KEY_ID && printf %s "$(TEAM_ID)" | npx wrangler secret put APNS_TEAM_ID
 
-relay-github-app: relay/node_modules/.installed ## Give the live relay the Surfers GitHub App webhook secret: make relay-github-app SECRET=<webhook-secret>
-	@test -n "$(SECRET)" || { echo "Usage: make relay-github-app SECRET=<webhook-secret> (also set vars.GITHUB_APP_SLUG in relay/wrangler.jsonc)"; exit 1; }
-	@printf %s "$(SECRET)" | (cd relay && npx wrangler secret put GITHUB_WEBHOOK_SECRET)
-	@echo "Saved GITHUB_WEBHOOK_SECRET. Set vars.GITHUB_APP_SLUG in relay/wrangler.jsonc and run make relay-deploy."
+relay-github-app: relay/node_modules/.installed ## Give the live relay the Surfers GitHub App's webhook secret (it asks you to paste it)
+	cd relay && npx wrangler secret put GITHUB_WEBHOOK_SECRET
+
+relay-github-client: relay/node_modules/.installed ## Give the live relay the Surfers GitHub App's client secret (it asks you to paste it)
+	cd relay && npx wrangler secret put GITHUB_CLIENT_SECRET
 
 relay/node_modules/.installed: relay/package-lock.json
 	cd relay && npm ci --no-audit --no-fund

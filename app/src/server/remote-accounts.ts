@@ -13,7 +13,7 @@ import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import WebSocket from 'ws';
 import type { RelayCounts, RemoteAccountSummary, RemoteAccountView, RemoteHostView } from '../shared/types.js';
-import { type KeyPair, Parts, newKeyPair, open, seal, sharedKey, split } from './relay-crypto.js';
+import { type KeyPair, type KnownKeys, Parts, firstKeys, newKeyPair, open, seal, sharedKey, split } from './relay-crypto.js';
 import { type LocalAnswer, RELAY_URL, macName, pairNumber, waitPoll } from './relay-link.js';
 import { keepPulse } from './relay-pulse.js';
 import type { Secrets } from './secrets.js';
@@ -32,6 +32,8 @@ interface SavedRemoteAccount {
   deviceId?: string;
   waiting?: boolean;
   pickedHostId?: string | null;
+  /** The key each device of that account was first seen with (firstKeys). */
+  known?: KnownKeys;
 }
 
 interface RelayDevice {
@@ -446,7 +448,7 @@ class RemoteAccountLink {
           this.saved.waiting = undefined;
           this.waitNumber = null;
           this.refused = null;
-          if (me.devices) this.devices = me.devices;
+          if (me.devices) this.takeDevices(me.devices);
           this.onPersist();
           this.connect();
           this.onChange();
@@ -506,14 +508,19 @@ class RemoteAccountLink {
     this.onRevoked(id);
   }
 
+  /** That account's list, with each device's key as this computer first saw it. */
+  private takeDevices(listed: RelayDevice[]): void {
+    const { devices, known } = firstKeys(listed, this.saved.known);
+    this.devices = devices;
+    this.saved.known = known;
+  }
+
   private async refreshDevices(): Promise<void> {
     try {
       const me = (await this.call('GET', '/v1/me')) as { account?: SavedRemoteAccount['account']; devices?: RelayDevice[] };
-      if (Array.isArray(me.devices)) this.devices = me.devices;
-      if (me.account) {
-        this.saved.account = me.account;
-        this.onPersist();
-      }
+      if (Array.isArray(me.devices)) this.takeDevices(me.devices);
+      if (me.account) this.saved.account = me.account;
+      this.onPersist();
       this.keyCache.clear();
       this.checkHostFlip();
       this.onChange();

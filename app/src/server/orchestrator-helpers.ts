@@ -4,6 +4,7 @@ import type { ChecklistItem, CommitPerson, Message, PrCheck, PullRequest, Review
 import { AUTOFIX_TRIES, EFFORTS } from '../shared/types.js';
 import type { AttachedFile } from './attachments.js';
 import { changedFiles as changedSince, commitAll, copyFolders, forkPoint, git, ownsGit, workingChanges } from './git.js';
+import { outside } from './outside.js';
 import { RM_TREE, realPath } from './platform.js';
 
 /**
@@ -210,13 +211,16 @@ export function prLines(list: PullRequest[]): string {
 export function autofixPrompt(pr: PullRequest, failing: PrCheck[], logs: string[], attempt: number): string {
   const label = pr.folderName + (pr.number ? ' #' + pr.number : '');
   const checks = failing.length
-    ? failing
-        .map((c, i) => {
-          const log = (logs[i] || '').trim();
-          const head = `- ${c.name}${c.summary ? ': ' + c.summary : ''}${c.url ? ` (${c.url})` : ''}`;
-          return log ? `${head}\n  Log around the first error:\n\`\`\`\n${log.length > 6000 ? log.slice(-6000) : log}\n\`\`\`` : head;
-        })
-        .join('\n')
+    ? outside(
+        'the checks’ names and logs',
+        failing
+          .map((c, i) => {
+            const log = (logs[i] || '').trim();
+            const head = `- ${c.name}${c.summary ? ': ' + c.summary : ''}${c.url ? ` (${c.url})` : ''}`;
+            return log ? `${head}\n  Log around the first error:\n\`\`\`\n${log.length > 6000 ? log.slice(-6000) : log}\n\`\`\`` : head;
+          })
+          .join('\n'),
+      )
     : '- The host did not say which check failed. Open the pull request to see.';
   return [
     `[Autofix · try ${attempt} of ${AUTOFIX_TRIES}] CI failed on your pull request ${label}${pr.url ? ` (${pr.url})` : ''}, branch ${pr.branch || '?'}, commit ${(pr.headSha || '').slice(0, 7)}.`,

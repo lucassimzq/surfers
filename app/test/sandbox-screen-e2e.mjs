@@ -1,11 +1,13 @@
 // A sandbox whose screen dies: the pane stops reconnecting after a few quick drops, says "The sandbox screen
 // stopped." with Restart screen, then Restart sandbox when that doesn't help, and comes back after the restart.
+// Also what it reaches: an app on this Mac only while "Reach apps on this Mac" is on (sandbox-network.ts).
 // Needs Docker and a sandbox image (any surfers-sandbox-chromium tag; IMAGE= to pick one). It makes its own container,
 // never touches yours, and removes it at the end. Run: npm run build && node test/sandbox-screen-e2e.mjs
 // (BROWSER=chrome for the installed Chrome). Screenshots go to $SHOTS or ./sandbox-screen-shots.
 import { createRequire } from 'node:module';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -72,6 +74,18 @@ try {
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(shots, '1-live.png') });
 
+  // An app on this Mac's localhost: closed to the sandbox, open with the switch, closed again. The screen stays live.
+  const app = http.createServer((q, r) => r.end('hello from the mac'));
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  const reach = () => new Promise((r) => execFile(realDocker, ['exec', '-u', 'agent', name, 'python3', '-c', `import urllib.request as u; print(u.urlopen("http://host.docker.internal:${app.address().port}", timeout=4).read().decode())`], (e, out) => r(e ? 'closed' : out.trim())));
+  assert.equal(await reach(), 'closed');
+  await call('PATCH', `/api/computers/${id}`, { localhostBridge: true });
+  assert.equal(await reach(), 'hello from the mac');
+  assert.equal((await call('PATCH', `/api/computers/${id}`, { localhostBridge: false })).networkError, undefined);
+  assert.equal(await reach(), 'closed');
+  app.close();
+  assert.equal(await page.locator('[data-screen-state]').count(), 0);
+
   // The display dies and can't come back: Xvfb won't run (in this test container only).
   inBox('chmod -x /usr/bin/Xvfb; pkill -x Xvfb');
   const t0 = Date.now();
@@ -105,6 +119,8 @@ try {
   await page.getByRole('button', { name: 'Restart', exact: true }).click();
   await connected();
   assert.match(inBox("ps -eo comm | grep -x Xvfb || true"), /Xvfb/);
+  // Docker forgot what it may reach when it stopped: set again.
+  assert.equal(inBox('python3 -c "import socket; s = socket.socket(); s.settimeout(3); print(s.connect_ex((\'host.docker.internal\', 9)))"'), '101');
   await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(shots, '6-back.png') });
 

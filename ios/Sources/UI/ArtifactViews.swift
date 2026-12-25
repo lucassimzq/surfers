@@ -781,6 +781,8 @@ struct PageView: UIViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.userContentController.add(context.coordinator, name: PageFrame.handler)
+        config.userContentController.add(context.coordinator, contentWorld: PageHands.world, name: PageHands.handler)
+        config.userContentController.addUserScript(PageHands.script)
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         // The app's ground under the page, so it isn't bright white in dark mode (P24). Only a page written in dark
@@ -841,11 +843,16 @@ struct PageView: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: PageFrame.handler)
+        web.configuration.userContentController.removeScriptMessageHandler(forName: PageHands.handler, contentWorld: PageHands.world)
     }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var shown = ""
+        var shown = "" { didSet { live = PageFrame.readsLiveData(shown) } }
+        /// Only a page that names the live data gets it, and that page gets nothing from other sites (PageFrame.livePolicy).
+        private var live = false
+        /// Your presses in the page: it sends a message or opens a link only just after one.
+        private var press = PagePress()
         var finding = 0
         var lastTick = 0
         var lastOnline = true
@@ -871,7 +878,7 @@ struct PageView: UIViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             let url = action.request.url
             if url?.scheme == "about" { return .allow }
-            if action.navigationType == .linkActivated, let url, PageFrame.opensOutside(url) {
+            if action.navigationType == .linkActivated, let url, PageFrame.opensOutside(url), press.counts() {
                 _ = await UIApplication.shared.open(url)
             }
             return .cancel
@@ -921,6 +928,7 @@ struct PageView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.world == PageHands.world { return press.note() }
             guard let body = message.body as? [String: Any] else { return }
             if body["surfersBridge"] as? String == "req",
                let id = body["id"] as? Int,
@@ -936,7 +944,7 @@ struct PageView: UIViewRepresentable {
                 return
             }
             guard body["surfersPage"] as? String == "link",
-                  let s = body["url"] as? String, let url = URL(string: s), PageFrame.opensOutside(url) else { return }
+                  let s = body["url"] as? String, let url = URL(string: s), PageFrame.opensOutside(url), press.counts() else { return }
             UIApplication.shared.open(url)
         }
 
@@ -959,7 +967,7 @@ struct PageView: UIViewRepresentable {
         }
 
         func pushLiveData() {
-            guard let store, !dataId.isEmpty else { return }
+            guard let store, live, !dataId.isEmpty else { return }
             let pid = dataId
             Task { @MainActor [weak self] in
                 let loaded = await store.loadProjectData(pid)
@@ -973,6 +981,10 @@ struct PageView: UIViewRepresentable {
         private func handleBridge(id: Int, method: String, params: [String: Any]) async {
             guard let store, !projectId.isEmpty else {
                 deliver(["surfersBridge": "res", "id": id, "ok": false, "error": "Store unavailable"])
+                return
+            }
+            guard live || !method.hasPrefix("data.") else {
+                deliver(["surfersBridge": "res", "id": id, "ok": false, "error": "This page has no live data. Use window.surfers.data by that name."])
                 return
             }
             do {
@@ -998,6 +1010,10 @@ struct PageView: UIViewRepresentable {
                         deliver(["surfersBridge": "res", "id": id, "ok": false, "error": "Prompt text is empty."])
                         return
                     }
+                    if let no = press.send() {
+                        deliver(["surfersBridge": "res", "id": id, "ok": false, "error": no])
+                        return
+                    }
                     let ok: Bool
                     if let tid = taskId, let task = store.task(tid) {
                         ok = await store.message(task: task, text)
@@ -1017,7 +1033,46 @@ struct PageView: UIViewRepresentable {
     }
 }
 
-/// The policy and link script put first in a page's head. Same as the Mac's app/src/shared/page-frame.ts,
+/// Whether you pressed something in a page a moment ago. A page can ask the app to send a message or to open a link. Both
+/// happen in your name, so they take a press of yours, not only the page's word for it. The same rules as the Mac's
+/// (app/src/ui/page-tap.ts), where the browser keeps count.
+struct PagePress {
+    /// How long a press counts, and how far apart a page's messages are, so one press is one message.
+    static let counts: TimeInterval = 5
+    static let gap: TimeInterval = 1
+    /// What a page is told when it asks without a press. Pages are written by crew, so it says what to do.
+    static let needed = "Surfers sends a message for a page only when the owner presses something in it. Call it from a button."
+
+    private var at: Date?
+    private var sent: Date?
+
+    mutating func note(_ now: Date = .now) { at = now }
+
+    func counts(_ now: Date = .now) -> Bool { at.map { now.timeIntervalSince($0) < Self.counts } ?? false }
+
+    /// Nil when the page may send a message now, which counts as sent; otherwise why not.
+    mutating func send(_ now: Date = .now) -> String? {
+        guard counts(now) else { return Self.needed }
+        if let sent, now.timeIntervalSince(sent) < Self.gap { return "A message from this page was just sent." }
+        sent = now
+        return nil
+    }
+}
+
+/// Tells the app when you press or type something in a page. It runs in a script world of its own, so the page can't
+/// call its handler, and only what you did yourself counts (isTrusted), not a press a script made up.
+@MainActor
+enum PageHands {
+    static let handler = "surfersHands"
+    static let world = WKContentWorld.world(name: "surfers-hands")
+    static let script = WKUserScript(source: """
+    ['pointerup', 'click', 'keydown', 'change'].forEach(function (t) {
+      window.addEventListener(t, function (e) { if (e.isTrusted) window.webkit.messageHandlers.surfersHands.postMessage(t); }, true);
+    });
+    """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)
+}
+
+/// The policies and link script put first in a page's head. Same as the Mac's app/src/shared/page-frame.ts,
 /// except that links and `window.surfers.data` reach the app through a WebKit message handler instead of parent.postMessage.
 enum PageFrame {
     static let handler = "surfersPage"
@@ -1025,6 +1080,26 @@ enum PageFrame {
     static let policy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob: data:; style-src 'unsafe-inline' https: data:; "
         + "img-src https: data: blob:; font-src https: data:; media-src https: data: blob:; connect-src https:; worker-src blob:; "
         + "frame-src 'none'; form-action 'none'; base-uri 'none'"
+
+    /// Where a page with live data may get its scripts, styles and fonts: the big public libraries, and Google Fonts.
+    static let libraries = "https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh https://cdn.tailwindcss.com"
+
+    /// The policy of a page that reads its crew's live data (readsLiveData). It gets libraries and fonts from the
+    /// places above and nothing else from the web: no requests, no pictures from other sites. What it reads stays in it.
+    static let livePolicy = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data: \(libraries); style-src 'unsafe-inline' data: \(libraries) https://fonts.googleapis.com; "
+        + "img-src data: blob:; font-src data: \(libraries) https://fonts.gstatic.com; media-src data: blob:; connect-src 'none'; worker-src blob:; "
+        + "frame-src 'none'; form-action 'none'; base-uri 'none'"
+
+    /// Whether a page gets its crew's live data: it names surfers.data, or takes window.surfers for anything but
+    /// sending a message or its status. A page has the data or the open web, never both. The Mac's readsLiveData.
+    static func readsLiveData(_ html: String) -> Bool {
+        [#"\bsurfers\s*(?:\?\.|\.)\s*data\b|\bsurfers\s*\["#,
+         #"\b(?:window|self|globalThis)\s*(?:\?\.|\.|\[\s*['"`])\s*surfers\b(?!\s*(?:\?\.|\.)\s*(?:prompt|status|onStatus)\b)"#]
+            .contains { html.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    /// Calls that reach other computers without the policy having a say. A page with live data goes without them.
+    static let noCalls = "['RTCPeerConnection','webkitRTCPeerConnection'].forEach(function (k) { try { Object.defineProperty(window, k, { value: undefined }); } catch (_) {} });"
 
     static let script = """
     (function(){
@@ -1180,7 +1255,8 @@ enum PageFrame {
     static func framed(_ html: String) -> String {
         let viewport = html.range(of: "<meta[^>]+name=[\"']?viewport", options: [.regularExpression, .caseInsensitive]) == nil
             ? "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" : ""
-        let head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">\(viewport)<script>\(script)</script>"
+        let live = readsLiveData(html)
+        let head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(live ? livePolicy : policy)\">\(viewport)<script>\(live ? noCalls : "")\(script)</script>"
         if let r = html.range(of: "^\\s*<!doctype[^>]*>", options: [.regularExpression, .caseInsensitive]) {
             return String(html[..<r.upperBound]) + head + String(html[r.upperBound...])
         }
