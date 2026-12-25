@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { describe, it, expect } from 'vitest';
-import { clearTemp, cmdQuote, expandWinVars, findProgramFile, pathFromReg, folderSizeMB, isWin, killTree, linkDir, alive, programFile, realPath, shellLine, spawnProgram, spawnShell, startLine, unlinkDir, winSpellings } from '../src/server/platform';
+import { clearTemp, cmdQuote, expandWinVars, findProgramFile, pathFromReg, folderSizeMB, isWin, killTree, linkDir, alive, markDownloaded, programFile, realPath, shellLine, spawnProgram, spawnShell, startLine, unlinkDir, winSpellings } from '../src/server/platform';
 import { argsViaFiles } from '../src/server/cli-engine';
 import { splitCommand } from '../src/server/mcp';
 
@@ -188,6 +189,17 @@ describe('the pieces that differ on Windows (platform.ts)', () => {
     }
     expect(why).toBe('');
     expect(() => clearTemp(path.join(dir, 'never-there'))).not.toThrow();
+  });
+
+  it('marks a file from the internet the way a browser does', async () => {
+    const file = path.join(tmp(), 'Setup (1).zip');
+    fs.writeFileSync(file, 'x');
+    await markDownloaded(file);
+    if (process.platform === 'darwin') expect(execFileSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', file], { encoding: 'utf8' })).toMatch(/^0081;[\da-f]{8};Surfers;\n$/);
+    if (isWin) expect(fs.readFileSync(file + ':Zone.Identifier', 'utf8')).toContain('ZoneId=3');
+    expect(fs.readFileSync(file, 'utf8')).toBe('x');
+    // A file that's gone, or a disk that can't hold the mark: nothing breaks.
+    await expect(markDownloaded(file + '-gone')).resolves.toBeUndefined();
   });
 
   it('adds up a folder’s size', async () => {

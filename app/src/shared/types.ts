@@ -2323,8 +2323,10 @@ export interface SandboxView {
   viewport?: SandboxViewport;
   /** Lets crew run Linux commands via computer_exec and shows a Shell tab in the Computer pane. */
   shell?: boolean;
-  /** Allows the sandbox to reach apps on this Mac via host.docker.internal. */
+  /** Allows the sandbox to reach apps on this Mac via host.docker.internal. Off, it reaches neither them nor other containers. */
   localhostBridge?: boolean;
+  /** Why the sandbox still reaches them although that's off: this Docker wouldn't take the setting. */
+  networkError?: string;
   /** waiting: remote server waiting for 2-digit approval; offline: unreachable right now. */
   state: 'installing' | 'failed' | 'running' | 'stopped' | 'offline' | 'waiting';
   /** While installing: what is happening, or the error when it failed. When offline: why. */

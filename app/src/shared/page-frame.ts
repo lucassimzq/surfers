@@ -1,6 +1,7 @@
 /**
- * HTML pages (artifacts, and .html files a task wrote) run in a locked-down frame in the viewer.
- * The iPhone app puts the same policy and script into its web view (PageFrame.swift in ios/).
+ * HTML pages (artifacts, and .html files a task wrote) run in a locked-down frame in the viewer, served from an address
+ * of their own (server/frame-server.ts). The iPhone app puts the same policies and script into its web view
+ * (PageFrame in ios/Sources/UI/ArtifactViews.swift).
  */
 import { FIND_HIGHLIGHT, FIND_HIGHLIGHT_NOW, FIND_LOOK, makeFinder } from './find.js';
 
@@ -14,6 +15,37 @@ export const PAGE_POLICY =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob: data:; style-src 'unsafe-inline' https: data:; " +
   "img-src https: data: blob:; font-src https: data:; media-src https: data: blob:; connect-src https:; worker-src blob:; " +
   "frame-src 'none'; form-action 'none'; base-uri 'none'";
+/** Where a page with live data may get its scripts, styles and fonts: the big public libraries, and Google Fonts. */
+const LIBRARIES = 'https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh https://cdn.tailwindcss.com';
+/** The same places in words, for the agents that write these pages. */
+export const LIBRARY_NAMES = "jsDelivr, unpkg, cdnjs, esm.sh, Tailwind's CDN and Google Fonts";
+/**
+ * The same for a page that reads its crew's live data (readsLiveData). It gets libraries and fonts from the places
+ * above and nothing else from the web: no requests, no pictures from other sites. What it reads stays in the page.
+ */
+export const LIVE_PAGE_POLICY =
+  `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data: ${LIBRARIES}; style-src 'unsafe-inline' data: ${LIBRARIES} https://fonts.googleapis.com; ` +
+  `img-src data: blob:; font-src data: ${LIBRARIES} https://fonts.gstatic.com; media-src data: blob:; connect-src 'none'; worker-src blob:; ` +
+  "frame-src 'none'; form-action 'none'; base-uri 'none'";
+/**
+ * Whether a page gets its crew's live data: it names surfers.data, or takes window.surfers for anything but sending a
+ * message or its status. The viewers hand data only to these pages, so a page has the data or the open web, never both.
+ */
+export function readsLiveData(html: string): boolean {
+  return (
+    /\bsurfers\s*(?:\?\.|\.)\s*data\b|\bsurfers\s*\[/.test(html) ||
+    /\b(?:window|self|globalThis)\s*(?:\?\.|\.|\[\s*['"`])\s*surfers\b(?!\s*(?:\?\.|\.)\s*(?:prompt|status|onStatus)\b)/.test(html)
+  );
+}
+/** Sites a page with live data asks for and won't get, so whoever wrote it can put what it needs in the page instead. */
+export function outOfReach(html: string): string[] {
+  if (!readsLiveData(html)) return [];
+  const asks = /(?:\bsrc\s*=\s*["']?|\burl\(\s*["']?|\bfetch\(\s*["'`]|\bimport\s*\(?\s*["']|\bfrom\s*["']|<link\b[^>]*?\bhref\s*=\s*["']?)(https?:\/\/[^\s"'`)<>/?#]+)/gi;
+  const open = [...LIBRARIES.split(' '), 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
+  return [...new Set([...html.matchAll(asks)].map((m) => m[1].toLowerCase()))].filter((o) => !open.includes(o)).map((o) => o.replace(/^https?:\/\//, ''));
+}
+/** Calls that reach other computers without the policy having a say. A page with live data goes without them. */
+const NO_CALLS = "['RTCPeerConnection','webkitRTCPeerConnection'].forEach(function (k) { try { Object.defineProperty(window, k, { value: undefined }); } catch (_) {} });";
 /**
  * window.__aoWhat(x, y): a few words on what is at that point of the page, for a note you pin on an artifact:
  * 'the "Continue" button', 'the heading "Welcome"', 'the text "Three cards…"', or '' when there's nothing to name.
@@ -213,7 +245,8 @@ const PAGE_SCRIPT = `(function(){
  * and that script would run with no policy. The browser puts what comes first into the head by itself.
  */
 export function framedPage(html: string): string {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}"><script>${PAGE_SCRIPT}</script>`;
+  const live = readsLiveData(html);
+  const head = `<meta http-equiv="Content-Security-Policy" content="${live ? LIVE_PAGE_POLICY : PAGE_POLICY}"><script>${live ? NO_CALLS : ''}${PAGE_SCRIPT}</script>`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0];
   if (doctype) return doctype + head + html.slice(doctype.length);
   // No doctype. A whole page (it opens with <html> or <head>) is left without one, as it was written; a fragment gets one.

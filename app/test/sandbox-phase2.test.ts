@@ -131,7 +131,6 @@ describe('Sandbox Phase 2: Dev box, custom images, attach, shell/computer_exec, 
     const updated = await s.configure('bbbb2222', { shell: true, localhostBridge: true, viewport: '390x844' });
     expect(updated).toMatchObject({ shell: true, localhostBridge: true, viewport: '390x844' });
     expect(log()).toContain('SCREEN=390x844');
-    expect(log()).toContain('host.docker.internal');
 
     // Now exec action works and reports stdout + exit code.
     const ok = await s.act('bbbb2222', { action: 'exec', command: 'echo hello-sandbox' });

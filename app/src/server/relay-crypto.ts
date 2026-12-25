@@ -34,6 +34,25 @@ export function sharedKey(mine: KeyPair, theirPublic: string): Buffer {
   return Buffer.from(crypto.hkdfSync('sha256', secret, SALT, info, 32));
 }
 
+/** The key each device was first seen with, by device id, oldest first. */
+export type KnownKeys = [id: string, publicKey: string][];
+/** How many are remembered: far more than an account can have devices, removed ones included. */
+const MAX_KNOWN = 500;
+
+/**
+ * The devices the relay lists, each with the key it was first seen with. A device has one key for as long as it's on
+ * the account (signing in again makes a new device with a new id), so whatever the relay says later about an id we
+ * know, we keep talking to the key we know. Save `known` and pass it in next time.
+ */
+export function firstKeys<T extends { id: string; publicKey: string }>(devices: T[], known: KnownKeys = []): { devices: T[]; known: KnownKeys } {
+  const keys = new Map(known);
+  for (const d of devices) if (!keys.has(d.id)) keys.set(d.id, d.publicKey);
+  return {
+    devices: devices.map((d) => (keys.get(d.id) === d.publicKey ? d : { ...d, publicKey: keys.get(d.id)! })),
+    known: [...keys].slice(-MAX_KNOWN),
+  };
+}
+
 /** Ties a sealed message to who sent it, who it's for and its id, so the relay can't bounce it back or swap it. */
 function aad(from: string, to: string, id: string) {
   return Buffer.from(`ao1\n${from}\n${to}\n${id}`);

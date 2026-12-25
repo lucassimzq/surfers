@@ -5,11 +5,13 @@
  */
 import crypto from 'node:crypto';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import type { BackHere } from './browser-step.js';
 
 /** What the relay offers. RelayLink is one, once signed in. */
 export interface GoogleBroker {
-  googleStart(scopes: string[], publicKey: string): Promise<{ flow: string; url: string; expiresAt?: number }>;
-  googleFinish(flow: string): Promise<{ status: 'waiting' } | { status: 'done'; epk: string; sealed: string }>;
+  googleStart(scopes: string[], publicKey: string, back: BackHere): Promise<{ flow: string; url: string; expiresAt?: number }>;
+  /** `code`: what the browser brought back (browser-step.ts). */
+  googleFinish(flow: string, code?: string): Promise<{ status: 'waiting' } | { status: 'done'; epk: string; sealed: string }>;
   googleRefresh(refreshToken: string): Promise<OAuthTokens>;
 }
 

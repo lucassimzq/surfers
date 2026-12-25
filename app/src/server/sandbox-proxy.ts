@@ -1,4 +1,4 @@
-/** Forwards a sandbox's noVNC page and its websocket from our own server to the container. */
+/** Forwards a sandbox's noVNC page and its websocket from the frames' own server (frame-server.ts) to the container. */
 import http from 'node:http';
 import net from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -60,7 +60,8 @@ export function cleanPage(html: string): string {
   return styled.includes('</body>') ? styled.replace('</body>', RETRY_SCRIPT + '</body>') : styled + RETRY_SCRIPT;
 }
 
-export function proxyHttp(req: http.IncomingMessage, res: http.ServerResponse, port: number, rest: string) {
+/** `add` are headers of ours that go over the container's own. */
+export function proxyHttp(req: http.IncomingMessage, res: http.ServerResponse, port: number, rest: string, add: Record<string, string> = {}) {
   const page = /^\/vnc\.html(\?|$)/.test(rest);
   // The page is rewritten, so ask for it uncompressed.
   const headers = { ...req.headers, host: `127.0.0.1:${port}`, ...(page ? { 'accept-encoding': 'identity' } : {}) };
@@ -70,14 +71,14 @@ export function proxyHttp(req: http.IncomingMessage, res: http.ServerResponse, p
       r.on('data', (c: Buffer) => parts.push(c));
       r.on('end', () => {
         const body = cleanPage(Buffer.concat(parts).toString('utf8'));
-        const h = { ...r.headers, 'cache-control': 'no-store' };
+        const h = { ...r.headers, ...add, 'cache-control': 'no-store' };
         delete h['content-length'];
         res.writeHead(200, h);
         res.end(body);
       });
       return;
     }
-    res.writeHead(r.statusCode || 502, { ...r.headers, 'cache-control': 'no-store' });
+    res.writeHead(r.statusCode || 502, { ...r.headers, ...add, 'cache-control': 'no-store' });
     r.pipe(res);
   });
   up.on('error', () => {

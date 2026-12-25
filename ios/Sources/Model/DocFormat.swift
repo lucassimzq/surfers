@@ -198,9 +198,10 @@ enum DocFormat {
         return out.map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
-    /// A line that is only a picture: ![alt](url "title").
+    /// A line that is only a picture: ![alt](url "title"). One on another site isn't: it reads as a link to it
+    /// (inlineImages), so nothing is fetched from there before you ask. The same as on the Mac (MdImg in ui.tsx).
     static func image(_ t: String) -> (alt: String, url: String)? {
-        guard let m = t.firstMatch(of: /^!\[([^\]]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)$/) else { return nil }
+        guard let m = t.firstMatch(of: /^!\[([^\]]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)$/), !m.2.hasPrefix("http") else { return nil }
         return (String(m.1), String(m.2))
     }
 

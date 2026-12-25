@@ -11,7 +11,7 @@ import { realPath } from './platform.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readOnly } from './safe-commands.js';
+import { readOnly, shellCommand } from './safe-commands.js';
 
 /** Folders under your home macOS guards with its own prompt (Files and Folders, iCloud, other apps' data). */
 const HOME_FOLDERS: [string, string][] = [
@@ -87,7 +87,7 @@ const program = (w: string) => {
 /** The scope with its folders in the rules' spelling. */
 function scoped(scope: PrivacyScope): PrivacyScope {
   if (!WIN) return scope;
-  return { ...scope, allowed: scope.allowed.map(unixPath), cwd: unixPath(scope.cwd), ...(scope.home ? { home: unixPath(scope.home) } : {}) };
+  return { ...scope, allowed: scope.allowed.map(unixPath), cwd: unixPath(scope.cwd), ...(scope.home ? { home: unixPath(scope.home) } : {}), ...(scope.data ? { data: unixPath(scope.data) } : {}) };
 }
 
 /** Folders under your home to ask about on Windows. */
@@ -113,11 +113,13 @@ export interface PrivacyScope {
   /** Where relative paths start. */
   cwd: string;
   home?: string;
+  /** The app's data folder. The files in it that hold the app's own keys are never an agent's to open (KEY_FILES). */
+  data?: string;
 }
 
 export interface PrivacyHit {
-  /** folder: a protected folder; home: a search across your whole home (or the disk); apps: changing an app; outside: changing or running something outside the folders you gave. */
-  kind: 'folder' | 'home' | 'apps' | 'outside';
+  /** folder: a protected folder; home: a search across your whole home (or the disk); apps: changing an app; outside: changing or running something outside the folders you gave; keys: the app's own keys, refused without asking you. */
+  kind: 'folder' | 'home' | 'apps' | 'outside' | 'keys';
   /** What it reaches, in words: "Downloads folder", "apps on your Mac". Also the key for "Allow for this task". */
   label: string;
   /** The permission card's question. */
@@ -129,6 +131,16 @@ const within = (dir: string, p: string) => {
   if (WIN) [dir, p] = [dir.toLowerCase(), p.toLowerCase()];
   return p === dir || p.startsWith(dir.endsWith('/') ? dir : dir + '/');
 };
+
+/** Files in the data folder that hold the app's own keys. */
+const KEY_FILES = ['runtime.json', 'relay.json', 'phone.json', 'secrets.json', 'secrets.win.json'];
+/** Whether a path is one of those files, or a search that reads them. The data folder's old name still leads to it. */
+function reachesKeys(p: string, how: 'read' | 'search' | 'write', data: string | undefined): boolean {
+  if (!data) return false;
+  const at = p.toLowerCase();
+  const dir = data.toLowerCase();
+  return [dir, dir.replace(/\/surfers$/, '/agent orchestrator'), dir.replace(/\/agent orchestrator$/, '/surfers')].some((d) => (how === 'search' && at === d) || KEY_FILES.some((f) => at === `${d}/${f}`));
+}
 
 /** Inside an app bundle, or in /Applications or ~/Applications. */
 export function inAppBundle(p: string, home = homeDir()): boolean {
@@ -204,6 +216,7 @@ export function pathHit(p: string, how: 'read' | 'search' | 'write', scope: Priv
   scope = scoped(scope);
   p = unixPath(p);
   const home = scope.home ?? homeDir();
+  if (reachesKeys(p, how, scope.data)) return { kind: 'keys', label: 'Surfers’ own keys', text: 'Open the file that holds Surfers’ own keys?' };
   if (scope.allowed.some((a) => within(a, p))) return undefined;
   // A freshly built .app in a temp folder or Xcode's DerivedData isn't an installed app.
   const built = within(path.posix.join(home, 'Library/Developer'), p) || /^\/(private\/)?(tmp|var\/folders)\//.test(p) || within(tempDir(), p);
@@ -524,7 +537,8 @@ export function commandHit(command: string, scope: PrivacyScope): PrivacyHit | u
 export function toolHit(name: string, input: Record<string, unknown>, scope: PrivacyScope): PrivacyHit | undefined {
   scope = scoped(scope);
   const str = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
-  if (name === 'Bash') return commandHit(str('command'), scope);
+  const command = name === 'PowerShell' ? str('command') : shellCommand(name, input);
+  if (command !== undefined) return commandHit(command, scope);
   if (name === 'Read' || name === 'NotebookRead' || name === 'LS') {
     const p = pathOf(str('file_path') || str('notebook_path') || str('path'), scope);
     return p ? pathHit(p, 'read', scope) : undefined;
@@ -543,6 +557,7 @@ export function toolHit(name: string, input: Record<string, unknown>, scope: Pri
   }
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name)) {
     const p = pathOf(str('file_path') || str('notebook_path'), scope);
+    if (p && reachesKeys(p, 'write', scope.data)) return pathHit(p, 'write', scope);
     if (!p || scope.allowed.some((a) => within(a, p))) return undefined;
     // A file tool's edit outside the folders you gave always asks, system folders included.
     // Keyed by its folder, so "Allow for this task" covers the files next to it.
@@ -554,6 +569,7 @@ export function toolHit(name: string, input: Record<string, unknown>, scope: Pri
 
 /** What the agent hears when the owner says no (or the lead can't ask). */
 export function privacyRefusal(h: PrivacyHit): string {
+  if (h.kind === 'keys') return 'That holds Surfers’ own keys, which no agent gets. Use your tools for what you need from the app, or tell the owner what is missing.';
   if (h.kind === 'apps' && WIN) return "The owner didn't allow changing programs installed on their PC (Program Files, winget, installers). Leave them as they are, or tell the owner what to run themselves.";
   if (h.kind === 'apps') return "The owner didn't allow changing apps on their Mac (/Applications, .app bundles, Homebrew casks). Leave apps as they are, or tell the owner what to run themselves.";
   if (h.kind === 'outside') return `The owner didn't allow changing or running things in ${h.label}, outside the folders they gave. Work in your folders instead, or tell the owner what you need there and why.`;

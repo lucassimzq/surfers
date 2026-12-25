@@ -43,7 +43,7 @@ describe('cliArgs', () => {
     const after = (f: string) => a[a.indexOf(f) + 1];
     expect(after('--output-format')).toBe('stream-json');
     expect(after('--permission-prompt-tool')).toBe('mcp__surfers__approve');
-    expect(after('--setting-sources')).toBe('project');
+    expect(a).toContain('--setting-sources=project');
     expect(after('--resume')).toBe('s1');
     expect(after('--allowedTools')).toBe('mcp__surfers__remember');
     expect(after('--disallowedTools')).toBe('WebFetch');
@@ -67,7 +67,8 @@ describe('cliArgs', () => {
 
   it('adds the pre-check hook only when asked', () => {
     const plain = JSON.parse(cliArgs(request(), {}).at(-1)!);
-    expect(plain).toEqual({ showThinkingSummaries: true, attribution: { commit: '', pr: '' } });
+    expect(plain).toMatchObject({ showThinkingSummaries: true, attribution: { commit: '', pr: '' } });
+    expect(plain.hooks).toBeUndefined();
     const a = cliArgs(request({ permissionMode: 'auto' }), {}, { url: 'http://127.0.0.1:1/surfers-tools/x/pre-check', headers: { 'x-surfers-tools': 's' } });
     expect(a[a.indexOf('--permission-mode') + 1]).toBe('auto');
     expect(JSON.parse(a.at(-1)!).hooks.PreToolUse[0].hooks[0]).toMatchObject({ type: 'http', url: 'http://127.0.0.1:1/surfers-tools/x/pre-check' });

@@ -38,15 +38,22 @@ const EXTERNAL = new Set(
     .split(' '),
 );
 
-// Opening one of these with the system's handler (Finder's "open", File Explorer) runs it, installs it or follows it
-// somewhere, instead of showing it: scripts, programs, installers, shortcuts.
+// Opening one of these with the system's handler (Finder's "open", File Explorer) runs it, installs it, mounts it or
+// follows it somewhere, instead of showing it.
 const RUNS = new Set(
-  ('command tool sh bash zsh csh ksh fish app pkg mpkg dmg scpt scptd workflow action terminal prefpane jar jnlp appimage run deb rpm desktop ' +
-    'exe bat cmd com msi msp ps1 psm1 vbs vbe js jse wsf wsh hta lnk scr pif cpl reg url webloc inetloc fileloc py pyw pyc pyz rb pl')
-    .split(' '),
+  (
+    // Scripts and programs.
+    'command tool sh bash zsh csh ksh fish app scpt scptd workflow action terminal prefpane jar jnlp appimage run desktop py pyw pyc pyz rb pl ' +
+    'exe bat cmd com ps1 psm1 vbs vbe js jse wsf wsh hta scr pif cpl reg msc chm scf settingcontent-ms diagcab application appref-ms xll wll ' +
+    // Installers, disk images, settings and certificates.
+    'pkg mpkg dmg iso img cdr sparseimage vhd vhdx deb rpm flatpakref msi msp mst appx appxbundle msix msixbundle appinstaller vsix ' +
+    'mobileconfig configprofile provisionprofile shortcut wflow networkconnect internetconnect cer crt der p12 pfx theme themepack deskthemepack ' +
+    // Shortcuts that lead somewhere else.
+    'lnk url webloc inetloc fileloc ftploc afploc smbloc vncloc mailloc library-ms search-ms rdp iqy'
+  ).split(' '),
 );
-// Folders macOS treats as one thing that runs or installs when opened.
-const RUNS_AS_FOLDER = new Set('app pkg mpkg workflow action scptd prefpane service bundle plugin kext saver osax'.split(' '));
+// Folders macOS treats as one thing that runs, installs or mounts when opened.
+const RUNS_AS_FOLDER = new Set('app pkg mpkg workflow action scptd prefpane service bundle plugin kext saver osax playground sparsebundle'.split(' '));
 
 /**
  * Would the system's "open" run this instead of showing it? True for a script, program, installer or shortcut by its

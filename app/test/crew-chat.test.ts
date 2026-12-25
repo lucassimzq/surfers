@@ -424,6 +424,14 @@ describe('direct single-session execution for plain bots', () => {
     expect(await req.canUseTool('Bash', { command: 'ls' })).toEqual({ allow: true });
     expect((await req.canUseTool('Bash', { command: 'rm -rf /' })).allow).toBe(false);
     expect((await req.canUseTool('Read', { file_path: path.join(os.homedir(), 'Downloads', 'secret.pdf') })).allow).toBe(false);
+
+    // The same rules answer before Claude Code's own, for every tool that runs a command.
+    expect(req.preCheck!('Bash', { command: 'ls' })).toEqual({ decision: 'allow' });
+    for (const tool of ['Bash', 'Monitor']) expect(req.preCheck!(tool, { command: 'rm -rf /' })).toMatchObject({ decision: 'deny' });
+    expect(req.preCheck!('Write', { file_path: path.join(tmp, 'elsewhere.md') })).toMatchObject({ decision: 'deny' });
+    // No rule speaks of a skill: Claude Code decides whether it needs asking about, and the chat can't ask.
+    expect(req.preCheck!('Skill', { skill: 'hello' })).toBeUndefined();
+    expect((await req.canUseTool('Skill', { skill: 'hello' })).allow).toBe(false);
   });
 
   it('keeps read-only plain folders non-writable and repo leads restricted', async () => {

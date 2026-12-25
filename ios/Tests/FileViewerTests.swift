@@ -43,6 +43,40 @@ final class FileViewerTests: XCTestCase {
         XCTAssertTrue(PageFrame.policy.contains("connect-src https:"))
     }
 
+    /// A page has its crew's live data or the open web, never both. The same spellings as the Mac's test (app/test/frame-server.test.ts).
+    func testAPageWithLiveDataGetsNothingElseFromTheWeb() {
+        for html in ["surfers.data.get()", "window.surfers?.data.onChange(draw)", "surfers['data']", "const S = window.surfers;",
+                     "const { data } = window.surfers", "if (window.surfers) start(window.surfers)", "self['surfers'].x"] {
+            XCTAssertTrue(PageFrame.readsLiveData(html), html)
+            XCTAssertTrue(PageFrame.framed(html).contains(PageFrame.livePolicy), html)
+            XCTAssertTrue(PageFrame.framed(html).contains("RTCPeerConnection"), html)
+        }
+        for html in ["<h1>Surfers</h1> heysurfers.com", "window.surfers.prompt(\"Go\")", "surfers.prompt(\"Go\")", "window.surfers.onStatus(f)"] {
+            XCTAssertFalse(PageFrame.readsLiveData(html), html)
+            XCTAssertTrue(PageFrame.framed(html).contains(PageFrame.policy), html)
+        }
+        let rules = Dictionary(uniqueKeysWithValues: PageFrame.livePolicy.components(separatedBy: "; ").map { ($0.components(separatedBy: " ")[0], $0) })
+        XCTAssertEqual(rules["connect-src"], "connect-src 'none'")
+        XCTAssertEqual(rules["img-src"], "img-src data: blob:")
+        XCTAssertEqual(rules["media-src"], "media-src data: blob:")
+        for name in ["script-src", "style-src", "font-src"] { XCTAssertFalse((rules[name] ?? "https: ").contains("https: "), name) }
+    }
+
+    /// A page's message and links take a press of yours, and one press is one message.
+    func testAPageAsksOnlyAfterAPress() {
+        var press = PagePress()
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertFalse(press.counts(t))
+        XCTAssertEqual(press.send(t), PagePress.needed)
+        press.note(t)
+        XCTAssertTrue(press.counts(t + 4))
+        XCTAssertNil(press.send(t + 0.1))
+        XCTAssertNotNil(press.send(t + 0.2), "a second message from the same press")
+        XCTAssertNil(press.send(t + 2))
+        XCTAssertFalse(press.counts(t + 6))
+        XCTAssertEqual(press.send(t + 6), PagePress.needed)
+    }
+
     func testReadsCSVLikeTheMac() {
         XCTAssertEqual(FileFormat.delimited("a,b\n\"x, y\",\"say \"\"hi\"\"\"\r\n\"two\nlines\",3\n", separator: ","), [
             ["a", "b"], ["x, y", "say \"hi\""], ["two\nlines", "3"],

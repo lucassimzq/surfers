@@ -231,6 +231,8 @@ export class CodexEngine implements Engine {
         // untrusted: Codex asks before anything but plain reading commands, and the app's rules answer (or ask you).
         approvalPolicy: auto ? 'on-request' : 'untrusted',
         approvalsReviewer: auto ? 'auto_review' : 'user',
+        // Codex trusts a repo it may write to, and then uses the repo's own .codex settings, which can start programs.
+        // So your folder is opened to read only; a task writes to its copies from the app's folder above them.
         sandbox: lead ? 'read-only' : 'workspace-write',
         developerInstructions: req.system,
       };

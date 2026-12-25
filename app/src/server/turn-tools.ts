@@ -5,7 +5,7 @@
  * gets a private MCP endpoint here: http://127.0.0.1:<app port>/surfers-tools/<turn key>. Claude Code
  * connects to it like any other MCP server. Besides the turn's tools it serves `approve`, which
  * Claude Code calls (through --permission-prompt-tool) whenever a tool needs your OK, and the
- * app's "before auto mode" rules, which Claude Code calls through an HTTP hook.
+ * app's own rules, which Claude Code asks before each tool call through an HTTP hook.
  *
  * A turn key is 32 random bytes and dies with its turn; every request also needs the per-launch secret.
  *
@@ -55,6 +55,8 @@ export class TurnToolServer {
   private turns = new Map<string, TurnTools>();
   /** Tests shorten it. */
   keepAliveMs = KEEP_ALIVE_MS;
+  /** The longest tool call the rules read, in bytes: a whole file written at once fits. Tests shorten it. */
+  maxCall = 32 * 1024 * 1024;
 
   /** Registers a turn's tools. Call the returned function when the turn ends. */
   open(t: TurnTools): TurnToolHandle {
@@ -92,11 +94,11 @@ export class TurnToolServer {
     return true;
   }
 
-  /** Claude Code's PreToolUse HTTP hook: the app's own rules run before auto mode's check model. */
+  /** Claude Code's PreToolUse HTTP hook: the app's own rules run before Claude Code's, in every mode (rulesFirst in engine.ts). */
   private async preCheck(req: http.IncomingMessage, res: http.ServerResponse, t: TurnTools) {
     let out: Record<string, unknown> = {};
     try {
-      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      const body = JSON.parse((await readBody(req, this.maxCall)).toString('utf8'));
       const name = String(body.tool_name || '');
       if (t.preCheck && !name.startsWith(`mcp__${t.server}__`)) {
         const d = t.preCheck(name, (body.tool_input || {}) as Record<string, unknown>);
@@ -111,7 +113,8 @@ export class TurnToolServer {
         }
       }
     } catch {
-      // A broken request leaves the decision to Claude Code, the same as no rule.
+      // The rules couldn't look at this call (it is too long, or broken): you decide, rather than nobody.
+      out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } };
     }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(out));
   }
@@ -189,15 +192,16 @@ function safeEqual(a: string, b: string) {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
-function readBody(req: http.IncomingMessage, max = 1024 * 1024): Promise<Buffer> {
+function readBody(req: http.IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (c: Buffer) => {
       size += c.length;
+      // The rest is read and dropped, so the answer still gets through.
       if (size > max) {
+        chunks.length = 0;
         reject(new Error('Too big'));
-        req.destroy();
       } else chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));

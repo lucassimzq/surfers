@@ -9,6 +9,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { isWin, realPath } from './platform.js';
 
+/**
+ * The shell command in a Claude Code tool call, or undefined when the tool takes none. The same rules hold for every
+ * tool that runs one: Monitor starts a command and reads along.
+ */
+export function shellCommand(name: string, input: Record<string, unknown>): string | undefined {
+  const command = typeof input.command === 'string' ? input.command : '';
+  return name === 'Bash' || (name === 'Monitor' && command) ? command : undefined;
+}
+
 export interface CommandCheck {
   /** Every part is read-only or allowed by a rule. */
   safe: boolean;

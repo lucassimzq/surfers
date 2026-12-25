@@ -20,9 +20,10 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import WebSocket from 'ws';
+import { type BackHere, BrowserStep, POLL_MS } from './browser-step.js';
 import { HttpError } from './store.js';
 import type { Secrets } from './secrets.js';
-import { type KeyPair, type PrNudge, Parts, Replays, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
+import { type KeyPair, type KnownKeys, type PrNudge, Parts, Replays, firstKeys, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
@@ -158,7 +159,6 @@ const PASS_HEADERS = ['content-type', 'x-surfers-name', 'x-ao-name']; // x-ao-na
 /** Answers bigger than this aren't sent (a huge file). The phone says so. */
 const MAX_ANSWER = 25 * 1024 * 1024;
 /** How often the app asks whether a sign-in went through. The tests ask far more often (vite.config.ts), so they don't sit it out. */
-const POLL_MS = Number(process.env.SURFERS_RELAY_POLL_MS) || 2000;
 /** JSON and text answers at least this big go deflated to a phone that asks for it (accept-encoding: deflate). */
 const DEFLATE_FROM = 1024;
 const deflateRaw = promisify(zlib.deflateRaw);
@@ -190,6 +190,8 @@ interface Saved {
   local?: boolean;
   /** Devices that got in without your Allow and that you said are yours ("It's mine"). */
   mine?: string[];
+  /** The key each device was first seen with (firstKeys). */
+  known?: KnownKeys;
 }
 interface RelayDevice {
   id: string;
@@ -229,14 +231,15 @@ const allowed = (d: RelayDevice) => !d.state || d.state === 'approved';
  * its key in a file on a server, so it is a tool this Mac drives, never the other way round.
  */
 const DRIVES_THIS_MAC = new Set(['iphone', 'mac', 'viewer']);
-interface SigningIn {
+/** A way in open in the browser (browser-step.ts). */
+interface InBrowser {
   method: 'apple' | 'google';
-  flow: string;
-  verifier: string;
-  url: string;
-  keys: KeyPair;
-  timer: NodeJS.Timeout | null;
-  until: number;
+  step: { url: string; cancel(): void };
+}
+/** Proof that this app started a browser sign-in: the relay gets the challenge first and the verifier at the end. */
+function proof() {
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  return { verifier, challenge: crypto.createHash('sha256').update(verifier).digest('base64url') };
 }
 
 export class RelayLink {
@@ -250,9 +253,9 @@ export class RelayLink {
   private retry: NodeJS.Timeout | null = null;
   private pinger: NodeJS.Timeout | null = null;
   private backoff = 1000;
-  private signingIn: SigningIn | null = null;
+  private signingIn: InBrowser | null = null;
   /** Settings, "Link": a way in open in the browser to join this account, and what went wrong last time. */
-  private linking: Omit<SigningIn, 'keys'> | null = null;
+  private linking: InBrowser | null = null;
   private linkProblem: { method: 'apple' | 'google'; message: string } | null = null;
   private problem = '';
   private stopped = false;
@@ -347,6 +350,7 @@ export class RelayLink {
     this.stopped = true;
     this.cancelSignIn();
     this.cancelLink();
+    this.installing?.cancel();
     this.hangUp();
     if (this.checker) clearTimeout(this.checker);
     if (this.waitTimer) clearTimeout(this.waitTimer);
@@ -389,12 +393,12 @@ export class RelayLink {
         (m, i, all): m is RelayMethod => (m === 'apple' || m === 'google' || m === 'email') && all.indexOf(m) === i,
       ),
       skipped: this.skipped || undefined,
-      signingIn: this.signingIn ? { url: this.signingIn.url, method: this.signingIn.method } : undefined,
+      signingIn: this.signingIn ? { url: this.signingIn.step.url, method: this.signingIn.method } : undefined,
       email: this.email && !this.token ? { ...this.email } : undefined,
       waiting: this.waitNumber ? { number: this.waitNumber, ...(this.waitUntil ? { until: this.waitUntil } : {}) } : undefined,
       refused: this.refused || undefined,
       account: this.token && a ? { id: a.id, email: a.email, name: a.name, methods: (a.methods || []).filter(isMethod), logins: (a.logins || []).flatMap((l) => (isMethod(l.provider) ? [{ method: l.provider, email: l.email ?? null }] : [])) } : undefined,
-      linking: this.linking ? { url: this.linking.url, method: this.linking.method } : undefined,
+      linking: this.linking ? { url: this.linking.step.url, method: this.linking.method } : undefined,
       linkProblem: this.linkProblem && signedIn ? { ...this.linkProblem } : undefined,
       connected: this.connected,
       problem: this.problem || undefined,
@@ -436,22 +440,38 @@ export class RelayLink {
 
   /* ───────────── Signing in ───────────── */
 
-  /** Opens Apple or Google in the browser, then asks the relay every 2 seconds whether you finished. */
+  /** Opens Apple or Google in the browser; the relay sends it back here when you're done (browser-step.ts). */
   async signIn(method: 'apple' | 'google' = 'google'): Promise<void> {
     if (this.token) throw new HttpError(400, `This ${MAC} is already signed in.`);
     this.cancelSignIn();
     this.email = null;
-    const verifier = crypto.randomBytes(32).toString('base64url');
-    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-    const res = await this.call('POST', '/v1/auth/start', { provider: this.provider(method), challenge, returnTo: 'page' }).catch((e: HttpError) => {
-      throw new HttpError(e.status === 400 ? 400 : 502, e.message);
+    const { verifier, challenge } = proof();
+    const keys = newKeyPair();
+    const step = await BrowserStep.start<SignedIn>({
+      start: (back) =>
+        this.call('POST', '/v1/auth/start', { provider: this.provider(method), challenge, ...back }).catch((e: HttpError) => {
+          throw new HttpError(e.status === 400 ? 400 : 502, e.message);
+        }) as Promise<{ flow: string; url: string; expiresAt: number }>,
+      collect: async (flow, code) => {
+        const got = (await this.call('POST', '/v1/auth/finish', { flow, verifier, code, device: await this.device(keys) })) as SignedIn;
+        if (got.status === 'waiting') return undefined;
+        if (!got.token || !got.device) throw new Error('Sign-in didn’t finish. Try again.');
+        return got;
+      },
+      done: (got) => this.signedIn(got, keys),
+      failed: (message) => {
+        this.problem = message;
+        this.signingIn = null;
+        this.onChange();
+      },
+      title: 'You’re signed in',
+      timedOut: 'The sign-in ran out of time. Try again.',
     });
-    const { flow, url, expiresAt } = res as { flow: string; url: string; expiresAt: number };
-    this.signingIn = { method, flow, verifier, url, keys: newKeyPair(), timer: null, until: expiresAt || Date.now() + 10 * 60_000 };
+    this.cancelSignIn();
+    this.signingIn = { method, step };
     this.problem = '';
-    this.openUrl(url);
+    this.openUrl(step.url);
     this.onChange();
-    this.poll();
   }
 
   /** The way in asked for, or the local test sign-in when SURFERS_RELAY_URL points at `make relay-dev`. */
@@ -554,8 +574,8 @@ export class RelayLink {
         if (me.status === 'approved' || me.devices) {
           this.waitNumber = null;
           delete this.saved.waiting;
+          if (me.devices) this.takeDevices(me.devices);
           this.save();
-          if (me.devices) this.devices = me.devices;
           this.connect();
           return this.onChange();
         }
@@ -591,99 +611,60 @@ export class RelayLink {
 
   /** "Open it again", for when the browser window got lost. */
   reopen() {
-    if (this.signingIn) this.openUrl(this.signingIn.url);
+    if (this.signingIn) this.openUrl(this.signingIn.step.url);
   }
 
   cancelSignIn() {
     if (!this.signingIn) return;
-    if (this.signingIn.timer) clearTimeout(this.signingIn.timer);
+    this.signingIn.step.cancel();
     this.signingIn = null;
     this.onChange();
   }
 
-  private poll() {
-    const s = this.signingIn;
-    if (!s) return;
-    s.timer = setTimeout(async () => {
-      if (this.signingIn !== s) return;
-      if (Date.now() > s.until) {
-        this.problem = 'The sign-in ran out of time. Try again.';
-        return this.cancelSignIn();
-      }
-      try {
-        const r = await this.fetcher(this.base + '/v1/auth/finish', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ flow: s.flow, verifier: s.verifier, device: await this.device(s.keys) }),
-        });
-        if (this.signingIn !== s) return;
-        if (r.status === 202) return this.poll();
-        const body = (await r.json().catch(() => ({}))) as SignedIn;
-        if (!r.ok || !body.token || !body.device) {
-          this.problem = body.message || 'Sign-in didn’t finish. Try again.';
-          return this.cancelSignIn();
-        }
-        await this.signedIn(body, s.keys);
-      } catch {
-        // The network blinked: keep asking until the sign-in runs out.
-        if (this.signingIn === s) this.poll();
-      }
-    }, POLL_MS);
-  }
-
   /* ───────────── Linking another way in (Settings, Account, Ways to sign in) ───────────── */
 
-  /** Opens Google or Apple in the browser to join this account, then asks every 2 seconds whether it's done. */
+  /** Opens Google or Apple in the browser to join this account; the relay sends it back here when you're done. */
   async link(method: 'apple' | 'google'): Promise<void> {
     if (!this.signedInReady()) throw new HttpError(400, 'Sign in first.');
     this.cancelLink();
     this.linkProblem = null;
-    const verifier = crypto.randomBytes(32).toString('base64url');
-    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-    const res = (await this.call('POST', '/v1/account/link/start', { provider: this.provider(method), challenge, returnTo: 'page' })) as { flow: string; url: string; expiresAt?: number };
-    this.linking = { method, flow: res.flow, verifier, url: res.url, timer: null, until: res.expiresAt || Date.now() + 10 * 60_000 };
-    this.openUrl(res.url);
+    const { verifier, challenge } = proof();
+    const step = await BrowserStep.start<{ account?: Saved['account'] }>({
+      start: (back) => this.call('POST', '/v1/account/link/start', { provider: this.provider(method), challenge, ...back }) as Promise<{ flow: string; url: string; expiresAt?: number }>,
+      collect: async (flow, code) => {
+        const got = (await this.call('POST', '/v1/account/link/finish', { flow, verifier, code })) as { status?: string; account?: Saved['account'] };
+        return got.status === 'waiting' ? undefined : got;
+      },
+      done: (got) => {
+        if (got.account) this.saved.account = got.account;
+        this.save();
+        this.linking = null;
+        this.onChange();
+      },
+      // Anything the relay said (taken, expired) shows in Settings.
+      failed: (message) => {
+        this.linkProblem = { method, message };
+        this.linking = null;
+        this.onChange();
+      },
+      title: 'Linked',
+      timedOut: 'Linking ran out of time. Try again.',
+    });
+    this.cancelLink();
+    this.linking = { method, step };
+    this.openUrl(step.url);
     this.onChange();
-    this.pollLink();
   }
 
   linkReopen() {
-    if (this.linking) this.openUrl(this.linking.url);
+    if (this.linking) this.openUrl(this.linking.step.url);
   }
 
   cancelLink() {
     if (!this.linking) return;
-    if (this.linking.timer) clearTimeout(this.linking.timer);
+    this.linking.step.cancel();
     this.linking = null;
     this.onChange();
-  }
-
-  private pollLink() {
-    const l = this.linking;
-    if (!l) return;
-    l.timer = setTimeout(async () => {
-      if (this.linking !== l) return;
-      if (Date.now() > l.until) {
-        this.linkProblem = { method: l.method, message: 'Linking ran out of time. Try again.' };
-        return this.cancelLink();
-      }
-      try {
-        const out = (await this.call('POST', '/v1/account/link/finish', { flow: l.flow, verifier: l.verifier })) as { status?: string; account?: Saved['account'] };
-        if (this.linking !== l) return;
-        if (out?.status === 'waiting') return this.pollLink();
-        if (out?.account) this.saved.account = out.account;
-        this.save();
-        this.linking = null;
-        this.onChange();
-      } catch (e) {
-        if (this.linking !== l) return;
-        const err = e as HttpError;
-        // The network blinked: keep asking until it runs out. Anything the relay said (taken, expired) ends it.
-        if (err.status === 502 && /reach/.test(err.message)) return this.pollLink();
-        this.linkProblem = { method: l.method, message: err.message || 'Linking didn’t finish. Try again.' };
-        this.cancelLink();
-      }
-    }, POLL_MS);
   }
 
   /** Takes a way in off the account. The relay refuses the last one. */
@@ -730,13 +711,13 @@ export class RelayLink {
 
   /* Google sign-in for the Gmail, Calendar and Drive connectors (google-relay.ts, relay/src/google.ts). */
 
-  async googleStart(scopes: string[], publicKey: string): Promise<{ flow: string; url: string; expiresAt?: number }> {
+  async googleStart(scopes: string[], publicKey: string, back: BackHere): Promise<{ flow: string; url: string; expiresAt?: number }> {
     if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Accounts first.');
-    return (await this.call('POST', '/v1/google/start', { scopes, publicKey })) as { flow: string; url: string; expiresAt?: number };
+    return (await this.call('POST', '/v1/google/start', { scopes, publicKey, ...back })) as { flow: string; url: string; expiresAt?: number };
   }
 
-  async googleFinish(flow: string): Promise<{ status: 'waiting' } | { status: 'done'; epk: string; sealed: string }> {
-    return (await this.call('POST', '/v1/google/finish', { flow })) as { status: 'waiting' } | { status: 'done'; epk: string; sealed: string };
+  async googleFinish(flow: string, code?: string): Promise<{ status: 'waiting' } | { status: 'done'; epk: string; sealed: string }> {
+    return (await this.call('POST', '/v1/google/finish', { flow, code })) as { status: 'waiting' } | { status: 'done'; epk: string; sealed: string };
   }
 
   async googleRefresh(refreshToken: string): Promise<OAuthTokens> {
@@ -752,6 +733,8 @@ export class RelayLink {
   /** Called when this account's GitHub App installations change (installed, repos updated, or removed). */
   onGitHubAppChange: () => void = () => {};
 
+  /** Enable or Manage, open on GitHub. */
+  private installing: BrowserStep<unknown> | null = null;
   private ghAppCache: { configured: boolean; slug?: string; installations: GitHubAppInstallation[] } = { configured: false, installations: [] };
 
   /** Fetches this account's linked GitHub App installations from Relay and caches them for poll scheduling. */
@@ -778,10 +761,30 @@ export class RelayLink {
     };
   }
 
-  /** Starts the 1-click GitHub App installation flow on Relay and returns the GitHub install URL. */
-  async startGitHubAppInstall(): Promise<{ state: string; url: string; expiresAt?: number }> {
+  /**
+   * Starts the 1-click GitHub App installation and returns GitHub's link to open. The relay asks GitHub what you can
+   * see of the install, then sends the browser back here to link it (browser-step.ts).
+   */
+  async startGitHubAppInstall(): Promise<{ url: string }> {
     if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Account first.');
-    return (await this.call('POST', '/v1/github/app/install')) as { state: string; url: string; expiresAt?: number };
+    const step = await BrowserStep.start<unknown>({
+      start: async (back) => {
+        const { state, url, expiresAt } = (await this.call('POST', '/v1/github/app/install', back)) as { state: string; url: string; expiresAt?: number };
+        return { flow: state, url, expiresAt };
+      },
+      collect: async (state, code) => {
+        const got = (await this.call('POST', '/v1/github/app/finish', { state, code })) as { status?: string };
+        return got.status === 'waiting' ? undefined : got;
+      },
+      done: () => this.refreshGitHubApp(),
+      // The page in the browser says why; Settings still offers Enable.
+      failed: () => undefined,
+      title: 'Instant PR updates are on',
+      timedOut: '',
+    });
+    this.installing?.cancel();
+    this.installing = step;
+    return { url: step.url };
   }
 
   /** Unlinks a GitHub App installation from this Surfers account so Relay stops forwarding webhooks for it. */
@@ -946,10 +949,17 @@ export class RelayLink {
     return out;
   }
 
+  /** The relay's list, with each device's key as this computer first saw it. Saved with the rest. */
+  private takeDevices(listed: RelayDevice[]) {
+    const { devices, known } = firstKeys(listed, this.saved.known);
+    this.devices = devices;
+    this.saved.known = known;
+  }
+
   private async refreshDevices() {
     try {
       const me = (await this.call('GET', '/v1/me')) as { account: Saved['account']; devices: RelayDevice[] };
-      this.devices = me.devices;
+      this.takeDevices(me.devices);
       if (me.account) this.saved.account = me.account;
       this.save();
       this.keyCache.clear();

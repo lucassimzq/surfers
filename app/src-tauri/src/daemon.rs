@@ -162,10 +162,28 @@ fn consume_force_flag(data: &Path) -> bool {
     false
 }
 
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+/// Whether the daemon that wrote `runtime.json` is still running, as this user (signal 0 only asks). One that was
+/// killed leaves the file behind, and by now something else may listen on its port: that one is never asked anything.
+fn still_running(rt: &serde_json::Value) -> bool {
+    match rt["pid"].as_i64().map(i32::try_from) {
+        // Written by a version from before `pid`.
+        None => true,
+        Some(Ok(pid)) => pid > 1 && unsafe { kill(pid, 0) } == 0,
+        Some(Err(_)) => false,
+    }
+}
+
 /// Checks `<dataDir>/runtime.json` and verifies the daemon responds on `GET /api/daemon/status`.
 pub fn probe_running(data: &Path) -> Option<DaemonConn> {
     let raw = fs::read_to_string(data.join("runtime.json")).ok()?;
     let rt: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    if !still_running(&rt) {
+        return None;
+    }
     let port = rt["port"].as_u64()? as u16;
     let token = rt["token"].as_str()?.to_string();
     let (status, body) = http_request(port, "GET", "/api/daemon/status", &token, None).ok()?;
@@ -526,5 +544,30 @@ mod tests {
         assert!(respawn_after(false) <= Duration::from_secs(5));
         // A swap gets time for the new build to come up first.
         assert!(respawn_after(true) > respawn_after(false));
+    }
+
+    #[test]
+    fn a_leftover_runtime_file_is_not_a_running_daemon() {
+        let mine = std::process::id();
+        assert!(still_running(&serde_json::json!({ "pid": mine })));
+        assert!(still_running(&serde_json::json!({ "port": 4317 })));
+        // launchd runs as root, and a finished process is nobody's.
+        assert!(!still_running(&serde_json::json!({ "pid": 1 })));
+        assert!(!still_running(&serde_json::json!({ "pid": 9_999_999_999_i64 })));
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        let gone = child.id();
+        child.wait().unwrap();
+        assert!(!still_running(&serde_json::json!({ "pid": gone })));
+
+        // Something else answers on the old port: it isn't asked.
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        taken.set_nonblocking(true).unwrap();
+        let dir = std::env::temp_dir().join(format!("surfers-runtime-{mine}"));
+        fs::create_dir_all(&dir).unwrap();
+        let rt = serde_json::json!({ "port": taken.local_addr().unwrap().port(), "token": "t", "pid": gone });
+        fs::write(dir.join("runtime.json"), rt.to_string()).unwrap();
+        assert!(probe_running(&dir).is_none());
+        assert!(taken.accept().is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

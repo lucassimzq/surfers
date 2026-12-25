@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { commandHit, inAppBundle, privacyQuestion, toolHit, type PrivacyScope } from '../src/server/mac-privacy';
+import { commandHit, inAppBundle, privacyQuestion, privacyRefusal, toolHit, type PrivacyScope } from '../src/server/mac-privacy';
 import { moveOutOfAppBundle, startApp } from '../src/server/main';
 import { FakeEngine, type Permission, type PreCheck, type TurnRequest, type TurnResult } from '../src/server/engine';
 import { FileSecrets } from '../src/server/secrets';
@@ -49,6 +49,18 @@ describe('which tool calls reach places macOS guards', () => {
     ]) {
       expect(commandHit(c, scope), c).toBeUndefined();
     }
+  });
+
+  it.skipIf(WIN)('keeps the app’s own keys from every agent, and the rest of its data folder open', () => {
+    const data = '/Users/me/Library/Application Support/Surfers';
+    const own: PrivacyScope = { ...scope, allowed: ['/Users/me/code/app', data], data };
+    for (const c of [`cat "${data}/runtime.json"`, 'cat ~/Library/Application\\ Support/Surfers/Runtime.json', 'jq .token < "$HOME/Library/Application Support/Agent Orchestrator/runtime.json"', `cd "${data}" && cat relay.json`, `rg token "${data}"`, `cp "${data}/secrets.json" .`]) {
+      expect(commandHit(c, own), c).toMatchObject({ kind: 'keys' });
+    }
+    expect(toolHit('Read', { file_path: `${data}/runtime.json` }, own)).toMatchObject({ kind: 'keys' });
+    expect(toolHit('Write', { file_path: `${data}/runtime.json`, content: '{}' }, own)).toMatchObject({ kind: 'keys' });
+    expect(privacyRefusal(toolHit('Read', { file_path: `${data}/runtime.json` }, own)!)).toMatch(/no agent gets/);
+    for (const c of [`ls "${data}"`, `rg TODO "${data}/worktrees/p/t"`, `cat "${data}/uploads/p/f/runtime.json"`, 'cat runtime.json']) expect(commandHit(c, own), c).toBeUndefined();
   });
 
   it.skipIf(WIN)('asks before changing or running anything outside the given folders', () => {
@@ -231,6 +243,29 @@ describe('a task reaching into Downloads', { timeout: 20_000 }, () => {
     await app.orch.idle();
     expect(answers.map((a) => a.allow)).toEqual([true, true, false]);
     expect(answers[2].message).toContain('private');
+  });
+
+  it.skipIf(WIN)('holds every tool that runs a command to the same rules', async () => {
+    const p = await app.orch.createProject({ name: 'Watcher' });
+    app.store.project(p.id).commands = 'all';
+    const seen: Record<string, PreCheck> = {};
+    const answers: Permission[] = [];
+    engine.script = async (req) => {
+      seen.plain = req.preCheck?.('Monitor', { command: 'tail -f build.log' });
+      seen.folder = req.preCheck?.('Monitor', { command: 'tail -f ~/Downloads/a.log' });
+      seen.branch = req.preCheck?.('Monitor', { command: 'git checkout -b mine' });
+      seen.socket = req.preCheck?.('Monitor', { ws: { url: 'wss://example.com' } });
+      answers.push(await req.canUseTool('Monitor', { command: 'git push --force origin main' }));
+      return undefined;
+    };
+    const t = await app.orch.startTask(app.store.project(p.id), { title: 'Watch the build', brief: 'Watch the build' });
+    const q = await question(t.id);
+    expect(seen).toMatchObject({ plain: { decision: 'allow' }, folder: { decision: 'ask' }, branch: { decision: 'deny' }, socket: { decision: 'allow' } });
+    // It can't be undone, so it asks even on Run everything, and shows the command.
+    expect(q).toMatchObject({ kind: 'permission', detail: 'git push --force origin main', options: ['Allow', 'Deny'] });
+    app.orch.answer(t.id, q.id, 'Deny');
+    await app.orch.idle();
+    expect(answers[0].allow).toBe(false);
   });
 
   it.skipIf(WIN)('asks before an edit outside the given folders instead of refusing it', async () => {

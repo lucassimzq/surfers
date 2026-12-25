@@ -15,7 +15,8 @@ import path from 'node:path';
 import { HttpError } from './store.js';
 import { SandboxPage, describeFields, type ScrollDistance } from './sandbox-page.js';
 import { Desktop, shotScript } from './desktop.js';
-import { installDirs, isWin, launchApart, openConsole } from './platform.js';
+import { HELPER_LABEL, networkArgs, ownAddresses } from './sandbox-network.js';
+import { installDirs, isWin, launchApart, markDownloaded, openConsole } from './platform.js';
 import type { ExternalContainer, SandboxActivity, SandboxActor, SandboxExecResult, SandboxImage, SandboxStorageInfo, SandboxView, SandboxViewport, ToolState } from '../shared/types.js';
 
 // fonts-noto-cjk: Chinese, Japanese and Korean. Without it Chromium shows empty boxes for them.
@@ -372,6 +373,10 @@ export class Sandboxes {
   private sizes = new Map<string, number>();
   private sizesAt = 0;
   private sizing = false;
+  /** What each running sandbox's network was last set to, and why it couldn't be, when it couldn't (setNetwork). */
+  private networks = new Map<string, { want: string; at: number; error?: string }>();
+  private networkJobs = new Map<string, Promise<void>>();
+  private networksAt = 0;
   onChange: () => void = () => {};
   /** Docker answered a list in this run, so containers from before the rename have their new names. */
   private listed = false;
@@ -584,6 +589,7 @@ export class Sandboxes {
         if (!rows.some((r) => r.id === k.id) && !this.installing.has(k.id)) rows.push({ ...knownView(k), state: 'offline', step: 'Not found in Docker' });
       }
       if (rows.some((r) => r.state === 'running' || r.state === 'stopped')) this.maybeRefreshSizes();
+      this.checkNetworks(rows);
     } else {
       const d = await this.docker();
       const why = d.state === 'missing' ? "Docker isn't installed" : `${d.app || 'Docker'} isn't running`;
@@ -611,9 +617,11 @@ export class Sandboxes {
       const active = this.activityOf(r.id);
       const sizeBytes = this.sizes.get(r.id);
       const waking = this.waking.has(r.id);
+      const networkError = r.state === 'running' && !r.localhostBridge ? this.networks.get(r.id)?.error : undefined;
       return {
         ...r,
         ...(waking ? { waking: true } : {}),
+        ...(networkError ? { networkError } : {}),
         ...(sizeBytes !== undefined ? { sizeBytes } : {}),
         ...(active ? { active } : {}),
       };
@@ -630,7 +638,7 @@ export class Sandboxes {
       try {
         const c = JSON.parse(line);
         const labels = parseLabels(String(c.Labels || ''));
-        if (labels[LABEL] || labels[OLD_LABEL]) continue;
+        if (labels[LABEL] || labels[OLD_LABEL] || labels[HELPER_LABEL]) continue;
         const name = String(c.Names || '').trim();
         if (!name || attachedNames.has(name)) continue;
         list.push({
@@ -701,12 +709,7 @@ export class Sandboxes {
       if (job) job.name = name;
     }
     if (patch.shell !== undefined) entry.shell = !!patch.shell;
-    if (patch.localhostBridge !== undefined) {
-      entry.localhostBridge = !!patch.localhostBridge;
-      if (cur?.state === 'running') {
-        void this.applyLocalhostBridge(id, entry.localhostBridge).catch(() => undefined);
-      }
-    }
+    if (patch.localhostBridge !== undefined) entry.localhostBridge = !!patch.localhostBridge;
     if (patch.viewport !== undefined) {
       if (!VIEWPORTS.includes(patch.viewport)) throw new HttpError(400, 'Unknown viewport');
       const changedVp = (entry.viewport || '1440x900') !== patch.viewport;
@@ -716,6 +719,10 @@ export class Sandboxes {
       }
     }
     this.saveKnown(known);
+    if (patch.localhostBridge !== undefined && cur?.state === 'running') {
+      if (entry.attached) void this.applyLocalhostBridge(id, !!entry.localhostBridge).catch(() => undefined);
+      else await this.setNetwork(id);
+    }
     this.onChange();
     return (await this.list()).find((s) => s.id === id) || { ...knownView(entry), state: cur?.state || 'stopped' };
   }
@@ -739,7 +746,82 @@ export class Sandboxes {
     this.screenChecked.delete(id);
   }
 
-  /** Adds or removes host.docker.internal in a running container's /etc/hosts using the default gateway. */
+  /**
+   * Makes a running sandbox's network match its "Reach apps on this Mac" switch (sandbox-network.ts). Docker forgets
+   * it when the container stops, and what counts as this computer changes with its Wi-Fi and Docker's networks, so
+   * this looks again at every start, before a crew member's work, and now and then from list(). Costs three quick docker
+   * calls when nothing changed. Never fails: list() says when it couldn't (networkError). An attached container keeps
+   * the network you gave it.
+   */
+  private setNetwork(id: string): Promise<void> {
+    const job = (this.networkJobs.get(id) || Promise.resolve()).then(() => this.setNetworkNow(id)).catch(() => undefined);
+    this.networkJobs.set(id, job);
+    void job.then(() => {
+      if (this.networkJobs.get(id) === job) this.networkJobs.delete(id);
+    });
+    return job;
+  }
+
+  private async setNetworkNow(id: string): Promise<void> {
+    const saved = this.loadKnown().sandboxes.find((k) => k.id === id);
+    if (saved?.attached) return;
+    const container = await this.cname(id);
+    const info = await run(this.bin, ['inspect', container, '--format', '{{.State.Running}}|{{.State.StartedAt}}|{{.Image}}|{{json .NetworkSettings.Ports}}'], { timeout: 10_000 });
+    const [up, since, image, ports] = info.trim().split('|');
+    if (up !== 'true' || !image) return;
+    const open = !!saved?.localhostBridge;
+    const last = this.networks.get(id);
+    let want = since;
+    let error: string | undefined;
+    try {
+      const nets = open ? [] : await this.dockerNets();
+      const own = open ? [] : ownAddresses();
+      want = [since, open ? 'open' : 'closed', ...nets, ...own].join(' ');
+      if (last?.want === want && (!last.error || last.at > Date.now() - 5 * 60_000)) return;
+      const set = async (to: boolean) => {
+        const go = (img: string) => run(this.bin, networkArgs({ container, image: img, open: to, nets, own }), { timeout: 30_000 });
+        await go(image).catch(async (e: Error & { stderr?: string }) => {
+          // An image of your own without Python: any image the app made has it.
+          const other = /executable file not found|no such file/i.test(e.stderr || '') ? (await run(this.bin, ['image', 'ls', '-q', '--filter', 'reference=surfers-sandbox-*', '--filter', 'reference=ao-sandbox-*'])).split('\n')[0] : '';
+          if (!other) throw e;
+          await go(other);
+        });
+      };
+      // Docker setups differ, and a sandbox without its screen is no use: put it back if this one lost it.
+      const port = Number(JSON.parse(ports || '{}')?.['6080/tcp']?.[0]?.HostPort) || 0;
+      const had = !open && (await screenAnswers(port));
+      await set(open);
+      if (had && !(await screenAnswers(port))) {
+        await set(true);
+        error = 'its screen stopped answering';
+      }
+    } catch (e) {
+      error = shortError((e as { stderr?: string }).stderr || (e as Error).message);
+    }
+    if (error) console.warn(`sandbox ${id}: couldn't set what it reaches: ${error}`);
+    this.networks.set(id, { want, at: Date.now(), ...(error ? { error } : {}) });
+    if (last?.error !== error) this.onChange();
+  }
+
+  /** Looks over the running sandboxes' networks in the background, at most every 30 s, without slowing down list(). */
+  private checkNetworks(rows: SandboxView[]) {
+    const ids = rows.filter((r) => r.state === 'running' && !r.attached).map((r) => r.id);
+    if (!ids.length || Date.now() - this.networksAt < 30_000) return;
+    this.networksAt = Date.now();
+    void (async () => {
+      for (const id of ids) await this.setNetwork(id);
+    })();
+  }
+
+  /** The address ranges of Docker's networks, where its containers live. */
+  private async dockerNets(): Promise<string[]> {
+    const ids = (await run(this.bin, ['network', 'ls', '-q'], { timeout: 10_000 })).split('\n').filter(Boolean);
+    if (!ids.length) return [];
+    const out = await run(this.bin, ['network', 'inspect', ...ids, '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}'], { timeout: 10_000 });
+    return [...new Set(out.split(/\s+/).filter((n) => /^[\da-f.:]+\/\d+$/i.test(n)))].sort();
+  }
+
+  /** Adds or removes host.docker.internal in an attached container's /etc/hosts using the default gateway. */
   private async applyLocalhostBridge(id: string, enable: boolean) {
     const c = await this.cname(id);
     const script = enable
@@ -862,6 +944,7 @@ export class Sandboxes {
         });
         this.saveKnown(known);
       }
+      await this.setNetwork(job.id);
       this.installing.delete(job.id);
       this.onChange();
     } catch (e) {
@@ -903,6 +986,7 @@ export class Sandboxes {
 
   async start(id: string) {
     await run(this.bin, ['start', await this.cname(id)]);
+    await this.setNetwork(id);
     this.onChange();
   }
   async stop(id: string) {
@@ -928,6 +1012,7 @@ export class Sandboxes {
       if (!gone && wasKnown) known.toDelete = [...new Set([...(known.toDelete || []), id])];
     }
     this.saveKnown(known);
+    this.networks.delete(id);
     this.onChange();
   }
 
@@ -1049,6 +1134,7 @@ export class Sandboxes {
   /** Restarts the whole container (open pages in Chromium close), then makes sure its screen came back. */
   async restart(id: string): Promise<{ restarted: string[] }> {
     await run(this.bin, ['restart', '-t', '3', await this.cname(id)], { timeout: 60_000 });
+    await this.setNetwork(id);
     this.onChange();
     // Older sandboxes keep the last run's display lock through a restart, so their own start fails. The heal clears it.
     await new Promise((r) => setTimeout(r, 1500));
@@ -1203,6 +1289,8 @@ export class Sandboxes {
       }
     } else if (state !== 'running') {
       throw new HttpError(409, state === 'missing' ? 'No such sandbox' : 'The sandbox is ' + state + '. Start it first.');
+    } else {
+      await this.setNetwork(id);
     }
   }
 
@@ -1392,6 +1480,7 @@ export class Sandboxes {
     let dest = path.join(dir, file);
     for (let n = 2; fs.existsSync(dest); n++) dest = path.join(dir, file.replace(/(\.[^.]*)?$/, ` (${n})$1`));
     await run(this.bin, ['cp', `${await this.cname(id)}:/home/agent/Downloads/${file}`, dest], { timeout: 120_000 });
+    await markDownloaded(dest);
     return { path: dest };
   }
 }
@@ -1410,6 +1499,12 @@ function knownView(k: Known): Omit<SandboxView, 'state'> {
     ...(k.shell ? { shell: true } : {}),
     ...(k.localhostBridge ? { localhostBridge: true } : {}),
   };
+}
+
+/** Whether the sandbox's screen page answers on this machine. */
+async function screenAnswers(port: number): Promise<boolean> {
+  if (!port) return false;
+  return fetch(`http://127.0.0.1:${port}/`, { method: 'HEAD', signal: AbortSignal.timeout(3000) }).then(() => true, () => false);
 }
 
 function safeName(n: unknown): string {

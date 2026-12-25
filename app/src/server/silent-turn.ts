@@ -7,14 +7,18 @@
 
 type Gate = (name: string, input: Record<string, unknown>) => Promise<{ allow: boolean; message?: string }>;
 
-/** Wraps a tool gate so every refusal is kept, as "tool: why", for the turn's end. */
+/** Keeps a refusal, as "tool: why", for the turn's end. */
+export function noteRefusal(into: string[], name: string, input: Record<string, unknown>, r: { allow: boolean; message?: string }): void {
+  if (r.allow || into.length >= 8) return;
+  const what = name === 'Bash' && typeof input?.command === 'string' ? `the command \`${String(input.command).slice(0, 120)}\`` : name;
+  into.push(`${what}: ${r.message || 'not allowed'}`);
+}
+
+/** Wraps a tool gate so every refusal is kept. */
 export function noteRefusals<G extends Gate>(into: string[], gate: G): G {
   return (async (name: string, input: Record<string, unknown>) => {
     const r = await gate(name, input);
-    if (!r.allow && into.length < 8) {
-      const what = name === 'Bash' && typeof input?.command === 'string' ? `the command \`${String(input.command).slice(0, 120)}\`` : name;
-      into.push(`${what}: ${r.message || 'not allowed'}`);
-    }
+    noteRefusal(into, name, input, r);
     return r;
   }) as G;
 }

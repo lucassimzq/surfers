@@ -25,9 +25,11 @@ describe('file kinds', () => {
 });
 
 describe('files that would run if opened', () => {
-  it('names scripts, programs, installers and shortcuts', () => {
+  it('names scripts, programs, installers, settings and shortcuts', () => {
     const runs = 'setup.command build.sh x.zsh x.bash fix.tool Thing.app Thing.pkg Thing.dmg a.scpt a.workflow a.action a.terminal a.jar ' +
-      'Setup.EXE run.bat run.cmd x.com x.msi x.ps1 x.vbs x.js x.lnk x.scr x.reg x.desktop x.webloc x.url x.py';
+      'Setup.EXE run.bat run.cmd x.com x.msi x.ps1 x.vbs x.js x.lnk x.scr x.reg x.desktop x.webloc x.url x.py ' +
+      'Wi-Fi.mobileconfig Tidy.shortcut old.wflow vpn.networkconnect me.p12 site.crt disk.iso disk.img Screen.vncloc nas.afploc nas.smbloc ' +
+      'app.msix x.appinstaller x.msc help.chm a.xll office.rdp files.library-ms';
     for (const name of runs.split(' ')) expect(runsWhenOpened('scripts/' + name), name).toBe(true);
     expect(runsWhenOpened('C:\\repo\\setup.exe. ')).toBe(true);
   });
@@ -50,6 +52,8 @@ describe('files that would run if opened', () => {
     expect(runsWhenOpened('/code/repo', { folder: true })).toBe(false);
     expect(runsWhenOpened('/Applications/Thing.app', { folder: true })).toBe(true);
     expect(runsWhenOpened('/x/Do.workflow/', { folder: true })).toBe(true);
+    expect(runsWhenOpened('/x/Try.playground', { folder: true })).toBe(true);
+    expect(runsWhenOpened('/x/Backup.sparsebundle', { folder: true })).toBe(true);
   });
 });
 

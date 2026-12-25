@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
-import { newKeyPair, open, Parts, Replays, seal, sharedKey, split, type KeyPair } from '../server/relay-crypto.js';
+import { firstKeys, newKeyPair, open, Parts, Replays, seal, sharedKey, split, type KeyPair, type KnownKeys } from '../server/relay-crypto.js';
 import { SandboxPage, describeFields } from '../server/sandbox-page.js';
 import { Desktop } from '../server/desktop.js';
 import { KEEP_SCREEN_UP, MAX_FILE, VIEWPORTS, type ActionResult, type ComputerAction, type FileInfo } from '../server/sandboxes.js';
@@ -26,6 +26,8 @@ export interface NodeSaved {
   name: string;
   shell: boolean;
   viewport: SandboxViewport;
+  /** The key each device of the account was first seen with (firstKeys). */
+  known?: KnownKeys;
 }
 
 interface RelayPeer {
@@ -221,9 +223,11 @@ export class SurfersNode {
     }
     if (!res.ok) return;
     const body = (await res.json()) as { devices?: RelayPeer[] };
+    const { devices, known } = firstKeys(body.devices || [], this.saved.known);
+    if (JSON.stringify(known) !== JSON.stringify(this.saved.known)) this.saveState(Object.assign(this.saved, { known }));
     this.peers.clear();
     this.keyCache.clear();
-    for (const d of body.devices || []) {
+    for (const d of devices) {
       if (d.state === 'approved' || !d.state) this.peers.set(d.id, d);
     }
   }

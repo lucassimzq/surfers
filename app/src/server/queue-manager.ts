@@ -20,6 +20,7 @@ import { attachmentNote, type AttachedFile, type Attachments } from './attachmen
 import type { ToolSpec } from './engine.js';
 import { attachedTo } from './orchestrator-helpers.js';
 import type { PlanUsageWatch } from './plan-usage.js';
+import { outside } from './outside.js';
 import { MAC } from './platform.js';
 import type { RoutineManager } from './routines.js';
 import { HttpError, newId, type Store } from './store.js';
@@ -418,8 +419,10 @@ export class QueueManager {
     const r = byToken && (!opts.routineId || byToken.id === opts.routineId) ? byToken : undefined;
     if (!r) throw new HttpError(404, 'No matching enabled webhook routine');
     if (r.lastTaskId && this.isTaskOpen(r.lastTaskId)) return { routineId: r.id, skipped: true };
-    const snippet = opts.body ? `\nPayload:\n${opts.body.slice(0, 8000)}` : '';
-    const prefix = `[Webhook event${opts.event ? `: ${opts.event}` : ''} received at ${new Date().toISOString()}]${snippet}\n\n`;
+    // Whoever has the address wrote the payload and the event's name: the name keeps only a name's letters.
+    const event = (opts.event || '').replace(/[^\w.:/-]+/g, '').slice(0, 60);
+    const payload = opts.body ? '\n' + outside('the webhook’s payload', opts.body.slice(0, 8000)) : '';
+    const prefix = `[Webhook event${event ? `: ${event}` : ''} received at ${new Date().toISOString()}]${payload}\n\n`;
     const t = await this.fireRoutine(r, Date.now(), 0, prefix);
     return { routineId: r.id, taskId: t.id };
   }

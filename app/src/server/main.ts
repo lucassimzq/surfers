@@ -1,4 +1,4 @@
-import './legacy-env.js';
+import { startToken } from './start-env.js';
 import { AgentProcesses } from './agent-processes.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -61,7 +61,9 @@ import { McpLibrary } from './mcp.js';
 import { Recorder } from './recorder.js';
 import { type GhRun, ghFetch, ghPath, ghRunner, ghToken, listGitHubRepos } from './gh-cli.js';
 import { RELAY_PATH, relay } from './mcp-relay.js';
-import { SBX_PATH, proxyHttp, proxyUpgrade, refuse, screenPath } from './sandbox-proxy.js';
+import { refuse, screenPath } from './sandbox-proxy.js';
+import { FrameServer, PAGE_MAX, windowPolicy } from './frame-server.js';
+import { blankKeys } from './log-keys.js';
 import type { ComputersView, SandboxImage } from '../shared/types.js';
 import { Notifier, noteAction, type NoteAction, type NotifySinks } from './notify.js';
 import { RelayPush } from './phone-push.js';
@@ -486,6 +488,8 @@ export async function startApp(opts: AppOptions = {}) {
   sandboxes.onChange = () => {
     tell('computers');
   };
+  // Sandboxes that are already running get their network setting now, not when you next open Computers.
+  if (!ownSandboxesOnly) chore(() => void sandboxes.list().catch(() => undefined));
   // Your account and devices: your iPhone reaches this Mac through the relay once you sign in (Settings, Accounts; the list is in Settings, Devices).
   const relayLink = new RelayLink(dataDir, secrets, opts.relayUrl);
   const remoteAccounts = new RemoteAccounts(dataDir, secrets, opts.relayUrl);
@@ -612,7 +616,7 @@ export async function startApp(opts: AppOptions = {}) {
             key: p.computer,
             shell: s.shell,
             viewport: s.viewport,
-            localhostBridge: s.localhostBridge,
+            localhostBridge: s.attached ? s.localhostBridge : !!s.localhostBridge,
             act: (x) => sandboxes.act(a, x, actor),
           }
         : null;
@@ -648,7 +652,10 @@ export async function startApp(opts: AppOptions = {}) {
     if (mac && egoToolsOn()) Object.assign(mac, { egoTools: true, state: 'running', signedIn: false });
     return { docker, wakingDocker: sandboxes.isWakingDocker(), local, remote: remoteSandboxes.list(), relaySignedIn: relayLink.signedInReady(), ...(mac ? { mac } : {}) };
   }
-  const token = opts.token || process.env.SURFERS_TOKEN || crypto.randomBytes(24).toString('hex');
+  // The window's key. The background server makes a new one each time it starts, and everyone who may have it reads it
+  // from runtime.json (the Mac app's shell loads the window again after a swap). So one that got out stops working at
+  // the next update, and an older build that still hands its own over (SURFERS_TOKEN) isn't listened to.
+  const token = opts.token || (persistentDaemon ? '' : startToken) || crypto.randomBytes(24).toString('hex');
   const uiDir = path.join(here, '..', 'ui');
 
   const clients = new Set<http.ServerResponse>();
@@ -749,6 +756,10 @@ export async function startApp(opts: AppOptions = {}) {
   const buildId = opts.buildId ?? readBuildId(path.join(here, '..'));
   let closeApp: () => Promise<void> = async () => undefined;
   let listenPort = opts.port ?? Number(process.env.SURFERS_PORT || 4317);
+  // Sandbox screens and pages load from their own address, which only the app's window may frame (frame-server.ts).
+  // In dev the window comes from Vite.
+  const devWindow = process.env.SURFERS_UI_URL ? [new URL(process.env.SURFERS_UI_URL).origin] : [];
+  const frames = new FrameServer(sandboxes, () => [`http://127.0.0.1:${listenPort}`, `http://localhost:${listenPort}`, ...devWindow]);
   const daemon = new DaemonController(buildId, persistentDaemon, {
     activeCount: () => orch.activeWork().count,
     onState: (state) => {
@@ -770,20 +781,17 @@ export async function startApp(opts: AppOptions = {}) {
       for (const c of clients) if (!c.writableEnded) c.write('data: swapping\n\n');
       await new Promise((r) => setTimeout(r, 150));
       await closeApp();
-      const logDir = process.platform === 'darwin'
-        ? path.join(os.homedir(), 'Library', 'Logs', 'com.heysurfers.mac')
-        : dataDir;
+      const logDir = daemonLogDir(dataDir);
       let logFd: number | 'ignore' = 'ignore';
       try {
         fs.mkdirSync(logDir, { recursive: true });
-        logFd = fs.openSync(path.join(logDir, 'sidecar.log'), 'a');
+        logFd = fs.openSync(path.join(logDir, 'sidecar.log'), 'a', 0o600);
       } catch {}
       const env: NodeJS.ProcessEnv = { ...process.env };
       delete env.SURFERS_PARENT_PIPE;
       delete env.AO_PARENT_PIPE;
       env.SURFERS_DAEMON = '1';
       env.SURFERS_PORT = String(listenPort);
-      env.SURFERS_TOKEN = token;
       env.SURFERS_BUILD_ID = target.buildId;
       if (target.version) env.SURFERS_APP_VERSION = target.version;
       const child = spawn(target.nodePath, [target.serverPath], {
@@ -1677,7 +1685,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['DELETE', /^\/api\/computers\/([\w-]+)$/, async (m) => sandboxes.remove(m[1])],
     ['POST', /^\/api\/computers\/([\w-]+)\/screen$/, async (m) => {
       const { ticket, password } = await sandboxes.viewTicket(m[1], 'local');
-      return { url: screenPath(ticket, password) };
+      return { url: frames.origin + screenPath(ticket, password) };
     }],
     // The screen stopped: start its parts again, or failing that, the whole sandbox.
     ['POST', /^\/api\/computers\/([\w-]+)\/screen\/restart$/, async (m) => sandboxes.restartScreen(m[1])],
@@ -1935,6 +1943,11 @@ export async function startApp(opts: AppOptions = {}) {
         return send(res, status, { error: (e as Error).message });
       }
     }
+    // A page the window is about to show: the body is the HTML itself, the answer its address on the frames' server.
+    if (req.method === 'POST' && url.pathname === '/api/pages') {
+      const html = await readBody(req, PAGE_MAX);
+      return html ? send(res, 200, { url: frames.page(html.toString('utf8')) }) : send(res, 413, { error: 'That page is too big to show here.' });
+    }
     const route = routes.find(([m, re]) => m === req.method && re.test(url.pathname));
     if (!route) return send(res, 404, { error: 'Not found' });
     try {
@@ -1963,18 +1976,6 @@ export async function startApp(opts: AppOptions = {}) {
     const url = new URL(req.url || '/', 'http://localhost');
     const hostOk = /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '');
     if (!hostOk) return send(res, 403, { error: 'Local requests only' });
-    // A sandbox's screen in the pane. The ticket in the path is the key, minted by /api/computers/:id/screen.
-    const sbx = url.pathname.match(SBX_PATH);
-    if (sbx) {
-      const t = sandboxes.checkTicket(sbx[1]);
-      if (!t || t.who !== 'local') return send(res, 403, { error: 'Expired. Open the sandbox again.' });
-      try {
-        const { port } = await sandboxes.target(t.id);
-        return proxyHttp(req, res, port, (sbx[2] || '/') + url.search);
-      } catch (e) {
-        return send(res, e instanceof HttpError ? e.status : 500, { error: (e as Error).message });
-      }
-    }
     if (turnTools.handle(req, res, url.pathname)) return;
     const rm = url.pathname.match(RELAY_PATH);
     if (rm) {
@@ -2024,33 +2025,20 @@ export async function startApp(opts: AppOptions = {}) {
       if (!given || !safeEqual(String(given), token)) return send(res, 401, { error: 'Missing or wrong token. Open the link the app printed.' });
       return api(req, res, url);
     }
-    return serveStatic(uiDir, url.pathname, res);
+    return serveStatic(uiDir, url.pathname, res, windowPolicy(frames.origin));
   };
 
-  server.on('upgrade', async (req, socket, head) => {
-    let url: URL;
-    try {
-      url = new URL(req.url || '/', 'http://localhost');
-    } catch {
-      // The same for a websocket: an address that can't be read is refused, not thrown.
-      return refuse(socket, 400);
-    }
-    const sbx = url.pathname.match(SBX_PATH);
-    const t = sbx && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '') ? sandboxes.checkTicket(sbx[1]) : null;
-    if (!sbx || !t || t.who !== 'local') return refuse(socket);
-    try {
-      const { port } = await sandboxes.target(t.id);
-      // Each connection (noVNC reconnects on its own) brings back whatever part of the screen stopped.
-      void sandboxes.healScreen(t.id);
-      proxyUpgrade(req, socket, head, port, (sbx[2] || '/') + url.search);
-    } catch {
-      refuse(socket, 404);
-    }
-  });
+  // No websockets here: the only one, a sandbox's screen, is on the frames' own address.
+  server.on('upgrade', (_req, socket) => refuse(socket, 404));
 
+  // First, so the window's policy can name it.
+  await frames.listen();
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(opts.port ?? Number(process.env.SURFERS_PORT || 4317), '127.0.0.1', resolve);
+  }).catch(async (e) => {
+    await frames.close();
+    throw e;
   });
   const port = (server.address() as { port: number }).port;
   listenPort = port;
@@ -2115,7 +2103,7 @@ export async function startApp(opts: AppOptions = {}) {
     for (const c of clients) c.end();
     for (const c of shellClients) c.end();
     server.closeAllConnections();
-    await new Promise((r) => server.close(r));
+    await Promise.all([new Promise((r) => server.close(r)), frames.close()]);
     store.close();
     orch.usageLog.save();
     stateDelta.save(cursorFile, store.data, store.seq, stateFile);
@@ -2178,6 +2166,18 @@ function send(res: http.ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+/** A request's whole body, or null when it is over the limit (what still arrives is dropped). */
+async function readBody(req: http.IncomingMessage, max: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const c of req) {
+    total += (c as Buffer).length;
+    if (total <= max) chunks.push(c as Buffer);
+    else chunks.length = 0;
+  }
+  return total <= max ? Buffer.concat(chunks) : null;
+}
+
 function readJson(req: http.IncomingMessage, res: http.ServerResponse): Promise<any> {
   return new Promise((resolve, reject) => {
     let raw = '';
@@ -2211,7 +2211,7 @@ function readJson(req: http.IncomingMessage, res: http.ServerResponse): Promise<
 // .mjs: pdf.js's worker, which WebKit refuses to start as anything but JavaScript.
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
-function serveStatic(dir: string, pathname: string, res: http.ServerResponse) {
+function serveStatic(dir: string, pathname: string, res: http.ServerResponse, policy: string) {
   let decoded: string;
   try {
     decoded = decodeURIComponent(pathname);
@@ -2227,7 +2227,8 @@ function serveStatic(dir: string, pathname: string, res: http.ServerResponse) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     return res.end('UI not built. Run npm run build, or npm run dev for development.');
   }
-  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': cacheControl(path.relative(dir, file)) });
+  const type = TYPES[path.extname(file)] || 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cacheControl(path.relative(dir, file)), 'X-Content-Type-Options': 'nosniff', ...(type.startsWith('text/html') ? { 'Content-Security-Policy': policy } : {}) });
   fs.createReadStream(file).pipe(res);
 }
 
@@ -2528,6 +2529,9 @@ function openBrowser(url: string) {
   execFile(cmd, [url], (err) => err && !isWin && console.log('Could not open the browser. Open the link above yourself.'));
 }
 
+/** Where the background server's output goes: the Mac app's log folder (daemon.rs), or the data folder. */
+const daemonLogDir = (dataDir: string) => (process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Logs', 'com.heysurfers.mac') : dataDir);
+
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (isMain) {
   // The Mac app starts us inside Surfers.app. Everything we spawn without a folder of its own (claude doctor, installers,
@@ -2546,7 +2550,11 @@ if (isMain) {
   }).then((app) => {
     if (!app) return;
     console.log(`Surfers is running (${process.env.SURFERS_ENGINE === 'fake' ? 'fake engine' : 'Claude'}).`);
-    console.log('Open: ' + app.url);
+    // The background server's output goes to a log people attach to bug reports, so its link has no key in it. Started
+    // any other way, whoever started it needs the whole link: the shell (which logs it without the key), or you.
+    const background = process.env.SURFERS_DAEMON === '1';
+    console.log('Open: ' + (background ? app.url.split('?')[0] : app.url));
+    if (background) for (const f of ['sidecar.log', 'sidecar.prev.log']) void blankKeys(path.join(daemonLogDir(defaultDataDir()), f)).catch(() => undefined);
     app.tellDock();
     if (process.env.SURFERS_OPEN === '1') openBrowser(app.url);
     // Started and answering: from here on nothing a request or a background job throws may end the server (and cut

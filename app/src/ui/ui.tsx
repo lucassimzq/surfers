@@ -685,10 +685,21 @@ function DocPre({ node, children }: Tag<'pre'>) {
   );
 }
 
-/** A document's picture: lazy, and when it can't load (a path next to a file the app doesn't have), its words instead. */
+/** Whether this is drawn inside a link already, so a picture's own link doesn't go in another one. */
+const InLink = createContext(false);
+function MdA(props: Tag<'a'>) {
+  return <InLink.Provider value><MdLink {...props} /></InLink.Provider>;
+}
+
+/**
+ * A document's picture: lazy, and when it can't load (a path next to a file the app doesn't have), its words instead.
+ * One on another site is a link, as in replies on the iPhone: nothing is fetched from there before you ask.
+ */
 function MdImg({ src, alt, title }: Tag<'img'>) {
   const { doc } = useContext(TextCtx);
+  const inLink = useContext(InLink);
   const [broken, setBroken] = useState(false);
+  if (src && isWebLink(src)) return inLink ? <span>{alt || 'Picture'}</span> : <MdLink href={src}>{alt || 'Picture'}</MdLink>;
   if (!src || broken) return alt ? <span className="md-img-miss">{alt}</span> : null;
   return <img src={src} alt={alt || ''} title={title} loading={doc ? 'lazy' : undefined} draggable={false} onError={() => setBroken(true)} />;
 }
@@ -723,7 +734,7 @@ function MdTable({ children }: Tag<'table'>) {
   );
 }
 
-const MD_PARTS = { div: MdDiv, nav: MdNav, a: MdLink, pre: MdPre, table: MdTable, img: MdImg };
+const MD_PARTS = { div: MdDiv, nav: MdNav, a: MdA, pre: MdPre, table: MdTable, img: MdImg };
 
 /** One remark plugin list per set of group names, kept, so the same names don't parse every message again. */
 const MD_MENTIONS = new Map<string, unknown[]>();

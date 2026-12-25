@@ -3,22 +3,29 @@
 // ship inside the Mac app, so the relay does the two steps that need the secret: trading the code, and renewing.
 // It keeps no Google tokens: they wait here at most 10 minutes, sealed to a key only the asking Mac has.
 //
-// 1. Mac:    POST /v1/google/start { scopes, publicKey }  -> { flow, url, expiresAt }
+// 1. Mac:    POST /v1/google/start { scopes, publicKey, returnTo: "local", port }  -> { flow, url, expiresAt }
 //            publicKey: a fresh X25519 public key (raw 32 bytes, base64url) made for this one sign-in.
 // 2. The Mac opens url. Google -> GET /v1/auth/google/callback (the same address as Surfers sign-in) -> the relay
-//    trades the code and seals { access_token, refresh_token, expires_in, scope } to publicKey.
-// 3. Mac:    POST /v1/google/finish { flow }  -> 202 waiting, or { status: "done", epk, sealed }
+//    trades Google's code, seals { access_token, refresh_token, expires_in, scope } to publicKey, and sends the browser
+//    back to the Mac with a one-time code (same-device.ts).
+// 3. Mac:    POST /v1/google/finish { flow, code }  -> 202 waiting, or { status: "done", epk, sealed }
 //            Sealing: X25519(epk, publicKey) -> HKDF-SHA256(salt "surfers-google-v1", info flow) -> AES-256-GCM,
 //            sealed = base64url(iv ‖ ciphertext ‖ tag), with the flow as additional data.
 // 4. Mac:    POST /v1/google/refresh { refreshToken }  -> { access_token, expires_in, scope }
 
 import type { DeviceRow } from './accounts';
+import { backAddress, BAD_PORT, checkCode, endsWithCode, newCode, sameDeviceOnly, sendBack } from './same-device';
 import { type Env, b64url, esc, fail, fromB64url, json, now, page, randomId, rateLimit, readJson } from './util';
 
 const FLOW_TTL_MS = 10 * 60 * 1000;
 const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
-const SCOPE = /^https:\/\/www\.googleapis\.com\/auth\/[a-z0-9._-]{1,80}$/;
+/** What the connectors ask for (app/src/server/mcp-catalog.ts). A new one goes here first; app/test/google-relay.test.ts checks. */
+export const SCOPES = new Set(
+  ['gmail.readonly', 'gmail.compose', 'calendar.calendarlist.readonly', 'calendar.events.freebusy', 'calendar.events.readonly', 'drive.readonly', 'drive.file'].map(
+    s => `https://www.googleapis.com/auth/${s}`,
+  ),
+);
 const SALT = new TextEncoder().encode('surfers-google-v1');
 
 interface LinkRow {
@@ -32,6 +39,9 @@ interface LinkRow {
   sealed: string | null;
   error: string | null;
   expires_at: number;
+  /** Where the browser goes when it's done (same-device.ts). Null: a Mac app from before the code. */
+  return_to: string | null;
+  return_hash: string | null;
 }
 
 /** The client the connectors sign in with: its own one when set, else the one Surfers sign-in uses. */
@@ -47,20 +57,23 @@ export async function googleStart(env: Env, me: DeviceRow, req: Request): Promis
   if (!(await rateLimit(env, `google:start:${me.id}`, 30, 60 * 60 * 1000))) return fail(429, 'slow_down', 'Too many tries. Wait a few minutes.');
   const body = await readJson(req);
   const scopes = Array.isArray(body?.scopes) ? body.scopes : null;
-  if (!scopes?.length || scopes.length > 20 || !scopes.every((s): s is string => typeof s === 'string' && SCOPE.test(s))) {
-    return fail(400, 'bad_scopes', 'scopes must be 1 to 20 https://www.googleapis.com/auth/… scopes.');
+  if (!scopes?.length || scopes.length > 20 || !scopes.every((s): s is string => typeof s === 'string' && SCOPES.has(s))) {
+    return fail(400, 'bad_scopes', 'scopes must be ones the Gmail, Calendar and Drive connectors use.');
   }
   const key = typeof body?.publicKey === 'string' ? fromB64url(body.publicKey) : null;
   if (key?.length !== 32) return fail(400, 'bad_key', 'publicKey must be a raw X25519 public key, base64url.');
+  const back = backAddress(body);
+  if (back === 'bad_port') return fail(400, 'bad_port', BAD_PORT);
+  if (!back && sameDeviceOnly(env)) return fail(400, 'update_needed', 'Update Surfers to connect Google.');
 
   const t = now();
   await env.DB.prepare('DELETE FROM google_links WHERE expires_at < ?').bind(t).run();
   const flow = randomId();
   const state = randomId(24);
   await env.DB.prepare(
-    "INSERT INTO google_links (id, state, account_id, device_id, public_key, scopes, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+    "INSERT INTO google_links (id, state, account_id, device_id, public_key, scopes, status, created_at, expires_at, return_to) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?, ?)",
   )
-    .bind(flow, state, me.account_id, me.id, body!.publicKey, [...new Set(scopes)].join(' '), t, t + FLOW_TTL_MS)
+    .bind(flow, state, me.account_id, me.id, body!.publicKey, [...new Set(scopes)].join(' '), t, t + FLOW_TTL_MS, back)
     .run();
 
   const u = new URL(GOOGLE_AUTH);
@@ -91,6 +104,7 @@ export async function linkCallback(env: Env, req: Request, row: LinkRow, fetcher
   const q = new URL(req.url).searchParams;
   const failWith = async (error: string) => {
     await env.DB.prepare("UPDATE google_links SET status = 'failed', error = ? WHERE id = ?").bind(error, row.id).run();
+    if (endsWithCode(row.return_to)) return sendBack(row.return_to, row.id, null);
     return page('Not connected', `<h1>Google didn’t connect</h1><p>${esc(error)}</p><p>Go back to Surfers and try again.</p>`, 400);
   };
   const code = q.get('code');
@@ -114,17 +128,21 @@ export async function linkCallback(env: Env, req: Request, row: LinkRow, fetcher
     token_type: 'Bearer',
   };
   const sealed = await sealFor(row.public_key, row.id, keep);
-  await env.DB.prepare("UPDATE google_links SET status = 'done', sealed = ? WHERE id = ?").bind(JSON.stringify(sealed), row.id).run();
+  const back = endsWithCode(row.return_to) ? await newCode() : null;
+  await env.DB.prepare("UPDATE google_links SET status = 'done', sealed = ?, return_hash = ? WHERE id = ?").bind(JSON.stringify(sealed), back?.hash ?? null, row.id).run();
+  if (back) return sendBack(row.return_to!, row.id, back.code);
   return page('Connected', '<h1>Google is connected</h1><p>Go back to Surfers. You can close this tab.</p>');
 }
 
-/** The Mac that started the sign-in collects it, once. */
+/** The Mac that started the sign-in collects it, once, with the code the browser brought it. */
 export async function googleFinish(env: Env, me: DeviceRow, req: Request): Promise<Response> {
   const body = await readJson(req);
-  if (typeof body?.flow !== 'string') return fail(400, 'bad_request', 'Send { flow }.');
+  if (typeof body?.flow !== 'string') return fail(400, 'bad_request', 'Send { flow, code }.');
   const row = await env.DB.prepare('SELECT * FROM google_links WHERE id = ? AND device_id = ?').bind(body.flow, me.id).first<LinkRow>();
   if (!row || row.expires_at < now()) return fail(410, 'expired', 'This sign-in expired. Start again.');
-  if (row.status === 'waiting') return json({ status: 'waiting' }, 202);
+  const may = row.status === 'done' ? await checkCode(row, body.code) : row.status === 'waiting' ? 'waiting' : 'ok';
+  if (may === 'waiting') return json({ status: 'waiting' }, 202);
+  if (may === 'wrong') return fail(403, 'wrong_code');
   await env.DB.prepare('DELETE FROM google_links WHERE id = ?').bind(row.id).run();
   if (row.status === 'failed' || !row.sealed) return fail(400, 'sign_in_failed', row.error || 'Sign-in didn’t finish. Try again.');
   return json({ status: 'done', ...(JSON.parse(row.sealed) as { epk: string; sealed: string }) });

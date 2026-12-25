@@ -27,12 +27,17 @@ export interface Env {
   EMAIL_DAILY_LIMIT?: string;
   /** "1": a new device waits until a device already on the account allows it (wait.ts for the way in without one). */
   DEVICE_APPROVAL?: string;
+  /** "1": a browser step only finishes with the one-time code sent to the app on the same device (same-device.ts). */
+  SAME_DEVICE?: string;
   /** Cloudflare Access in front of /admin: the team domain (me.cloudflareaccess.com) and the app's AUD tag. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   /** Official Surfers GitHub App for instant E2E-sealed PR webhooks (github-app.ts). */
   GITHUB_APP_SLUG?: string;
   GITHUB_WEBHOOK_SECRET?: string;
+  /** The same App's client, to ask GitHub what the person linking an install can see. The secret is a secret. */
+  GITHUB_CLIENT_ID?: string;
+  GITHUB_CLIENT_SECRET?: string;
   /** Where to get Surfers for iPhone (the TestFlight invite, later the App Store), linked from the /join page. */
   IPHONE_APP_URL?: string;
 }
@@ -119,11 +124,8 @@ export function sameString(a: string, b: string): boolean {
 /** Today in UTC, YYYY-MM-DD. */
 export const today = (t = now()) => new Date(t).toISOString().slice(0, 10);
 
-/**
- * Counts one more use of `key` in a fixed window. False once `max` uses are spent in this window.
- * Rows are tiny and old ones are swept now and then.
- */
-export async function rateLimit(env: Env, key: string, max: number, windowMs: number): Promise<boolean> {
+/** Counts one more use of `key` in a fixed window and says how many that makes. Old rows are swept now and then. */
+export async function rateCount(env: Env, key: string, windowMs: number): Promise<number> {
   const t = now();
   const row = await env.DB.prepare(
     `INSERT INTO rate_limits (key, n, window_start) VALUES (?1, 1, ?2)
@@ -135,7 +137,12 @@ export async function rateLimit(env: Env, key: string, max: number, windowMs: nu
     .bind(key, t, t - windowMs)
     .first<{ n: number }>();
   if (Math.random() < 0.02) await env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?').bind(t - 86_400_000).run();
-  return (row?.n ?? 1) <= max;
+  return row?.n ?? 1;
+}
+
+/** Counts one more use of `key`. False once `max` uses are spent in this window. */
+export async function rateLimit(env: Env, key: string, max: number, windowMs: number): Promise<boolean> {
+  return (await rateCount(env, key, windowMs)) <= max;
 }
 
 /**

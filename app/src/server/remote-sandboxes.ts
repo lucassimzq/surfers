@@ -12,6 +12,7 @@ import type { RelayLink } from './relay-link.js';
 import { VIEWPORTS, type ActionResult, type ComputerAction, type FileInfo } from './sandboxes.js';
 import { HttpError } from './store.js';
 import { cleanName } from './attachments.js';
+import { markDownloaded } from './platform.js';
 
 interface RemoteMeta {
   id: string;
@@ -201,6 +202,7 @@ export class RemoteSandboxes {
     let dest = path.join(dir, here);
     for (let n = 2; fs.existsSync(dest); n++) dest = path.join(dir, here.replace(/(\.[^.]*)?$/, ` (${n})$1`));
     fs.writeFileSync(dest, Buffer.from(r.file || '', 'base64'));
+    await markDownloaded(dest);
     return { path: dest };
   }
 }

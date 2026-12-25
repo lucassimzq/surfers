@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { appMessages } from './per-list';
 import { createPortal } from 'react-dom';
 import type { DataStoreSnapshot, Message, Snapshot } from '../shared/types';
-import { framedPage } from '../shared/page-frame';
+import { readsLiveData } from '../shared/page-frame';
+import { usePageSrc } from './page-src';
+import { NEEDS_PRESS, PAGE_MESSAGE_GAP_MS, pressedIn } from './page-tap';
 import { KIND_WORD, fileKind } from '../shared/file-kinds';
 import { artifactLayout } from '../shared/chat-artifacts';
 import { appOwner, appVersion, botApps, groupApps, isApp, newestApp } from '../shared/apps';
@@ -521,7 +523,10 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
   const frame = useRef<HTMLIFrameElement>(null);
   const doc = useRef<HTMLDivElement>(null);
   const frameY = useRef(0);
-  const page = useMemo(() => (kind === 'html' && text !== null ? framedPage(text) : ''), [kind, text]);
+  const { src, error: noPage } = usePageSrc(kind === 'html' ? text : null);
+  // Only a page that names the live data gets it, and that page gets nothing from other sites (shared/page-frame.ts).
+  const live = useMemo(() => kind === 'html' && text !== null && readsLiveData(text), [kind, text]);
+  const sentAt = useRef(0);
   const waiting = useRef(new Map<number, (said: { what: string; anchor?: ArtifactPin['anchor'] }) => void>());
   const snapRef = useRef(snap);
   snapRef.current = snap;
@@ -543,7 +548,9 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
         const params = (d.params && typeof d.params === 'object' ? d.params : {}) as Record<string, unknown>;
         void (async () => {
           try {
-            if (d.method === 'data.get') {
+            if (typeof d.method === 'string' && d.method.startsWith('data.') && !live) {
+              throw new Error('This page has no live data. Use window.surfers.data by that name.');
+            } else if (d.method === 'data.get') {
               const snapData = await api<DataStoreSnapshot>('GET', `/api/projects/${store}/data`);
               const col = typeof params.collection === 'string' && params.collection ? params.collection : '';
               replyBridge(id, true, col ? snapData.collections?.[col] : snapData);
@@ -553,6 +560,9 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
             } else if (d.method === 'prompt') {
               const msg = String(params.text || '').trim();
               if (!msg) throw new Error('Prompt text is empty.');
+              if (!pressedIn(frame.current)) throw new Error(NEEDS_PRESS);
+              if (Date.now() - sentAt.current < PAGE_MESSAGE_GAP_MS) throw new Error('A message from this page was just sent.');
+              sentAt.current = Date.now();
               await onSendRef.current(msg);
               replyBridge(id, true, { ok: true });
             } else {
@@ -565,7 +575,7 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
         return;
       }
       if (d.aoPage === 'close') onClose();
-      else if (d.aoPage === 'link' && typeof d.url === 'string' && /^(https?:|mailto:)/i.test(d.url)) onLink?.(d.url, 'external');
+      else if (d.aoPage === 'link' && typeof d.url === 'string' && /^(https?:|mailto:)/i.test(d.url) && pressedIn(frame.current)) onLink?.(d.url, 'external');
       else if (d.aoPage === 'scroll' && typeof d.y === 'number') {
         frameY.current = d.y;
         onScroll(d.y);
@@ -579,16 +589,16 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
-  }, [m.projectId, store, onLink, onClose]);
+  }, [m.projectId, store, live, onLink, onClose]);
 
   // Push live data updates into the open artifact without reloading its HTML.
   useEffect(() => {
-    if (kind !== 'html') return;
-    let live = true;
+    if (!live) return;
+    let on = true;
     const push = () => {
       void api<DataStoreSnapshot>('GET', `/api/projects/${store}/data`)
         .then((store) => {
-          if (live) frame.current?.contentWindow?.postMessage({ surfersBridge: 'event', name: 'data', data: store }, '*');
+          if (on) frame.current?.contentWindow?.postMessage({ surfersBridge: 'event', name: 'data', data: store }, '*');
         })
         .catch(() => undefined);
     };
@@ -598,19 +608,19 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
     };
     window.addEventListener('surfers-data', onData);
     return () => {
-      live = false;
+      on = false;
       window.removeEventListener('surfers-data', onData);
     };
-  }, [kind, store]);
+  }, [live, store]);
 
   const seenRev = useRef(dataRev);
   useEffect(() => {
-    if (kind !== 'html' || dataRev === seenRev.current) return;
+    if (!live || dataRev === seenRev.current) return;
     seenRev.current = dataRev;
     void api<DataStoreSnapshot>('GET', `/api/projects/${store}/data`)
       .then((store) => frame.current?.contentWindow?.postMessage({ surfersBridge: 'event', name: 'data', data: store }, '*'))
       .catch(() => undefined);
-  }, [kind, store, dataRev]);
+  }, [live, store, dataRev]);
 
   handle.current = {
     scrollY: () => (kind === 'html' ? frameY.current : doc.current?.scrollTop || 0),
@@ -644,7 +654,9 @@ function Body({ m, snap, kind, text, error, onSend, onLink, handle, onScroll, on
   if (kind !== 'html' && kind !== 'markdown') return <div className="fv-none"><b>The app can't show this here</b><p>Open it from ⋯ in the corner.</p></div>;
   if (text === null) return <div className="fv-wait" aria-label="Loading" />;
   if (kind === 'markdown') return <div ref={doc} className="aw-scroll" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}><div className="fv-md md-doc"><Text doc text={text} onLink={onLink} /></div></div>;
-  return <iframe ref={frame} className="fv-page" title={m.text} sandbox="allow-scripts allow-forms" srcDoc={page} onLoad={() => { const pins = anchors(); if (pins.length) frame.current?.contentWindow?.postMessage({ aoPage: 'anchors', pins }, '*'); }} />;
+  if (noPage) return <div className="fv-none"><b>Couldn't open this</b><p>{noPage}</p></div>;
+  if (!src) return <div className="fv-wait" aria-label="Loading" />;
+  return <iframe ref={frame} className="fv-page" title={m.text} sandbox="allow-scripts allow-forms" src={src} onLoad={() => { const pins = anchors(); if (pins.length) frame.current?.contentWindow?.postMessage({ aoPage: 'anchors', pins }, '*'); }} />;
 }
 
 /** The same words as the page's __aoWhat, for a document the app draws itself. */

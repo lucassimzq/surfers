@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,7 +6,9 @@ import path from 'node:path';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { FileSecrets } from '../src/server/secrets';
 import { McpOAuth, NeedsSignIn } from '../src/server/mcp-oauth';
+import type { BackHere } from '../src/server/browser-step';
 import { missingScopes, type GoogleBroker } from '../src/server/google-relay';
+import { CATALOG } from '../src/server/mcp-catalog';
 
 const GMAIL = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.compose'];
 
@@ -30,13 +32,18 @@ class FakeRelay implements GoogleBroker {
   granted = GMAIL.join(' ');
   refreshed: string[] = [];
   refreshFails = false;
-  async googleStart(scopes: string[], publicKey: string) {
+  port = 0;
+  /** Set: this relay only hands the tokens over for this code, which it sends the browser back with. */
+  code = '';
+  async googleStart(scopes: string[], publicKey: string, back: BackHere) {
     this.scopes = scopes;
     this.publicKey = publicKey;
+    this.port = back.port;
     return { flow: 'flow1', url: 'https://accounts.google.com/o/oauth2/v2/auth?client_id=surfers' };
   }
-  async googleFinish(flow: string) {
-    if (++this.polls < 2) return { status: 'waiting' as const };
+  async googleFinish(flow: string, code?: string) {
+    if (++this.polls < 2 || (this.code && code === undefined)) return { status: 'waiting' as const };
+    if (this.code && code !== this.code) throw new Error('wrong_code');
     return { status: 'done' as const, ...sealLikeRelay(this.publicKey, flow, { access_token: 'ya29.first', refresh_token: '1//r', expires_in: 3599, scope: this.granted }) };
   }
   async googleRefresh(refreshToken: string): Promise<OAuthTokens> {
@@ -89,6 +96,29 @@ describe('Google through the relay', () => {
     await expect(oauth.accessToken(t, true)).rejects.toBeInstanceOf(NeedsSignIn);
     // Signed out of Surfers: nothing to renew with.
     await expect(oauth.accessToken({ ...t, broker: undefined }, true)).rejects.toThrow(/Sign in to Surfers/);
+  });
+
+  it('collects the tokens with the code the browser brings back', async () => {
+    const relay = new FakeRelay();
+    relay.code = 'right';
+    const done = signIn({ id: 'gmail4', url: 'https://gmailmcp.googleapis.com/mcp/v1', scopes: GMAIL, google: true, broker: relay });
+    // Done at Google, but the browser hasn't come back here: asking alone gets nothing.
+    await vi.waitFor(() => expect(relay.polls).toBeGreaterThan(1), { timeout: 6000 });
+    expect(oauth.waiting('gmail4')).toBe(true);
+    const page = await (await fetch(`http://127.0.0.1:${relay.port}/back?flow=flow1&code=right`)).text();
+    expect(page).toContain('Google is connected');
+    expect(await done).toBeUndefined();
+    expect(oauth.waiting('gmail4')).toBe(false);
+    expect(await oauth.hasTokens('gmail4')).toBe(true);
+  });
+
+  it('asks only for scopes the relay lets through', () => {
+    const source = fs.readFileSync(path.join(import.meta.dirname, '../../relay/src/google.ts'), 'utf8');
+    const list = /export const SCOPES = new Set\(\s*\[([^\]]+)\]/.exec(source)![1]!;
+    const relay = [...list.matchAll(/'([^']+)'/g)].map((m) => `https://www.googleapis.com/auth/${m[1]}`).sort();
+    const asked = [...new Set(CATALOG.flatMap((c) => c.scopes ?? []).filter((s) => s.startsWith('https://www.googleapis.com/')))].sort();
+    expect(asked.length).toBeGreaterThan(0);
+    expect(relay).toEqual(asked);
   });
 
   it('refuses a sign-in where boxes were unticked at Google', async () => {

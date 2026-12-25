@@ -114,6 +114,29 @@ async function startNode(base: string, dir: string, opts: { driver?: NodeDriver;
 }
 
 describe('surfers-node: who may drive it', () => {
+  it('goes on using the key your Mac was first seen with, after a restart too', async () => {
+    const [nodeKeys, mac, other] = [newKeyPair(), newKeyPair(), newKeyPair()];
+    const listed = [
+      { id: NODE_ID, name: 'VPS', kind: 'computer', publicKey: nodeKeys.publicKey },
+      { id: 'mac1', name: 'MacBook', kind: 'mac', publicKey: mac.publicKey },
+    ];
+    const relay = await fakeRelay(listed);
+    const dir = pairedDir(relay.base, nodeKeys);
+    const first = await startNode(relay.base, dir, { driver: countingDriver().driver });
+    first.stop();
+
+    listed[1].publicKey = other.publicKey;
+    const { driver, calls } = countingDriver();
+    await startNode(relay.base, dir, { driver });
+    const swapped = await peer(relay.base, 'mac1', other, nodeKeys.publicKey);
+    swapped.send('a1', { op: 'exec', command: 'id', ts: Date.now() });
+    expect(await swapped.answer('a1', 500)).toBeUndefined();
+    expect(calls).toEqual([]);
+    const theMac = await peer(relay.base, 'mac1', mac, nodeKeys.publicKey);
+    theMac.send('a2', { op: 'exec', command: 'id', ts: Date.now() });
+    expect(await theMac.answer('a2')).toMatchObject({ ok: true });
+  });
+
   it('runs requests from a Mac of the account, and from no other kind of device', async () => {
     const nodeKeys = newKeyPair();
     const [mac, phone, other] = [newKeyPair(), newKeyPair(), newKeyPair()];
