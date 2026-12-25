@@ -106,6 +106,29 @@ final class PasteTextView: UITextView {
         super.willMove(toWindow: newWindow)
     }
 
+    /// All of the words fit in the box, so there is nothing to scroll. UIKit scrolls to the caret as a new line starts,
+    /// before the box has grown for it, which made the words jump up and back.
+    var fits = true {
+        didSet {
+            if fits, !oldValue { super.contentOffset = .zero }
+            // Now past the tallest the box gets: the caret's line comes into view.
+            if !fits, oldValue { scrollRangeToVisible(selectedRange) }
+        }
+    }
+    /// Typing at the end keeps the usual space under the last line. UIKit stops as soon as the caret itself shows,
+    /// which left the last line touching the buttons' row.
+    func restAtEnd(_ height: CGFloat) {
+        guard !fits, selectedRange.length == 0, selectedRange.location == (text as NSString).length else { return }
+        contentOffset = CGPoint(x: 0, y: max(0, height - bounds.height))
+    }
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set { super.contentOffset = fits ? .zero : newValue }
+    }
+    override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+        super.setContentOffset(fits ? .zero : contentOffset, animated: animated && !fits)
+    }
+
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(paste(_:)), onFiles != nil, Paste.hasFiles() { return true }
         return super.canPerformAction(action, withSender: sender)
@@ -125,6 +148,37 @@ final class PasteTextView: UITextView {
     }
 }
 
+/// Holds the text view at the size the words are laid out at (ComposerShape.text) while SwiftUI moves and grows this
+/// view around it. The text view itself would be given every width in between, and wrap its words again on each frame.
+final class ComposerTextHolder: UIView {
+    let words = PasteTextView()
+    /// The words last shown, to tell a change of words from any other update.
+    var drawn = ""
+    var size = CGSize.zero {
+        didSet { if size != oldValue { setNeedsLayout() } }
+    }
+    /// Shows only as much of the words as the box has grown for, top to bottom; never cuts them at the sides.
+    private let shown = CALayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(words)
+        shown.backgroundColor = UIColor.black.cgColor
+        layer.mask = shown
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        words.frame = CGRect(origin: .zero, size: size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shown.frame = bounds.insetBy(dx: -100, dy: 0)
+        CATransaction.commit()
+    }
+}
+
 /// The message box's words: grows from one line to six, then scrolls, like the TextField it replaces.
 struct ComposerText: UIViewRepresentable {
     let placeholder: String
@@ -139,26 +193,40 @@ struct ComposerText: UIViewRepresentable {
     var moveCaret: Binding<Int?>? = nil
     /// A group's bot names: "@Name" shows in orange as you type, like in the sent message.
     var mentionNames: [String] = []
-    static let maxLines: CGFloat = 6
+    /// The size the words are laid out at.
+    var size = CGSize.zero
+    /// Told which view you type in.
+    var sizer: ComposerSizer?
     /// Centres one line on the 44pt buttons beside it.
     static let inset: CGFloat = 11
 
-    func makeUIView(context: Context) -> PasteTextView {
-        let v = PasteTextView()
-        v.delegate = context.coordinator
+    /// The box's text style, on the view you type in and the one that measures (ComposerSizer): they must wrap alike.
+    static func dress(_ v: PasteTextView) {
         v.font = .preferredFont(forTextStyle: .body)
         v.adjustsFontForContentSizeCategory = true
         v.textColor = .label
         v.backgroundColor = .clear
-        v.textContainerInset = UIEdgeInsets(top: Self.inset, left: 0, bottom: Self.inset, right: 0)
+        v.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
         v.textContainer.lineFragmentPadding = 0
-        v.accessibilityLabel = placeholder
-        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return v
+        // While the box grows the words reach a little under it, and must not make room for the keyboard there.
+        v.contentInsetAdjustmentBehavior = .never
     }
 
-    func updateUIView(_ v: PasteTextView, context: Context) {
+    func makeUIView(context: Context) -> ComposerTextHolder {
+        let holder = ComposerTextHolder()
+        let v = holder.words
+        v.delegate = context.coordinator
+        Self.dress(v)
+        sizer?.typeHere = v
+        v.accessibilityLabel = placeholder
+        return holder
+    }
+
+    func updateUIView(_ holder: ComposerTextHolder, context: Context) {
+        let v = holder.words
         context.coordinator.parent = self
+        let changed = v.text != text || holder.drawn != text
+        holder.drawn = text
         if v.text != text {
             context.coordinator.updating = true
             v.text = text
@@ -177,13 +245,43 @@ struct ComposerText: UIViewRepresentable {
         v.onFiles = onFiles
         v.onLongText = onLongText
         v.accessibilityLabel = placeholder
+        if holder.size != size {
+            holder.size = size
+            // Laid out now, so the words are wrapped for their new width before the box starts to move.
+            holder.layoutIfNeeded()
+        }
+        let height = v.sizeThatFits(CGSize(width: size.width, height: .greatestFiniteMagnitude)).height
+        v.fits = height <= size.height + 0.5
+        if changed {
+            v.restAtEnd(height)
+            // UIKit scrolls to the caret once more after a change.
+            DispatchQueue.main.async { [weak v] in v?.restAtEnd(height) }
+        }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView v: PasteTextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? 240
-        let fits = v.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let line = v.font?.lineHeight ?? 22
-        return CGSize(width: width, height: min(fits, ceil(line * Self.maxLines) + Self.inset * 2))
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerTextHolder, context: Context) -> CGSize? { size }
+
+    /// How plain words look. Not the text view's own font: that's the first character's, which is bold when the text
+    /// starts with a mention.
+    static var plain: [NSAttributedString.Key: Any] {
+        [.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor.label]
+    }
+
+    /// Plain words with orange, bold "@Name" tags.
+    static func paint(_ text: NSMutableAttributedString, names: [String]) {
+        text.setAttributes(plain, range: NSRange(location: 0, length: text.length))
+        guard !names.isEmpty else { return }
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let bold = UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: font.pointSize)
+        for r in Groups.mentionRanges(text.string, names: names) where NSMaxRange(r) <= text.length {
+            text.addAttributes([.foregroundColor: UIColor(Theme.motto), .font: bold], range: r)
+        }
+    }
+
+    static func painted(_ text: String, names: [String]) -> NSAttributedString {
+        let out = NSMutableAttributedString(string: text)
+        paint(out, names: names)
+        return out
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -204,21 +302,11 @@ struct ComposerText: UIViewRepresentable {
             painted = parent.mentionNames
             paintedText = v.text
             guard v.markedTextRange == nil else { return }
-            // Not v.font: that's the first character's, which is bold when the text starts with a mention.
-            let font = UIFont.preferredFont(forTextStyle: .body)
-            let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label]
             let storage = v.textStorage
-            let all = NSRange(location: 0, length: storage.length)
             storage.beginEditing()
-            storage.setAttributes(base, range: all)
-            if !parent.mentionNames.isEmpty {
-                let bold = UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitBold) ?? font.fontDescriptor, size: font.pointSize)
-                for r in Groups.mentionRanges(v.text, names: parent.mentionNames) where NSMaxRange(r) <= storage.length {
-                    storage.addAttributes([.foregroundColor: UIColor(Theme.motto), .font: bold], range: r)
-                }
-            }
+            ComposerText.paint(storage, names: parent.mentionNames)
             storage.endEditing()
-            v.typingAttributes = base
+            v.typingAttributes = ComposerText.plain
         }
         func textViewDidChangeSelection(_ v: UITextView) {
             if !updating { selectionChanged(v) }

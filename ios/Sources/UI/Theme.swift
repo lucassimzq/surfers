@@ -379,6 +379,7 @@ extension View {
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
         }
+        .movesWithBox()
     }
 }
 
