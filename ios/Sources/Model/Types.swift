@@ -564,8 +564,8 @@ enum ComposerWords {
     static let artifact = "Reply about this"
     static let pinning = "Tap to pin a note"
 
-    /// A crew member's chat. While it works, what you send waits its turn.
-    static func chat(busy: Bool) -> String { busy ? "Follow up (queues next)" : "Message" }
+    /// A crew member's chat. With an AI that can't read while it works, what you send waits its turn.
+    static func chat(busy: Bool, live: Bool = false) -> String { busy && !live ? "Follow up (queues next)" : "Message" }
 
     /// Every one of them, for the test that keeps them short.
     static let all = [task, answer, insteadOfForm, reopen, group, thread, artifact, pinning, chat(busy: true), chat(busy: false)]
@@ -812,6 +812,8 @@ struct MessageFields: Decodable, Hashable {
     @Lenient var app: AppSent? = nil
     /// For role "user": you scheduled it. Missing on older Macs.
     @Lenient var scheduled: ScheduledFor? = nil
+    /// For role "user", sent while the agent worked: "sent", "held" or "read" until it is answered (MidTurn).
+    @Lenient var midTurn: String? = nil
     let at: Double
 }
 
@@ -930,6 +932,7 @@ struct Message: Decodable, Identifiable, Hashable, Sendable {
     var news: CrewNews? { box.f.news }
     var app: AppSent? { box.f.app }
     var scheduled: ScheduledFor? { box.f.scheduled }
+    var midTurn: String? { box.f.midTurn }
     var at: Double { box.f.at }
 }
 
@@ -1168,6 +1171,10 @@ struct BackgroundJob: Decodable, Identifiable, Hashable {
     var tail: String?
     /// When it last printed anything (its start, before the first line). Missing from older Macs.
     var lastOutputAt: Double?
+    /// A command of the agent's own that moved aside when you wrote. Its output comes when it ends.
+    @Lenient var moved: Bool? = nil
+    /// It stops only with the whole turn.
+    @Lenient var noStop: Bool? = nil
 
     /// From this long without a line of output, a running job's pill says so ("quiet 12m").
     static let quietShownMs: Double = 10 * 60_000
@@ -1176,7 +1183,7 @@ struct BackgroundJob: Decodable, Identifiable, Hashable {
     /// A job that hangs and one that waits look the same, so the pill shows it. Same rule as the Mac
     /// (`jobQuietMs` in shared/task-meta.ts).
     func quietMs(now: Double) -> Double {
-        guard status == "running" else { return 0 }
+        guard status == "running", moved != true else { return 0 }
         let quiet = now - (lastOutputAt ?? startedAt)
         return quiet >= Self.quietShownMs ? quiet : 0
     }

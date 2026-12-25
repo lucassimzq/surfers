@@ -163,6 +163,30 @@ export async function snapshot(worktree: string): Promise<string> {
   return head.trim() + '\n' + status;
 }
 
+/** What a check ran on: a commit, and every file that differs from it with its size and time. */
+export interface CodeState {
+  base: string;
+  files: Map<string, string>;
+}
+
+/** Compared to `base` (an earlier state's), a commit in between that left the files as they were changes nothing. */
+export async function codeState(worktree: string, base?: string): Promise<CodeState> {
+  const from = base ?? (await gitIn(worktree, ['rev-parse', 'HEAD']).catch(() => '')).trim();
+  const lists = await Promise.all([from ? gitIn(worktree, ['diff', '--name-only', '-z', from]).catch(() => '') : '', gitIn(worktree, ['ls-files', '-o', '--exclude-standard', '-z']).catch(() => '')]);
+  const files = new Map<string, string>();
+  for (const file of lists.join('\0').split('\0').filter(Boolean)) {
+    const s = await fs.promises.stat(path.join(worktree, file)).catch(() => undefined);
+    files.set(file, s ? s.size + ':' + s.mtimeMs : 'gone');
+  }
+  return { base: from, files };
+}
+
+/** The files changed since that state. */
+export async function filesSince(worktree: string, then: CodeState): Promise<string[]> {
+  const now = await codeState(worktree, then.base);
+  return [...new Set([...then.files.keys(), ...now.files.keys()])].filter((f) => then.files.get(f) !== now.files.get(f));
+}
+
 /** -c arguments that make one git command commit as this person (the project's Commits as). None: git's own settings. */
 function by(who?: { name: string; email: string }): string[] {
   return who ? ['-c', 'user.name=' + who.name, '-c', 'user.email=' + who.email] : [];

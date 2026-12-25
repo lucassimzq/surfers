@@ -1432,6 +1432,16 @@ final class AppStore {
         live.jobs.filter { $0.taskId == taskId }
     }
 
+    /// What runs in a crew member's own chat. A plain chat has no task to open, so what its work runs is here too.
+    func runningJobs(inChatOf p: Project) -> [BackgroundJob] {
+        let plain = CrewChat.chatShape(p) == .plain
+        return live.jobs.filter { $0.projectId == p.id && $0.status == "running" && ($0.taskId.isEmpty || (plain && task($0.taskId)?.threadId == nil)) }
+    }
+
+    func runningJobs(inThread id: String) -> [BackgroundJob] {
+        live.jobs.filter { $0.status == "running" && task($0.taskId)?.threadId == id }
+    }
+
     @discardableResult
     func stopJob(_ id: String) async -> Bool {
         await run { try await $0.send("POST", "/api/jobs/\(id)/stop") }

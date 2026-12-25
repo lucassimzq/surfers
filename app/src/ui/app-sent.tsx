@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { BackgroundJob, JobReport, Message } from '../shared/types';
-import { resetLabel } from '../shared/types';
+import type { AgentId, BackgroundJob, JobReport, Message } from '../shared/types';
+import { agentLabel, resetLabel } from '../shared/types';
+import { waitLine } from '../shared/live';
 import { jobTime, jobTitle, jobsState, jobsTitle } from '../shared/app-sent';
 import { jobQuietMs } from '../shared/task-meta';
 import { api } from './api';
@@ -13,13 +14,15 @@ import { Icon, Text, WorkDots } from './ui';
  */
 
 const JOB_ICON: Record<JobReport['state'], string> = { passed: 'circle-check', failed: 'circle-x', stopped: 'circle-stop', running: 'clock' };
+/** A pass on code that has changed since is no pass: no green tick look, a clock. */
+const iconOf = (j: JobReport) => (j.old && j.state === 'passed' ? 'clock' : JOB_ICON[j.state]);
 
 /** The words an activity row adds for the job reports its turn was about. Grey, a failure too: the crew is on it. */
 export function JobsBit({ jobs }: { jobs: JobReport[] }) {
   return (
     <span className="run-count run-jobs">
       <span aria-hidden="true">·</span>
-      <Icon name={JOB_ICON[jobsState(jobs)]} size={13} className="run-ic" />
+      <Icon name={jobs.length === 1 ? iconOf(jobs[0]) : JOB_ICON[jobsState(jobs)]} size={13} className="run-ic" />
       <span className="run-line">{jobsTitle(jobs)}</span>
     </span>
   );
@@ -62,7 +65,7 @@ export function JobReports({ jobs }: { jobs: JobReport[] }) {
   return (
     <>
       {jobs.map((j, i) => (
-        <Row key={j.id || i} icon={JOB_ICON[j.state]} title={`${jobTitle(j)} · ${jobTime(j.ms)}`}><JobOutput job={j} /></Row>
+        <Row key={j.id || i} icon={iconOf(j)} title={`${jobTitle(j)} · ${jobTime(j.ms)}`}><JobOutput job={j} /></Row>
       ))}
     </>
   );
@@ -88,7 +91,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** A message the app sent the agent, on its own row: a job you stopped, a note from the main chat, its own follow-up. */
 export function AppLine({ m, className = '' }: { m: Message; className?: string }) {
   const a = m.app!;
-  if (a.kind === 'job' && a.job) return <Row id={m.id} className={className} icon={JOB_ICON[a.job.state]} title={`${jobTitle(a.job)} · ${jobTime(a.job.ms)}`}><JobOutput job={a.job} /></Row>;
+  if (a.kind === 'job' && a.job) return <Row id={m.id} className={className} icon={iconOf(a.job)} title={`${jobTitle(a.job)} · ${jobTime(a.job.ms)}`}><JobOutput job={a.job} /></Row>;
   const words = a.words || m.text;
   const title = a.kind === 'note' ? `${a.from || 'The main chat'} sent a note: ${oneLine(words)}` : `Follow-up it set${a.at ? ` for ${resetLabel(a.at, m.at)}` : ''}: ${oneLine(words)}`;
   return (
@@ -105,26 +108,57 @@ export function ScheduledLine({ m }: { m: Message }) {
   return <span className="sched-line"><Icon name="clock" size={12} /><span>{s.after ? `Scheduled by you after ${s.after}` : s.at ? `Scheduled by you for ${resetLabel(s.at, m.at)}` : 'Scheduled by you'}</span></span>;
 }
 
-/** The task rests until its jobs end: the end of the chat says so, with a live clock, their output and Stop job. */
-export function WaitingOnJobs({ jobs, onStop }: { jobs: BackgroundJob[]; onStop: (id: string) => void }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  const first = jobs[0];
-  if (!first) return null;
-  const quiet = Math.max(0, ...jobs.map((j) => jobQuietMs(j, now)));
-  const title = `Waiting on ${jobs.length === 1 ? first.label : `${jobs.length} jobs`} · ${jobTime(now - first.startedAt)}${quiet ? `, no output for ${jobTime(quiet)}` : ''}`;
+/**
+ * What runs beside the talk, over the message box: one calm line with how long and Stop, and its output one click
+ * away. Everything still running in this chat is here and nowhere else, so you always know what you're not waiting for.
+ */
+export function RunningStrip({ jobs, onStop }: { jobs: (BackgroundJob & { who?: string })[]; onStop: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const now = useNow(jobs.length > 0);
+  if (!jobs.length) return null;
+  const one = jobs.length === 1 ? jobs[0] : undefined;
+  const nameOf = (j: (typeof jobs)[number]) => (j.who ? `${j.who} · ${j.label}` : j.label);
+  const timeOf = (j: BackgroundJob) => {
+    const quiet = j.moved ? 0 : jobQuietMs(j, now);
+    return jobTime(now - j.startedAt) + (quiet ? `, no output for ${jobTime(quiet)}` : '');
+  };
+  const stop = (j: BackgroundJob) => !j.noStop && <button type="button" className="btn small quiet" aria-label={`Stop ${j.label}`} onClick={() => onStop(j.id)}>Stop</button>;
   return (
-    <Row className=" job-wait" icon={<WorkDots />} title={title}>
-      {jobs.map((j) => (
-        <div key={j.id} className="jobout">
-          <span className="jobout-cap">{jobs.length > 1 ? `${j.label} · ${jobTime(now - j.startedAt)}` : j.tail ? 'Latest output' : 'No output yet'}</span>
-          {j.tail && <pre className="jobout-log">{j.tail.split('\n').slice(-12).join('\n')}</pre>}
-          <span className="jobout-acts"><button type="button" className="btn small quiet" onClick={() => onStop(j.id)}>Stop job</button></span>
+    <div className="jobstrip" role="group" aria-label="Running now">
+      <div className="jobstrip-line">
+        <button type="button" className="jobstrip-sum" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <WorkDots />
+          <span className="jobstrip-name">{one ? nameOf(one) : `${jobs.length} running`}</span>
+          <span className="jobstrip-time">{one ? timeOf(one) : jobTime(now - Math.min(...jobs.map((j) => j.startedAt)))}</span>
+          <Icon name="chev" size={12} />
+        </button>
+        {one && stop(one)}
+      </div>
+      {open && jobs.map((j) => (
+        <div key={j.id} className="jobstrip-job">
+          {!one && <div className="jobstrip-line"><span className="jobstrip-name">{nameOf(j)}</span><span className="jobstrip-time">{timeOf(j)}</span>{stop(j)}</div>}
+          {j.tail ? <pre className="jobout-log">{j.tail.split('\n').slice(-12).join('\n')}</pre> : <span className="jobout-cap">{j.moved ? 'Its output comes when it ends' : 'No output yet'}{j.noStop ? '. It stops only with the whole turn' : ''}</span>}
         </div>
       ))}
-    </Row>
+    </div>
   );
+}
+
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [on]);
+  return now;
+}
+
+/** Under a message the AI hasn't read yet, when that takes more than a moment: why. */
+export function WaitLine({ m, agent }: { m: Message; agent: AgentId }) {
+  const waits = m.midTurn === 'sent' || m.midTurn === 'held';
+  const now = useNow(waits);
+  const line = waits ? waitLine(m, agentLabel(agent), agent, now) : '';
+  return line ? <span className="sched-line" role="status"><Icon name="clock" size={12} /><span>{line}</span></span> : null;
 }

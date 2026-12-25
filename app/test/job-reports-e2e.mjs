@@ -1,6 +1,6 @@
 // What the app sends an agent never looks like something you said (shared/app-sent.ts, ui/app-sent.tsx): a background
-// job's report joins the activity row of the turn it started, a job you stopped and notes get a quiet row, and a task
-// waiting on a job says so at the end of its chat. Measures that every row lines up. Screenshots go to $SHOTS.
+// job's report joins the activity row of the turn it started, a job you stopped and notes get a quiet row, and a running
+// job is in the strip over the message box, not in the chat. Measures that every row lines up. Screenshots go to $SHOTS.
 // WebKit by default, BROWSER=chrome for Chrome. Run: npm run build && node test/job-reports-e2e.mjs   (or make job-reports-e2e)
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -66,22 +66,22 @@ try {
   await page.getByRole('button', { name: /^KL\b/ }).first().click();
   await page.locator('.crew-chat .wrow', { hasText: 'Switch look' }).first().click();
   const chat = page.locator('.task-focus');
-  await chat.locator('.job-wait').waitFor();
+  await chat.locator('.jobstrip').waitFor();
   await page.waitForTimeout(600);
 
   // Yours is only what you said.
   assert.deepEqual(await chat.locator('.bubble').evaluateAll((els) => els.map((e) => e.querySelector('p')?.textContent)), ['Check whether the build finished']);
   assert.match(await chat.locator('.sched-line').innerText(), /^Scheduled by you for \d/);
   const rows = await chat.locator('.run-sum').evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
-  assert.equal(rows.length, 7, rows.join(' | '));
+  assert.equal(rows.length, 6, rows.join(' | '));
   assert.deepEqual(rows.slice(0, 4), ['14s · Full check failed', '9s · Full check passed', '31s · 3 jobs finished, 1 failed', 'You stopped Dev server · 2m 8s']);
   assert.match(rows[4], /^KL sent a note: Also cover/);
   assert.match(rows[5], /^Follow-up it set for .+: Check the release$/);
-  assert.match(rows[6], /^Waiting on Full check · 2m \d+s$/);
+  assert.match((await chat.locator('.jobstrip').innerText()).replace(/\s+/g, ' '), /^Full check 2m \d+s Stop$/);
   const words = await chat.innerText();
   assert.ok(!/job_|Carry on from here|exit code/.test(words), 'no ids or instructions in the chat');
   assert.equal(await page.locator('.qtray').count(), 0, "a report on its way isn't in your queue");
-  assert.equal(await chat.locator('.pill-job-label').count(), 0, 'the pill steps aside while the chat says it');
+  assert.equal(await chat.locator('.pill-job-label').count(), 0, 'the pill steps aside while the strip says it');
 
   // Every row starts on the same line, and everything in it is centred on the row.
   const look = await chat.locator('.run-sum').evaluateAll((els) => els.map((e) => {
@@ -115,8 +115,8 @@ try {
   await chat.locator('.jobout-log', { hasText: '1 failed' }).waitFor();
   await chat.locator('.scroll').evaluate((el) => (el.scrollTop = 0));
   await shoot('open');
-  await chat.locator('.job-wait .run-sum').click();
-  await chat.locator('.job-wait').getByRole('button', { name: 'Stop job' }).waitFor();
+  await chat.locator('.jobstrip-sum').click();
+  await chat.locator('.jobstrip .jobout-log', { hasText: 'queue.test.ts passed' }).waitFor();
   await chat.locator('.scroll').evaluate((el) => (el.scrollTop = el.scrollHeight));
   await shoot('waiting');
   assert.deepEqual(errors, []);

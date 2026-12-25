@@ -41,17 +41,20 @@ struct JobReport: Decodable, Hashable {
     var tail: String?
     var byYou: Bool?
     var runId: String?
+    /// The code changed after it started, so its result is about older code.
+    @Lenient var old: Bool? = nil
 
     /// "Full check failed", "You stopped Full check".
     var title: String {
         switch state {
         case "stopped": return byYou == true ? "You stopped \(label)" : "\(label) stopped"
         case "running": return "Checked on \(label), still running"
-        default: return "\(label) \(state)"
+        default: return "\(label) \(state)" + (old == true ? " on older code" : "")
         }
     }
 
-    var symbol: String { Self.symbol(state) }
+    /// A pass on older code is no pass: a clock, not the tick.
+    var symbol: String { old == true && state == "passed" ? "clock" : Self.symbol(state) }
 
     static func symbol(_ state: String) -> String {
         switch state {
@@ -68,6 +71,8 @@ struct JobReport: Decodable, Hashable {
         let failed = jobs.filter { $0.state == "failed" }.count
         return "\(jobs.count) jobs \(jobs.contains { $0.state == "running" } ? "checked" : "finished")" + (failed > 0 ? ", \(failed) failed" : "")
     }
+
+    static func symbol(_ jobs: [JobReport]) -> String { jobs.count == 1 ? jobs[0].symbol : symbol(state(jobs)) }
 
     /// A failure first, then one still running, then stopped.
     static func state(_ jobs: [JobReport]) -> String {

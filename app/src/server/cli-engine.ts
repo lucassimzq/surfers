@@ -15,16 +15,17 @@
 import { execFile, spawn, type ChildProcess, type ExecFileException, type SpawnOptions as NodeSpawnOptions } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { ClaudeCodeUpdateView, ClaudeCodeView, ClaudeInstall } from '../shared/types.js';
 import { compareVersions } from '../shared/types.js';
 import { claudeAccount } from '../shared/ai-account.js';
 import { NO_ATTRIBUTION } from '../shared/pr-text.js';
-import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
 import { APPROVE_TOOL, NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
+import { ClaudeLive, userMessage } from './claude-live.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
@@ -543,6 +544,8 @@ export function cliArgs(req: TurnRequest, mcpConfig: object, preCheckHook?: { ur
     '--output-format', 'stream-json',
     '--input-format', 'stream-json',
     '--verbose',
+    // Says when Claude reads a message sent while it works (claude-live.ts).
+    '--replay-user-messages',
     // Words as they are written, shown in a live bubble (M06, live-text.ts).
     '--include-partial-messages',
     // No model: Claude Code runs its own default (the app hasn't heard the list yet).
@@ -648,11 +651,7 @@ function turnToolsFor(req: TurnRequest): TurnTools {
 }
 
 function userLine(req: TurnRequest): string {
-  // One user message, with any small images first.
-  const images = (req.attachments || []).filter(inlineImage);
-  const content: any[] = images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: fs.readFileSync(f.path).toString('base64') } }));
-  content.push({ type: 'text', text: req.prompt });
-  return JSON.stringify({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }) + '\n';
+  return JSON.stringify(userMessage(req.prompt, req.attachments)) + '\n';
 }
 
 export class CliEngine implements Engine {
@@ -783,6 +782,11 @@ export class CliEngine implements Engine {
     let sawOutput = false;
     let closeCode: number | null = null;
     slot.stderr.length = 0;
+    const send = (m: Record<string, unknown>) => {
+      if (slot.child.stdin && !slot.child.stdin.destroyed && slot.child.stdin.writable) slot.child.stdin.write(JSON.stringify(m) + '\n');
+    };
+    let over = () => {};
+    const live = new ClaudeLive(req, { write: send, control: (request) => send({ type: 'control_request', request_id: `live-${crypto.randomUUID()}`, request }), over: () => over() });
 
     let killTimer: NodeJS.Timeout | null = null;
     const stop = () => {
@@ -823,6 +827,7 @@ export class CliEngine implements Engine {
             return;
           }
           sawOutput = true;
+          live.saw(m);
           if (typeof m.session_id === 'string' && m.session_id) sessionId = m.session_id;
           timing.saw(m);
           // "You've hit your limit" and "Please run /login" aren't replies: the app says them itself, with a card.
@@ -837,16 +842,21 @@ export class CliEngine implements Engine {
               if (isSignInError(String(m.result || ''))) signIn = true;
               errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
             }
-            const canPark = this.warmMax > 0 && !req.oneOff && !req.signal.aborted && !lost && !signIn && !errorText && !slot.dead && slot.child.exitCode === null && !!sessionId;
-            if (canPark) {
-              keepParked = true;
-              finish();
-            } else {
-              try {
-                slot.child.stdin?.end();
-              } catch {
-                // ignore
-              }
+            // A command you wrote during still runs, or a message waits to be read: Claude Code goes on by itself.
+            if (!errorText && !lost && !signIn && !req.signal.aborted && !live.ended()) return;
+            over();
+          }
+        };
+        over = () => {
+          const canPark = this.warmMax > 0 && !req.oneOff && !req.signal.aborted && !lost && !signIn && !errorText && !slot.dead && slot.child.exitCode === null && !!sessionId;
+          if (canPark) {
+            keepParked = true;
+            finish();
+          } else {
+            try {
+              slot.child.stdin?.end();
+            } catch {
+              // ignore
             }
           }
         };
@@ -864,6 +874,7 @@ export class CliEngine implements Engine {
         }
         try {
           slot.child.stdin!.write(userLine(req));
+          req.onLive?.(live);
         } catch (e) {
           if (!isWarm) errorText = friendlySpawnError(e);
           finish();
@@ -883,6 +894,8 @@ export class CliEngine implements Engine {
       return { result: { sessionId } };
     } finally {
       if (!staleWarm) timing.end();
+      req.onLive?.(undefined);
+      live.close();
       if (killTimer) clearTimeout(killTimer);
       req.signal.removeEventListener('abort', stop);
       if (keepParked && sessionId) {

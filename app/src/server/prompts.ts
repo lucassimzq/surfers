@@ -336,3 +336,37 @@ ${from.name}, another bot of the same owner${from.job?.trim() ? ` (its job: ${fr
 - Be short and concrete: facts, numbers, names, file paths ${from.name} can use. Plain text, a few lines or a short list. No greetings.
 - Share what the owner would expect a teammate to know for this question; leave out secrets like passwords, keys and account numbers.${recent ? `\n\nYour recent chat with the owner, oldest first:\n${recent}` : ''}${memory}`;
 }
+
+/** What runs beside the agent, for its prompt. */
+export interface RunningNow {
+  id: string;
+  label: string;
+  /** "2m 14s" */
+  ran: string;
+}
+
+const runningLine = (jobs: RunningNow[]) => jobs.map((j) => `"${j.label}" (${j.id}, running for ${j.ran})`).join(', ');
+
+/** What you wrote while the agent worked, as it reads it. */
+export function midTurnPrompt(text: string, jobs: RunningNow[], app = false): string {
+  return (
+    `[${app ? 'A note for you' : 'The owner wrote this'} while you work. Answer it first, in a line or two, and say what you do about it:\n` +
+    `- A question: answer it and carry on.\n- Something small to add: do it now.\n- A change that makes a running check pointless: stop that check, make the change, then run the check once.\n- "Stop": stop what they name.\n` +
+    `A command you were in was moved to the background and goes on: you hear when it ends. Don't wait or poll for it, and never say how it went before you have its result.${jobs.length ? ` Running now: ${runningLine(jobs)}; stop_job stops one.` : ''}]\n\n${text}`
+  );
+}
+
+/** Goes after your message when a turn starts while its jobs still run. */
+export function whileRunning(jobs: RunningNow[]): string {
+  if (!jobs.length) return '';
+  return `\n\n[Still running: ${runningLine(jobs)}. Leave it running unless this makes it pointless: then stop it with stop_job, make the change, and run it once after. Say in a line which you did. You are woken when it ends, so don't wait for it.]`;
+}
+
+/** Messages the last turn ended without answering. */
+export const owedPrompt = (texts: string[]): string => `[The owner wrote this while you worked, and your turn ended before you answered. Answer it now.]\n\n${texts.join('\n\n')}`;
+
+export const owedNotice = (text: string): string => `The owner wrote this while you worked, and it has no answer yet: ${text}`;
+
+export const RUN_IN_BACKGROUND = 'Run this with run_background instead, then end your turn or carry on with other work: it runs for minutes, and the owner can’t reach you while a command holds your turn. You are woken with its result. If you really need it here, send the same command again.';
+
+export const ownerStopped = (label: string): string => `[from the app] The owner stopped "${label}". Don't run it again unless they ask, and don't call what it would have checked checked.`;

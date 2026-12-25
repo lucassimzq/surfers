@@ -16,11 +16,11 @@ export function jobTime(ms: number): string {
   return `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`;
 }
 
-/** "Full check failed", "You stopped Full check". */
-export function jobTitle(j: Pick<JobReport, 'label' | 'state' | 'byYou'>): string {
+/** "Full check failed", "Full check passed on older code", "You stopped Full check". */
+export function jobTitle(j: Pick<JobReport, 'label' | 'state' | 'byYou' | 'old'>): string {
   if (j.state === 'stopped') return j.byYou ? `You stopped ${j.label}` : `${j.label} stopped`;
   if (j.state === 'running') return `Checked on ${j.label}, still running`;
-  return `${j.label} ${j.state}`;
+  return `${j.label} ${j.state}${j.old ? ' on older code' : ''}`;
 }
 
 /** The one line an older iPhone shows: "Full check failed after 1s." */
