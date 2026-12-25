@@ -239,7 +239,8 @@ jobs:
       - name: Every job passed or was skipped
         run: |
           echo '${{ toJSON(needs) }}' | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          ! echo '${{ toJSON(needs) }}' | jq -e 'to_entries | map(.value.result) | any(. == "failure" or . == "cancelled")' >/dev/null
+          # What may pass is listed, not what may not: a job that never got a machine is "abandoned", for one.
+          echo '${{ toJSON(needs) }}' | jq -e 'map(.result) | all(. == "success" or . == "skipped")' >/dev/null
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.event_name == 'pull_request' && needs.changes.outputs.ios == 'true'
       - name: The iPhone tests passed on a Mac

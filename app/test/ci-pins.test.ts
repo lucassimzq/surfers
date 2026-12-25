@@ -20,4 +20,10 @@ describe('GitHub workflows', () => {
     // Nor to the whole job, which the text before its first step describes.
     expect(steps[0]).not.toContain('secrets.');
   });
+
+  // GitHub has more words for a job that didn't run than anyone remembers to list ("abandoned": it never got a machine).
+  it('let a pull request merge only when every job passed or was skipped', () => {
+    const ok = read('ci.yml').split(/^  ok:$/m)[1];
+    expect(ok).toContain(`map(.result) | all(. == "success" or . == "skipped")`);
+  });
 });
