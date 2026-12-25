@@ -10,6 +10,8 @@ struct ChatLook: Equatable, Sendable {
     var rows: [Message] = []
     /// The notes folded into each run, by the run message's id.
     var notes: [String: [Message]] = [:]
+    /// The background job reports each run's turn was about, by the run message's id (AppSent.layout).
+    var jobs: [String: [Message]] = [:]
     /// The newest note of the running turn, as the working line. Nil when the agent isn't at work.
     var live: String?
     /// The agent's reply, when it is the last thing said: only it offers next-step buttons.
@@ -41,7 +43,7 @@ struct ChatLook: Equatable, Sendable {
     static func == (a: ChatLook, b: ChatLook) -> Bool {
         a.lastId == b.lastId && a.live == b.live && a.latest == b.latest && a.openCard == b.openCard && a.lastReply == b.lastReply
             && a.underReply == b.underReply && a.runAtEnd == b.runAtEnd && a.next == b.next && a.replied == b.replied
-            && a.crew == b.crew && StateIndex.Facts.same(a.rows, b.rows) && a.stamps == b.stamps && a.heads == b.heads && a.threadable == b.threadable && a.notes == b.notes
+            && a.crew == b.crew && StateIndex.Facts.same(a.rows, b.rows) && a.stamps == b.stamps && a.heads == b.heads && a.threadable == b.threadable && a.notes == b.notes && a.jobs == b.jobs
     }
 
     /// What the screen around the list reads (ChatEnds). Changes far less often than the rows.
@@ -80,10 +82,11 @@ struct ChatLook: Equatable, Sendable {
 
     private static func laid(_ raw: [Message], busy: Bool, threadsUnder: [String: [String]]?, from before: Before?) -> ChatLook {
         if let before, let look = tail(raw, busy: busy, threadsUnder: threadsUnder, before: before) { return look }
-        let folded = ProgressNotes.layout(raw, busy: busy)
+        let reports = AppSent.layout(raw)
+        let folded = ProgressNotes.layout(reports.shown, busy: busy)
         let rows = ChatTurns.arrange(folded.shown)
-        var look = ChatLook(rows: rows, notes: folded.notes, live: busy ? folded.live : nil)
-        let lastSaid = rows.last { $0.role == "user" || $0.role == "assistant" }
+        var look = ChatLook(rows: rows, notes: folded.notes, jobs: reports.jobs, live: busy ? folded.live : nil)
+        let lastSaid = rows.last { $0.steers || $0.role == "assistant" }
         look.latest = lastSaid?.role == "assistant" ? lastSaid?.id : nil
         look.openCard = ChoiceCards.open(in: rows)
         look.lastReply = rows.last { $0.role == "assistant" }?.id
@@ -162,12 +165,13 @@ struct ChatLook: Equatable, Sendable {
         }
         for m in old[start...] {
             look.threadable.remove(m.id)
-            if m.role == "run" { look.notes[m.id] = nil }
+            if m.role == "run" { look.notes[m.id] = nil; look.jobs[m.id] = nil }
         }
         // The first row of the part laid out again always gets a time line there; whether it has one is as before.
         let stamped = before.look.stamps.contains(first.id)
         look.rows.replaceSubrange(cut..., with: end.rows)
         look.notes.merge(end.notes) { _, new in new }
+        look.jobs.merge(end.jobs) { _, new in new }
         look.stamps.formUnion(end.stamps)
         if !stamped { look.stamps.remove(first.id) }
         look.heads.formUnion(end.heads)

@@ -8,6 +8,7 @@ import { taskUnread } from '../shared/unread.js';
 import { fillReplied } from '../shared/task-sections.js';
 import { markOldProgress } from '../shared/progress.js';
 import { markOldQuiet } from '../shared/bot-threads.js';
+import { markOldReports } from '../shared/app-sent.js';
 import { pickDataDir } from './data-move.js';
 import { archiveColdTasks, compactOldRuns, deleteTaskArchive, fileOlderNotes, pruneDoneTasks, restoreArchivedTask } from './state-compact.js';
 
@@ -137,6 +138,11 @@ export class Store {
     if (!(this.data.migrated || []).includes('progress-notes')) {
       markOldProgress(this.data.messages);
       this.data.migrated = [...(this.data.migrated || []), 'progress-notes'];
+    }
+    // Background job reports used to be saved as your own messages: old chats show them as the app's too, once.
+    if (!(this.data.migrated || []).includes('job-reports')) {
+      markOldReports(this.data.messages);
+      this.data.migrated = [...(this.data.migrated || []), 'job-reports'];
     }
     // Lead turns that only started tasks under your message go quiet (shared/bot-threads.ts): old chats too, once.
     if (!(this.data.migrated || []).includes('quiet-turns')) {

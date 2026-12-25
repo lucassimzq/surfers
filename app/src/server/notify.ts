@@ -19,6 +19,7 @@
 import type { Message, Project, Snapshot, Task, TaskStatus } from '../shared/types.js';
 import { needsNow } from '../shared/task-sections.js';
 import { chooseQuestion, replyLines, replyText } from '../shared/reply-text.js';
+import { steers } from '../shared/app-sent.js';
 import { taskUnread } from '../shared/unread.js';
 import type { PushNote } from './phone-push.js';
 import { avatarOf } from '../shared/avatars.js';
@@ -87,7 +88,7 @@ export function thingsOf(data: Snapshot, doneAt: Map<string, number>): Thing[] {
   const last = new Map<string, Message>();
   for (const m of data.messages) {
     // Progress notes and quiet replies never notify: only the answer counts as the agent's last word.
-    if (m.role === 'user' || (m.role === 'assistant' && !m.progress && !m.quiet)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
+    if (steers(m) || (m.role === 'assistant' && !m.progress && !m.quiet)) last.set(m.taskId ? 't:' + m.taskId : 'p:' + m.projectId, m);
     if (m.role === 'form') {
       forms.set(m.id, m);
       if (!m.taskId && m.form?.status === 'open') {

@@ -57,7 +57,7 @@ enum Search {
         for (n, m) in snap.messages.reversed().enumerated() where out.messages.count < maxMessages {
             // A newer search took over: what this one finds is thrown away.
             if n % 512 == 0, Task.isCancelled { return out }
-            guard m.role == "user" || m.role == "assistant", !m.isProgressNote, !m.text.isEmpty, has(m.text) else { continue }
+            guard m.role == "user" || m.role == "assistant" || m.app?.words != nil, !m.isProgressNote, !m.text.isEmpty, has(m.text) else { continue }
             if let g = groups[m.groupId ?? m.projectId] {
                 // In a group: its feed or one of its threads.
                 guard let tid = m.threadId, let th = threads[tid], th.groupId == g.id else { continue }

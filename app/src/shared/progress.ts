@@ -1,4 +1,5 @@
 import type { Message, Run } from './types.js';
+import { steers } from './app-sent.js';
 
 /*
  * Progress notes (docs/decisions.md, "Progress notes"). No guessing, no AI: within one turn, an agent's text that is
@@ -128,7 +129,7 @@ export function progressLayout(msgs: Message[], busy: boolean): ProgressLayout {
   let settled = false;
   for (let i = msgs.length - 1; i >= 0 && msgs[i].at >= run.startedAt; i--) {
     const m = msgs[i];
-    if (m.role === 'user' || m.role === 'form') settled = true;
+    if (steers(m) || m.role === 'form') settled = true;
     if (settled || m.role !== 'assistant' || m.progress || !canBeNote(m.text)) continue;
     hidden.add(m.id);
     if (!live || i > msgs.indexOf(live)) live = m;

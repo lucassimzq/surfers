@@ -429,7 +429,11 @@ describe('prompt control PR 3: Run later, schedule_prompt & after_task triggers'
     await app.orch.idle();
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toBe('Check CI status');
-    expect((await api('GET', '/api/state')).queued).toHaveLength(0);
+    const after = await api('GET', '/api/state');
+    expect(after.queued).toHaveLength(0);
+    // The agent set it for itself, so it isn't something you said.
+    expect(after.messages.filter((m: any) => m.role === 'user').map((m: any) => m.text)).toEqual(['Check CI in 30 min']);
+    expect(after.messages.find((m: any) => m.app?.kind === 'followup')).toMatchObject({ role: 'system', text: 'Check CI status', app: { words: 'Check CI status', at: st.queued[0].runAt } });
   });
 
   it('triggers after_task prompts when the dependency task becomes Ready or Resolved, and parks paused if deleted', async () => {
@@ -465,7 +469,10 @@ describe('prompt control PR 3: Run later, schedule_prompt & after_task triggers'
     await app.orch.idle();
     expect(leadPrompts).toHaveLength(1);
     expect(leadPrompts[0]).toContain('Start billing migration');
-    expect((await api('GET', '/api/state')).queued).toHaveLength(0);
+    const fired = await api('GET', '/api/state');
+    expect(fired.queued).toHaveLength(0);
+    // You scheduled it: still your message, with what it waited for.
+    expect(fired.messages.find((m: any) => m.text === 'Start billing migration')).toMatchObject({ role: 'user', scheduled: { after: 'Auth refactor' } });
 
     // Phone routes include POST /api/projects/:id/queued and /api/tasks/:id/queued.
     const has = (method: string, url: string) => PHONE_ROUTES.some(([m, re]) => m === method && re.test(url));
@@ -513,10 +520,75 @@ describe('prompt control PR 4: app-managed Background Jobs with auto report-back
 
     const st = await api('GET', '/api/state');
     const msgs = st.messages.filter((m: any) => m.taskId === t.id);
-    expect(msgs.some((m: any) => m.role === 'system' && m.text.includes('Background job finished: Test suite · passed'))).toBe(true);
+    // The chat gets one line that is the app's, in the activity row of the turn it started. Never your bubble.
+    const report = msgs.filter((m: any) => m.app?.kind === 'job');
+    expect(report).toHaveLength(1);
+    expect(report[0]).toMatchObject({ role: 'system', text: 'Test suite passed after 1s.', app: { job: { id: jobId, label: 'Test suite', state: 'passed' } } });
+    expect(report[0].app.job.tail).toContain('all 42 tests passed');
+    expect(msgs.find((m: any) => m.id === report[0].app.job.runId)?.role).toBe('run');
+    expect(msgs.some((m: any) => m.role === 'user')).toBe(false);
+    expect((await api('GET', `/api/jobs/${jobId}/log?full=1`)).text).toContain('step 1 ok');
     const logRes = await api('GET', `/api/jobs/${jobId}/log`);
     expect(logRes.job.status).toBe('done');
     expect(logRes.text).toContain('all 42 tests passed');
+  });
+
+  it('tells a busy agent when its turn ends, in full, and never as your message or in your queue', async () => {
+    const p = await api('POST', '/api/projects', { name: 'P', folders: [repo(path.join(tmp, 'app'))] });
+    const prompts: string[] = [];
+    let midway: any;
+    engine.script = async (req) => {
+      prompts.push(req.prompt);
+      if (prompts.length === 1) {
+        const run = req.tools.find((x) => x.name === 'run_background')!;
+        await run.run({ command: 'echo nope && exit 2', label: 'Full check' });
+        await run.run({ command: 'echo fine', label: 'Lint' });
+        for (let i = 0; i < 80 && (app.store.data.queued || []).length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+        midway = await api('GET', '/api/state');
+        req.onText('Both are running.');
+        return { sessionId: 's1' };
+      }
+      await req.tools.find((x) => x.name === 'finish')!.run({ summary: 'Done.' });
+      return { sessionId: 's1' };
+    };
+    const t = await app.orch.startTask(app.store.project(p.id), { title: 'Check', brief: 'Run the checks' });
+    for (let i = 0; i < 160 && prompts.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    await app.orch.idle();
+
+    // Waiting its turn, it is a plain line even for a phone that lists the whole queue.
+    expect(midway.queued.map((q: any) => q.text).sort()).toEqual(['Full check failed after 1s.', 'Lint passed after 1s.']);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('[Background job "Full check" (job_');
+    expect(prompts[1]).toContain('failed (exit 2)');
+    expect(prompts[1]).toContain('Carry on from here.');
+    const msgs = (await api('GET', '/api/state')).messages.filter((m: any) => m.taskId === t.id);
+    expect(msgs.some((m: any) => m.role === 'user')).toBe(false);
+    const reports = msgs.filter((m: any) => m.app?.job);
+    expect(reports).toHaveLength(2);
+    expect(new Set(reports.map((m: any) => m.app.job.runId)).size).toBe(1);
+    expect(msgs.some((m: any) => m.id === reports[0].app.job.runId && m.role === 'run')).toBe(true);
+    expect(JSON.stringify(reports.map((m: any) => [m.text, m.app.job.label, m.app.job.tail]))).not.toMatch(/job_|Carry on|\/T\//);
+  });
+
+  it('a report held back by Stop shows as a line and is told with the next turn', async () => {
+    const p = await api('POST', '/api/projects', { name: 'P', folders: [repo(path.join(tmp, 'app'))] });
+    const prompts: string[] = [];
+    engine.script = async (req) => {
+      prompts.push(req.prompt);
+      if (prompts.length > 1) return { sessionId: 's1' };
+      await req.tools.find((x) => x.name === 'run_background')!.run({ command: 'exit 3', label: 'Full check' });
+      await new Promise<void>((r) => req.abort.signal.addEventListener('abort', () => r()));
+      return { sessionId: 's1' };
+    };
+    const t = await app.orch.startTask(app.store.project(p.id), { title: 'Check', brief: 'Run the checks' });
+    for (let i = 0; i < 80 && !(app.store.data.queued || []).length; i++) await new Promise((r) => setTimeout(r, 50));
+    app.orch.stopTask(t.id);
+    await app.orch.idle();
+    expect(app.store.data.queued || []).toHaveLength(0);
+    expect(app.store.data.messages.find((m) => m.taskId === t.id && m.app?.job)?.text).toBe('Full check failed after 1s.');
+    app.orch.sendTask(t.id, 'Carry on');
+    await app.orch.idle();
+    expect(prompts[1]).toContain('[Background job "Full check"');
   });
 
   it('lets the user stop a running background job via API and exposes job routes to phones', async () => {
@@ -546,6 +618,7 @@ describe('prompt control PR 4: app-managed Background Jobs with auto report-back
       if (app.orch.jobs.get(jobId)?.status === 'stopped') break;
     }
     expect(app.orch.jobs.get(jobId)?.status).toBe('stopped');
+    expect(app.store.data.messages.find((m) => m.app?.job?.id === jobId)).toMatchObject({ role: 'system', app: { job: { state: 'stopped', byYou: true } } });
 
     const has = (method: string, url: string) => PHONE_ROUTES.some(([m, re]) => m === method && re.test(url));
     expect(has('GET', '/api/jobs/job_123/log')).toBe(true);

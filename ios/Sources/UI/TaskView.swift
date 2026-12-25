@@ -40,6 +40,11 @@ struct TaskView: View {
         }
     }
 
+    private func waitsOnJobs(_ task: AgentTask) -> Bool {
+        guard task.status == "working", !task.busy, task.question == nil, task.appStep == nil else { return false }
+        return store.jobs(of: task.id).contains { $0.status == "running" }
+    }
+
     private func content(_ task: AgentTask) -> some View {
         let _ = Redraws.note("TaskView")
         // The list reads the chat's rows itself (ChatLook, laid out off the main thread); the screen reads only what it
@@ -52,6 +57,8 @@ struct TaskView: View {
         let next = ends?.next ?? NextCard.Place(replyId: nil, answered: false)
         // Only while they can be tapped: gone once you write or it works again.
         let steps = task.takesSteps && !next.answered ? NextStep.live(task.nextSteps ?? [], prs: store.live.prs.filter { $0.taskId == task.id }) : []
+        // Resting until its background jobs end: the end of the chat says so, and the job pill steps aside.
+        let waiting = waitsOnJobs(task)
         return MessageList(
             look: nil,
             chat: "t:" + id,
@@ -73,7 +80,7 @@ struct TaskView: View {
             onPick: { pick, id in
                 store.tap(store.taskTap(task, pick, key: TapKey.pick(id)))
             },
-            footer: showReport ? AnyView(report(task)) : nil,
+            footer: waiting ? AnyView(WaitingOnJobs(taskId: task.id)) : showReport ? AnyView(report(task)) : nil,
             header: AnyView(VStack(alignment: .leading, spacing: 14) {
                 // The whole title: the pill in the bar only has room for its start.
                 Text(task.title)
@@ -149,7 +156,7 @@ struct TaskView: View {
                         .accessibilityElement(children: .combine)
                     }
                     if !keyboard {
-                        JobsPill(taskId: task.id)
+                        if !waiting { JobsPill(taskId: task.id) }
                         PrsPill(task: task)
                     }
                     QueueTray(projectId: task.projectId, taskId: task.id, busy: task.busy || task.status == "working", collapsed: keyboard)

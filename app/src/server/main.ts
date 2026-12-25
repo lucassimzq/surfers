@@ -1398,7 +1398,7 @@ export async function startApp(opts: AppOptions = {}) {
     // Reply in thread / Move to a thread on a message in a bot's chat: the task working on it, new or already there.
     ['POST', /^\/api\/messages\/([\w-]+)\/thread$/, async (m) => orch.threadFrom(m[1])],
     // App-managed background jobs: inspect full tail log or stop a running job.
-    ['GET', /^\/api\/jobs\/([\w-]+)\/log$/, async (m, _b, url) => orch.jobs.readLog(m[1], Number(url.searchParams.get('lines') || 120))],
+    ['GET', /^\/api\/jobs\/([\w-]+)\/log$/, async (m, _b, url) => orch.jobLog(m[1], Number(url.searchParams.get('lines') || 120), url.searchParams.get('full') === '1')],
     ['POST', /^\/api\/jobs\/([\w-]+)\/stop$/, async (m) => orch.jobs.stop(m[1])],
     // Right-click menus: stop, delete and "Show in Finder" for projects, bots and tasks.
     ['POST', /^\/api\/tasks\/([\w-]+)\/stop$/, async (m) => orch.stopTask(m[1])],

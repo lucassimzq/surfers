@@ -1,3 +1,4 @@
+import { isSaid } from '../shared/app-sent';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
 import type { AgentId, Group as GroupChat, Message, Project } from '../shared/types';
@@ -270,7 +271,7 @@ function findThings(ctx: Ctx, words: string[], onOpen: (p: Project, at?: OpenAt)
   let n = 0;
   for (let i = messages.length - 1; i >= 0 && n < MAX_MESSAGES; i--) {
     const m = messages[i];
-    if ((m.role !== 'user' && m.role !== 'assistant') || !m.text || !has(m.text)) continue;
+    if (!isSaid(m) || !m.text || !has(m.text)) continue;
     const p = byId.get(m.projectId);
     if (!p) continue;
     const t = m.taskId ? taskById.get(m.taskId) : undefined;
