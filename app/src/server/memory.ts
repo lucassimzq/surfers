@@ -20,6 +20,15 @@ export function noteKey(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, ' ').replace(/[.!\s]+$/, '');
 }
 
+/** The words of a note, each once, "tests" and "test" as one. */
+const wordsOf = (text: string) => new Set(text.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter((w) => w.length > 1).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w)));
+
+/**
+ * How much of an older note a new one must say to count as the same fact again (MemoryLibrary.saidBefore). Tried on a
+ * real library of 884 notes, of which one file had said two facts 35 times: from here up, every pair was a repeat.
+ */
+const SAID_AGAIN = 0.65;
+
 /** "shared:git/rules.md" or "shared/git/rules.md" names a shared file; anything else, the project's (or shared, if only there). */
 function splitRef(ref: unknown, library?: unknown): { path: string | null; shared?: boolean } {
   let raw = String(ref ?? '').trim();
@@ -81,6 +90,25 @@ export class MemoryLibrary {
   same(projectId: string, text: string): Note | undefined {
     const key = noteKey(text);
     return this.data().notes.find((n) => (n.projectId === projectId || n.projectId === SHARED_MEMORY) && noteKey(n.text) === key);
+  }
+
+  /**
+   * The note in a file that these words say again: most of its own words are in them, a rare one (a test's name) counting
+   * for more than one that is in every note. Very short notes are left out: their few words turn up by chance.
+   */
+  saidBefore(file: MemoryFile, text: string, except?: string): Note | undefined {
+    const all = this.data().notes.filter((n) => n.projectId === file.projectId && n.id !== except).map((n) => ({ n, words: wordsOf(n.text) }));
+    const seen = new Map<string, number>();
+    for (const { words } of all) for (const w of words) seen.set(w, (seen.get(w) || 0) + 1);
+    const weight = (words: Iterable<string>) => [...words].reduce((sum, w) => sum + Math.log((all.length + 1) / ((seen.get(w) || 0) + 1)) + 0.1, 0);
+    const now = wordsOf(text);
+    let best: { n: Note; share: number } | undefined;
+    for (const { n, words } of all) {
+      if (n.fileId !== file.id || words.size < 8) continue;
+      const share = weight([...words].filter((w) => now.has(w))) / weight(words);
+      if (share >= SAID_AGAIN && share > (best?.share ?? 0)) best = { n, share };
+    }
+    return best?.n;
   }
 
   /** A note this project may change: one of its own, or one in the shared library. Ids may come in brackets. */
@@ -294,8 +322,13 @@ export class MemoryLibrary {
     return { ok, missing };
   }
 
-  /** Saves a note into the file at path (making the file when summary is given), or, without a path, among the older notes. */
-  save(p: Project, a: { text: string; path?: string; library?: string; summary?: string; title?: string; source: string; unseen?: boolean }): { note: Note; file?: MemoryFile; made?: boolean } {
+  /**
+   * Saves a note into the file at path (making the file when summary is given), or, without a path, among the older notes.
+   * `fold`: these are a finished task's notes, saved without anyone looking. One that says an older note of its file again
+   * takes its place (Memory shows the old words for a day), so a file doesn't grow by the same fact with every task.
+   * Never in place of your own words, or of a note about what you decided.
+   */
+  save(p: Project, a: { text: string; path?: string; library?: string; summary?: string; title?: string; source: string; unseen?: boolean; fold?: boolean }): { note: Note; file?: MemoryFile; made?: boolean } {
     const text = a.text.trim();
     const d = this.data();
     if (!a.path) {
@@ -313,8 +346,14 @@ export class MemoryLibrary {
       file = this.createFile(p.id, { path: r.path, shared: r.shared, summary: a.summary, title: a.title });
       made = true;
     }
-    const note: Note = { id: newId('n'), projectId: file.projectId, fileId: file.id, text, source: a.source, status: 'kept', at: Date.now(), ...(a.unseen ? { unseen: true } : {}) };
-    d.notes.push(note);
+    const old = a.fold && !made ? this.saidBefore(file, text) : undefined;
+    const yours = !!old && (old.source === 'From you' || /^From chat\b/.test(old.source) || /\bowner\b/i.test(old.text));
+    let note: Note;
+    if (old && !yours) note = Object.assign(old, { text, was: old.text, changedAt: Date.now(), source: a.source, ...(a.unseen ? { unseen: true } : {}) });
+    else {
+      note = { id: newId('n'), projectId: file.projectId, fileId: file.id, text, source: a.source, status: 'kept', at: Date.now(), ...(a.unseen ? { unseen: true } : {}) };
+      d.notes.push(note);
+    }
     if (a.unseen) file.unseen = true;
     file.updatedAt = Date.now();
     this.changed();
@@ -410,7 +449,8 @@ export class MemoryLibrary {
           const { note, file, made } = this.save(p, { text, path: a.path, library: a.library, summary: a.summary, source: source(false), unseen: true });
           if (note.projectId === SHARED_MEMORY) note.source = source(true);
           line({ kind: 'saved', noteId: note.id, text, ...where(file), ...(made && file ? { newFile: file.id } : {}) });
-          return `Saved to memory${file ? ` (${fileRef(file)}${made ? ', a new file' : ''})` : ''}: "${text}" (id ${note.id}). The owner sees it in the chat and can edit or undo it.`;
+          const near = file && this.saidBefore(file, text, note.id);
+          return `Saved to memory${file ? ` (${fileRef(file)}${made ? ', a new file' : ''})` : ''}: "${text}" (id ${note.id}). The owner sees it in the chat and can edit or undo it.${near ? ` That file already had a close one: [${near.id}] "${near.text}". If yours says the same or corrects it, forget the older one.` : ''}`;
         },
       },
       {

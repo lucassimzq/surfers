@@ -519,6 +519,8 @@ struct AgentTask: Decodable, Identifiable, Hashable {
     @Lenient var handedFrom: String? = nil
     /// A routine run that finished with nothing new: it never speaks up on its own (CrewChat digest). Missing on older Macs.
     @Lenient var quiet: Bool? = nil
+    /// Resolved long ago: the Mac keeps its chat in a file, so it comes without one until you open it (AppStore.opened).
+    @Lenient var archived: Bool? = nil
 
     /// No repo, nothing changed, or it only made something to look at: nothing to merge, you check it in its own thread. Same rule as the Mac.
     var reviewsInThread: Bool { (worktrees ?? []).isEmpty || hasChanges == false }

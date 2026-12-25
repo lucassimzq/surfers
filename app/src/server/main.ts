@@ -238,7 +238,15 @@ export async function startApp(opts: AppOptions = {}) {
   // The app's own GitHub sign-in is gone (gh's is used): forget any token it saved.
   void Promise.all((['github', 'github-refresh', 'github-expires'] as const).map((n) => secrets.remove(n))).catch(() => undefined);
   // Deferred: in the background; tests (not deferred): at once, as before.
-  chore(() => (opts.deferChores ? void orch.sweepScratchLater() : orch.sweepScratch()));
+  chore(() => (opts.deferChores ? void orch.sweepDisk() : orch.sweepScratch()));
+  // And once a day. By the clock, looked at every hour: a timer of a day stands still while the Mac sleeps.
+  let tidied = Date.now();
+  const tidyTimer = setInterval(() => {
+    if (Date.now() - tidied < 86400_000) return;
+    tidied = Date.now();
+    void orch.tidyDaily().catch((e) => console.error('[daily clean-up]', e));
+  }, 3600_000);
+  tidyTimer.unref();
   const localModels = new LocalModels(dataDir, { fx, fake: engine.kind === 'fake' });
   const makers = new ImageMakers(dataDir, localModels, openai, fx, engine.kind === 'fake');
   orch.makers = makers;
@@ -2109,6 +2117,7 @@ export async function startApp(opts: AppOptions = {}) {
     keepAwake.stop();
     clearInterval(heartbeat);
     clearInterval(waitTimer);
+    clearInterval(tidyTimer);
     clearInterval(egoTimer);
     clearInterval(modelsTimer);
     orch.stop();

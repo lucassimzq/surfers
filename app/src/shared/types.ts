@@ -326,7 +326,7 @@ export interface CopySetup {
   output?: string;
   /** Still running. */
   running?: boolean;
-  /** Set up without running the command: node_modules was cloned from your folder, whose lock file is the same (worktree-setup.ts). */
+  /** Set up without running the command: node_modules was cloned from your folder, or from an earlier task copy, whose lock file is the same (worktree-setup.ts). */
   cloned?: boolean;
 }
 
