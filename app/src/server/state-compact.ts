@@ -76,7 +76,8 @@ export function archiveColdTasks(dir: string, data: Snapshot, now = Date.now(), 
   const eligible = new Map<string, (typeof data.tasks)[number]>();
   for (const t of data.tasks) {
     if (t.status !== 'done' || t.archived || t.threadId) continue;
-    const at = t.settled?.at || t.updatedAt || t.createdAt || 0;
+    // Opened lately counts too: one you came back to keeps its chat here for another two weeks.
+    const at = Math.max(t.settled?.at || t.updatedAt || t.createdAt || 0, t.seenAt || 0);
     if (at >= cutoff) continue;
     eligible.set(t.id, t);
   }

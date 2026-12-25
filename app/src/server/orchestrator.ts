@@ -19,6 +19,8 @@ import type { Engine, Permission, PreCheck, ToolSpec, TurnRequest, TurnResult } 
 import type { Recorder } from './recorder.js';
 import type { PlanUsageWatch } from './plan-usage.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
+import { isTooOldError } from '../shared/updates.js';
+import type { UpdateCenter } from './updates.js';
 import { checkCommand, riskOf, scratchOnly, type TaskPaths } from './safe-commands.js';
 import { privacyQuestion, privacyRefusal, toolHit, type PrivacyHit, type PrivacyScope } from './mac-privacy.js';
 import { Scratch } from './scratch.js';
@@ -34,7 +36,7 @@ import os from 'node:os';
 import { isWin, linkDir, realPath, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
 import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, folderMB, folderState, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
-import { cloneMatchingDirs, cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, runSetup } from './worktree-setup.js';
+import { cloneKeptInstall, cloneMatchingDirs, cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, keepInstall, keptRoot, runSetup, tidyKept } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.js';
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
@@ -228,6 +230,9 @@ export class Orchestrator {
   agents?: MainAgents;
   /** Plan limits for the AIs that report them (Claude Code, Codex). Set by main; tests may leave it out. */
   usage?: PlanUsageWatch;
+  /** Updates of the AIs' programs: turns wait while one is replaced, and work an old one refused carries on after (updates.ts). */
+  updates?: Pick<UpdateCenter, 'ready' | 'turned' | 'needed'>;
+  private turnsOn = new Map<AgentId, number>();
   /** Watchdog thresholds (ms) and transient-error retry backoff delays. Overridable in tests. */
   /** The gh CLI: the app's only way to GitHub (pull requests, merging, checks). Set by main. */
   gh?: GhRun;
@@ -619,6 +624,23 @@ export class Orchestrator {
     const leads = this.data.projects.filter((p) => p.leadBusy).map((p) => p.id);
     const jobs = this.jobs.list().filter((j) => j.status === 'running').length;
     return { count: tasks.length + leads.length + jobs, tasks, leads, jobs };
+  }
+
+  /** Turns running on one AI's program now, of any kind (a chat, a task, a thread, a crew question). */
+  turnsOf(agent: AgentId): number {
+    return this.turnsOn.get(agent) || 0;
+  }
+
+  /** The AI's program was too old and is updated now: what stopped on it goes on by itself. */
+  programUpdated(agent: AgentId) {
+    for (const t of this.data.tasks) if (t.question?.update === agent) this.answer(t.id, t.question.id, 'Retry');
+    for (const m of this.data.messages.filter((x) => !x.taskId && x.blocked?.update && x.blocked.agent === agent)) this.retryWaiting(m.projectId);
+  }
+
+  /** Did this turn fail because the AI's program is too old, with an update Surfers can install? The words for its card. */
+  private async tooOld(agent: AgentId, error: string | undefined): Promise<string | undefined> {
+    if (!isTooOldError(error) || !(await this.updates?.needed(agent).catch(() => false))) return undefined;
+    return `${AGENTS[agent].program} needs an update. This carries on by itself after it.`;
   }
 
   /**
@@ -1372,12 +1394,13 @@ export class Orchestrator {
       }
       this.block(p, { agent, why: 'limit', resetAt: limit.resetAt || this.usage?.limited(agent) });
     } else if (res.error && !halted) {
+      const old = await this.tooOld(agent, res.error);
       // Turn failed: keep the message so Try again or switching to another AI resends it cleanly.
       const last = [...this.data.messages].reverse().find((m) => m.projectId === p.id && !m.taskId && (m.role === 'user' || m.app));
       if (last && !handoff) {
         last.waiting = true;
         last.delivery = 'queued';
-        this.block(p, { agent, why: 'error', error: res.error });
+        this.block(p, { agent, why: 'error', error: old || res.error, ...(old ? { update: true } : {}) });
       } else {
         this.addMessage({ projectId: p.id, role: 'system', text: res.error });
       }
@@ -1923,21 +1946,24 @@ export class Orchestrator {
           t.line = 'Setting up its copy: ' + command;
           this.store.changed({ tasks: [t.id] });
           // npm ci with your folder's lock and a node_modules that matches it: cloned instead (copy-on-write, under a second).
-          const cloned = await cloneNodeModules(w.folderPath, w.path, command).catch(() => null);
+          // Your folder is behind the copy (or its node_modules is): an earlier copy with these lock files had the same install.
+          const kept = keptRoot(this.store.dir, w.folderPath);
+          const cloned = (await cloneNodeModules(w.folderPath, w.path, command).catch(() => null)) || (await cloneKeptInstall(kept, w.path, command).catch(() => null));
           if (cloned) {
+            // A setup that went fine says nothing in the job's talk (owner, 2026-12-21: technical noise); its entry keeps the record.
             Object.assign(entry, { running: false, ok: true, seconds: Math.round(cloned.seconds), cloned: true });
-            this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `Set up ${w.folderName} without running ${command}: copied node_modules from your folder, whose lock file is the same (${cloned.seconds} s)` });
             return;
           }
           // Multi-folder repos: clone whichever sibling folders match and only run npm ci in the rest.
           const partial = await cloneMatchingDirs(w.folderPath, w.path, command).catch(() => null);
           const runCmd = partial ? partial.remainingCommand : command;
           if (!runCmd && partial) {
-            // A setup that went fine says nothing in the job's talk (owner, 2026-12-21: technical noise); its entry keeps the record.
             Object.assign(entry, { running: false, ok: true, seconds: Math.round(partial.seconds), cloned: true });
             return;
           }
           const r = await runSetup(runCmd, w.path, abort.signal);
+          // Kept for the next copy with the same lock files, before this task's agent touches anything.
+          if (r.ok && (await keepInstall(kept, w.path, command).catch(() => false))) void this.loosely(tidyKept(this.store.dir)).catch(() => undefined);
           Object.assign(entry, { running: false, ok: r.ok, seconds: r.seconds, ...(r.output ? { output: r.output } : {}) });
           if (!r.ok) this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: `The setup command failed in ${w.folderName}: ${runCmd}. The task was told.` });
         }),
@@ -1985,9 +2011,16 @@ export class Orchestrator {
     this.scratch.sweep(this.data.tasks);
   }
 
-  /** sweepScratch without holding up the server: the folders are removed in the background. */
-  sweepScratchLater(): Promise<string[]> {
-    return this.scratch.sweepLater(() => this.data.tasks);
+  /** What piles up on disk goes, in the background: scratch folders (see sweepScratch), and kept installs nothing uses. */
+  async sweepDisk(): Promise<void> {
+    await this.scratch.sweepLater(() => this.data.tasks);
+    await tidyKept(this.store.dir);
+  }
+
+  /** Once a day, what every start does too: the server runs for weeks. Old history leaves the state (Store.tidy), and the disk is swept. */
+  tidyDaily(): Promise<void> {
+    if (this.store.tidy()) this.store.changed();
+    return this.loosely(this.sweepDisk());
   }
 
   /** The first pull request check, when start-up left it for later (startPolling(false)). */
@@ -2258,7 +2291,8 @@ export class Orchestrator {
       this.setQuestion(t, { kind: 'error', signIn: agent, text: signInLine(AGENTS[agent].label, via).replace(/ to carry on\.$/, ', and it carries on from here.'), options: ['Continue'] });
       p.pending.push(`Task "${t.title}" (${t.id}) stopped: its ${AGENTS[agent].label} sign-in expired.`);
     } else if (res.error) {
-      this.setQuestion(t, { kind: 'error', text: res.error, options: ['Retry'] });
+      const old = await this.tooOld(agent, res.error);
+      this.setQuestion(t, { kind: 'error', text: old || res.error, options: ['Retry'], ...(old ? { update: agent } : {}) });
       p.pending.push(`Task "${t.title}" (${t.id}) stopped: ${res.error}`);
     } else if (lost) {
       this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'system', text: 'Its reply had no options to pick from, so the app asked it to send them.' });
@@ -2661,7 +2695,7 @@ export class Orchestrator {
             .array(z.object({ text: z.string().describe('One short plain sentence'), path: z.string().optional().describe('Memory file path from index, e.g. git/rules.md') }))
             .max(3)
             .optional()
-            .describe('Up to 3 lasting project facts for future tasks'),
+            .describe('Up to 3 lasting project facts for future tasks, not ones memory already has'),
           incomplete: z.string().optional().describe('If something failed or is missing: one plain sentence'),
           ...(t.worktrees.length
             ? {
@@ -3073,7 +3107,7 @@ export class Orchestrator {
       if (this.memory.same(t.projectId, n.text)) continue;
       const path = cleanPath(n.path) || undefined;
       try {
-        this.memory.save(p, { text: n.text, path, summary: path ? titleFromPath(path) : undefined, source: 'From ' + t.title + ', ' + day(), unseen: true });
+        this.memory.save(p, { text: n.text, path, summary: path ? titleFromPath(path) : undefined, source: 'From ' + t.title + ', ' + day(), unseen: true, fold: true });
       } catch {
         this.memory.save(p, { text: n.text, source: 'From ' + t.title + ', ' + day(), unseen: true });
       }
@@ -3890,7 +3924,7 @@ export class Orchestrator {
       }
     }
     w.merged = true;
-    if (!w.removed) await removeWorktree(w.folderPath, w.path);
+    if (!w.removed) await this.dropCopy(t, w);
     this.unlinkCopy(t, w);
     if (!p.keepMergedBranches) await deleteMergedBranchIn(w.folderPath, branch, w.baseBranch);
     this.store.changed();
@@ -4174,7 +4208,7 @@ export class Orchestrator {
         if (!w.inPlace && !w.merged && !w.removed) {
           await saveWork(w, t.title, () => this.whoOf(t.projectId)).catch((e) => console.error('[remove anyway]', t.id, e));
           w.branch = (await headBranch(w.path)) || w.branch || t.branch;
-          await removeWorktree(w.folderPath, w.path);
+          await this.dropCopy(t, w);
           saved.push(`${w.folderName} on branch ${w.branch}`);
         }
         this.unlinkCopy(t, w);
@@ -4409,8 +4443,9 @@ export class Orchestrator {
   /** finished: it became Done by finishing, with nothing to merge. */
   private markDone(t: Task, how: string, finished = false, quiet = false) {
     void this.loosely(this.removeCopies(t).then(() => this.store.changed()));
-    // Its temporary files go too, once a turn that is still ending has ended. Reopened, it gets a fresh scratch folder.
-    void (this.chains.get('task:' + t.id) || Promise.resolve()).then(() => t.status === 'done' && this.removeScratch(t));
+    // Its temporary files go too, once a turn that is still ending has ended, and the programs it left running among
+    // them. Reopened, it gets a fresh scratch folder.
+    void this.loosely((this.chains.get('task:' + t.id) || Promise.resolve()).then(() => this.removeScratch(t, () => t.status === 'done')));
     t.status = 'done';
     delete t.reopenedAt;
     delete t.settled;
@@ -4451,7 +4486,7 @@ export class Orchestrator {
     for (const w of t.worktrees.filter((x) => !x.merged && !x.removed && !x.inPlace)) {
       await saveWork(w, t.title, () => this.whoOf(t.projectId));
       w.branch = (await headBranch(w.path)) || w.branch || t.branch;
-      await removeWorktree(w.folderPath, w.path);
+      await this.dropCopy(t, w);
       w.removed = true;
       this.unlinkCopy(t, w);
       if (p && !p.keepMergedBranches) await deleteMergedBranchIn(w.folderPath, w.branch, w.baseBranch);
@@ -4462,12 +4497,14 @@ export class Orchestrator {
     for (const o of this.tasksOf(t.projectId)) if (o.overlaps && !o.overlaps.length) delete o.overlaps;
   }
 
-  private removeScratch(t: Task) {
-    try {
-      this.scratch.remove(t.id);
-    } catch (e) {
-      console.error('[scratch]', t.id, e);
-    }
+  private async removeScratch(t: Task, still?: () => boolean): Promise<void> {
+    await this.scratch.remove(t.id, still).catch((e) => console.error('[scratch]', t.id, e));
+  }
+
+  /** Removes a copy. The task's agent may still be open for the next message, with this copy as its folder: it stops first. */
+  private async dropCopy(t: Task, w: Worktree) {
+    if (t.sessionId) this.engine.release?.(t.sessionId);
+    await removeWorktree(w.folderPath, w.path);
   }
 
   /** The task folder's entry that pointed at a removed copy. */
@@ -4878,6 +4915,7 @@ export class Orchestrator {
         const agent: AgentId = p.agent || 'claude';
         const res = await this.engine.run({
           role: 'lead',
+          oneOff: true,
           agent,
           agentKey: await this.agents?.key(agent),
           prompt: this.memory.sortPrompt(p),
@@ -5281,6 +5319,7 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     try {
       const res = await this.runEngine({ projectId: p.id }, {
         role: 'lead',
+        oneOff: true,
         agent,
         agentKey: await this.agents?.key(agent),
         prompt: `[question from ${from.name}] ${ask}`,
@@ -5386,11 +5425,12 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
     this.jobs.stopForTask(t.id);
     if (this.running(t)) this.halt(t.id, 'deleted');
     await this.chains.get('task:' + t.id);
+    if (t.sessionId) this.engine.release?.(t.sessionId);
     for (const w of t.worktrees.filter((x) => !x.merged && !x.removed && !x.inPlace)) await removeWorktree(w.folderPath, w.path);
     // The task folder's entries point at copies or your folders: take the links away before the folder goes.
     for (const w of t.worktrees) this.unlinkCopy(t, w);
     this.removeDir(t.dir);
-    this.removeScratch(t);
+    void this.loosely(this.removeScratch(t));
     for (const o of this.tasksOf(t.projectId)) {
       if (o.overlaps) o.overlaps = o.overlaps.filter((x) => x.taskId !== t.id);
       if (o.overlaps && !o.overlaps.length) delete o.overlaps;
@@ -5757,6 +5797,18 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
    */
   private async runEngine(where: { projectId: string; taskId?: string }, req: TurnRequest): Promise<TurnResult> {
     const agent: AgentId = req.agent || 'claude';
+    await this.updates?.ready(agent);
+    this.turnsOn.set(agent, this.turnsOf(agent) + 1);
+    this.updates?.turned(agent);
+    try {
+      return await this.runOn(agent, where, req);
+    } finally {
+      this.turnsOn.set(agent, this.turnsOf(agent) - 1);
+      this.updates?.turned(agent);
+    }
+  }
+
+  private async runOn(agent: AgentId, where: { projectId: string; taskId?: string }, req: TurnRequest): Promise<TurnResult> {
     // A model the AI dropped since the last turn: carry on with its default (fitModel says so in the chat).
     if (req.model) req = { ...req, model: this.fitModel(where) ?? req.model };
     const res = await this.runLimited(where, req);

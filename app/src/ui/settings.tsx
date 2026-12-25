@@ -7,7 +7,9 @@ import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
-import { AccountsSection, ClaudeCodeUpdate } from './dialogs';
+import { AccountsSection } from './dialogs';
+import { SavedSwitch } from './saved-switch';
+import { ToolUpdates } from './update-card';
 import { ImageMakersSettings } from './image-makers';
 import { UsageSettings } from './usage-settings';
 import { ComputersSettings } from './computers';
@@ -111,9 +113,9 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
                   <div className="gcap"><span>About</span></div>
                   <AboutSettings ctx={ctx} />
                   <DaemonUpdateNotice ctx={ctx} />
-                  <ClaudeCodeUpdate ctx={ctx} />
                 </div>
               )}
+              {!remote && <ToolUpdates ctx={ctx} />}
             </Page>
           )}
           {activeTab === 'models' && (
@@ -209,30 +211,6 @@ const NOTIFY: { id: keyof NotifyPrefs; label: string; note: string }[] = [
   { id: 'ready', label: 'Ready', note: 'A task finished and is ready to look at' },
   { id: 'done', label: 'Replies and Resolved', note: 'A crew member replied, or a task was resolved' },
 ];
-
-/**
- * A switch for a setting kept on the server: it moves the moment you press it, and goes back if the save failed
- * (ctx.run has said why). Your press shows until the app's state has the same answer.
- */
-function SavedSwitch({ on, label, onSet }: { on: boolean; label: string; onSet: (v: boolean) => Promise<boolean> }) {
-  const [want, setWant] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (want === on) setWant(null);
-  }, [on, want]);
-  return (
-    <input
-      type="checkbox"
-      className="cm-switch"
-      aria-label={label}
-      checked={want ?? on}
-      onChange={(e) => {
-        const v = e.target.checked;
-        setWant(v);
-        void onSet(v).then((ok) => !ok && setWant(null));
-      }}
-    />
-  );
-}
 
 /** Appearance (kept on this computer) and which things notify (kept with the app's settings, so the phone follows). */
 function GeneralSettings({ ctx }: { ctx: Ctx }) {

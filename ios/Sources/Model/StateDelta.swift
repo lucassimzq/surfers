@@ -64,9 +64,12 @@ struct StateDeltaResponse: Decodable {
     /// Present only when `sideOrder` changed (`hasSideOrder == true`).
     var hasSideOrder = false
     var sideOrder: [String]?
+    /// Present only when the update card changed (`hasUpdateCard == true`); null means it went away.
+    var hasUpdateCard = false
+    var updateCard: UpdateCard?
 
     enum CodingKeys: String, CodingKey {
-        case full, cursor, unchanged, state, collections, settings, usage, sideOrder
+        case full, cursor, unchanged, state, collections, settings, usage, sideOrder, updateCard
     }
 
     init(from decoder: Decoder) throws {
@@ -87,6 +90,10 @@ struct StateDeltaResponse: Decodable {
         if c.contains(.sideOrder) {
             hasSideOrder = true
             sideOrder = try? c.decodeIfPresent([String].self, forKey: .sideOrder)
+        }
+        if c.contains(.updateCard) {
+            hasUpdateCard = true
+            updateCard = try? c.decodeIfPresent(UpdateCard.self, forKey: .updateCard)
         }
     }
 }
@@ -161,6 +168,9 @@ extension Snapshot {
         }
         if delta.hasSideOrder {
             sideOrder = delta.sideOrder
+        }
+        if delta.hasUpdateCard {
+            updateCard = delta.updateCard
         }
     }
 

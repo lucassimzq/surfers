@@ -968,6 +968,12 @@ export class MainAgents {
     return got;
   }
 
+  /** Why the AI's program couldn't list its models last time, unless that was its sign-in or it just didn't answer. */
+  modelsBroke(a: AgentId): string | undefined {
+    const e = this.failed.get(a);
+    return e && this.via.get(a) && !this.authStopped.has(a) && !isNoAnswer(e) ? e : undefined;
+  }
+
   /** The Claude Code version Claude's list came from. */
   get claudeModelsVersion(): string | undefined {
     return this.models.get('claude')?.version;

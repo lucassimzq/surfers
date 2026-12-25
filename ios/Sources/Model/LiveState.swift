@@ -22,6 +22,8 @@ final class LiveState {
     private(set) var jobs: [BackgroundJob] = []
     private(set) var groups: [ChatGroup] = []
     private(set) var threads: [GroupThread] = []
+    /// What there is to update on the Mac, if anything.
+    private(set) var updateCard: UpdateCard?
     /// Goes up on every update, whatever changed. Only for AppStore.everything.
     private(set) var rev = 0
 
@@ -40,6 +42,7 @@ final class LiveState {
         if jobs != s.jobs { jobs = s.jobs }
         if groups != s.groups { groups = s.groups }
         if threads != s.threads { threads = s.threads }
+        if updateCard != s.updateCard { updateCard = s.updateCard }
         rev += 1
     }
 

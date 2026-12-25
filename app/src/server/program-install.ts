@@ -102,7 +102,7 @@ export class ProgramInstalls {
 
   constructor(
     dataDir: string,
-    private o: { fx?: typeof fetch; run?: ScriptRunner; fake?: boolean; node?: string; nodeVersion?: string; find?: (a: Installable) => Promise<string | undefined>; arch?: string; os?: string; onChange?: (a: Installable) => void } = {},
+    private o: { fx?: typeof fetch; run?: ScriptRunner; fake?: boolean; node?: string; nodeVersion?: string; find?: (a: Installable) => Promise<string | undefined>; arch?: string; os?: string; onChange?: (a: Installable) => void; onReplace?: (a: Installable) => void } = {},
   ) {
     this.root = path.join(dataDir, 'gemini-cli');
     this.agyRoot = path.join(dataDir, 'antigravity-cli');
@@ -114,6 +114,23 @@ export class ProgramInstalls {
     try {
       fs.accessSync(p, fs.constants.X_OK);
       return p;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The versions of the app's own copies. */
+  ownAgyVersion(): string | undefined {
+    try {
+      return this.ownAgy() && fs.readFileSync(path.join(this.agyRoot, 'version'), 'utf8').trim();
+    } catch {
+      return undefined;
+    }
+  }
+
+  ownGeminiVersion(): string | undefined {
+    try {
+      return fs.readdirSync(this.root).filter((d) => /^\d/.test(d) && fs.existsSync(path.join(this.root, d, 'package', 'bundle', 'gemini.js'))).sort(byVersion).pop();
     } catch {
       return undefined;
     }
@@ -294,6 +311,8 @@ export class ProgramInstalls {
       if (!bin) throw new Error('Antigravity CLI wasn’t in the download. Google may have changed how it’s packaged; install it yourself instead.');
       fs.chmodSync(bin, 0o755);
       const dest = path.join(this.agyRoot, this.agyFile());
+      // The ones waiting for a message (kept-programs.ts) stop: they'd be the old version, and hold the file on Windows.
+      this.o.onReplace?.('antigravity');
       try {
         renameOver(bin, dest);
       } catch (e) {

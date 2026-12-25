@@ -246,6 +246,11 @@ describe('CliEngine with a stand-in claude', () => {
       await warmEngine.run(request({ sessionId: 'sess-b', prompt: 'b', env: { FAKE_MULTI: '1' } }));
       await warmEngine.run(request({ sessionId: 'sess-c', prompt: 'c', env: { FAKE_MULTI: '1' } }));
       expect(warmEngine.poolSize).toBe(2);
+      warmEngine.release('sess-c');
+      warmEngine.release('another');
+      expect(warmEngine.poolSize).toBe(1);
+      await warmEngine.run(request({ sessionId: 'sess-d', prompt: 'd', oneOff: true, env: { FAKE_MULTI: '1' } }));
+      expect(warmEngine.poolSize).toBe(1);
     } finally {
       warmEngine.close();
     }
@@ -316,9 +321,9 @@ describe('Claude Code updates', () => {
     const u = await claudeCodeUpdate({ find: async () => bin, fetchFn, fresh: true });
     expect(seen[0]).toBe('https://formulae.brew.sh/api/cask/claude-code.json');
     expect(u).toMatchObject({ current: '2.1.330', latest: '2.1.330', install: 'homebrew', channel: 'stable', available: false });
-    // Homebrew's API down: npm's tag is the fallback.
+    // Homebrew's API down: npm's newer version isn't offered, since brew may not have it yet.
     const down = (async (u: string) => (String(u).includes('formulae.brew.sh') ? new Response('', { status: 500 }) : new Response(JSON.stringify({ stable: '2.1.331' })))) as unknown as typeof fetch;
-    expect(await claudeCodeUpdate({ find: async () => bin, fetchFn: down, fresh: true })).toMatchObject({ latest: '2.1.331', available: true });
+    expect(await claudeCodeUpdate({ find: async () => bin, fetchFn: down, fresh: true })).toMatchObject({ latest: undefined, available: false, error: expect.stringContaining('Homebrew') });
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

@@ -40,6 +40,12 @@ describe('turn timing', () => {
     t.saw({ type: 'assistant' });
     t.end();
     expect(lines[0]).toMatch(/^Turn timing: cli task warm, first reply \d+ ms$/);
+    const acp = new TurnTiming('acp', 'lead', (l) => lines.push(l));
+    acp.spawned();
+    acp.ready();
+    acp.replied();
+    acp.end();
+    expect(lines[1]).toMatch(/^Turn timing: acp lead spawned \d+ ms, ready \d+ ms, first reply \d+ ms$/);
     const s = summarize(['Turn timing: cli task spawned 40 ms, ready 2000 ms, first reply 4000 ms', 'Turn timing: cli task warm, first reply 1200 ms'].join('\n'));
     expect(s).toContain('cli (2 turns, 1 warm)');
     expect(s).toMatch(/first reply\s+p10 1200 ms · median 4000 ms/);

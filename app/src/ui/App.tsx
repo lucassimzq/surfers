@@ -18,6 +18,7 @@ import { DeleteGroupDialog, NewBot, NewGroup } from './dialogs';
 import { GroupMain, GroupRow, unreadIn } from './groups';
 import { ConnectHost, resetAgentsForAccount } from './agents';
 import { ConnLost, SideDock } from './side-dock';
+import { UpdateButton } from './update-card';
 import { Palette, flashMessage } from './palette';
 import { FindBar } from './find';
 import type { SettingsSection } from './settings';
@@ -881,11 +882,11 @@ export function App() {
     }
     if (leadNew || chatTasksNew) void api('POST', `/api/projects/${project.id}/seen`).catch(() => {});
   }, [project, looking, chatShown, leadNew, chatTasksNew]);
-  // An open task counts as seen.
+  // An open task counts as seen. That also brings back the chat of one resolved long ago (state-compact.ts).
   useEffect(() => {
     if (!snap || !looking || !taskId) return;
     const t = snap.tasks.find((x) => x.id === taskId);
-    if (t && jobNew(t)) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
+    if (t && (t.archived || jobNew(t))) void api('POST', `/api/tasks/${t.id}/seen`).catch(() => {});
   }, [snap, looking, taskId]);
   // Coming back to the window checks open pull requests now (one may have merged meanwhile), at most every 15 seconds.
   const prsChecked = useRef(0);
@@ -1531,6 +1532,7 @@ export function App() {
       {toggleOver ? createPortal(sideToggle, document.body) : sideToggle}
       {sideClosed && <div className="side-strip" data-tauri-drag-region={drag('deep')} />}
       {sideClosed && <ConnLost down={down} alone />}
+      {sideClosed && <UpdateButton ctx={ctx} />}
       <nav className="side" aria-label={space === 'crews' ? 'Crews' : 'Projects'}>
         {/* Crews and Projects, in the top row right after the button. */}
         <div className="rail-tabs" ref={railRef} data-space={space} role="group" aria-label="Crews and Projects">

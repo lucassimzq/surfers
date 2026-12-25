@@ -148,7 +148,7 @@ html.dialog-open .app :not(.backdrop, .backdrop *)::-webkit-scrollbar-thumb { ba
    the switch (132), Search and New, and New ends 8px from the edge, as far as it is from the top. Closed (that button,
    ⌘\, or dragging the edge under 190px) the sidebar is gone and the sheet takes the whole width; the button stays where
    it was, and html.side-closed makes the leftmost header start after it (--side-clear). */
-:root { --side-btn-x: 88px; --side-clear: calc(var(--side-btn-x) + var(--ctl-m) + var(--ctl-gap)); }
+:root { --side-btn-x: 88px; --side-clear: calc(var(--side-btn-x) + var(--ctl-m) + var(--ctl-gap) + var(--up-w, 0px)); }
 /* Windows has its own title bar, so nothing sits left of the button there. */
 html.not-mac { --side-btn-x: 8px; }
 .side { flex: 0 0 var(--side-w); width: var(--side-w); min-width: 0; min-height: 0; position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; user-select: none; }
@@ -2136,14 +2136,36 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .np-check:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .side-foot-wrap { height: 44px; padding: 0 8px 0 6px; display: flex; align-items: center; gap: 6px; }
 .side-foot-wrap .side-status { flex: 1; min-width: 0; }
-/* The sidebar gear, and the Claude Code update card's parts (claude-update-card.tsx). */
+/* The sidebar gear. */
 .side-gear { position: relative; width: var(--ctl-m); height: var(--ctl-m); }
-.cc-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 2px; }
-/* A label never breaks inside its button; short of room, a whole button moves to the next line. */
-.cc-actions > * { white-space: nowrap; }
-.cc-done { align-items: flex-start !important; }
-.cc-check { color: var(--add); font-weight: 600; }
-.cc-quiet { color: var(--ink2); font-weight: 400; }
+/* The update card (update-card.tsx, owner's pick 2026-12-24): above your name, on the rows' own lines. Plain ink; yellow
+   is only the dot of an update something waits on. */
+.up-card { margin: 0 8px 2px; padding: 12px; border-radius: 14px; background: var(--card); max-height: 45vh; overflow-y: auto; animation: fade-in var(--d2) var(--e-out); }
+.up-t { margin: 0; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; line-height: 18px; font-weight: 600; color: var(--ink); }
+.up-t.bad { color: var(--del); }
+.up-ic { flex: none; width: 18px; height: 18px; display: grid; place-items: center; color: var(--ink); }
+.up-ic svg { display: block; width: 18px; height: 18px; }
+.up-ok { flex: none; display: grid; place-items: center; color: var(--add); }
+.up-n { margin: 4px 0 0; font-size: 13px; line-height: 18px; color: var(--ink2); }
+.up-s { margin: 4px 0 0; font-size: 12px; line-height: 16px; color: var(--ink3); }
+.up-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.up-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.up-list b { display: block; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink); }
+.up-list b + span { display: block; font-size: 12px; line-height: 16px; color: var(--ink3); }
+.up-list .up-ok { height: 18px; }
+.up-now { margin: 3px 1px 0 0; color: var(--work); }
+.up-card .cc-bar, .up-pop .cc-bar { margin-top: 10px; }
+.up-act { display: flex; justify-content: flex-end; gap: var(--ctl-gap); margin-top: 10px; }
+/* The sidebar closed: a small button right after the sidebar's own, and the card under it. */
+.up-mini { position: fixed; z-index: 16; left: calc(var(--side-btn-x) + var(--ctl-m) + var(--ctl-gap)); top: calc(var(--top-h) / 2 - var(--ctl-s) / 2); display: inline-flex; height: var(--ctl-s); border-radius: 999px; overflow: hidden; background: var(--ink); color: var(--on-ink); }
+.up-mini button { border: 0; background: transparent; color: inherit; height: var(--ctl-s); display: inline-flex; align-items: center; gap: 7px; padding: 0 6px 0 12px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.up-mini .up-more { padding: 0 10px 0 6px; }
+.up-mini button:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.up-mini button:focus-visible { outline-offset: -2px; border-radius: 999px; }
+.up-mini.soft { background: var(--hover); color: var(--ink); }
+.up-mini.bad { color: var(--del); }
+.up-mini.need { background: var(--sigsoft); color: var(--sigink); }
+.up-pop { position: fixed; z-index: 17; left: calc(var(--side-btn-x) + var(--ctl-m) + var(--ctl-gap)); top: calc(var(--top-h) - 4px); width: 286px; padding: 14px; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); animation: fade-in var(--d2) var(--e-out); }
 .cc-bar { position: relative; display: block; height: 3px; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .cc-bar i { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; border-radius: 999px; background: var(--work); animation: cc-slide 1.3s var(--e-io) infinite; }
 .cc-bar b { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 999px; background: var(--work); transition: width var(--d2) var(--e-out); }

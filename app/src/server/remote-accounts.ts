@@ -15,6 +15,7 @@ import WebSocket from 'ws';
 import type { RelayCounts, RemoteAccountSummary, RemoteAccountView, RemoteHostView } from '../shared/types.js';
 import { type KeyPair, Parts, newKeyPair, open, seal, sharedKey, split } from './relay-crypto.js';
 import { type LocalAnswer, RELAY_URL, macName, pairNumber, waitPoll } from './relay-link.js';
+import { keepPulse } from './relay-pulse.js';
 import type { Secrets } from './secrets.js';
 import { HttpError } from './store.js';
 
@@ -125,7 +126,8 @@ class RemoteAccountLink {
   private connected = false;
   private ws: WebSocket | null = null;
   private retry: NodeJS.Timeout | null = null;
-  private pinger: NodeJS.Timeout | null = null;
+  /** Stops watching the connection (relay-pulse.ts). */
+  private quiet: (() => void) | null = null;
   private waitTimer: NodeJS.Timeout | null = null;
   private backoff = 1000;
   private stopped = false;
@@ -579,12 +581,14 @@ class RemoteAccountLink {
     if (!this.token || this.stopped || this.saved.waiting || this.waitNumber) return;
     this.hangUp(false);
     const url = this.base.replace(/^http/, 'ws') + '/v1/connect';
-    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.token}` } });
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.token}` }, handshakeTimeout: 15_000 });
     this.ws = ws;
-    ws.on('open', () => {
+    // After a sleep the connection from before is most likely gone, and so is the wait for the next try.
+    this.quiet = keepPulse(ws, () => {
       this.backoff = 1000;
-      this.pinger = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('{"t":"ping"}'), 20_000);
+      this.connect();
     });
+    ws.on('open', () => (this.backoff = 1000));
     ws.on('message', (raw) => void this.onMessage(String(raw)));
     ws.on('unexpected-response', (_req, res) => {
       if (res.statusCode === 401) void this.handleRevoked();
@@ -596,14 +600,13 @@ class RemoteAccountLink {
       this.ws = null;
       this.connected = false;
       this.resetLive();
-      if (this.pinger) clearInterval(this.pinger);
-      this.pinger = null;
       this.online.clear();
       this.failPending('Connection to remote account dropped.');
       this.checkHostFlip();
       this.onChange();
       if (code === 4001) return void this.handleRevoked();
       if (code === 4002) {
+        this.quiet?.();
         this.problem = 'Connected from another copy of the app.';
         this.onChange();
         return;
@@ -611,14 +614,15 @@ class RemoteAccountLink {
       if (this.token && !this.stopped && !this.saved.waiting && !this.waitNumber && !this.refused) {
         this.retry = setTimeout(() => this.connect(), this.backoff);
         this.backoff = Math.min(this.backoff * 2, 30_000);
-      }
+      } else this.quiet?.();
     });
   }
 
   private hangUp(tell = true): void {
     if (this.retry) clearTimeout(this.retry);
-    if (this.pinger) clearInterval(this.pinger);
-    this.retry = this.pinger = null;
+    this.retry = null;
+    this.quiet?.();
+    this.quiet = null;
     const ws = this.ws;
     this.ws = null;
     this.connected = false;

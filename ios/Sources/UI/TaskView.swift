@@ -237,7 +237,7 @@ struct TaskView: View {
             }
             .onShowing { on in
                 if on {
-                    store.seen(task: task)
+                    store.opened(task: task)
                     store.onScreen = "t:" + id
                     if !store.prs(of: task.id).isEmpty { store.refreshPRs() }
                 } else if store.onScreen == "t:" + id {
@@ -246,7 +246,7 @@ struct TaskView: View {
             }
             .onChange(of: id) {
                 store.onScreen = "t:" + id
-                if let t = store.task(id) { store.seen(task: t) }
+                if let t = store.task(id) { store.opened(task: t) }
             }
             .onChange(of: task.readyAt) { store.seen(task: task) }
             // A reply that comes in while you look at the job is seen as it lands.

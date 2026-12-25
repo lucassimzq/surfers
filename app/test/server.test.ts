@@ -650,15 +650,10 @@ describe('projects and tasks', () => {
     expect((await api('POST', '/api/accounts/claude/via', { via: 'api-key' })).claude.via).toBe('api-key');
   });
 
-  it('offers a Claude Code update and runs it, in the state the gear and Settings share', async () => {
-    expect(await api('GET', '/api/accounts/claude-code/update')).toMatchObject({ available: true, latest: '2.6.0', current: '2.5.3', canUpdate: true });
-    expect((await api('GET', '/api/state')).claudeCode.update).toMatchObject({ available: true, latest: '2.6.0' });
-    expect(await api('POST', '/api/accounts/claude-code/update/later', { version: '2.6.0' })).toMatchObject({ dismissed: '2.6.0' });
-    expect(await api('POST', '/api/accounts/claude-code/update')).toEqual({ version: '2.6.0' });
-    const cc = (await api('GET', '/api/state')).claudeCode;
-    expect(cc).toMatchObject({ updating: false, result: { version: '2.6.0' }, update: { available: false, current: '2.6.0' } });
-    expect(await api('GET', '/api/accounts/claude-code/update?fresh=1')).toMatchObject({ available: false });
-    expect((await api('GET', '/api/accounts/claude-code')).version).toBe('2.6.0');
+  it('has nothing to update on the fake engine, and says so', async () => {
+    await expect(api('POST', '/api/updates/install')).rejects.toThrow(/nothing to update/);
+    expect((await api('PATCH', '/api/settings', { toolUpdates: false })).toolUpdates).toBe(false);
+    expect((await api('GET', '/api/state')).updateCard).toBeUndefined();
   });
 });
 

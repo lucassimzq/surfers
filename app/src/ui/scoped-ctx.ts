@@ -50,7 +50,7 @@ function tips(s: Snapshot): string {
 }
 
 /** Everything app-wide a chat reads besides its own messages and tasks. */
-const shared = (s: Snapshot): Piece[] => [s.settings, s.usage, s.notes, s.mcpServers, s.memoryFiles, s.groups, s.threads, s.workflows, s.claudeCode, s.routines, s.routineSettings, tips(s)];
+const shared = (s: Snapshot): Piece[] => [s.settings, s.usage, s.notes, s.mcpServers, s.memoryFiles, s.groups, s.threads, s.workflows, s.updateCard, s.routines, s.routineSettings, tips(s)];
 
 /** What a crew member's lead chat shows: its messages, its tasks and theirs, its PRs, queue and jobs, and the crew. */
 export function leadScope(s: Snapshot, projectId: string): Piece[] {

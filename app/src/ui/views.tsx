@@ -8,6 +8,7 @@ import { leadMessages, taskMessages } from './msg-index';
 import { isPendingId, sendShown, usePendingSends, withPending } from './pending-send';
 import { accessoryOf, avatarOf } from '../shared/avatars';
 import type { Ctx } from './App';
+import { UpdateStrip } from './update-card';
 import { LimitStrip, ModelUsageRing, PickerUsageCard, PlanRing, chipUsageInfo, usageTone, useNow } from './usage';
 import { api } from './api';
 import { AppStepLine, Chip, Composer, type NextControls, Icon, MessageActions, type ThreadAction, QueueTray, JobMark, Text, WorkDots, effortLabel, stampBefore, useOutside } from './ui';
@@ -438,23 +439,27 @@ function BlockCard({ ctx, project, m, className }: { ctx: Ctx; project: Project;
   const it = onlyReqs ? (reqs.length === 1 ? 'it' : 'them') : 'it';
   // Its program is still downloading (Claude Code, Codex): the message goes out by itself when that's done.
   const getting = b.why === 'off' ? view?.agents.find((a) => a.id === b.agent && a.waiting === 'install') : undefined;
+  // Its program is too old: Update is on the card above your name and in the strip over the message box.
+  const tooOld = b.why === 'error' && !!b.update;
   const alt = others[0];
   const resets = b.resetAt ? timeOf(b.resetAt) : '';
   const sameDay = b.resetAt && onSameDay(b.resetAt, Date.now());
   return (
     <div className={'block-card' + (getting ? ' getting' : '') + className} role="status" data-blocked={b.why}>
-      <b><span className="dot" aria-hidden="true" />{getting ? `${name} is getting ready` : b.why === 'off' ? `${name} isn't connected` : b.why === 'error' ? `${name} stopped` : `${name} hit its usage limit`}</b>
+      <b><span className="dot" aria-hidden="true" />{getting ? `${name} is getting ready` : tooOld ? `${name} needs an update` : b.why === 'off' ? `${name} isn't connected` : b.why === 'error' ? `${name} stopped` : `${name} hit its usage limit`}</b>
       <p>
         {getting
           ? `${getting.line}. ${saved} and sends by itself when it's done.`
           : b.why === 'off'
           ? `This crew member runs on ${name}, which isn't set up on this ${MAC}. ${saved} and sends as soon as an AI is ready.`
+          : tooOld
+          ? `This version stopped working. ${saved} and sends by itself after the update.`
           : b.why === 'error'
           ? `${b.error || 'Something went wrong.'} ${saved}. Try again or run ${it} on another AI.`
           : `${resets ? `Your ${name} limit resets at ${resets}${sameDay ? '' : ' on ' + weekdayOf(b.resetAt!)}. ` : ''}${saved}${resets ? ' and sends then by itself' : ''}, or run ${it} on another AI now.`}
       </p>
       <div className="block-acts">
-        {b.why === 'error' && (
+        {b.why === 'error' && !tooOld && (
           <button className="btn small" onClick={() => void ctx.run(() => api('POST', `/api/projects/${project.id}/retry`))}>Try again</button>
         )}
         {alt && (
@@ -2095,7 +2100,12 @@ function nextControls(ctx: Ctx, agent: AgentId, model: string, effort: Effort, p
     usageTone: u && u.state !== 'ok' ? u.state : undefined,
     tip: u?.tip,
     menu: (close) => <ModelStep ctx={ctx} agent={agent} model={model} effort={effort} path={path} note={note} onClose={close} />,
-    limit: (onSwitch) => <LimitStrip ctx={ctx} agent={agent} onSwitch={onSwitch} />,
+    limit: (onSwitch) => (
+      <>
+        <UpdateStrip ctx={ctx} agent={agent} />
+        <LimitStrip ctx={ctx} agent={agent} onSwitch={onSwitch} />
+      </>
+    ),
   };
 }
 

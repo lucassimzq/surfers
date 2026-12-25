@@ -323,6 +323,9 @@ struct HomeView: View {
             // With nothing kept and the Mac asleep, MacAsleep below says it once: no blank headline above it.
             // The headline and the yellow cards are Crews': Projects shows what needs you on its own job lines.
             if space == .crews, store.loaded || store.reach != .down { hero.padding(.bottom, gap).homeRow() }
+            if space == .crews, store.reach != .down, let card = store.live.updateCard {
+                UpdateCardView(card: card).padding(.horizontal, 20).padding(.bottom, gap).homeRow()
+            }
             if space == .crews, !store.needsYou.isEmpty {
                 NeedsYouCards(open: { path = store.path(toTask: $0.id, project: $0.projectId) })
                     .padding(.bottom, gap)
