@@ -36,6 +36,8 @@ export interface TurnRequest {
   agentKey?: string;
   /** Folders the turn may change. Agents with their own sandbox (Codex) are limited to these. */
   writeRoots?: string[];
+  /** Nothing follows this turn in its conversation, so its program isn't left open for a next message. */
+  oneOff?: boolean;
   prompt: string;
   /** Files attached to this message. The prompt already lists their paths; images small enough are also sent inline. */
   attachments?: AttachedFile[];
@@ -121,6 +123,8 @@ export const freshFrom = (req: TurnRequest): TurnRequest => ({ ...req, sessionId
 export interface Engine {
   kind: 'sdk' | 'fake';
   run(req: TurnRequest): Promise<TurnResult>;
+  /** Stops a program left open for this conversation's next message: the folders it works in are about to go. */
+  release?(sessionId: string): void;
 }
 
 /** Sends each turn to its agent's engine. Claude is the fallback for anything not listed. */
@@ -129,6 +133,9 @@ export class AgentRouter implements Engine {
   constructor(private engines: { claude: Engine } & Partial<Record<AgentId, Engine>>) {}
   run(req: TurnRequest): Promise<TurnResult> {
     return (this.engines[req.agent || 'claude'] || this.engines.claude).run(req);
+  }
+  release(sessionId: string): void {
+    for (const e of Object.values(this.engines)) e.release?.(sessionId);
   }
 }
 

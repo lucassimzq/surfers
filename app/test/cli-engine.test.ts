@@ -246,6 +246,11 @@ describe('CliEngine with a stand-in claude', () => {
       await warmEngine.run(request({ sessionId: 'sess-b', prompt: 'b', env: { FAKE_MULTI: '1' } }));
       await warmEngine.run(request({ sessionId: 'sess-c', prompt: 'c', env: { FAKE_MULTI: '1' } }));
       expect(warmEngine.poolSize).toBe(2);
+      warmEngine.release('sess-c');
+      warmEngine.release('another');
+      expect(warmEngine.poolSize).toBe(1);
+      await warmEngine.run(request({ sessionId: 'sess-d', prompt: 'd', oneOff: true, env: { FAKE_MULTI: '1' } }));
+      expect(warmEngine.poolSize).toBe(1);
     } finally {
       warmEngine.close();
     }

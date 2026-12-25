@@ -24,7 +24,7 @@ import { NO_ATTRIBUTION } from '../shared/pr-text.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession } from './engine.js';
-import { APPROVE_TOOL, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
+import { APPROVE_TOOL, NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
@@ -599,12 +599,6 @@ export interface WarmPoolOptions {
   idleMs?: number;
 }
 
-const IDLE_TOOLS: TurnTools = {
-  tools: [],
-  canUseTool: async () => ({ allow: false, message: 'No active turn.' }),
-  server: TOOLS_SERVER,
-};
-
 interface WarmSlot {
   sessionId: string;
   fingerprint: string;
@@ -690,6 +684,11 @@ export class CliEngine implements Engine {
     for (const slot of [...this.pool.values()]) if (!slot.busy) this.disposeSlot(slot);
   }
 
+  release(sessionId: string): void {
+    const slot = this.pool.get(sessionId);
+    if (slot && !slot.busy) this.disposeSlot(slot);
+  }
+
   /** Stops every pooled warm process and clears their temp files and MCP turn keys. */
   close(): void {
     for (const slot of [...this.pool.values()]) this.disposeSlot(slot);
@@ -740,7 +739,7 @@ export class CliEngine implements Engine {
     }
     slot.onLine = undefined;
     slot.onClose = undefined;
-    slot.turn.swap(IDLE_TOOLS);
+    slot.turn.swap(NO_TURN);
     slot.busy = false;
     slot.lastUsed = Date.now();
     if (slot.sessionId && slot.sessionId !== sessionId && this.pool.get(slot.sessionId) === slot) {
@@ -838,7 +837,7 @@ export class CliEngine implements Engine {
               if (isSignInError(String(m.result || ''))) signIn = true;
               errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
             }
-            const canPark = this.warmMax > 0 && !req.signal.aborted && !lost && !signIn && !errorText && !slot.dead && slot.child.exitCode === null && !!sessionId;
+            const canPark = this.warmMax > 0 && !req.oneOff && !req.signal.aborted && !lost && !signIn && !errorText && !slot.dead && slot.child.exitCode === null && !!sessionId;
             if (canPark) {
               keepParked = true;
               finish();
@@ -1011,6 +1010,9 @@ export class ClaudeEngine implements Engine {
   ) {}
   run(req: TurnRequest): Promise<TurnResult> {
     return req.claudeVia === 'claude-code' ? this.cli.run(req) : this.sdk.run(req);
+  }
+  release(sessionId: string): void {
+    this.cli.release?.(sessionId);
   }
   close(): void {
     if (this.cli instanceof CliEngine) this.cli.close();
