@@ -1824,7 +1824,8 @@ private struct RunLaterSheet: View {
 }
 
 /// The message box at the bottom of a chat. Keeps what you typed and attached per chat until it is sent.
-/// One line: "+" (photos or files, as on the Mac), the text, Send (or Stop while busy and empty).
+/// One line: "+" (photos or files, as on the Mac), the text, Send (or Stop while busy and empty). Longer text gets the
+/// full width of the box, with the buttons in a row under it (ComposerShape).
 /// The model lives in the task’s ⋯ menu and the project’s settings. No plan usage here (it is in the chat’s ⋯ menu and Settings): even near the limit,
 /// "91% · resets …" took half the box (Lucas, 2026-11-22).
 @MainActor
@@ -1909,6 +1910,21 @@ struct Composer: View {
     @State private var askedHow = How.now
 
     private enum How { case now, interrupt, after }
+    @Environment(\.accessibilityReduceMotion) private var calm
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var tall
+    @State private var sizer = ComposerSizer()
+    @State private var boxWidth = ComposerSizer.guess()
+
+    /// The box's shape with these words in it.
+    private func shape(_ text: String, buttons: CGFloat) -> ComposerShape {
+        let lead = projectId == nil ? ComposerShape.side : RoundIcon.target + ComposerShape.gap
+        return sizer.shape(.init(chat: draftKey, text: text, names: Groups.tagNames(mentions.map(\.name)), box: boxWidth,
+                                 beside: boxWidth - lead - buttons, short: tall == .compact, type: typeSize))
+    }
+
+    /// The quieter Stop beside Send while you type.
+    private static let quietStop: CGFloat = 32
 
     /// How long Stop waits for the agent to stop before the button comes back by itself.
     static let stopPatience: TimeInterval = 20
@@ -1956,7 +1972,9 @@ struct Composer: View {
         let shown = store.beginSending(out, files: attached, in: draftKey)
         // On disk before the box lets go of it, so a kill mid-send doesn't lose it (P08).
         let held = store.hold(out, in: draftKey)
-        store.drafts[draftKey] = nil
+        var emptied = Transaction()
+        emptied.boxMoves = true
+        withTransaction(emptied) { store.drafts[draftKey] = nil }
         // Only what goes out. A file that failed stays, so you see it didn't.
         store.draftFiles[draftKey]?.removeAll { sent.contains($0.id) }
         if store.draftFiles[draftKey]?.isEmpty == true { store.draftFiles[draftKey] = nil }
@@ -1979,14 +1997,21 @@ struct Composer: View {
     }
 
     var body: some View {
-        let text = Binding(get: { store.drafts[draftKey] ?? "" }, set: { store.drafts[draftKey] = $0 })
         let files = store.draftFiles[draftKey] ?? []
         let attached = files.compactMap(\.attachment)
         let uploading = files.contains(where: \.uploading)
-        let typed = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let typed = !(store.drafts[draftKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = (typed || !attached.isEmpty) && !uploading && !sending
         let showStop = busy && onStop != nil && !typed && attached.isEmpty && !uploading && !sending
         let failed = AttachGate.failed(files)
+        let buttons = RoundIcon.target + (busy && onStop != nil && !showStop ? Self.quietStop : 0)
+        let shape = self.shape(store.drafts[draftKey] ?? "", buttons: buttons)
+        let text = Binding(get: { store.drafts[draftKey] ?? "" }, set: { new in
+            var change = Transaction()
+            // What sits over the box moves with it (movesWithBox).
+            change.boxMoves = self.shape(new, buttons: buttons) != shape
+            withTransaction(change) { store.drafts[draftKey] = new }
+        })
         VStack(spacing: 6) {
             if !mentions.isEmpty && !mentionModels.isEmpty {
                 ModelTagsRow(text: text.wrappedValue, bots: mentions, defaults: mentionModels, draftKey: draftKey)
@@ -1999,8 +2024,10 @@ struct Composer: View {
                         .accessibilityHint("Sends it when the work is done")
                 }
             }
-            composerBox(text: text, files: files, attached: attached, uploading: uploading, ready: ready, showStop: showStop)
+            composerBox(text: text, files: files, attached: attached, uploading: uploading, ready: ready, showStop: showStop, shape: shape)
         }
+        // Everything in the box in one movement, however the words changed (typed, sent, a draft put back).
+        .animation(calm ? nil : ComposerShape.motion, value: shape)
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -2034,17 +2061,19 @@ struct Composer: View {
         }
     }
 
-    private func composerBox(text: Binding<String>, files: [PendingFile], attached: [Attachment], uploading: Bool, ready: Bool, showStop: Bool) -> some View {
+    private func composerBox(text: Binding<String>, files: [PendingFile], attached: [Attachment], uploading: Bool, ready: Bool, showStop: Bool, shape: ComposerShape) -> some View {
         VStack(spacing: 0) {
             PendingFilesRow(draftKey: draftKey, projectId: projectId)
-            HStack(alignment: .bottom, spacing: 0) {
-                if let projectId {
-                    AttachButton(
-                        draftKey: draftKey,
-                        projectId: projectId,
-                        onSendNow: busy && !live && ready && onSendNow != nil ? { go(.interrupt) } : nil,
-                        onRunLater: ready && onSchedule != nil && store.reach == .live ? { showRunLater = true } : nil
-                    )
+            ComposerLayout(shape: shape) {
+                HStack(spacing: 0) {
+                    if let projectId {
+                        AttachButton(
+                            draftKey: draftKey,
+                            projectId: projectId,
+                            onSendNow: busy && !live && ready && onSendNow != nil ? { go(.interrupt) } : nil,
+                            onRunLater: ready && onSchedule != nil && store.reach == .live ? { showRunLater = true } : nil
+                        )
+                    }
                 }
                 ComposerText(
                     placeholder: stopping ? "Stopping…" : placeholder,
@@ -2057,7 +2086,9 @@ struct Composer: View {
                     },
                     caret: mentions.isEmpty ? nil : $caret,
                     moveCaret: mentions.isEmpty ? nil : $moveCaret,
-                    mentionNames: Groups.tagNames(mentions.map(\.name))
+                    mentionNames: Groups.tagNames(mentions.map(\.name)),
+                    size: shape.text,
+                    sizer: sizer
                 )
                 .overlay(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
@@ -2067,62 +2098,78 @@ struct Composer: View {
                             .padding(.top, ComposerText.inset)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
+                            // Gone with the first letter, not fading under it.
+                            .transition(.identity)
                     }
                 }
-                .padding(.leading, projectId == nil ? 16 : 2)
-                if showStop {
-                    Button(action: stop) {
-                        RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.ink, tint: Theme.onInk)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(stopping)
-                    .accessibilityLabel(stopping ? "Stopping" : "Stop")
-                } else {
-                    // Still running while you type: Stop stays in reach, quieter, beside Send.
-                    if busy, onStop != nil {
+                HStack(spacing: 0) {
+                    if showStop {
                         Button(action: stop) {
-                            RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.hover, tint: Theme.ink)
-                                .frame(width: 32)
+                            RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.ink, tint: Theme.onInk)
                         }
                         .buttonStyle(.plain)
                         .disabled(stopping)
                         .accessibilityLabel(stopping ? "Stopping" : "Stop")
-                    }
-                    Button {
-                        go(.now)
-                    } label: {
-                        RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!ready)
-                    .contextMenu {
-                        if busy, !live, ready, onSendNow != nil {
-                            Button("Send now (interrupt)", systemImage: "bolt.fill") { go(.interrupt) }
-                        }
-                        if ready, onSchedule != nil, store.reach == .live {
-                            Button("Run later…", systemImage: "clock") {
-                                showRunLater = true
+                        .transition(.identity)
+                    } else {
+                        // Still running while you type: Stop stays in reach, quieter, beside Send.
+                        if busy, onStop != nil {
+                            Button(action: stop) {
+                                RoundIcon(systemName: stopping ? "progress" : "stop.fill", fill: Theme.hover, tint: Theme.ink)
+                                    .frame(width: Self.quietStop)
                             }
+                            .buttonStyle(.plain)
+                            .disabled(stopping)
+                            .accessibilityLabel(stopping ? "Stopping" : "Stop")
+                            .transition(.identity)
                         }
-                    }
-                    .sheet(isPresented: $showRunLater) {
-                        RunLaterSheet(projectId: runLaterAfter, except: runLaterExcept) { kind, runAt, afterTaskId in
-                            let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
-                            sending = true
-                            Task { @MainActor in
-                                if await onSchedule?(out, attached, kind, runAt, afterTaskId) == true {
-                                    store.drafts[draftKey] = nil
-                                    store.draftFiles[draftKey]?.removeAll { sent.contains($0.id) }
-                                    if store.draftFiles[draftKey]?.isEmpty == true { store.draftFiles[draftKey] = nil }
+                        Button {
+                            go(.now)
+                        } label: {
+                            RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!ready)
+                        .contextMenu {
+                            if busy, !live, ready, onSendNow != nil {
+                                Button("Send now (interrupt)", systemImage: "bolt.fill") { go(.interrupt) }
+                            }
+                            if ready, onSchedule != nil, store.reach == .live {
+                                Button("Run later…", systemImage: "clock") {
+                                    showRunLater = true
                                 }
-                                sending = false
                             }
                         }
+                        .sheet(isPresented: $showRunLater) {
+                            RunLaterSheet(projectId: runLaterAfter, except: runLaterExcept) { kind, runAt, afterTaskId in
+                                let out = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
+                                sending = true
+                                Task { @MainActor in
+                                    if await onSchedule?(out, attached, kind, runAt, afterTaskId) == true {
+                                        store.drafts[draftKey] = nil
+                                        store.draftFiles[draftKey]?.removeAll { sent.contains($0.id) }
+                                        if store.draftFiles[draftKey]?.isEmpty == true { store.draftFiles[draftKey] = nil }
+                                    }
+                                    sending = false
+                                }
+                            }
+                        }
+                        .sensoryFeedback(.impact(weight: .light), trigger: sent)
+                        .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy && !live ? "Queue next" : "Send")
+                        .transition(.identity)
                     }
-                    .sensoryFeedback(.impact(weight: .light), trigger: sent)
-                    .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy && !live ? "Queue next" : "Send")
                 }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                guard width > 0 else { return }
+                ComposerSizer.lastBox = width
+                boxWidth = width
+            }
+            // The space between the buttons under wide text is the box's too: a tap there starts typing.
+            .background {
+                Color.clear.contentShape(Rectangle()).onTapGesture { sizer.typeHere?.becomeFirstResponder() }
+                    .accessibilityHidden(true)
             }
             // No padding round the 44pt row: each 28pt circle sits in its 44pt tap square with 8pt clear to the box's
             // edge on every side, and the box's radius is half its single-line height (22pt), so every round button is
