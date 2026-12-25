@@ -25,7 +25,7 @@ import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession, rulesFirst } from './engine.js';
 import { claudeFolder, type ClaudeFolder } from './claude-folder.js';
-import { APPROVE_TOOL, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
+import { APPROVE_TOOL, NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { TurnTiming } from './turn-timing.js';
@@ -428,9 +428,11 @@ export async function claudeCodeUpdate(opts: { find?: typeof findClaude; fetchFn
   const view: ClaudeCodeUpdateView = { current, channel, install, available: false, canUpdate: install !== 'unknown' };
   const fetchFn = opts.fetchFn || fetch;
   // Homebrew's cask often trails npm by a release or more, and brew upgrade can only install what the cask has, so a
-  // Homebrew install is offered the cask's version. npm is the fallback when Homebrew's API can't be reached.
-  if (install === 'homebrew') view.latest = await caskVersion(fetchFn, cask || 'claude-code');
-  if (!view.latest) {
+  // Homebrew install is only ever offered the cask's version, never npm's.
+  if (install === 'homebrew') {
+    view.latest = await caskVersion(fetchFn, cask || 'claude-code');
+    if (!view.latest) view.error = "Couldn't check for a newer Claude Code: Homebrew didn't answer.";
+  } else {
     try {
       const r = await fetchFn(NPM_TAGS, { signal: AbortSignal.timeout(10000) });
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -603,12 +605,6 @@ export interface WarmPoolOptions {
   idleMs?: number;
 }
 
-const IDLE_TOOLS: TurnTools = {
-  tools: [],
-  canUseTool: async () => ({ allow: false, message: 'No active turn.' }),
-  server: TOOLS_SERVER,
-};
-
 interface WarmSlot {
   sessionId: string;
   fingerprint: string;
@@ -668,6 +664,8 @@ function userLine(req: TurnRequest): string {
 export class CliEngine implements Engine {
   kind = 'sdk' as const;
   private pool = new Map<string, WarmSlot>();
+  /** Counts updates of Claude Code (renew), so a warm process of an older one never matches. */
+  private build = 0;
   private warmMax: number;
   private warmIdleMs: number;
 
@@ -684,6 +682,17 @@ export class CliEngine implements Engine {
   /** Number of warm Claude Code processes currently held in the pool. */
   get poolSize(): number {
     return this.pool.size;
+  }
+
+  /** Claude Code was updated: warm processes still run the old version, so no later turn reuses one. A turn going on ends in peace. */
+  renew(): void {
+    this.build++;
+    for (const slot of [...this.pool.values()]) if (!slot.busy) this.disposeSlot(slot);
+  }
+
+  release(sessionId: string): void {
+    const slot = this.pool.get(sessionId);
+    if (slot && !slot.busy) this.disposeSlot(slot);
   }
 
   /** Stops every pooled warm process and clears their temp files and MCP turn keys. */
@@ -736,7 +745,7 @@ export class CliEngine implements Engine {
     }
     slot.onLine = undefined;
     slot.onClose = undefined;
-    slot.turn.swap(IDLE_TOOLS);
+    slot.turn.swap(NO_TURN);
     slot.busy = false;
     slot.lastUsed = Date.now();
     if (slot.sessionId && slot.sessionId !== sessionId && this.pool.get(slot.sessionId) === slot) {
@@ -834,7 +843,7 @@ export class CliEngine implements Engine {
               if (isSignInError(String(m.result || ''))) signIn = true;
               errorText = signIn ? SIGN_IN_HINT : friendlyError(String(m.result || ''));
             }
-            const canPark = this.warmMax > 0 && !req.signal.aborted && !lost && !signIn && !errorText && !slot.dead && slot.child.exitCode === null && !!sessionId;
+            const canPark = this.warmMax > 0 && !req.oneOff && !req.signal.aborted && !lost && !signIn && !errorText && !slot.dead && slot.child.exitCode === null && !!sessionId;
             if (canPark) {
               keepParked = true;
               finish();
@@ -894,7 +903,7 @@ export class CliEngine implements Engine {
     const bin = await this.find();
     if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
     const folder = claudeFolder(req);
-    const fp = slotFingerprint(bin, req, folder);
+    const fp = `${this.build} ${slotFingerprint(bin, req, folder)}`;
 
     // Warm pool lookup: reuse an already-running Claude Code process for the same session and launch config.
     if (this.warmMax > 0 && req.sessionId) {
@@ -1007,6 +1016,9 @@ export class ClaudeEngine implements Engine {
   ) {}
   run(req: TurnRequest): Promise<TurnResult> {
     return req.claudeVia === 'claude-code' ? this.cli.run(req) : this.sdk.run(req);
+  }
+  release(sessionId: string): void {
+    this.cli.release?.(sessionId);
   }
   close(): void {
     if (this.cli instanceof CliEngine) this.cli.close();

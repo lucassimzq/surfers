@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { pathToFileURL } from 'node:url';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { z } from 'zod';
 import { CodexEngine, codexConfig, codexModels, prettyGpt, stepOf, toml } from '../src/server/codex-engine';
 import { AcpEngine, acpArgs, acpModels, acpStep, permissionFor, prettyModel } from '../src/server/acp-engine';
@@ -11,6 +12,9 @@ import { TurnToolServer } from '../src/server/turn-tools';
 import { pickEffort, pickModel, type AgentModel } from '../src/shared/types';
 import { FAKE_MODELS, grokAuthForget, grokPlanSignedIn, grokVersion, isLegacyGrokVersion } from '../src/server/agents';
 import { MAC } from '../src/server/platform';
+import { Orchestrator } from '../src/server/orchestrator';
+import { Store } from '../src/server/store';
+import { FileSecrets } from '../src/server/secrets';
 
 // Skipped on Windows for now: expects Mac paths.
 const WIN = process.platform === 'win32';
@@ -393,6 +397,140 @@ describe('ACP agents (Grok, Gemini)', { timeout: 30000 }, () => {
     delete process.env.FAKE_ACP_OAUTH;
     await agy.signOut();
     expect(readLog(logFile).calls.map((c: any) => c.method)).toEqual(['initialize', 'logout']);
+  });
+
+  describe('Antigravity, kept open between messages', () => {
+    const calls = (file: string) => readLog(file).calls.map((c: any) => c.method) as string[];
+    const said = (r: ReturnType<typeof request>) => JSON.parse(r.texts[0]).text;
+    /** An engine of its own that keeps programs, and where the ones it starts from now on write what they were asked. */
+    const keeping = (name: string, bin = ACP) => {
+      const e = new AcpEngine({ agent: 'antigravity', find: async () => bin, dataDir: tmp, signedIn: async () => true }, tt, undefined, { max: 4, idleMs: 60_000 });
+      const log = (n: number | string) => (process.env.FAKE_ACP_LOG = path.join(tmp, `kept-${name}-${n}.json`));
+      return { e, log, first: log(1) };
+    };
+    const more = (over: Partial<TurnRequest> = {}) => request({ prompt: 'and this', sessionId: 'ses_new', ...over });
+    afterEach(() => {
+      for (const k of ['FAKE_ACP_DIE_AT', 'FAKE_ACP_STILL_RUNNING', 'FAKE_ACP_STRAY', 'FAKE_ACP_STOP', 'FAKE_ACP_PLAIN']) delete process.env[k];
+      expect(tt.size).toBe(0);
+    });
+
+    it("gives the next message to the same program, with that turn's own tools and rules", async () => {
+      const { e, first } = keeping('same');
+      const one = request({ prompt: 'this' });
+      expect(await e.run(one.req)).toEqual({ sessionId: 'ses_new' });
+      const two = more();
+      expect(await e.run(two.req)).toEqual({ sessionId: 'ses_new' });
+      expect(calls(first)).toEqual(['initialize', 'session/new', 'session/set_config_option', 'session/set_config_option', 'session/prompt', 'session/prompt']);
+      // The instructions went with the first message only, and each turn's words, questions and tool calls stayed its own.
+      expect([said(one), said(two)]).toEqual(['<instructions from Surfers>\nBe brief.\n</instructions from Surfers>\n\nthis', 'and this']);
+      expect([one.texts.length, two.texts.length]).toEqual([1, 1]);
+      expect(two.saved).toEqual(['and this']);
+      expect(two.asked.map((a) => a.name)).toEqual(['Bash', 'Edit']);
+      e.release('ses_new');
+    });
+
+    it('starts a new one when the message needs another model, tool, folder or key, or the program was updated', async () => {
+      const bin = path.join(tmp, 'kept-agy.mjs');
+      fs.writeFileSync(bin, `#!/usr/bin/env node\nimport ${JSON.stringify(pathToFileURL(ACP).href)};\n`, { mode: 0o755 });
+      const { e, log } = keeping('changed', bin);
+      await e.run(request().req);
+      const tool = { name: 'forget', description: 'Forget a note', shape: { id: z.string() }, run: async () => 'Gone.' };
+      for (const [n, over] of ([{ model: 'other' }, { tools: [...request().req.tools, tool] }, { extraDirs: ['/r'] }, { env: { TMPDIR: '/scratch/t2' } }] as Partial<TurnRequest>[]).entries()) {
+        const file = log(n + 2);
+        expect(await e.run(more(over).req)).toEqual({ sessionId: 'ses_new' });
+        // It opened the conversation again, and only its own message went to it.
+        expect(calls(file).filter((m) => m !== 'session/set_config_option'), JSON.stringify(Object.keys(over))).toEqual(['initialize', 'session/load', 'session/prompt']);
+      }
+      fs.utimesSync(bin, new Date(), new Date(Date.now() + 5000));
+      const file = log('updated');
+      await e.run(more({ env: { TMPDIR: '/scratch/t2' } }).req);
+      expect(calls(file)).toContain('session/load');
+      e.release('ses_new');
+    });
+
+    it('is still open for the next message of a chat, and of a task, in the app itself', async () => {
+      process.env.FAKE_ACP_PLAIN = '1';
+      const { e, log, first } = keeping('app');
+      const o = new Orchestrator(new Store(fs.mkdtempSync(path.join(tmp, 'app-'))), e, new FileSecrets(tmp));
+      const p = await o.createProject({ name: 'P' });
+      const once = ['initialize', 'session/new', 'session/prompt', 'session/prompt'];
+      const opened = (file: string) => calls(file).filter((m) => !m.startsWith('session/set_'));
+      o.sendLead(p.id, 'hello');
+      await o.idle();
+      o.sendLead(p.id, 'and again');
+      await o.idle();
+      expect(opened(first)).toEqual(once);
+      e.release('ses_new');
+      const second = log(2);
+      await o.startTask(o.data.projects[0], { title: 'Look into it', brief: 'Look into it' });
+      await o.idle();
+      const [task] = o.data.tasks;
+      o.sendTask(task.id, 'and this too');
+      await o.idle();
+      expect(opened(second)).toEqual(once);
+      // Its folder goes, so nothing may still stand in it.
+      await o.deleteTask(task.id);
+      expect(tt.size).toBe(0);
+    });
+
+    it('gives the message to a new one when the program crashes on it', async () => {
+      const { e, log } = keeping('crash');
+      process.env.FAKE_ACP_DIE_AT = '2';
+      await e.run(request().req);
+      const second = log(2);
+      const r = more();
+      expect(await e.run(r.req)).toEqual({ sessionId: 'ses_new' });
+      expect(said(r)).toBe('and this');
+      expect(calls(second)).toContain('session/load');
+      e.release('ses_new');
+    });
+
+    it('is not kept after Stop, an error, or a command that still runs, nor when it works on by itself', async () => {
+      const { e, log } = keeping('not');
+      const again = async (n: number) => {
+        const file = log(n);
+        expect(await e.run(more().req), String(n)).toEqual({ sessionId: 'ses_new' });
+        expect(calls(file), String(n)).toContain('session/load');
+        e.release('ses_new');
+      };
+      const ctl = new AbortController();
+      expect(await e.run(request({ signal: ctl.signal, canUseTool: async () => (ctl.abort(), { allow: false, message: 'No.' }) }).req)).toMatchObject({ error: 'Stopped' });
+      await again(2);
+      process.env.FAKE_ACP_STOP = 'max_tokens';
+      expect((await e.run(request().req)).error).toMatch(/reached its length limit/);
+      delete process.env.FAKE_ACP_STOP;
+      await again(3);
+      process.env.FAKE_ACP_STILL_RUNNING = '1';
+      await e.run(request().req);
+      delete process.env.FAKE_ACP_STILL_RUNNING;
+      await again(4);
+      process.env.FAKE_ACP_STRAY = '1';
+      const r = request();
+      await e.run(r.req);
+      delete process.env.FAKE_ACP_STRAY;
+      await vi.waitFor(() => expect(tt.size).toBe(0), 5000);
+      expect(r.texts).toHaveLength(1);
+      await again(5);
+      // Nothing follows a question one crew member asks another.
+      expect(await e.run(request({ oneOff: true }).req)).toEqual({ sessionId: 'ses_new' });
+      expect(tt.size).toBe(0);
+    });
+
+    it('is stopped when you sign in or out, and never runs a message you stopped before it started', async () => {
+      const { e } = keeping('sign');
+      await e.run(request().req);
+      expect(tt.size).toBe(1);
+      await e.signOut();
+      expect(tt.size).toBe(0);
+      await e.run(request().req);
+      await e.signIn(new AbortController().signal);
+      expect(tt.size).toBe(0);
+      const ctl = new AbortController();
+      ctl.abort();
+      const r = request({ signal: ctl.signal });
+      expect(await e.run(r.req)).toMatchObject({ error: 'Stopped' });
+      expect(r.texts).toEqual([]);
+    });
   });
 
   it('lists models from a throwaway session', async () => {

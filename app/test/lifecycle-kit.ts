@@ -20,6 +20,11 @@ export class ScriptEngine extends FakeEngine {
   /** The main chat's turns, when a test scripts them. */
   leadScript?: (req: TurnRequest) => Promise<TurnResult>;
   reqs: TurnRequest[] = [];
+  /** Conversations whose program had to stop, as their task's copy was going. */
+  released: string[] = [];
+  release(sessionId: string) {
+    this.released.push(sessionId);
+  }
   script?: (req: TurnRequest) => Promise<TurnResult | undefined>;
   async run(req: TurnRequest): Promise<TurnResult> {
     this.reqs.push(req);

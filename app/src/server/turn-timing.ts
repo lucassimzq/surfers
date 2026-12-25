@@ -1,7 +1,7 @@
 /**
- * Where the first seconds of a Claude turn go (finding M15): one log line per turn with three times from the
- * moment the engine took it: Claude Code's process spawned, its init message (ready: tools and MCP servers
- * connected), and the first assistant event. The Mac app's sidecar.log keeps them; `make turn-timing` sums them up.
+ * Where the first seconds of a turn go (finding M15), for Claude and the agents that speak ACP: one log line per turn
+ * with three times from the moment the engine took it: the program spawned, ready (its tools and MCP servers
+ * connected), and the first of its reply or work. The Mac app's sidecar.log keeps them; `make turn-timing` sums them up.
  *
  *   Turn timing: cli task spawned 38 ms, ready 2210 ms, first reply 4630 ms
  */
@@ -19,7 +19,7 @@ export class TurnTiming {
   private done = false;
 
   constructor(
-    private engine: 'cli' | 'sdk',
+    private engine: 'cli' | 'sdk' | 'acp',
     private role: string,
     private log: (line: string) => void = console.log,
   ) {}
@@ -33,10 +33,18 @@ export class TurnTiming {
     this.reused = true;
   }
 
+  ready() {
+    this.readyAt ??= performance.now() - this.start;
+  }
+
+  replied() {
+    this.firstAt ??= performance.now() - this.start;
+  }
+
   /** Each message from Claude Code's stream. */
   saw(m: { type?: string; subtype?: string }) {
-    if (m.type === 'system' && m.subtype === 'init') this.readyAt ??= performance.now() - this.start;
-    else if (m.type === 'assistant') this.firstAt ??= performance.now() - this.start;
+    if (m.type === 'system' && m.subtype === 'init') this.ready();
+    else if (m.type === 'assistant') this.replied();
   }
 
   /** Writes the line once, with what was seen (a turn stopped early leaves some out). */
@@ -73,7 +81,7 @@ export function summarize(text: string): string {
       if (x) (g.stats[x[1]] ||= []).push(Number(x[2]));
     }
   }
-  if (!groups.size) return 'No Turn timing lines yet. Send a message to a crew member on Claude, then look again.';
+  if (!groups.size) return 'No Turn timing lines yet. Send a message to a crew member, then look again.';
   const q = (a: number[], f: number) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * f))];
   const out: string[] = [];
   for (const [engine, g] of groups) {

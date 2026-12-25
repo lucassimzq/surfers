@@ -185,7 +185,7 @@ export function taskSystem(p: Project, t: Task, readOnly: string[], memory: stri
     : '- None. This task has no repo. Write any notes or documents into the current folder.';
   const setup = (t.setup || [])
     .filter((x) => x.command)
-    .map((x) => (x.ok && x.cloned ? `- In ${x.folderName}, packages are installed: the app copied node_modules from the owner's folder, whose lock file is the same, instead of running ${x.command}. Run it yourself if something looks off.` : x.ok ? `- In ${x.folderName}, the app already ran: ${x.command}` : `- In ${x.folderName}, the setup command \`${x.command}\` failed. Last lines:\n${outside('its output', x.output || '(no output)')}`))
+    .map((x) => (x.ok && x.cloned ? `- In ${x.folderName}, packages are installed: the app copied node_modules from a folder with the same lock file (the owner's, or an earlier task copy's) instead of running ${x.command}. Run it yourself if something looks off.` : x.ok ? `- In ${x.folderName}, the app already ran: ${x.command}` : `- In ${x.folderName}, the setup command \`${x.command}\` failed. Last lines:\n${outside('its output', x.output || '(no output)')}`))
     .join('\n');
   const ro = readOnly.length ? '\nFolders you may read but not change:\n' + readOnly.map((d) => '- ' + d).join('\n') : '';
   const own = p.folders.filter((f) => !f.isGit && f.canChange && t.folders.includes(f.path));

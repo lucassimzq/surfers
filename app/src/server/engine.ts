@@ -51,6 +51,8 @@ export interface TurnRequest {
   agentKey?: string;
   /** Folders the turn may change. Agents with their own sandbox (Codex) are limited to these. */
   writeRoots?: string[];
+  /** Nothing follows this turn in its conversation, so its program isn't left open for a next message. */
+  oneOff?: boolean;
   prompt: string;
   /** Files attached to this message. The prompt already lists their paths; images small enough are also sent inline. */
   attachments?: AttachedFile[];
@@ -138,6 +140,8 @@ export const freshFrom = (req: TurnRequest): TurnRequest => ({ ...req, sessionId
 export interface Engine {
   kind: 'sdk' | 'fake';
   run(req: TurnRequest): Promise<TurnResult>;
+  /** Stops a program left open for this conversation's next message: the folders it works in are about to go. */
+  release?(sessionId: string): void;
 }
 
 /** Sends each turn to its agent's engine. Claude is the fallback for anything not listed. */
@@ -146,6 +150,9 @@ export class AgentRouter implements Engine {
   constructor(private engines: { claude: Engine } & Partial<Record<AgentId, Engine>>) {}
   run(req: TurnRequest): Promise<TurnResult> {
     return (this.engines[req.agent || 'claude'] || this.engines.claude).run(req);
+  }
+  release(sessionId: string): void {
+    for (const e of Object.values(this.engines)) e.release?.(sessionId);
   }
 }
 
@@ -511,6 +518,9 @@ const FAKE_PAGE = `<!doctype html>
  * Task: writes one file per repo, asks you when the brief says "ask", asks to run a shell
  * command when it says "shell", then finishes.
  */
+/** SURFERS_FAKE_UPDATES=needed: Claude's turns fail as too old until it's updated (update-tools.ts). */
+export const fakeTooOld = { agents: new Set(process.env.SURFERS_FAKE_UPDATES === 'needed' ? ['claude'] : []) };
+
 export class FakeEngine implements Engine {
   kind = 'fake' as const;
   /** Made-up totals per session, growing turn by turn as Claude Code's do, so the demo has usage to show. */
@@ -540,6 +550,7 @@ export class FakeEngine implements Engine {
     await tick();
     // SURFERS_FAKE_SIGNIN_EXPIRED: this AI's sign-in has expired, the way Claude Code says it.
     const agent = req.agent || 'claude';
+    if (fakeTooOld.agents.has(agent)) return { sessionId: req.sessionId, error: 'It looks like your version of Claude Code (2.1.353) needs an update. A newer version (2.1.354 or higher) is required to continue.' };
     if (fakeSignIn.expired.has(agent)) return { sessionId: req.sessionId, error: signInLine(AGENTS[agent].label), signIn: true };
     // "long answer": a long Markdown reply written slowly, word by word, after a thought, for the live bubble's tests
     // (M06). Stopped partway, nothing is saved, as with Claude.

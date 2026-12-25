@@ -1,6 +1,7 @@
 /**
  * Grok, Gemini and Antigravity as main agents, through ACP (the Agent Client Protocol, agentclientprotocol.com): each turn
- * starts the maker's own unmodified program in its ACP mode and talks JSON-RPC to it over stdio.
+ * starts the maker's own unmodified program in its ACP mode and talks JSON-RPC to it over stdio. Antigravity's stays
+ * open for the conversation's next message (KeepOptions); the others stop when the turn ends.
  *
  * - Grok: xAI's Grok Build, `grok agent stdio` (docs in xai-org/grok-build, user guide 15: agent mode).
  *   Signs in with your SuperGrok or X Premium+ plan in its own flow (`grok login`, it keeps the token), or
@@ -16,6 +17,7 @@
  * Written against ACP schema 0.16 (the version Gemini CLI uses) and both programs' docs and code (Nov 2026).
  * Not run against either service yet.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,13 +27,15 @@ import type { AgentProcesses } from './agent-processes.js';
 import { inlineImage } from './attachments.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { stepFor } from './engine.js';
-import { RpcProcess } from './jsonrpc.js';
+import { type RequestHandler, RpcProcess } from './jsonrpc.js';
+import { type KeepOptions, type KeptProgram, KeptPrograms } from './kept-programs.js';
 import type { McpRunConfig } from './mcp.js';
-import type { TurnToolServer } from './turn-tools.js';
+import { NO_TURN, type TurnToolHandle, type TurnTools, type TurnToolServer } from './turn-tools.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { clearTemp, MAC } from './platform.js';
-import { folderPrograms } from './folder-programs.js';
+import { type FolderPrograms, folderPrograms } from './folder-programs.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
+import { TurnTiming } from './turn-timing.js';
 
 const PROTOCOL_VERSION = 1;
 const EFFORT_IDS = new Set(ALL_EFFORTS.map((e) => e.id as string));
@@ -169,13 +173,75 @@ export function acpStep(tc: any, own: string[] = [], servers: string[] = []): { 
   return { text: s && !/^(Read|Edited) $/.test(s) ? s : title.slice(0, 80) || 'Used a tool', tool: p.name };
 }
 
+/** The turn a program works for: what it says and asks goes there. */
+interface Turn {
+  news(method: string, params: any): void;
+  question: RequestHandler;
+}
+
+/** News that it is at work, not only about itself (its commands, its settings). */
+const AT_WORK = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call']);
+
+/** The program with one conversation open. */
+class AcpProgram implements KeptProgram {
+  rpc?: RpcProcess;
+  /** What it said it can do. */
+  caps: any = {};
+  /** None between turns: a program that starts working on its own then is stopped. */
+  turn?: Turn;
+
+  constructor(readonly tools: TurnToolHandle) {}
+
+  onNotification = (method: string, p: any) => {
+    if (this.turn) this.turn.news(method, p);
+    else if (AT_WORK.has(p?.update?.sessionUpdate)) this.stop();
+  };
+
+  onRequest: RequestHandler = async (method, p) => {
+    if (this.turn) return this.turn.question(method, p);
+    this.stop();
+    throw new Error('No turn is running.');
+  };
+
+  get ended() {
+    return this.rpc?.exited ?? Promise.resolve();
+  }
+
+  alive() {
+    return !!this.rpc?.running;
+  }
+
+  stop() {
+    this.rpc?.stop();
+    this.tools.close();
+  }
+}
+
 export class AcpEngine implements Engine {
   kind = 'sdk' as const;
+  private kept?: KeptPrograms<AcpProgram>;
+  /** Goes up with every sign-in, sign-out and new version (renew). */
+  private build = 0;
+
   constructor(
     private setup: AcpSetup,
     private tools: TurnToolServer,
     private procs?: AgentProcesses,
-  ) {}
+    /** Leaves the program open for the conversation's next message, which then skips starting it. */
+    keep?: KeepOptions,
+  ) {
+    if (keep) this.kept = new KeptPrograms(keep);
+  }
+
+  /** Signed in or out, or updated: programs still open have the old sign-in or version, so no later turn uses one. A turn going on ends in peace. */
+  renew(): void {
+    this.build++;
+    this.kept?.clear();
+  }
+
+  release(sessionId: string): void {
+    this.kept?.stop(sessionId);
+  }
 
   get label() {
     return LABEL[this.setup.agent];
@@ -259,6 +325,7 @@ export class AcpEngine implements Engine {
     try {
       await rpc.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'surfers', title: 'Surfers', version: '0.1.0' } }, 60_000);
       await rpc.request('authenticate', { methodId: 'oauth-personal' }, 10 * 60 * 1000);
+      this.renew();
     } catch (e) {
       if (signal.aborted) throw new Error('Stopped');
       throw new Error(/denied|cancel/i.test((e as Error).message) ? 'The sign-in was cancelled in the browser.' : (e as Error).message.slice(0, 240) || 'The sign-in didn’t finish.');
@@ -271,6 +338,7 @@ export class AcpEngine implements Engine {
 
   /** Antigravity's sign-out, through agy's own ACP logout. */
   async signOut(): Promise<void> {
+    this.renew();
     const bin = await this.setup.find();
     if (!bin) return;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-signout-'));
@@ -297,9 +365,105 @@ export class AcpEngine implements Engine {
   }
 
   async run(req: TurnRequest): Promise<TurnResult> {
-    const turnTools = this.tools.open({ tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) });
+    const key = this.kept ? await this.keyFor(req) : '';
+    const open = req.sessionId ? this.kept?.take(req.sessionId, key) : undefined;
+    // One that failed before it got going leaves the message to a new one.
+    return (open && (await this.turn(req, key, open))) || (await this.turn(req, key))!;
+  }
+
+  /**
+   * Everything the program was started with and its conversation opened with. A turn that needs any of it different
+   * (another model, folder, tool or key) gets a new program, so one left open never changes what a turn is.
+   */
+  private async keyFor(req: TurnRequest): Promise<string> {
+    const bin = (await this.setup.find()) || '';
+    const what = [
+      this.build,
+      bin,
+      // You may have updated it yourself.
+      fs.statSync(bin, { throwIfNoEntry: false })?.mtimeMs,
+      !!(await this.setup.signedIn?.()),
+      req.agentKey,
+      req.cwd,
+      acpArgs(this.setup.agent, req),
+      req.role,
+      req.model,
+      req.effort,
+      req.permissionMode,
+      Object.entries(req.env || {}).sort(([x], [y]) => (x < y ? -1 : 1)),
+      req.mcpServers,
+      req.tools.map((t) => [t.name, t.description, Object.keys(t.shape)]),
+      // A folder's own programs that changed are asked about again, and only a new program starts them.
+      this.brings(req).map((own) => [own.dir, own.id]),
+    ];
+    return crypto.createHash('sha256').update(JSON.stringify(what)).digest('hex');
+  }
+
+  /** The programs this turn's folders bring that the agent would start: only Antigravity does (folder-programs.ts). */
+  private brings(req: TurnRequest): FolderPrograms[] {
+    return this.setup.agent === 'antigravity' ? folderPrograms([req.cwd, ...(req.writeRoots || []), ...req.extraDirs]) : [];
+  }
+
+  /** Starts the program and opens the conversation in it: the one it was given, or a new one (`fresh`). */
+  private async begin(req: TurnRequest, program: AcpProgram, timing: TurnTiming): Promise<{ sessionId: string; fresh: boolean }> {
+    const { rpc, init } = await this.open(req, req.cwd, { onNotification: program.onNotification, onRequest: program.onRequest });
+    program.rpc = rpc;
+    timing.spawned();
+    const caps = (program.caps = init?.agentCapabilities || {});
+    const mcpServers = acpMcpServers(program.tools, req.mcpServers, caps.mcpCapabilities);
+    const auto = req.role === 'task' && req.permissionMode === 'auto';
+    let sessionId = req.sessionId || '';
+    let fresh = true;
+    let newSession: any;
+    if (sessionId && caps.loadSession) {
+      // Its answer may carry the session's options (model, effort), the same as a new session's.
+      fresh = !(await rpc.request('session/load', { sessionId, cwd: req.cwd, mcpServers }, 120_000).then((r) => ((newSession = r), true), () => false));
+    }
+    if (fresh) {
+      const meta = this.setup.agent === 'grok' ? { _meta: { rules: req.system, ...(auto ? { autoMode: true } : {}) } } : {};
+      const s = (newSession = await rpc.request('session/new', { cwd: req.cwd, mcpServers, ...meta }, 120_000));
+      sessionId = String(s?.sessionId || '');
+      if (!sessionId) throw new Error(`${this.label} didn’t start a conversation.`);
+    }
+    if (this.setup.agent === 'grok') {
+      const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
+      const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
+      if (req.model) await rpc.request('session/set_config_option', { sessionId, configId: optId('model', 'model') || 'model', value: req.model }, 15_000).catch(() => undefined);
+      if (EFFORT_IDS.has(req.effort)) await rpc.request('session/set_config_option', { sessionId, configId: optId('thought_level', 'reasoning_effort') || 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
+    }
+    if (this.setup.agent === 'antigravity') {
+      // agy takes its model, effort and auto mode per session.
+      const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
+      const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
+      const set = (configId: string | undefined, value: string) => (configId ? rpc.request('session/set_config_option', { sessionId, configId, value }, 15_000).catch(() => undefined) : undefined);
+      if (req.model) await set(optId('model', 'model') || 'model', req.model);
+      if (EFFORT_IDS.has(req.effort)) await set(optId('thought_level', 'reasoning_effort'), req.effort);
+      if (auto) await rpc.request('session/set_mode', { sessionId, modeId: 'auto' }, 15_000).catch(() => undefined);
+    }
+    timing.ready();
+    return { sessionId, fresh };
+  }
+
+  /** One turn, in a new program or in the one left `open`. Undefined: that one failed before it did anything for this turn. */
+  private async turn(req: TurnRequest, key: string, open?: AcpProgram): Promise<TurnResult | undefined> {
+    const mine: TurnTools = { tools: req.tools, canUseTool: req.canUseTool, server: TOOLS_SERVER, dropped: (name) => req.onToolDropped?.(name) };
+    const program = open || new AcpProgram(this.tools.open(mine));
+    open?.tools.swap(mine);
+    const build = this.build;
+    const timing = new TurnTiming('acp', req.role);
+    if (open) timing.warm();
     let sessionId = req.sessionId;
-    let loading = false;
+    /** It has said or asked something for this turn. */
+    let began = false;
+    /** The turn ended as it should, so the program can stay open. */
+    let well = false;
+    let stale = false;
+    const question: RequestHandler = (method, p) => {
+      began = true;
+      return this.answer(method, p, req);
+    };
+    /** Commands still going. One that outlives the turn ends with the program, as before: then it isn't left open. */
+    const going = new Set<string>();
     let text = '';
     let thought = '';
     const flush = () => {
@@ -316,23 +480,36 @@ export class AcpEngine implements Engine {
         req.onActivity?.(detail);
       }
     };
-    let rpc: RpcProcess | undefined;
     const stop = () => {
-      if (rpc && sessionId) rpc.notify('session/cancel', { sessionId });
-      setTimeout(() => rpc?.stop(), 1500);
+      if (sessionId) program.rpc?.notify('session/cancel', { sessionId });
+      setTimeout(() => program.rpc?.stop(), 1500);
     };
     req.signal.addEventListener('abort', stop, { once: true });
     try {
       // Antigravity starts what a folder brings as soon as it opens it, so that is settled first.
-      for (const own of this.setup.agent === 'antigravity' ? folderPrograms([req.cwd, ...(req.writeRoots || []), ...req.extraDirs]) : []) {
+      for (const own of this.brings(req)) {
         const ok = (await req.mayStart?.(own)) || { allow: false, message: `${path.basename(own.dir)} brings programs that Antigravity would start (${own.files[0]}), so it didn’t open the folder.` };
         if (req.signal.aborted) return { sessionId, error: 'Stopped' };
         if (!ok.allow) return { sessionId, error: ok.message };
       }
-      const opened = await this.open(req, req.cwd, {
-        onNotification: (method, p) => {
-          if (method !== 'session/update' || loading || (sessionId && p?.sessionId && p.sessionId !== sessionId)) return;
+      let fresh = false;
+      if (!open) {
+        // What it says while it opens an earlier conversation is that conversation over again.
+        program.turn = { news: () => undefined, question };
+        ({ sessionId, fresh } = await this.begin(req, program, timing));
+      }
+      // Stopped before there was anything to stop.
+      if (req.signal.aborted) return { sessionId, error: 'Stopped' };
+      const rpc = program.rpc!;
+      program.turn = {
+        question,
+        news: (method, p) => {
+          if (method !== 'session/update' || (p?.sessionId && p.sessionId !== sessionId)) return;
           const u = p?.update || {};
+          if (AT_WORK.has(u.sessionUpdate)) {
+            began = true;
+            timing.replied();
+          }
           if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
             text += u.content.text || '';
             // Words as they are written, for the live bubble (M06); flush() still sends the whole block.
@@ -346,55 +523,22 @@ export class AcpEngine implements Engine {
             req.onActivity?.();
             const s = acpStep(u, req.tools.map((t) => t.name), Object.keys(req.mcpServers || {}));
             if (s) req.onStep(s.text, s.tool);
+            if (u.kind === 'execute') going.add(String(u.toolCallId));
           }
+          if (u.toolCallId && (u.status === 'completed' || u.status === 'failed')) going.delete(String(u.toolCallId));
         },
-        onRequest: (method, p) => this.answer(method, p, req),
-      });
-      rpc = opened.rpc;
-      const caps = opened.init?.agentCapabilities || {};
-      const mcpServers = acpMcpServers(turnTools, req.mcpServers, caps.mcpCapabilities);
-      const auto = req.role === 'task' && req.permissionMode === 'auto';
-      let fresh = true;
-      let newSession: any;
-      if (sessionId && caps.loadSession) {
-        loading = true;
-        // Its answer may carry the session's options (model, effort), the same as a new session's.
-        const ok = await rpc.request('session/load', { sessionId, cwd: req.cwd, mcpServers }, 120_000).then((r) => ((newSession = r), true), () => false);
-        loading = false;
-        fresh = !ok;
-      }
-      if (fresh) {
-        const meta = this.setup.agent === 'grok' ? { _meta: { rules: req.system, ...(auto ? { autoMode: true } : {}) } } : {};
-        const s = (newSession = await rpc.request('session/new', { cwd: req.cwd, mcpServers, ...meta }, 120_000));
-        sessionId = String(s?.sessionId || '');
-        if (!sessionId) return { error: `${this.label} didn’t start a conversation.` };
-      }
-      if (this.setup.agent === 'grok') {
-        const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
-        const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
-        if (req.model) await rpc.request('session/set_config_option', { sessionId, configId: optId('model', 'model') || 'model', value: req.model }, 15_000).catch(() => undefined);
-        if (EFFORT_IDS.has(req.effort)) await rpc.request('session/set_config_option', { sessionId, configId: optId('thought_level', 'reasoning_effort') || 'reasoning_effort', value: req.effort }, 15_000).catch(() => undefined);
-      }
-      if (this.setup.agent === 'antigravity') {
-        // agy takes its model, effort and auto mode per session.
-        const opts: any[] = Array.isArray(newSession?.configOptions) ? newSession.configOptions : [];
-        const optId = (cat: string, id: string) => opts.find((o) => o?.category === cat || o?.id === id)?.id;
-        const set = (configId: string | undefined, value: string) => (configId ? rpc!.request('session/set_config_option', { sessionId, configId, value }, 15_000).catch(() => undefined) : undefined);
-        if (req.model) await set(optId('model', 'model') || 'model', req.model);
-        if (EFFORT_IDS.has(req.effort)) await set(optId('thought_level', 'reasoning_effort'), req.effort);
-        if (auto) await rpc.request('session/set_mode', { sessionId, modeId: 'auto' }, 15_000).catch(() => undefined);
-      }
+      };
       // Gemini and Antigravity have no place for the app's instructions but the conversation itself, so a new one starts with them.
       const lead = fresh && this.setup.agent !== 'grok' ? `<instructions from Surfers>\n${req.system}\n</instructions from Surfers>\n\n` : '';
       // It couldn't open the earlier session (no session/load, or the load failed): the new one starts from the app's recap.
       const recap = fresh && req.sessionId ? req.fallback || '' : '';
       const prompt: any[] = [{ type: 'text', text: lead + recap + req.prompt }];
-      if (caps.promptCapabilities?.image) {
+      if (program.caps.promptCapabilities?.image) {
         for (const f of (req.attachments || []).filter(inlineImage)) prompt.push({ type: 'image', mimeType: f.mime, data: fs.readFileSync(f.path).toString('base64') });
       }
       const done = await Promise.race([
         rpc.request('session/prompt', { sessionId, prompt }),
-        rpc.exited.then(() => Promise.reject(new Error(rpc!.lastWords() || `${this.label} stopped.`))),
+        rpc.exited.then(() => Promise.reject(new Error(rpc.lastWords() || `${this.label} stopped.`))),
       ]);
       // Antigravity says it ran out of quota as a plain reply ("⚠ Individual quota reached…") and ends the turn as
       // usual. That is an error, not the task's answer.
@@ -405,10 +549,15 @@ export class AcpEngine implements Engine {
       if (req.signal.aborted || done?.stopReason === 'cancelled') return { sessionId, error: 'Stopped' };
       if (done?.stopReason === 'refusal') return { sessionId, error: `${this.label} declined to go on with this.` };
       if (done?.stopReason === 'max_tokens' || done?.stopReason === 'max_turn_requests') return { sessionId, error: `${this.label} stopped: it reached its length limit. Ask it to continue.` };
+      well = true;
       return { sessionId };
     } catch (e) {
       flush();
       if (req.signal.aborted) return { sessionId, error: 'Stopped' };
+      if (open && !began) {
+        stale = true;
+        return undefined;
+      }
       // ACP's auth_required is error -32000; the agents also pass on their API's 401s and "API key not valid".
       if ((e as { code?: number }).code === -32000 || isSignInError((e as Error).message)) {
         return { sessionId, error: signInLine(this.label, this.setup.agent === 'gemini' || req.agentKey ? 'key' : 'plan'), signIn: true };
@@ -416,8 +565,12 @@ export class AcpEngine implements Engine {
       return { sessionId, error: this.friendly((e as Error).message) };
     } finally {
       req.signal.removeEventListener('abort', stop);
-      rpc?.stop();
-      turnTools.close();
+      if (!stale) timing.end();
+      program.turn = undefined;
+      if (this.kept && !req.oneOff && sessionId && well && !going.size && build === this.build) {
+        program.tools.swap(NO_TURN);
+        this.kept.put(sessionId, key, program);
+      } else program.stop();
     }
   }
 

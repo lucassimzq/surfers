@@ -42,8 +42,11 @@ describe('automatic Done', { timeout: 20_000 }, () => {
     const p = await project('local');
     const t = await task(p.id);
     expect(t.status).toBe('ready');
+    expect(engine.released).toEqual([]);
     await api('POST', `/api/tasks/${t.id}/merge`);
     expect((await state()).tasks[0]).toMatchObject({ status: 'ready', settled: { kind: 'merged' }, line: 'Merged here.' });
+    // Its copy is gone, so a program left open for the next message stopped first.
+    expect(engine.released).toEqual([app.store.task(t.id).sessionId]);
   });
 
   it('settles as finished, staying Ready, with nothing to merge and nothing made', async () => {
@@ -157,6 +160,7 @@ describe('Mark as resolved from the ⋯ menu', { timeout: 20_000 }, () => {
     const now = app.store.task(t.id);
     expect(now).toMatchObject({ status: 'done', line: 'Marked resolved.', busy: false });
     expect(now.worktrees[0].removed).toBe(true);
+    expect(engine.released).toEqual([now.sessionId]);
     expect(g(path.join(tmp, 'app'), 'branch', '--list', branch)).toContain(branch);
     // Again is a no-op.
     await api('POST', `/api/tasks/${t.id}/done`);

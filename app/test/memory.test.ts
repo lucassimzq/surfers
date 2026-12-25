@@ -139,6 +139,38 @@ describe('memory library', () => {
     expect(stepFor('remember', { path: 'design/rules.md', text: 'x' })).toBe('Saved to memory design/rules.md');
   });
 
+  it('takes an older note over when a finished task says it again, never your own words or what you decided', async () => {
+    const f = lib.createFile('p1', { path: 'testing/shell.md', summary: 'Tests from an agent shell' });
+    const from = (task: string) => ({ path: f.path, source: `From ${task}, 3 Dec`, unseen: true, fold: true });
+    const texts = () => lib.notesOf(f.id).map((n) => n.text);
+    const first = 'test/scratch.test.ts and test/token-use.test.ts fail when run from an agent shell that already sets CLAUDE_CODE_AUTO_COMPACT_WINDOW; run them with env -u CLAUDE_CODE_AUTO_COMPACT_WINDOW.';
+    const again = 'make check run from an agent shell fails the scratch and token-use tests because the shell inherits CLAUDE_CODE_AUTO_COMPACT_WINDOW; run it with env -u CLAUDE_CODE_AUTO_COMPACT_WINDOW.';
+    const old = lib.save(p(), { text: first, ...from('Fix login') }).note;
+    lib.seenFile(f.id);
+    expect(lib.save(p(), { text: again, ...from('Fix search') }).note).toMatchObject({ id: old.id, text: again, was: first, unseen: true, source: 'From Fix search, 3 Dec' });
+    // Another fact about the same tests is a note of its own.
+    const other = 'test/scratch.test.ts asks for a clear card before it deletes a temp folder, so give the fake engine an answer for it.';
+    lib.save(p(), { text: other, ...from('Fix sync') });
+    expect(texts()).toEqual([again, other]);
+    // What you typed, or a note on what you decided, stays beside it.
+    const mine = lib.addNote(f.id, 'Run the relay tests alone, because the simulator and the relay tests share port 8787.', 'From you');
+    lib.save(p(), { text: 'Run the relay tests alone: the simulator and the relay tests share port 8787 on this Mac.', ...from('Fix relay') });
+    expect(texts()).toContain(mine.text);
+    const rule = 'Never start the iPhone simulator for a change that only touches the relay code (owner, 3 Dec).';
+    lib.save(p(), { text: rule, ...from('Fix push') });
+    lib.save(p(), { text: 'The iPhone simulator never has to start for a change that only touches the relay code.', ...from('Fix pairing') });
+    expect(texts()).toContain(rule);
+    expect(texts()).toHaveLength(6);
+    // A few common words are no repeat.
+    lib.save(p(), { text: 'Use pnpm here.', ...from('A') });
+    lib.save(p(), { text: 'Use the pnpm store here for every check that needs packages.', ...from('B') });
+    expect(texts()).toContain('Use pnpm here.');
+    // An agent that saves one itself is told about the close one, and decides.
+    const said = await text(tools().remember.run({ text: 'From an agent shell the scratch and token-use tests fail: it inherits CLAUDE_CODE_AUTO_COMPACT_WINDOW, so run make check with env -u CLAUDE_CODE_AUTO_COMPACT_WINDOW.', path: f.path }));
+    expect(said).toContain(`[${old.id}] "${again}"`);
+    expect(texts()).toContain(again);
+  });
+
   it('renames, moves between libraries and folders, deletes and restores', () => {
     const a = lib.createFile('p1', { path: 'product/mochi.md', summary: 'Mochi.' });
     lib.addNote(a.id, 'Cloud shape.', 'From you');

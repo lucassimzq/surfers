@@ -1448,7 +1448,17 @@ final class AppStore {
     }
 
     func seen(task: AgentTask) {
-        guard index.task(task.id).new > 0 || Unread.task(task), let api else { return }
+        guard index.task(task.id).new > 0 || Unread.task(task) else { return }
+        tellSeen(task)
+    }
+
+    /// You opened this task. One resolved long ago gets its chat back from the Mac this way, with nothing new in it.
+    func opened(task: AgentTask) {
+        if task.archived == true { tellSeen(task) } else { seen(task: task) }
+    }
+
+    private func tellSeen(_ task: AgentTask) {
+        guard let api else { return }
         Task { try? await api.send("POST", "/api/tasks/\(task.id)/seen") }
     }
 

@@ -1,7 +1,7 @@
 /**
  * Per-bot / per-project lightweight JSON data store, separate from state.json so chat sync stays fast.
  *
- * Stored atomically at `<dataDir>/stores/<projectId>/data.json` with a bounded undo log at `history.jsonl`.
+ * Stored atomically at `<dataDir>/stores/<projectId>/data.json` with a bounded undo log beside it (data-history.ts).
  * Agents read and write named collections/documents (e.g. expenses, budgets, settings) via `data_read` and
  * `data_write`; HTML artifacts read and optionally mutate the same store safely through `window.surfers.data`.
  */
@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { DataMutation, DataStoreSnapshot, Project } from '../shared/types.js';
+import { backOf, DataHistory, type DataHistoryEntry } from './data-history.js';
 import type { ToolSpec } from './engine.js';
 import { HttpError, newId } from './store.js';
 import { RM_TREE, renameOver } from './platform.js';
@@ -17,7 +18,6 @@ import { RM_TREE, renameOver } from './platform.js';
 export const MAX_COLLECTIONS = 20;
 export const MAX_STORE_BYTES = 5 * 1024 * 1024;
 export const MAX_ITEMS_PER_CALL = 200;
-export const MAX_HISTORY = 50;
 const MAX_IDEMPOTENCY_KEYS = 200;
 
 const COLLECTION_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/;
@@ -25,20 +25,13 @@ const COLLECTION_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/;
 interface StoredFile {
   rev: number;
   updatedAt: number;
+  /**
+   * Never changed in place: a write makes new lists, rows and objects for what it touches and keeps the rest as they
+   * are. So a snapshot hands these out without copying megabytes, and the undo log sees at once which rows a write left alone.
+   */
   collections: Record<string, unknown>;
   /** Recent client idempotency keys (e.g. from iPhone offline queue) so retries never double-apply. */
   keys?: string[];
-}
-
-export interface DataHistoryEntry {
-  id: string;
-  rev: number;
-  at: number;
-  collection: string;
-  summary: string;
-  /** True when the collection existed before this write. */
-  hadBefore: boolean;
-  before?: unknown;
 }
 
 export interface MutateOutcome {
@@ -90,6 +83,7 @@ function summarize(collection: string, op: DataMutation['op'], count: number, cu
 
 export class DataStores {
   private cache = new Map<string, StoredFile>();
+  private history = new DataHistory((id) => this.dirOf(id));
 
   constructor(private dataDir: string) {}
 
@@ -99,10 +93,6 @@ export class DataStores {
 
   private fileOf(projectId: string): string {
     return path.join(this.dirOf(projectId), 'data.json');
-  }
-
-  private historyOf(projectId: string): string {
-    return path.join(this.dirOf(projectId), 'history.jsonl');
   }
 
   private load(projectId: string): StoredFile {
@@ -131,13 +121,14 @@ export class DataStores {
     }
   }
 
-  private save(projectId: string, file: StoredFile): void {
+  /** Saves the store with the line that undoes this write. */
+  private save(projectId: string, file: StoredFile, line: Parameters<DataHistory['add']>[1]): void {
     const json = JSON.stringify(file);
     if (Buffer.byteLength(json, 'utf8') > MAX_STORE_BYTES) {
       throw new HttpError(400, `This store reached its ${MAX_STORE_BYTES / (1024 * 1024)} MB limit. Remove old rows before adding more.`);
     }
-    const dir = this.dirOf(projectId);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(this.dirOf(projectId), { recursive: true, mode: 0o700 });
+    this.history.add(projectId, line);
     const target = this.fileOf(projectId);
     const tmp = `${target}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, json, { mode: 0o600 });
@@ -145,38 +136,15 @@ export class DataStores {
     this.cache.set(projectId, file);
   }
 
-  private appendHistory(projectId: string, entry: DataHistoryEntry): void {
-    const dir = this.dirOf(projectId);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const list = this.readHistory(projectId);
-    list.push(entry);
-    const trimmed = list.slice(-MAX_HISTORY);
-    const f = this.historyOf(projectId);
-    const tmp = `${f}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, trimmed.map((e) => JSON.stringify(e)).join('\n') + '\n', { mode: 0o600 });
-    renameOver(tmp, f);
-  }
-
+  /** The changes that can be undone, oldest first. */
   readHistory(projectId: string): DataHistoryEntry[] {
-    const f = this.historyOf(projectId);
-    if (!fs.existsSync(f)) return [];
-    const lines = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
-    const out: DataHistoryEntry[] = [];
-    for (const line of lines) {
-      try {
-        const e = JSON.parse(line) as DataHistoryEntry;
-        if (e && typeof e.id === 'string' && typeof e.collection === 'string') out.push(e);
-      } catch {
-        /* ignore corrupt trailing line */
-      }
-    }
-    return out;
+    return this.history.list(projectId);
   }
 
-  /** Full snapshot for the UI / artifact bridge. */
+  /** Full snapshot for the UI / artifact bridge. To read only: these are the store's own values. */
   get(projectId: string): DataStoreSnapshot {
-    const f = this.load(projectId);
-    return { rev: f.rev, updatedAt: f.updatedAt, collections: clone(f.collections) };
+    const { rev, updatedAt, collections } = this.load(projectId);
+    return { rev, updatedAt, collections };
   }
 
   /** Whether this project has any collections saved. */
@@ -202,9 +170,9 @@ export class DataStores {
       };
     }
 
-    const next: StoredFile = clone(f);
-    const hadBefore = Object.prototype.hasOwnProperty.call(next.collections, collection);
-    const before = hadBefore ? clone(next.collections[collection]) : undefined;
+    const next: StoredFile = { ...f, collections: { ...f.collections } };
+    const hadBefore = Object.prototype.hasOwnProperty.call(f.collections, collection);
+    const cur = hadBefore ? f.collections[collection] : undefined;
     if (!hadBefore && m.op !== 'remove' && Object.keys(next.collections).length >= MAX_COLLECTIONS) {
       throw new HttpError(400, `A bot can keep at most ${MAX_COLLECTIONS} collections. Reuse or remove an existing one.`);
     }
@@ -216,47 +184,41 @@ export class DataStores {
       const rawItems = Array.isArray(m.items) ? m.items : isPlainObject(m.items) ? [m.items] : [];
       if (!rawItems.length) throw new HttpError(400, 'Pass at least one item in items.');
       if (rawItems.length > MAX_ITEMS_PER_CALL) throw new HttpError(400, `Send at most ${MAX_ITEMS_PER_CALL} items at a time.`);
-      const cur = next.collections[collection];
       if (cur !== undefined && !Array.isArray(cur)) {
         throw new HttpError(400, `"${collection}" is an object document, not a list. Use op "patch" or "set".`);
       }
       const rows: Record<string, unknown>[] = Array.isArray(cur) ? [...(cur as Record<string, unknown>[])] : [];
-      const index = new Map<string, number>();
-      rows.forEach((r, idx) => {
+      // New rows go in front of the others, the last one first.
+      const added: Record<string, unknown>[] = [];
+      const index = new Map<string, { in: Record<string, unknown>[]; at: number }>();
+      rows.forEach((r, at) => {
         const id = isPlainObject(r) ? rowId(r.id) : '';
-        if (id) index.set(id, idx);
+        if (id) index.set(id, { in: rows, at });
       });
       for (const raw of rawItems) {
         if (!isPlainObject(raw)) throw new HttpError(400, 'Each item must be a JSON object.');
         const id = rowId(raw.id) || newId('row');
-        const existingIdx = index.get(id);
-        if (existingIdx !== undefined) {
-          rows[existingIdx] = { ...rows[existingIdx], ...clone(raw), id, updatedAt: now };
+        const found = index.get(id);
+        if (found) {
+          found.in[found.at] = { ...found.in[found.at], ...clone(raw), id, updatedAt: now };
         } else {
-          const added = { ...clone(raw), id, createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now, updatedAt: now };
-          rows.unshift(added);
-          // Re-index after prepend so subsequent items in the same batch match accurately.
-          index.clear();
-          rows.forEach((r, i) => {
-            const rid = isPlainObject(r) ? rowId(r.id) : '';
-            if (rid) index.set(rid, i);
-          });
+          index.set(id, { in: added, at: added.length });
+          added.push({ ...clone(raw), id, createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now, updatedAt: now });
         }
         count++;
       }
-      next.collections[collection] = rows;
+      next.collections[collection] = [...added.reverse(), ...rows];
     } else if (m.op === 'patch') {
       if (!isPlainObject(m.patch)) throw new HttpError(400, 'Pass an object in patch.');
       const patchObj = clone(m.patch);
       const id = rowId(m.id);
-      const cur = next.collections[collection];
       if (id) {
         if (!Array.isArray(cur)) throw new HttpError(404, `No list called "${collection}".`);
         const idx = cur.findIndex((r) => isPlainObject(r) && rowId(r.id) === id);
         if (idx < 0) throw new HttpError(404, `No item "${id}" in "${collection}".`);
         const updated: Record<string, unknown> = { ...(cur[idx] as Record<string, unknown>), ...patchObj, id, updatedAt: now };
         for (const [k, v] of Object.entries(patchObj)) if (v === null) delete updated[k];
-        cur[idx] = updated;
+        next.collections[collection] = cur.map((r, i) => (i === idx ? updated : r));
         count = 1;
       } else {
         if (cur !== undefined && !isPlainObject(cur)) {
@@ -268,7 +230,6 @@ export class DataStores {
         count = 1;
       }
     } else if (m.op === 'delete') {
-      const cur = next.collections[collection];
       if (cur === undefined) throw new HttpError(404, `No collection called "${collection}".`);
       const ids = new Set<string>();
       const single = rowId(m.id);
@@ -286,13 +247,15 @@ export class DataStores {
         if (!count) throw new HttpError(404, `Nothing matched in "${collection}".`);
         next.collections[collection] = kept;
       } else if (isPlainObject(cur)) {
+        const doc = { ...cur };
         for (const k of ids) {
-          if (Object.prototype.hasOwnProperty.call(cur, k)) {
-            delete cur[k];
+          if (Object.prototype.hasOwnProperty.call(doc, k)) {
+            delete doc[k];
             count++;
           }
         }
         if (!count) throw new HttpError(404, `Nothing matched in "${collection}".`);
+        next.collections[collection] = doc;
       } else {
         throw new HttpError(400, `Cannot delete an id from "${collection}".`);
       }
@@ -319,40 +282,30 @@ export class DataStores {
     next.rev += 1;
     next.updatedAt = now;
     if (idem) next.keys = [...(next.keys || []), idem].slice(-MAX_IDEMPOTENCY_KEYS);
-    this.save(projectId, next);
-
     const summary = summarize(collection, m.op, count, m.summary);
     const entryId = newId('dh');
-    this.appendHistory(projectId, { id: entryId, rev: next.rev, at: now, collection, summary, hadBefore, ...(hadBefore ? { before } : {}) });
-    return {
-      snapshot: { rev: next.rev, updatedAt: next.updatedAt, collections: clone(next.collections) },
-      entryId,
-      collection,
-      summary,
-    };
+    this.save(projectId, next, { id: entryId, rev: next.rev, at: now, collection, summary, back: backOf(next.collections[collection], cur) });
+    return { snapshot: this.get(projectId), entryId, collection, summary };
   }
 
   /** Reverts the collection touched by a history entry back to its previous value. */
   undo(projectId: string, entryId: string): UndoOutcome {
-    const list = this.readHistory(projectId);
-    const entry = list.find((e) => e.id === entryId);
-    if (!entry) throw new HttpError(404, 'That change is too old to undo.');
-    const next: StoredFile = clone(this.load(projectId));
-    if (entry.hadBefore) next.collections[entry.collection] = clone(entry.before);
-    else delete next.collections[entry.collection];
-    next.rev += 1;
-    next.updatedAt = Date.now();
-    this.save(projectId, next);
-    return {
-      snapshot: { rev: next.rev, updatedAt: next.updatedAt, collections: clone(next.collections) },
-      collection: entry.collection,
-      summary: entry.summary,
-    };
+    const f = this.load(projectId);
+    const was = this.history.before(projectId, entryId, f);
+    if (!was) throw new HttpError(404, 'That change is too old to undo.');
+    const { collection, summary } = was.entry;
+    const now = Date.now();
+    const next: StoredFile = { ...f, rev: f.rev + 1, updatedAt: now, collections: { ...f.collections } };
+    if (was.value === undefined) delete next.collections[collection];
+    else next.collections[collection] = was.value;
+    this.save(projectId, next, { undo: true, rev: next.rev, at: now, collection, back: backOf(was.value, f.collections[collection]) });
+    return { snapshot: this.get(projectId), collection, summary };
   }
 
   /** Removes a deleted project's store folder from disk and cache. */
   dropProject(projectId: string): void {
     this.cache.delete(projectId);
+    this.history.forget(projectId);
     try {
       fs.rmSync(this.dirOf(projectId), RM_TREE);
     } catch {

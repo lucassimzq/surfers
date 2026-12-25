@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
-import type { AgentId, ClaudeCodeUpdateView, Effort, Folder, GitHubAppStatus, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
+import type { AgentId, Effort, Folder, GitHubAppStatus, GitHubDeviceState, GitHubRepoItem, Group, Project } from '../shared/types';
 import { DEFAULT_EFFORT, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
 import { accessoryOf, avatarOf, defaultAccessoryOf, suggestAvatar, type AvatarId } from '../shared/avatars';
 import { hasDirectChat, unassignedOnGroupDelete } from '../shared/active-chats';
@@ -633,41 +633,6 @@ export function AccountsSection({ ctx }: { ctx: Ctx }) {
         </div>
       </div>
     </>
-  );
-}
-
-const INSTALL_WORD: Record<ClaudeCodeUpdateView['install'], string> = { native: "Anthropic's installer", npm: 'npm', homebrew: 'Homebrew', unknown: '' };
-
-/**
- * Only when a newer Claude Code is out on your channel: the versions and an Update button. It reads the background
- * check's answer from the snapshot, the same one the gear's dot and card use, so both show the same update.
- * The update runs the way it was installed (claude update, or brew upgrade for Homebrew).
- */
-export function ClaudeCodeUpdate({ ctx }: { ctx: Ctx }) {
-  useEffect(() => {
-    // Settings is open: look again (Claude Code remembers the answer for an hour).
-    void api('GET', '/api/accounts/claude-code/update').catch(() => undefined);
-  }, []);
-  const cc = ctx.snap.claudeCode;
-  const u = cc?.update;
-  const busy = !!cc?.updating;
-  if (!busy && (!u?.available || !u.latest)) return null;
-  const update = () =>
-    void ctx.run(async () => {
-      const r = await api<{ version?: string }>('POST', '/api/accounts/claude-code/update');
-      toast('Claude Code updated to ' + (r.version || u?.latest));
-      window.dispatchEvent(new Event('surfers-agents'));
-    });
-  return (
-    <div className="group" style={{ marginTop: 8 }}>
-      <div className={'grow' + (busy ? '' : ' mcp-warn')}>
-        <span className="frow-name" style={{ whiteSpace: 'normal' }}>
-          <b className={busy ? 'acct-status work' : undefined}>{busy ? 'Updating Claude Code' : 'Claude Code update available'}</b>
-          <span>{busy ? `Updating${u?.latest ? ' to ' + u.latest : ''}${u && INSTALL_WORD[u.install] ? ' with ' + INSTALL_WORD[u.install] : ''}…` : `${u!.current} → ${u!.latest}` + (u!.canUpdate ? '' : '. Update it the way you installed it.')}</span>
-        </span>
-        {busy ? <span className="faint" style={{ fontSize: 13 }}>Updating…</span> : u!.canUpdate && <button className="btn small" onClick={update}>Update</button>}
-      </div>
-    </div>
   );
 }
 

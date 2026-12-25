@@ -24,6 +24,7 @@ import { type BackHere, BrowserStep, POLL_MS } from './browser-step.js';
 import { HttpError } from './store.js';
 import type { Secrets } from './secrets.js';
 import { type KeyPair, type KnownKeys, type PrNudge, Parts, Replays, firstKeys, newKeyPair, open, openPrNudge, seal, sharedKey, split } from './relay-crypto.js';
+import { keepPulse, PULSE } from './relay-pulse.js';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type ScreenSource, ScreenStreams, deviceWho, fileFor } from './screen-relay.js';
 import { screenPath } from './sandbox-proxy.js';
@@ -51,6 +52,8 @@ export const PHONE_ROUTES: [string, RegExp][] = [
   ['POST', /^\/api\/agents\/[\w-]+\/models$/],
   // Sign in again after a sign-in expired: the phone only starts it; it opens on the Mac (Terminal or browser).
   ['POST', /^\/api\/agents\/[\w-]+\/sign-in-again$/],
+  // The update card: its buttons. The computer does the updating.
+  ['POST', /^\/api\/updates\/(install|later|undo-later|close)$/],
   // Avatars: the faces on offer.
   ['GET', /^\/api\/avatars$/],
   // Projects and bots: make, change, stop, delete, talk to.
@@ -251,7 +254,10 @@ export class RelayLink {
   private ws: WebSocket | null = null;
   private connected = false;
   private retry: NodeJS.Timeout | null = null;
-  private pinger: NodeJS.Timeout | null = null;
+  /** Stops watching the connection (relay-pulse.ts). */
+  private quiet: (() => void) | null = null;
+  /** Shorter in tests. */
+  pulse = PULSE;
   private backoff = 1000;
   private signingIn: InBrowser | null = null;
   /** Settings, "Link": a way in open in the browser to join this account, and what went wrong last time. */
@@ -975,12 +981,10 @@ export class RelayLink {
     if (!this.token || this.stopped) return;
     this.hangUp(false);
     const url = this.base.replace(/^http/, 'ws') + '/v1/connect';
-    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.token}` } });
+    const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.token}` }, handshakeTimeout: 15_000 });
     this.ws = ws;
-    ws.on('open', () => {
-      this.backoff = 1000;
-      this.pinger = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send('{"t":"ping"}'), 20_000);
-    });
+    this.quiet = keepPulse(ws, () => this.woke(), this.pulse);
+    ws.on('open', () => (this.backoff = 1000));
     ws.on('message', (raw) => void this.onMessage(String(raw)));
     ws.on('unexpected-response', (_req, res) => {
       // 401: this device was removed while the Mac was away.
@@ -991,12 +995,12 @@ export class RelayLink {
       if (this.ws !== ws) return;
       this.ws = null;
       this.connected = false;
-      if (this.pinger) clearInterval(this.pinger);
       this.online.clear();
       this.streams.keepOnly(this.online);
       this.onChange();
       if (code === 4001) return void this.forget();
       if (code === 4002) {
+        this.quiet?.();
         this.problem = `This ${MAC} connected from another copy of the app. Quit the other one.`;
         return;
       }
@@ -1005,6 +1009,12 @@ export class RelayLink {
         this.backoff = Math.min(this.backoff * 2, 30_000);
       }
     });
+  }
+
+  /** This Mac slept: the connection from before is most likely gone, and so is the wait for the next try. */
+  private woke() {
+    this.backoff = 1000;
+    this.connect();
   }
 
   /** Connects again now, after "connected from another copy". */
@@ -1016,8 +1026,9 @@ export class RelayLink {
 
   private hangUp(tell = true) {
     if (this.retry) clearTimeout(this.retry);
-    if (this.pinger) clearInterval(this.pinger);
-    this.retry = this.pinger = null;
+    this.retry = null;
+    this.quiet?.();
+    this.quiet = null;
     const ws = this.ws;
     this.ws = null;
     const wasConnected = this.connected;

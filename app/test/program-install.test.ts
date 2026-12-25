@@ -131,9 +131,11 @@ describe('Antigravity CLI, downloaded by the app', () => {
     expect(ins.ownAgy()).toBe(path.join(data, 'antigravity-cli', 'agy.exe'));
     expect(fs.readFileSync(ins.ownAgy()!).equals(exe)).toBe(true);
     expect(fs.readdirSync(path.join(data, 'antigravity-cli')).sort()).toEqual(['agy.exe', 'version']);
-    // A newer one replaces it.
+    // A newer one replaces it, after the app heard so: Windows can't replace one that is still open for a message.
     const newer = Buffer.from('MZ a newer agy.exe');
-    await new ProgramInstalls(data, { fx: agyServer(newer, { url }), arch: 'x64', os: 'win32' }).install('antigravity');
+    const before: Buffer[] = [];
+    await new ProgramInstalls(data, { fx: agyServer(newer, { url }), arch: 'x64', os: 'win32', onReplace: () => before.push(fs.readFileSync(ins.ownAgy()!)) }).install('antigravity');
+    expect(before).toEqual([exe]);
     expect(fs.readFileSync(ins.ownAgy()!).equals(newer)).toBe(true);
     const arm: string[] = [];
     await new ProgramInstalls(path.join(tmp, 'agy-win-arm'), { fx: agyServer(exe, { seen: arm, url }), arch: 'arm64', os: 'win32' }).install('antigravity');

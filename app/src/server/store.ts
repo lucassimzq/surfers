@@ -181,12 +181,18 @@ export class Store {
         ph.endedAt ??= last;
       }
     }
-    // Keep hot state.json small: compact >7d finished run logs, prune stale Done worktree lists, and archive >14d Done task chats.
-    const compacted = compactOldRuns(this.data) + pruneDoneTasks(this.data) + archiveColdTasks(this.dir, this.data);
-    if (compacted > 0) {
+    if (this.tidy()) {
       this.dirty = true;
       this.arm();
     }
+  }
+
+  /**
+   * Keeps hot state.json small: compact >7d finished run logs, prune stale Done worktree lists, and archive >14d Done task
+   * chats. At start, and once a day while the server runs (Orchestrator.tidyDaily). True when anything went.
+   */
+  tidy(): boolean {
+    return compactOldRuns(this.data) + pruneDoneTasks(this.data) + archiveColdTasks(this.dir, this.data) > 0;
   }
 
   /** What was running when the app last quit, found at start. */

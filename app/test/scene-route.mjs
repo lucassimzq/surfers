@@ -28,7 +28,7 @@ function apply(prev, d) {
     out[k] = arr;
   }
   const values = { ...(d.values || {}) };
-  for (const k of ['settings', 'usage', 'sideOrder']) if (d[k] !== undefined) values[k] = d[k];
+  for (const k of ['settings', 'usage', 'sideOrder', 'updateCard']) if (d[k] !== undefined) values[k] = d[k];
   for (const [k, v] of Object.entries(values)) v === null ? delete out[k] : (out[k] = v);
   return out;
 }

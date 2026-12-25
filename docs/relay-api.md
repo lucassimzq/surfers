@@ -114,7 +114,7 @@ Text messages, JSON:
 
 | Direction | Message | Meaning |
 |---|---|---|
-| → | `{"t":"ping"}` | Send every 20 seconds. Answered `{"t":"pong"}` without waking the room, so idle connections cost nothing |
+| → | `{"t":"ping"}` | Send every 20 seconds. Answered `{"t":"pong"}` without waking the room, so idle connections cost nothing. No answer means nobody is there any more: close it and connect again. The Mac waits 10 seconds with no bytes moving, the iPhone 20 (iOS doesn't show the bytes of a message still arriving) |
 | → | `{"t":"send","to":"<deviceId>","id":"…","data":"…"}` | Pass `data` (sealed, any string) to one device. `id` (64 characters max) comes back with it, to match answers to requests |
 | → | `{"t":"send","to":"*","data":"…"}` | Pass `data` to every other connected device of the account |
 | ← | `{"t":"hello","you":"<deviceId>","online":[…]}` | Right after connecting |

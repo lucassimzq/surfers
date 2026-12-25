@@ -49,6 +49,24 @@ final class TaskLifecycleTests: XCTestCase {
         XCTAssertEqual(t.status, "done")
     }
 
+    /// A task resolved long ago comes without its chat. Opening it asks the Mac for it; marking a crew member as read
+    /// doesn't, or every old chat would come back at once.
+    @MainActor
+    func testOpeningATaskResolvedLongAgoAsksForItsChat() async throws {
+        let mac = FakeMac(["projects": []])
+        MacAPI.fake = { m, p, b, t in try await mac.handle(m, p, b, t) }
+        defer { MacAPI.fake = nil }
+        let store = AppStore()
+        let old = try task(#","seenAt":2,"archived":true"#)
+        store.seen(task: old)
+        store.opened(task: try task(#","seenAt":2"#))
+        try await Task.sleep(for: .seconds(0.2))
+        XCTAssertTrue(mac.called("POST", "/api/tasks/t/seen").isEmpty, "nothing new, and its chat is here")
+        store.opened(task: old)
+        let asked = await Wait.until(5) { !mac.called("POST", "/api/tasks/t/seen").isEmpty }
+        XCTAssertTrue(asked)
+    }
+
     func testOddShapedNewFieldsAreDroppedNotFatal() throws {
         let t = try task(#","checklist":"soon","nextSteps":[{"text":"no label"}]"#)
         XCTAssertNil(t.checklist)
