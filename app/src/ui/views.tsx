@@ -228,7 +228,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
       return (
         <div key={m.id} className={'reply said' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id} data-said>
           {heads.has(m.id) && <CrewFace project={project} />}
-          <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} actions={<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} />} />
+          <Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask!.id, href, action })} actions={{ at: m.at, onInspect: inspectOf(ctx, m) }} />
           {steps.length > 0 && <IdeaRow className="news-next" steps={steps} tap={idea} queued={queuedKeys} />}
         </div>
       );
@@ -241,7 +241,7 @@ export const Chat = memo(function Chat({ ctx, project, newSince }: { ctx: Ctx; p
     if (m.news && m.fromTask) return <NewsReply key={m.id} ctx={ctx} project={project} m={m} live={crew.asking.get(m.fromTask.id) === m.id} latest={newsLatest.get(m.fromTask.id) === m.id} face={heads.has(m.id)} fresh={!!fresh(m.id)} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} plain={plain} />;
     const work = crew.rows.get(m.id);
     const host = work ? askedBy(msgs, m.id)?.id || '' : '';
-    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} thread={threadAction(m)} />} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}</div>;
+    return <div key={m.id} className={'reply' + fresh(m.id) + (heads.has(m.id) ? ' crew-head' : '')} data-msg={m.id}>{heads.has(m.id) && <CrewFace project={project} />}{m.fromTask && <FromTask ctx={ctx} m={m} />}<Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={pick} onLink={(u, w) => ctx.openLink(m.projectId, u, w)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: m.fromTask?.id, href, action })} actions={{ at: m.at, onInspect: inspectOf(ctx, m), thread: threadAction(m) }} />{m.id === lastReply && m.next && <IdeaRow steps={m.next} tap={idea} queued={queuedKeys} />}{work && <WorkRows ctx={ctx} tasks={work} asking={crew.asking} sent={sentOf(host)} plain={plain} />}</div>;
   };
   // What each row shows besides its message, so it draws again only when one of these changed (Same).
   // A task's PRs count whole (a PR keeps its object while unchanged): its pill shows checks and conflicts, not a count.
@@ -1816,7 +1816,7 @@ export const TaskPane = memo(function TaskPane({ ctx, taskId, onComputer }: { ct
                 m.form ? <FormCard key={m.id} ctx={ctx} m={m} closed={t.status === 'done'} /> : null
               ) : (
                 // Writing to a Done task reopens it, so its last reply's buttons still work.
-                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={<MessageActions text={m.text} at={m.at} onInspect={inspectOf(ctx, m)} />} />{next?.replyId === m.id && nextCard}</div>
+                <div key={m.id} className="reply" data-msg={m.id}><Text text={m.text} reply choice={choiceOf(msgs, m)} onChoose={offer(tapKey.pick(m.id))} onLink={(u, w) => ctx.openLink(m.projectId, u, w, true)} onFile={(href, action) => ctx.openFile({ projectId: m.projectId, taskId: t.id, href, action })} actions={{ at: m.at, onInspect: inspectOf(ctx, m) }} />{next?.replyId === m.id && nextCard}</div>
               )))}
             {next && !next.replyId && <div className="reply">{nextCard}</div>}
             {t.question && t.question.kind !== 'form' && <div className="qblock"><QuestionBody ctx={ctx} task={t} onComputer={onComputer} /></div>}

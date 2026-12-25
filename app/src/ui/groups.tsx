@@ -25,7 +25,7 @@ import { isPendingId, sendShown, usePendingSends, withPending } from './pending-
 /** A group's unread replies, reading each thread's own messages instead of scanning them all per thread. */
 export const unreadIn = (g: Group, threads: Thread[], messages: Message[]) =>
   threads.filter((th) => th.groupId === g.id).reduce((n, th) => n + threadUnread(th, threadMsgs(messages, th.id)), 0);
-import { AppStepLine, Chip, Composer, Icon, MessageActions, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
+import { AppStepLine, Chip, Composer, Icon, NeedMark, PrDot, PrWords, RowPin, StatusIcon, Text, WorkDots, stampBefore, stampLabel, useOutside, when, type Mentionable } from './ui';
 import { ComputerCard, CountPills, LiveChip, PanelComputer, ProgressRing, RepliesLine, SplitGutter, countsOf, needsHead, panelStyle, useComputerExpiry, usePanelWidth } from './threads';
 import { sendAnswer, threadQuestionKey, usePendingAnswer } from './pending-answer';
 import { JumpDown, LiveReply, QuestionBody, UserMessage, lastSentId, useLiveBubble, useScrollbarWidth, useShownFrom, useStickToBottom } from './views';
@@ -1351,7 +1351,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
             </div>
           )}
           <div className="reply g-reply">
-            <Text text={m.text} reply mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => ctx.openLink(b?.id || members[0]?.id || '', u, w)} onFile={(href, action) => ctx.openFile({ projectId: b?.id || members[0]?.id, taskId: b ? tasks.filter((t) => t.projectId === b.id).pop()?.id : undefined, groupId: group.id, href, action })} actions={<MessageActions text={m.text} at={m.at} />} />
+            <Text text={m.text} reply mentions={names} choice={choice} onChoose={choose} onLink={(u, w) => ctx.openLink(b?.id || members[0]?.id || '', u, w)} onFile={(href, action) => ctx.openFile({ projectId: b?.id || members[0]?.id, taskId: b ? tasks.filter((t) => t.projectId === b.id).pop()?.id : undefined, groupId: group.id, href, action })} actions={{ at: m.at }} />
           </div>
           {madeBy(lay.under.get(m.id))}
           {b && lastOf.get(b.id) === m.id && prRows(b.id, m.id)}

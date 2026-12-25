@@ -2,9 +2,10 @@ import { FLOATS_CLOSE, closeFloats } from './backdrop';
 import Markdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
-import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, wordsBox, replyMarks, type Choice, type ChoiceState } from './reply-format';
+import { answerFor, choiceText, matchChoice, picksText, plainReply, replyBubbles, replyMarks, type Choice, type ChoiceState } from './reply-format';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { D, EASE, reduced } from './motion';
+import { boxMotion, type BoxMotion } from './box-motion';
 import { confirmFirst, copyText, copyToast, onLinkMenu, onMenu, openMenu, openMenuUnder, quoteInReply, type MenuItem } from './menu';
 import { PendingFiles, attachFiles, releaseFile, attachPastedText, getDraft, useDropTarget, inlineSnippet, setDraft, useDraft } from './attach';
 import { keepPreview } from './sent-previews';
@@ -508,8 +509,8 @@ type TextProps = {
   breaks?: boolean;
   /** An agent reply: answer line, list labels, warning boxes, "Not checked" marks (reply-format.ts). */
   reply?: boolean;
-  /** A reply's own buttons (MessageActions), drawn beside its words. */
-  actions?: ReactNode;
+  /** A saved reply: each of its bubbles and choice cards gets its own buttons (MessageActions). These are for the whole reply. */
+  actions?: ReplyActions;
   /** Where this reply's choice card stands (choiceState). Left out, the card shows but can't be tapped. */
   choice?: ChoiceState;
   /** What an option tapped on an open choice card sends, as if typed (tap.tsx). */
@@ -534,34 +535,35 @@ type Tag<T extends keyof JSX.IntrinsicElements> = JSX.IntrinsicElements[T] & { n
 const MD_PLAIN = [remarkGfm];
 const MD_BREAKS = [remarkGfm, remarkBreaks];
 const MD_REPLY = [remarkGfm, replyMarks, replyBubbles];
-const MD_SAID = [...MD_REPLY, wordsBox];
 
-// A reply's bubble (replyBubbles): right-click copies just this part, or the whole reply.
+// A reply's bubble (replyBubbles), with its own buttons. Right-click has the same menu as its ….
 function MdDiv({ node: _n, className, children, ...rest }: Tag<'div'>) {
   const { reply, text, actions } = useContext(TextCtx);
-  if (actions && className === 'words') return <div className="words">{children}{actions}</div>;
   if (!reply || typeof className !== 'string' || className.split(' ')[0] !== 'ab') return <div className={className} {...rest}>{children}</div>;
+  const part = partOf(text, rest as Record<string, unknown>);
   return (
     <div
       className={className}
       onContextMenu={(e) => {
         const el = e.currentTarget;
-        const part = el.innerText.trim();
-        onMenu(() => [
-          { label: 'Copy this part', run: () => void copyToast(part) },
-          { label: 'Copy whole reply', run: () => void copyToast(plainReply(text), 'Reply copied') },
-          '-',
-          { label: 'Quote in reply', run: () => quoteInReply(part, el) },
-        ])(e);
+        onMenu(() => messageItems({ ...part, ...actions }, el))(e);
       }}
     >
       {children}
+      {actions && <MessageActions {...part} {...actions} />}
     </div>
   );
 }
 
+/** The words of one bubble or card, cut from the reply's text (spanOf in reply-format.ts), and the whole reply when it has more. */
+function partOf(text: string, rest: Record<string, unknown>): { text: string; whole?: string } {
+  const [from, to] = [rest['data-from'], rest['data-to']];
+  if (from === undefined || to === undefined || !(Number(rest['data-parts']) > 1)) return { text };
+  return { text: text.slice(Number(from), Number(to)), whole: text };
+}
+
 function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
-  const { choice, onChoose } = useContext(TextCtx);
+  const { choice, onChoose, text, actions } = useContext(TextCtx);
   if (className === 'choose') {
     const r = rest as Record<string, unknown>;
     let choices: Choice[] = [];
@@ -569,7 +571,7 @@ function MdNav({ node: _n, className, ...rest }: Tag<'nav'>) {
     if (!choices.length) return null;
     let questions: string[] = [];
     try { questions = JSON.parse(String(r['data-questions'] || '[]')); } catch { /* not ours */ }
-    return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} index={Number(r['data-index'] || 0)} questions={questions} />;
+    return <ChoiceCard question={String(r['data-question'] || '')} choices={choices} state={choice} onChoose={onChoose} index={Number(r['data-index'] || 0)} questions={questions} actions={actions && <MessageActions {...partOf(text, r)} {...actions} />} />;
   }
   // A [!NEXT] block in an older reply: the app never checked its steps, so it isn't drawn (Message.next is).
   if (className === 'next') return null;
@@ -739,7 +741,7 @@ const MD_PARTS = { div: MdDiv, nav: MdNav, a: MdA, pre: MdPre, table: MdTable, i
 /** One remark plugin list per set of group names, kept, so the same names don't parse every message again. */
 const MD_MENTIONS = new Map<string, unknown[]>();
 function withMentions(base: unknown[], names: string[]): unknown[] {
-  const key = (base === MD_REPLY ? 'r' : base === MD_SAID ? 's' : base === MD_BREAKS ? 'b' : 'p') + '\n' + names.join('\n');
+  const key = (base === MD_REPLY ? 'r' : base === MD_BREAKS ? 'b' : 'p') + '\n' + names.join('\n');
   let list = MD_MENTIONS.get(key);
   if (!list) MD_MENTIONS.set(key, (list = [...base, mentionMarks(names)]));
   return list;
@@ -748,17 +750,16 @@ function withMentions(base: unknown[], names: string[]): unknown[] {
 export function Text(props: TextProps) {
   const { text, breaks, reply, mentions, doc } = props;
   const names = mentions?.join('\n') || '';
-  const said = !!props.actions;
   // Re-parse Markdown only when the text or its mode changes; interactive props (links, choices, PR dots) flow via TextCtx.
   const body = useMemo(() => {
-    const base = breaks ? MD_BREAKS : reply ? (said ? MD_SAID : MD_REPLY) : MD_PLAIN;
+    const base = breaks ? MD_BREAKS : reply ? MD_REPLY : MD_PLAIN;
     return (
       <Markdown remarkPlugins={(mentions ? withMentions(base, mentions) : base) as typeof base} components={MD_PARTS} urlTransform={doc ? docUrlTransform : markdownUrlTransform}>
         {text}
       </Markdown>
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, breaks, reply, said, names, doc]);
+  }, [text, breaks, reply, names, doc]);
   // A reply with several choice cards: the picks so far, one per card, until you send them together.
   const [picks, setPicks] = useState<{ text: string; by: (string | undefined)[] }>({ text, by: [] });
   const by = picks.text === text ? picks.by : [];
@@ -780,7 +781,7 @@ const PicksCtx = createContext<{ by: (string | undefined)[]; set: (index: number
  * button under the last card sends every pick in one message (picksText), so no card locks another.
  * Once you've said anything after the reply, the option you sent keeps a check and the rest dim.
  */
-function ChoiceCard({ question, choices, state, onChoose, index, questions }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (label: string) => Tap; index: number; questions: string[] }) {
+function ChoiceCard({ question, choices, state, onChoose, index, questions, actions }: { question: string; choices: Choice[]; state?: ChoiceState; onChoose?: (label: string) => Tap; index: number; questions: string[]; actions?: ReactNode }) {
   const { by, set } = useContext(PicksCtx);
   const open = state?.kind === 'open' && !!onChoose;
   const many = questions.length > 1;
@@ -829,6 +830,7 @@ function ChoiceCard({ question, choices, state, onChoose, index, questions }: { 
         {state && state.kind !== 'open' && sent < 0 && (
           <div className="choose-note">{state.kind === 'answered' ? 'You replied instead' : 'Passed over: a newer question took its place'}</div>
         )}
+        {actions}
       </nav>
       {open && many && last && count > 0 && (
         <div className="choose-send">
@@ -944,10 +946,9 @@ function measureComposerExpand(
   text: string,
   currentlyExpanded: boolean,
 ): boolean {
-  if (!text) return false;
   if (text.includes('\n')) return true;
   const rich = inputSlotEl?.querySelector<HTMLElement>('.rich');
-  if (!rowEl || !rich) return currentlyExpanded;
+  if (!rowEl || !rich) return !!text && currentlyExpanded;
   // Multi-block documents or non-paragraph blocks (lists, quotes, code blocks) always expand.
   if (rich.children.length > 1) return true;
   const first = rich.firstElementChild as HTMLElement | null;
@@ -957,6 +958,7 @@ function measureComposerExpand(
   for (const br of Array.from(first.querySelectorAll('br'))) {
     if (!br.classList.contains('ProseMirror-trailingBreak')) return true;
   }
+  if (!text) return false;
   const rowW = rowEl.clientWidth;
   if (rowW <= 0) return currentlyExpanded;
   const rightW = rightSlotEl ? Math.max(26, rightSlotEl.offsetWidth) : 26;
@@ -1066,11 +1068,10 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const expandedRef = useRef(false);
-  const prevDraftKeyRef = useRef(draftKey);
-  const justSwitchedRef = useRef(false);
-  const flipRef = useRef<{ boxH: number; richLeft: number; richTop: number } | null>(null);
-  const flipCleanupRef = useRef<(() => void) | null>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const motion = useRef<BoxMotion | null>(null);
+  // The chat the box was last laid out for, the layout it was just switched to, and whether to be there at once.
+  const laidOut = useRef<{ key: string; expanded: boolean | null; snap: boolean }>({ key: '', expanded: null, snap: true });
   // The + menu: Attach files and Run later (when scheduling is available). Model lives in its own inline chip beside Send.
   const [plusAt, setPlusAt] = useState<null | 'main' | 'later'>(null);
   const closePlus = useCallback(() => setPlusAt(null), []);
@@ -1082,97 +1083,46 @@ export function Composer({
   const hasMenu = !!onSchedule;
   const hasPlus = !!(hasMenu || projectId);
   const canAttach = !!projectId && !disabled;
-  const syncExpand = useCallback(
-    (animate: boolean) => {
-      const nextExpanded = measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, expandedRef.current);
-      if (nextExpanded === expandedRef.current) return;
-      if (animate && !reduced() && box.current && inputSlotRef.current) {
-        flipCleanupRef.current?.();
-        flipCleanupRef.current = null;
-        const richEl = inputSlotRef.current.querySelector<HTMLElement>('.rich') || inputSlotRef.current;
-        const r = richEl.getBoundingClientRect();
-        flipRef.current = {
-          boxH: box.current.getBoundingClientRect().height,
-          richLeft: r.left,
-          richTop: r.top,
-        };
-      } else {
-        flipRef.current = null;
-      }
-      expandedRef.current = nextExpanded;
-      setExpanded(nextExpanded);
-    },
-    [hasPlus, text],
-  );
-  // Instant check on live typing (ProseMirror DOM is already updated); skip animation when switching chats.
+  const menuRef = useRef(false);
+  menuRef.current = !!plusAt || modelOpen || !!tagOpen || (!!mq && mlist.length > 0);
+  const isExpanded = () => measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, expanded);
+  // After anything that can change the box's size, before the paint: pick the layout, then move to it (box-motion.ts).
+  // Another chat's draft, the first draw and Reduce motion are there at once.
+  const under = [...hints, ...named.map((b) => b.id + b.model)].join('\n');
   useLayoutEffect(() => {
-    const switched = prevDraftKeyRef.current !== draftKey;
-    prevDraftKeyRef.current = draftKey;
-    justSwitchedRef.current = switched;
-    syncExpand(!switched);
-  }, [draftKey, syncExpand, tagsByName, next?.label]);
-  // Follow-up check after RichBox's own useEffect syncs programmatic text changes (Quote, inline paste, Send).
+    if (!box.current || !innerRef.current) return;
+    motion.current ??= boxMotion(box.current, innerRef.current, () => menuRef.current);
+    const l = laidOut.current;
+    if (l.key !== draftKey) l.snap = true;
+    l.key = draftKey;
+    const next = l.expanded === expanded ? expanded : isExpanded();
+    l.expanded = null;
+    if (next !== expanded) {
+      l.expanded = next; // drawn again right away, still before the paint
+      return setExpanded(next);
+    }
+    motion.current.sync(!l.snap && !reduced());
+    l.snap = false;
+  }, [draftKey, text, files, expanded, tagsByName, next?.label, hasPlus, under]);
+  // The box changed size without a draw: an empty line in the text, or (at once) the window or a panel changing its
+  // width, the editor or a font arriving.
+  const reshape = useRef((_animate: boolean) => {});
+  reshape.current = (animate) => {
+    if (!motion.current || motion.current.current()) return;
+    const next = isExpanded();
+    if (next === expanded) return motion.current.sync(animate && !reduced());
+    if (!animate) laidOut.current.snap = true;
+    laidOut.current.expanded = next;
+    setExpanded(next);
+  };
   useEffect(() => {
-    const animate = !justSwitchedRef.current;
-    justSwitchedRef.current = false;
-    syncExpand(animate);
-  }, [draftKey, syncExpand]);
-  // Re-evaluate when the composer narrows or widens (window resize, side panel / split panel drag).
-  useEffect(() => {
-    const el = rowRef.current;
+    reshape.current(false); // the editor is made after the first draw
+    const el = innerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => syncExpand(false));
+    const ro = new ResizeObserver(() => reshape.current(false));
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [syncExpand]);
-  // Smooth continuous text flow + upward height animation: text starts at its exact pre-transition (x, y) and glides into place while +, model chip and Send stay anchored on the bottom row.
-  useLayoutEffect(() => {
-    const first = flipRef.current;
-    flipRef.current = null;
-    const boxEl = box.current;
-    const rowEl = rowRef.current;
-    const inputEl = inputSlotRef.current;
-    if (!first || !boxEl || !rowEl || !inputEl) return;
-    const richEl = inputEl.querySelector<HTMLElement>('.rich') || inputEl;
-    const endH = boxEl.getBoundingClientRect().height;
-    const clipRow = expanded && !plusAt && !modelOpen;
-
-    boxEl.style.height = `${first.boxH}px`;
-    if (clipRow) rowEl.style.overflow = 'hidden';
-    // Measure where the text sits once the box is pinned to its start height, then invert back to exact pre-transition (x, y).
-    const startRect = richEl.getBoundingClientRect();
-    const dx = first.richLeft - startRect.left;
-    const dy = first.richTop - startRect.top;
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-      inputEl.style.transition = 'none';
-      inputEl.style.transform = `translate(${dx}px, ${dy}px)`;
-    }
-    void boxEl.offsetHeight;
-
-    const ease = `${D.d3}ms ${EASE.out}`;
-    boxEl.style.transition = `height ${ease}, border-radius ${ease}, background-color ${D.d2}ms ${EASE.io}, box-shadow ${D.d2}ms ${EASE.io}`;
-    boxEl.style.height = `${endH}px`;
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-      inputEl.style.transition = `transform ${ease}`;
-      inputEl.style.transform = 'translate(0, 0)';
-    }
-    const cleanup = () => {
-      boxEl.style.height = '';
-      boxEl.style.transition = '';
-      rowEl.style.overflow = '';
-      inputEl.style.transition = '';
-      inputEl.style.transform = '';
-    };
-    const timer = window.setTimeout(() => {
-      cleanup();
-      flipCleanupRef.current = null;
-    }, D.d3 + 30);
-    flipCleanupRef.current = () => {
-      window.clearTimeout(timer);
-      cleanup();
-    };
-  }, [expanded, modelOpen, plusAt]);
-  useEffect(() => () => { flipCleanupRef.current?.(); }, []);
+    return () => (ro.disconnect(), motion.current?.stop());
+  }, []);
   const attach = (list: File[]) => {
     if (!canAttach || !list.length) return;
     attachFiles(draftKey, projectId!, list);
@@ -1285,6 +1235,7 @@ export function Composer({
         return true;
       }}
       onChange={setText}
+      onReshape={() => reshape.current(true)}
       onSend={() => void send()}
       mentionNames={mentions?.map((b) => b.name)}
       onMention={mentions ? (q) => (setMq(q), q?.query !== mq?.query && setMhi(0)) : undefined}
@@ -1493,42 +1444,44 @@ export function Composer({
             onHover={setMhi}
           />
         )}
-        <PendingFiles
-          draftKey={draftKey}
-          files={files}
-          onInline={(fileKey) => {
-            const raw = inlineSnippet(draftKey, fileKey);
-            if (!raw) return;
-            setText((t) => (t ? t + '\n' : '') + raw);
-            requestAnimationFrame(() => ref.current?.focusEnd());
-          }}
-        />
-        <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
-          {plus && <div className="composer-plus">{plus}</div>}
-          <div ref={inputSlotRef} className="composer-input">{input}</div>
-          <div ref={sendSlotRef} className="composer-send">
-            {modelControl}
-            {sendButton}
+        <div ref={innerRef} className="composer-in">
+          <PendingFiles
+            draftKey={draftKey}
+            files={files}
+            onInline={(fileKey) => {
+              const raw = inlineSnippet(draftKey, fileKey);
+              if (!raw) return;
+              setText((t) => (t ? t + '\n' : '') + raw);
+              requestAnimationFrame(() => ref.current?.focusEnd());
+            }}
+          />
+          <div ref={rowRef} className={'composer-row' + (hasPlus ? '' : ' no-plus')}>
+            {plus && <div className="composer-plus">{plus}</div>}
+            <div ref={inputSlotRef} className="composer-input">{input}</div>
+            <div ref={sendSlotRef} className="composer-send">
+              {modelControl}
+              {sendButton}
+            </div>
           </div>
+          {hints.length > 0 && (
+            <div className="composer-to" aria-live="polite">
+              {hints.map((h) => <span key={h}>{h}</span>)}
+            </div>
+          )}
+          {named.length > 0 && (
+            <div className="composer-to" aria-live="polite">
+              {named.map((b, i) => (
+                <span key={b.id}>
+                  {i ? ', ' : 'Goes to '}
+                  <b>{b.name}</b> on {b.model}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         {tagOpen && modelTags && (
           <div ref={tagRef} className="menu tm-menu mtag-pop" role="dialog" aria-label={`${mentions?.find((b) => b.id === tagOpen.botId)?.name || 'Crew member'}'s model`} style={{ left: tagOpen.left }}>
             {modelTags.menu(tagOpen.botId, () => setTagOpen(null))}
-          </div>
-        )}
-        {hints.length > 0 && (
-          <div className="composer-to" aria-live="polite">
-            {hints.map((h) => <span key={h}>{h}</span>)}
-          </div>
-        )}
-        {named.length > 0 && (
-          <div className="composer-to" aria-live="polite">
-            {named.map((b, i) => (
-              <span key={b.id}>
-                {i ? ', ' : 'Goes to '}
-                <b>{b.name}</b> on {b.model}
-              </span>
-            ))}
           </div>
         )}
       </div>
@@ -1539,13 +1492,32 @@ export function Composer({
 /** Reply in thread (your message) or Move to a thread (a bot's reply) in a bot's chat. */
 export interface ThreadAction { label: string; run: () => void }
 
+/** What a reply's buttons know about the whole reply. */
+export interface ReplyActions { at?: number; onInspect?: () => void; thread?: ThreadAction }
+
+/** The … menu: over the line, this bubble; under it, the whole message. */
+function messageItems({ text, whole, at, onInspect, thread }: ReplyActions & { text: string; whole?: string }, el: Element): MenuItem[] {
+  const all: MenuItem[] = [
+    ...(whole !== undefined ? [{ label: 'Copy whole reply', run: () => void copyToast(plainReply(whole), 'Reply copied') }] : []),
+    ...(thread ? [{ label: thread.label, run: thread.run }] : []),
+    ...(onInspect ? [{ label: 'Inspect requests', run: onInspect }] : []),
+  ];
+  return [
+    ...(at !== undefined ? [{ head: stampLabel(at) }] : []),
+    { label: 'Copy', run: () => void copyToast(plainReply(text)) },
+    { label: 'Quote in reply', run: () => quoteInReply(plainReply(text), el) },
+    ...(all.length ? ['-' as const, ...all] : []),
+  ];
+}
+
 /**
- * Copy, Quote and … beside a message (owner's pick, 2026-12-24): left of your bubble (`mine`), right of a reply, level
- * with its last line, in room that is always kept (--lane in styles.css), so nothing moves when they show. … has the
- * time and everything else; where the chat is narrow it is the only button, so it has Copy and Quote too.
+ * Copy, Quote and … beside one bubble, for that bubble only (owner's pick, 2026-12-25): left of yours (`mine`), right of
+ * a reply's, straight after its edge and level with its last line, in room that is always kept (--lane in styles.css), so
+ * nothing moves when they show. A reply cut into several bubbles has a set on each, and `whole` for Copy whole reply in ….
+ * Where the chat is narrow … is the only button, so it has Copy and Quote too.
  * Not Tab stops: Shift+Tab in the message box goes to them, and the arrow keys move between them (message-keys.ts).
  */
-export function MessageActions({ text, at, mine, onInspect, thread }: { text: string; at?: number; mine?: boolean; onInspect?: () => void; thread?: ThreadAction }) {
+export function MessageActions({ text, whole, at, mine, onInspect, thread }: ReplyActions & { text: string; whole?: string; mine?: boolean }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -1553,14 +1525,7 @@ export function MessageActions({ text, at, mine, onInspect, thread }: { text: st
     return () => clearTimeout(t);
   }, [copied]);
   const more = (el: HTMLElement) => {
-    const items: MenuItem[] = [
-      ...(at !== undefined ? [{ head: stampLabel(at) }] : []),
-      { label: 'Copy', run: () => void copyToast(plainReply(text)) },
-      { label: 'Quote in reply', run: () => quoteInReply(plainReply(text), el) },
-      ...(thread || onInspect ? ['-' as const] : []),
-      ...(thread ? [{ label: thread.label, run: thread.run }] : []),
-      ...(onInspect ? [{ label: 'Inspect requests', run: onInspect }] : []),
-    ];
+    const items = messageItems({ text, whole, at, onInspect, thread }, el);
     if (mine) return openMenuUnder(el, items);
     const r = el.getBoundingClientRect();
     openMenu(r.left, r.bottom + 6, items, el);
