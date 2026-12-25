@@ -1,4 +1,5 @@
 import { startToken } from './start-env.js';
+import type { SendOpts } from './queue-manager.js';
 import { AgentProcesses } from './agent-processes.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -111,6 +112,9 @@ export interface AppOptions {
   /** Tests: intercept daemon handoff instead of closing and spawning a new process. */
   onSwap?: (target: StagedBuild, opts: { force: boolean }) => Promise<void>;
 }
+
+/** How a message is sent: 'after' waits for the work to end, 'interrupt' is an older iPhone's Send now. */
+const sendMode = (m: unknown): SendOpts['mode'] => (m === 'after' || m === 'interrupt' ? m : undefined);
 
 /**
  * The sidecar: state, agents and git, behind a small JSON API on 127.0.0.1.
@@ -1372,8 +1376,8 @@ export async function startApp(opts: AppOptions = {}) {
       store.changed();
       return { tipsSeen: [...seen] };
     }],
-    ['POST', /^\/api\/projects\/([\w-]+)\/messages$/, async (m, b) => orch.sendLead(m[1], String(b.text || ''), b.attachments, { mode: b.mode === 'interrupt' ? 'interrupt' : 'queue', idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined })],
-    ['POST', /^\/api\/tasks\/([\w-]+)\/messages$/, async (m, b) => orch.sendTask(m[1], String(b.text || ''), undefined, b.attachments, { mode: b.mode === 'interrupt' ? 'interrupt' : 'queue', idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined })],
+    ['POST', /^\/api\/projects\/([\w-]+)\/messages$/, async (m, b) => orch.sendLead(m[1], String(b.text || ''), b.attachments, { mode: sendMode(b.mode), idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined })],
+    ['POST', /^\/api\/tasks\/([\w-]+)\/messages$/, async (m, b) => orch.sendTask(m[1], String(b.text || ''), undefined, b.attachments, { mode: sendMode(b.mode), idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : undefined })],
     // Queued prompts: edit, cancel, promote to run now (interjecting if busy), or resume a paused queue.
     ['PATCH', /^\/api\/queued\/([\w-]+)$/, async (m, b) => orch.editQueued(m[1], String(b.text || ''))],
     ['DELETE', /^\/api\/queued\/([\w-]+)$/, async (m) => orch.cancelQueued(m[1])],

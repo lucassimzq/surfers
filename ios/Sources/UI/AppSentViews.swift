@@ -109,6 +109,7 @@ struct JobOutput: View {
 
 private struct LogBox: View {
     let text: String
+    var fill: Color = Theme.raised
 
     var body: some View {
         ScrollView {
@@ -121,19 +122,21 @@ private struct LogBox: View {
         }
         .frame(maxHeight: 280)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+        .background(fill, in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
     }
 }
 
 /// A small grey capsule, for what an opened row offers.
 struct QuietPill: ButtonStyle {
+    var fill: Color = Theme.raised
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.caption.weight(.medium))
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 12)
             .frame(minHeight: 30)
-            .background(Theme.raised, in: Capsule())
+            .background(fill, in: Capsule())
             .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Capsule())
     }
@@ -187,43 +190,115 @@ struct AppLine: View {
     }
 }
 
-/// The task rests until its jobs end: the end of the chat says so, with a live clock, their output and Stop job.
+/// What runs beside the talk, over the message box: one calm line with how long and Stop, its output one tap away. Same
+/// as the Mac's RunningStrip. Everything still running in this chat is here and nowhere else.
 @MainActor
-struct WaitingOnJobs: View {
+struct RunningStrip: View {
     @Environment(AppStore.self) private var store
-    let taskId: String
+    let jobs: [BackgroundJob]
+    /// In a group thread: whose each one is, by job id.
+    var who: [String: String] = [:]
+    @State private var open = false
     @State private var stopping: Set<String> = []
 
     var body: some View {
-        let jobs = store.jobs(of: taskId).filter { $0.status == "running" }
-        if let first = jobs.first {
+        if !jobs.isEmpty {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let now = ctx.date.timeIntervalSince1970 * 1000
-                let quiet = jobs.map { $0.quietMs(now: now) }.max() ?? 0
-                QuietRow(title: "Waiting on \(jobs.count == 1 ? first.label : "\(jobs.count) jobs") · \(JobReport.time(now - first.startedAt))" + (quiet > 0 ? ", no output for \(BackgroundJob.quietWords(quiet))" : "")) {
-                    WorkDots()
-                } detail: {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(jobs) { job in output(job, alone: jobs.count == 1, now: now) }
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button { withAnimation(.snappy) { open.toggle() } } label: {
+                            HStack(spacing: 8) {
+                                WorkDots()
+                                Text(jobs.count == 1 ? name(jobs[0]) : "\(jobs.count) running").foregroundStyle(Theme.ink).lineLimit(1)
+                                Text(jobs.count == 1 ? time(jobs[0], now) : JobReport.time(now - (jobs.map(\.startedAt).min() ?? now)))
+                                    .foregroundStyle(Theme.ink3).monospacedDigit().lineLimit(1).layoutPriority(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Theme.ink3)
+                                    .rotationEffect(.degrees(open ? 180 : 0))
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 38)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(open ? "Hides the output" : "Shows the output")
+                        if jobs.count == 1 { stop(jobs[0]) }
                     }
+                    if open { ForEach(jobs) { job in output(job, now) } }
                 }
+                .font(.footnote)
+                .padding(.leading, 14)
+                .padding(.trailing, 4)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(Theme.line) }
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
             }
         }
     }
 
-    private func output(_ job: BackgroundJob, alone: Bool, now: Double) -> some View {
-        let tail = (job.tail ?? "").split(separator: "\n", omittingEmptySubsequences: false).suffix(12).joined(separator: "\n")
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(alone ? (tail.isEmpty ? "No output yet" : "Latest output") : "\(job.label) · \(JobReport.time(now - job.startedAt))")
-                .font(.caption).foregroundStyle(Theme.ink3)
-            if !tail.isEmpty { LogBox(text: tail) }
-            Button(stopping.contains(job.id) ? "Stopping…" : "Stop job") {
+    private func name(_ j: BackgroundJob) -> String { [who[j.id] ?? "", j.label].filter { !$0.isEmpty }.joined(separator: " · ") }
+
+    private func time(_ j: BackgroundJob, _ now: Double) -> String {
+        let quiet = j.quietMs(now: now)
+        return JobReport.time(now - j.startedAt) + (quiet > 0 ? ", quiet \(BackgroundJob.quietWords(quiet))" : "")
+    }
+
+    @ViewBuilder
+    private func stop(_ job: BackgroundJob) -> some View {
+        if job.noStop != true {
+            Button(stopping.contains(job.id) ? "Stopping…" : "Stop") {
                 stopping.insert(job.id)
                 Task { @MainActor in if !(await store.stopJob(job.id)) { stopping.remove(job.id) } }
             }
-            .buttonStyle(QuietPill())
+            .buttonStyle(QuietPill(fill: Theme.hover))
             .disabled(stopping.contains(job.id))
+            .accessibilityLabel("Stop \(job.label)")
         }
-        .padding(.vertical, 4)
+    }
+
+    private func output(_ job: BackgroundJob, _ now: Double) -> some View {
+        let tail = (job.tail ?? "").split(separator: "\n", omittingEmptySubsequences: false).suffix(12).joined(separator: "\n")
+        return VStack(alignment: .leading, spacing: 6) {
+            if jobs.count > 1 {
+                HStack(spacing: 8) {
+                    Text(name(job)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(time(job, now)).foregroundStyle(Theme.ink3).monospacedDigit()
+                    Spacer(minLength: 0)
+                    stop(job)
+                }
+            }
+            if tail.isEmpty {
+                Text((job.moved == true ? "Its output comes when it ends" : "No output yet") + (job.noStop == true ? ". It stops only with the whole turn" : ""))
+                    .foregroundStyle(Theme.ink3)
+            } else {
+                LogBox(text: tail, fill: Theme.bg).padding(.trailing, 10)
+            }
+        }
+        .padding(.bottom, 10)
+    }
+}
+
+/// Under a message the AI hasn't read yet, when that takes more than a moment: why.
+@MainActor
+struct MidTurnLine: View {
+    @Environment(AppStore.self) private var store
+    let message: Message
+
+    var body: some View {
+        let agent = (message.taskId.flatMap { store.task($0)?.agent }) ?? store.projects.first { $0.id == message.projectId }?.agent
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            if let line = MidTurn.waitLine(message.midTurn, at: message.at, agent: agent, now: ctx.date.timeIntervalSince1970 * 1000) {
+                HStack(spacing: 4) {
+                    Image(systemName: "clock")
+                    Text(line)
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.ink3)
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 }

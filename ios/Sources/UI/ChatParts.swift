@@ -708,6 +708,9 @@ struct MessageRow: View {
                     .padding(.trailing, feed ? 0 : 4)
                     .accessibilityElement(children: .combine)
                 }
+                if let state = message.midTurn, state != "read" {
+                    MidTurnLine(message: message).padding(.trailing, feed ? 0 : 4)
+                }
                 if message.waiting == true {
                     WaitingLine().padding(.trailing, feed ? 0 : 4)
                 }
@@ -1035,7 +1038,7 @@ struct RunBlock: View {
                             Text(Words.duration(ms: (run.endedAt ?? run.startedAt) - run.startedAt))
                             if !jobs.isEmpty {
                                 Text("·")
-                                Image(systemName: JobReport.symbol(JobReport.state(jobs)))
+                                Image(systemName: JobReport.symbol(jobs))
                                 Text(JobReport.title(jobs)).lineLimit(1)
                             } else if !notes.isEmpty {
                                 Text("·")
@@ -1490,6 +1493,8 @@ struct QueueTray: View {
     let projectId: String
     var taskId: String? = nil
     var busy = false
+    /// The chat's AI, for whether it can read while it works.
+    var agent: String? = nil
     /// While typing: only the counts, one line each, so the chat keeps its room on a small phone.
     var collapsed = false
     @State private var editing: QueuedPrompt?
@@ -1595,7 +1600,7 @@ struct QueueTray: View {
                             ? "Paused · \(items.count) queued"
                             : scheduled == items.count
                             ? (scheduled == 1 ? "Scheduled" : "\(scheduled) scheduled")
-                            : items.count == 1 ? "Queued next" : "\(items.count) queued next"
+                            : MidTurn.trayTitle(items.count, agent: agent) + (collapsed && items.count > 1 ? " · \(items.count)" : "")
                         Text(title)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(Theme.ink2)
@@ -1616,7 +1621,7 @@ struct QueueTray: View {
                     }
                     if !collapsed { ForEach(items) { q in
                         HStack(spacing: 8) {
-                            Image(systemName: q.kind == "scheduled" || q.kind == "after_task" ? "clock" : "checkmark")
+                            Image(systemName: "clock")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Theme.ink3)
                             // A tap on the words edits them. The pencil that was here sat a few points from Remove.
@@ -1830,7 +1835,7 @@ private struct RunLaterSheet: View {
 extension Composer: Equatable {
     nonisolated static func == (a: Composer, b: Composer) -> Bool {
         a.placeholder == b.placeholder && a.draftKey == b.draftKey && a.projectId == b.projectId && a.busy == b.busy
-            && (a.onStop == nil) == (b.onStop == nil) && (a.onSendNow == nil) == (b.onSendNow == nil) && (a.onSchedule == nil) == (b.onSchedule == nil)
+            && (a.onStop == nil) == (b.onStop == nil) && (a.onSendNow == nil) == (b.onSendNow == nil) && (a.onAfter == nil) == (b.onAfter == nil) && a.live == b.live && (a.onSchedule == nil) == (b.onSchedule == nil)
             && a.runLaterAfter == b.runLaterAfter && a.runLaterExcept == b.runLaterExcept
             && Self.shown(a.mentions) == Self.shown(b.mentions) && a.mentionModels == b.mentionModels
     }
@@ -1866,10 +1871,15 @@ struct Composer: View {
     let draftKey: String
     /// Where attached files go. Nil: no "+".
     var projectId: String? = nil
-    /// Agent is running: empty box shows Stop; typed text queues next (long-press Send offers Send now / Run later).
+    /// Agent is running: empty box shows Stop.
     var busy = false
+    /// This AI reads while it works, so Send always sends now. For the others Send queues, and a long press offers
+    /// Send now, which stops their work.
+    var live = false
+    /// "After this": the message waits until everything that runs is done.
     /// Says whether the Mac took the stop.
     var onStop: (() async -> Bool)? = nil
+    var onAfter: ((String, [Attachment]) async -> Bool)? = nil
     var onSendNow: ((String, [Attachment]) async -> Bool)? = nil
     var onSchedule: ((String, [Attachment], String, Double?, String?) async -> Bool)? = nil
     /// Run later can wait for one of this bot's open tasks. Read only in the Run later sheet: read by the chat, every
@@ -1896,8 +1906,10 @@ struct Composer: View {
     @State private var stops = 0
     /// Send was tapped with a file in the box that didn't attach: asked first, since it would go without it.
     @State private var askingFailed = false
-    /// Whether that Send was Send now (interrupt).
-    @State private var askedInterrupt = false
+    /// Which way that Send went.
+    @State private var askedHow = How.now
+
+    private enum How { case now, interrupt, after }
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var tall
@@ -1933,11 +1945,11 @@ struct Composer: View {
 
     /// Send or Send now. With a file in the box that didn't attach it asks first (AttachGate); `anyway` is the
     /// answer "Send without it", which takes those files out of the box.
-    private func go(interrupt: Bool, anyway: Bool = false) {
+    private func go(_ how: How, anyway: Bool = false) {
         var files = store.draftFiles[draftKey] ?? []
         if AttachGate.failed(files) > 0 {
             guard anyway else {
-                askedInterrupt = interrupt
+                askedHow = how
                 askingFailed = true
                 return
             }
@@ -1947,12 +1959,12 @@ struct Composer: View {
         let out = (store.drafts[draftKey] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let attached = files.compactMap(\.attachment)
         guard !out.isEmpty || !attached.isEmpty, !files.contains(where: \.uploading), !sending else { return }
-        fire(out, attached, files, interrupt: interrupt)
+        fire(out, attached, files, how)
     }
 
     /// Sends what's in the box. It leaves the box at once and shows in the chat as on its way (AppStore.beginSending);
     /// if it doesn't go, the words and files come back into the box.
-    private func fire(_ out: String, _ attached: [Attachment], _ files: [PendingFile], interrupt: Bool) {
+    private func fire(_ out: String, _ attached: [Attachment], _ files: [PendingFile], _ how: How) {
         // The light tap as it leaves: Send, and Send now from either menu.
         self.sent += 1
         let sent = Set(files.filter { $0.attachment != nil }.map(\.id))
@@ -1968,7 +1980,8 @@ struct Composer: View {
         if store.draftFiles[draftKey]?.isEmpty == true { store.draftFiles[draftKey] = nil }
         sending = true
         Task { @MainActor in
-            let ok = interrupt && onSendNow != nil ? await onSendNow!(out, attached) : await send(out, attached)
+            let way = how == .after ? onAfter : how == .interrupt ? onSendNow : nil
+            let ok = await (way ?? send)(out, attached)
             store.release(held)
             sending = false
             if ok {
@@ -2003,6 +2016,14 @@ struct Composer: View {
             if !mentions.isEmpty && !mentionModels.isEmpty {
                 ModelTagsRow(text: text.wrappedValue, bots: mentions, defaults: mentionModels, draftKey: draftKey)
             }
+            if ready, onAfter != nil {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button("After this") { go(.after) }
+                        .buttonStyle(QuietPill())
+                        .accessibilityHint("Sends it when the work is done")
+                }
+            }
             composerBox(text: text, files: files, attached: attached, uploading: uploading, ready: ready, showStop: showStop, shape: shape)
         }
         // Everything in the box in one movement, however the words changed (typed, sent, a draft put back).
@@ -2016,7 +2037,7 @@ struct Composer: View {
             if let projectId, AttachGate.canRetry(files) {
                 Button("Retry") { store.retryFiles(in: draftKey, project: projectId) }
             }
-            Button(AttachGate.without(max(failed, 1))) { go(interrupt: askedInterrupt, anyway: true) }
+            Button(AttachGate.without(max(failed, 1))) { go(askedHow, anyway: true) }
             Button("Cancel", role: .cancel) {}
         }
         .overlay(alignment: .topLeading) {
@@ -2049,7 +2070,7 @@ struct Composer: View {
                         AttachButton(
                             draftKey: draftKey,
                             projectId: projectId,
-                            onSendNow: busy && ready && onSendNow != nil ? { go(interrupt: true) } : nil,
+                            onSendNow: busy && !live && ready && onSendNow != nil ? { go(.interrupt) } : nil,
                             onRunLater: ready && onSchedule != nil && store.reach == .live ? { showRunLater = true } : nil
                         )
                     }
@@ -2103,15 +2124,15 @@ struct Composer: View {
                             .transition(.identity)
                         }
                         Button {
-                            go(interrupt: false)
+                            go(.now)
                         } label: {
                             RoundIcon(systemName: "arrow.up", fill: ready ? Theme.ink : Theme.ink3.opacity(0.5), tint: Theme.onInk)
                         }
                         .buttonStyle(.plain)
                         .disabled(!ready)
                         .contextMenu {
-                            if busy, ready, onSendNow != nil {
-                                Button("Send now (interrupt)", systemImage: "bolt.fill") { go(interrupt: true) }
+                            if busy, !live, ready, onSendNow != nil {
+                                Button("Send now (interrupt)", systemImage: "bolt.fill") { go(.interrupt) }
                             }
                             if ready, onSchedule != nil, store.reach == .live {
                                 Button("Run later…", systemImage: "clock") {
@@ -2135,7 +2156,7 @@ struct Composer: View {
                             }
                         }
                         .sensoryFeedback(.impact(weight: .light), trigger: sent)
-                        .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy ? "Queue next" : "Send")
+                        .accessibilityLabel(uploading ? "Send, waiting for files to attach" : busy && !live ? "Queue next" : "Send")
                         .transition(.identity)
                     }
                 }

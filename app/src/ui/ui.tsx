@@ -992,6 +992,8 @@ export interface NextControls {
 export function Composer({
   placeholder,
   onSend,
+  onLater,
+  live,
   onSchedule,
   openTasks,
   disabled,
@@ -1006,6 +1008,10 @@ export function Composer({
   placeholder: string;
   /** Resolve to false (or throw) when sending failed, to get the draft back. */
   onSend: (text: string, attachments: Attachment[]) => Promise<unknown> | void;
+  /** "After this", beside Send while something runs: the message waits until all of it is done. */
+  onLater?: (text: string, attachments: Attachment[]) => Promise<unknown> | void;
+  /** This AI takes a message while it works, so Send always sends now. The others read it after their turn. */
+  live?: boolean;
   /** Optional "Run later" handler: at a time, after another task, or saved paused. */
   onSchedule?: (text: string, attachments: Attachment[], choice: ScheduleChoice) => Promise<unknown> | void;
   /** Open tasks in this project for "After a task finishes". */
@@ -1016,7 +1022,7 @@ export function Composer({
   projectId?: string;
   /** The model and plan for the next message, kept in the + menu so the box stays one line (see NextControls). */
   next?: NextControls;
-  /** Agent is currently running: empty box offers a round Stop button; typing queues the message next. */
+  /** Agent is currently running: empty box offers a round Stop button. */
   busy?: boolean;
   onStop?: () => void;
   /** A group's bots: typing "@" offers them, and their names show as orange tags. */
@@ -1161,7 +1167,7 @@ export function Composer({
   const uploading = files.some((f) => f.state === 'uploading');
   const ready = files.filter((f) => f.state === 'ready');
   const canSend = !disabled && !uploading && (!!text.trim() || ready.length > 0);
-  const send = async (withoutFailed = false) => {
+  const send = async (withoutFailed = false, later = false) => {
     if (!canSend) return;
     // A file that didn't attach would be left out without a word: ask first.
     const failed = files.filter((f) => f.state === 'failed');
@@ -1177,7 +1183,7 @@ export function Composer({
         ),
         action: one ? 'Send without it' : 'Send without them',
         calm: true,
-        run: async () => void send(true),
+        run: async () => void send(true, later),
       });
     }
     const before = getDraft(draftKey);
@@ -1187,7 +1193,7 @@ export function Composer({
     // The bubble of what you send draws your pictures from their local copies, there from its first frame.
     for (const f of ready) if (f.preview && f.att) keepPreview(f.att.id, f.preview);
     try {
-      if ((await onSend(t, ready.map((f) => f.att!))) === false) return setDraft(draftKey, (d) => (d.text || d.files.length ? d : before));
+      if ((await (later && onLater ? onLater : onSend)(t, ready.map((f) => f.att!))) === false) return setDraft(draftKey, (d) => (d.text || d.files.length ? d : before));
       for (const f of before.files) releaseFile(f);
     } catch (e) {
       setDraft(draftKey, () => before);
@@ -1410,7 +1416,10 @@ export function Composer({
           <Icon name="stop" size={20} />
         </button>
       )}
-      <button className="send" aria-label={busy ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => void send()}>
+      {onLater && canSend && (
+        <button type="button" className="btn small quiet send-later" data-tip="Send when the work is done" onClick={() => void send(false, true)}>After this</button>
+      )}
+      <button className="send" aria-label={busy && !live ? 'Queue next' : 'Send'} disabled={!canSend} data-tip={uploading ? 'Attaching…' : busy && !live && canSend ? 'Queue for next turn' : `Send  ${keys('↩')}`} onClick={() => void send()}>
         <Icon name="up" size={16} sw={1.9} />
       </button>
     </>
@@ -1548,13 +1557,14 @@ export function MessageActions({ text, whole, at, mine, onInspect, thread }: Rep
 }
 
 /**
- * Prompts queued behind a live turn (or paused after Stop / restart). Hidden when empty so idle chats stay clean.
- * Single tick indicates the agent hasn't read the message yet; Send now interrupts and steers immediately.
+ * Messages that wait: yours for "After this", and with an AI that can't read while it works (reader), all of them.
+ * Paused after Stop or a restart. Hidden when empty so idle chats stay clean.
  */
 export function QueueTray({
   items,
   tasks,
   busy,
+  reader,
   onSendNow,
   onEdit,
   onCancel,
@@ -1563,6 +1573,8 @@ export function QueueTray({
   items: QueuedPrompt[];
   tasks?: { id: string; title: string }[];
   busy?: boolean;
+  /** The AI's name when it can't read a message while it works: the tray says that is why. */
+  reader?: string;
   onSendNow: (id: string) => void;
   onEdit: (id: string, text: string) => Promise<void>;
   onCancel: (id: string) => void;
@@ -1580,9 +1592,9 @@ export function QueueTray({
     ? `${nextCount} queued · ${scheduledCount} scheduled`
     : scheduledCount > 0
     ? (scheduledCount === 1 ? 'Scheduled' : `${scheduledCount} scheduled`)
-    : items.length === 1
-    ? 'Queued next'
-    : `${items.length} queued next`;
+    : reader
+    ? `${reader} reads ${items.length === 1 ? 'this' : 'these'} after its turn`
+    : 'After this';
   const tagOf = (q: QueuedPrompt): string => {
     if (q.kind === 'scheduled' && q.runAt) return `At ${resetLabel(q.runAt)}`;
     if (q.kind === 'after_task' && q.afterTaskId) {
@@ -1613,8 +1625,8 @@ export function QueueTray({
         return (
           <div key={q.id} className="qitem">
             <TapLand k={q.idempotencyKey} />
-            <span className="qitem-ic" title={tag || 'Queued. The agent hasn’t read this yet'}>
-              <Icon name={q.kind === 'scheduled' || q.kind === 'after_task' ? 'clock' : 'tick'} size={13} sw={1.9} />
+            <span className="qitem-ic" title={tag || 'Not read yet'}>
+              <Icon name="clock" size={13} />
             </span>
             {editing === q.id ? (
               <form
@@ -1646,7 +1658,7 @@ export function QueueTray({
                   <button
                     type="button"
                     className="qtray-act strong"
-                    data-tip={busy ? 'Interrupt and send now' : 'Run now'}
+                    data-tip={busy && reader ? `Stop ${reader}’s work and send now` : busy ? 'Send now, the work goes on' : 'Run now'}
                     onClick={() => onSendNow(q.id)}
                   >
                     {q.kind === 'scheduled' || q.kind === 'after_task' ? 'Run now' : 'Send now'}

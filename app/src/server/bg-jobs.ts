@@ -17,6 +17,8 @@ interface LiveJob {
   job: BackgroundJob;
   child?: ChildProcess;
   stream?: fs.WriteStream;
+  /** Stops one the app didn't start (adopt). */
+  halt?: () => void;
   lines: string[];
   partial: string;
   manuallyStopped: boolean;
@@ -46,6 +48,11 @@ export class BackgroundJobs {
 
   runningFor(taskId: string): BackgroundJob[] {
     return this.list(taskId).filter((j) => j.status === 'running');
+  }
+
+  /** Of a crew member's own chat. */
+  ofChat(projectId: string): BackgroundJob[] {
+    return this.list().filter((j) => !j.taskId && j.projectId === projectId);
   }
 
   get(id: string): BackgroundJob | undefined {
@@ -147,6 +154,28 @@ export class BackgroundJobs {
     return { ...job };
   }
 
+  /** A command of the AI's own that goes on beside its turn: shown and stopped like a job, but run by the AI's program. */
+  adopt(opts: { projectId: string; taskId: string; label: string; command: string; cwd: string; startedAt?: number; stop?: () => void }): BackgroundJob {
+    const now = Date.now();
+    const job: BackgroundJob = { id: newId('job'), projectId: opts.projectId, taskId: opts.taskId, label: opts.label, command: opts.command, cwd: opts.cwd, status: 'running', startedAt: opts.startedAt || now, lastOutputAt: now, moved: true, ...(opts.stop ? {} : { noStop: true as const }) };
+    this.entries.set(job.id, { job, halt: opts.stop, lines: [], partial: '', manuallyStopped: false });
+    this.flushNotify();
+    return { ...job };
+  }
+
+  /** An adopted one has ended. */
+  settle(id: string, e: { exitCode: number | null; stopped?: boolean; tail?: string }): void {
+    const entry = this.entries.get(id);
+    if (!entry || entry.job.status !== 'running') return;
+    if (e.tail) entry.lines = e.tail.split('\n').slice(-MAX_MEM_LINES);
+    entry.job.tail = entry.lines.slice(-SNAPSHOT_TAIL_LINES).join('\n').slice(-4000);
+    entry.job.exitCode = e.exitCode;
+    entry.job.endedAt = Date.now();
+    entry.job.status = entry.manuallyStopped || e.stopped ? 'stopped' : e.exitCode === 0 ? 'done' : 'failed';
+    this.flushNotify();
+    this.onExit({ ...entry.job });
+  }
+
   /**
    * Running jobs that need a look, each said once: `quiet` printed nothing for quietMs, `late` ran past its limit.
    * A job has no time limit that stops it: a wait for CI or a dev server may be meant to run long. But one that
@@ -156,7 +185,8 @@ export class BackgroundJobs {
     const out: { job: BackgroundJob; why: 'quiet' | 'late' }[] = [];
     for (const e of this.entries.values()) {
       const j = e.job;
-      if (j.status !== 'running') continue;
+      // The AI's own are followed by its turn.
+      if (j.status !== 'running' || j.moved) continue;
       if (!j.lateToldAt && now - j.startedAt >= (j.maxMinutes || JOB_MAX_MINUTES) * 60_000) {
         j.lateToldAt = now;
         out.push({ job: { ...j }, why: 'late' });
@@ -187,6 +217,10 @@ export class BackgroundJobs {
     if (entry.job.status !== 'running') return { ...entry.job };
     entry.manuallyStopped = true;
     entry.job.stoppedBy = by;
+    if (entry.job.moved) {
+      entry.halt?.();
+      return { ...entry.job };
+    }
     const child = entry.child;
     if (child && child.pid) {
       killTree(child.pid, 'SIGTERM');
@@ -200,8 +234,17 @@ export class BackgroundJobs {
   }
 
   stopForTask(taskId: string) {
+    this.stopWhere((j) => j.taskId === taskId);
+  }
+
+  /** The jobs of a crew member's own chat. */
+  stopForChat(projectId: string) {
+    this.stopWhere((j) => !j.taskId && j.projectId === projectId);
+  }
+
+  private stopWhere(which: (j: BackgroundJob) => boolean) {
     for (const [id, entry] of [...this.entries]) {
-      if (entry.job.taskId !== taskId) continue;
+      if (!which(entry.job)) continue;
       if (entry.job.status === 'running') this.stop(id);
       this.entries.delete(id);
     }

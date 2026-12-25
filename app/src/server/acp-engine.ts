@@ -25,8 +25,9 @@ import type { AgentModel, Effort } from '../shared/types.js';
 import { ALL_EFFORTS } from '../shared/types.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { inlineImage } from './attachments.js';
-import type { Engine, TurnRequest, TurnResult } from './engine.js';
-import { stepFor } from './engine.js';
+import type { Engine, LiveTurn, MovedEnd, TurnRequest, TurnResult } from './engine.js';
+import { LIVE_AGENTS } from '../shared/live.js';
+import { movedResult, stepFor } from './engine.js';
 import { type RequestHandler, RpcProcess } from './jsonrpc.js';
 import { type KeepOptions, type KeptProgram, KeptPrograms } from './kept-programs.js';
 import type { McpRunConfig } from './mcp.js';
@@ -472,6 +473,95 @@ export class AcpEngine implements Engine {
       text = '';
       thought = '';
     };
+    const grok = this.setup.agent === 'grok';
+    /** Prompts it hasn't answered yet. Antigravity ends the first at once when you send another: its turn goes on in that. */
+    let asking = 0;
+    let last: { stopReason?: string } | undefined;
+    let wrong: Error | undefined;
+    /** Grok's own word that it is at work: it starts a turn by itself when a background command ends. */
+    let busy = false;
+    /** The commands going now, and the ones that go on beside the turn because you wrote during them. */
+    const commands = new Map<string, string>();
+    /** When each command started. */
+    const since = new Map<string, number>();
+    const asked = new Set<string>();
+    const moved = new Map<string, { command: string; task?: string; outlived?: boolean }>();
+    const results: string[] = [];
+    let endedMidTurn = false;
+    const said: string[] = [];
+    let changed = () => {};
+    /** Waits until it is so, or for `ms`. */
+    const until = async (so: () => boolean, ms?: number) => {
+      const stopAt = ms === undefined ? Infinity : Date.now() + ms;
+      while (!so() && !req.signal.aborted && Date.now() < stopAt) {
+        await new Promise<void>((r) => {
+          const t = ms === undefined ? undefined : setTimeout(r, Math.max(1, stopAt - Date.now()));
+          changed = () => (clearTimeout(t), r());
+        });
+      }
+    };
+    const ended = (id: string, e: MovedEnd) => {
+      const c = moved.get(id);
+      if (!c) return;
+      moved.delete(id);
+      if (c.outlived) results.push(movedResult(c.command, e));
+      else endedMidTurn = true;
+      req.onMovedEnd?.(id, e);
+      changed();
+    };
+    const move = (id: string, task?: string) => {
+      if (moved.has(id)) return;
+      const command = commands.get(id) || 'Command';
+      moved.set(id, { command, task });
+      // Antigravity has no way to stop one command; its Stop is the whole turn's.
+      req.onMoved?.({ id, command, startedAt: since.get(id), ...(task ? { stop: () => void program.rpc?.request('_x.ai/task/kill', { sessionId, taskId: task }, 10_000).catch(() => undefined) } : {}) });
+    };
+    const send = (prompt: any[], first = false) => {
+      asking++;
+      void program.rpc!.request('session/prompt', { sessionId, prompt }).then(
+        (r) => {
+          last = r;
+        },
+        (e) => {
+          // One you sent mid-turn that it wouldn't take: the turn goes on, and the app gives it the message again after.
+          if (first) wrong = e;
+        },
+      ).finally(() => {
+        asking--;
+        changed();
+      });
+    };
+    const blocks = (words: string, files: TurnRequest['attachments'] = []) => {
+      const out: any[] = [{ type: 'text', text: words }];
+      if (program.caps.promptCapabilities?.image) for (const f of files.filter(inlineImage)) out.push({ type: 'image', mimeType: f.mime, data: fs.readFileSync(f.path).toString('base64') });
+      return out;
+    };
+    const live: LiveTurn = {
+      say: async (m) => {
+        const rpc = program.rpc;
+        if (!rpc?.running) return false;
+        if (grok && (asking || busy)) {
+          // Grok reads a message at the end of the command it is in, so that goes to the background first. Both calls
+          // are Grok's own (its terminal app uses them) and not in ACP: one that refuses leaves the message for later.
+          for (const id of going) {
+            asked.add(id);
+            await rpc.request('_x.ai/terminal/background', { sessionId, terminalId: id }, 5_000).catch(() => asked.delete(id));
+          }
+          said.push(m.id);
+          const ok = await rpc.request('_x.ai/interject', { sessionId, text: m.text }, 10_000).then(() => true, () => false);
+          if (!ok && said.includes(m.id)) said.splice(said.indexOf(m.id), 1);
+          return ok;
+        }
+        said.push(m.id);
+        // Antigravity moves a command aside by itself after about ten seconds.
+        for (const id of going) move(id);
+        send(blocks(m.text, m.files));
+        changed();
+        return true;
+      },
+    };
+    /** Its words are saved when it does something else. While a command goes on beside it, that can be minutes. */
+    let settle: NodeJS.Timeout | undefined;
     let lastBeat = 0;
     const beat = (detail?: string) => {
       const now = Date.now();
@@ -481,6 +571,7 @@ export class AcpEngine implements Engine {
       }
     };
     const stop = () => {
+      changed();
       if (sessionId) program.rpc?.notify('session/cancel', { sessionId });
       setTimeout(() => program.rpc?.stop(), 1500);
     };
@@ -504,10 +595,26 @@ export class AcpEngine implements Engine {
       program.turn = {
         question,
         news: (method, p) => {
-          if (method !== 'session/update' || (p?.sessionId && p.sessionId !== sessionId)) return;
+          if (p?.sessionId && p.sessionId !== sessionId) return;
+          if (method === '_x.ai/queue/changed') {
+            busy = !!p?.runningPromptId;
+            return changed();
+          }
+          if (method === '_x.ai/task_backgrounded' && asked.has(String(p?.update?.tool_call_id))) return move(String(p.update.tool_call_id), String(p.update.task_id || ''));
+          if (method === '_x.ai/task_completed') {
+            const s = p?.update?.task_snapshot || {};
+            for (const [id, c] of [...moved]) {
+              if (c.task !== s.task_id) continue;
+              const code = s.exit_code ?? s.exitCode;
+              ended(id, { exitCode: typeof code === 'number' ? code : null, ...(s.explicitly_killed ? { stopped: true } : {}), tail: typeof s.output === 'string' ? s.output.slice(-8000).trimEnd() || undefined : undefined });
+            }
+            return;
+          }
+          if (method !== 'session/update') return;
           const u = p?.update || {};
           if (AT_WORK.has(u.sessionUpdate)) {
             began = true;
+            for (const id of said.splice(0)) req.onHeard?.(id);
             timing.replied();
           }
           if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') {
@@ -515,6 +622,8 @@ export class AcpEngine implements Engine {
             // Words as they are written, for the live bubble (M06); flush() still sends the whole block.
             if (u.content.text) req.onTextDelta?.(u.content.text);
             beat('Writing reply');
+            clearTimeout(settle);
+            if (moved.size) settle = setTimeout(flush, /[.!?:)\]*`]\s*$/.test(text) ? 1200 : 5000);
           } else if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text') {
             thought += u.content.text || '';
             beat('Thinking');
@@ -523,23 +632,69 @@ export class AcpEngine implements Engine {
             req.onActivity?.();
             const s = acpStep(u, req.tools.map((t) => t.name), Object.keys(req.mcpServers || {}));
             if (s) req.onStep(s.text, s.tool);
-            if (u.kind === 'execute') going.add(String(u.toolCallId));
           }
-          if (u.toolCallId && (u.status === 'completed' || u.status === 'failed')) going.delete(String(u.toolCallId));
+          if (u.kind === 'execute' && u.toolCallId && u.status !== 'completed' && u.status !== 'failed') {
+            going.add(String(u.toolCallId));
+            const raw = u.rawInput || {};
+            const command = String(raw.command || raw.cmd || raw.CommandLine || u.title || '');
+            if (command) {
+              commands.set(String(u.toolCallId), command);
+              if (!since.has(String(u.toolCallId))) since.set(String(u.toolCallId), Date.now());
+            }
+          }
+          if (u.toolCallId && (u.status === 'completed' || u.status === 'failed')) {
+            const id = String(u.toolCallId);
+            going.delete(id);
+            // Grok calls it completed as soon as it has moved aside; task_completed says when it really ends.
+            if (moved.has(id) && !moved.get(id)!.task) {
+              const out = (Array.isArray(u.content) ? u.content : []).map((c: any) => c?.content?.text || '').join('\n');
+              // Antigravity can say failed first and send the output after.
+              const code = /exited with code (-?\d+)/.exec(out)?.[1];
+              ended(id, { exitCode: code !== undefined ? Number(code) : u.status === 'completed' ? 0 : null, tail: out.replace(/^[\s\S]*?Command output:\n/, '').trimEnd() || undefined });
+            }
+          }
         },
       };
       // Gemini and Antigravity have no place for the app's instructions but the conversation itself, so a new one starts with them.
       const lead = fresh && this.setup.agent !== 'grok' ? `<instructions from Surfers>\n${req.system}\n</instructions from Surfers>\n\n` : '';
       // It couldn't open the earlier session (no session/load, or the load failed): the new one starts from the app's recap.
       const recap = fresh && req.sessionId ? req.fallback || '' : '';
-      const prompt: any[] = [{ type: 'text', text: lead + recap + req.prompt }];
-      if (program.caps.promptCapabilities?.image) {
-        for (const f of (req.attachments || []).filter(inlineImage)) prompt.push({ type: 'image', mimeType: f.mime, data: fs.readFileSync(f.path).toString('base64') });
+      void rpc.exited.then(() => {
+        wrong ??= new Error(rpc.lastWords() || `${this.label} stopped.`);
+        changed();
+      });
+      send(blocks(lead + recap + req.prompt, req.attachments), true);
+      if (LIVE_AGENTS.has(this.setup.agent)) req.onLive?.(live);
+      // The turn lasts until every message was answered, and every command you wrote during has ended and it knows how.
+      for (;;) {
+        await until(() => !asking || !!wrong);
+        if (wrong) throw wrong;
+        if (req.signal.aborted || last?.stopReason !== 'end_turn' || limitNotice(text)) break;
+        flush();
+        for (const c of moved.values()) c.outlived = true;
+        if (moved.size) {
+          await until(() => !moved.size || !!asking || busy || !!wrong);
+          if (wrong) throw wrong;
+          if (moved.size || asking) {
+            await until(() => !busy || !!asking || !!wrong);
+            continue;
+          }
+          endedMidTurn = true;
+        }
+        // Grok starts a turn about it by itself; another AI is told.
+        if (grok && (endedMidTurn || results.length)) await until(() => busy || !!asking || !!wrong, results.length ? 4_000 : 1_500);
+        endedMidTurn = false;
+        if (busy) {
+          results.length = 0;
+          await until(() => !busy || !!wrong);
+          flush();
+          continue;
+        }
+        if (asking) continue;
+        if (!results.length) break;
+        send(blocks(results.splice(0).join('\n\n')));
       }
-      const done = await Promise.race([
-        rpc.request('session/prompt', { sessionId, prompt }),
-        rpc.exited.then(() => Promise.reject(new Error(rpc.lastWords() || `${this.label} stopped.`))),
-      ]);
+      const done = last;
       // Antigravity says it ran out of quota as a plain reply ("⚠ Individual quota reached…") and ends the turn as
       // usual. That is an error, not the task's answer.
       const limit = limitNotice(text);
@@ -565,6 +720,9 @@ export class AcpEngine implements Engine {
       return { sessionId, error: this.friendly((e as Error).message) };
     } finally {
       req.signal.removeEventListener('abort', stop);
+      clearTimeout(settle);
+      req.onLive?.(undefined);
+      for (const id of moved.keys()) req.onMovedEnd?.(id, { exitCode: null, stopped: true });
       if (!stale) timing.end();
       program.turn = undefined;
       if (this.kept && !req.oneOff && sessionId && well && !going.size && build === this.build) {

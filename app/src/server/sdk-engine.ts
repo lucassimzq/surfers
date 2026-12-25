@@ -1,13 +1,12 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import fs from 'node:fs';
 // The Agent SDK is loaded on the first turn that needs it, not at start (about 70 ms of the server's start-up).
 import type { SDKMessage, SDKUserMessage, HookCallback, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { NO_ATTRIBUTION } from '../shared/pr-text.js';
-import { inlineImage } from './attachments.js';
 import { friendlySpawnError, isEnoexec, spawnBin } from './cli-engine.js';
 import type { Engine, TurnRequest, TurnResult } from './engine.js';
 import { forwardMessage, freshFrom, lostSession, rulesFirst } from './engine.js';
 import { claudeFolder } from './claude-folder.js';
+import { ClaudeLive, userMessage } from './claude-live.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { TOOLS_SERVER } from './tools-server.js';
 import { isSignInError, signInLine } from './sign-in-errors.js';
@@ -90,7 +89,7 @@ export class SdkEngine implements Engine {
     const folder = claudeFolder(req);
     const first = rulesFirst(req);
     const abort = new AbortController();
-    let activeQuery: { interrupt?: () => Promise<unknown> } | null = null;
+    let activeQuery: { interrupt?: () => Promise<unknown>; backgroundTasks?: () => Promise<unknown>; stopTask?: (id: string) => Promise<unknown> } | null = null;
     let killTimer: NodeJS.Timeout | null = null;
     const onAbort = () => {
       endInput();
@@ -105,16 +104,30 @@ export class SdkEngine implements Engine {
     let sessionId = req.sessionId;
     let signIn = false;
     const timing = new TurnTiming('sdk', req.role);
-    // With images attached, the prompt is one user message with the images first, sent as a stream.
+    // The prompt is one user message, any images first, sent as a stream.
     // The stream stays open until the turn's result, so the run is not cut short when input ends.
-    const images = (req.attachments || []).filter(inlineImage);
-    let endInput = () => {};
-    const inputDone = new Promise<void>((r) => (endInput = r));
-    async function* withImages(): AsyncIterable<SDKUserMessage> {
-      const content: any[] = images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: fs.readFileSync(f.path).toString('base64') } }));
-      content.push({ type: 'text', text: req.prompt });
-      yield { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
-      await inputDone;
+    // What you write while it works goes in the same way (claude-live.ts).
+    const input: SDKUserMessage[] = [userMessage(req.prompt, req.attachments) as unknown as SDKUserMessage];
+    let inputOver = false;
+    let next = () => {};
+    const endInput = () => {
+      inputOver = true;
+      next();
+    };
+    const live = new ClaudeLive(req, {
+      write: (m) => {
+        input.push(m as unknown as SDKUserMessage);
+        next();
+      },
+      control: (r) => void (r.subtype === 'stop_task' ? activeQuery?.stopTask?.(String(r.task_id)) : activeQuery?.backgroundTasks?.())?.catch(() => undefined),
+      over: endInput,
+    });
+    async function* messages(): AsyncIterable<SDKUserMessage> {
+      for (;;) {
+        while (input.length) yield input.shift()!;
+        if (inputOver) return;
+        await new Promise<void>((r) => (next = r));
+      }
     }
     req.signal.addEventListener('abort', onAbort, { once: true });
     if (req.signal.aborted) {
@@ -123,7 +136,7 @@ export class SdkEngine implements Engine {
     }
     try {
       const q = query({
-        prompt: images.length ? withImages() : req.prompt,
+        prompt: messages(),
         options: {
           cwd: req.cwd,
           additionalDirectories: folder.addDirs,
@@ -133,6 +146,7 @@ export class SdkEngine implements Engine {
           thinking: { type: 'adaptive', display: 'summarized' },
           // Words as they are written, shown in a live bubble (M06, live-text.ts).
           includePartialMessages: true,
+          extraArgs: { 'replay-user-messages': null },
           resume: req.sessionId,
           abortController: abort,
           ...this.spawner(timing),
@@ -159,15 +173,18 @@ export class SdkEngine implements Engine {
           },
         },
       });
-      activeQuery = q;
+      activeQuery = q as unknown as typeof activeQuery;
+      req.onLive?.(live);
       for await (const m of q as AsyncIterable<SDKMessage>) {
         if ('session_id' in m && m.session_id) sessionId = m.session_id;
         timing.saw(m);
+        live.saw(m);
         // A rejected key isn't a reply: the chat says it with its own card (sign-in-errors.ts).
         const keyRefused = (m.type === 'assistant' && (m as { error?: string }).error === 'authentication_failed') || (m.type === 'result' && m.is_error && isSignInError('result' in m ? String(m.result) : ''));
         if (keyRefused) signIn = true;
         else forwardMessage(m, req);
-        if (m.type === 'result') endInput();
+        // A command you wrote during still runs, or a message waits to be read: Claude Code goes on by itself.
+        if (m.type === 'result' && (signIn || m.is_error || req.signal.aborted || live.ended())) endInput();
         if (m.type === 'result' && signIn) return { sessionId, error: signInLine('Claude', 'key'), signIn: true };
         if (m.type === 'result' && m.subtype !== 'success') {
           if (req.signal.aborted || abort.signal.aborted) return { sessionId, error: 'Stopped' };
@@ -184,6 +201,9 @@ export class SdkEngine implements Engine {
       return { sessionId, error: isEnoexec(e) ? friendlySpawnError(e) : (e as Error).message };
     } finally {
       timing.end();
+      endInput();
+      req.onLive?.(undefined);
+      live.close();
       if (killTimer) clearTimeout(killTimer);
       req.signal.removeEventListener('abort', onAbort);
     }

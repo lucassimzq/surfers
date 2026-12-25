@@ -702,6 +702,11 @@ export interface Message {
   /** For role 'user': 'queued' (single tick) until the agent starts reading it, then 'read' (double tick). Missing on older messages (treat as read unless waiting). */
   delivery?: MessageDelivery;
   /**
+   * You wrote it while the agent worked, and it has no answer yet (shared/live.ts): given to the running turn ('sent'),
+   * not taken by it, so it goes with the next one ('held'), or read. Gone once the agent said something after reading it.
+   */
+  midTurn?: 'sent' | 'held' | 'read';
+  /**
    * For role 'assistant': a progress note, text the agent wrote mid-turn with more tool calls after it
    * ("Now writing the server side."). Chats fold it into the turn's "Worked for …" row (shared/progress.ts).
    */
@@ -780,6 +785,8 @@ export interface JobReport {
   exitCode?: number;
   /** The last lines it printed. */
   tail?: string;
+  /** The agent changed files after it started, so it says nothing about the code as it is now. */
+  old?: true;
   /** You pressed Stop job, not the agent. */
   byYou?: true;
   /** The run (activity row) of the turn that got this report, which shows it. */
@@ -943,6 +950,8 @@ export interface QueuedPrompt {
   prompt?: string;
   /** You scheduled it: kept for the message it becomes when it has to wait for a turn. */
   scheduled?: Message['scheduled'];
+  /** You said "After this": it waits for the running background jobs too, not only for the turn. */
+  afterJobs?: true;
   createdAt: number;
 }
 
@@ -1463,6 +1472,7 @@ export interface RoutineCardInfo {
 export interface BackgroundJob {
   id: string;
   projectId: string;
+  /** Empty for a crew member's own chat. */
   taskId: string;
   label: string;
   command: string;
@@ -1479,6 +1489,10 @@ export interface BackgroundJob {
   lastOutputAt?: number;
   /** How long it may run before its task is asked whether it should go on, in minutes (run_background max_minutes). */
   maxMinutes?: number;
+  /** The agent ran it inside its turn, and it moved aside when you wrote. It belongs to the AI's program. */
+  moved?: true;
+  /** Its AI can't stop one command by itself, only the whole turn. */
+  noStop?: true;
   /** Who stopped it, once stopped. */
   stoppedBy?: 'you' | 'agent';
   /** When the task was woken about it: quiet for a long time, or past its limit. Once each. */

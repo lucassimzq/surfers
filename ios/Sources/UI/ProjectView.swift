@@ -105,6 +105,8 @@ struct ProjectView: View {
         // The list reads the chat's rows itself (ChatLook, laid out off the main thread); the screen reads only what it
         // shows around them.
         let ends = store.index.chat("p:" + id).ends
+        let live = MidTurn.takes(project.agent)
+        let running = store.runningJobs(inChatOf: project)
         let working = project.leadBusy && !(ends?.runAtEnd ?? false) ? (project.leadStep?.isEmpty == false ? project.leadStep! : "Thinking") : nil
         let offer = { [store] (label: String, key: String) in
             store.tap(Tap(chat: "p:" + project.id, key: key, label: label) { await store.message(project: project, label, idempotencyKey: $0) })
@@ -145,14 +147,17 @@ struct ProjectView: View {
                     if !keyboard {
                         ProjectPills(projectId: id, openBoard: { showBoard = true })
                     }
-                    QueueTray(projectId: project.id, busy: project.leadBusy, collapsed: keyboard)
+                    QueueTray(projectId: project.id, busy: project.leadBusy, agent: project.agent, collapsed: keyboard)
+                    RunningStrip(jobs: running)
                     // The other bots: tagging one makes this bot ask it (ask_crew).
                     CrewComposer(except: project.id, composer: Composer(
-                        placeholder: ComposerWords.chat(busy: project.leadBusy),
+                        placeholder: ComposerWords.chat(busy: project.leadBusy, live: live),
                         draftKey: "p:" + id,
                         projectId: project.id,
                         busy: project.leadBusy,
+                        live: live,
                         onStop: { await store.stop(project: project) },
+                        onAfter: (project.leadBusy ? live : !running.isEmpty) ? { text, files in await store.message(project: project, text, files: files, mode: "after") } : nil,
                         onSendNow: { text, files in await store.message(project: project, text, files: files, mode: "interrupt") },
                         onSchedule: { text, files, kind, runAt, afterId in
                             await store.schedulePrompt(projectId: project.id, text: text, files: files, kind: kind, runAt: runAt, afterTaskId: afterId)

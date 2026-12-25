@@ -777,6 +777,20 @@ button.run-row:not(:disabled):hover .run-label { color: var(--ink); }
 .jobout-cap { font-size: 13px; line-height: 20px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .jobout-log { align-self: stretch; margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--raised); color: var(--ink2); font: 12px/18px var(--mono); max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; cursor: text; }
 .jobout-acts { display: flex; flex-wrap: wrap; gap: var(--ctl-gap); }
+/* What runs beside the talk, over the message box. Calm: grey, never the yellow of Needs you. */
+.jobstrip { display: flex; flex-direction: column; gap: 6px; padding: 3px 3px 3px 12px; border-radius: 18px; background: var(--raised); border: 1px solid var(--line); font-size: 13px; line-height: 20px; }
+.jobstrip .wdots { margin-left: 0; }
+.jobstrip-line { display: flex; align-items: center; gap: var(--ctl-gap); min-height: var(--ctl-s); min-width: 0; }
+.jobstrip-sum { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: var(--ctl-s); padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.jobstrip-sum > svg { flex: none; color: var(--ink3); transition: transform var(--d2) var(--e-io); }
+.jobstrip-sum[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.jobstrip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.jobstrip-time { flex: none; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.jobstrip-job > .jobstrip-line .jobstrip-time { flex: 1; }
+.jobstrip-job { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 0 10px 10px 0; }
+.jobstrip-job > .jobstrip-line { margin-right: -10px; }
+.jobstrip .jobout-log { max-height: 220px; background: var(--bg); }
+.send-later { flex: none; white-space: nowrap; }
 .sched-line { display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; padding-right: 2px; font-size: 12px; line-height: 16px; color: var(--ink3); }
 .run-sum .run-ic { color: var(--ink3); margin-right: -3px; }
 .run-phases.has-notes { margin: 2px 0 4px 8px; padding-left: 14px; border-left: 2px solid var(--raised); animation: msg-in-soft var(--d2) var(--e-out); }
@@ -2781,7 +2795,7 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .snip-act { border: 0; background: var(--hover); color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 999px; cursor: pointer; text-decoration: none; }
 .snip-act:hover { color: var(--ink); }
 
-.qtray { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 16px; background: var(--raised); border: 1px solid var(--line); }
+.qtray { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 18px; background: var(--raised); border: 1px solid var(--line); }
 .qtray-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .qtray-title { font-size: 12px; font-weight: 500; color: var(--ink2); }
 .qitem { display: flex; align-items: center; gap: 8px; min-height: 26px; font-size: 13px; color: var(--ink); }
@@ -2811,8 +2825,6 @@ iframe.fv-page { display: block; width: 100%; height: 100%; border: 0; backgroun
 .later-sep { font-size: 11px; color: var(--ink3); padding: 6px 8px 2px; border-top: 1px solid var(--line); margin-top: 4px; }
 
 .pill-job-label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pill-job-t { color: var(--ink3); font-variant-numeric: tabular-nums; }
-.pill-job-t.quiet { color: var(--wait); }
 .jobs-pop { width: min(520px, calc(100vw - 48px)); padding: 10px; gap: 10px; max-height: 360px; overflow-y: auto; }
 .job-row { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); }
 .job-top { display: flex; align-items: center; gap: 8px; }

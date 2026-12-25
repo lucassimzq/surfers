@@ -35,7 +35,11 @@ export interface AskedAfterState {
 }
 
 export interface SendOpts {
-  mode?: 'queue' | 'interrupt';
+  /**
+   * While the agent works, a message goes to its running turn, or waits for the next one when its AI can't take it.
+   * 'after' always waits. 'interrupt' stops the turn for an AI that can't take it.
+   */
+  mode?: 'after' | 'interrupt';
   idempotencyKey?: string;
   /** The app or an agent sends this, not you (shared/app-sent.ts). */
   app?: AppSent;
@@ -79,6 +83,8 @@ export interface QueueHost {
   halt(key: string, why: 'stopped' | 'deleted' | 'interjected'): void;
   running(t: Task): boolean;
   leadRunning(p: Project): boolean;
+  /** A background job of this chat runs, or its result is on its way to the agent. */
+  jobsOpenIn(projectId: string, taskId?: string): boolean;
   sendLead(projectId: string, text: string, attachments?: unknown, opts?: SendOpts): void;
   sendTask(taskId: string, text: string, from?: string, attachments?: unknown, opts?: SendOpts): void;
   startTask(p: Project, opts: { title: string; brief: string; routineId?: string; readOnly?: boolean }): Promise<Task>;
@@ -136,9 +142,15 @@ export class QueueManager {
     this.settleReports();
   }
 
+  /** What can go now: "After this" stays while a job runs. */
+  private due(projectId: string, taskId?: string): QueuedPrompt[] {
+    const list = this.nextQueued(projectId, taskId);
+    return list.some((q) => q.afterJobs) && this.h.jobsOpenIn(projectId, taskId) ? list.filter((q) => !q.afterJobs) : list;
+  }
+
   /** Drains all non-paused 'next' queued items for a lead into one combined follow-up turn. */
   drainLeadQueue(p: Project): boolean {
-    const list = this.nextQueued(p.id, undefined);
+    const list = this.due(p.id);
     if (!list.length) return false;
     const ids = new Set(list.map((q) => q.id));
     this.h.data.queued = (this.h.data.queued || []).filter((q) => !ids.has(q.id));
@@ -176,7 +188,7 @@ export class QueueManager {
   /** Drains all non-paused 'next' queued items for a task into one combined follow-up turn. */
   drainTaskQueue(t: Task): boolean {
     // Job reports last, right above the run that shows them.
-    const list = this.nextQueued(t.projectId, t.id).sort((a, b) => Number(a.app?.kind === 'job') - Number(b.app?.kind === 'job'));
+    const list = this.due(t.projectId, t.id).sort((a, b) => Number(a.app?.kind === 'job') - Number(b.app?.kind === 'job'));
     if (!list.length) return false;
     const ids = new Set(list.map((q) => q.id));
     this.h.data.queued = (this.h.data.queued || []).filter((q) => !ids.has(q.id));
@@ -383,6 +395,8 @@ export class QueueManager {
       // One you scheduled stays yours, with a word on when; one an agent set for itself is the app's.
       const after = q.afterTaskId ? this.h.data.tasks.find((x) => x.id === q.afterTaskId)?.title : undefined;
       const by: SendOpts = q.app ? { app: q.app } : { scheduled: { ...(q.runAt ? { at: q.runAt } : {}), ...(after ? { after } : {}) } };
+      // Set for a time, not for the middle of something: behind a turn that runs, it waits.
+      by.mode = 'after';
       try {
         if (q.taskId) {
           if (this.h.data.tasks.some((x) => x.id === q.taskId)) this.h.sendTask(q.taskId, promptOf(q), undefined, q.attachments, by);

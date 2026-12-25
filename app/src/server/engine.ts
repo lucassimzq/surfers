@@ -1,3 +1,4 @@
+import { LIVE_AGENTS } from '../shared/live.js';
 import zlib from 'node:zlib';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -7,6 +8,7 @@ import type { AgentId, ClaudeVia, Effort, TokenUse } from '../shared/types.js';
 import { AGENTS } from '../shared/types.js';
 import type { McpRunConfig } from './mcp.js';
 import type { FolderPrograms } from './folder-programs.js';
+import { outside } from './outside.js';
 import { inlineImage, sizeLabel, type AttachedFile } from './attachments.js';
 import { contextOf, totalsOf, windowOf } from './token-use.js';
 import { fakeSignIn, signInLine } from './sign-in-errors.js';
@@ -119,8 +121,50 @@ export interface TurnRequest {
   onActivity?(detail?: string): void;
   /** The provider itself is retrying a transient error (e.g. Codex willRetry: true). */
   onRetry?(info: { attempt?: number; max?: number; waitMs?: number; reason?: string }): void;
+  /** The turn can be talked to from now on, or (undefined) no longer. Engines that can't never call it. */
+  onLive?(live: LiveTurn | undefined): void;
+  /** The AI has read a message given with LiveTurn.say. */
+  onHeard?(id: string): void;
+  /** A command goes on beside the turn. The turn lasts until it has ended (onMovedEnd) and the AI has its result. */
+  onMoved?(c: MovedCommand): void;
+  onMovedEnd?(id: string, end: MovedEnd): void;
   signal: AbortSignal;
 }
+
+/** A message for a turn that is running. */
+export interface SaidMidTurn {
+  /** The app's id for it (onHeard says it back). */
+  id: string;
+  text: string;
+  files?: AttachedFile[];
+}
+
+/** A turn that can be talked to while it runs (onLive). */
+export interface LiveTurn {
+  /**
+   * Gives the running turn a message, without stopping it or the command it is in: that goes on beside it where the AI
+   * can do that. False: this turn doesn't take it any more, so it is for the next one.
+   */
+  say(m: SaidMidTurn): Promise<boolean>;
+}
+
+/** A command that goes on beside the turn, because you wrote while it ran. */
+export interface MovedCommand {
+  id: string;
+  command: string;
+  startedAt?: number;
+  stop?(): void;
+}
+
+export interface MovedEnd {
+  exitCode: number | null;
+  stopped?: boolean;
+  tail?: string;
+}
+
+/** What an AI that doesn't hear by itself is told when a command that went on beside its turn has ended. */
+export const movedResult = (command: string, e: MovedEnd): string =>
+  `[The command \`${command.slice(0, 300)}\`, which went on in the background, has ${e.stopped ? 'been stopped' : `ended with exit code ${e.exitCode ?? 'unknown'}`}. This is its real result, whatever was said before.]\n\nLast lines of output:\n${outside('the command’s output', e.tail?.slice(-4000) || '(no output)')}\n\nCarry on from here.`;
 
 export interface TurnResult {
   sessionId?: string;
@@ -142,6 +186,8 @@ export interface Engine {
   run(req: TurnRequest): Promise<TurnResult>;
   /** Stops a program left open for this conversation's next message: the folders it works in are about to go. */
   release?(sessionId: string): void;
+  /** Its running turn takes messages (TurnRequest.onLive). */
+  takesMidTurn?(agent: AgentId): boolean;
 }
 
 /** Sends each turn to its agent's engine. Claude is the fallback for anything not listed. */
@@ -150,6 +196,9 @@ export class AgentRouter implements Engine {
   constructor(private engines: { claude: Engine } & Partial<Record<AgentId, Engine>>) {}
   run(req: TurnRequest): Promise<TurnResult> {
     return (this.engines[req.agent || 'claude'] || this.engines.claude).run(req);
+  }
+  takesMidTurn(agent: AgentId): boolean {
+    return LIVE_AGENTS.has(agent);
   }
   release(sessionId: string): void {
     for (const e of Object.values(this.engines)) e.release?.(sessionId);
@@ -526,6 +575,11 @@ export class FakeEngine implements Engine {
   /** Made-up totals per session, growing turn by turn as Claude Code's do, so the demo has usage to show. */
   private used = new Map<string, { total: TokenUse; turns: number }>();
 
+  /** SURFERS_FAKE_LIVE=1: takes messages in the middle of a turn, as the real ones that can. */
+  takesMidTurn(): boolean {
+    return process.env.SURFERS_FAKE_LIVE === '1';
+  }
+
   async run(req: TurnRequest): Promise<TurnResult> {
     const res = await this.turn(req);
     if (res.sessionId && !res.error && (req.agent || 'claude') === 'claude' && !req.tools.some((t) => t.name === 'propose_memory_files')) {
@@ -552,6 +606,7 @@ export class FakeEngine implements Engine {
     const agent = req.agent || 'claude';
     if (fakeTooOld.agents.has(agent)) return { sessionId: req.sessionId, error: 'It looks like your version of Claude Code (2.1.353) needs an update. A newer version (2.1.354 or higher) is required to continue.' };
     if (fakeSignIn.expired.has(agent)) return { sessionId: req.sessionId, error: signInLine(AGENTS[agent].label), signIn: true };
+    if (/\blong check\b/i.test(req.prompt) && this.takesMidTurn()) return fakeLongCheck(req, sessionId);
     // "long answer": a long Markdown reply written slowly, word by word, after a thought, for the live bubble's tests
     // (M06). Stopped partway, nothing is saved, as with Claude.
     if (/\blong answer\b/i.test(req.prompt) && !req.tools.some((t) => t.name === 'make_plan' || t.name === 'propose_memory_files')) {
@@ -926,7 +981,7 @@ export class FakeEngine implements Engine {
     }
     if (plan) await plan.run({ phases, current: 2 });
     if (/\bshell\b/i.test(req.prompt)) {
-      const ok = await req.canUseTool('Bash', { command: 'npm test' });
+      const ok = await req.canUseTool('Bash', { command: 'npm test', timeout: 60_000 });
       req.onStep(ok.allow ? 'Ran npm test, 3 pass' : 'Did not run npm test', 'Bash');
     }
     if (req.signal.aborted) return { sessionId, error: 'Stopped' };
@@ -1122,6 +1177,42 @@ function fakeCrewMention(req: TurnRequest): string | undefined {
 
 function fakeJobRows() {
   return FAKE_JOBS.map(([title, company, location, pay, note], i) => ({ id: 'job-' + (i + 1), title, link: 'https://jobs.example.com/' + (i + 1), company, location, pay, note, status: 'Sourced' }));
+}
+
+/**
+ * "long check" with SURFERS_FAKE_LIVE=1: a command that takes SURFERS_FAKE_CHECK_MS. What you write meanwhile moves it
+ * aside and is answered at once, or a few seconds later when it says "slowly".
+ */
+async function fakeLongCheck(req: TurnRequest, sessionId: string): Promise<TurnResult> {
+  const ms = Number(process.env.SURFERS_FAKE_CHECK_MS || 45_000);
+  const startedAt = Date.now();
+  let moved = false;
+  let stop = () => {};
+  let talk = Promise.resolve();
+  const stopped = new Promise<true>((r) => (stop = () => r(true)));
+  req.onStep('Ran npm test', 'Bash');
+  req.onLive?.({
+    say: async (m) => {
+      talk = talk.then(async () => {
+        await wait(/\bslowly\b/i.test(m.text) ? 5000 : 300);
+        if (req.signal.aborted) return;
+        if (!moved) req.onMoved?.({ id: 'check', command: 'npm test', startedAt, stop });
+        moved = true;
+        if (m.id) req.onHeard?.(m.id);
+        await wait(300);
+        if (m.id) await say(req, 'It covers the unit tests. The check keeps running while we talk.');
+      });
+      return true;
+    },
+  });
+  const out = await Promise.race([wait(ms).then(() => false), stopped, new Promise<undefined>((r) => req.signal.addEventListener('abort', () => r(undefined)))]);
+  if (out === undefined) return { sessionId, error: 'Stopped' };
+  if (moved) req.onMovedEnd?.('check', out ? { exitCode: null, stopped: true } : { exitCode: 0, tail: 'Tests  1214 passed' });
+  await talk;
+  req.onLive?.(undefined);
+  await say(req, out ? 'Stopped the check. Nothing has checked the changes yet.' : 'The check passed.');
+  if (req.role === 'task') await req.tools.find((t) => t.name === 'finish')?.run({ summary: 'The check passed.', nothing_to_merge: true });
+  return { sessionId };
 }
 
 /** "progress notes": the agent says what it's doing before each step, the way real agents write between tool calls. */

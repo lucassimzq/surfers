@@ -24,6 +24,9 @@ final class AppSentTests: XCTestCase {
         XCTAssertEqual(report("Full check", "failed").app?.job?.title, "Full check failed")
         XCTAssertEqual(report("Full check", "stopped", more: ["byYou": true]).app?.job?.title, "You stopped Full check")
         XCTAssertEqual([400, 60_000, 252_000, 7_500_000].map(JobReport.time), ["1s", "1m", "4m 12s", "2h 5m"])
+        let old = report("Full check", "passed", more: ["old": true]).app?.job
+        XCTAssertEqual(old?.title, "Full check passed on older code")
+        XCTAssertEqual(old?.symbol, "clock")
         let three = ["passed", "failed", "passed"].enumerated().compactMap { report("j\($0.offset)", $0.element).app?.job }
         XCTAssertEqual(JobReport.title(three), "3 jobs finished, 1 failed")
         XCTAssertEqual(JobReport.state(three), "failed")
@@ -82,7 +85,6 @@ final class AppSentTests: XCTestCase {
             w.overrideUserInterfaceStyle = style
             let view = VStack(alignment: .leading, spacing: 16) {
                 ForEach(look.rows) { m in MessageRow(message: m, jobs: look.jobs[m.id] ?? []) }
-                QuietRow(title: "Waiting on Full check · 2m 14s") { WorkDots() } detail: { EmptyView() }
                 JobOutput(job: rows[1].app!.job!)
                 Spacer()
             }

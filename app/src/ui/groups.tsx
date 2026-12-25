@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { AgentId, Attachment, Group, Message, ModelStamp, Project, PullRequest, Task, Thread } from '../shared/types';
 import { STATUS_LABEL, agentLabel, defaultModel, modelName, pickEffort } from '../shared/types';
+import { RunningStrip } from './app-sent';
 import { modelWords, type ModelPick } from '../shared/model-words';
 import { ALL_ID, ALL_NAME, mentionsIn } from '../shared/groups';
 import { filledNext, membersOf, replyPrs, stepMessage, threadCost, threadLayout, threadNext, threadStatus, threadTasks, threadUnread, usingComputer } from '../shared/groups';
@@ -1459,6 +1460,7 @@ function ThreadView({ ctx, group, thread: th, members, onComputer }: { ctx: Ctx;
       <div className="dock">
         <JumpDown show={away} onClick={jumpToBottom} />
         <ThreadPills ctx={ctx} group={group} members={members} th={th} tasks={tasks} prs={prs} onComputer={onComputer} />
+        <RunningStrip jobs={(ctx.snap.jobs || []).filter((j) => j.status === 'running' && tasks.some((t) => t.id === j.taskId)).map((j) => ({ ...j, who: bot(j.projectId)?.name }))} onStop={(id) => void ctx.run(() => api('POST', `/api/jobs/${id}/stop`))} />
         <Composer
           placeholder="Reply in this thread. Type @ to mention crew."
           draftKey={'thread:' + th.id}

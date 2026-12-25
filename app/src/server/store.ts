@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { renameOver } from './platform.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { Message, Snapshot } from '../shared/types.js';
+import type { BackgroundJob, Message, Snapshot } from '../shared/types.js';
 import { giveFaces } from '../shared/avatars.js';
 import { taskUnread } from '../shared/unread.js';
 import { fillReplied } from '../shared/task-sections.js';
@@ -109,6 +109,7 @@ export class Store {
       delete t.appStep;
     }
     for (const r of this.data.prs) delete r.checking;
+    this.lostJobs = (this.data.jobs || []).filter((j) => j.status === 'running');
     delete this.data.jobs;
     delete this.data.daemon;
     // Results (saved lists and items) were replaced by Apps; old lists, items and "Saved 10 to Jobs" cards go.
@@ -203,6 +204,8 @@ export class Store {
 
   /** What was running when the app last quit, found at start. */
   readonly cutOff: { leads: string[]; tasks: string[] };
+  /** Background jobs that ran when the app quit or crashed: they ended with it, without a result. */
+  readonly lostJobs: BackgroundJob[];
 
   onChange(fn: () => void): () => void {
     this.listeners.add(fn);

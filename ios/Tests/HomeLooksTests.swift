@@ -26,6 +26,7 @@ final class HomeLooksTests: XCTestCase {
         }
         XCTAssertEqual(ComposerWords.chat(busy: false), "Message")
         XCTAssertEqual(ComposerWords.chat(busy: true), "Follow up (queues next)")
+        XCTAssertEqual(ComposerWords.chat(busy: true, live: true), "Message")
         XCTAssertEqual(ComposerWords.group, "Message the crew")
         XCTAssertEqual(ComposerWords.thread, "Reply in thread")
     }

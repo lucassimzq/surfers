@@ -307,6 +307,8 @@ struct ThreadScreen: View, Equatable {
                     computerLive: look.computerLive(),
                     progress: look.total > 0 ? (look.done, look.total) : nil
                 )
+                let running = store.runningJobs(inThread: th.id)
+                RunningStrip(jobs: running, who: Dictionary(uniqueKeysWithValues: running.map { j in (j.id, members.first { $0.id == j.projectId }?.name ?? "") }))
                 Composer(
                     placeholder: ComposerWords.thread,
                     draftKey: draftKey,

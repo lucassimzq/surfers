@@ -34,14 +34,16 @@ import type { Secrets } from './secrets.js';
 import type { McpLibrary } from './mcp.js';
 import os from 'node:os';
 import { isWin, linkDir, realPath, unlinkDir, winSpellings, MAC, clearTemp, agentGitEnv, shellNote } from './platform.js';
-import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, folderMB, folderState, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages } from './git.js';
+import { ownsGit, addWorktree, addWorktreeFrom, addWorktreeOn, isAncestor, behindBase, branchExists, changedFiles as changedSince, changedNames, commitAll, copyFolders, describeFolder, ensureExcluded, folderMB, folderState, git, headBranch, listWorktrees, mergeBaseIn, mergeInto, prForkPoint, removeWorktree, snapshot, uncommittedTop, cleanUnpushedMessages, codeState, filesSince, type CodeState } from './git.js';
+import { LiveChats } from './live-chats.js';
+import { commandLabel, runsEverything } from './long-commands.js';
 import { asBranchType, BRANCH_TYPES, branchesMadeBy, branchRuleMessage, guessType, pickBranch, validBranch } from './branches.js';
 import { cloneKeptInstall, cloneMatchingDirs, cloneNodeModules, copyInto, guessSetup, ignoredEnvFiles, keepInstall, keptRoot, runSetup, tidyKept } from './worktree-setup.js';
 import { compareUrl, GitHub, hostFor, type HostApi, type MergeMethod } from './hosts.js';
 import { type GhRun, ghFetch, ghPooledFetch, ghToken, isRealGh } from './gh-cli.js';
 import { cleanCommitAs, clearGitPersonCache, commitBrief, commitEnv, gitPerson, type GitHubMe, pushRefusedForEmail, resolveCommitAs } from './commit-as.js';
 import { noteRefusal, noteRefusals, silentTurnLine, silentTurnPrompt } from './silent-turn.js';
-import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
+import { NO_OPTIONS, NO_OPTIONS_CARD, NO_OPTIONS_PROMPT, RUN_IN_BACKGROUND, midTurnPrompt, ownerStopped, owedNotice, owedPrompt, whileRunning, type RunningNow, crewAnswerSystem, crewRules, groupTaskRules, handoffMessage, leadSystem, plainTaskRules, taskModelChoices, taskSystem, type TaskAgentChoice } from './prompts.js';
 import { membersOf, threadTitle } from '../shared/groups.js';
 import { type ModelPick, type ModelSource } from '../shared/model-words.js';
 import { addUse, compactEnv, turnUse } from './token-use.js';
@@ -141,6 +143,19 @@ const CREW_ASK_LIMIT = 6;
 const CREW_ASK_WINDOW = 30 * 60_000;
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'Agent', 'LS'];
 const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
+/** Steps that only look. Any other may have changed the code (each AI has its own names for that): then git says. */
+const ONLY_LOOKS = /^(Read|Grep|Glob|LS|Web\w*|Todo\w*|Task\w*|ToolSearch|mcp__.*|read_\w+|list_\w+|grep\w*|web_\w+|search_(?!replace)\w+)$/;
+/** Whose background jobs these are, and what they may do. */
+interface JobOwner {
+  projectId: string;
+  /** Empty for a crew member's own chat. */
+  taskId: string;
+  dir: string;
+  logDir: string;
+  env?: Record<string, string>;
+  roots(): string[];
+  allow(command: string): Promise<Permission>;
+}
 const ALLOW_FOR_TASK = 'Allow for this task';
 /** Added to a task's [updates] line when the crew's chat already told the owner (Orchestrator.crewNews). */
 const TOLD = ' The chat\'s updates card already shows the owner this; the detail is in the task, so don\'t repeat it unless they ask.';
@@ -157,6 +172,9 @@ const NO_ANSWER = 'No answer came.';
 type Waiter = { questionId: string; resolve: (answer: string) => void };
 /** A lead turn for a request a task passed on (hand_to_lead): the task, and what the lead did so far. */
 type HandoffTurn = { task: Task; started: Task[]; sentBack: boolean; replied: boolean };
+
+/** "After this" of yours waits for running jobs too. What was set for a time only waits for the turn. */
+const waitsForJobs = (o?: SendOpts): true | undefined => (o?.mode === 'after' && !o.scheduled && !o.app ? true : undefined);
 
 /** Where show_artifact puts its card: the chat (a lead or a task), and the group an App made there belongs to. */
 type ArtifactWhere = { projectId: string; taskId?: string; groupId?: string };
@@ -299,6 +317,7 @@ export class Orchestrator {
       askedAfterReady: this.askedAfterReady,
       get usage() { return self.usage; },
       get isDraining() { return self.isDraining; },
+      jobsOpenIn: (projectId, taskId) => self.jobsOpenIn(projectId, taskId),
       markMayHaveWaiting: () => { this.mayHaveWaiting = true; },
       addMessage: (m) => this.addMessage(m),
       touch: (p, line) => this.touch(p, line),
@@ -542,10 +561,15 @@ export class Orchestrator {
       // A permission card has nobody waiting for its answer any more: the turn that asked is gone.
       const lostAsk = t.question?.kind === 'permission';
       if (t.status !== 'working' && !lostAsk) continue;
+      // Its background jobs ended with the app, whatever they were doing: their results are gone.
+      const lost = (this.store.lostJobs || []).filter((j) => j.taskId === t.id);
+      for (const j of lost) (t.notices ||= []).push(`The app was closed while "${j.label}" (\`${j.command.slice(0, 300)}\`) ran, so it was cut off with no result. Run it again if you still need it.`);
       this.setQuestion(t, {
         kind: 'error',
         text: lostAsk
           ? 'The app was closed while this task waited for your OK, so it stopped. Continue to pick up where it left off.'
+          : lost.length
+          ? `The app was closed while this task was working, so ${lost.length === 1 ? lost[0].label : `${lost.length} background jobs`} was cut off. Continue to run it again.`
           : 'The app was closed while this task was working, so it stopped partway. Continue to pick up where it left off.',
         options: ['Continue'],
       });
@@ -558,6 +582,14 @@ export class Orchestrator {
     }
     // A crew's question still waiting on an answer when the app quit gets none now.
     for (const m of this.data.messages) if (m.talk?.state === 'asking') m.talk = { ...m.talk, state: 'failed', doneAt: m.at };
+    // Written while an agent worked, and never answered: its next turn hears of it.
+    for (const m of this.data.messages) {
+      if (!m.midTurn) continue;
+      delete m.midTurn;
+      const t = this.data.tasks.find((x) => x.id === m.taskId);
+      if (t) (t.notices ||= []).push(owedNotice(m.text));
+      else if (!m.taskId) this.data.projects.find((x) => x.id === m.projectId)?.pending.push(owedNotice(m.text));
+    }
     // Queued follow-ups left over from a previous launch stay visible in the tray, paused until you resume or send them.
     this.queues.pauseLeftovers();
   }
@@ -584,6 +616,16 @@ export class Orchestrator {
   scratch = new Scratch();
   /** App-managed background jobs started by tasks (survive across turns and report back on exit). */
   readonly jobs = new BackgroundJobs();
+  /** What you write to agents while they work (live-chats.ts). */
+  private midTurn: LiveChats = new LiveChats(() => this.store.changed());
+  /** The code each running job of a task started on, per copy. */
+  private jobCode = new Map<string, { path: string; code: Promise<CodeState> }[]>();
+  /** When a task's agent last did something that can change files. */
+  private editedAt = new Map<string, number>();
+  /** Jobs that have ended and whose report isn't with the agent yet, per task. */
+  private reporting = new Map<string, number>();
+  /** Whole test runs Claude was asked to start in the background, per task: the same command again goes through. */
+  private sentAside = new Map<string, Set<string>>();
   /** Check-ins on Claude's own background work a task left running when its turn ended (bg-checkins.ts). */
   readonly checkIns = new CheckIns((id, n, labels) => this.checkInDue(id, n, labels), Number(process.env.AO_CHECK_IN_MS) || undefined);
   /** Claude's own background work started in each task's current turn, by label. */
@@ -973,12 +1015,18 @@ export class Orchestrator {
     if (this.seenIdempotencyKey(opts?.idempotencyKey)) return;
     // Direct messages always surface the crew member in the active-chats sidebar.
     if (p.hiddenFromSidebar) delete p.hiddenFromSidebar;
-    if (this.leadRunning(p)) {
+    if (p.leadBusy && opts?.mode !== 'after' && this.takesMidTurn(p.agent)) {
+      this.sayLive('lead:' + p.id, { projectId: p.id }, text, files, opts);
+      this.touch(p, text || files.map((f) => f.name).join(', '));
+      return;
+    }
+    const afterJobs = waitsForJobs(opts);
+    if (this.leadRunning(p) || (afterJobs && this.jobsOpenIn(p.id))) {
       if (opts?.mode === 'interrupt') {
         this.interjectLead(p, text, files, opts.idempotencyKey, opts);
         return;
       }
-      this.enqueuePrompt({ projectId: p.id, text, ...attachedTo(files), kind: 'next', ...(opts?.app ? { app: opts.app } : {}), ...(opts?.scheduled ? { scheduled: opts.scheduled } : {}), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
+      this.enqueuePrompt({ projectId: p.id, text, ...attachedTo(files), kind: 'next', ...(afterJobs ? { afterJobs } : {}), ...(opts?.app ? { app: opts.app } : {}), ...(opts?.scheduled ? { scheduled: opts.scheduled } : {}), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
       return;
     }
     const msg = this.addMessage({ projectId, ...sentAs(text, opts || {}), delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
@@ -999,8 +1047,49 @@ export class Orchestrator {
         if (await this.canRun(p)) return this.release(p);
         return this.block(p, { agent: p.agent || 'claude', why: this.offWhy(p) });
       }
-      await this.leadTurn(p, text + attachmentNote(files), files, undefined, [msg]);
+      await this.leadTurn(p, text + attachmentNote(files) + whileRunning(this.runningNow(p.id)), files, undefined, [msg]);
     });
+  }
+
+  // ---------- writing to an agent while it works ----------
+
+  /** This AI's running turn takes messages. The others get them with their next turn. */
+  private takesMidTurn(agent: AgentId | undefined): boolean {
+    return !!this.engine.takesMidTurn?.(agent || 'claude');
+  }
+
+  private sayLive(key: string, where: { projectId: string; taskId?: string }, text: string, files: AttachedFile[], opts?: SendOpts, shown = shownText(text, opts?.app)) {
+    const msg = this.addMessage({ ...where, ...sentAs(shown, opts || {}), delivery: 'read', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
+    const words = text + attachmentNote(files);
+    this.midTurn.say(key, { msg, text: words, files }, () => midTurnPrompt(words, this.runningNow(where.projectId, where.taskId), !!opts?.app));
+  }
+
+  private runningNow(projectId: string, taskId?: string): RunningNow[] {
+    const list = taskId ? this.jobs.list(taskId) : this.jobs.ofChat(projectId);
+    return list.filter((j) => j.status === 'running').map((j) => ({ id: j.id, label: j.label, ran: jobTime(Date.now() - j.startedAt) }));
+  }
+
+  /** What a chat's own turn tells the app about messages you sent it, and about commands that moved aside for them. */
+  private liveHooks(key: string, where: { projectId: string; taskId?: string }, cwd: string): Pick<TurnRequest, 'onLive' | 'onHeard' | 'onMoved' | 'onMovedEnd'> {
+    const ids = new Map<string, string>();
+    return {
+      onLive: (live) => this.midTurn.set(key, live),
+      onHeard: (id) => this.midTurn.heard(key, id),
+      onMoved: (c) => {
+        const job = this.jobs.adopt({ projectId: where.projectId, taskId: where.taskId || '', label: commandLabel(c.command), command: c.command, cwd, startedAt: c.startedAt, stop: c.stop });
+        ids.set(c.id, job.id);
+        this.stampCode(job);
+      },
+      onMovedEnd: (id, e) => {
+        const job = ids.get(id);
+        if (job) this.jobs.settle(job, e);
+      },
+    };
+  }
+
+  /** A turn that failed or was stopped leaves messages unanswered: its agent hears of them with its next turn. */
+  private owedLater(key: string, notices: string[]): void {
+    for (const o of this.midTurn.end(key)) notices.push(owedNotice(o.text));
   }
 
   // ---------- messages waiting for an AI ----------
@@ -1305,6 +1394,19 @@ export class Orchestrator {
     // What the app turned away this turn, and why: a turn that then ends without a word is sent back with these.
     const refused: string[] = [];
     const rule = (name: string, input: Record<string, unknown>) => this.leadRule(p, name, input || {}, plain ? { home, roots: plainWriteRoots || [] } : undefined);
+    const jobs: JobOwner = {
+      projectId: p.id,
+      taskId: '',
+      dir: home,
+      logDir: path.join(this.store.dir, 'projects', p.id, 'jobs'),
+      roots: () => [home, ...p.folders.map((f) => f.path)],
+      // A job runs under the same rules as a command in the chat.
+      allow: async (command) => {
+        const r = rule('Bash', { command }) || { allow: false as const, message: 'This chat can’t run commands. Start a task for that.' };
+        noteRefusal(refused, 'Bash', { command }, r);
+        return r;
+      },
+    };
     const res = await this.runEngine({ projectId: p.id }, {
       role: 'lead',
       ...(plain ? { fullTools: true } : {}),
@@ -1319,10 +1421,11 @@ export class Orchestrator {
       model: p.model,
       effort: p.effort,
       system: leadSystem(p, this.memory.prompt(p.id), this.workflows.get(p.workflow), choices) + this.skills.prompt(p.id) + this.dataStores.promptLines(p.id) + (computer ? computerRules(computer.label, plain ? 'task' : 'lead', computer) : '') + this.imageRules(p) + crewRules(p, this.data.projects),
-      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
+      tools: [...this.leadTools(p, choices, handoff ? undefined : delivered.filter((m) => m.role === 'user').at(-1)?.id), this.askCrewTool(p, {}), this.artifactTool(p, { projectId: p.id }, () => readRoots, plain), ...this.imageTools(p, { projectId: p.id }, [home, ...p.folders.map((f) => f.path)]), run.tool(), ...(plain ? this.backgroundJobTools(jobs) : []), ...(computer && !computer.egoTools ? (plain ? computerTools(computer, home, readRoots) : computerTools(computer, home, readRoots).filter((x) => LEAD_COMPUTER_TOOLS.includes(x.name))) : [])],
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'lead')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
+      ...this.liveHooks('lead:' + p.id, { projectId: p.id }, home),
       mayStart: (own) => this.mayStart(p, own),
       canUseTool: noteRefusals(refused, async (name, input) => rule(name, input) || { allow: false, message: 'The lead does not edit files or run commands. Start a task for that.' }),
       // With the whole tool set, the same rules also run before Claude Code's own (rulesFirst in engine.ts).
@@ -1337,6 +1440,7 @@ export class Orchestrator {
           }
         : {}),
       onText: (t) => {
+        this.midTurn.answered('lead:' + p.id);
         answer = this.addMessage({ projectId: p.id, role: 'assistant', text: t, by, ...(handoff ? { fromTask: { id: handoff.task.id, title: handoff.task.title } } : {}) });
         if (handoff) handoff.replied = true;
         notes.text(answer);
@@ -1374,6 +1478,11 @@ export class Orchestrator {
     if (!halted && !res.error) this.quietIfOnlyStarted(p, before);
     if (answer && !answer.progress) this.touch(p, answer.text);
     this.aborts.delete('lead:' + p.id);
+    if (halted || res.error) this.owedLater('lead:' + p.id, p.pending);
+    else {
+      const owed = this.midTurn.end('lead:' + p.id);
+      if (owed.length) this.queueLead(p, () => this.leadTurn(p, owedPrompt(owed.map((o) => o.text)), owed.flatMap((o) => o.files), undefined, owed.map((o) => o.msg)));
+    }
     if (res.sessionId) {
       p.leadSessionId = res.sessionId;
       p.leadSessionAgent = agent;
@@ -2202,11 +2311,19 @@ export class Orchestrator {
       disallowedTools: [],
       mcpServers: (await this.mcp?.configsFor(p, 'task')) || {},
       apiKey: (this.data.settings?.claudeVia || 'api-key') === 'claude-code' ? undefined : await this.secrets.get('claude'),
-      canUseTool: (name, input) => this.taskPermission(t, name, input),
+      canUseTool: async (name, input) => {
+        const aside = this.runAside(t, name, input);
+        return aside ? { allow: false, message: aside } : this.taskPermission(t, name, input);
+      },
       mayStart: (own) => this.mayStart(p, own, t),
       permissionMode: p.commands === 'auto' ? 'auto' : 'default',
-      preCheck: (name, input) => this.taskRule(t, name, input),
+      preCheck: (name, input) => {
+        const aside = this.runAside(t, name, input);
+        return aside ? { decision: 'deny', message: aside } : this.taskRule(t, name, input);
+      },
+      ...this.liveHooks('task:' + t.id, { projectId: t.projectId, taskId: t.id }, t.dir),
       onText: (s) => {
+        this.midTurn.answered('task:' + t.id);
         last = this.addMessage({ projectId: t.projectId, taskId: t.id, role: 'assistant', text: s, by });
         notes.text(last);
         if (chooseQuestion(s) !== null) {
@@ -2217,6 +2334,7 @@ export class Orchestrator {
       },
       onStep: (s, tool) => {
         const marked = notes.step(tool);
+        if (tool && !ONLY_LOOKS.test(tool)) this.editedAt.set(t.id, Date.now());
         if (card && makesNotes(tool)) cardStale = true;
         if (last?.progress) last = undefined;
         // The screen shows "Using <computer>" only for a little while after a computer step, not for the whole turn.
@@ -2273,6 +2391,13 @@ export class Orchestrator {
       this.plainWaiting.delete(t.id);
       return;
     }
+    // What you wrote while it worked and never got an answer to goes first: the next turn answers it.
+    if (halted || res.error) this.owedLater('task:' + t.id, (t.notices ||= []));
+    else {
+      const owed = this.midTurn.end('task:' + t.id);
+      if (owed.length) this.queueTurn(t, () => this.taskTurn(t, owedPrompt(owed.map((o) => o.text)), owed.flatMap((o) => o.files), owed.map((o) => o.msg)));
+    }
+    if (!t.notices?.length) delete t.notices;
     // Drain any non-paused 'next' queued follow-ups before deciding whether the task is idle or ready.
     const drained = !halted && !res.error ? this.drainTaskQueue(t) : false;
     // You wrote while it was ending (or a queued follow-up was just drained): your turn is next, so it stays busy.
@@ -2296,7 +2421,7 @@ export class Orchestrator {
     // It waits on you (finish with waiting_on_owner, or it ends on words like "once you pick one") but its reply holds
     // no options and no question: you would be left with nothing to answer. The app sends it back for them, once.
     // A task you only asked something (it was Ready or Done) is left alone: its reply is an answer.
-    const empty = !answered && !halted && !res.error && !pick && !t.question && !bgLeft.length && !this.jobs.runningFor(t.id).length;
+    const empty = !answered && !halted && !res.error && !pick && !t.question && !bgLeft.length && !this.jobsOpen(t);
     const nothing = empty && waits && (!last || asksNothing(last.text));
     const lost = !sentBack && (nothing || (empty && unfinished && !!last && !this.lookBefore.has(t.id) && waitsForPick(last.text)));
     // In a thread, the reply goes up first, before the task's status settles (Ready, Done) and before that sends a
@@ -2345,9 +2470,9 @@ export class Orchestrator {
       delete t.nextIdea;
     } else if (!this.finished.has(t.id) && t.status === 'working' && !answered) {
       const runningJobs = this.jobs.runningFor(t.id);
-      if (runningJobs.length > 0) {
+      if (this.jobsOpen(t)) {
         // Offloaded work to a background job: stay calmly Working until it reports back.
-        t.line = runningJobs.length === 1 ? `Waiting on ${runningJobs[0].label}…` : `Waiting on ${runningJobs.length} background jobs…`;
+        t.line = !runningJobs.length ? 'Reading the result…' : runningJobs.length === 1 ? `Waiting on ${runningJobs[0].label}…` : `Waiting on ${runningJobs.length} background jobs…`;
         t.updatedAt = Date.now();
       } else if ((bgLeft.length || (checkIn && this.checkIns.active(t.id))) && this.checkIns.schedule(t.id, bgLeft)) {
         // It left Claude's own background work running: the app checks back on it every few minutes, a few times.
@@ -2765,6 +2890,8 @@ export class Orchestrator {
               ? 'Waiting: the task shows Needs you and stays open. Your choice card is already in the chat, so end your turn now with no further reply, then build when they answer.'
               : 'Waiting: the task shows Needs you and stays open. The owner has NOT seen any options yet: they see only your replies, not this summary, tool inputs or the notes you wrote between tool calls. End your turn with one reply that holds the question and every option in full in a [!CHOOSE] block (or one question ending in a question mark when there are no options). Never point at options "above". Build when they answer.';
           }
+          const wait = !a.resolve && !this.saidDone(t) ? this.notYet(t) : undefined;
+          if (wait) return wait;
           const open = liveStep(t.workflow);
           if (open) {
             open.sentBack = 'Tried to finish before this step was done';
@@ -2818,7 +2945,7 @@ export class Orchestrator {
             } satisfies ToolSpec,
           ]
         : []),
-      ...this.backgroundJobTools(t),
+      ...this.backgroundJobTools(this.taskJobs(t)),
       ...(t.threadId
         ? [
             {
@@ -2832,8 +2959,69 @@ export class Orchestrator {
     ];
   }
 
-  /** App-managed background command tools: survive across turns and auto-wake the task on exit across all 5 engines. */
-  private backgroundJobTools(t: Task): ToolSpec[] {
+  /** Work that goes on after a turn, or has just ended and wasn't told yet: the task isn't Ready while there is any. */
+  jobsOpenIn(projectId: string, taskId?: string): boolean {
+    return taskId ? this.jobs.runningFor(taskId).length > 0 || this.reporting.has(taskId) : this.jobs.ofChat(projectId).some((j) => j.status === 'running');
+  }
+
+  private jobsOpen(t: Task): boolean {
+    return this.jobs.runningFor(t.id).length > 0 || this.reporting.has(t.id);
+  }
+
+  /** Why a task can't be Ready yet, for the agent that called finish. */
+  private notYet(t: Task): string | undefined {
+    const owed = this.midTurn.owed('task:' + t.id);
+    if (owed.length) return `Not yet. The owner wrote while you worked and has no answer: ${owed.map((o) => '"' + o.text.slice(0, 300) + '"').join(', ')}. Answer, do what it asks, then call finish.`;
+    const running = this.runningNow(t.projectId, t.id);
+    if (running.length) return `Not yet. Still running: ${running.map((j) => `"${j.label}" (${j.id}, ${j.ran})`).join(', ')}. End your turn: you are woken with the result, then finish. If you don't need it any more, stop it with stop_job first.`;
+    if (this.reporting.has(t.id)) return 'Not yet. A background job has just ended. End your turn: you are woken with its result.';
+    return undefined;
+  }
+
+  /** A whole test run inside a turn keeps Claude from hearing you: it is asked, once per command, to run it in the background. */
+  private runAside(t: Task, name: string, input: Record<string, unknown>): string | undefined {
+    if (name !== 'Bash' || (t.agent || 'claude') !== 'claude' || input.run_in_background === true) return undefined;
+    const command = String(input.command || '');
+    if ((typeof input.timeout === 'number' && input.timeout <= 60_000) || !runsEverything(command)) return undefined;
+    const told = this.sentAside.get(t.id) || new Set<string>();
+    if (told.has(command)) return undefined;
+    told.add(command);
+    this.sentAside.set(t.id, told);
+    return RUN_IN_BACKGROUND;
+  }
+
+  private stampCode(job: BackgroundJob) {
+    const t = this.data.tasks.find((x) => x.id === job.taskId);
+    const copies = t?.worktrees.filter((w) => !w.removed && !w.merged) || [];
+    if (copies.length) this.jobCode.set(job.id, copies.map((w) => ({ path: w.path, code: codeState(w.path) })));
+  }
+
+  /** The files its agent changed while the job ran: then its result says nothing about them. */
+  private async changedDuring(job: BackgroundJob): Promise<string[]> {
+    const then = this.jobCode.get(job.id) || [];
+    this.jobCode.delete(job.id);
+    // A check can write files itself (reports, snapshots). Only what the agent did since counts.
+    if ((this.editedAt.get(job.taskId) || 0) <= job.startedAt) return [];
+    const lists = await Promise.all(then.map(async (c) => filesSince(c.path, await c.code).catch(() => [])));
+    return lists.flat();
+  }
+
+  private taskJobs(t: Task): JobOwner {
+    return {
+      projectId: t.projectId,
+      taskId: t.id,
+      dir: t.dir,
+      logDir: this.scratch.dir(t.id),
+      env: this.scratch.env(t.id),
+      roots: () => [...this.writeRoots(t), t.dir],
+      allow: (command) => this.taskPermission(t, 'Bash', { command }),
+    };
+  }
+
+  /** App-managed background command tools: survive across turns and wake the task or chat on exit, whatever its AI. */
+  private backgroundJobTools(o: JobOwner): ToolSpec[] {
+    const mine = () => (o.taskId ? this.jobs.list(o.taskId) : this.jobs.ofChat(o.projectId));
+    const find = (id: unknown) => mine().find((j) => j.id === String(id));
     return [
       {
         name: 'run_background',
@@ -2848,22 +3036,21 @@ export class Orchestrator {
         run: async (a) => {
           const command = String(a.command || '').trim();
           if (!command) return 'Pass a command to run.';
-          const ok = await this.taskPermission(t, 'Bash', { command });
+          const ok = await o.allow(command);
           if (!ok.allow) return 'Not allowed: ' + ok.message;
-          const dir = a.cwd ? path.resolve(t.dir, String(a.cwd)) : t.dir;
-          if (!this.writeRoots(t).some((r) => inside(r, dir)) && !inside(t.dir, dir)) {
-            return 'Working directory must stay inside your task folder.';
-          }
+          const dir = a.cwd ? path.resolve(o.dir, String(a.cwd)) : o.dir;
+          if (!o.roots().some((r) => inside(r, dir))) return 'Working directory must stay inside your task folder.';
           const job = this.jobs.start({
-            projectId: t.projectId,
-            taskId: t.id,
+            projectId: o.projectId,
+            taskId: o.taskId,
             label: String(a.label || command.split('\n')[0].slice(0, 48)),
             command,
             cwd: dir,
-            env: this.scratch.env(t.id),
-            logDir: this.scratch.dir(t.id),
+            env: o.env,
+            logDir: o.logDir,
             maxMinutes: typeof a.max_minutes === 'number' ? a.max_minutes : undefined,
           });
+          this.stampCode(job);
           return `Started background job "${job.label}" (${job.id}). You can end your turn now — when it exits, the app will wake you up with its exit code and output tail. Full log: ${job.logPath}`;
         },
       },
@@ -2876,16 +3063,16 @@ export class Orchestrator {
         },
         run: async (a) => {
           if (!a.job_id) {
-            const list = this.jobs.list(t.id);
+            const list = mine();
             if (!list.length) return 'No background jobs in this task.';
             return list
               .map((j) => `${j.id} · ${j.label} · ${j.status}${j.exitCode !== undefined && j.exitCode !== null ? ` (exit ${j.exitCode})` : ''}`)
               .join('\n');
           }
+          if (!find(a.job_id)) return this.jobs.get(String(a.job_id)) ? 'That job belongs to another task.' : 'No such background job in this task.';
           const { job, text } = this.jobs.readLog(String(a.job_id), a.tail_lines ?? 80);
-          if (job.taskId !== t.id) return 'That job belongs to another task.';
           const sec = Math.max(1, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 1000));
-          return `Job "${job.label}" (${job.id}) · ${job.status}${job.exitCode !== undefined && job.exitCode !== null ? ` (exit ${job.exitCode})` : ''} · ${sec}s\nLog: ${job.logPath}\n\n${text || '(no output yet)'}`;
+          return `Job "${job.label}" (${job.id}) · ${job.status}${job.exitCode !== undefined && job.exitCode !== null ? ` (exit ${job.exitCode})` : ''} · ${sec}s\n${job.logPath ? `Log: ${job.logPath}\n` : ''}\n${text || '(no output yet)'}`;
         },
       },
       {
@@ -2893,8 +3080,8 @@ export class Orchestrator {
         description: 'Stop a running background job in this task.',
         shape: { job_id: z.string() },
         run: async (a) => {
-          const j = this.jobs.get(String(a.job_id));
-          if (!j || j.taskId !== t.id) return 'No such background job in this task.';
+          const j = find(a.job_id);
+          if (!j) return 'No such background job in this task.';
           this.jobs.stop(j.id, 'agent');
           return `Stopping "${j.label}" (${j.id}).`;
         },
@@ -2902,41 +3089,109 @@ export class Orchestrator {
     ];
   }
 
-  /** Called when an app-managed background job exits: posts a system line and wakes the task up with the result. */
+  /** A background job ended: its chat shows it, and its agent gets the result (in the running turn, or a new one). */
   private onJobExit(job: BackgroundJob) {
+    if (!job.taskId) return this.chatJobExit(job);
     const t = this.data.tasks.find((x) => x.id === job.taskId);
     if (!t) return;
     const sec = Math.max(1, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 1000));
-    const dur = jobTime(sec * 1000);
-    const outcome = job.status === 'done' ? 'passed' : job.status === 'stopped' ? 'stopped' : `failed (exit ${job.exitCode ?? '?'})`;
-    const app = this.jobReport(job, job.status === 'done' ? 'passed' : job.status === 'stopped' ? 'stopped' : 'failed', sec * 1000);
     if (job.status === 'stopped' || t.status === 'done') {
+      this.jobCode.delete(job.id);
+      const app = this.jobReport(job, job.status === 'done' ? 'passed' : job.status === 'stopped' ? 'stopped' : 'failed', sec * 1000);
       const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
       // The agent stopped it itself: that belongs to the turn it is in.
-      const live = job.stoppedBy === 'agent' ? this.data.messages.find((m) => m.taskId === t.id && m.run?.live) : undefined;
+      const live = job.stoppedBy === 'agent' ? this.liveRun(t) : undefined;
       if (live) msg.app!.job!.runId = live.id;
+      if (job.stoppedBy === 'you' && t.status !== 'done') this.tellStopped('task:' + t.id, job, (t.notices ||= []));
       // If the user stopped the job and no other jobs are running, clear the "Waiting on ..." line.
-      if (!this.jobs.runningFor(t.id).length && t.status === 'working' && !t.busy) {
+      if (!this.jobs.runningFor(t.id).length && t.status === 'working' && !t.busy && !this.drainTaskQueue(t)) {
         this.setQuestion(t, { kind: 'error', text: `You stopped "${job.label}".`, options: ['Continue'] });
       }
       return;
     }
+    this.reporting.set(t.id, (this.reporting.get(t.id) || 0) + 1);
+    void this.loosely(
+      this.reportJob(t, job, sec)
+        .catch((e) => console.error('[job report]', job.id, e))
+        .finally(() => {
+          const n = (this.reporting.get(t.id) || 1) - 1;
+          if (n > 0) this.reporting.set(t.id, n);
+          else this.reporting.delete(t.id);
+        }),
+    );
+  }
+
+  /** You stopped a job: its agent hears it, or it takes the job for broken and runs it again. */
+  private tellStopped(key: string, job: BackgroundJob, notices: string[]) {
+    const words = ownerStopped(job.label);
+    void this.loosely(this.midTurn.tell(key, words).then((told) => void (told || notices.push(words))));
+  }
+
+  private liveRun(t: Task): Message | undefined {
+    return this.data.messages.find((m) => m.taskId === t.id && m.run?.live);
+  }
+
+  private async reportJob(t: Task, job: BackgroundJob, sec: number) {
+    const changed = await this.changedDuring(job);
+    if (!this.data.tasks.includes(t)) return;
+    const app = this.jobReport(job, job.status === 'done' ? 'passed' : 'failed', sec * 1000);
+    if (changed.length) app.job!.old = true;
+    const older = changed.length
+      ? `\n\n[It ran on older code: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''} changed after it started. Don't call that code checked: run what those changes touch again, once, before you finish.]`
+      : '';
+    const live = this.liveRun(t);
+    if (job.moved) {
+      // Its AI hears the result by itself. That the code moved on since is the app's to say.
+      const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
+      if (live) msg.app!.job!.runId = live.id;
+      if (older && !(await this.midTurn.tell('task:' + t.id, `[from the app] "${job.label}" has ended.${older}`))) (t.notices ||= []).push(older.trim());
+      return;
+    }
+    const prompt = this.jobPrompt(job, sec) + older;
+    if (this.running(t)) {
+      if (live && (await this.midTurn.tell('task:' + t.id, prompt))) {
+        const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
+        msg.app!.job!.runId = live.id;
+        return;
+      }
+      if (this.running(t)) return void this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: jobLine(app.job!), prompt, app, kind: 'next' });
+    }
+    t.question = undefined;
+    t.status = 'working';
+    const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
+    this.store.changed();
+    this.queueTurn(t, () => this.taskTurn(t, prompt, [], [msg]));
+  }
+
+  private jobPrompt(job: BackgroundJob, sec: number): string {
+    const outcome = job.status === 'done' ? 'passed' : `failed (exit ${job.exitCode ?? '?'})`;
     let tail = job.tail || '';
     try {
       tail = this.jobs.readLog(job.id, 120).text;
     } catch {}
-    const prompt =
-      `[Background job "${job.label}" (${job.id}) finished: ${outcome} in ${dur}. Full log: ${job.logPath || '(none)'}]\n\n` +
-      `Last lines of output:\n${outside('the job’s output', tail || '(no output)')}\n\nCarry on from here.`;
-    if (this.running(t)) {
-      this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: jobLine(app.job!), prompt, app, kind: 'next' });
-    } else {
-      t.question = undefined;
-      t.status = 'working';
-      const msg = this.addMessage({ projectId: t.projectId, taskId: t.id, ...sentAs(jobLine(app.job!), { app }) });
-      this.store.changed();
-      this.queueTurn(t, () => this.taskTurn(t, prompt, [], [msg]));
+    return (
+      `[Background job "${job.label}" (${job.id}) finished: ${outcome} in ${jobTime(sec * 1000)}. Full log: ${job.logPath || '(none)'}]\n\n` +
+      `Last lines of output:\n${outside('the job’s output', tail || '(no output)')}\n\nCarry on from here.`
+    );
+  }
+
+  /** The same for a job of a crew member's own chat. */
+  private chatJobExit(job: BackgroundJob) {
+    const p = this.data.projects.find((x) => x.id === job.projectId);
+    if (!p) return;
+    const sec = Math.max(1, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 1000));
+    const app = this.jobReport(job, job.status === 'done' ? 'passed' : job.status === 'stopped' ? 'stopped' : 'failed', sec * 1000);
+    const text = jobLine(app.job!);
+    if (job.status === 'stopped' || job.moved) {
+      this.addMessage({ projectId: p.id, ...sentAs(text, { app }) });
+      if (job.stoppedBy === 'you') this.tellStopped('lead:' + p.id, job, p.pending);
+      if (!this.leadRunning(p)) this.drainLeadQueue(p);
+      return;
     }
+    const prompt = this.jobPrompt(job, sec);
+    if (this.leadRunning(p)) return void this.enqueuePrompt({ projectId: p.id, text, prompt, app, kind: 'next' });
+    const msg = this.addMessage({ projectId: p.id, ...sentAs(text, { app }) });
+    this.queueLead(p, () => this.leadTurn(p, prompt, [], undefined, [msg]));
   }
 
   /**
@@ -3625,12 +3880,17 @@ export class Orchestrator {
       w.resolve(OWNER_REPLY_PREFIX + text + attachmentNote(files));
       return;
     }
-    if (this.running(t)) {
+    if (t.busy && this.turnsLeft.has(t.id) && opts?.mode !== 'after' && this.takesMidTurn(t.agent)) {
+      this.sayLive('task:' + t.id, { projectId: t.projectId, taskId: t.id }, text, files, { ...opts, app }, displayText);
+      return;
+    }
+    const afterJobs = waitsForJobs(opts);
+    if (this.running(t) || (afterJobs && this.jobsOpenIn(t.projectId, t.id))) {
       if (opts?.mode === 'interrupt') {
         this.interjectTask(t, text, files, opts.idempotencyKey, by);
         return;
       }
-      this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: displayText, ...(app ? { app, ...(displayText !== text ? { prompt: opts?.app ? text : displayText } : {}) } : {}), ...(opts?.scheduled ? { scheduled: opts.scheduled } : {}), ...attachedTo(files), kind: 'next', ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
+      this.enqueuePrompt({ projectId: t.projectId, taskId: t.id, text: displayText, ...(app ? { app, ...(displayText !== text ? { prompt: opts?.app ? text : displayText } : {}) } : {}), ...(opts?.scheduled ? { scheduled: opts.scheduled } : {}), ...attachedTo(files), kind: 'next', ...(afterJobs ? { afterJobs } : {}), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
       return;
     }
     const msg = this.addMessage({ projectId: t.projectId, taskId, ...sentAs(displayText, by), delivery: 'queued', ...attachedTo(files), ...(opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}) });
@@ -3678,7 +3938,7 @@ export class Orchestrator {
     // A form you haven't sent stays open, so the task still needs you.
     if (t.question?.kind !== 'form') t.status = 'working';
     this.store.changed();
-    this.queueTurn(t, () => this.taskTurn(t, text + attachmentNote(files), files, [msg]));
+    this.queueTurn(t, () => this.taskTurn(t, text + attachmentNote(files) + whileRunning(this.runningNow(t.projectId, t.id)), files, [msg]));
   }
 
   /**
@@ -5941,7 +6201,9 @@ Apps in this group. An App you make here (show_artifact) belongs to the group: i
           if (phase === 'retrying') return;
           const silent = Date.now() - lastEventAt;
           // A command that runs for minutes says nothing meanwhile: that isn't "waiting on the AI".
-          if (toolOpen && silent < this.watchdogToolMs) return;
+          // The same while one goes on beside it.
+          const beside = (where.taskId ? this.jobs.runningFor(where.taskId) : this.jobs.ofChat(where.projectId)).some((j) => j.moved && j.status === 'running');
+          if ((toolOpen || beside) && silent < this.watchdogToolMs) return;
           if (phase === 'stalled' && !long && silent >= Math.max(stallMs, this.watchdogNotifyMs)) {
             long = true;
             this.setHealth(where, { phase: 'stalled', since: lastEventAt, lastEventAt, long: true });

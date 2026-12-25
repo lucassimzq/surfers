@@ -40,11 +40,6 @@ struct TaskView: View {
         }
     }
 
-    private func waitsOnJobs(_ task: AgentTask) -> Bool {
-        guard task.status == "working", !task.busy, task.question == nil, task.appStep == nil else { return false }
-        return store.jobs(of: task.id).contains { $0.status == "running" }
-    }
-
     private func content(_ task: AgentTask) -> some View {
         let _ = Redraws.note("TaskView")
         // The list reads the chat's rows itself (ChatLook, laid out off the main thread); the screen reads only what it
@@ -57,8 +52,9 @@ struct TaskView: View {
         let next = ends?.next ?? NextCard.Place(replyId: nil, answered: false)
         // Only while they can be tapped: gone once you write or it works again.
         let steps = task.takesSteps && !next.answered ? NextStep.live(task.nextSteps ?? [], prs: store.live.prs.filter { $0.taskId == task.id }) : []
-        // Resting until its background jobs end: the end of the chat says so, and the job pill steps aside.
-        let waiting = waitsOnJobs(task)
+        let running = store.jobs(of: task.id).filter { $0.status == "running" }
+        let live = MidTurn.takes(task.agent)
+        let works = task.busy || task.status == "working"
         return MessageList(
             look: nil,
             chat: "t:" + id,
@@ -80,7 +76,7 @@ struct TaskView: View {
             onPick: { pick, id in
                 store.tap(store.taskTap(task, pick, key: TapKey.pick(id)))
             },
-            footer: waiting ? AnyView(WaitingOnJobs(taskId: task.id)) : showReport ? AnyView(report(task)) : nil,
+            footer: showReport ? AnyView(report(task)) : nil,
             header: AnyView(VStack(alignment: .leading, spacing: 14) {
                 // The whole title: the pill in the bar only has room for its start.
                 Text(task.title)
@@ -156,17 +152,20 @@ struct TaskView: View {
                         .accessibilityElement(children: .combine)
                     }
                     if !keyboard {
-                        if !waiting { JobsPill(taskId: task.id) }
+                        if running.isEmpty { JobsPill(taskId: task.id) }
                         PrsPill(task: task)
                     }
-                    QueueTray(projectId: task.projectId, taskId: task.id, busy: task.busy || task.status == "working", collapsed: keyboard)
+                    QueueTray(projectId: task.projectId, taskId: task.id, busy: works, agent: task.agent, collapsed: keyboard)
+                    RunningStrip(jobs: running)
                     // Open on a Resolved task too: what you send reopens it on the Mac.
                     CrewComposer(except: (task.threadId ?? "").isEmpty ? task.projectId : nil, composer: Composer(
                         placeholder: task.composerPlaceholder,
                         draftKey: "t:" + id,
                         projectId: task.projectId,
-                        busy: task.busy || task.status == "working",
+                        busy: works,
+                        live: live,
                         onStop: { await store.stop(task: task) },
+                        onAfter: works && task.question == nil && (live || !task.busy) ? { text, files in await store.message(task: task, text, files: files, mode: "after") } : nil,
                         onSendNow: { text, files in await store.message(task: task, text, files: files, mode: "interrupt") },
                         onSchedule: { text, files, kind, runAt, afterId in
                             await store.schedulePrompt(projectId: task.projectId, taskId: task.id, text: text, files: files, kind: kind, runAt: runAt, afterTaskId: afterId)
@@ -617,58 +616,31 @@ struct BackToLead: View {
     }
 }
 
-/// Live pill over the task composer for app-managed background jobs. Hidden when empty.
+/// What a task's background jobs ended with. While one runs, RunningStrip shows that instead.
 @MainActor
 struct JobsPill: View {
     @Environment(AppStore.self) private var store
     let taskId: String
     @State private var open = false
-    /// Jobs whose Stop is on its way.
-    @State private var stoppingJobs: Set<String> = []
-
-    private func elapsed(_ job: BackgroundJob, now: Date) -> String {
-        let end = job.endedAt ?? (now.timeIntervalSince1970 * 1000)
-        let s = max(1, Int((end - job.startedAt) / 1000))
-        return s < 60 ? "\(s)s" : "\(s / 60)m" + (s % 60 > 0 ? " \(s % 60)s" : "")
-    }
-
     var body: some View {
         let jobs = store.jobs(of: taskId)
         if !jobs.isEmpty {
-            let running = jobs.filter { $0.status == "running" }
-            let first = running.first ?? jobs.last!
-            TimelineView(.periodic(from: .now, by: running.isEmpty ? 60 : 1)) { ctx in
-                HStack {
-                    Button { open = true } label: {
-                        HStack(spacing: 6) {
-                            if !running.isEmpty {
-                                WorkDots()
-                            } else {
-                                Image(systemName: "terminal")
-                                    .foregroundStyle(Theme.ink2)
-                            }
-                            Text(running.count > 1 ? "\(running.count) jobs running" : first.label)
-                                .lineLimit(1)
-                                .foregroundStyle(Theme.ink)
-                            if running.isEmpty {
-                                // Its result as a symbol: passed green check, stopped grey stop, failed red x.
-                                let end = first.status == "done" ? ("checkmark.circle", "Passed", Theme.add) : first.status == "stopped" ? ("stop.circle", "Stopped", Theme.ink3) : ("xmark.circle", "Failed", Theme.del)
-                                Image(systemName: end.0).foregroundStyle(end.2).accessibilityLabel(end.1)
-                            } else {
-                                // The longest silence among the running ones, once it is worth saying.
-                                let quiet = running.map { $0.quietMs(now: ctx.date.timeIntervalSince1970 * 1000) }.max() ?? 0
-                                Text(quiet > 0 ? "quiet \(BackgroundJob.quietWords(quiet))" : elapsed(first, now: ctx.date))
-                                    .foregroundStyle(quiet > 0 ? Theme.wait : Theme.ink3)
-                                    .monospacedDigit()
-                            }
-                        }
+            let last = jobs[jobs.count - 1]
+            // Its result as a symbol: passed green check, stopped grey stop, failed red x.
+            let end = last.status == "done" ? ("checkmark.circle", "Passed", Theme.add) : last.status == "stopped" ? ("stop.circle", "Stopped", Theme.ink3) : ("xmark.circle", "Failed", Theme.del)
+            HStack {
+                Button { open = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "terminal").foregroundStyle(Theme.ink2)
+                        Text(last.label).lineLimit(1).foregroundStyle(Theme.ink)
+                        Image(systemName: end.0).foregroundStyle(end.2).accessibilityLabel(end.1)
                     }
-                    .buttonStyle(GlassPillPress())
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
+                .buttonStyle(GlassPillPress())
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
             .sheet(isPresented: $open) {
                 NavigationStack {
                     List(jobs) { job in
@@ -677,19 +649,6 @@ struct JobsPill: View {
                                 Text(job.label).font(.callout.weight(.semibold))
                                 Spacer()
                                 Text(job.status.capitalized).font(.caption).foregroundStyle(Theme.ink3)
-                                if job.status == "running" {
-                                    Button(stoppingJobs.contains(job.id) ? "Stopping…" : "Stop") {
-                                        guard !stoppingJobs.contains(job.id) else { return }
-                                        stoppingJobs.insert(job.id)
-                                        Task { @MainActor in
-                                            // Given back only when it failed: stopped, the row loses its button.
-                                            if !(await store.stopJob(job.id)) { stoppingJobs.remove(job.id) }
-                                        }
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                    .buttonStyle(.bordered)
-                                    .disabled(stoppingJobs.contains(job.id))
-                                }
                             }
                             Text(job.command)
                                 .font(.caption.monospaced())

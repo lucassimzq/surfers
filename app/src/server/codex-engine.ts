@@ -18,8 +18,8 @@ import { codexAccount } from '../shared/ai-account.js';
 import { ALL_EFFORTS } from '../shared/types.js';
 import type { AgentProcesses } from './agent-processes.js';
 import { inlineImage } from './attachments.js';
-import type { Engine, TurnRequest, TurnResult } from './engine.js';
-import { stepFor } from './engine.js';
+import type { Engine, LiveTurn, TurnRequest, TurnResult } from './engine.js';
+import { movedResult, stepFor } from './engine.js';
 import { RpcProcess } from './jsonrpc.js';
 import type { McpRunConfig } from './mcp.js';
 import type { TurnToolServer } from './turn-tools.js';
@@ -120,7 +120,7 @@ export class CodexEngine implements Engine {
     const bin = this.host.codexPath();
     if (!bin) throw new Error(`Codex isn’t on this ${MAC} yet. In Settings > AI, sign in to ChatGPT; the app downloads Codex then.`);
     const rpc = new RpcProcess(bin, [...args, 'app-server'], { cwd, env: this.env(extraEnv), jsonrpcField: false, procs: this.procs, ...o });
-    await rpc.request('initialize', { clientInfo: CLIENT, capabilities: { experimentalApi: false, requestAttestation: false } }, 30_000);
+    await rpc.request('initialize', { clientInfo: CLIENT, capabilities: { experimentalApi: true, requestAttestation: false } }, 30_000);
     rpc.notify('initialized');
     return rpc;
   }
@@ -171,20 +171,77 @@ export class CodexEngine implements Engine {
     let threadId = req.sessionId;
     let turnId: string | undefined;
     let failure = '';
-    let done!: (r: { status: string; error?: string }) => void;
-    const finished = new Promise<{ status: string; error?: string }>((r) => (done = r));
+    type End = { status: string; error?: string };
+    let done!: (r: End) => void;
+    let finished = new Promise<End>((r) => (done = r));
+    /** Commands running now, and the ones that go on beside the turn because you wrote during them. */
+    const running = new Map<string, any>();
+    const moved = new Set<string>();
+    const results: string[] = [];
+    /** The ones whose turn has ended: Codex can't see those any more, so it is told how they went. */
+    const outlived = new Set<string>();
+    let movedOver = () => {};
+    /** Messages Codex took and hasn't acted on yet. */
+    const said: string[] = [];
+    const heard = () => {
+      for (const id of said.splice(0)) req.onHeard?.(id);
+    };
+    const inputOf = (text: string, files: TurnRequest['attachments'] = []) => [{ type: 'text', text, text_elements: [] }, ...files.filter(inlineImage).map((f) => ({ type: 'localImage', path: path.resolve(f.path) }))];
+    const stopped = new Set<string>();
+    /** The item itself often has no process id; the list of what runs does. */
+    const stopOne = async (id: string) => {
+      stopped.add(id);
+      try {
+        const list = await rpc?.request('thread/backgroundTerminals/list', { threadId }, 10_000);
+        const processId = (list?.data || []).find((x: any) => x.itemId === id)?.processId ?? items.get(id)?.processId;
+        if (processId) await rpc?.request('thread/backgroundTerminals/terminate', { threadId, processId }, 10_000);
+      } catch (e) {
+        console.error('[codex] could not stop a command:', (e as Error).message);
+      }
+    };
+    /** Between two turns, while a command goes on: a message starts the next turn at once. */
+    let between: ((input: unknown[]) => void) | undefined;
+    const live: LiveTurn = {
+      say: async (m) => {
+        const input = inputOf(m.text, m.files);
+        if (between) {
+          said.push(m.id);
+          between(input);
+          return true;
+        }
+        if (!rpc || !threadId || !turnId) return false;
+        said.push(m.id);
+        try {
+          await rpc.request('turn/steer', { threadId, expectedTurnId: turnId, input }, 10_000);
+        } catch {
+          // It ended just now.
+          if (said.includes(m.id)) said.splice(said.indexOf(m.id), 1);
+          return false;
+        }
+        for (const [id, it] of running) {
+          if (moved.has(id)) continue;
+          moved.add(id);
+          req.onMoved?.({ id, command: String(it.command || 'Command'), startedAt: it.at, stop: () => void stopOne(id) });
+        }
+        return true;
+      },
+    };
     let rpc: RpcProcess | undefined;
     const stop = () => {
       if (rpc && threadId && turnId) void rpc.request('turn/interrupt', { threadId, turnId }, 5000).catch(() => undefined);
       setTimeout(() => rpc?.stop(), 1500);
       done({ status: 'interrupted' });
+      movedOver();
     };
     req.signal.addEventListener('abort', stop, { once: true });
     try {
       rpc = await this.open(codexConfig(req, turnTools), req.cwd, {
         onNotification: (method, p) => {
           // The turn's end is matched by its own id, so a thread id that differs from ours can't leave the turn hanging.
-          if (method === 'turn/completed' && (!turnId || p?.turn?.id === turnId)) return done({ status: String(p.turn?.status || 'completed'), error: p.turn?.error?.message });
+          if (method === 'turn/completed' && (!turnId || p?.turn?.id === turnId)) {
+            for (const id of moved) outlived.add(id);
+            return done({ status: String(p.turn?.status || 'completed'), error: p.turn?.error?.message });
+          }
           if (method === 'account/rateLimits/updated') return req.onCodexLimits?.(p);
           if (p?.threadId && threadId && p.threadId !== threadId) return; // a helper's thread
           req.onActivity?.();
@@ -195,11 +252,22 @@ export class CodexEngine implements Engine {
           }
           if (method === 'item/started') {
             if (p.item?.id) items.set(p.item.id, p.item);
+            if (p.item?.type === 'commandExecution') running.set(p.item.id, { ...p.item, at: Date.now() });
+            if (p.item?.type !== 'userMessage') heard();
             const s = stepOf(p.item);
             if (s) req.onStep(s.text, s.tool);
           } else if (method === 'item/completed') {
             const it = p.item;
             if (it?.id) items.set(it.id, it);
+            if (it?.type === 'commandExecution') {
+              running.delete(it.id);
+              if (moved.delete(it.id)) {
+                const e = { exitCode: typeof it.exitCode === 'number' ? it.exitCode : null, tail: String(it.aggregatedOutput || '').slice(-8000).trimEnd() || undefined, ...(stopped.has(it.id) ? { stopped: true } : {}) };
+                if (outlived.delete(it.id)) results.push(movedResult(String(it.command || ''), e));
+                req.onMovedEnd?.(it.id, e);
+                if (!moved.size) movedOver();
+              }
+            }
             if (it?.type === 'agentMessage' && typeof it.text === 'string' && it.text.trim()) req.onText(it.text);
             if (it?.type === 'reasoning' && Array.isArray(it.summary)) {
               const t = it.summary.filter((x: unknown) => typeof x === 'string' && x.trim()).join('\n\n');
@@ -212,7 +280,10 @@ export class CodexEngine implements Engine {
         },
         onRequest: (method, p) => this.answer(method, p, req, items),
       }, req.env);
-      rpc.exited.then(() => done({ status: 'failed', error: rpc?.lastWords() || 'Codex stopped.' }));
+      rpc.exited.then(() => {
+        done({ status: 'failed', error: rpc?.lastWords() || 'Codex stopped.' });
+        movedOver();
+      });
 
       // How it's paid for: your ChatGPT plan when Codex is signed in, else your API key.
       const acct = await rpc.request('account/read', {}, 30_000).catch(() => null);
@@ -244,16 +315,35 @@ export class CodexEngine implements Engine {
       threadId = String(started?.thread?.id || threadId || '');
       if (!threadId) return { error: 'Codex didn’t start a conversation.' };
 
-      const images = (req.attachments || []).filter(inlineImage).map((f) => ({ type: 'localImage', path: path.resolve(f.path) }));
-      const t = await rpc.request('turn/start', {
-        threadId,
-        input: [{ type: 'text', text: (lost ? req.fallback || '' : '') + req.prompt, text_elements: [] }, ...images],
-        model: req.model,
-        ...(EFFORT_IDS.has(req.effort) ? { effort: req.effort } : {}),
-        summary: 'auto',
-      }, 60_000);
-      turnId = t?.turn?.id;
-      const end = await finished;
+      let input: unknown[] = inputOf((lost ? req.fallback || '' : '') + req.prompt, req.attachments);
+      let end: End;
+      for (;;) {
+        const t = await rpc.request('turn/start', {
+          threadId,
+          input,
+          model: req.model,
+          ...(EFFORT_IDS.has(req.effort) ? { effort: req.effort } : {}),
+          summary: 'auto',
+        }, 60_000);
+        turnId = t?.turn?.id;
+        req.onLive?.(live);
+        end = await finished;
+        if (end.status !== 'completed' || req.signal.aborted) break;
+        // Codex can end its turn while a command you wrote during still runs, and even say how it went. So the turn
+        // lasts until the command has ended, and Codex gets its real result.
+        if (!moved.size && !results.length) break;
+        turnId = undefined;
+        finished = new Promise<End>((r) => (done = r));
+        const more = await new Promise<unknown[] | undefined>((resolve) => {
+          between = resolve;
+          movedOver = () => resolve(undefined);
+          if (!moved.size || req.signal.aborted) resolve(undefined);
+        });
+        between = undefined;
+        movedOver = () => {};
+        if (req.signal.aborted || !rpc.running) break;
+        input = more || inputOf(results.splice(0).join('\n\n'));
+      }
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
       if (end.status === 'failed') return codexFailure(threadId, end.error || failure || 'Codex stopped without saying why.', req.agentKey);
       if (end.status === 'interrupted') return { sessionId: threadId, error: 'Stopped' };
@@ -262,6 +352,8 @@ export class CodexEngine implements Engine {
       if (req.signal.aborted) return { sessionId: threadId, error: 'Stopped' };
       return codexFailure(threadId, (e as Error).message, req.agentKey);
     } finally {
+      req.onLive?.(undefined);
+      for (const id of moved) req.onMovedEnd?.(id, { exitCode: null, stopped: true });
       req.signal.removeEventListener('abort', stop);
       rpc?.stop();
       turnTools.close();
