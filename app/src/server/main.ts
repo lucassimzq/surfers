@@ -88,7 +88,7 @@ export interface AppOptions {
   gh?: GhRun;
   /** Skip checking every MCP server at start (tests). */
   noMcpCheck?: boolean;
-  /** Opens sign-in pages for MCP servers. Default: your browser. Tests swap it. */
+  /** Opens every web page the app opens (sign-ins, links, GitHub). Default: your browser. Tests swap it. */
   openUrl?: (url: string) => void;
   /** Show the welcome until signed in. Default: on, except on the fake engine (or SURFERS_SIGN_IN=required). */
   signInRequired?: boolean;
@@ -513,7 +513,9 @@ export async function startApp(opts: AppOptions = {}) {
   const recorder = new Recorder(dataDir);
   orch.recorder = recorder;
   const mcp = new McpLibrary(store, secrets, () => ghToken(orch.gh));
-  mcp.oauth.open = opts.openUrl || openBrowser;
+  /** Hands a page to the browser. Every route that opens one goes through this or openExternal(…, opts.openUrl). */
+  const openPage = opts.openUrl || openBrowser;
+  mcp.oauth.open = openPage;
   // Agents reach servers you signed in to through /mcp-relay, with this secret instead of the token.
   const relaySecret = crypto.randomBytes(24).toString('hex');
   orch.mcp = mcp;
@@ -597,7 +599,7 @@ export async function startApp(opts: AppOptions = {}) {
   remoteSandboxes.onChange = () => {
     tell('computers');
   };
-  relayLink.openUrl = opts.openUrl || openBrowser;
+  relayLink.openUrl = openPage;
   mcp.googleBroker = () => (relayLink.signedInReady() ? relayLink : undefined);
   // Surfers needs an account before the app opens; the fake engine skips that (demos, screenshots, tests).
   relayLink.required = opts.signInRequired ?? (!fakeMode || process.env.SURFERS_SIGN_IN === 'required');
@@ -982,7 +984,7 @@ export async function startApp(opts: AppOptions = {}) {
         const st = await githubSignIn.start().catch((e) => Promise.reject(new HttpError(400, e.message)));
         if (st.status !== 'waiting' || engine.kind === 'fake') return { ...st, copied: false };
         const copied = await copyToClipboard(st.userCode);
-        if (/^https:\/\/github\.com\//.test(st.verificationUri)) openBrowser(st.verificationUri);
+        if (/^https:\/\/github\.com\//.test(st.verificationUri)) openPage(st.verificationUri);
         return { ...st, copied };
       },
     ],
@@ -1000,7 +1002,7 @@ export async function startApp(opts: AppOptions = {}) {
       async () => {
         const st = githubSignIn.state();
         if (st.status !== 'waiting' || !/^https:\/\/github\.com\//.test(st.verificationUri)) throw new HttpError(400, 'No sign-in in progress');
-        if (engine.kind !== 'fake') openBrowser(st.verificationUri);
+        if (engine.kind !== 'fake') openPage(st.verificationUri);
         return { ok: true };
       },
     ],
@@ -1081,7 +1083,7 @@ export async function startApp(opts: AppOptions = {}) {
       async () => {
         const url = openai.signInUrl();
         if (!url || !/^https:\/\/[\w.-]*(openai|chatgpt)\.com\//.test(url)) throw new HttpError(400, 'No sign-in in progress');
-        if (engine.kind !== 'fake') openBrowser(url);
+        if (engine.kind !== 'fake') openPage(url);
         return { ok: true };
       },
     ],
@@ -1230,7 +1232,7 @@ export async function startApp(opts: AppOptions = {}) {
         const link = String(b.url || '');
         if (!/^https?:\/\//.test(link)) throw new HttpError(400, 'Only web links can be opened');
         if (ownOrigin && isOwnServerUrl(link, ownOrigin)) throw new HttpError(400, 'That link points to Surfers itself');
-        openBrowser(link);
+        openPage(link);
         return { ok: true };
       },
     ],
@@ -1609,7 +1611,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/github\/app\/install$/, async () => {
       const r = await relayLink.startGitHubAppInstall();
       try {
-        openExternal(r.url);
+        openExternal(r.url, opts.openUrl);
       } catch {}
       return r;
     }],
@@ -1617,7 +1619,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/open-external$/, async (_m, b) => {
       const link = String(b.url || '');
       if (ownOrigin && isOwnServerUrl(link, ownOrigin)) throw new HttpError(400, 'That link points to Surfers itself');
-      return openExternal(link);
+      return openExternal(link, opts.openUrl);
     }],
     // Sandbox computers, through Docker on this Mac.
     ['GET', /^\/api\/computers$/, async () => computers()],
@@ -2540,7 +2542,12 @@ export function isWebLink(url: string): boolean {
 function openBrowser(url: string) {
   if (!isWebLink(url)) return void console.log('Not opened, only web links are: ' + oneLine(url.split(':')[0]).slice(0, 20));
   logOpen('in the browser', url.replace(/([?&#](t|token|code)=)[^&#]*/g, '$1…'));
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  launchBrowser(url);
+}
+
+/** Starts the default browser on a link that was checked already. */
+function launchBrowser(url: string) {
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open';
   // explorer.exe answers 1 even when it opened the link, so only the others can say it failed.
   execFile(cmd, [url], (err) => err && !isWin && console.log('Could not open the browser. Open the link above yourself.'));
 }
@@ -2640,8 +2647,8 @@ function openInPreview(file: string) {
   return { ok: true };
 }
 
-/** Opens a web link in the owner's own default browser. Only http and https links. */
-function openExternal(url: string) {
+/** Opens a web link in the owner's own default browser, or with `open` (tests). Only http and https links. */
+function openExternal(url: string, open: (url: string) => void = launchBrowser) {
   let u: URL;
   try {
     u = new URL(url);
@@ -2650,8 +2657,7 @@ function openExternal(url: string) {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new HttpError(400, 'Only web links can be opened');
   logOpen('in the browser', u.origin + u.pathname);
-  const [cmd, args] = process.platform === 'darwin' ? ['open', [u.href]] : process.platform === 'win32' ? ['explorer.exe', [u.href]] : ['xdg-open', [u.href]];
-  execFile(cmd, args, () => undefined);
+  open(u.href);
   return { ok: true };
 }
 

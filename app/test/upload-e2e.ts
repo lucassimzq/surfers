@@ -3,6 +3,7 @@
 // The sandbox's Downloads is /home/agent/Downloads, so this needs to be able to create that folder
 // (Linux, as root or with it already there). Needs Xvfb, openbox, xdotool, scrot and Playwright's Chromium.
 // Run: npx tsx test/upload-e2e.ts   (or make upload-e2e)
+import './stand-in-apps.mjs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';

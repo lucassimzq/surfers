@@ -3,6 +3,8 @@
 // still held it says which programs this test run left behind and leaves the folder for the system to clear.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { afterAll, afterEach } from 'vitest';
+import { blockRealApps, takeBlocked } from './no-real-apps';
 
 // Everywhere: a git command the app started can still be writing for a moment after a test closes the app
 // (ENOTEMPTY on slow machines), so removing a temp folder tries a few times.
@@ -30,3 +32,13 @@ if (process.platform === 'win32') {
     }
   }) as typeof fs.rmSync;
 }
+
+// Everywhere: a test never opens a page, Finder, Terminal or another app on the computer it runs on (no-real-apps.ts).
+// The app may swallow the refusal, so the test fails here as well. afterAll catches one that came after its test.
+blockRealApps();
+const nothingOpened = () => {
+  const tried = takeBlocked();
+  if (tried.length) throw new Error(tried.join('\n'));
+};
+afterEach(nothingOpened);
+afterAll(nothingOpened);

@@ -2,6 +2,7 @@
 // Needs Docker.
 // Run: npm run build && node test/computers-e2e.mjs   (screenshots go to $SHOTS or ./sandbox-shots)
 // On networks that need a mirror or proxy, point SURFERS_SANDBOX_CONTEXT at a folder with your own Dockerfile.
+import './stand-in-apps.mjs';
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';

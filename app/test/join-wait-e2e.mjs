@@ -2,6 +2,7 @@
 // Mac that's on the account and a new one that isn't, each with a window. Walks: waiting, "I don't have my other
 // device", the 24 hours, what the old Mac is told, the new one in once they're over, and "It's mine".
 // Run: make join-wait-e2e (needs Playwright; BROWSER=chrome for Chrome). Screenshots go to $SHOTS when set.
+import './stand-in-apps.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

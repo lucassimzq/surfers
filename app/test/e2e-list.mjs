@@ -75,7 +75,7 @@ export const E2E = {
 export const SHARED = ['ui/App.tsx', 'ui/views.tsx', 'ui/ui.tsx', 'ui/styles.css', 'ui/menu.tsx', 'ui/motion.tsx', 'ui/frame.tsx'];
 
 /** What runs the tests, so a change here isn't a change to any of them. */
-const RUNNER = ['test/e2e-run.mjs', 'test/e2e-list.mjs', 'test/known-bad.mjs', 'test/test-port.mjs'];
+const RUNNER = ['test/e2e-run.mjs', 'test/e2e-list.mjs', 'test/known-bad.mjs', 'test/test-port.mjs', 'test/stand-in-apps.mjs'];
 
 const matches = (glob, file) => new RegExp('^' + glob.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*') + '$').test(file);
 export const testsOf = (file) => Object.keys(E2E).filter((n) => E2E[n].covers.some((g) => matches(g, file)));

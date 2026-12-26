@@ -1,6 +1,7 @@
 // The real relay on this computer (`make relay-dev`, localhost:8787), the Mac app, and a script that acts as the
 // iPhone with the same sealing: sign in, make a project from the phone, get the change event, remove the phone.
 // Run: make relay-dev (in another terminal), then make relay-e2e. Screenshots go to $SHOTS when set.
+import './stand-in-apps.mjs';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
