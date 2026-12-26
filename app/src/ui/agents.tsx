@@ -1,18 +1,19 @@
-import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { AgentAccount, AgentId, AgentModel, AgentView, AgentsView, ClaudeCodeView, Effort, InstallProgress } from '../shared/types';
-import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, menuModels, pickEffort, pickModel } from '../shared/types';
-import { accountLine, sameAccount, signInAgainWords, signOutWords, workingOn, type SignInWords } from '../shared/ai-account';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { AgentAccount, AgentId, AgentModel, AgentView, AgentsView, ApiEndpointView, ClaudeCodeView, Effort, InstallProgress, PlanUsage } from '../shared/types';
+import { AGENTS, AGENT_IDS, AGENT_NOTES, agentLabel, defaultModel, isOpencodeAgent, menuModels, pickEffort, pickModel } from '../shared/types';
+import { accountLine, needsNewKey, sameAccount, signInAgainWords, signOutWords, workingOn, type SignInWords } from '../shared/ai-account';
+import { API_PRESETS, isLocalUrl, modelsAfterTest } from '../shared/api-presets';
 import type { Ctx } from './App';
 import { api, getActiveRemote, isAborted } from './api';
 import { useEscape } from './escape';
 import { confirmFirst, copyText, onMenu, openMenuUnder, toast, toastError, type MenuItem } from './menu';
 import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
 import { InstallBar, InstallWait } from './install-bar';
-import { toolLine } from '../shared/updates';
+import { isUpdateTool, toolLine } from '../shared/updates';
 import { Info } from './set-row';
 import { EffortSlider, Icon, effortLabel } from './ui';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
-import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
+import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, CUSTOM_API_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO, OPENCODE_LOGO, OPENROUTER_LOGO } from './agent-logos';
 import { Foam } from './surf';
 import { isWindows, vault, MAC, TERMINAL } from './platform';
 
@@ -21,17 +22,22 @@ import { isWindows, vault, MAC, TERMINAL } from './platform';
  * (Gemini CLI) and Antigravity (Antigravity CLI). Sign-ins happen in each agent's own program; the app only keeps API keys, in the Keychain.
  */
 
-/** The Keychain name of each agent's API key. */
-const KEY_NAME: Record<AgentId, 'claude' | 'openai' | 'xai' | 'gemini'> = { claude: 'claude', codex: 'openai', grok: 'xai', gemini: 'gemini', antigravity: 'gemini' };
+/** The Keychain name of each agent's API key. Your own API keeps one per endpoint (EndpointSheet). */
+const KEY_NAME: Record<AgentId, string> = { claude: 'claude', codex: 'openai', grok: 'xai', gemini: 'gemini', antigravity: 'gemini', opencode: 'opencode', openrouter: 'openrouter', custom: '' };
 const KEY_HELP: Record<AgentId, { href: string; label: string; placeholder: string; maker: string; keyName?: string }> = {
   claude: { href: 'https://console.anthropic.com/settings/keys', label: 'Get a key from the Claude Console', placeholder: 'sk-ant-…', maker: 'Anthropic', keyName: 'Claude API key' },
   codex: { href: 'https://platform.openai.com/api-keys', label: 'Get a key from OpenAI', placeholder: 'sk-…', maker: 'OpenAI' },
   grok: { href: 'https://console.x.ai', label: 'Get a key from xAI', placeholder: 'xai-…', maker: 'xAI' },
   gemini: { href: 'https://aistudio.google.com/apikey', label: 'Get a key from Google AI Studio', placeholder: 'AIza…', maker: 'Google', keyName: 'Gemini API key' },
   antigravity: { href: 'https://aistudio.google.com/apikey', label: 'Get a key from Google AI Studio', placeholder: 'AIza…', maker: 'Google', keyName: 'Gemini API key' },
+  opencode: { href: 'https://opencode.ai/auth', label: 'Get a key from OpenCode', placeholder: 'Your OpenCode Console key', maker: 'OpenCode', keyName: 'OpenCode Console key' },
+  openrouter: { href: 'https://openrouter.ai/settings/keys', label: 'Get a key from OpenRouter', placeholder: 'sk-or-v1-…', maker: 'OpenRouter', keyName: 'OpenRouter key' },
+  custom: { href: '', label: '', placeholder: '', maker: 'the endpoint' },
 };
-/** What the plan sign-in uses, in the maker's words. */
-const PLAN: Partial<Record<AgentId, { button: string; text: string }>> = {
+/** What the plan sign-in uses, in the maker's words. `label` names the way in when it isn't a plan. */
+const PLAN: Partial<Record<AgentId, { button: string; text: string; label?: string }>> = {
+  opencode: { label: 'Free models', button: 'Use free models', text: 'OpenCode’s free models, no account needed. Which models are free changes from time to time.' },
+  openrouter: { label: 'Sign in with OpenRouter', button: 'Sign in with OpenRouter', text: 'Opens OpenRouter in your browser, which hands the app a key for the Keychain. Billed per use from your OpenRouter credit.' },
   claude: { button: 'Sign in with Claude Code', text: `Uses your Pro or Max plan through Claude Code on this ${MAC}. You sign in to Claude Code in ${TERMINAL}; the app never sees it.` },
   codex: { button: 'Sign in with ChatGPT', text: 'Uses your ChatGPT plan. Codex opens your browser and keeps the sign-in itself; the app never sees it.' },
   grok: { button: 'Sign in with Grok', text: `Uses your Grok Build, SuperGrok or X Premium+ plan. Grok Build signs you in, in ${TERMINAL}, and keeps the sign-in itself.` },
@@ -142,7 +148,7 @@ export function connectAgent(id: AgentId, how?: 'plan' | 'key') {
  */
 export async function signInAgain(id: AgentId): Promise<void> {
   const a = agentsView?.agents.find((x) => x.id === id);
-  if (id === 'gemini' || a?.expired === 'key') return connectAgent(id, 'key');
+  if (needsNewKey(id, a?.expired)) return connectAgent(id, 'key');
   setAgentsView(await api<AgentsView>('POST', `/api/agents/${id}/sign-in-again`));
   window.dispatchEvent(new Event('surfers-agents'));
 }
@@ -184,13 +190,18 @@ const Lines = ({ w }: { w: SignInWords }) => (
 
 /** "Sign in to Claude", or "Update API key" when what stopped working is a key. */
 export function signInWord(a: Pick<AgentView, 'id' | 'expired'> | undefined, id: AgentId): string {
-  return id === 'gemini' || a?.expired === 'key' ? 'Update API key' : `Sign in to ${agentLabel(id)}`;
+  return needsNewKey(id, a?.expired) ? 'Update API key' : `Sign in to ${agentLabel(id)}`;
+}
+
+/** Opens one of Your own API's endpoints to edit, in the Add endpoint sheet. */
+export function openEndpoint(endpoint: string) {
+  window.dispatchEvent(new CustomEvent('surfers-connect', { detail: { id: 'custom', endpoint } }));
 }
 
 /** Shows the Connect sheet when something asks for it. Lives once in the app. */
 export function ConnectHost({ ctx }: { ctx: Ctx }) {
   const { view, setView, load } = useAgents();
-  const [open, setOpen] = useState<{ id: AgentId; how?: 'plan' | 'key' } | null>(null);
+  const [open, setOpen] = useState<{ id: AgentId; how?: 'plan' | 'key'; endpoint?: string } | null>(null);
   useEffect(() => {
     const on = (e: Event) => {
       setOpen((e as CustomEvent).detail);
@@ -201,6 +212,7 @@ export function ConnectHost({ ctx }: { ctx: Ctx }) {
   }, []);
   const a = open && view?.agents.find((x) => x.id === open.id);
   if (!a) return null;
+  if (a.id === 'custom') return <EndpointSheet ctx={ctx} a={a} edit={open!.endpoint} onView={(v) => (setView(v), window.dispatchEvent(new Event('surfers-agents')))} onClose={() => setOpen(null)} />;
   return (
     <ConnectSheet
       ctx={ctx}
@@ -285,6 +297,9 @@ export function AgentMark({ id, big }: { id: AgentId; big?: boolean }) {
       {id === 'codex' && <path d={OPENAI_LOGO} fill="currentColor" fillRule="evenodd" />}
       {id === 'grok' && <path d={GROK_LOGO} fill="currentColor" fillRule="evenodd" />}
       {id === 'antigravity' && <path d={ANTIGRAVITY_LOGO} fill="currentColor" fillRule="evenodd" />}
+      {id === 'opencode' && <path d={OPENCODE_LOGO} fill="currentColor" fillRule="evenodd" />}
+      {id === 'openrouter' && <path d={OPENROUTER_LOGO} fill="currentColor" fillRule="evenodd" />}
+      {id === 'custom' && <path d={CUSTOM_API_LOGO} fill="currentColor" fillRule="evenodd" />}
       {id === 'gemini' && (
         <>
           <defs>
@@ -333,7 +348,7 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   const connected = view.agents.filter((a) => a.ready || !!a.waiting || a.broken || a.retry);
   const rest = view.agents.filter((a) => !connected.includes(a));
   const row = (a: (typeof view.agents)[number]) => <AgentRow key={a.id} ctx={ctx} a={a} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />;
-  const showRest = adding ?? rest.some((a) => toolLine(a.id, ctx.snap.updates)?.act === 'update');
+  const showRest = adding ?? rest.some((a) => isUpdateTool(a.id) && toolLine(a.id, ctx.snap.updates)?.act === 'update');
   return (
     <section aria-label="Your AI" data-main-agents>
       <div className="group">
@@ -356,9 +371,10 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
  */
 function VersionCells({ ctx, a, bare }: { ctx: Ctx; a: AgentView; bare?: boolean }) {
   const u = ctx.snap.updates;
-  const l = toolLine(a.id, u);
+  // OpenCode comes with Surfers' own version, so its rows have none to check.
+  const l = isUpdateTool(a.id) ? toolLine(a.id, u) : undefined;
   const name = agentLabel(a.id);
-  if (!l) return bare ? null : <span className="sr-slot" />;
+  if (!l || !isUpdateTool(a.id)) return bare ? null : <span className="sr-slot" />;
   const go = (what: 'install' | 'check') => void ctx.run(() => api('POST', '/api/updates/' + what, { id: a.id }));
   const spins = l.state === 'checking' || l.state === 'updating' || l.state === 'waiting';
   // Not connected: only an update worth a button, beside the ways to connect it.
@@ -380,7 +396,16 @@ function VersionCells({ ctx, a, bare }: { ctx: Ctx; a: AgentView; bare?: boolean
   );
 }
 
-function AgentRow({ ctx, a, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
+/** "$15.88 of $20 left", or "$4.12 used" for a key with no limit: OpenRouter's credit as the row and menus say it. */
+export function creditLabel(c: NonNullable<PlanUsage['credit']>): string {
+  const usd = (n: number) => '$' + (n >= 100 ? Math.round(n).toString() : n.toFixed(2).replace(/\.00$/, ''));
+  if (c.left !== undefined && c.limit !== undefined) return `${usd(c.left)} of ${usd(c.limit)} left`;
+  return `${usd(c.used)} used`;
+}
+
+function AgentRow({ ctx, a: row, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
+  const credit = row.ready ? ctx.snap?.usage?.[row.id]?.credit : undefined;
+  const a = credit ? { ...row, line: `${row.line} · ${creditLabel(credit)}` } : row;
   const name = agentLabel(a.id);
   const install = () => act(() => api('POST', `/api/agents/${a.id}/install`));
   const reinstall = () => act(() => api('POST', `/api/agents/${a.id}/install`, { program: true }));
@@ -389,14 +414,21 @@ function AgentRow({ ctx, a, onConnect, onReload, act }: { ctx: Ctx; a: AgentView
   const claudeVia = ctx.acc.claude.via;
   const menu = () => {
     const items: MenuItem[] = [];
-    if (ctx.snap.updates?.tools[a.id]) items.push({ label: 'Check for updates', run: () => void ctx.run(() => api('POST', '/api/updates/check', { id: a.id })) });
+    if (isUpdateTool(a.id) && ctx.snap.updates?.tools[a.id]) items.push({ label: 'Check for updates', run: () => void ctx.run(() => api('POST', '/api/updates/check', { id: a.id })) });
     items.push({ label: 'Check for new models', run: () => void act(() => api('POST', `/api/agents/${a.id}/models`)).then((ok) => ok && toast(`${name}’s models are up to date`)) });
     if (a.upgrade && a.waiting !== 'install') items.push({ label: a.upgrade.label, run: () => void upgrade() });
-    if (a.canPlan && a.canKey) items.push({ label: a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'Use an API key instead…' : 'Use my plan instead…', run: () => onConnect(a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'key' : 'plan') });
+    if (a.id === 'custom') {
+      items.push({ label: 'Add endpoint…', run: () => connectAgent('custom') });
+      for (const ep of a.endpoints || []) items.push({ label: `Edit ${ep.name}…`, run: () => openEndpoint(ep.id) });
+      if (a.endpoints?.length) items.push('-');
+      for (const ep of a.endpoints || []) items.push({ label: `Remove ${ep.name}…`, danger: true, run: () => removeEndpoint(ep) });
+    }
+    if (a.canPlan && a.canKey && a.id !== 'openrouter') items.push({ label: a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'Use an API key instead…' : a.id === 'opencode' ? 'Use free models instead…' : 'Use my plan instead…', run: () => onConnect(a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'key' : 'plan') });
+    if (a.id === 'openrouter' && a.key) items.push({ label: 'Change key…', run: () => onConnect('key') });
     if (a.id === 'claude' && claudeVia === 'api-key' && a.key) items.push({ label: 'Change API key…', run: () => onConnect('key') });
-    if (a.plan) items.push({ label: 'Sign in again or switch account…', run: signInOther });
+    if (a.plan && a.id !== 'opencode') items.push({ label: 'Sign in again or switch account…', run: signInOther });
     if (a.plan || a.key) items.push('-');
-    if (a.plan) items.push({ label: 'Sign out…', danger: true, run: signOut });
+    if (a.plan) items.push(a.id === 'opencode' ? { label: 'Stop using free models…', danger: true, run: stopFree } : { label: 'Sign out…', danger: true, run: signOut });
     if (a.key) items.push({ label: 'Delete API key…', danger: true, run: removeKey });
     return items;
   };
@@ -415,6 +447,23 @@ function AgentRow({ ctx, a, onConnect, onReload, act }: { ctx: Ctx; a: AgentView
     const w = signInAgainWords(a.id, workingOn(ctx.snap, a.id), { terminal: TERMINAL });
     confirmFirst({ title: w.title, body: <Lines w={w} />, action: 'Sign in again', calm: true, run: () => changeAccount(a) });
   };
+  // OpenCode's free models have no account: there is nothing to sign out of, only to stop using.
+  const stopFree = () =>
+    confirmFirst({
+      title: 'Stop using OpenCode’s free models?',
+      body: a.key ? <>Crew members on OpenCode use your OpenCode Console key from now on, billed per use.</> : <>Crew members on OpenCode wait until you connect it again or switch them.</>,
+      action: 'Stop using them',
+      run: async () => setAgentsView(await api<AgentsView>('POST', '/api/agents/opencode/sign-out')),
+      done: 'OpenCode’s free models are off',
+    });
+  const removeEndpoint = (ep: ApiEndpointView) =>
+    confirmFirst({
+      title: `Remove ${ep.name}?`,
+      body: <>Its key is deleted from {vault('your Keychain')}. Projects on its models move to another of your endpoints, or wait until you add one.</>,
+      action: 'Remove',
+      run: () => act(() => api('DELETE', `/api/agents/custom/endpoints/${ep.id}`)),
+      done: `Removed ${ep.name}`,
+    });
   const removeKey = () => {
     const k = KEY_NAME[a.id];
     const sharedGemini = a.id === 'gemini' || a.id === 'antigravity';
@@ -437,10 +486,11 @@ function AgentRow({ ctx, a, onConnect, onReload, act }: { ctx: Ctx; a: AgentView
   else if (a.expired && a.waiting !== 'install')
     buttons = (
       <button className="btn small" data-sign-in-again={a.id} onClick={() => void ctx.run(() => signInAgain(a.id))}>
-        {a.expired === 'key' || a.id === 'gemini' ? 'Update API key' : 'Sign in again'}
+        {needsNewKey(a.id, a.expired) ? 'Update API key' : 'Sign in again'}
       </button>
     );
   else if (a.waiting === 'install') buttons = <></>;
+  else if (a.ready && a.id === 'custom') buttons = <button className="btn small quiet" onClick={() => connectAgent('custom')} data-add-endpoint>Add endpoint</button>;
   else if (a.ready)
     buttons = a.upgrade ? (
       <button className="btn small quiet" title={a.upgrade.note} onClick={() => void upgrade()} data-agent-upgrade={a.id}>
@@ -468,7 +518,8 @@ function AgentRow({ ctx, a, onConnect, onReload, act }: { ctx: Ctx; a: AgentView
           </button>
         )}
         {a.canKey && <button className="btn small quiet" onClick={() => onConnect('key')}>Add API key</button>}
-        {a.canPlan && <button className="btn small quiet" onClick={() => onConnect('plan')}>Use my plan</button>}
+        {a.canPlan && <button className="btn small quiet" onClick={() => onConnect('plan')}>{a.id === 'opencode' ? 'Use free models' : a.id === 'openrouter' ? 'Sign in' : 'Use my plan'}</button>}
+        {a.id === 'custom' && <button className="btn small quiet" onClick={() => connectAgent('custom')} data-add-endpoint>Add endpoint</button>}
       </>
     );
   const hasMenu = a.ready;
@@ -482,7 +533,7 @@ function AgentRow({ ctx, a, onConnect, onReload, act }: { ctx: Ctx; a: AgentView
         {calm && a.tone === 'ok' && a.line.startsWith('Connected · ') ? <span className="ag-line">{a.line.slice('Connected · '.length)}</span> : <StatusLine a={a} />}
         {a.waiting === 'install' && <InstallBar p={a.progress} label={`${a.setup?.kind === 'upgrade' ? 'Upgrading' : 'Installing'} ${AGENTS[a.id].program}`} />}
       </span>
-      {calm ? <VersionCells ctx={ctx} a={a} /> : <>{!a.ready && !a.waiting && <VersionCells ctx={ctx} a={a} bare />}{buttons}</>}
+      {calm && a.id !== 'custom' ? <VersionCells ctx={ctx} a={a} /> : <>{!a.ready && !a.waiting && <VersionCells ctx={ctx} a={a} bare />}{buttons}</>}
       {hasMenu && (
         <button className="iconbtn" aria-label={`More for ${name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu())}>
           <Icon name="more" size={15} />
@@ -535,8 +586,9 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
   useEffect(() => {
     // The plan sign-in started here landed (Claude's says so from its own check). Otherwise close once it's
     // connected, whichever way; already connected (changing how) closes after the change instead.
+    // OpenCode's free models and OpenRouter's sign-in count once the app's OpenCode is there to run them.
     if (started) {
-      if (a.plan && !claude) landed();
+      if ((isOpencodeAgent(a.id) ? a.ready : a.plan) && !claude) landed();
     } else if (a.ready && !wasReady) done();
   }, [a.ready, a.plan]);
   useEffect(() => {
@@ -577,7 +629,8 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
     setBusy(false);
     return ok;
   };
-  const needsInstall = claude ? !!cc && (!cc.path || !!cc.broken) : !a.installed && a.id !== 'codex';
+  // OpenCode, OpenRouter and Your own API install OpenCode after the key or sign-in, like Codex does for ChatGPT.
+  const needsInstall = claude ? !!cc && (!cc.path || !!cc.broken) : !a.installed && a.id !== 'codex' && !isOpencodeAgent(a.id);
   // Claude on an API key needs no Claude Code of yours (the app downloads its own), so only the plan asks to install.
   const installPlan = installPlans(isWindows)[a.id];
   const showInstall = needsInstall && !!installPlan && (!claude || pick === 'plan');
@@ -714,7 +767,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
     <ConnectLayer onClose={onClose} name={name} id={a.id} stage={onPlan ? stage : 'choose'}>
       <h2 className="ag-sheet-h"><AgentMark id={a.id} big />Connect {name}</h2>
       {fetching ? (
-        <InstallWait program={AGENTS[a.id].program} p={a.progress} from={a.id === 'codex' ? 'From OpenAI’s releases on GitHub' : 'From registry.npmjs.org'} />
+        <InstallWait program={AGENTS[a.id].program} p={a.progress} from={a.id === 'codex' ? 'From OpenAI’s releases on GitHub' : isOpencodeAgent(a.id) ? 'OpenCode runs it · from registry.npmjs.org' : 'From registry.npmjs.org'} />
       ) : onPlan && stage === 'waiting' ? (
         <div className="ag-wait" data-sign-in-wait>
           <b>{waitLine(a.id)}</b>
@@ -735,7 +788,7 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
             <div className="im-opts" role="radiogroup" aria-label="How to connect">
               <button role="radio" aria-checked={onPlan} className="im-opt" disabled={stage === 'starting'} onClick={() => setPick('plan')}>
                 <span className="cm-radio" />
-                <span><b>Use my plan</b><span>{planText}</span></span>
+                <span><b>{PLAN[a.id]?.label || 'Use my plan'}</b><span>{planText}</span></span>
               </button>
               <button role="radio" aria-checked={!onPlan} className="im-opt" disabled={stage === 'starting'} onClick={() => setPick('key')}>
                 <span className="cm-radio" />
@@ -818,6 +871,161 @@ export function ConnectSheet({ ctx, a, how, onView, onClose }: { ctx: Ctx; a: Ag
         )}
       </div>
     </ConnectLayer>
+  );
+}
+
+/**
+ * Your own API's Add endpoint sheet: a preset or any URL, its key, and Test, which asks the URL for its models and
+ * works out whether it speaks the OpenAI or the Anthropic format. Add saves it (the key in the Keychain); the app
+ * installs OpenCode in the background if it isn't there yet, and the sheet waits on its bar. `edit` opens one you added.
+ */
+function EndpointSheet({ ctx, a, edit, onView, onClose }: { ctx: Ctx; a: AgentView; edit?: string; onView: (v: AgentsView) => void; onClose: () => void }) {
+  const was = edit ? a.endpoints?.find((e) => e.id === edit) : undefined;
+  const [preset, setPreset] = useState<string>('');
+  const [name, setName] = useState(was?.name || '');
+  const [url, setUrl] = useState(was?.baseUrl || '');
+  const [key, setKey] = useState('');
+  const [format, setFormat] = useState<'' | 'openai' | 'anthropic'>(was?.format || '');
+  const [typed, setTyped] = useState(was ? was.models.join(', ') : '');
+  const [test, setTest] = useState<{ state: 'idle' | 'busy' | 'ok' | 'failed'; text?: string; models?: string[]; unlisted?: boolean }>({ state: was ? 'ok' : 'idle', models: was?.models });
+  const [busy, setBusy] = useState(false);
+  const [added, setAdded] = useState(false);
+  /** Goes up with every change and Test, so an answer about what you typed before is left out. */
+  const asked = useRef(0);
+  useEscape(true, onClose);
+  const p = API_PRESETS.find((x) => x.id === preset);
+  const local = isLocalUrl(url);
+  const models = typed.split(/[\s,]+/).map((m) => m.trim()).filter(Boolean);
+  const changed = () => {
+    asked.current++;
+    setTest((t) => (t.state === 'idle' ? t : { state: 'idle' }));
+  };
+  const pick = (id: string) => {
+    const x = API_PRESETS.find((y) => y.id === id);
+    setPreset(id);
+    if (!x) return changed();
+    setName(x.name);
+    setUrl(x.baseUrl);
+    setFormat(x.format);
+    setTyped((x.models || []).join(', '));
+    changed();
+  };
+  const body = () => ({ ...(was ? { id: was.id } : {}), name: name.trim(), baseUrl: url.trim(), format: format || undefined, key: key.trim() || undefined, models: test.unlisted || (!test.models?.length && models.length) ? models : undefined });
+  const runTest = async () => {
+    const mine = ++asked.current;
+    setTest({ state: 'busy' });
+    try {
+      const r = await api<{ format: 'openai' | 'anthropic'; baseUrl: string; models: string[]; unlisted?: boolean }>('POST', '/api/agents/custom/test', { ...body(), models: models.length ? models : undefined });
+      if (mine !== asked.current) return;
+      setFormat(r.format);
+      setUrl(r.baseUrl);
+      const kept = modelsAfterTest(typed, p?.models, r);
+      setTyped(kept);
+      // Names you typed or saved stay as they are: then it says how many of the service's models those are.
+      const n = kept.split(/[\s,]+/).filter(Boolean).length;
+      const count = n === r.models.length ? `${n} model${n === 1 ? '' : 's'}` : `${n} of ${r.models.length} models`;
+      setTest({ state: 'ok', models: r.models, unlisted: r.unlisted, text: r.unlisted ? 'It answered but lists no models. Type the names it offers.' : `Works · ${r.format === 'anthropic' ? 'Anthropic' : 'OpenAI'} format · ${count}` });
+    } catch (e) {
+      if (mine === asked.current) setTest({ state: 'failed', text: (e as Error).message || 'Something went wrong.' });
+    }
+  };
+  const add = async () => {
+    setBusy(true);
+    const ok = await ctx.run(async () => onView(await api<AgentsView>('POST', '/api/agents/custom/endpoints', { ...body(), models: models.length ? models : test.models })));
+    setBusy(false);
+    if (ok) setAdded(true);
+  };
+  // Added: closes once OpenCode is there to run it (the sheet shows the download until then).
+  const fetching = added && a.waiting === 'install';
+  // It's saved, only OpenCode didn't arrive: the form is done, so there's just the reason and another try.
+  const noProgram = added && !fetching && !a.ready && a.setup?.state === 'failed';
+  const retry = () => ctx.run(async () => onView(await api<AgentsView>('POST', '/api/agents/custom/install', { program: true })));
+  useEffect(() => {
+    if (!added || fetching) return;
+    if (a.ready) {
+      toast(was ? `Saved ${name.trim()}` : `${name.trim()} is connected`);
+      onClose();
+    }
+  }, [added, fetching, a.ready]);
+  const canAdd = !added && !!name.trim() && !!url.trim() && test.state === 'ok' && (models.length > 0 || !!test.models?.length) && !busy;
+  return (
+    <div className="mcp-scrim ag-layer" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="mcp-sheet im-sheet" role="dialog" aria-modal="true" aria-label={was ? `Edit ${was.name}` : 'Add your own API'} data-endpoint-sheet data-test={test.state}>
+        <h2 className="ag-sheet-h"><AgentMark id="custom" big />{was ? `Edit ${was.name}` : 'Add your own API'}</h2>
+        {fetching ? (
+          <InstallWait program="OpenCode" p={a.progress} from="OpenCode runs your endpoint · from registry.npmjs.org" />
+        ) : noProgram ? (
+          <div className="ag-fail" role="alert" data-install-error>
+            <b>Couldn’t install OpenCode</b>
+            <span>{a.setup?.error || 'Something went wrong.'} {name.trim()} is saved and works once OpenCode is there.</span>
+          </div>
+        ) : (
+          <>
+            <p className="ep-intro">Any server that speaks the OpenAI or Anthropic format: a provider, your company’s gateway, or a model running on this {MAC}.</p>
+            {!was && (
+              <div className="ep-presets" role="radiogroup" aria-label="Presets">
+                {API_PRESETS.map((x) => (
+                  <button key={x.id} type="button" role="radio" aria-checked={preset === x.id} className="ep-chip" onClick={() => pick(x.id)}>{x.name}</button>
+                ))}
+                <button type="button" role="radio" aria-checked={preset === 'other'} className="ep-chip" onClick={() => (setPreset('other'), setName(''), setUrl(''), setFormat(''), setTyped(''), changed())}>Other</button>
+              </div>
+            )}
+            <div className="group">
+              <div className="grow">
+                <label className="lbl" htmlFor="ep-name">Name</label>
+                <input id="ep-name" placeholder="My gateway" value={name} onChange={(e) => setName(e.target.value)} />
+              </div>
+              <div className="grow">
+                <label className="lbl" htmlFor="ep-url">Base URL</label>
+                <input id="ep-url" className="mono" placeholder="https://api.example.com/v1" spellCheck={false} value={url} onChange={(e) => (setUrl(e.target.value), changed())} />
+              </div>
+              <div className="grow">
+                <label className="lbl" htmlFor="ep-key">API key</label>
+                <input id="ep-key" className="mono" type="password" autoComplete="off" spellCheck={false} placeholder={was?.key ? 'Saved · type to replace' : local ? 'Only if your server asks for one' : ''} value={key} onChange={(e) => (setKey(e.target.value), changed())} onKeyDown={(e) => e.key === 'Enter' && url.trim() && void runTest()} />
+                {p?.keyUrl && <a className="faint" style={{ fontSize: 13, flex: 'none' }} href={p.keyUrl} target="_blank" rel="noreferrer">Get a key</a>}
+              </div>
+              <div className="grow">
+                <span className="lbl">Format</span>
+                <div className="set-seg ep-seg" role="radiogroup" aria-label="Format">
+                  {([['', 'Auto'], ['openai', 'OpenAI'], ['anthropic', 'Anthropic']] as const).map(([id, label]) => (
+                    <button key={id} role="radio" aria-checked={format === id} onClick={() => (setFormat(id), changed())}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              {(test.unlisted || (test.state === 'ok' && !!typed) || (p?.models?.length ?? 0) > 0) && (
+                <div className="grow">
+                  <label className="lbl" htmlFor="ep-models">Models</label>
+                  <input id="ep-models" className="mono" placeholder="model-name, another-model" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+                </div>
+              )}
+            </div>
+            {test.state === 'ok' && test.text && <div className={'ep-test ' + (test.unlisted ? 'need' : 'ok')} role="status" data-endpoint-ok>{test.text}</div>}
+            {test.state === 'failed' && (
+              <div className="ag-fail" role="alert" data-endpoint-error>
+                <b>Couldn’t use it</b>
+                <span>{test.text}</span>
+              </div>
+            )}
+            <p className="faint set-note">The key is saved in {vault('your Mac’s Keychain')}. OpenCode runs your endpoint’s models; the app installs it if needed.</p>
+          </>
+        )}
+        <div className="mcp-sheet-foot">
+          <button className="btn small quiet" onClick={onClose}>{fetching || noProgram ? 'Close' : 'Cancel'}</button>
+          {noProgram && <button className="btn small" onClick={() => void retry()}>Try again</button>}
+          {!fetching && !noProgram && (
+            <>
+              <button className={'btn small' + (test.state === 'ok' ? ' quiet' : '')} disabled={!url.trim() || test.state === 'busy'} aria-busy={test.state === 'busy'} onClick={() => void runTest()} data-endpoint-test>
+                {test.state === 'busy' && <span className="btn-spin" aria-hidden="true" />}
+                {test.state === 'busy' ? 'Testing…' : test.state === 'ok' ? 'Test again' : 'Test'}
+              </button>
+              {test.state === 'ok' && (
+                <button className="btn small" disabled={!canAdd} onClick={() => void add()} data-endpoint-add>{was ? 'Save' : 'Add'}</button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 

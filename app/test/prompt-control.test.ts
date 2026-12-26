@@ -278,6 +278,7 @@ describe('prompt control: queue, interject, stop, delivery state, and bug fixes'
   it('recognizes all 5 agent CLI command names in AgentProcesses and exposes queue routes to phones', () => {
     expect(isAgentCommand('/usr/local/bin/claude -p --output-format stream-json')).toBe(true);
     expect(isAgentCommand('/Users/me/.ao/codex app-server')).toBe(true);
+    expect(isAgentCommand('/Users/me/.ao/opencode-cli/2.6.7/opencode acp')).toBe(true);
     expect(isAgentCommand('/opt/homebrew/bin/grok --acp')).toBe(true);
     expect(isAgentCommand('node /app/node_modules/@google/gemini-cli/dist/index.js --experimental-acp')).toBe(true);
     expect(isAgentCommand('/Users/me/.local/bin/agy --acp')).toBe(true);

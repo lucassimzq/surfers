@@ -24,7 +24,7 @@ export interface PrText {
 export const NO_ATTRIBUTION = { attribution: { commit: '', pr: '' } };
 
 /** Names of AI coding tools and their makers, as they show up in attribution lines and co-author trailers. */
-const AI_NAMES = String.raw`(?:claude|anthropic|codex|openai|chat\s?gpt|gpt[\w.-]*|gemini|grok|x\.ai|xai|copilot|cursor|antigravity|windsurf)`;
+const AI_NAMES = String.raw`(?:claude|anthropic|codex|openai|chat\s?gpt|gpt[\w.-]*|gemini|grok|x\.ai|xai|copilot|cursor|antigravity|open\s?code|windsurf)`;
 const AI = String.raw`(?:${AI_NAMES}|an?\s+ai|ai)`;
 
 /**

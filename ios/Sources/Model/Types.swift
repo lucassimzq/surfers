@@ -1501,6 +1501,9 @@ enum Words {
         Choice(id: "grok", label: "Grok"),
         Choice(id: "gemini", label: "Gemini"),
         Choice(id: "antigravity", label: "Antigravity"),
+        Choice(id: "opencode", label: "OpenCode"),
+        Choice(id: "openrouter", label: "OpenRouter"),
+        Choice(id: "custom", label: "Your own API"),
     ]
     static func agent(_ id: String?) -> String {
         let key = (id?.isEmpty == false) ? id! : "claude"
@@ -1519,7 +1522,7 @@ enum Words {
 
     /// Each AI's program, the same as AGENTS[...].program on the Mac.
     static func program(_ id: String) -> String {
-        ["claude": "Claude Code", "codex": "Codex", "grok": "Grok Build", "gemini": "Gemini CLI", "antigravity": "Antigravity CLI"][id] ?? agent(id)
+        ["claude": "Claude Code", "codex": "Codex", "grok": "Grok Build", "gemini": "Gemini CLI", "antigravity": "Antigravity CLI", "openrouter": "OpenCode", "custom": "OpenCode"][id] ?? agent(id)
     }
 
     /// The line under an AI's models in a picker, the same as ModelsStatus on the Mac: asking its program, or why it

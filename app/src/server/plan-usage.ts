@@ -26,7 +26,8 @@ import { claudeControl } from './cli-engine.js';
 import type { Store } from './store.js';
 
 /** The AIs whose programs report plan limits. */
-export const USAGE_AGENTS = ['claude', 'codex', 'antigravity'] as const;
+/** OpenRouter reports credit (PlanUsage.credit), not plan windows. */
+export const USAGE_AGENTS = ['claude', 'codex', 'antigravity', 'openrouter'] as const;
 export type UsageAgent = (typeof USAGE_AGENTS)[number];
 export const isUsageAgent = (a: unknown): a is UsageAgent => USAGE_AGENTS.includes(a as UsageAgent);
 
@@ -283,7 +284,8 @@ export function askClaudeCode(bin: string, dir: string, timeout = 20_000): Promi
 }
 
 /** Where each AI's numbers come from. Null: no plan limits for it now (not on a plan); the old numbers go. Throws: keep them. */
-export type UsageSources = Record<UsageAgent, () => Promise<PlanUsage | null>>;
+/** OpenRouter's is optional: without one (tests, older callers) it is never asked. */
+export type UsageSources = Record<Exclude<UsageAgent, 'openrouter'>, () => Promise<PlanUsage | null>> & Partial<Record<'openrouter', () => Promise<PlanUsage | null>>>;
 
 export class PlanUsageWatch {
   private last: Partial<Record<UsageAgent, number>> = {};
@@ -337,9 +339,11 @@ export class PlanUsageWatch {
         })
         .finally(() => delete this.follow[agent]));
     }
+    const source = this.sources[agent];
+    if (!source) return Promise.resolve();
     if (!force && Date.now() - (this.last[agent] || 0) < MIN_GAP) return Promise.resolve();
     this.last[agent] = Date.now();
-    const p = this.sources[agent]()
+    const p = source()
       .then((u) => this.set(agent, u ?? undefined))
       .catch(() => undefined)
       .finally(() => delete this.running[agent]);

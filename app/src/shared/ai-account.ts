@@ -47,7 +47,13 @@ export const accountLine = (a: AgentAccount | undefined): string => (a ? [a.emai
 export const sameAccount = (a: AgentAccount | undefined, b: AgentAccount | undefined) => (a?.email || '') === (b?.email || '') && (a?.org || '') === (b?.org || '');
 
 /** AIs whose sign-in is the one their program uses in the terminal too. The app's Codex keeps its own. */
-export const SHARES_SIGN_IN: Record<AgentId, boolean> = { claude: true, codex: false, grok: true, antigravity: true, gemini: false };
+export const SHARES_SIGN_IN: Record<AgentId, boolean> = { claude: true, codex: false, grok: true, antigravity: true, gemini: false, opencode: false, openrouter: false, custom: false };
+
+/**
+ * After an AI stopped accepting its sign-in or key: does it need a key typed in (or pasted), rather than its own sign-in
+ * page? OpenRouter's browser sign-in hands over a new key by itself, so it never does.
+ */
+export const needsNewKey = (a: AgentId, expired?: 'plan' | 'key'): boolean => a === 'gemini' || (expired === 'key' && a !== 'openrouter');
 
 /** AIs where one account can be in several organizations (or workspaces), picked on the sign-in page. */
 export const ORG_WORD: Partial<Record<AgentId, string>> = { claude: 'organization', codex: 'workspace' };
@@ -92,8 +98,8 @@ export function signInAgainWords(a: AgentId, w: { tasks: number; chats: number }
   const { label, program } = AGENTS[a];
   const now = workingWords(w);
   const org = ORG_WORD[a];
-  const site = { claude: 'claude.ai', codex: 'chatgpt.com', grok: 'grok.com', antigravity: 'Google', gemini: 'Google' }[a];
-  const inBrowser = a === 'codex' || a === 'antigravity';
+  const site = { claude: 'claude.ai', codex: 'chatgpt.com', grok: 'grok.com', antigravity: 'Google', gemini: 'Google', opencode: 'opencode.ai', openrouter: 'openrouter.ai', custom: 'the endpoint' }[a];
+  const inBrowser = a === 'codex' || a === 'antigravity' || a === 'openrouter';
   return {
     title: `Sign in to ${label} again?`,
     lines: [

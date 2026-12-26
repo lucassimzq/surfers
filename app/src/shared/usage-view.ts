@@ -28,6 +28,8 @@ export function metersOf(u: PlanUsage, agent: AgentId, now: number): Meter[] {
     const name = agent === 'antigravity' ? `${m.name} · ${short ? '5 hours' : 'this week'}` : short ? `${m.name} · 5 hours` : `This week · ${m.name}`;
     add(name, m, short ? WINDOW_LEN.session : WINDOW_LEN.week);
   }
+  // OpenRouter: how much of the key's own limit is spent. A key without one has nothing to fill up.
+  if (u.credit?.limit) out.push({ name: 'Credit', pct: Math.max(0, Math.min(100, Math.round((u.credit.used / u.credit.limit) * 100))), len: 0 });
   return out;
 }
 
@@ -66,6 +68,7 @@ export function usageAlerts(usage: Partial<Record<AgentId, PlanUsage>>, now: num
     }
     const warned = usageState(u, now) === 'warning';
     const meters = metersOf(u, agent, now);
+    if (u.credit?.left !== undefined && u.credit.left <= 0) out.push({ agent, tone: 'limit', what: label, line: 'used up its key’s credit. Raise the key’s limit on openrouter.ai to go on.' });
     const fullest = [...meters].sort((a, b) => b.pct - a.pct)[0];
     for (const m of meters) {
       if (m.pct >= 100 || (u.limits || []).some((l) => l.until > now && m.name.includes(l.name))) continue;
@@ -82,6 +85,7 @@ export function cardState(u: PlanUsage, agent: AgentId, now: number): 'limit' | 
   if ((u.limits || []).some((l) => l.until > now)) return 'limit';
   const meters = metersOf(u, agent, now);
   if (meters.some((m) => m.pct >= 100)) return 'limit';
+  if (u.credit?.left !== undefined && u.credit.left <= 0) return 'limit';
   if (usageState(u, now) === 'warning' || meters.some((m) => m.pct >= CLOSE_PCT)) return 'close';
   return 'ok';
 }
