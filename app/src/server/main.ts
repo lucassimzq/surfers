@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { findProgramFile, isWin, launchApart, openConsole, startLine, MAC, fileNameAnywhere } from './platform.js';
 import { fileURLToPath } from 'node:url';
-import type { AccountsView, Folder, ClaudeCodeView, SandboxViewport, Project, RemoteAccountSummary } from '../shared/types.js';
+import type { AccountsView, AgentModel, ApiEndpoint, Folder, ClaudeCodeView, SandboxViewport, Project, RemoteAccountSummary } from '../shared/types.js';
 import { needsNow } from '../shared/task-sections.js';
 import { isAgent } from '../shared/types.js';
 import { APP_AVATAR, AVATARS, AVATAR_ACCESSORIES } from '../shared/avatars.js';
@@ -27,9 +27,12 @@ import { ImageMakers } from './image-makers.js';
 import { Orchestrator, imagesOn } from './orchestrator.js';
 import { AgentRouter, FakeEngine, type Engine } from './engine.js';
 import { CodexEngine } from './codex-engine.js';
-import { AcpEngine } from './acp-engine.js';
+import { AcpEngine, type OpencodePrep } from './acp-engine.js';
 import { agySignedIn } from './antigravity.js';
-import { MainAgents, findProgram, forgetProgram, grokAuthForget, grokPlanSignedIn } from './agents.js';
+import { MainAgents, endpointKey, findProgram, forgetProgram, grokAuthForget, grokPlanSignedIn } from './agents.js';
+import { checkEndpoint, endpointId, endpointModels, sameHost } from './api-endpoints.js';
+import { opencodeSetup } from './opencode.js';
+import { askOpenrouterCredit, checkOpenrouterKey, openrouterSignIn } from './openrouter.js';
 import { ProgramInstalls } from './program-install.js';
 import { SdkEngine } from './sdk-engine.js';
 import { ClaudeForSdk, sizeLine } from './claude-download.js';
@@ -173,6 +176,9 @@ export async function startApp(opts: AppOptions = {}) {
       }
       if (a === 'grok') grokAuthForget();
       void agents.one(a).catch(() => undefined);
+      // OpenRouter and Your own API run on OpenCode too.
+      if (a === 'opencode') for (const b of ['openrouter', 'custom'] as const) void agents.one(b).catch(() => undefined);
+      if (a === 'opencode' && !installs.state('opencode')) void agents.refreshModels('openrouter', true).catch(() => undefined);
       if (a === 'grok' && !installs.state('grok')) void agents.refreshModels('grok', true).catch(() => undefined);
       tell('agents');
     },
@@ -185,6 +191,27 @@ export async function startApp(opts: AppOptions = {}) {
   const geminiEngine = new AcpEngine({ agent: 'gemini', find: async () => (await findProgram('gemini')) || installs.ownGemini(), dataDir }, turnTools, procs);
   // Antigravity: your own agy first; else the copy the app installed. It runs on your Google AI plan when signed in.
   const antigravityEngine = new AcpEngine({ agent: 'antigravity', find: async () => (await findProgram('agy')) || installs.ownAgy(), dataDir, signedIn: () => agySignedIn() }, turnTools, procs, keep);
+  // OpenCode, OpenRouter and Your own API: the app's own pinned OpenCode, with this turn's providers and keys (opencode.ts).
+  const opencodeEngine: AcpEngine = new AcpEngine(
+    {
+      agent: 'opencode',
+      find: async () => installs.ownOpencode(),
+      dataDir,
+      prepare: async ({ agent, model, agentKey, servers, instructions }): Promise<OpencodePrep> => {
+        const a = agent === 'openrouter' || agent === 'custom' ? agent : 'opencode';
+        const eps = agents.endpoints;
+        // No model picked means the AI's own default: OpenRouter's Auto Router, or your first endpoint's first model.
+        const picked = model || (a === 'openrouter' ? 'openrouter/auto' : a === 'custom' ? endpointModels(eps)[0]?.id || '' : '');
+        if (a === 'custom' && !picked) throw new Error('Add an endpoint with a model under Your own API in Settings > AI.');
+        const setup = opencodeSetup({ agent: a, model: picked, key: agentKey, endpoints: a === 'custom' ? eps : [], endpointKeys: a === 'custom' ? await agents.endpointKeys() : {}, servers, instructions });
+        const price = a === 'openrouter' ? agents.modelsOf('openrouter').list.find((m: AgentModel) => m.id === picked)?.price : undefined;
+        return { ...setup, ...(price ? { price } : {}) };
+      },
+      askKey: async (key) => ({ left: (await askOpenrouterCredit(fx, key))?.credit?.left }),
+    },
+    turnTools,
+    procs,
+  );
   // Set once the Claude Code finder below exists.
   let sdkClaudePath: () => Promise<string | undefined> = async () => undefined;
   const cliEngine = new CliEngine(turnTools, undefined, procs, keep);
@@ -192,7 +219,7 @@ export async function startApp(opts: AppOptions = {}) {
     opts.engine ||
     (fakeMode
       ? new FakeEngine()
-      : new AgentRouter({ claude: new ClaudeEngine(new SdkEngine(procs, () => sdkClaudePath()), cliEngine), codex: codexEngine, grok: grokEngine, gemini: geminiEngine, antigravity: antigravityEngine }));
+      : new AgentRouter({ claude: new ClaudeEngine(new SdkEngine(procs, () => sdkClaudePath()), cliEngine), codex: codexEngine, grok: grokEngine, gemini: geminiEngine, antigravity: antigravityEngine, opencode: opencodeEngine, openrouter: opencodeEngine, custom: opencodeEngine }));
   const logins: { bitbucket?: string } = {};
   const orch = new Orchestrator(store, engine, secrets, fx);
   orch.gh = 'gh' in opts ? opts.gh : ghRunner();
@@ -300,7 +327,7 @@ export async function startApp(opts: AppOptions = {}) {
     } else if (found) line = 'Not connected · Claude Code is downloaded';
     return { ready: false, plan: false, key, line, tone: '' as const };
   }
-  const agents = new MainAgents({
+  const agents: MainAgents = new MainAgents({
     store,
     secrets,
     openai,
@@ -308,6 +335,9 @@ export async function startApp(opts: AppOptions = {}) {
     grok: grokEngine,
     gemini: geminiEngine,
     antigravity: antigravityEngine,
+    opencode: opencodeEngine,
+    fx,
+    openrouterSignIn: (signal) => openrouterSignIn({ fx, open: opts.openUrl || openBrowser, signal }),
     terminal: (argv) => openInTerminal(dataDir, argv),
     installs,
     fake: fakeMode,
@@ -415,6 +445,13 @@ export async function startApp(opts: AppOptions = {}) {
       const r = await codexEngine.rateLimits();
       return r ? fromCodex(r) : null;
     },
+    // OpenRouter: your key's credit (used, limit, left, today), from OpenRouter itself.
+    openrouter: async () => {
+      const key = await secrets.get('openrouter');
+      if (!key) return null;
+      if (fakeMode) return { credit: { used: 4.12, limit: 20, left: 15.88, today: 0.38 }, checkedAt: Date.now() };
+      return askOpenrouterCredit(fx, key);
+    },
     antigravity: async () => {
       if (fakeMode || !(await agySignedIn(undefined, true))) return null;
       const bin = (await findProgram('agy')) || installs.ownAgy();
@@ -439,6 +476,25 @@ export async function startApp(opts: AppOptions = {}) {
     if (hasShell()) emitShell('Notify: ' + JSON.stringify({ title, body }));
   };
   usage.onReset = () => void orch.checkWaiting().catch(() => undefined);
+  /**
+   * Your own API's Test: how to talk to the URL and which models it offers. Editing an endpoint without typing the
+   * key again uses the saved one, but only while the URL stays on the same server: a key never goes anywhere it wasn't
+   * saved for. The fake engine answers without going anywhere (a URL with "fail" in it fails).
+   */
+  const endpointCheck = async (b: any) => {
+    const baseUrl = String(b?.baseUrl || '').trim();
+    const format = b?.format === 'openai' || b?.format === 'anthropic' ? (b.format as 'openai' | 'anthropic') : undefined;
+    const typed = Array.isArray(b?.models) ? (b.models as unknown[]).map((m) => String(m).trim()).filter(Boolean) : [];
+    const was = typeof b?.id === 'string' ? agents.endpoints.find((e) => e.id === b.id) : undefined;
+    const key = String(b?.key || '').trim() || (was && sameHost(was.baseUrl, baseUrl) ? await secrets.get(endpointKey(was.id)) : undefined) || undefined;
+    if (fakeMode) {
+      if (!/^https?:\/\/\S+/.test(baseUrl)) throw new HttpError(400, `Type the whole URL, starting with https:// (or http:// for a server on this ${MAC}).`);
+      if (/fail/.test(baseUrl)) throw new HttpError(400, `Couldn’t reach it, or it doesn’t speak the OpenAI or Anthropic format. Check the URL; for a server on this ${MAC}, check it’s running.`);
+      const f = format || (/anthropic/.test(baseUrl) ? 'anthropic' : 'openai');
+      return { format: f, baseUrl: baseUrl.replace(/\/+$/, ''), models: /minimax/.test(baseUrl) ? [...new Set([...typed, 'MiniMax-M3.1-Flash'])] : typed.length ? typed : f === 'anthropic' ? ['kimi-k3', 'kimi-k3-turbo'] : ['qwen4-coder:32b', 'llama5:8b', 'devstral-3'] };
+    }
+    return checkEndpoint(fx, { baseUrl, format, key, models: typed }).catch((e) => Promise.reject(new HttpError(400, (e as Error).message)));
+  };
   orch.usage = usage;
   usage.start();
   // Updates of the Mac app itself (app-update.ts): the shell does the work, asked with "Update: {json}" on stdout.
@@ -502,6 +558,7 @@ export async function startApp(opts: AppOptions = {}) {
   // Every connected AI's model list: asked at start (a few seconds in, from the copy on disk until then), then
   // again whenever it's an hour old. Checked every 5 minutes so a Mac waking from sleep catches up promptly without
   // churning background CLI checks.
+  void agents.fetchOpencode().catch(() => undefined);
   setTimeout(() => void agents.checkAll(), fakeMode ? 500 : 8_000).unref();
   const modelsTimer = setInterval(() => void agents.checkAll(), 5 * 60_000);
   modelsTimer.unref();
@@ -950,6 +1007,15 @@ export async function startApp(opts: AppOptions = {}) {
           await openai.saveKey(value).catch((e) => Promise.reject(new HttpError(400, e.message)));
           if (agents.lostSignIn('codex') === 'key') agents.clearLost('codex');
           void agents.one('codex').catch(() => undefined);
+        } else if (b.name === 'openrouter' || b.name === 'opencode') {
+          if (b.name === 'openrouter') await checkOpenrouterKey(value, fakeMode ? undefined : fx).catch((e) => Promise.reject(new HttpError(400, (e as Error).message)));
+          else if (!/^[\w.-]{20,}$/.test(value)) throw new HttpError(400, 'That doesn’t look like an OpenCode Console key.');
+          await secrets.set(b.name, value);
+          if (agents.lostSignIn(b.name) === 'key') agents.clearLost(b.name);
+          // Both run on the app's own OpenCode: a key with nothing to run it on starts the download.
+          if (!installs.ownOpencode() && !(fakeMode && installs.fakeInstalled('opencode'))) void agents.install(b.name).catch(() => undefined);
+          void agents.one(b.name).catch(() => undefined);
+          tell('agents');
         } else if (b.name === 'xai' || b.name === 'gemini') {
           await checkAgentKey(b.name, value, fakeMode ? undefined : fx);
           await secrets.set(b.name, value);
@@ -1103,9 +1169,14 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     [
       'DELETE',
-      /^\/api\/accounts\/(claude|bitbucket|openai|xai|gemini)$/,
+      /^\/api\/accounts\/(claude|bitbucket|openai|xai|gemini|openrouter|opencode)$/,
       async (m) => {
         await secrets.remove(m[1] as 'claude');
+        if (m[1] === 'openrouter' || m[1] === 'opencode') {
+          void agents.one(m[1]).catch(() => undefined);
+          if (m[1] === 'openrouter') void usage.refresh('openrouter', true);
+          tell('agents');
+        }
         if (m[1] === 'bitbucket') await secrets.remove('bitbucket-user');
         delete logins[m[1] as 'bitbucket'];
         if (m[1] === 'claude') void agents.one('claude').catch(() => undefined);
@@ -1141,7 +1212,7 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     [
       'POST',
-      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/install$/,
+      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity|opencode|openrouter|custom)\/install$/,
       async (m, b) => {
         if (m[1] === 'claude') {
           ccStatus = null;
@@ -1155,7 +1226,7 @@ export async function startApp(opts: AppOptions = {}) {
     // sign-in (Claude Code's in Terminal, ChatGPT's and Google's in the browser), no Connect sheet in between.
     [
       'POST',
-      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/sign-in-again$/,
+      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity|openrouter)\/sign-in-again$/,
       async (m) => {
         if (m[1] === 'claude') ccStatus = null;
         await agents.signInAgain(m[1] as 'claude').catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
@@ -1164,7 +1235,7 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     [
       'POST',
-      /^\/api\/agents\/(codex|grok|antigravity)\/sign-in$/,
+      /^\/api\/agents\/(codex|grok|antigravity|opencode|openrouter)\/sign-in$/,
       async (m) => {
         await agents.signIn(m[1] as 'grok').catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
         return agents.view();
@@ -1172,7 +1243,7 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     [
       'DELETE',
-      /^\/api\/agents\/(claude|codex|grok|antigravity)\/sign-in$/,
+      /^\/api\/agents\/(claude|codex|grok|antigravity|openrouter)\/sign-in$/,
       async (m) => {
         // Cancel only: a sign-in that finished as you pressed it stays. Signing out is its own request, below.
         if (m[1] === 'codex') openai.cancelSignIn();
@@ -1184,7 +1255,7 @@ export async function startApp(opts: AppOptions = {}) {
     // with the terminal; the app's Codex keeps its own.
     [
       'POST',
-      /^\/api\/agents\/(claude|codex|grok|antigravity)\/sign-out$/,
+      /^\/api\/agents\/(claude|codex|grok|antigravity|opencode|openrouter)\/sign-out$/,
       async (m) => {
         const a = m[1] as 'claude';
         await agents.signOut(a).catch((e) => Promise.reject(e instanceof HttpError ? e : new HttpError(400, (e as Error).message)));
@@ -1194,11 +1265,54 @@ export async function startApp(opts: AppOptions = {}) {
     ],
     [
       'POST',
-      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity)\/models$/,
+      /^\/api\/agents\/(claude|codex|grok|gemini|antigravity|opencode|openrouter|custom)\/models$/,
       async (m, b) => {
         // { soon: true } from a model menu opening: ask only when the list is over a minute old, and don't wait.
         if (b?.soon) void agents.refreshModels(m[1] as 'grok', false, 60_000);
         else await agents.refreshModels(m[1] as 'grok', true);
+        return agents.view();
+      },
+    ],
+    // Your own API: Test an endpoint (its format and models), add one (its key goes in the Keychain), remove one.
+    [
+      'POST',
+      /^\/api\/agents\/custom\/test$/,
+      async (_m, b) => endpointCheck(b),
+    ],
+    [
+      'POST',
+      /^\/api\/agents\/custom\/endpoints$/,
+      async (_m, b) => {
+        const name = String(b?.name || '').trim().slice(0, 40);
+        if (!name) throw new HttpError(400, 'Give it a name');
+        const key = String(b?.key || '').trim();
+        const c = await endpointCheck(b);
+        const models = (Array.isArray(b?.models) && b.models.length ? (b.models as unknown[]).map((m) => String(m).trim()).filter(Boolean) : c.models).slice(0, 200);
+        if (!models.length) throw new HttpError(400, 'It listed no models. Type the model names it offers.');
+        const eps = agents.endpoints;
+        const was = typeof b?.id === 'string' ? eps.find((e) => e.id === b.id) : undefined;
+        const ep: ApiEndpoint = { id: was?.id || endpointId(name, eps.map((e) => e.id)), name, baseUrl: c.baseUrl, format: c.format, models };
+        if (key) await secrets.set(endpointKey(ep.id), key);
+        else if (was && !sameHost(was.baseUrl, ep.baseUrl)) await secrets.remove(endpointKey(ep.id));
+        store.data.settings = { ...store.data.settings, apiEndpoints: was ? eps.map((e) => (e.id === ep.id ? ep : e)) : [...eps, ep] };
+        store.changed();
+        if (!installs.ownOpencode() && !(fakeMode && installs.fakeInstalled('opencode'))) void agents.install('custom').catch(() => undefined);
+        orch.fitModels('custom');
+        tell('agents');
+        return agents.view();
+      },
+    ],
+    [
+      'DELETE',
+      /^\/api\/agents\/custom\/endpoints\/([\w-]+)$/,
+      async (m) => {
+        const eps = agents.endpoints;
+        if (!eps.some((e) => e.id === m[1])) throw new HttpError(404, 'No such endpoint');
+        store.data.settings = { ...store.data.settings, apiEndpoints: eps.filter((e) => e.id !== m[1]) };
+        store.changed();
+        await secrets.remove(endpointKey(m[1]));
+        orch.fitModels('custom');
+        tell('agents');
         return agents.view();
       },
     ],

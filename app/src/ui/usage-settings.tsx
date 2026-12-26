@@ -22,7 +22,9 @@ const STATE_WORD = { limit: 'At limit', close: 'Close' } as const;
 /** Why an AI shows no limits, in one line. */
 function quietLine(a: AgentView | undefined, agent: AgentId): string {
   const label = AGENTS[agent].label;
-  if (a && !a.plan && a.key) return `API key: no plan limit. ${agent === 'gemini' || agent === 'antigravity' ? 'Google' : agent === 'codex' ? 'OpenAI' : agent === 'grok' ? 'xAI' : 'Anthropic'} bills each token.`;
+  if (agent === 'custom') return 'No plan limit. Whoever runs each endpoint bills it.';
+  if (agent === 'opencode' && !a?.key) return 'OpenCode’s free models have no plan. OpenCode may slow them down when they’re busy.';
+  if (a && !a.plan && a.key) return `API key: no plan limit. ${AGENTS[agent].maker} bills each token.`;
   if (agent === 'grok') return 'Grok Build doesn’t tell programs how much of your plan is left.';
   if (agent === 'gemini') return 'Gemini runs on an API key, which has no plan limit.';
   return `No numbers from ${label} yet. They show after its next check.`;
@@ -83,6 +85,34 @@ function PlanCard({ agent, u, view, now }: { agent: AgentId; u: PlanUsage; view?
   );
 }
 
+const usd = (n: number) => '$' + n.toFixed(2);
+
+/** OpenRouter's credit: no windows and no resets, only what the key has spent and, when it has a limit, what's left. */
+function CreditCard({ agent, u, now }: { agent: AgentId; u: PlanUsage; now: number }) {
+  const c = u.credit!;
+  const st = cardState(u, agent, now);
+  const m = metersOf(u, agent, now)[0];
+  return (
+    <div className="ut-card" data-usage-card={agent} data-usage-credit>
+      <div className="ut-head">
+        <AgentMark id={agent} />
+        <b>{AGENTS[agent].label}</b>
+        {c.today !== undefined && <span className="ut-via">{usd(c.today)} today</span>}
+        {st !== 'ok' && <span className={'ut-pill ' + st}>{STATE_WORD[st]}</span>}
+        {!m && <span className="ut-none">{usd(c.used)} used, no limit on this key</span>}
+      </div>
+      {m && (
+        <div className="ut-meter">
+          <span className="ut-mn">Credit</span>
+          <span className={'ubar ut-bar' + (st === 'ok' ? '' : ' ' + st)}><i style={{ width: m.pct + '%' }} /></span>
+          <b>{m.pct}%</b>
+          <small data-tip={`${usd(c.used)} of ${usd(c.limit!)} used`}>{usd(Math.max(0, c.left ?? c.limit! - c.used))} left</small>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function QuietCard({ agent, view, spend }: { agent: AgentId; view?: AgentView; spend?: UsageSpend }) {
   const t = spend?.byAgent[agent];
   const seen = t && totalTokens(t) > 0 ? ` ${tokensLabel(totalTokens(t))} tokens in the last 7 days${t.cost ? `, ${costLabel(t.cost)} at API prices` : ''}.` : '';
@@ -98,7 +128,7 @@ function QuietCard({ agent, view, spend }: { agent: AgentId; view?: AgentView; s
   );
 }
 
-const SPLIT_ORDER: AgentId[] = ['claude', 'codex', 'antigravity', 'grok', 'gemini'];
+const SPLIT_ORDER: AgentId[] = ['claude', 'codex', 'antigravity', 'grok', 'gemini', 'opencode', 'openrouter', 'custom'];
 
 function Split({ by }: { by: SpendRow['byAgent'] }) {
   const parts = SPLIT_ORDER.filter((a) => (by[a] || 0) > 0);
@@ -124,7 +154,7 @@ function WhereItWent({ spend, failed, loading, onRetry }: { spend: UsageSpend | 
   return (
     <div data-usage-spend>
       <div className="gcap sr-cap">
-        <span className="sr-t">Last 7 days<Info>Counted from each turn. Only AIs whose programs report tokens show up; today that’s Claude Code. Prices are what the same work would cost at API prices, by the AI’s own estimate. Plans don’t charge this.</Info></span>
+        <span className="sr-t">Last 7 days<Info>Counted from each turn. Only AIs whose programs report tokens show up; today that’s Claude Code and OpenCode. Prices are what the same work would cost at API prices, by the AI’s own estimate. Plans don’t charge this.</Info></span>
         <span className="set-seg ut-by" role="radiogroup" aria-label="Group by">
           {(['crew', 'task'] as const).map((k) => (
             <button key={k} type="button" role="radio" aria-checked={by === k} aria-selected={by === k} onClick={() => setBy(k)}>
@@ -197,9 +227,10 @@ export function UsageSettings({ ctx }: { ctx: Ctx }) {
   const views = new Map((view?.agents || []).map((a) => [a.id, a]));
   const connected = (Object.keys(AGENTS) as AgentId[]).filter((a) => (view ? views.get(a)?.ready || views.get(a)?.plan || views.get(a)?.key : hasPlan(usage[a])));
   const withPlan = connected.filter((a) => hasPlan(usage[a]));
-  const quiet = connected.filter((a) => !hasPlan(usage[a]));
-  const alerts = usageAlerts(Object.fromEntries(withPlan.map((a) => [a, usage[a]!])), now);
-  const checked = Math.max(0, ...withPlan.map((a) => usage[a]?.checkedAt || 0));
+  const withCredit = connected.filter((a) => !hasPlan(usage[a]) && !!usage[a]?.credit);
+  const quiet = connected.filter((a) => !hasPlan(usage[a]) && !usage[a]?.credit);
+  const alerts = usageAlerts(Object.fromEntries([...withPlan, ...withCredit].map((a) => [a, usage[a]!])), now);
+  const checked = Math.max(0, ...[...withPlan, ...withCredit].map((a) => usage[a]?.checkedAt || 0));
   return (
     <div className="set-detail" data-usage-settings>
       <div className="set-narrow">
@@ -233,6 +264,7 @@ export function UsageSettings({ ctx }: { ctx: Ctx }) {
             {connected.length > 0 && (
               <div className="group ut-grid">
                 {withPlan.map((a) => <PlanCard key={a} agent={a} u={usage[a]!} view={views.get(a)} now={now} />)}
+                {withCredit.map((a) => <CreditCard key={a} agent={a} u={usage[a]!} now={now} />)}
                 {quiet.map((a) => <QuietCard key={a} agent={a} view={views.get(a)} spend={spend || undefined} />)}
               </div>
             )}

@@ -34,6 +34,8 @@
   --tap-wait: #D6D6D1;
   /* Settings, Usage: one fixed colour per AI for the split bars (checked for colour-blind separation, light and dark). */
   --ai-claude: #257DE0; --ai-codex: #F47230; --ai-antigravity: #00B894; --ai-grok: #6A4CE2; --ai-gemini: #EE7FAC;
+  /* The three that run on OpenCode: greys, dark to light, from the ink. They follow light and dark by themselves. */
+  --ai-opencode: var(--ink2); --ai-openrouter: var(--ink4); --ai-custom: color-mix(in srgb, var(--ink4) 45%, var(--raised));
   --brand-apple: #000; --brand-apple-ink: #fff;
   --brand-google: #fff; --brand-google-ink: #1F1F1F; --brand-google-edge: #747775;
   --brand-google-dark: #131314; --brand-google-ink-dark: #E3E3E3; --brand-google-edge-dark: #8E918F;
@@ -2158,6 +2160,31 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 .tm-refresh { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
 .tm-refresh-spin { animation: run-spin .9s linear infinite; }
 .tm-item.tm-def { padding-left: 10px; }
+/* Long model lists (OpenRouter): search, stars, prices; headings for starred, all and each of your endpoints. */
+.tm-search { padding: 2px 6px 6px; }
+.tm-search input { width: 100%; box-sizing: border-box; border: 1px solid var(--edge); border-radius: 10px; padding: 6px 10px; background: var(--card); color: var(--ink); font: inherit; font-size: 13px; }
+.tm-search input:focus { outline: 2px solid var(--focus); outline-offset: -1px; border-color: transparent; }
+.tm-sec { display: block; padding: 8px 10px 2px; font-size: 11px; font-weight: 600; color: var(--ink3); }
+.tm-item { cursor: pointer; }
+.tm-item .tm-item-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-price { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.tm-star { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--ink3); cursor: pointer; opacity: 0; }
+.tm-item:hover .tm-star, .tm-item:focus-within .tm-star, .tm-star.on, .tm-star:focus-visible { opacity: 1; }
+.tm-star.on { color: var(--ink); }
+.tm-star:hover { background: var(--line); }
+.tm-usage-credit { display: flex; flex-direction: column; gap: 4px; }
+/* Your own API's Add endpoint sheet. */
+.ep-intro { margin: 0; font-size: 13px; color: var(--ink2); }
+.ep-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.ep-chip { border: 0; border-radius: 999px; padding: 5px 11px; background: var(--raised); color: var(--ink2); font: inherit; font-size: 13px; font-weight: 530; cursor: pointer; }
+.ep-chip:hover { background: var(--hover); color: var(--ink); }
+.ep-chip[aria-checked='true'] { background: var(--ink); color: var(--on-ink); }
+.ep-seg { flex: 1; margin: 0; background: var(--hover); }
+.ep-seg button { cursor: pointer; }
+.ep-seg button[aria-checked='true'] { background: var(--bg); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.ep-test { font-size: 13px; }
+.ep-test.ok { color: var(--add); }
+.ep-test.need { color: var(--waitink); }
 
 /* ───────── Bring your own AI ───────── */
 .ag-line { font-size: 13px; }
@@ -3639,8 +3666,8 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ut-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; min-width: 0; }
 .ut-card + .ut-card { box-shadow: inset 0 1px 0 var(--bg); }
 .ut-head { display: flex; align-items: center; gap: 8px; min-height: 22px; }
-.ut-head b { font-size: 14px; font-weight: 600; }
-.ut-via { font-size: 12px; color: var(--ink3); }
+.ut-head b { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.ut-via { font-size: 12px; color: var(--ink3); white-space: nowrap; }
 .ut-pill { margin-left: auto; flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1; }
 .ut-pill.close { color: var(--waitink); background: color-mix(in srgb, var(--wait) 18%, transparent); }
 .ut-pill.limit { color: var(--del); background: color-mix(in srgb, var(--del) 13%, transparent); }
@@ -3671,6 +3698,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ai-antigravity { background: var(--ai-antigravity); }
 .ai-grok { background: var(--ai-grok); }
 .ai-gemini { background: var(--ai-gemini); }
+.ai-opencode { background: var(--ai-opencode); }
+.ai-openrouter { background: var(--ai-openrouter); }
+.ai-custom { background: var(--ai-custom); }
 .ut-keys { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px 0; font-size: 12px; color: var(--ink2); }
 .ut-keys span { display: inline-flex; align-items: center; gap: 6px; }
 .ut-keys i { width: 10px; height: 10px; border-radius: 50%; }
