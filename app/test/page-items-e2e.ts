@@ -1,6 +1,7 @@
 // Reading a page as text, clicking and filling items by number, typing straight into a field, and
 // waiting for a page to finish reacting: on a real Chrome through DevTools (no Docker or X needed).
 // Run: CHROME=/path/to/chrome npx tsx test/page-items-e2e.ts   (defaults to Google Chrome on a Mac)
+import './stand-in-apps.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';

@@ -852,6 +852,7 @@ describe('signing up', () => {
     expect((await api('GET', '/api/github/app')).installations).toEqual([]);
     const { url } = await api('POST', '/api/github/app/install');
     expect(url).toBe('https://github.com/apps/surfers-pr/installations/new?state=g1');
+    expect(opened.at(-1)).toBe(url);
     expect(await browser('g1', 'right')).toContain('Instant PR updates are on');
     expect(app.relayLink.isRepoCoveredByWebhook('lucas', 'surfers')).toBe(app.relayLink.view().connected);
     expect((await api('GET', '/api/github/app')).installations).toHaveLength(1);

@@ -2,6 +2,7 @@
 // the pointer over the chat, and keeps your place while a reply arrives. Earlier rows that show up as you scroll up
 // never push what you read. WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome.
 // Run: npm run build && node test/long-chat-scroll-e2e.mjs   (or make long-chat-scroll-e2e)
+import './stand-in-apps.mjs';
 import assert from 'node:assert/strict';
 import { longChat, frames } from './long-chat-scene.mjs';
 

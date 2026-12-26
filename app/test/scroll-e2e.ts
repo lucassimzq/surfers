@@ -2,6 +2,7 @@
 // sandbox's commands (xdotool, scrot) on a local X display, with Chromium's DevTools port open.
 // Needs Xvfb, openbox, xdotool, scrot and Playwright's Chromium (or CHROME=/path/to/chrome).
 // Run: npx tsx test/scroll-e2e.ts   (or make scroll-e2e)
+import './stand-in-apps.mjs';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';

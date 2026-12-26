@@ -1,6 +1,7 @@
 // Jumping to an old message in a long chat lands on it: from ⌘K search (an old message, a middle one, a recent one),
 // and with ⌘F find, including "Find in this chat" picked in ⌘K. WebKit by default, BROWSER=chrome for Chrome.
 // Run: npm run build && node test/chat-jump-e2e.mjs   (or make chat-jump-e2e)
+import './stand-in-apps.mjs';
 import assert from 'node:assert/strict';
 import { longChat, NEEDLES } from './long-chat-scene.mjs';
 

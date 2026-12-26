@@ -2,6 +2,7 @@
 // 520-message chat (made up by the test), animations left running, frames while idle, typing, and typing while
 // changes arrive ten times a second (as when the crew works). WebKit by default (what the Mac app runs in).
 // Prints the numbers; SPEED_STRICT=0 skips only the time budgets. Run: npm run build && node test/speed-e2e.mjs (or make speed-e2e)
+import './stand-in-apps.mjs';
 import assert from 'node:assert/strict';
 import { longChat } from './long-chat-scene.mjs';
 

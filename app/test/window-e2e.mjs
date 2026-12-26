@@ -4,6 +4,7 @@
 // - typing after a click in the chat goes to the chat's box, not the box of the task open beside it;
 // - a message that went to the queue (the crew member turned out to be busy) shows once, not also as sending.
 // Run: npm run build && node test/window-e2e.mjs   (or make window-e2e)
+import './stand-in-apps.mjs';
 import assert from 'node:assert/strict';
 import { longChat } from './long-chat-scene.mjs';
 

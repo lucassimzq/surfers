@@ -4,6 +4,7 @@
 // Personal going offline, Personal on a pre-0.2.0 version, and an unresponsive host that silently drops viewer requests
 // (verifying Work always opens immediately mid-load and Personal times out cleanly instead of spinning forever).
 // Run: make remote-accounts-e2e (needs Playwright; BROWSER=chrome for Chrome). Screenshots go to $SHOTS when set.
+import './stand-in-apps.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
