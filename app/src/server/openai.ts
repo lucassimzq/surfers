@@ -93,6 +93,11 @@ export class OpenAIImages {
     return undefined;
   }
 
+  /** The version of the app's own copy, once it's there. */
+  ownCodexVersion(): string | undefined {
+    return !this.fake && findOwnBinary(path.join(this.binRoot, CODEX_VERSION)) ? CODEX_VERSION : undefined;
+  }
+
   /** Downloads Codex from npm into the data folder, checking the file against npm's checksum. */
   onChange?: () => void;
 
@@ -288,13 +293,13 @@ export class OpenAIImages {
     if (await this.chatgptSignedIn()) return this.viaCodex(req);
     const key = await this.secrets.get('openai');
     if (key) return this.viaApi(req, key);
-    throw new Error('OpenAI is not set up. Ask the owner to sign in with ChatGPT under Settings, Accounts.');
+    throw new Error('OpenAI is not set up. Ask the owner to sign in with ChatGPT under Settings, AI.');
   }
 
   private async viaCodex(req: ImageRequest): Promise<MadeImage> {
     if (this.fake) return { data: placeholderPng(req.prompt), mime: 'image/png', via: 'chatgpt' };
     const bin = this.codexPath();
-    if (!bin) throw new Error('Codex is missing. Sign in with ChatGPT again under Settings, Accounts.');
+    if (!bin) throw new Error('Codex is missing. Sign in with ChatGPT again under Settings, AI.');
     const work = path.join(this.home, 'work');
     fs.mkdirSync(work, { recursive: true });
     const started = Date.now() - 1000;

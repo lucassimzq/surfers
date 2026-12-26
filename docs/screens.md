@@ -72,7 +72,7 @@ Not designed yet: dragging files between folders, search inside Memory.
 
 ### 6 Settings
 
-Seven sections: General (About is here, including updates), AI (connected AIs and Add another AI), Usage (warnings, each AI's plan limits with reset times, and where the last 7 days' tokens went by crew member or task), Apps, Routines, Account (your Surfers account, paired devices and Git accounts), Advanced (sandboxes and storage).
+Nine pages: General (theme, staying awake, notifications, Surfers' own version), Account (your Surfers account, ways to sign in, devices, other accounts), AI (each AI with its account, version and updates, what new crew and images use, image models), Usage (warnings, each AI's plan limits with reset times, and where the last 7 days' tokens went by crew member or task), Git (GitHub, Bitbucket, pull requests), Apps, Computers (the browser on this Mac, sandboxes, servers), Routines, Storage (task copies, export, delete everything). Older links to About, Devices and Advanced still open the page that has it now.
 
 ### 7 New project
 

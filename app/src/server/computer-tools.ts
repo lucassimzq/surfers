@@ -329,7 +329,7 @@ export function computerRules(label: string, role: 'lead' | 'task', opts: { os?:
   const extra = [
     opts.shell ? `- Shell access is enabled on "${label}": use computer_exec to run ${cmdWord}, scripts, or tests inside the sandbox instead of on the owner's ${MAC}.` : '',
     opts.localhostBridge ? `- ${MAC} localhost bridge is enabled: apps running on the owner's ${MAC} (like localhost:3000) are reachable inside the sandbox at http://host.docker.internal:<port>.` : '',
-    opts.localhostBridge === false ? `- "${label}" can't open apps running on the owner's ${MAC} (localhost or other containers). If the work needs one, ask the owner to turn on "Reach apps on this ${MAC}" for it in Settings → Computers.` : '',
+    opts.localhostBridge === false ? `- "${label}" can't open apps running on the owner's ${MAC} (localhost or other containers). If the work needs one, ask the owner to turn on "Reach apps on this ${MAC}" for it in Settings, Computers.` : '',
   ]
     .filter(Boolean)
     .join('\n');

@@ -151,7 +151,7 @@ try {
     }],
     ['palette', async () => {
       await esc(); await esc(); await closeArtifact(); await page.keyboard.press('Meta+k'); await page.locator('[role=dialog], .palette').first().waitFor(); await page.waitForTimeout(300); }],
-    ...['General', 'AI', 'Usage', 'Apps', 'Routines', 'Account', 'Advanced'].map((s) => [`Settings, ${s}`, async () => {
+    ...['General', 'Account', 'AI', 'Usage', 'Git', 'Apps', 'Computers', 'Routines', 'Storage'].map((s) => [`Settings, ${s}`, async () => {
       if (!(await page.locator('.setwin').count())) {
         await esc();
         await page.getByRole('button', { name: 'Settings', exact: true }).click();

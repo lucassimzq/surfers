@@ -9,6 +9,7 @@ import type { Ctx } from "./App";
 import { api } from "./api";
 import { toast } from "./menu";
 import { Icon } from "./ui";
+import { PickRow, SetRow } from "./set-row";
 import { isMac, isWindows, keys } from "./platform";
 
 /**
@@ -84,7 +85,7 @@ function statusLine(
   if (!u) return "";
   switch (u.state) {
     case "checking":
-      return "Checking for updates…";
+      return "Checking…";
     case "available":
       return mode === "ask"
         ? `Surfers ${u.version} is out.`
@@ -100,7 +101,7 @@ function statusLine(
     case "error":
       return u.error || "Couldn’t check for updates.";
     case "none":
-      return "You have the latest version.";
+      return "Up to date";
     default:
       return "";
   }
@@ -117,82 +118,43 @@ export function AboutSettings({ ctx }: { ctx: Ctx }) {
   if (!u?.shell)
     return (
       <div className="group" data-about>
-        <div className="grow">
-          <span className="frow-name">
-            <b>Updates come with the {isMac ? 'Mac' : 'Windows'} app</b>
-            <span>
-              This is the browser version, built from your own copy of the code.
-              Pull and rebuild to update it.
-            </span>
-          </span>
-        </div>
+        <SetRow title="Version" info="This is the browser version, built from your own copy of the code. Pull and rebuild to update it.">
+          <span className="sr-v">Comes with the {isMac ? "Mac" : "Windows"} app</span>
+        </SetRow>
       </div>
     );
   const pick = (m: AppUpdateMode) =>
     void ctx.run(() => api("PATCH", "/api/settings", { appUpdates: m }));
   const line = statusLine(u, mode);
+  const modes = APP_UPDATE_MODES.filter((m) => m.id !== "auto" || !isWindows);
   const canInstall =
     (u.state === "available" && mode === "ask") ||
     (u.state === "ready" && mode !== "auto");
   return (
-    <>
-      <div className="group" data-about>
-        <div className="grow">
-          <span className="frow-name">
-            <b>Surfers {u.current}</b>
-            <span data-update-line={u.state || ""}>{line}</span>
-          </span>
-          {canInstall ? (
-            <button
-              className="btn"
-              onClick={() =>
-                void ctx.run(() => api("POST", "/api/app-update/install"))
-              }
-            >
-              {u.state === "ready" ? "Restart now" : "Update"}
-            </button>
-          ) : (
-            <button
-              className="btn quiet"
-              disabled={
-                busy ||
-                u.state === "checking" ||
-                u.state === "downloading" ||
-                u.state === "installing"
-              }
-              onClick={() => (
-                setBusy(true),
-                void ctx.run(() => api("POST", "/api/app-update/check"))
-              )}
-            >
-              Check now
-            </button>
-          )}
-        </div>
-      </div>
-      <div>
-        <div className="gcap">
-          <span>Updates</span>
-        </div>
-        <div className="group" role="radiogroup" aria-label="Updates">
-          {APP_UPDATE_MODES.filter((m) => m.id !== 'auto' || !isWindows).map((m) => (
-            <button
-              key={m.id}
-              className="grow cp-choice"
-              role="radio"
-              aria-checked={mode === m.id}
-              data-update-mode={m.id}
-              onClick={() => mode !== m.id && pick(m.id)}
-            >
-              <span className="cm-radio" />
-              <span className="frow-name cp-col">
-                <b>{m.label}</b>
-                <span>{m.line}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </>
+    <div className="group" data-about>
+      <SetRow title={`Surfers ${u.current}`}>
+        <span className={"sr-v" + (u.state === "error" ? " bad" : "")} role="status" data-update-line={u.state || ""}>{line}</span>
+        {canInstall ? (
+          <button className="btn small" onClick={() => void ctx.run(() => api("POST", "/api/app-update/install"))}>
+            {u.state === "ready" ? "Restart now" : "Update"}
+          </button>
+        ) : (
+          <button
+            className="btn small quiet"
+            disabled={busy || u.state === "checking" || u.state === "downloading" || u.state === "installing"}
+            onClick={() => (setBusy(true), void ctx.run(() => api("POST", "/api/app-update/check")))}
+          >
+            Check for updates
+          </button>
+        )}
+      </SetRow>
+      <PickRow
+        title="Install updates"
+        info={modes.map((m) => <span key={m.id} className="sr-p"><b>{m.label}</b> {m.line}</span>)}
+        value={mode}
+        options={modes}
+        onPick={(m) => pick(m as AppUpdateMode)}
+      />
+    </div>
   );
 }

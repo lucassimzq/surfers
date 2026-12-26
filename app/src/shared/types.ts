@@ -1650,9 +1650,9 @@ export interface NotifyPrefs {
 export type AppUpdateMode = 'auto' | 'ask' | 'download';
 
 export const APP_UPDATE_MODES: { id: AppUpdateMode; label: string; line: string }[] = [
-  { id: 'auto', label: 'Auto', line: 'Downloads updates and installs them when you quit. You’ll see “Updated” once.' },
-  { id: 'ask', label: 'Ask', line: 'A card above your name when an update is out. Nothing downloads until you say.' },
-  { id: 'download', label: 'Download first', line: 'Downloads updates in the background, then asks you to restart.' },
+  { id: 'auto', label: 'Automatically', line: 'Downloads updates and installs them when you quit. You’ll see “Updated” once.' },
+  { id: 'ask', label: 'Ask first', line: 'A card above your name when an update is out. Nothing downloads until you say.' },
+  { id: 'download', label: 'Download, then ask', line: 'Downloads updates in the background, then asks you to restart.' },
 ];
 
 /**
@@ -1790,6 +1790,8 @@ export interface ClaudeCodeUpdateView {
   channel: 'latest' | 'stable';
   install: ClaudeInstall;
   available: boolean;
+  /** Anthropic's newest version, when it's newer than the one your channel or Homebrew has. */
+  newest?: string;
   /** The app can run the update itself (Anthropic's installer, npm or Homebrew). */
   canUpdate: boolean;
   /** Why the check failed, in plain words, when it did. */

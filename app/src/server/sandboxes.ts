@@ -1302,7 +1302,7 @@ export class Sandboxes {
     switch (a.action) {
       case 'exec': {
         const saved = this.loadKnown().sandboxes.find((k) => k.id === id);
-        if (!saved?.shell) throw new HttpError(403, 'Shell access is turned off for this sandbox. Turn it on in Settings → Computers.');
+        if (!saved?.shell) throw new HttpError(403, 'Shell access is turned off for this sandbox. Turn it on in Settings, Computers.');
         const res = await this.execShell(id, a.command, a.timeout);
         const out = [res.stdout, res.stderr ? `[stderr]\n${res.stderr}` : ''].filter(Boolean).join('\n').trim();
         const header = res.timedOut ? `Timed out (exit ${res.exitCode}).` : `Exit ${res.exitCode}.`;

@@ -71,7 +71,7 @@ export function egoSkill(name: string, input: Record<string, unknown>): boolean 
 
 /** What crew hear when they reach for ego-browser while the mode is off. */
 export const EGO_OFF =
-  "Ego Lite's own tools aren't turned on for Surfers crew, so don't use ego-browser or its skill: it would act in the owner's everyday Ego Lite with their sign-ins. Use your computer_ tools if you have them; otherwise tell the owner what you need. They can turn on \"Use Ego's own tools\" in Settings → Advanced → My browser.";
+  "Ego Lite's own tools aren't turned on for Surfers crew, so don't use ego-browser or its skill: it would act in the owner's everyday Ego Lite with their sign-ins. Use your computer_ tools if you have them; otherwise tell the owner what you need. They can turn on \"Use Ego's own tools\" in Settings, Computers → My browser.";
 
 /** The rules for crew on My browser in Ego mode. */
 export function egoToolsRules(lead: boolean, crew?: string): string {

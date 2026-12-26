@@ -363,7 +363,7 @@ export class McpOAuth {
     if (running) return running;
     const job = (async () => {
       if (tokens.via === 'relay') {
-        if (!t.broker) throw new NeedsSignIn('Sign in to Surfers in Settings › Accounts to keep using this server');
+        if (!t.broker) throw new NeedsSignIn('Sign in to Surfers in Settings, Account to keep using this server');
         let next: OAuthTokens;
         try {
           next = await t.broker.googleRefresh(tokens.refresh_token!);

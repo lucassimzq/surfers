@@ -5,6 +5,7 @@ import type { SpendRow, UsageSpend } from '../shared/usage-spend';
 import type { Ctx } from './App';
 import { api } from './api';
 import { AgentMark, useAgents } from './agents';
+import { Info, ago } from './set-row';
 import { LoadFailed, useLoaded } from './load-failed';
 import { Icon } from './ui';
 import { useNow } from './usage';
@@ -16,13 +17,7 @@ import { CLOSE_PCT, HOUR, cardState, hasPlan, metersOf, runsOutAt, usageAlerts, 
  * (plan-usage.ts); tokens from GET /api/usage/spend (shared/usage-spend.ts).
  */
 
-const STATE_WORD = { limit: 'At limit', close: 'Close', ok: 'Fine' } as const;
-
-
-const ago = (at: number, now: number) => {
-  const m = Math.round((now - at) / 60_000);
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : resetLabel(at, now);
-};
+const STATE_WORD = { limit: 'At limit', close: 'Close' } as const;
 
 /** Why an AI shows no limits, in one line. */
 function quietLine(a: AgentView | undefined, agent: AgentId): string {
@@ -32,6 +27,8 @@ function quietLine(a: AgentView | undefined, agent: AgentId): string {
   if (agent === 'gemini') return 'Gemini runs on an API key, which has no plan limit.';
   return `No numbers from ${label} yet. They show after its next check.`;
 }
+
+const METER_NAME: Record<string, string> = { '5-hour session': '5 hours', 'This week · all models': 'This week' };
 
 function Countdown({ at, now, word = 'in' }: { at?: number; now: number; word?: string }) {
   if (!at) return null;
@@ -60,8 +57,8 @@ function PlanCard({ agent, u, view, now }: { agent: AgentId; u: PlanUsage; view?
       <div className="ut-head">
         <AgentMark id={agent} />
         <b>{AGENTS[agent].label}</b>
-        {view && <span className="ut-via">{view.plan ? 'Plan' : view.key ? 'API key' : ''}</span>}
-        <span className={'ut-pill ' + st}>{STATE_WORD[st]}</span>
+        {view?.key && !view.plan && <span className="ut-via">API key</span>}
+        {st !== 'ok' && <span className={'ut-pill ' + st}>{STATE_WORD[st]}</span>}
       </div>
       {meters.map((m) => {
         const hit = m.pct >= 100 || !!whole || limits.some((l) => m.name.includes(l.name));
@@ -69,12 +66,10 @@ function PlanCard({ agent, u, view, now }: { agent: AgentId; u: PlanUsage; view?
         const tone = hit ? ' limit' : m.pct >= CLOSE_PCT || (st === 'close' && m.pct === Math.max(...meters.map((x) => x.pct))) ? ' close' : '';
         return (
           <div className="ut-meter" key={m.name}>
-            <div className="ut-top"><span>{m.name}</span><b>{hit ? 100 : m.pct}%</b></div>
+            <span className="ut-mn">{METER_NAME[m.name] || m.name.replace('This week · ', 'This week, ')}</span>
             <span className={'ubar ut-bar' + tone}><i style={{ width: (hit ? 100 : m.pct) + '%' }} /></span>
-            <small>
-              <span>{back ? <>{hit ? 'Back' : 'Resets'} <Countdown at={back} now={now} /></> : 'Reset'}</span>
-              {back && <span>{resetLabel(back, now)}</span>}
-            </small>
+            <b>{hit ? 100 : m.pct}%</b>
+            <small data-tip={back ? `${hit ? 'Back' : 'Resets'} ${resetLabel(back, now)}` : undefined}>{back ? <><span className="ut-word">{hit ? 'Back' : 'Resets'}</span> <Countdown at={back} now={now} /></> : null}</small>
           </div>
         );
       })}
@@ -90,23 +85,15 @@ function PlanCard({ agent, u, view, now }: { agent: AgentId; u: PlanUsage; view?
 
 function QuietCard({ agent, view, spend }: { agent: AgentId; view?: AgentView; spend?: UsageSpend }) {
   const t = spend?.byAgent[agent];
+  const seen = t && totalTokens(t) > 0 ? ` ${tokensLabel(totalTokens(t))} tokens in the last 7 days${t.cost ? `, ${costLabel(t.cost)} at API prices` : ''}.` : '';
   return (
     <div className="ut-card quiet" data-usage-card={agent}>
       <div className="ut-head">
         <AgentMark id={agent} />
         <b>{AGENTS[agent].label}</b>
-        {view && <span className="ut-via">{view.plan ? 'Plan' : view.key ? 'API key' : ''}</span>}
-        <span className="ut-pill none">No limits reported</span>
+        <Info about={AGENTS[agent].label}>{quietLine(view, agent) + seen}</Info>
+        <span className="ut-none">No limits reported</span>
       </div>
-      <p className="ut-quiet">{quietLine(view, agent)}</p>
-      {t && totalTokens(t) > 0 ? (
-        <div className="ut-seen">
-          <div><b>{tokensLabel(totalTokens(t))}</b><span>tokens, last 7 days</span></div>
-          {t.cost ? <div><b>{costLabel(t.cost)}</b><span>at API prices</span></div> : null}
-        </div>
-      ) : spend ? (
-        <p className="ut-quiet faint">{agent === 'claude' ? 'No tokens counted in the last 7 days.' : 'Its program doesn’t report tokens to Surfers yet.'}</p>
-      ) : null}
     </div>
   );
 }
@@ -136,8 +123,8 @@ function WhereItWent({ spend, failed, loading, onRetry }: { spend: UsageSpend | 
   const agents = SPLIT_ORDER.filter((a) => spend?.byAgent[a]);
   return (
     <div data-usage-spend>
-      <div className="gcap">
-        <span>Where it went · last 7 days</span>
+      <div className="gcap sr-cap">
+        <span className="sr-t">Last 7 days<Info>Counted from each turn. Only AIs whose programs report tokens show up; today that’s Claude Code. Prices are what the same work would cost at API prices, by the AI’s own estimate. Plans don’t charge this.</Info></span>
         <span className="set-seg ut-by" role="radiogroup" aria-label="Group by">
           {(['crew', 'task'] as const).map((k) => (
             <button key={k} type="button" role="radio" aria-checked={by === k} aria-selected={by === k} onClick={() => setBy(k)}>
@@ -188,10 +175,9 @@ function WhereItWent({ spend, failed, loading, onRetry }: { spend: UsageSpend | 
           )}
         </div>
       )}
-      {spend && rows.length > 0 && (
+      {spend && rows.length > 0 && agents.length > 1 && (
         <div className="ut-keys">
-          {agents.length > 1 && agents.map((a) => <span key={a}><i className={'ai-' + a} />{AGENTS[a].label}</span>)}
-          <span className="faint">Counted from each turn. Only AIs whose programs report tokens show up; today that’s Claude Code.</span>
+          {agents.map((a) => <span key={a}><i className={'ai-' + a} />{AGENTS[a].label}</span>)}
         </div>
       )}
     </div>
@@ -217,12 +203,9 @@ export function UsageSettings({ ctx }: { ctx: Ctx }) {
   return (
     <div className="set-detail" data-usage-settings>
       <div className="set-narrow">
-        <div className="im-title">
-          <div>
-            <h2 className="set-h">Usage</h2>
-            <p className="set-intro">How close each AI is to its limit, and where the work went.</p>
-          </div>
-          {checked > 0 && <span className="faint ut-checked">Checked {ago(checked, now)}</span>}
+        <div className="set-top">
+          <h2 className="set-h">Usage</h2>
+          {checked > 0 && <span className="faint set-when">Checked {ago(checked, now)}</span>}
         </div>
         {!connected.length && view ? (
           <div className="group">
@@ -247,13 +230,12 @@ export function UsageSettings({ ctx }: { ctx: Ctx }) {
                 ))}
               </div>
             )}
-            <div>
-              <div className="gcap"><span>Plan limits</span><span>Every connected AI</span></div>
-              <div className="ut-grid">
+            {connected.length > 0 && (
+              <div className="group ut-grid">
                 {withPlan.map((a) => <PlanCard key={a} agent={a} u={usage[a]!} view={views.get(a)} now={now} />)}
                 {quiet.map((a) => <QuietCard key={a} agent={a} view={views.get(a)} spend={spend || undefined} />)}
               </div>
-            </div>
+            )}
             <WhereItWent spend={spend} failed={spend ? undefined : spendError} loading={spendLoading} onRetry={() => void loadSpend()} />
           </>
         )}

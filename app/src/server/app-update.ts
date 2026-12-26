@@ -4,7 +4,7 @@
  * in the snapshot (`appUpdate`) for the update card (shared/updates.ts) and Settings, About.
  *
  * They talk in lines: we write `Update: {"op":"check"|"download"|"install"}` on stdout, the shell answers with
- * `Update: {"state":…}` on our stdin. Checks run a little after the start, then every 6 hours and after a wake,
+ * `Update: {"state":…}` on our stdin. Checks run a little after the start, then every hour and after a wake,
  * like the AI tools' (updates.ts).
  *
  *   Auto            available -> download -> ready; installed when the app quits; "Updated" once after.
@@ -13,7 +13,7 @@
  */
 import { isWin } from './platform.js';
 import { appUpdateMode, compareVersions, type AppUpdateMode, type AppUpdateState } from '../shared/types.js';
-import { checkDue, TICK } from './updates.js';
+import { checkDue, RETRY_AFTER, TICK } from './updates.js';
 import type { Store } from './store.js';
 
 export type ShellOp = { op: 'check' | 'download' | 'install' };
@@ -30,6 +30,8 @@ export class AppUpdateWatch {
   private timer: NodeJS.Timeout | null = null;
   private first: NodeJS.Timeout | null = null;
   private lastTick = 0;
+  /** Checks in a row that got no answer. */
+  private fails = 0;
   /** The update card follows it (updates.ts). */
   onSet?: () => void;
 
@@ -87,7 +89,10 @@ export class AppUpdateWatch {
     const now = this.now();
     const due = checkDue(now, this.state.checkedAt || 0, this.lastTick);
     this.lastTick = now;
-    if (due) this.check();
+    // No answer (a Mac that just woke has no internet yet): soon again, a few times.
+    const s = this.state;
+    const wait = s.state === 'error' && !s.version ? RETRY_AFTER[this.fails - 1] : undefined;
+    if (due || (wait !== undefined && now - (s.checkedAt || 0) >= wait)) this.check();
   }
 
   /** Asks the shell whether a newer version is out. asked: Check now in Settings, so a failure shows there. */
@@ -103,6 +108,7 @@ export class AppUpdateWatch {
   report(r: ShellReport) {
     if (!this.send) return;
     const s = this.state;
+    this.fails = r.state === 'error' ? this.fails + 1 : 0;
     if (r.state === 'none') return this.set({ state: 'none', version: undefined, notes: undefined, progress: undefined, error: undefined, asked: false, current: r.current || s.current });
     if (r.state === 'error') return this.set({ state: 'error', error: r.error, progress: undefined });
     const patch: Partial<AppUpdateState> = { state: r.state, error: undefined };

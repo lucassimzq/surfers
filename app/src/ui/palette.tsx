@@ -15,7 +15,7 @@ import { Icon, JobMark, when } from './ui';
 import { ProjectAvatar } from './avatar';
 import { toast } from './menu';
 import { YOU_NAME } from './threads';
-import { cmdKey, keys } from './platform';
+import { MAC, cmdKey, keys } from './platform';
 
 type Group = 'Pinned' | 'Groups' | 'Crew' | 'Tasks' | 'Messages' | 'This crew member' | 'Settings' | 'Go to' | 'New' | 'Keyboard';
 
@@ -92,14 +92,26 @@ export function Palette({ ctx, project, onClose, onNew, onView, onOpen, onOpenGr
       out.push({ id: 'view-memory', group: 'Go to', label: 'Memory', words: 'open view notes remember', icon: <Icon name="memory" size={16} />, run: () => ctx.openMemory() });
     }
     const set = (id: string, label: string, words: string, section: Parameters<Ctx['openSettings']>[0]) => out.push({ id, group: 'Settings', label, words, hint: 'Settings', icon: <Icon name="settings" size={16} />, run: () => ctx.openSettings(section) });
-    set('default-ai', 'AI', 'agent model claude chatgpt grok gemini', 'models');
+    // The pages, then the settings on them, so one is found by its own name too.
+    set('general', 'General', 'preferences', 'general');
+    set('your-account', 'Account', 'google sign in sign out devices iphone phone', 'accounts');
+    set('default-ai', 'AI', 'agent model claude chatgpt grok gemini antigravity', 'models');
     set('usage', 'Usage', 'plan limits tokens cost spend quota reset claude chatgpt antigravity', 'usage');
-    out.push({ id: 'connect', group: 'Settings', label: 'Connect an AI', words: 'agent plan api key sign in claude chatgpt grok gemini', hint: 'Settings', icon: <Icon name="plug" size={16} />, run: () => ctx.openSettings('models') });
-    set('your-account', 'Account & Devices', 'google sign in sign out account iphone phone github', 'accounts');
+    set('git', 'Git', 'github bitbucket sign in pull requests pr', 'git');
     set('mcp', 'Apps', 'mcp servers tools import connectors apps', 'mcp');
+    set('advanced', 'Computers', 'sandbox browser docker orbstack server vps ego chrome advanced', 'computers');
     set('routines', 'Routines', 'schedule routines recurring', 'routines');
-    set('advanced', 'Advanced', 'sandbox browser docker computers storage copies disk developer', 'computers');
-    set('general', 'General', 'general theme dark light mode notify notifications mute about updates', 'general');
+    set('storage', 'Storage', 'disk space data', 'storage');
+    set('connect', 'Connect an AI', 'agent plan api key sign in claude chatgpt grok gemini', 'models');
+    set('set-theme', 'Theme', 'dark light mode appearance', 'general');
+    set('set-notify', 'Notifications', 'notify mute needs you ready replies', 'general');
+    set('set-awake', `Keep this ${MAC} awake`, 'sleep plugged in reachable', 'general');
+    set('set-version', 'Surfers version and updates', 'about check for updates', 'about');
+    set('set-ai-updates', 'Check AI tools for updates', 'version claude code codex grok gemini antigravity cli', 'models');
+    set('set-autofix', 'Fix failing checks automatically', 'ci autofix pull request', 'git');
+    set('set-devices', 'Devices', 'iphone phone remove allow', 'devices');
+    set('set-copies', 'Task copies', 'worktrees leftover disk', 'storage');
+    set('set-export', 'Export everything', 'backup data json', 'storage');
     out.push({ id: 'new-bot', group: 'New', label: 'New crew member', words: 'create bot job project repo', hint: keys('⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newbot') });
     out.push({ id: 'new-group', group: 'New', label: 'New group', words: 'create team channel bots together', hint: keys('⇧⌘N'), icon: <Icon name="plus" size={16} />, run: () => onNew('newgroup') });
     // The shortcuts worth knowing, each one runnable from here too. The rest show next to their item above.

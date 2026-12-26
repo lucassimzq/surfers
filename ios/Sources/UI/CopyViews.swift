@@ -250,7 +250,7 @@ struct ProjectCommitSection: View {
             if let view {
                 let use = editing ? "custom" : view.setting.use
                 choice(use == "git", "Your git settings", view.git.name.isEmpty && view.git.email.isEmpty ? "Not set on your \(Desktop.word)" : "\(view.git.name.isEmpty ? "No name" : view.git.name)\n\(view.git.email.isEmpty ? "No email" : view.git.email)") { set("git") }
-                choice(use == "github", "Your GitHub private address", view.github.map { "\($0.name)\n\($0.email)" } ?? "Sign in to GitHub on your \(Desktop.word) (Settings, Accounts) to use it.") { set("github") }
+                choice(use == "github", "Your GitHub private address", view.github.map { "\($0.name)\n\($0.email)" } ?? "Sign in to GitHub on your \(Desktop.word) (Settings, Git) to use it.") { set("github") }
                     .disabled(view.github == nil)
                 choice(use == "custom", "Custom", "A name and email of your choice.") {
                     name = view.setting.name ?? view.current.name

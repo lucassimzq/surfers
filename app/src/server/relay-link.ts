@@ -718,7 +718,7 @@ export class RelayLink {
   /* Google sign-in for the Gmail, Calendar and Drive connectors (google-relay.ts, relay/src/google.ts). */
 
   async googleStart(scopes: string[], publicKey: string, back: BackHere): Promise<{ flow: string; url: string; expiresAt?: number }> {
-    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Accounts first.');
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings, Account first.');
     return (await this.call('POST', '/v1/google/start', { scopes, publicKey, ...back })) as { flow: string; url: string; expiresAt?: number };
   }
 
@@ -772,7 +772,7 @@ export class RelayLink {
    * see of the install, then sends the browser back here to link it (browser-step.ts).
    */
   async startGitHubAppInstall(): Promise<{ url: string }> {
-    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Account first.');
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings, Account first.');
     const step = await BrowserStep.start<unknown>({
       start: async (back) => {
         const { state, url, expiresAt } = (await this.call('POST', '/v1/github/app/install', back)) as { state: string; url: string; expiresAt?: number };
@@ -795,7 +795,7 @@ export class RelayLink {
 
   /** Unlinks a GitHub App installation from this Surfers account so Relay stops forwarding webhooks for it. */
   async removeGitHubAppInstall(installationId: string): Promise<GitHubAppStatus> {
-    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Account first.');
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings, Account first.');
     await this.call('DELETE', `/v1/github/app/${encodeURIComponent(installationId)}`);
     return this.refreshGitHubApp();
   }
@@ -832,7 +832,7 @@ export class RelayLink {
 
   /** Mints a 10-minute single-use pairing code for a remote computer (BYO VPS or Surfers Cloud). */
   async createPairCode(name?: string): Promise<{ code: string; expiresAt: number }> {
-    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings → Accounts first.');
+    if (!this.signedInReady()) throw new HttpError(400, 'Sign in to Surfers in Settings, Account first.');
     const body = name?.trim() ? { name: name.trim().slice(0, 80) } : {};
     return (await this.call('POST', '/v1/pair', body)) as { code: string; expiresAt: number };
   }

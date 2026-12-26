@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { CopySettingsView, CopyView, Project, Task } from '../shared/types';
 import type { Ctx } from './App';
 import { api } from './api';
+import { Cap } from './set-row';
 import { Icon } from './ui';
 import { withUndo } from './menu';
 import { MAC } from './platform';
@@ -142,12 +143,11 @@ export function CopiesStorage({ ctx }: { ctx: Ctx }) {
   const size = (mb?: number) => (mb === undefined ? '' : mb < 1 ? 'Under 1 MB' : mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb + ' MB');
   return (
     <div data-copies>
-      <div className="gcap"><span>Worktrees</span></div>
-      <p className="cp-note" style={{ marginTop: 0, marginBottom: 8 }}>Task copies are git worktrees in each repo's .surfers/worktrees folder (.ao/worktrees for older ones). Removing one left behind keeps its branch, and work not on the branch yet is saved to it first.</p>
+      <Cap info="Each task works in its own copy of your repo, a git worktree in its .surfers/worktrees folder (.ao/worktrees for older ones). Removing one keeps its branch, and saves unfinished work to it first.">Task copies</Cap>
       {list === null ? (
-        <p className="faint" style={{ paddingLeft: 14 }}>Measuring…</p>
+        <div className="group"><div className="grow"><span className="sr-v">Measuring…</span></div></div>
       ) : shown.length === 0 ? (
-        <p className="faint" style={{ paddingLeft: 14 }}>No task copies on this {MAC}.</p>
+        <div className="group"><div className="grow"><span className="sr-v">None on this {MAC}</span></div></div>
       ) : (
         <div className="group">
           {shown.map((c) => (
@@ -171,7 +171,7 @@ export function CopiesStorage({ ctx }: { ctx: Ctx }) {
       )}
       {left.length > 1 && (
         <div style={{ marginTop: 10 }}>
-          <button className="btn" onClick={() => remove(left.map((c) => c.path), `Removed ${left.length} copies`)}>Remove {left.length} leftover copies</button>
+          <button className="btn small quiet" onClick={() => remove(left.map((c) => c.path), `Removed ${left.length} copies`)}>Remove {left.length} leftover copies</button>
         </div>
       )}
     </div>

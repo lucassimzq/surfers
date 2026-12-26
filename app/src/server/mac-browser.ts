@@ -272,7 +272,7 @@ export class MacBrowser {
       const port = await this.port();
       if (port) return port;
     }
-    throw new HttpError(504, `${found.name} didn't start in time${found.tested ? '' : ', or it may not let Surfers drive it'}. Try again, or pick another browser in Settings → Advanced.`);
+    throw new HttpError(504, `${found.name} didn't start in time${found.tested ? '' : ', or it may not let Surfers drive it'}. Try again, or pick another browser in Settings, Computers.`);
   }
 
   /** First start: Downloads go to the profile's own folder without asking, and the profile is called Surfers. */

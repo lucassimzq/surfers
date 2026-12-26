@@ -1,11 +1,11 @@
 /**
  * Signing in to Surfers: the welcome with the motto, Apple, Google and email codes, waiting for another device of yours
  * to allow this Mac, and the dialog that allows a new device here. The account and devices live on the relay
- * (app/src/server/relay-link.ts); Settings, Accounts and Devices show them (devices-settings.tsx).
+ * (app/src/server/relay-link.ts); Settings, Account shows them (devices-settings.tsx).
  *
  * A Mac that isn't signed in opens on the welcome. "Use offline" under the buttons opens the app without an account:
  * everything on this Mac works, only the iPhone (relay, pairing, notifications) needs one. It stays that way after a
- * restart, with no nagging; Settings, Accounts signs in any time. The app never signs you out by itself.
+ * restart, with no nagging; Settings, Account signs in any time. The app never signs you out by itself.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
@@ -49,7 +49,7 @@ export function gated(v: RelayView | null): boolean {
   return !!v.waiting || !!v.refused || (!!v.required && !v.signedIn && !v.skipped);
 }
 
-/** Opens the sign-in sheet from anywhere (the bar, Settings, Accounts). */
+/** Opens the sign-in sheet from anywhere (the bar, Settings, Account). */
 export function openSignIn() {
   window.dispatchEvent(new CustomEvent('surfers-sign-in'));
 }
@@ -471,7 +471,7 @@ export function WaitSteps({ waiting, email, start, error, ask, head, leave }: {
   );
 }
 
-/** The sign-in steps in a sheet over the app (from Settings, Accounts). Closes itself once you're in. */
+/** The sign-in steps in a sheet over the app (from Settings, Account). Closes itself once you're in. */
 export function SignInSheet({ v, setV, onClose }: { v: RelayView; setV: Set; onClose: () => void }) {
   useEscape(true, onClose);
   useEffect(() => {

@@ -397,14 +397,18 @@ export function parseInstall(doctor: string, realPath: string): { install: Claud
   return { install: 'unknown', channel };
 }
 
+/** No saved copy on the way: the newest version, as it is now. */
+export const FRESH = { 'cache-control': 'no-cache' };
 const NPM_TAGS = 'https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags';
+/** Where Anthropic's installer and `claude update` get their versions: one plain version per channel, never cached. */
+const RELEASES = 'https://downloads.claude.ai/claude-code-releases/';
 const BREW_CASK_API = 'https://formulae.brew.sh/api/cask';
 let updateCache: { at: number; bin: string; view: ClaudeCodeUpdateView } | null = null;
 
 /**
- * Is a newer Claude Code out on your channel? The newest versions come from the npm registry's
- * release tags for @anthropic-ai/claude-code ("latest" and "stable"), the public package Anthropic
- * publishes. Remembered for an hour unless `fresh`.
+ * Is a newer Claude Code out on your channel? Asked where your install gets its updates: Anthropic's own release
+ * address for its installer, the npm registry's tags for npm, Homebrew's cask for Homebrew. `newest` says when
+ * Anthropic has a newer one than that place offers. Remembered for an hour unless `fresh`.
  */
 export async function claudeCodeUpdate(opts: { find?: typeof findClaude; fetchFn?: typeof fetch; fresh?: boolean; retryDelayMs?: number } = {}): Promise<ClaudeCodeUpdateView> {
   const find = opts.find || findClaude;
@@ -428,17 +432,26 @@ export async function claudeCodeUpdate(opts: { find?: typeof findClaude; fetchFn
   const { install, channel, cask } = parseInstall(doctor.out + doctor.err, real);
   const view: ClaudeCodeUpdateView = { current, channel, install, available: false, canUpdate: install !== 'unknown' };
   const fetchFn = opts.fetchFn || fetch;
+  const ahead = (v?: string) => v && view.latest && compareVersions(v, view.latest) > 0 && (view.newest = v);
   // Homebrew's cask often trails npm by a release or more, and brew upgrade can only install what the cask has, so a
   // Homebrew install is only ever offered the cask's version, never npm's.
   if (install === 'homebrew') {
     view.latest = await caskVersion(fetchFn, cask || 'claude-code');
     if (!view.latest) view.error = "Couldn't check for a newer Claude Code: Homebrew didn't answer.";
+    else ahead(await releaseVersion(fetchFn, 'latest'));
   } else {
     try {
-      const r = await fetchFn(NPM_TAGS, { signal: AbortSignal.timeout(10000) });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const tags = (await r.json()) as Record<string, string>;
-      view.latest = tags[channel] || tags.latest;
+      if (install === 'native') {
+        view.latest = await releaseVersion(fetchFn, channel);
+        if (view.latest && channel === 'stable') ahead(await releaseVersion(fetchFn, 'latest'));
+      }
+      if (!view.latest) {
+        const r = await fetchFn(NPM_TAGS, { headers: FRESH, signal: AbortSignal.timeout(10000) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const tags = (await r.json()) as Record<string, string>;
+        view.latest = tags[channel] || tags.latest;
+        if (channel === 'stable') ahead(tags.latest);
+      }
     } catch (e) {
       view.error = "Couldn't check for a newer Claude Code: " + (e as Error).message;
     }
@@ -448,10 +461,21 @@ export async function claudeCodeUpdate(opts: { find?: typeof findClaude; fetchFn
   return view;
 }
 
+/** The version Anthropic's own release address has on a channel, or nothing when it doesn't say. */
+async function releaseVersion(fetchFn: typeof fetch, channel: 'latest' | 'stable'): Promise<string | undefined> {
+  try {
+    const r = await fetchFn(RELEASES + channel, { headers: FRESH, signal: AbortSignal.timeout(10000) });
+    const v = r.ok ? (await r.text()).trim() : '';
+    return /^\d+(\.\d+)+$/.test(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The version Homebrew's cask would install now, from Homebrew's public API (formulae.brew.sh). */
 async function caskVersion(fetchFn: typeof fetch, cask: string): Promise<string | undefined> {
   try {
-    const r = await fetchFn(`${BREW_CASK_API}/${encodeURIComponent(cask)}.json`, { signal: AbortSignal.timeout(10000) });
+    const r = await fetchFn(`${BREW_CASK_API}/${encodeURIComponent(cask)}.json`, { headers: FRESH, signal: AbortSignal.timeout(10000) });
     if (!r.ok) return undefined;
     const v = ((await r.json()) as { version?: unknown }).version;
     return typeof v === 'string' && /^\d+(\.\d+)*$/.test(v) ? v : undefined;
@@ -914,7 +938,7 @@ export class CliEngine implements Engine {
 
   private async once(req: TurnRequest): Promise<TurnResult> {
     const bin = await this.find();
-    if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, Accounts.` };
+    if (!bin) return { error: `Claude Code isn't installed on this ${MAC}. Install it, sign in, then try again. Or switch to your API key in Settings, AI.` };
     const folder = claudeFolder(req);
     const fp = `${this.build} ${slotFingerprint(bin, req, folder)}`;
 

@@ -35,10 +35,8 @@ try {
   // Settings > AI: nothing on this Mac yet.
   await page.keyboard.press('Meta+,'); // Settings ("This Mac" in the sidebar is a label now, and the gear may offer a Claude Code update first)
   const dlg = page.getByRole('dialog', { name: 'Settings' });
-  // Settings' AI tab, Image models (the 5-tab Settings of the redesign).
   await dlg.getByRole('navigation').getByRole('button', { name: 'AI', exact: true }).click();
   await dlg.locator('[data-image-makers]').waitFor();
-  await dlg.getByRole('tab', { name: 'Image models' }).click();
   await shot('1-image-makers-empty');
 
   // Browse: the app's list and Hugging Face.
@@ -76,14 +74,16 @@ try {
   await shot('6-ready');
 
   // Your own server.
-  await dlg.getByRole('button', { name: 'Add a server…' }).first().click();
+  await dlg.getByRole('button', { name: 'Add', exact: true }).click();
   await dlg.getByLabel('Address').fill('http://localhost:8080');
   await dlg.getByLabel('Name').fill('Studio PC');
   await shot('7-add-server');
   await dlg.locator('[data-server-sheet]').getByRole('button', { name: 'Add' }).click();
-  await dlg.getByText('Studio PC').waitFor();
-  await dlg.getByRole('radio', { name: 'Use MiniMax H3-Image by default' }).click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Use MiniMax H3-Image by default"]')?.getAttribute('aria-checked') === 'true');
+  await dlg.locator('b', { hasText: 'Studio PC' }).waitFor();
+  const drawer = dlg.getByRole('combobox', { name: 'Images are made by' });
+  await drawer.selectOption({ label: 'MiniMax H3-Image' });
+  await page.waitForFunction(() => document.querySelector('[aria-label="Images are made by"]')?.value === 'local:h3-image');
+  if ((await api('GET', '/api/image-makers')).default !== 'local:h3-image') throw new Error('the pick is saved');
   await shot('8-defaults');
   await page.keyboard.press('Escape');
   await dlg.waitFor({ state: 'detached' });

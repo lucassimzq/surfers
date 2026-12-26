@@ -306,7 +306,18 @@ describe('Claude Code updates', () => {
   it('offers the newest version on your channel', async () => {
     const fetchFn = (async () => new Response(JSON.stringify({ latest: '10.0.0', stable: '9.9.10' }))) as typeof fetch;
     const u = await claudeCodeUpdate({ find: async () => FAKE, fetchFn, fresh: true });
-    expect(u).toEqual({ current: '9.9.9', latest: '9.9.10', channel: 'stable', install: 'native', available: true, canUpdate: true });
+    expect(u).toEqual({ current: '9.9.9', latest: '9.9.10', newest: '10.0.0', channel: 'stable', install: 'native', available: true, canUpdate: true });
+  });
+
+  it("asks Anthropic's own release address for its installer, with no saved copy on the way", async () => {
+    const seen: [string, string | null][] = [];
+    const fetchFn = (async (u: string, o?: RequestInit) => {
+      seen.push([String(u), new Headers(o?.headers).get('cache-control')]);
+      return new Response(String(u).endsWith('/stable') ? '9.9.11\n' : String(u).endsWith('/latest') ? '10.0.1\n' : JSON.stringify({ stable: '9.9.10', latest: '10.0.0' }));
+    }) as typeof fetch;
+    expect(await claudeCodeUpdate({ find: async () => FAKE, fetchFn, fresh: true })).toMatchObject({ latest: '9.9.11', newest: '10.0.1', available: true });
+    expect(seen.map((s) => s[0])).toEqual(['https://downloads.claude.ai/claude-code-releases/stable', 'https://downloads.claude.ai/claude-code-releases/latest']);
+    expect(seen.every((s) => s[1] === 'no-cache')).toBe(true);
   });
 
   it.skipIf(WIN)("offers a Homebrew install the cask's version, not npm's newer one", async () => {
@@ -317,11 +328,12 @@ describe('Claude Code updates', () => {
     const seen: string[] = [];
     const fetchFn = (async (u: string) => {
       seen.push(String(u));
+      if (String(u).startsWith('https://downloads.claude.ai/')) return new Response('2.1.334');
       return new Response(JSON.stringify(String(u).includes('formulae.brew.sh') ? { version: '2.1.330' } : { stable: '2.1.331', latest: '2.1.334' }));
     }) as unknown as typeof fetch;
     const u = await claudeCodeUpdate({ find: async () => bin, fetchFn, fresh: true });
     expect(seen[0]).toBe('https://formulae.brew.sh/api/cask/claude-code.json');
-    expect(u).toMatchObject({ current: '2.1.330', latest: '2.1.330', install: 'homebrew', channel: 'stable', available: false });
+    expect(u).toMatchObject({ current: '2.1.330', latest: '2.1.330', install: 'homebrew', channel: 'stable', available: false, newest: '2.1.334' });
     // Homebrew's API down: npm's newer version isn't offered, since brew may not have it yet.
     const down = (async (u: string) => (String(u).includes('formulae.brew.sh') ? new Response('', { status: 500 }) : new Response(JSON.stringify({ stable: '2.1.331' })))) as unknown as typeof fetch;
     expect(await claudeCodeUpdate({ find: async () => bin, fetchFn: down, fresh: true })).toMatchObject({ latest: undefined, available: false, error: expect.stringContaining('Homebrew') });

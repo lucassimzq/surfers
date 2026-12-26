@@ -111,7 +111,7 @@ try {
   const took = Date.now() - t0;
   assert.ok(took > 1500, `closed by itself after about 2.5 s (${took} ms)`);
   assert.ok(await settings.isVisible(), 'Settings is still open');
-  await page.waitForFunction(() => /^Connected/.test(document.querySelector('[data-agent-row="codex"] .acct-status')?.textContent || ''), null, { timeout: 5000 });
+  await page.waitForFunction(() => /^sam@example\.com/.test(document.querySelector('[data-agent-row="codex"] .ag-line')?.textContent || ''), null, { timeout: 5000 });
 
   // Error: sign out, then a sign-in that can't start shows why, with Try again.
   await fetch(`http://127.0.0.1:${port}/api/agents/codex/sign-out`, { method: 'POST', headers: { 'x-surfers-token': 'e2e' } });
@@ -188,7 +188,7 @@ try {
   assert.equal(posts - before, 1, 'one sign-in request');
   await shoot('agy-connected');
   await asheet.waitFor({ state: 'detached', timeout: 6000 });
-  assert.match(await page.locator('[data-agent-row="antigravity"]').innerText(), /Connected · your Google AI plan through Antigravity CLI/);
+  assert.match(await page.locator('[data-agent-row="antigravity"]').innerText(), /your Google AI plan through Antigravity CLI/);
   await page.keyboard.press('Escape');
   await settings.waitFor({ state: 'detached' });
 

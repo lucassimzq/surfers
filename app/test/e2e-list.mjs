@@ -57,6 +57,7 @@ export const E2E = {
   'sandbox-screen': { covers: ['ui/computers.tsx', 'ui/pane.tsx', 'ui/screen-watch.ts', 'server/sandbox-network.ts', 'server/sandbox-proxy.ts'], needs: 'sandbox' },
   scale: { covers: ['ui/msg-index.ts', 'ui/state-apply.ts', 'server/store.ts'], alone: true },
   'server-down': { covers: ['ui/api.ts', 'ui/load-failed.tsx'] },
+  settings: { covers: ['ui/settings.tsx', 'ui/set-row.tsx', 'ui/agents.tsx', 'ui/image-makers.tsx', 'ui/devices-settings.tsx', 'ui/usage-settings.tsx', 'ui/app-update.tsx', 'shared/updates.ts', 'server/updates.ts'] },
   setup: { covers: ['ui/setup.tsx', 'shared/setup.ts'] },
   spaces: { covers: ['ui/App.tsx', 'ui/task-list.tsx', 'ui/liquid.ts', 'ui/job.tsx', 'shared/task-sections.ts', 'shared/spaces.ts', 'shared/order.ts'] },
   speed: { covers: ['ui/per-list.ts', 'ui/state-apply.ts'], alone: true },

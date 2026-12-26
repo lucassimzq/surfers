@@ -94,7 +94,7 @@ export function resolveCommitAs(
     const email = gitP.email || github?.email || `${mac.trim().replace(/\s+/g, '.') || 'me'}@localhost`;
     const from = gitP.name && gitP.email ? 'git' : !gitP.email && github ? 'github' : gitP.email ? 'git' : 'mac';
     current = { name, email, from };
-    if (s.use === 'github') warn = 'Sign in to GitHub in Settings, Accounts to use your GitHub private address. Using your git settings until then.';
+    if (s.use === 'github') warn = 'Sign in to GitHub in Settings, Git to use your GitHub private address. Using your git settings until then.';
     else if (from === 'mac') warn = `Git has no email set on this ${MAC}. Type one here, or sign in to GitHub to use your private address.`;
   }
   if (opts.refused && opts.refused.toLowerCase() === current.email.toLowerCase()) {
