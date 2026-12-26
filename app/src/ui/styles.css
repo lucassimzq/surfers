@@ -2176,7 +2176,7 @@ textarea.fm-in { resize: none; line-height: 1.45; min-height: 62px; overflow: hi
 /* Your own API's Add endpoint sheet. */
 .ep-intro { margin: 0; font-size: 13px; color: var(--ink2); }
 .ep-presets { display: flex; flex-wrap: wrap; gap: 6px; }
-.ep-chip { border: 0; border-radius: 999px; padding: 5px 11px; background: var(--raised); color: var(--ink2); font: inherit; font-size: 13px; font-weight: 530; cursor: pointer; }
+.ep-chip { border: 0; border-radius: 999px; padding: 5px 11px; background: var(--raised); color: var(--ink2); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .ep-chip:hover { background: var(--hover); color: var(--ink); }
 .ep-chip[aria-checked='true'] { background: var(--ink); color: var(--on-ink); }
 .ep-seg { flex: 1; margin: 0; background: var(--hover); }
