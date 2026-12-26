@@ -2,14 +2,14 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { backdropRef } from './backdrop';
 import type { AgentId, DevView, FoundMcpView, McpCatalogEntry, McpServer, McpToolRule, McpUseBy, NotifyPrefs, Project } from '../shared/types';
 import { AUTOFIX_TRIES } from '../shared/types';
+import { toolLine, UPDATE_TOOLS } from '../shared/updates';
 import { formatBytes } from '../shared/format';
 import type { Ctx } from './App';
 import { api } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
-import { AccountsSection } from './dialogs';
-import { SavedSwitch } from './saved-switch';
-import { ToolUpdates } from './update-card';
+import { AccountsSection, GitAccounts } from './dialogs';
+import { Cap, Info, PickRow, RowName, SetRow, SwitchRow } from './set-row';
 import { ImageMakersSettings } from './image-makers';
 import { UsageSettings } from './usage-settings';
 import { ComputersSettings } from './computers';
@@ -27,69 +27,51 @@ import { isMac, SHOW_IN_FINDER, vault, MAC } from './platform';
 import { setTheme, themeMode, type ThemeMode } from './theme';
 import { RemoteAccountDetail } from './remote-accounts';
 
-export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
+export type SettingsSection = 'general' | 'accounts' | 'models' | 'usage' | 'git' | 'mcp' | 'computers' | 'routines' | 'storage' | 'devices' | 'developer' | 'about';
 
-type NavTab = 'general' | 'models' | 'usage' | 'mcp' | 'routines' | 'accounts' | 'advanced';
+type NavTab = 'general' | 'accounts' | 'models' | 'usage' | 'git' | 'mcp' | 'computers' | 'routines' | 'storage' | 'developer';
 
-const NAV_TABS: { id: NavTab; label: string; icon: ReactNode }[] = [
-  { id: 'general', label: 'General', icon: <Icon name="sliders" size={16} /> },
-  { id: 'models', label: 'AI', icon: <Icon name="layers" size={16} /> },
-  { id: 'usage', label: 'Usage', icon: <Icon name="chart-column" size={16} /> },
-  { id: 'mcp', label: 'Apps', icon: <Icon name="plug" size={16} /> },
-  { id: 'routines', label: 'Routines', icon: <Icon name="clock" size={16} /> },
-  { id: 'accounts', label: 'Account', icon: <Icon name="person" size={16} /> },
-  { id: 'advanced', label: 'Advanced', icon: <Icon name="settings" size={16} /> },
+/** Named after what's in them, in three quiet groups: you, your crew, this computer. */
+const NAV_TABS: { id: NavTab; label: string; icon: string; gap?: boolean }[] = [
+  { id: 'general', label: 'General', icon: 'sliders' },
+  { id: 'accounts', label: 'Account', icon: 'person' },
+  { id: 'models', label: 'AI', icon: 'layers', gap: true },
+  { id: 'usage', label: 'Usage', icon: 'chart-column' },
+  { id: 'git', label: 'Git', icon: 'git' },
+  { id: 'mcp', label: 'Apps', icon: 'plug' },
+  { id: 'computers', label: 'Computers', icon: 'screen' },
+  { id: 'routines', label: 'Routines', icon: 'clock' },
+  { id: 'storage', label: 'Storage', icon: 'folder', gap: true },
+  { id: 'developer', label: 'Developer', icon: 'code' },
 ];
 
-/** Maps any legacy or deep-linked SettingsSection onto one of the seven sections. About lives under General. */
-function navOf(s: SettingsSection): NavTab {
-  if (s === 'models') return 'models';
-  if (s === 'usage') return 'usage';
-  if (s === 'about' || s === 'general') return 'general';
-  if (s === 'routines') return 'routines';
-  if (s === 'devices' || s === 'accounts') return 'accounts';
-  if (s === 'computers' || s === 'storage' || s === 'developer') return 'advanced';
-  return 'mcp';
-}
+/** The page a link opens. Older names keep working: About is on General, devices are on Account. */
+export const pageOf = (s: SettingsSection): NavTab => (s === 'about' ? 'general' : s === 'devices' ? 'accounts' : s);
 
 export const USE_BY_LABEL: Record<McpUseBy, string> = { all: 'All', tasks: 'Tasks only', lead: 'Chat only' };
 const RULE_LABEL: Record<McpToolRule, string> = { allow: 'Allow', ask: 'Ask', block: 'Block' };
 
-/** Settings: seven sections on the left and a spacious single-column detail view on the right. */
+/** Settings: the pages on the left, one column on the right. Each setting is one row (set-row.tsx). */
 export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: Ctx; section: SettingsSection; onSection: (s: SettingsSection) => void; onClose: () => void; closing?: boolean }) {
   useEscape(!closing, onClose);
-  const activeTab = navOf(section);
   const remote = ctx.remoteAccount || null;
+  const devTools = !remote && !!ctx.acc.devTools;
+  const page = pageOf(section) === 'developer' && !devTools ? 'general' : pageOf(section);
   const hostName = remote?.host?.name || 'your remote computer';
   const remoteOnlyNote = (what: string) => (
-    <div className="group">
-      <div className="grow dv-row">
-        <span className="frow-name dv-text">
-          <b>Managed on {hostName}</b>
-          <span>{what} stay on {hostName} so secrets and local programs never leave that computer.</span>
-        </span>
-      </div>
-    </div>
+    <div className="group"><SetRow title={`Managed on ${hostName}`} help={`${what} never leave that computer.`} /></div>
   );
+  const updates = remote ? 0 : UPDATE_TOOLS.filter((id) => toolLine(id, ctx.snap.updates)?.act === 'update').length;
   return (
     <div ref={backdropRef} className={'backdrop' + (closing ? ' closing' : '')} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog setwin" role="dialog" aria-modal="true" aria-label="Settings">
         <Glide items="button" current="[aria-current]" className="set-nav" role="navigation" aria-label="Settings sections">
           <h1>Settings</h1>
-          {NAV_TABS.map((s) => (
-            <button
-              key={s.id}
-              aria-current={s.id === activeTab ? 'page' : undefined}
-              onClick={() => {
-                if (s.id === 'advanced') {
-                  if (navOf(section) !== 'advanced') onSection('computers');
-                  return;
-                }
-                onSection(s.id === 'general' && section === 'about' ? 'about' : s.id);
-              }}
-            >
-              {s.icon}
-              <span>{s.label}</span>
+          {NAV_TABS.filter((t) => t.id !== 'developer' || devTools).map((t) => (
+            <button key={t.id} className={t.gap ? 'gap' : undefined} aria-current={t.id === page ? 'page' : undefined} onClick={() => onSection(t.id)}>
+              <Icon name={t.icon} size={16} />
+              <span>{t.label}</span>
+              {t.id === 'models' && updates > 0 && <span className="set-count" aria-hidden="true" data-tip={updates === 1 ? '1 update' : `${updates} updates`}>{updates}</span>}
             </button>
           ))}
           <span style={{ flex: 1 }} />
@@ -102,83 +84,9 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
           {ctx.acc.engine === 'fake' && <p className="faint" style={{ margin: '0 10px', fontSize: 13 }}>Running on the fake engine. No agent calls are made.</p>}
         </Glide>
         <div className="set-body">
-          {activeTab === 'general' && (
-            <Page
-              title="General"
-              intro={remote ? `Remote settings for ${remote.label} on ${hostName}.` : 'How Surfers looks, what it tells you about, and this copy of the app.'}
-            >
-              <GeneralSettings ctx={ctx} />
-              {!remote && (
-                <div>
-                  <div className="gcap"><span>About</span></div>
-                  <AboutSettings ctx={ctx} />
-                  <DaemonUpdateNotice ctx={ctx} />
-                </div>
-              )}
-              {!remote && <ToolUpdates ctx={ctx} />}
-            </Page>
-          )}
-          {activeTab === 'models' && (
-            remote ? (
-              <Page title="AI" intro={`Connected AIs on ${hostName}.`}>
-                {remoteOnlyNote('AI sign-ins, API keys and CLI installs')}
-              </Page>
-            ) : (
-              <ImageMakersSettings ctx={ctx} />
-            )
-          )}
-          {activeTab === 'usage' && <UsageSettings ctx={ctx} />}
-          {activeTab === 'mcp' && (
-            remote ? (
-              <Page title="Apps" intro={`Connectors and MCP servers on ${hostName}.`}>
-                {remoteOnlyNote('Connectors, OAuth sign-ins and MCP secrets')}
-              </Page>
-            ) : (
-              <McpSettings ctx={ctx} />
-            )
-          )}
-          {activeTab === 'routines' && (
-            <Page title="Routines" intro="Work that runs on a schedule, without you starting it.">
-              <RoutinesSettings ctx={ctx} />
-            </Page>
-          )}
-          {activeTab === 'advanced' && (
-            <Page
-              title="Advanced"
-              intro={remote ? `Sandboxes and task copies on ${hostName}.` : 'Sandboxes your crew can browse in, and the copies and data kept on this computer.'}
-              subtabs={
-                <div className="set-subtabs" role="tablist" aria-label="Advanced">
-                  <button type="button" role="tab" aria-selected={section !== 'storage' && section !== 'developer'} className={section !== 'storage' && section !== 'developer' ? 'on' : ''} onClick={() => onSection('computers')}>
-                    Sandboxes
-                  </button>
-                  <button type="button" role="tab" aria-selected={section === 'storage'} className={section === 'storage' ? 'on' : ''} onClick={() => onSection('storage')}>
-                    Storage
-                  </button>
-                  {!remote && ctx.acc.devTools && (
-                    <button type="button" role="tab" aria-selected={section === 'developer'} className={section === 'developer' ? 'on' : ''} onClick={() => onSection('developer')}>
-                      Developer
-                    </button>
-                  )}
-                </div>
-              }
-            >
-              {!remote && section === 'developer' && ctx.acc.devTools ? (
-                <DeveloperSettings ctx={ctx} />
-              ) : section === 'storage' ? (
-                <>
-                  {!remote && <YourData ctx={ctx} />}
-                  <CopiesStorage ctx={ctx} />
-                </>
-              ) : (
-                <ComputersSettings ctx={ctx} />
-              )}
-            </Page>
-          )}
-          {activeTab === 'accounts' && (
-            <Page
-              title="Account"
-              intro={remote ? `How ${remote.label} connects to this ${MAC}.` : 'Your Surfers account, paired devices, and connected Git accounts.'}
-            >
+          {page === 'general' && <Page title="General"><GeneralSettings ctx={ctx} /></Page>}
+          {page === 'accounts' && (
+            <Page title="Account">
               {remote ? (
                 <RemoteAccountDetail
                   account={remote}
@@ -192,6 +100,19 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
               )}
             </Page>
           )}
+          {page === 'models' && (remote ? <Page title="AI">{remoteOnlyNote('AI sign-ins and keys')}</Page> : <ImageMakersSettings ctx={ctx} />)}
+          {page === 'usage' && <UsageSettings ctx={ctx} />}
+          {page === 'git' && <Page title="Git"><GitSettings ctx={ctx} /></Page>}
+          {page === 'mcp' && (remote ? <Page title="Apps">{remoteOnlyNote('App sign-ins and secrets')}</Page> : <McpSettings ctx={ctx} />)}
+          {page === 'computers' && <Page title="Computers"><ComputersSettings ctx={ctx} /></Page>}
+          {page === 'routines' && <RoutinesSettings ctx={ctx} />}
+          {page === 'storage' && (
+            <Page title="Storage">
+              <CopiesStorage ctx={ctx} />
+              {!remote && <YourData ctx={ctx} />}
+            </Page>
+          )}
+          {page === 'developer' && <Page title="Developer"><DeveloperSettings ctx={ctx} /></Page>}
           <button className="iconbtn set-close" aria-label="Close settings" onClick={onClose}>
             <Icon name="close" size={16} />
           </button>
@@ -202,44 +123,39 @@ export function Settings({ ctx, section, onSection, onClose, closing }: { ctx: C
 }
 
 const THEMES: { id: ThemeMode; label: string }[] = [
-  { id: 'system', label: 'Match system' },
+  { id: 'system', label: 'System' },
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
 ];
-const NOTIFY: { id: keyof NotifyPrefs; label: string; note: string }[] = [
-  { id: 'needs', label: 'Needs you', note: 'A question or a permission is waiting on you' },
-  { id: 'ready', label: 'Ready', note: 'A task finished and is ready to look at' },
-  { id: 'done', label: 'Replies and Resolved', note: 'A crew member replied, or a task was resolved' },
+const NOTIFY: { id: keyof NotifyPrefs; label: string }[] = [
+  { id: 'needs', label: 'Needs you' },
+  { id: 'ready', label: 'Ready' },
+  { id: 'done', label: 'Replies and resolved tasks' },
 ];
 
-/** Appearance (kept on this computer) and which things notify (kept with the app's settings, so the phone follows). */
+/** Theme (kept on this computer), staying awake, what notifies (the phone follows it) and Surfers' own version. */
 function GeneralSettings({ ctx }: { ctx: Ctx }) {
   const [mode, setMode] = useState<ThemeMode>(themeMode());
   const prefs = ctx.snap.settings?.notify || {};
   const remote = !!ctx.remoteAccount;
+  const set = (b: object) => ctx.run(() => api('PATCH', '/api/settings', b));
   return (
     <>
-      <div>
-        <div className="gcap"><span>Appearance</span></div>
-        <div className="group">
-          <div className="grow">
-            <span className="frow-name">
-              <b>Theme</b>
-              <span>Artifacts and Apps keep following your system</span>
-            </span>
-            <div className="set-seg set-theme" role="radiogroup" aria-label="Theme">
-              {THEMES.map((t) => (
-                <button key={t.id} type="button" role="radio" aria-checked={mode === t.id} aria-selected={mode === t.id} onClick={() => (setTheme(t.id), setMode(t.id))}>
-                  {t.label}
-                </button>
-              ))}
-            </div>
+      <div className="group">
+        <SetRow title="Theme" info="Artifacts and Apps always follow your system.">
+          <div className="set-seg set-theme" role="radiogroup" aria-label="Theme">
+            {THEMES.map((t) => (
+              <button key={t.id} type="button" role="radio" aria-checked={mode === t.id} aria-selected={mode === t.id} onClick={() => (setTheme(t.id), setMode(t.id))}>
+                {t.label}
+              </button>
+            ))}
           </div>
-        </div>
+        </SetRow>
+        {!remote && <SwitchRow title={`Keep this ${MAC} awake while plugged in`} info="So your iPhone and other computers can always reach Surfers." on={!!ctx.snap.settings?.keepAwake} onSet={(v) => set({ keepAwake: v })} />}
       </div>
       {!remote && (
         <div>
-          <div className="gcap"><span>Notifications</span><span>On this computer and your iPhone</span></div>
+          <Cap info="On this computer and your iPhone. To quiet one crew member, right-click it in the sidebar and pick Mute notifications.">Notifications</Cap>
           {/* The switches can be on while the system keeps every notification back: say so, and where to fix it. */}
           {ctx.acc.systemNotifications === 'denied' && (
             <p className="notify-off" role="status" data-notify-off>
@@ -248,67 +164,48 @@ function GeneralSettings({ ctx }: { ctx: Ctx }) {
             </p>
           )}
           <div className="group">
-            {NOTIFY.map((n) => (
-              <label key={n.id} className="grow" style={{ cursor: 'pointer' }}>
-                <span className="frow-name">
-                  <b>{n.label}</b>
-                  <span>{n.note}</span>
-                </span>
-                <SavedSwitch label={n.label} on={prefs[n.id] !== false} onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { notify: { [n.id]: v } }))} />
-              </label>
-            ))}
+            {NOTIFY.map((n) => <SwitchRow key={n.id} title={n.label} on={prefs[n.id] !== false} onSet={(v) => set({ notify: { [n.id]: v } })} />)}
           </div>
-          <p className="set-note faint">To quiet one crew member, right-click it in the sidebar and pick Mute notifications.</p>
         </div>
       )}
       {!remote && (
         <div>
-          <div className="gcap"><span>Stay reachable</span></div>
-          <div className="group">
-            <label className="grow" style={{ cursor: 'pointer' }}>
-              <span className="frow-name">
-                <b>Keep this {MAC} awake while plugged in</b>
-                <span>Prevents sleep on power so your work computer and iPhone can always reach Surfers.</span>
-              </span>
-              <SavedSwitch
-                label={`Keep this ${MAC} awake while plugged in`}
-                on={!!ctx.snap.settings?.keepAwake}
-                onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { keepAwake: v }))}
-              />
-            </label>
-          </div>
+          <Cap>Surfers</Cap>
+          <AboutSettings ctx={ctx} />
+          <DaemonUpdateNotice ctx={ctx} />
         </div>
       )}
+    </>
+  );
+}
+
+/** Your repos' sign-ins, and what crew do with pull requests. */
+function GitSettings({ ctx }: { ctx: Ctx }) {
+  const remote = !!ctx.remoteAccount;
+  return (
+    <>
+      {!remote && <GitAccounts ctx={ctx} />}
       <div>
-        <div className="gcap"><span>Pull requests</span></div>
+        <Cap>Pull requests</Cap>
         <div className="group">
-          <label className="grow" style={{ cursor: 'pointer' }}>
-            <span className="frow-name">
-              <b>Fix failing CI automatically</b>
-              <span>When a check fails on a crew member's pull request, they read the log, fix it and push. Up to {AUTOFIX_TRIES} tries per pull request.</span>
-            </span>
-            <SavedSwitch
-              label="Fix failing CI automatically"
-              on={ctx.snap.settings?.prAutofix !== false}
-              onSet={(v) => ctx.run(() => (remote ? api('PATCH', '/api/settings/pr-autofix', { on: v }) : api('PATCH', '/api/settings', { prAutofix: v })))}
-            />
-          </label>
+          <SwitchRow
+            title="Fix failing checks automatically"
+            info={`The crew member reads the log, fixes it and pushes, up to ${AUTOFIX_TRIES} times. To turn it off for one pull request, open its ⋯ menu.`}
+            on={ctx.snap.settings?.prAutofix !== false}
+            onSet={(v) => ctx.run(() => (remote ? api('PATCH', '/api/settings/pr-autofix', { on: v }) : api('PATCH', '/api/settings', { prAutofix: v })))}
+          />
         </div>
-        <p className="set-note faint">To turn it off for one pull request, open its ⋯ menu in the PR panel.</p>
       </div>
     </>
   );
 }
 
-function Page({ title, intro, subtabs, children }: { title: string; intro?: string; subtabs?: ReactNode; children: ReactNode }) {
+/** right: what belongs beside the title, like Check for updates, on the cards' right edge. */
+export function Page({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
   return (
     <div className="set-detail">
       <div className="set-narrow">
-        <div>
-          <h2 className="set-h">{title}</h2>
-          {intro && <p className="set-intro">{intro}</p>}
-        </div>
-        {subtabs}
+        <div className="set-top"><h2 className="set-h">{title}</h2>{right}</div>
         {children}
       </div>
     </div>
@@ -327,9 +224,10 @@ function FoundBanner({ ctx }: { ctx: Ctx }) {
   return (
     <>
       {!!found?.count && (
-        <div className="mcp-found" data-mcp-found>
-          <span><b>Found {found.count} {found.count === 1 ? 'server' : 'servers'} in your other AI tools</b>{found.tools.map((t) => t.label).join(', ')}</span>
-          <button className="btn small" onClick={() => setOpen(true)}>Import…</button>
+        <div className="group" data-mcp-found>
+          <SetRow title={`${found.count} more found in ${found.tools.map((t) => t.label).join(', ')}`}>
+            <button className="btn small quiet" onClick={() => setOpen(true)}>Import…</button>
+          </SetRow>
         </div>
       )}
       {open && found && <ImportSheet ctx={ctx} found={found} onClose={() => (setOpen(false), load())} />}
@@ -400,13 +298,6 @@ function dotClass(s: McpServer) {
   if (s.signIn?.state === 'waiting') return 'busy';
   if (s.status === 'needs-auth' && s.auth) return 'need';
   return s.status === 'connected' ? 'on' : s.status === 'checking' ? 'busy' : s.status === 'unknown' ? '' : 'bad';
-}
-
-function kindText(s: McpServer) {
-  if (s.kind === 'local') return 'Local';
-  if (s.auth === 'oauth' && s.status === 'connected') return 'Signed in';
-  if (s.auth === 'github' && s.status === 'connected') return 'GitHub account';
-  return 'Remote';
 }
 
 function statusText(s: McpServer) {
@@ -489,48 +380,36 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
       ) : (
         <div className="set-detail" data-mcp-home>
           <div className="set-narrow">
-            <div className="im-title" style={{ paddingRight: 36 }}>
-              <div>
-                <h2 className="set-h">Apps</h2>
-                <p className="set-intro">Apps and MCP servers your crew can use, whichever AI they run on. Turn them on per crew member.</p>
-              </div>
-              <button className="btn small row" style={{ gap: 6 }} onClick={() => setSel('new')} data-add-mcp>
+            <div className="set-top">
+              <h2 className="set-h">Apps</h2>
+              <button className="btn small quiet" onClick={() => setSel('new')} data-add-mcp>
                 <Icon name="plus" size={13} />
                 Add
               </button>
             </div>
-            <FoundBanner ctx={ctx} />
-            <div>
-              <div className="gcap">
-                <span>Connected ({servers.length})</span>
-                <span>Click to configure</span>
-              </div>
-              <div className="group">
-                {servers.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="grow mcp-home-row"
-                    onClick={() => setSel(s.id)}
-                    onContextMenu={onMenu(() => [
-                      ...(s.auth === 'oauth' ? [{ label: 'Sign in again', run: () => setSheet({ entry: s.catalogId ? entryOf(s.catalogId) || null : null, serverId: s.id }) }] : []),
-                      { label: 'Check again', run: () => void ctx.run(() => api('POST', `/api/mcp/${s.id}/check`)) },
-                      '-',
-                      { label: 'Remove…', danger: true, run: () => removeServer(s) },
-                    ])}
-                    data-mcp={s.name}
-                  >
-                    {s.catalogId ? <Mono name={s.name} id={s.catalogId} size="sm" /> : <span className={'cm-dot ' + dotClass(s)} />}
-                    <span className="frow-name set-stack">
-                      <b>{s.name}</b>
-                      <span>{kindText(s) + ' · ' + statusText(s)}</span>
-                    </span>
-                    <span className={'cm-dot ' + dotClass(s)} />
-                    <Icon name="fwd" size={14} className="faint" />
-                  </button>
-                ))}
-              </div>
+            <div className="group">
+              {servers.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="grow mcp-home-row"
+                  onClick={() => setSel(s.id)}
+                  onContextMenu={onMenu(() => [
+                    ...(s.auth === 'oauth' ? [{ label: 'Sign in again', run: () => setSheet({ entry: s.catalogId ? entryOf(s.catalogId) || null : null, serverId: s.id }) }] : []),
+                    { label: 'Check again', run: () => void ctx.run(() => api('POST', `/api/mcp/${s.id}/check`)) },
+                    '-',
+                    { label: 'Remove…', danger: true, run: () => removeServer(s) },
+                  ])}
+                  data-mcp={s.name}
+                >
+                  {s.catalogId ? <Mono name={s.name} id={s.catalogId} size="sm" /> : <span className={'cm-dot ' + dotClass(s)} />}
+                  <RowName title={s.name} />
+                  <span className={'sr-v' + (dotClass(s) === 'need' ? ' sr-warn' : dotClass(s) === 'bad' ? ' bad' : '')}>{statusText(s)}</span>
+                  <Icon name="fwd" size={14} className="faint" />
+                </button>
+              ))}
             </div>
+            <FoundBanner ctx={ctx} />
             <CliBridgeCard />
           </div>
         </div>
@@ -567,15 +446,10 @@ function McpSettings({ ctx }: { ctx: Ctx }) {
 /** Local CLI & MCP bridge card: lets terminal Claude Code, Codex, or Cursor query Surfers crew, memory, and Apps. */
 function CliBridgeCard() {
   const { data: info, error, loading, reload } = useLoaded(() => api<{ cliPath: string; mcpPath: string }>('GET', '/api/cli-bridge'));
-  const cap = (
-    <div className="gcap">
-      <span>{isMac ? 'Terminal' : 'Command line'} &amp; external agents</span>
-      <span>Local bridge</span>
-    </div>
-  );
+  const cap = <Cap>Advanced</Cap>;
   if (!info)
     return error ? (
-      <div style={{ marginTop: 18 }}>
+      <div>
         {cap}
         <LoadFailed what="the CLI and MCP commands" error={error} loading={loading} onRetry={() => void reload()} />
       </div>
@@ -583,27 +457,15 @@ function CliBridgeCard() {
   const cliCmd = `node "${info.cliPath}" status`;
   const mcpCmd = `claude mcp add surfers -- node "${info.mcpPath}"`;
   return (
-    <div style={{ marginTop: 18 }}>
+    <div>
       {cap}
       <div className="group">
-        <div className="grow">
-          <span className="frow-name set-stack">
-            <b>Surfers CLI</b>
-            <span className="mono" style={{ fontSize: 12 }}>{cliCmd}</span>
-          </span>
-          <button type="button" className="btn small quiet" onClick={() => void copyToast(cliCmd, 'CLI command copied')}>
-            Copy
-          </button>
-        </div>
-        <div className="grow">
-          <span className="frow-name set-stack">
-            <b>Connect Claude Code / Codex / Cursor (MCP)</b>
-            <span className="mono" style={{ fontSize: 12 }}>{mcpCmd}</span>
-          </span>
-          <button type="button" className="btn small quiet" onClick={() => void copyToast(mcpCmd, 'MCP command copied')}>
-            Copy
-          </button>
-        </div>
+        <SetRow title={`Surfers in ${isMac ? 'Terminal' : 'PowerShell'}`} info={<span className="mono">{cliCmd}</span>}>
+          <button type="button" className="btn small quiet" onClick={() => void copyToast(cliCmd, 'CLI command copied')}>Copy command</button>
+        </SetRow>
+        <SetRow title="Surfers for Claude Code, Codex and Cursor" info={<>Adds Surfers as an MCP server, so they can ask your crew. <span className="mono">{mcpCmd}</span></>}>
+          <button type="button" className="btn small quiet" onClick={() => void copyToast(mcpCmd, 'MCP command copied')}>Copy command</button>
+        </SetRow>
       </div>
     </div>
   );
@@ -718,7 +580,7 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
       <div className="set-narrow">
         <button type="button" className="set-back" onClick={onBack}>
           <Icon name="back" size={14} />
-          Apps &amp; Tools
+          Apps
         </button>
         <div className="row" style={{ gap: 10, paddingRight: 36 }}>
           {s.catalogId && <Mono name={s.name} id={s.catalogId} />}
@@ -756,14 +618,14 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
           </div>
         )}
         <div>
-          <div className="gcap"><span>Connection</span>{s.kind === 'local' && <span>Runs on this {MAC}</span>}</div>
+          <Cap info={s.kind === 'local' ? `Runs on this ${MAC}. Its secrets are passed to it as environment variables.` : s.auth === 'oauth' ? <>Your sign-in is kept in {vault('the macOS Keychain')}. Agents never see it. Signing out removes it from this {MAC}.</> : undefined}>Connection</Cap>
           <div className="group">
             {s.kind === 'remote' && s.auth ? (
               <>
                 <div className="grow" data-account>
                   <span className="lbl">Account</span>
                   <span style={{ flex: 1, color: 'var(--ink)', fontSize: 14 }}>
-                    {s.auth === 'github' ? 'Your GitHub account from Accounts' : s.status === 'needs-auth' ? 'Not signed in' : 'Signed in · renews on its own'}
+                    {s.auth === 'github' ? 'Your GitHub account' : s.status === 'needs-auth' ? 'Not signed in' : 'Signed in · renews on its own'}
                   </span>
                   {s.auth === 'oauth' && s.status !== 'needs-auth' && (
                     <button
@@ -833,32 +695,14 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
               </button>
             )}
           </div>
-          {s.kind === 'local' && <p className="faint set-note">Secrets are passed to the program as environment variables.</p>}
-          {s.auth === 'oauth' && <p className="faint set-note">Your sign-in is kept in {vault('the macOS Keychain')}. Agents never see it. Signing out removes it from this {MAC}.</p>}
-        </div>
-        <div className="set-two">
-          <div>
-            <div className="gcap"><span>Use by</span></div>
-            <div className="group" style={{ height: 'calc(100% - 25px)' }}>
-              <div className="grow" style={{ flex: 1 }}>
-                <span className="frow-name set-stack"><b style={{ fontWeight: 500 }}>Who can call it</b><span>Tasks only skips the crew member's chat</span></span>
-                <Select label="Use by" value={s.useBy} options={USE_BY_LABEL} small={false} onChange={(useBy) => void patch({ useBy })} />
-              </div>
-            </div>
-          </div>
-          <div>
-            <div className="gcap"><span>New crew members</span></div>
-            <div className="group" style={{ height: 'calc(100% - 25px)' }}>
-              <label className="grow" style={{ flex: 1, cursor: 'pointer' }}>
-                <span className="frow-name set-stack"><b style={{ fontWeight: 500 }}>On by default</b><span>You can still turn it off per project</span></span>
-                <input type="checkbox" className="cm-switch" checked={s.onByDefault} onChange={(e) => void patch({ onByDefault: e.target.checked })} />
-              </label>
-            </div>
-          </div>
+                  </div>
+        <div className="group">
+          <SetRow title="Who can use it" info="Tasks only leaves out the crew member's own chat."><Select label="Use by" value={s.useBy} options={USE_BY_LABEL} onChange={(useBy) => void patch({ useBy })} /></SetRow>
+          <SwitchRow title="On for new crew members" info="You can still turn it off for each one." on={s.onByDefault} onSet={(onByDefault) => patch({ onByDefault })} />
         </div>
         <div>
           <div className="gcap" style={{ alignItems: 'center' }}>
-            <span>Tools</span>
+            <span className="sr-t">Tools{asks > 0 && <Info>Ask: a task stops and waits for your OK each time. A crew member's own chat can't ask, so it can't use these.</Info>}</span>
             <span className="row" style={{ gap: 6 }}>
               New tools <Select label="Rule for new tools" value={s.newTools} options={RULE_LABEL} onChange={(newTools) => void patch({ newTools })} />
             </span>
@@ -886,7 +730,6 @@ function ServerDetail({ ctx, s, saved, onBack, onRemoved, onSignIn }: { ctx: Ctx
               <button className="grow cm-add" style={{ fontSize: 14 }} onClick={() => setAll(true)}>Show all {tools.length} tools</button>
             )}
           </div>
-          {asks > 0 && <p className="faint set-note">Ask: a task stops and waits for your OK each time. A crew member's own chat can't ask, so it can't use these.</p>}
         </div>
         <div className="row" style={{ gap: 8 }}>
           <button className="btn small quiet danger-text" onClick={() => removeServer(s, onRemoved)}>Remove {s.name}…</button>
@@ -1117,28 +960,16 @@ function DeveloperSettings({ ctx }: { ctx: Ctx }) {
     <>
       <div>
         <div className="group">
-          <label className="grow cm-share">
-            <span className="frow-name">
-              <b>Record raw requests</b>
-              <span className="dev-wrap">Saves every request the app sends to Claude and every reply, on this {MAC} only. Turns itself off after 24 hours.{ctx.acc.claude.via === 'claude-code' ? ' Runs on your Claude Code sign-in are not recorded.' : ''}</span>
-            </span>
-            <input type="checkbox" role="switch" className="cm-switch" checked={v.recording} onChange={(e) => patch({ recording: e.target.checked })} />
-          </label>
-          <div className="grow cm-share">
-            <span className="frow-name">
-              <b>Keep recordings for</b>
-              <span>Older ones are deleted on their own.</span>
-            </span>
-            <Select label="Keep recordings for" value={String(v.keepDays)} options={KEEP} onChange={(d) => patch({ keepDays: Number(d) })} />
-          </div>
-          <div className="grow cm-share">
-            <span className="frow-name">
-              <b>Taken out before saving</b>
-              <span className="dev-wrap">Your Claude API key, git sign-ins and the secrets of your MCP servers. File contents and command output are kept as they are.</span>
-            </span>
-          </div>
+          <SwitchRow
+            title="Record raw requests"
+            help="Keeps file contents and command output as they are"
+            warn
+            info={`Saves every request the app sends to Claude and every reply, on this ${MAC} only, and turns itself off after 24 hours. Your Claude API key, git sign-ins and app secrets are taken out first.${ctx.acc.claude.via === 'claude-code' ? ' Runs on your Claude Code sign-in are not recorded.' : ''} Open a recording with the code icon under a reply.`}
+            on={v.recording}
+            onSet={(on) => ctx.run(() => api<DevView>('PATCH', '/api/dev', { recording: on }).then(setV))}
+          />
+          <PickRow title="Keep recordings for" value={String(v.keepDays)} options={Object.entries(KEEP).map(([id, label]) => ({ id, label }))} onPick={(d) => patch({ keepDays: Number(d) })} />
         </div>
-        <p className="set-note faint">Open a recording with the code icon under a reply.</p>
       </div>
       <div>
         <div className="group">
@@ -1198,16 +1029,14 @@ function YourData({ ctx }: { ctx: Ctx }) {
     });
   return (
     <div data-your-data>
-      <div className="gcap"><span>Your data</span></div>
+      <Cap>Your data</Cap>
       <div className="group">
-        <div className="grow">
-          <span className="frow-name"><b>Export everything</b><span>Chats, memory, tasks and App data as one JSON file. It works whichever AI you move to.</span></span>
-          <button className="btn small" disabled={exporting} aria-busy={exporting || undefined} onClick={() => void exportAll()}>{exporting ? 'Exporting…' : 'Export'}</button>
-        </div>
-        <div className="grow">
-          <span className="frow-name"><b>Delete everything</b><span>Removes your whole crew from this {MAC}. Your folders and branches stay.</span></span>
+        <SetRow title="Export everything" info="Chats, memory, tasks and App data as one JSON file. It works whichever AI you move to.">
+          <button className="btn small quiet" disabled={exporting} aria-busy={exporting || undefined} onClick={() => void exportAll()}>{exporting ? 'Exporting…' : 'Export'}</button>
+        </SetRow>
+        <SetRow title="Delete everything" help="Removes your whole crew. Your folders and branches stay.">
           <button className="btn small quiet danger-text" disabled={n === 0} onClick={deleteAll}>Delete…</button>
-        </div>
+        </SetRow>
       </div>
     </div>
   );

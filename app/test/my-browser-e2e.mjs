@@ -65,13 +65,13 @@ try {
 
     // 1. Settings → Computers: the experimental switch.
     await page.keyboard.press('Meta+,');
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Advanced' }).click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Computers' }).click();
     await page.locator('[data-my-browser]').waitFor();
     if (scheme === 'light') {
       assert.equal(await page.locator('[data-my-browser] [data-computer="My browser"]').count(), 0, 'no My browser row while off');
       await page.locator('[data-my-browser]').scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(shots, '1-switch-off.png') });
-      await page.getByLabel('My browser').click();
+      await page.getByRole('checkbox', { name: 'Let crew use a browser' }).click();
     }
     await page.locator('[data-my-browser] [data-computer="My browser"]').waitFor();
     // 2. On: the row, then the crew member's allowed sites.

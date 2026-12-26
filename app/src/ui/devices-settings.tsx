@@ -1,5 +1,5 @@
 /**
- * Your Surfers account (Settings, Accounts, "Your Surfers account") and the devices on it (Settings, Devices).
+ * Your Surfers account and the devices on it (Settings, Account).
  * Your iPhone signs in with the same account and reaches this Mac from anywhere, through the relay. Signing in itself
  * (the welcome, the sheet, allowing a new device) lives in sign-in.tsx.
  */
@@ -9,22 +9,18 @@ import { localApi as api } from './api';
 import { confirmFirst, toast, toastError } from './menu';
 import { RemoteAccountsSection } from './remote-accounts';
 import { APPLE, CountsList, GOOGLE, MAIL, METHOD_NAME, joinLine, openSignIn, reviewDevice, useRelay } from './sign-in';
+import { Cap, SetRow } from './set-row';
 import { Icon, when } from './ui';
 import { Foam } from './surf';
 import { MAC } from './platform';
 import { getsIn } from '../shared/join-wait';
 
-/**
- * Settings, Accounts: the "Your Surfers account" group, above Git accounts. Who you are, how you sign in and Sign out,
- * then what Surfers counts and Delete account.
- */
+/** Settings, Account: who you are and Sign out, the ways to sign in, your devices, other accounts, then what Surfers counts and Delete account. */
 export function YourAccount({ ctx }: { ctx: Ctx }) {
   const [v, setV, error, refresh] = useRelay();
-  const cap = <div className="gcap"><span>Your Surfers account</span></div>;
   if (!v) {
     return (
       <div>
-        {cap}
         {error ? (
           <div className="group" role="alert">
             <div className="grow">
@@ -42,8 +38,7 @@ export function YourAccount({ ctx }: { ctx: Ctx }) {
   const name = v.account?.name || v.account?.email || 'Your account';
   const sub = v.account?.name ? v.account.email : '';
   return (
-    <div>
-      {cap}
+    <>
       <div className="group">
         {v.signingIn ? (
           <div className="grow dv-row" data-account-state="signing-in">
@@ -75,23 +70,15 @@ export function YourAccount({ ctx }: { ctx: Ctx }) {
         )}
       </div>
       {v.signedIn && <WaysToSignIn ctx={ctx} v={v} setV={setV} />}
+      {v.signedIn && <Devices v={v} setV={setV} />}
       <RemoteAccountsSection onOpenAccount={ctx.switchAccount ? (id) => ctx.switchAccount!(id) : undefined} />
       {v.signedIn && (
-        <div className="group" style={{ marginTop: 22 }}>
-          <div className="grow dv-row">
-            <span className="frow-name dv-text">
-              <b>What Surfers counts</b>
-              <CountsList />
-            </span>
-          </div>
+        <div className="group">
+          <SetRow title="What Surfers counts" info={<CountsList />} />
+          <SetRow title="Delete account"><button className="btn small quiet danger-text" onClick={() => deleteAccount(v, setV)}>Delete…</button></SetRow>
         </div>
       )}
-      {v.signedIn && (
-        <p className="faint set-note">
-          <button className="linkbtn inline au-red" onClick={() => deleteAccount(v, setV)}>Delete account…</button>
-        </p>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -109,8 +96,8 @@ function WaysToSignIn({ ctx, v, setV }: { ctx: Ctx; v: RelayView; setV: (v: Rela
   const shown = (['email', 'google', 'apple'] as const).filter((m) => m === 'email' || offered(m));
   const removable = (l: RelayLogin) => logins.length > 1 && !logins.some((o) => o !== l && o.email && o.email === l.email);
   return (
-    <div style={{ marginTop: 22 }} data-ways-to-sign-in>
-      <div className="gcap"><span>Ways to sign in</span><span>Use any of these on a new computer or iPhone</span></div>
+    <div data-ways-to-sign-in>
+      <Cap info="Use any of these on a new computer or iPhone. They all open this one account, with the same devices.">Ways to sign in</Cap>
       <div className="group">
         {shown.map((method) => {
           const login = logins.find((l) => l.method === method);
@@ -156,7 +143,6 @@ function WaysToSignIn({ ctx, v, setV }: { ctx: Ctx; v: RelayView; setV: (v: Rela
           );
         })}
       </div>
-      <p className="faint set-note">Linked ways in are one account: the same devices and the same iPhone.</p>
     </div>
   );
 }
@@ -171,48 +157,11 @@ function unlink(method: RelayMethod, done: (v: RelayView) => void) {
   });
 }
 
-/** Settings, Devices: every device on your account, with Remove. Signing in lives in Accounts. */
-export function DevicesSettings({ ctx, inline }: { ctx: Ctx; inline?: boolean }) {
-  const [v, setV, error, refresh] = useRelay();
-  if (!v) {
-    if (inline) return null;
-    if (error) {
-      return (
-        <div className="group" role="alert">
-          <div className="grow">
-            <span className="frow-name dv-text"><b>Couldn't load devices</b><span>{error}</span></span>
-            <button className="btn small quiet" onClick={() => void refresh()}>Retry</button>
-          </div>
-        </div>
-      );
-    }
-    return <Foam />;
-  }
-
-  if (!v.signedIn) {
-    if (inline) return null;
-    return (
-      <div className="dv-empty" data-devices="signed-out">
-        <b className="dv-big">Use your iPhone with this {MAC}</b>
-        <p className="muted">Sign in under Accounts first. Then sign in on your iPhone with the same account, and allow it here.</p>
-        <button className="btn small" onClick={() => ctx.openSettings('accounts')}>Go to Accounts</button>
-      </div>
-    );
-  }
-
+/** Every device on your account, with Remove; one asking to join has Review. */
+function Devices({ v, setV }: { v: RelayView; setV: (v: RelayView) => void }) {
   return (
     <div data-devices="signed-in">
-      {v.problem && (
-        <div className="group" style={{ marginBottom: 20 }}>
-          <div className="grow" role="alert">
-            <span className="frow-name dv-text"><b>Not connected</b><span>{v.problem}</span></span>
-            <button className="btn small quiet" onClick={() => void ctx.run(() => api<RelayView>('POST', '/api/relay/reconnect').then(setV))}>Try again</button>
-          </div>
-        </div>
-      )}
-      <div className="gcap">
-        <span>On your account</span>
-      </div>
+      <Cap>Devices</Cap>
       <div className="group">
         {v.devices.map((d) => (
           <div key={d.id} className="grow dv-row" data-device={d.name}>
@@ -235,10 +184,6 @@ export function DevicesSettings({ ctx, inline }: { ctx: Ctx; inline?: boolean })
           </div>
         )}
       </div>
-      <p className="faint set-note">
-        Signed in as {v.account?.email || v.account?.name || 'your account'}. Change it in{' '}
-        <button className="linkbtn inline" onClick={() => ctx.openSettings('accounts')}>Accounts</button>.
-      </p>
     </div>
   );
 }

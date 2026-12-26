@@ -5,15 +5,18 @@ import { api, isUnreachable } from './api';
 import { useEscape } from './escape';
 import { Icon } from './ui';
 import { confirmFirst, onMenu, openMenuUnder, type MenuItem } from './menu';
-import { MainAgentsSection, connectAgent } from './agents';
+import { MainAgentsSection, useAgents } from './agents';
+import { AGENTS, type AgentId } from '../shared/types';
+import { autoTools } from '../shared/updates';
+import { Cap, PickRow, RowName, SetRow, SwitchRow, ago } from './set-row';
+import { useNow } from './usage';
 import { Foam } from './surf';
 import { SHOW_IN_FINDER, MAC } from './platform';
 
 /**
- * Settings > AI. Models agents can use, by kind; images is the first kind:
- * who draws when an agent calls make_image. OpenAI, models installed on
- * this Mac (with a browser to find them), and your own servers. One is the Default; a project
- * can pick another in its settings.
+ * Settings, AI: each AI with its account and version (agents.tsx), what new crew and images use, and image models:
+ * ones installed on this Mac (with a browser to find them) and your own servers. A crew member can pick another image
+ * maker in its settings.
  */
 
 export const gb = (b: number) => {
@@ -70,9 +73,48 @@ function useMakers() {
   return { view, setView, load, error };
 }
 
+/** When the AI tools were last checked, and Check for updates for all of them. Looks by itself when that's a while ago. */
+function CheckAll({ ctx }: { ctx: Ctx }) {
+  const now = useNow();
+  const u = ctx.snap.updates;
+  const checking = !!u?.checking?.length;
+  const check = () => ctx.run(() => api('POST', '/api/updates/check'));
+  useEffect(() => {
+    if (Date.now() - (u?.checkedAt || 0) > 10 * 60_000) void api('POST', '/api/updates/check').catch(() => undefined);
+  }, []);
+  return (
+    <>
+      <span className="faint set-when" role="status">{checking ? 'Checking…' : u?.checkedAt ? `Checked ${ago(u.checkedAt, now)}` : ''}</span>
+      <button type="button" className="btn small quiet" disabled={checking} onClick={() => void check()} data-check-updates>Check for updates</button>
+    </>
+  );
+}
+
+/** What new crew start with, who draws, and whether the tools update by themselves. */
+function AiDefaults({ ctx, makers, onMaker }: { ctx: Ctx; makers: ImageMakersView; onMaker: (id: string) => void }) {
+  const { view, setView } = useAgents();
+  const ready = view?.agents.filter((a) => a.ready) || [];
+  // The one saved stays in the list while it's signed out, so opening this page never looks like a change.
+  const ids = [...new Set<AgentId>([...ready.map((a) => a.id), ...(view ? [view.default] : [])])];
+  const drawers = makers.makers.filter((m) => m.ready);
+  const maker = makers.default || drawers[0]?.id;
+  const known = drawers.some((m) => m.id === maker) ? drawers : [...drawers, ...makers.makers.filter((m) => m.id === maker)];
+  return (
+    <div>
+      <Cap>Defaults</Cap>
+      <div className="group">
+        {view && <PickRow title="New crew members use" value={view.default} options={ids.map((id) => ({ id, label: AGENTS[id].label }))} onPick={(agent) => void ctx.run(async () => setView(await api('POST', '/api/agents/default', { agent })))} />}
+        {ctx.acc.images && (known.length
+          ? <PickRow title="Images are made by" info="Any crew member can pick another in its settings. OpenAI uses your ChatGPT connection." value={maker!} options={known.map((m) => ({ id: m.id, label: m.name }))} onPick={onMaker} />
+          : <SetRow title="Images are made by" info="Connect ChatGPT, or add an image model below."><span className="sr-v">Nothing yet</span></SetRow>)}
+        <SwitchRow title="Update automatically" info="When nothing is running on that AI, at most once a day. You see one line about what changed." on={autoTools(ctx.snap.settings)} onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { toolUpdates: v }))} />
+      </div>
+    </div>
+  );
+}
+
 export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
   const { view, setView, load, error } = useMakers();
-  const [tab, setTab] = useState<'ai' | 'images'>('ai');
   const [page, setPage] = useState<'list' | 'browse'>('list');
   const [install, setInstall] = useState<LocalModelView | null>(null);
   const [addServer, setAddServer] = useState(false);
@@ -84,24 +126,13 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
     wasBusy.current = busy;
   }, [view]);
 
-  const selectTab = (next: 'ai' | 'images') => setTab(next);
-  const subtabs = ctx.acc.images ? (
-    <div className="set-subtabs" role="tablist" aria-label="Connected AIs and image models">
-      <button type="button" role="tab" aria-selected={tab === 'ai'} className={tab === 'ai' ? 'on' : ''} onClick={() => selectTab('ai')} data-settings-tab="ai">
-        Connected AIs
-      </button>
-      <button type="button" role="tab" aria-selected={tab === 'images'} className={tab === 'images' ? 'on' : ''} onClick={() => selectTab('images')} data-settings-tab="images">
-        Image models
-      </button>
-    </div>
-  ) : null;
+  const top = <div className="set-top"><h2 className="set-h">AI</h2><CheckAll ctx={ctx} /></div>;
 
   if (!view) {
     return (
       <div className="set-detail">
         <div className="set-narrow">
-          <h2 className="set-h">AI</h2>
-          {subtabs}
+          {top}
           {error ? (
             <div className="set-load-err" role="alert" data-makers-error>
               <p className="au-err">{error}</p>
@@ -156,77 +187,35 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
     );
 
   const setDefault = (id: string) => act(() => api('PATCH', '/api/image-makers', { default: id }));
-  const def = view.default || view.makers.find((m) => m.ready)?.id;
-  const radio = (id: string, ready: boolean, name: string) => (
-    <button className="im-radio" role="radio" aria-checked={def === id} aria-label={`Use ${name} by default`} disabled={!ready} title={ready ? 'Default' : 'Not ready yet'} onClick={() => void setDefault(id)}>
-      <span className="cm-radio" />
-    </button>
-  );
-  const openai = view.makers.find((m) => m.id === 'openai');
   const local = view.local.filter((m) => m.state !== 'none');
 
   return (
     <div className="set-detail" data-image-makers>
       <div className="set-narrow">
-        <div className="im-title">
+        {top}
+        <MainAgentsSection ctx={ctx} />
+        <AiDefaults ctx={ctx} makers={view} onMaker={(id) => void setDefault(id)} />
+        {ctx.acc.images && (
           <div>
-            <h2 className="set-h">AI</h2>
-            <p className="set-intro">Connect your AIs and pick their default models. How much each one has used is under Usage.</p>
-          </div>
-          {ctx.acc.images && tab === 'images' && !view.localUnsupported && (
-            <button className="btn small" onClick={() => setPage('browse')} data-browse>Browse models…</button>
-          )}
-        </div>
-        {subtabs}
-        {tab === 'ai' && <MainAgentsSection ctx={ctx} />}
-        {ctx.acc.images && tab === 'images' && (
-        <section className="im-kind" aria-label="Images">
-        <p>Crew ask for an image and the one marked Default draws it. Any crew member can pick another in its settings.</p>
-        {openai && (
-          <div>
-            <div className="gcap"><span>Online</span><span>Default</span></div>
-            <div className="group" role="radiogroup" aria-label="Online image makers">
-              <div className="grow">
-                <span className="frow-name"><b>OpenAI</b><span>{openai.detail}</span></span>
-                <button className="btn small quiet" onClick={() => connectAgent('codex')} title="Images use your ChatGPT connection">{openai.ready ? 'Change' : 'Set up'}</button>
-                {radio('openai', openai.ready, 'OpenAI')}
-              </div>
+            <Cap>Image models</Cap>
+            <div className="group">
+              <SetRow title={`On this ${MAC}`} info={view.localUnsupported || `${gb(view.mac.freeBytes)} free`}>
+                {view.localUnsupported ? <span className="sr-v">Not available</span> : <button className="btn small quiet" onClick={() => setPage('browse')} data-browse>Browse</button>}
+              </SetRow>
+              {local.map((m) => <LocalRow key={m.id} m={m} act={act} onResume={() => setInstall(m)} />)}
+              <SetRow title="Your own server" info="Anything that answers OpenAI's images API.">
+                <button className="btn small quiet" onClick={() => setAddServer(true)}>Add</button>
+              </SetRow>
+              {view.servers.map((s) => (
+                <div className="grow" key={s.id} onContextMenu={onMenu(() => [{ label: 'Remove…', danger: true, run: () => removeServer(s.id, s.name) }])}>
+                  <RowName title={s.name} help={`${s.url}${s.model ? ` · ${s.model}` : ''}`} />
+                  <button className="iconbtn" aria-label={`More for ${s.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, [{ label: 'Remove…', danger: true, run: () => removeServer(s.id, s.name) }])}>
+                    <Icon name="more" size={15} />
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
-        )}
-        <div>
-          <div className="gcap"><span>On this {MAC}</span><span>{gb(view.mac.freeBytes)} free</span></div>
-          <div className="group" role="radiogroup" aria-label={`Image models on this ${MAC}`}>
-            {local.map((m) => (
-              <LocalRow key={m.id} m={m} radio={radio('local:' + m.id, m.state === 'ready', m.name)} act={act} onResume={() => setInstall(m)} />
-            ))}
-            {!local.length && (
-              <div className="grow" data-local-none>
-                <span className="frow-name"><span>{view.localUnsupported || `No image models on this ${MAC} yet`}</span></span>
-                {!view.localUnsupported && <button className="btn small quiet" onClick={() => setPage('browse')}>Browse…</button>}
-              </div>
-            )}
-          </div>
-        </div>
-        <div>
-          <div className="gcap"><span>Your servers</span></div>
-          <div className="group" role="radiogroup" aria-label="Your image servers">
-            {view.servers.map((s) => (
-              <div className="grow" key={s.id} onContextMenu={onMenu(() => [{ label: 'Remove…', danger: true, run: () => removeServer(s.id, s.name) }])}>
-                <span className="frow-name"><b>{s.name}</b><span>{s.url}{s.model ? ` · ${s.model}` : ''}</span></span>
-                <button className="iconbtn" aria-label={`More for ${s.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, [{ label: 'Remove…', danger: true, run: () => removeServer(s.id, s.name) }])}>
-                  <Icon name="more" size={15} />
-                </button>
-                {radio('server:' + s.id, true, s.name)}
-              </div>
-            ))}
-            <div className="grow">
-              <span className="frow-name"><span>Anything that answers OpenAI's images API</span></span>
-              <button className="btn small quiet" onClick={() => setAddServer(true)}>Add a server…</button>
-            </div>
-          </div>
-        </div>
-        </section>
         )}
       </div>
       {sheets}
@@ -245,7 +234,7 @@ export function ImageMakersSettings({ ctx }: { ctx: Ctx }) {
 }
 
 /** A model on this Mac: installing (steps and a bar), stopped, failed, or ready. */
-function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.Element; act: (fn: () => Promise<ImageMakersView>) => Promise<boolean>; onResume: () => void }) {
+function LocalRow({ m, act, onResume }: { m: LocalModelView; act: (fn: () => Promise<ImageMakersView>) => Promise<boolean>; onResume: () => void }) {
   const [testing, setTesting] = useState(false);
   const eta = useEta(m.state === 'installing' && m.step === 'weights' ? m.done : undefined, m.total);
   const variant = m.variants.find((v) => v.id === m.variant);
@@ -257,8 +246,13 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
       run: () => act(() => api('DELETE', `/api/image-models/${m.id}`)),
       done: `${m.name} deleted`,
     });
+  const test = async () => {
+    setTesting(true);
+    await act(() => api('POST', `/api/image-models/${m.id}/test`));
+    setTesting(false);
+  };
   const menu = (): MenuItem[] =>
-    [{ label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Delete…', danger: true, run: remove }];
+    [...(m.state === 'ready' ? [{ label: 'Make a test image', run: () => void test() }] : []), { label: SHOW_IN_FINDER, run: () => void api('POST', `/api/image-models/${m.id}/reveal`) }, '-', { label: 'Delete…', danger: true, run: remove }];
 
   if (m.state === 'installing') {
     const at = STEPS.findIndex((s) => s.id === m.step);
@@ -295,7 +289,6 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
         </span>
         <button className="btn small" onClick={onResume}>{m.state === 'failed' ? 'Try again' : 'Resume'}</button>
         <button className="iconbtn" aria-label={`More for ${m.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu())}><Icon name="more" size={15} /></button>
-        {radio}
       </div>
     );
   return (
@@ -304,19 +297,7 @@ function LocalRow({ m, radio, act, onResume }: { m: LocalModelView; radio: JSX.E
         <b>{m.name}</b>
         <span className={testing ? '' : 'im-ok'}>{testing ? 'Making a test image…' : `Ready${variant ? ` · ${variant.name}` : ''}${m.testSeconds !== undefined ? ` · test image took ${m.testSeconds} s` : ''}`}</span>
       </span>
-      <button
-        className="btn small quiet"
-        disabled={testing}
-        onClick={async () => {
-          setTesting(true);
-          await act(() => api('POST', `/api/image-models/${m.id}/test`));
-          setTesting(false);
-        }}
-      >
-        Make a test image
-      </button>
       <button className="iconbtn" aria-label={`More for ${m.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu())}><Icon name="more" size={15} /></button>
-      {radio}
     </div>
   );
 }

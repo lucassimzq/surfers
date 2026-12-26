@@ -109,7 +109,7 @@ describe('images through Codex (ChatGPT plan)', () => {
     fakeCodex({ signedIn: false });
     const ai = new OpenAIImages(path.join(tmp, 'data'), new FileSecrets(tmp));
     expect((await ai.view()).via).toBe('none');
-    await expect(ai.make({ prompt: 'x' })).rejects.toThrow(/Settings, Accounts/);
+    await expect(ai.make({ prompt: 'x' })).rejects.toThrow(/Settings, AI/);
   });
 });
 

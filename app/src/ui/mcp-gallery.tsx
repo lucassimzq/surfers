@@ -100,10 +100,7 @@ export function Gallery({ ctx, onPick, onOwn, onGoogleClient, onBack }: { ctx: C
             Apps
           </button>
         )}
-        <div style={{ paddingRight: 36 }}>
-          <h2 className="set-h">Add an app or server</h2>
-          <p className="set-intro" style={{ marginTop: 6 }}>Official MCP servers, each run by its own company. Sign in once and any crew member can use it.</p>
-        </div>
+        <div className="set-top"><h2 className="set-h">Add an app</h2></div>
         <label className="set-search" style={{ marginBottom: 0 }}>
           <Icon name="search" size={14} />
           <input autoFocus placeholder="Search Notion, Linear, Gmail…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search servers" />
@@ -244,9 +241,9 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
         </div>
         <p>
           {needGitHub
-            ? 'This uses the GitHub account from Accounts. Sign in to GitHub there first.'
+            ? 'This uses your GitHub account. Sign in to GitHub first.'
             : github
-              ? 'Uses the GitHub account you signed in with under Accounts. Nothing opens.'
+              ? 'Uses the GitHub account you already signed in with. Nothing opens.'
               : site
                 ? `Pick the site your ${name} account is on, the address you see when you log in. Your browser opens it to approve.`
                 : `Your browser opens ${host}. Choose what agents may see, approve, and come back here.`}
@@ -275,7 +272,7 @@ export function ConnectSheet({ ctx, entry, serverId, onClose, onDone }: { ctx: C
         <div className="mcp-sheet-foot">
           <button className="btn small quiet" onClick={onClose}>Cancel</button>
           {needGitHub ? (
-            <button className="btn small" onClick={() => (onClose(), ctx.openSettings('accounts'))}>Open Account</button>
+            <button className="btn small" onClick={() => (onClose(), ctx.openSettings('git'))}>Open Git settings</button>
           ) : (
             <button className="btn small" autoFocus disabled={busy} aria-busy={busy || undefined} onClick={() => void go()} data-connect>
               {busy && <span className="btn-spin" aria-hidden="true" />}
@@ -518,7 +515,7 @@ export function GoogleSetup({ ctx, entry, onBack, onSignIn }: { ctx: Ctx; entry:
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
           {relay
             ? <>Surfers signs you in to Google with its own client, so you don't need this. Use your own Google Cloud client only if your company requires it. Once saved, Gmail, Calendar and Drive sign in with it.</>
-            : <>Sign in to Surfers in Settings › Accounts and Google connects with one click. Or set up your own Google Cloud client once; the same client works for Gmail, Calendar and Drive after you turn on their APIs.</>}
+            : <>Sign in to Surfers in Settings, Account and Google connects with one click. Or set up your own Google Cloud client once; the same client works for Gmail, Calendar and Drive after you turn on their APIs.</>}
         </p>
         <div>
           <div className="gcap"><span>Steps</span><button className="linkbtn" style={{ fontSize: 13, color: 'var(--ink3)', fontWeight: 400 }} onClick={() => openLink('https://developers.google.com/workspace/guides/configure-mcp-servers')}>Google's guide</button></div>

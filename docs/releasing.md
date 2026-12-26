@@ -66,7 +66,7 @@ gh pr checkout 151 && make ios-check
    signs the update archive, tags `v0.2.0` and makes a **draft** release with the `.dmg`, the `.app.tar.gz`,
    `latest.json` and `SHA256SUMS.txt`. Notes come from `docs/releases/<version>.md`, or from the merged
    pull requests when there is none.
-4. Open the draft, read the notes, press **Publish**. Installed apps see it within 6 hours (or at once with Check
+4. Open the draft, read the notes, press **Publish**. Installed apps see it within an hour (or at once with Check
    now), the download links serve the new installers, and **Sandbox image** pushes `surfers-node` `:0.2.0` and `:latest`.
 
 Every release also carries `Surfers-mac.dmg` and `Surfers-windows-setup.exe`, copies under names that never change,

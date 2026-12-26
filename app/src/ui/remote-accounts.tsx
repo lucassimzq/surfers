@@ -3,6 +3,7 @@
  * switch between local and remote accounts in the sidebar (⌃⌘1 / ⌃⌘2), see connection status, and manage
  * remote accounts in Settings. Nothing personal is stored on disk here; all work runs on the remote host computer.
  */
+import { Cap, RowName } from './set-row';
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { RelayView, RemoteAccountView } from '../shared/types';
 import { resolveRemoteStatus, type RemoteLoadError, type RemoteStatus } from '../shared/remote-status';
@@ -664,11 +665,8 @@ export function RemoteAccountsSection({ onOpenAccount }: { onOpenAccount?: (id: 
     });
   };
   return (
-    <div style={{ marginTop: 22 }} data-remote-accounts-settings>
-      <div className="gcap">
-        <span>Other accounts on this {MAC}</span>
-        <span>Runs on your other computer</span>
-      </div>
+    <div data-remote-accounts-settings>
+      <Cap info="Opens the Surfers on your other computer. Its chats, files and AI usage stay there.">Other accounts on this {MAC}</Cap>
       <div className="group">
         {accounts.map((a) => {
           const online = !!a.host?.online && !a.waiting && !a.refused && !a.host?.tooOld;
@@ -697,13 +695,10 @@ export function RemoteAccountsSection({ onOpenAccount }: { onOpenAccount?: (id: 
             </div>
           );
         })}
-        <div className="grow dv-row">
-          <span className="frow-name dv-text">
-            <b>{accounts.length ? 'Connect another account' : 'Use your Personal account here'}</b>
-            <span>Sign in with email + 6-digit code. Chats, files and AI usage stay on your other computer.</span>
-          </span>
-          <button type="button" className="btn small" onClick={openAddRemoteAccount} data-add-remote-btn>Add remote account</button>
-        </div>
+        <button type="button" className="grow" onClick={openAddRemoteAccount} data-add-remote-btn>
+          <span className="sr-lead"><Icon name="plus" size={16} /></span>
+          <RowName title="Add remote account" />
+        </button>
       </div>
     </div>
   );
@@ -766,7 +761,7 @@ export function RemoteAccountDetail({
           <button type="button" className="btn small quiet" onClick={disconnect}>Disconnect</button>
         </div>
         <div className="grow">
-          <span className="frow-name"><b>Label in switcher</b><span>How this account appears on this {MAC}</span></span>
+          <RowName title="Name in the switcher" />
           <input
             type="text"
             className="ra-inline-in"
@@ -778,10 +773,7 @@ export function RemoteAccountDetail({
           />
         </div>
         <label className="grow" style={{ cursor: 'pointer' }}>
-          <span className="frow-name">
-            <b>Mute desktop notifications on this {MAC}</b>
-            <span>Keep only a quiet dot in the switcher so personal alerts never pop up here</span>
-          </span>
+          <RowName title={`Mute its notifications on this ${MAC}`} />
           <input
             type="checkbox"
             className="cm-switch"

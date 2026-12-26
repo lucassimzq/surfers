@@ -8,6 +8,8 @@ import { useEscape } from './escape';
 import { confirmFirst, copyText, onMenu, openMenuUnder, toast, toastError, type MenuItem } from './menu';
 import { installPlans, installShell, type InstallPlan } from '../shared/install-plan';
 import { InstallBar, InstallWait } from './install-bar';
+import { toolLine } from '../shared/updates';
+import { Info } from './set-row';
 import { EffortSlider, Icon, effortLabel } from './ui';
 import { DONE_MS, PLAN_RISK, busyLabel, canStart, connectStage, doneLine, planRiskSeenKey, waitLine } from './connect-stage';
 import { ANTIGRAVITY_LOGO, CLAUDE_LOGO, GEMINI_LOGO, GEMINI_WASHES, GROK_LOGO, OPENAI_LOGO } from './agent-logos';
@@ -302,16 +304,16 @@ export function AgentMark({ id, big }: { id: AgentId; big?: boolean }) {
   );
 }
 
-/** Settings > AI: one row per agent, its status, how to connect it, and the dot for the default. */
+/** Settings, AI: one row per AI with its account, its program's version and any update, and Add another AI. */
 export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
   const { view, setView, load, error } = useAgents();
-  const [adding, setAdding] = useState(false);
+  // One that isn't connected can still have an update waiting: then its row shows.
+  const [adding, setAdding] = useState<boolean | null>(null);
   if (!view) {
     if (error) {
       const msg = /\bENOEXEC\b/.test(error) ? "A program file couldn't be started (it may be incomplete from an update). Try again or reinstall Claude Code." : error;
       return (
         <section className="im-kind" aria-label="Your AI" data-main-agents>
-          <h3>Your AI</h3>
           <div className="group" role="alert">
             <div className="grow">
               <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}><b>Couldn't load agents</b><span>{msg}</span></span>
@@ -323,40 +325,62 @@ export function MainAgentsSection({ ctx }: { ctx: Ctx }) {
     }
     return (
       <section className="im-kind" aria-label="Your AI" data-main-agents>
-        <h3>Your AI</h3>
         <Foam />
       </section>
     );
   }
   const act = (fn: () => Promise<AgentsView>) => ctx.run(async () => setView(await fn()));
-  const setDefault = (id: AgentId) => act(() => api('POST', '/api/agents/default', { agent: id }));
   const connected = view.agents.filter((a) => a.ready || !!a.waiting || a.broken || a.retry);
   const rest = view.agents.filter((a) => !connected.includes(a));
-  const row = (a: (typeof view.agents)[number]) => (
-    <AgentRow key={a.id} ctx={ctx} a={a} isDefault={view.default === a.id} onDefault={() => void setDefault(a.id)} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />
-  );
+  const row = (a: (typeof view.agents)[number]) => <AgentRow key={a.id} ctx={ctx} a={a} onConnect={(how) => connectAgent(a.id, how)} onReload={() => void load()} act={act} />;
+  const showRest = adding ?? rest.some((a) => toolLine(a.id, ctx.snap.updates)?.act === 'update');
   return (
-    <section className="im-kind" aria-label="Your AI" data-main-agents>
-      <div>
-        <div className="gcap"><span>Connected AIs</span><span>Default</span></div>
-        <div className="group" role="radiogroup" aria-label="Your AI">
-          {connected.map(row)}
-          {rest.length > 0 && (
-            <button type="button" className="grow" aria-expanded={adding} onClick={() => setAdding((v) => !v)} data-add-ai>
-              <Icon name="plus" size={16} />
-              <span className="frow-name"><b>Add another AI</b></span>
-              <span className="faint">{rest.length}</span>
-            </button>
-          )}
-          {adding && rest.map(row)}
-        </div>
+    <section aria-label="Your AI" data-main-agents>
+      <div className="group">
+        {connected.map(row)}
+        {rest.length > 0 && (
+          <button type="button" className="grow" aria-expanded={showRest} onClick={() => setAdding(!showRest)} data-add-ai>
+            <span className="sr-lead"><Icon name="plus" size={16} /></span>
+            <span className="frow-name"><b>Add another AI</b></span>
+          </button>
+        )}
+        {showRest && rest.map(row)}
       </div>
-      <p className="ag-foot">Keys stay in {vault('your Mac Keychain')}. Plan sign-ins stay inside each AI's own program; Surfers never sees them.</p>
     </section>
   );
 }
 
-function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; isDefault: boolean; onDefault: () => void; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
+/**
+ * An AI's program on this computer: its version, what the last check said, and one button (shared/updates.ts toolLine).
+ * Update and the check work on this one only; Check for updates on top asks for all of them.
+ */
+function VersionCells({ ctx, a, bare }: { ctx: Ctx; a: AgentView; bare?: boolean }) {
+  const u = ctx.snap.updates;
+  const l = toolLine(a.id, u);
+  const name = agentLabel(a.id);
+  if (!l) return bare ? null : <span className="sr-slot" />;
+  const go = (what: 'install' | 'check') => void ctx.run(() => api('POST', '/api/updates/' + what, { id: a.id }));
+  const spins = l.state === 'checking' || l.state === 'updating' || l.state === 'waiting';
+  // Not connected: only an update worth a button, beside the ways to connect it.
+  if (bare) return l.act === 'update' ? <button type="button" className="btn small" disabled={!!u?.run} onClick={() => go('install')}>Update</button> : null;
+  return (
+    <>
+      <span className="sr-ver" role="status" data-tool={a.id} data-tool-state={l.state}>
+        <b>{u!.tools[a.id]!.current}</b>
+        <span>{l.text}</span>
+      </span>
+      <span className="sr-slot">
+        {l.info && <Info about={`${name}’s version`}>{l.info}</Info>}
+        {spins ? <span className="sr-spin"><span className="btn-spin" aria-hidden="true" /></span>
+          : l.act === 'update' ? <button type="button" className="btn small" disabled={!!u?.run} onClick={() => go('install')}>{l.state === 'failed' ? 'Try again' : 'Update'}</button>
+          : l.state === 'failed' ? <button type="button" className="btn small quiet" onClick={() => go('check')}>Try again</button>
+          : <button type="button" className="iconbtn" aria-label={`Check ${name} for updates`} data-tip="Check for updates" onClick={() => go('check')}><Icon name="reload" size={15} /></button>}
+      </span>
+    </>
+  );
+}
+
+function AgentRow({ ctx, a, onConnect, onReload, act }: { ctx: Ctx; a: AgentView; onConnect: (how: 'plan' | 'key') => void; onReload: () => void; act: (fn: () => Promise<AgentsView>) => Promise<boolean> }) {
   const name = agentLabel(a.id);
   const install = () => act(() => api('POST', `/api/agents/${a.id}/install`));
   const reinstall = () => act(() => api('POST', `/api/agents/${a.id}/install`, { program: true }));
@@ -365,6 +389,7 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
   const claudeVia = ctx.acc.claude.via;
   const menu = () => {
     const items: MenuItem[] = [];
+    if (ctx.snap.updates?.tools[a.id]) items.push({ label: 'Check for updates', run: () => void ctx.run(() => api('POST', '/api/updates/check', { id: a.id })) });
     items.push({ label: 'Check for new models', run: () => void act(() => api('POST', `/api/agents/${a.id}/models`)).then((ok) => ok && toast(`${name}’s models are up to date`)) });
     if (a.upgrade && a.waiting !== 'install') items.push({ label: a.upgrade.label, run: () => void upgrade() });
     if (a.canPlan && a.canKey) items.push({ label: a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'Use an API key instead…' : 'Use my plan instead…', run: () => onConnect(a.plan || (a.id === 'claude' && claudeVia === 'claude-code') ? 'key' : 'plan') });
@@ -447,23 +472,22 @@ function AgentRow({ ctx, a, isDefault, onDefault, onConnect, onReload, act }: { 
       </>
     );
   const hasMenu = a.ready;
+  // Connected and well: its version. Anything to do first (sign in, install, connect) takes that place.
+  const calm = a.ready && !a.waiting && !a.expired && !a.upgrade;
   return (
     <div className="grow" data-agent-row={a.id} onContextMenu={hasMenu ? onMenu(menu) : undefined}>
       <AgentMark id={a.id} />
       <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
         <b>{name}</b>
-        <StatusLine a={a} />
+        {calm && a.tone === 'ok' && a.line.startsWith('Connected · ') ? <span className="ag-line">{a.line.slice('Connected · '.length)}</span> : <StatusLine a={a} />}
         {a.waiting === 'install' && <InstallBar p={a.progress} label={`${a.setup?.kind === 'upgrade' ? 'Upgrading' : 'Installing'} ${AGENTS[a.id].program}`} />}
       </span>
-      {buttons}
+      {calm ? <VersionCells ctx={ctx} a={a} /> : <>{!a.ready && !a.waiting && <VersionCells ctx={ctx} a={a} bare />}{buttons}</>}
       {hasMenu && (
         <button className="iconbtn" aria-label={`More for ${name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu())}>
           <Icon name="more" size={15} />
         </button>
       )}
-      <button className="im-radio" role="radio" aria-checked={isDefault && a.ready} aria-label={`Start new projects on ${name}`} disabled={!a.ready && !isDefault} title={a.ready ? 'Default for new projects' : 'Connect it first'} onClick={onDefault}>
-        <span className="cm-radio" />
-      </button>
     </div>
   );
 }

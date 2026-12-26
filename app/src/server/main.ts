@@ -465,6 +465,10 @@ export async function startApp(opts: AppOptions = {}) {
           fx,
           installs,
           find: findProgram,
+          codex: () => {
+            const own = openai.ownCodexVersion();
+            return own ? { version: own } : openai.codexPath() ? { bin: openai.codexPath() } : undefined;
+          },
           claudeCheck: () => claudeCodeUpdate({ fresh: true, fetchFn: fx }),
           claudeUpdate: async () => {
             const r = await updateClaudeCode();
@@ -535,14 +539,14 @@ export async function startApp(opts: AppOptions = {}) {
   macBrowser.prefer = () => store.data.settings?.myBrowserApp;
   const myBrowserOn = () => !!store.data.settings?.myBrowser;
   const needMyBrowser = () => {
-    if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings → Advanced.');
+    if (!myBrowserOn()) throw new HttpError(409, 'My browser is turned off. Turn it on in Settings, Computers.');
   };
   // "Use Ego's own tools": crew drive your everyday Ego Lite with its ego-browser CLI (ego-tools.ts). Only while Ego Lite is the pick.
   const egoToolsOn = () => myBrowserOn() && !!store.data.settings?.myBrowserEgoTools && findBrowser(store.data.settings?.myBrowserApp)?.id === EGO_LITE_ID;
   /** Surfers' own screen on My browser: not in Ego mode, where your everyday Ego Lite is the browser and Surfers starts none. */
   const needOwnScreen = () => {
     needMyBrowser();
-    if (egoToolsOn()) throw new HttpError(409, "Crew use Ego Lite's own tools, so watch them in Ego Lite. Turn off \"Use Ego's own tools\" in Settings → Advanced to use Surfers' screen.");
+    if (egoToolsOn()) throw new HttpError(409, "Crew use Ego Lite's own tools, so watch them in Ego Lite. Turn off \"Use my own Ego Lite\" in Settings, Computers to use Surfers' screen.");
   };
   orch.egoMode = (p) => p.computer === MY_BROWSER_KEY && egoToolsOn();
   // Ego mode: Surfers looks at crew's Task Spaces through Ego's own CLI, for the live view and the Working line (ego-watch.ts).
@@ -1035,7 +1039,7 @@ export async function startApp(opts: AppOptions = {}) {
     ['POST', /^\/api\/updates\/later$/, async () => (updates.later(), { ok: true })],
     ['POST', /^\/api\/updates\/undo-later$/, async () => (updates.undoLater(), { ok: true })],
     ['POST', /^\/api\/updates\/close$/, async () => (updates.close(), { ok: true })],
-    ['POST', /^\/api\/updates\/check$/, async () => (await updates.check(), updates.state)],
+    ['POST', /^\/api\/updates\/check$/, async (_m, b) => (await updates.check(isUpdateTool(b?.id) ? [b.id] : undefined), updates.state)],
     // Sign-in happens in Claude Code's own flow, in Terminal: the app only opens it.
     [
       'POST',

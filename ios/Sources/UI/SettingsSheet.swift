@@ -2,9 +2,8 @@ import AuthenticationServices
 import SwiftUI
 import UIKit
 
-/// The pill at the top left of Home: your Surfers account, your Mac's state, plan usage per AI, Notifications, then
-/// Sign out and Delete account. One grouped page, so a
-/// new setting is a new row, not another button. Everything else (AIs, workflows, task copies, devices) is set up on the Mac.
+/// Your face at the top left of Home: Account, Your Mac, then General, AI and Git, the names the Mac's Settings uses,
+/// then Sign out and Delete account. A row is a short label and its control; everything else is set up on the Mac.
 @MainActor
 struct SettingsSheet: View {
     @Environment(AppStore.self) private var store
@@ -28,7 +27,7 @@ struct SettingsSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    label("Your Surfers account")
+                    label("Account")
                     group {
                         HStack(spacing: 12) {
                             let name = relay.account?.name ?? relay.account?.email ?? "Your account"
@@ -49,6 +48,21 @@ struct SettingsSheet: View {
                             Spacer(minLength: 0)
                         }
                         .padding(14)
+                        let ways = Self.waysIn(relay.account, offers: relay.offers)
+                        if !ways.isEmpty {
+                            Divider().padding(.leading, 14)
+                            NavigationLink { waysPage } label: {
+                                HStack(spacing: 8) {
+                                    Text("Ways to sign in").foregroundStyle(Theme.ink)
+                                    Spacer(minLength: 8)
+                                    Text("\(ways.filter { $0.action != .link }.count)").foregroundStyle(Theme.ink2)
+                                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.ink3)
+                                }
+                                .padding(14)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Divider().padding(.leading, 14)
                         Button { withAnimation(.snappy) { counts.toggle() } } label: {
                             HStack {
@@ -95,16 +109,16 @@ struct SettingsSheet: View {
                     label("Your \(Desktop.word)")
                     group {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(relay.mac?.name ?? Desktop.title).font(.body.weight(.semibold))
-                            Text(macLine).font(.subheadline).foregroundStyle(Theme.ink2)
-                            if store.reach == .live {
-                                let ready = store.readyAgents
-                                HStack(spacing: 5) {
-                                    ForEach(ready, id: \.self) { AgentMark(id: $0, size: 13) }
-                                    Text(ready.isEmpty ? "No AI connected yet. Connect one on the \(Desktop.word)." : ready.map { Words.agent($0) }.joined(separator: ", "))
-                                }
-                                .font(.footnote)
-                                .foregroundStyle(ready.isEmpty ? Theme.sigInk : Theme.ink2)
+                            HStack(spacing: 8) {
+                                Text(relay.mac?.name ?? Desktop.title).foregroundStyle(Theme.ink)
+                                Spacer(minLength: 8)
+                                if store.reach != .down { Text(macLine).foregroundStyle(Theme.ink2) }
+                            }
+                            // Only what needs doing gets a line of its own.
+                            if store.reach == .down {
+                                Text(macLine).font(.footnote).foregroundStyle(Theme.ink2)
+                            } else if store.reach == .live, store.readyAgents.isEmpty {
+                                Text("No AI connected yet. Connect one on the \(Desktop.word).").font(.footnote).foregroundStyle(Theme.sigInk)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -115,23 +129,34 @@ struct SettingsSheet: View {
                         MacRetry(wide: true)
                     }
 
-                    waysToSignIn
+                    label("General")
+                    group {
+                        Button { Task { await notifications() } } label: {
+                            HStack {
+                                Text("Notifications").foregroundStyle(Theme.ink)
+                                Spacer(minLength: 8)
+                                Text(status).foregroundStyle(statusTone)
+                                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.ink3)
+                            }
+                            .padding(14)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(hint)
+                    }
 
                     // Plan limits from the Mac, one row per AI. The pill itself stays plain (Lucas, 2026-11-24).
                     let usageAgents = store.live.usageAgents(ready: store.readyAgents)
                     if !usageAgents.isEmpty {
-                        label("Plan usage")
+                        label("AI")
                         group { UsageGroupRows(agents: usageAgents) }
                     }
 
-                    // A setting on the Mac, mirrored here (Settings, Pull requests there). Missing means on.
-                    label("Pull requests")
+                    // A setting on the Mac, mirrored here (Settings, Git there). Missing means on.
+                    label("Git")
                     group {
                         Toggle(isOn: Binding(get: { autofixWant ?? (store.live.prAutofix != false) }, set: { on in Task { await setAutofix(on) } })) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Fix failing CI automatically").foregroundStyle(Theme.ink)
-                                Text(Self.autofixHint).font(.footnote).foregroundStyle(Theme.ink2)
-                            }
+                            Text("Fix failing checks automatically").foregroundStyle(Theme.ink)
                         }
                         .tint(Theme.add)
                         .padding(14)
@@ -145,29 +170,6 @@ struct SettingsSheet: View {
                             .foregroundStyle(Theme.ink2)
                             .padding(.horizontal, 14)
                     }
-                    Text("To turn it off for one pull request, open its ⋯ menu.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.ink3)
-                        .padding(.horizontal, 14)
-
-                    label("This iPhone")
-                    group {
-                        Button { Task { await notifications() } } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Notifications").foregroundStyle(Theme.ink)
-                                    Text(hint).font(.footnote).foregroundStyle(Theme.ink2)
-                                }
-                                Spacer(minLength: 8)
-                                Text(status).font(.subheadline.weight(.semibold)).foregroundStyle(statusTone)
-                                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.ink3)
-                            }
-                            .padding(14)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
                     group {
                         // Signing out and deleting take a call or two: the row says so, and neither takes another tap.
                         Button { signingOut = true } label: {
@@ -177,7 +179,7 @@ struct SettingsSheet: View {
                         .foregroundStyle(Theme.ink)
                         .frame(maxWidth: .infinity)
                         .padding(14)
-                        Divider()
+                        Divider().padding(.leading, 14)
                         Button(role: .destructive) { deleting = true } label: {
                             leaveLabel("Delete account", going: leavingBy == "delete", "Deleting account…")
                         }
@@ -188,11 +190,6 @@ struct SettingsSheet: View {
                     }
                     .disabled(store.leaving)
                     .padding(.top, 14)
-                    Text("AIs, workflows, task copies and devices are set up on your \(Desktop.word).")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.ink3)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 6)
                 }
                 .padding(20)
             }
@@ -261,14 +258,11 @@ struct SettingsSheet: View {
         "Never your chats, files, prompts or crew",
     ]
 
-    /// The Mac's words under its switch (settings.tsx).
-    static let autofixHint = "When a check fails on a crew member's pull request, they read the log, fix it and push. Up to \(PRView.autofixTries) tries per pull request."
-
     /// Turns autofix on or off for every pull request, on the Mac (PATCH /api/settings/pr-autofix).
     private func setAutofix(_ on: Bool) async {
         autofixWant = on
         let ok = await store.run { try await $0.send("PATCH", "/api/settings/pr-autofix", body: ["on": on]) }
-        if ok { store.notice = on ? "Autofix is on" : "Autofix is off" } else { autofixWant = nil }
+        if ok { store.notice = on ? "Fixing failing checks is on" : "Fixing failing checks is off" } else { autofixWant = nil }
     }
 
     static let methodNames = ["apple": "Apple", "google": "Google", "email": "Email"]
@@ -312,22 +306,20 @@ struct SettingsSheet: View {
         return rows
     }
 
-    @ViewBuilder private var waysToSignIn: some View {
-        let rows = Self.waysIn(store.relay.account, offers: store.relay.offers)
-        if !rows.isEmpty {
-            label("Ways to sign in")
+    /// Ways to sign in, a page of its own: one row each, with Link or Remove.
+    private var waysPage: some View {
+        ScrollView {
             group {
-                ForEach(Array(rows.enumerated()), id: \.element.provider) { i, row in
+                ForEach(Array(Self.waysIn(store.relay.account, offers: store.relay.offers).enumerated()), id: \.element.provider) { i, row in
                     if i > 0 { Divider().padding(.leading, 56) }
                     wayRow(row)
                 }
             }
-            Text("Use any of these on a new computer or iPhone. Linked ways in are one account.")
-                .font(.footnote)
-                .foregroundStyle(Theme.ink3)
-                .padding(.horizontal, 14)
-                .padding(.top, 2)
+            .padding(20)
         }
+        .screenBackground()
+        .navigationTitle("Ways to sign in")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func wayRow(_ row: WayIn) -> some View {
@@ -399,7 +391,7 @@ struct SettingsSheet: View {
     private var macLine: String {
         switch store.reach {
         case .live: "Connected"
-        case .down: store.relay.mac == nil ? "No \(Desktop.word) on your account yet. Sign in on your \(Desktop.word) under Settings, Accounts." : "Can't be reached. It may be asleep, or the app is closed there."
+        case .down: store.relay.mac == nil ? "No \(Desktop.word) on your account yet. Sign in on your \(Desktop.word) under Settings, Account." : "Can't be reached. It may be asleep, or the app is closed there."
         default: "Connecting"
         }
     }
@@ -413,11 +405,11 @@ struct SettingsSheet: View {
         }
     }
 
-    private var statusTone: Color { standing == .on ? Theme.add : standing == .off ? Theme.del : Theme.wait }
+    private var statusTone: Color { standing == .on ? Theme.ink2 : standing == .off ? Theme.del : Theme.wait }
 
     private var hint: String {
         switch standing {
-        case .on: "Tasks that need you, are ready or are resolved. Tap to register this iPhone again."
+        case .on: "Tap to register this iPhone again."
         case .off: "Turned off for this app. Tap to open iOS Settings."
         default: "Tap to turn on."
         }

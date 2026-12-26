@@ -110,7 +110,7 @@ try {
       const dialog = page.getByRole('dialog', { name: 'Settings' });
       if (!(await dialog.isVisible().catch(() => false))) await page.locator('[aria-label="Settings"], [data-tip="Settings"]').first().click();
       // Computers is the first tab of Settings, Advanced.
-      await dialog.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Advanced' }).click();
+      await dialog.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Computers' }).click();
     }
     const row = page.locator('[data-computer="Linux 1"]');
     await row.waitFor();

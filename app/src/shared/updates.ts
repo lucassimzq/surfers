@@ -7,8 +7,8 @@
  */
 import { AGENTS, appUpdateMode, type AppSettings, type AppUpdateState, type DaemonState } from './types.js';
 
-/** The AI tools Surfers can update. Codex isn't one: its version is fixed in each Surfers release. */
-export const UPDATE_TOOLS = ['claude', 'grok', 'gemini', 'antigravity'] as const;
+/** The AI tools Surfers looks up newer versions of. It doesn't update every one itself (ToolUpdate.canUpdate): Codex's version is fixed in each Surfers release. */
+export const UPDATE_TOOLS = ['claude', 'codex', 'grok', 'gemini', 'antigravity'] as const;
 export type UpdateToolId = (typeof UPDATE_TOOLS)[number];
 export const isUpdateTool = (x: unknown): x is UpdateToolId => (UPDATE_TOOLS as readonly unknown[]).includes(x);
 
@@ -18,6 +18,15 @@ export const SHOW_AFTER = DAY;
 /** Later: this tool says nothing for a week (Claude Code has a new version almost every weekday). */
 export const QUIET_FOR = 7 * DAY;
 
+/**
+ * What decides which version you get, when that isn't simply the maker's newest:
+ *   surfers    Codex: each Surfers release brings the version it was tried with
+ *   homebrew   Homebrew's own version, which can be behind
+ *   stable     Claude Code's slower stable releases, picked in Claude Code
+ *   self       a copy you installed yourself, so it's yours to update (command)
+ */
+export type ToolHow = 'surfers' | 'homebrew' | 'stable' | 'self';
+
 /** What the last check said about one AI tool on this computer. */
 export interface ToolUpdate {
   current?: string;
@@ -25,6 +34,13 @@ export interface ToolUpdate {
   available: boolean;
   /** Surfers can run the update itself. */
   canUpdate: boolean;
+  how?: ToolHow;
+  /** The maker's newest version, when it's newer than the one you can get (latest). */
+  newest?: string;
+  /** How to update a copy you installed yourself. */
+  command?: string;
+  /** When its maker last answered. */
+  checkedAt?: number;
   /** Updating takes the old version's files away, so running turns end first (Homebrew, the app's own copies). */
   replaces?: boolean;
   /** What's new, in a line. */
@@ -43,7 +59,10 @@ export interface ToolUpdate {
 
 export interface UpdatesState {
   tools: Partial<Record<UpdateToolId, ToolUpdate>>;
+  /** When a check last got an answer from at least one of them. */
   checkedAt?: number;
+  /** Being asked right now. */
+  checking?: UpdateToolId[];
   /** Going on now. auto: started by itself, so the card stays away. */
   run?: { ids: UpdateToolId[]; at: number; waiting?: boolean; auto?: boolean };
   failed?: { ids: UpdateToolId[]; error: string };
@@ -181,6 +200,34 @@ export function updateCard(i: UpdateCardInput): UpdateCard | undefined {
     return { kind: 'offer', icon: id, title: `${toolName(id)} ${tool(id)!.latest}`, note: tool(id)!.notes, sub: n ? `${jobsWord(n)} ${n === 1 ? 'keeps' : 'keep'} working, and ${n === 1 ? 'uses' : 'use'} it from the next turn.` : undefined, act: 'Update', later: true, short: 'Update' };
   }
   return undefined;
+}
+
+// ---------- Settings, AI ----------
+
+export interface ToolLine {
+  state: 'checking' | 'waiting' | 'updating' | 'failed' | 'available' | 'ok' | 'surfers';
+  /** Under the version, in a few words. */
+  text: string;
+  /** Behind the small i: why, when the words alone don't say. */
+  info?: string;
+  /** The button it offers. */
+  act?: 'check' | 'update';
+}
+
+/** One AI tool's version row in Settings, AI. */
+export function toolLine(id: UpdateToolId, u: UpdatesState | undefined): ToolLine | undefined {
+  const t = u?.tools[id];
+  if (!t) return undefined;
+  const now = u.run?.ids[u.run.at] === id;
+  if (now) return u.run!.waiting ? { state: 'waiting', text: 'Waiting for its turns to end', info: 'It goes in when the work on it now has finished its turn, so nothing is cut off.' } : { state: 'updating', text: `Updating${t.latest ? ' to ' + t.latest : ''}…` };
+  if (u.checking?.includes(id)) return { state: 'checking', text: 'Checking…' };
+  if (u.failed?.ids.includes(id)) return { state: 'failed', text: 'Couldn’t update', info: u.failed.error, act: t.available && t.canUpdate ? 'update' : 'check' };
+  if (t.error) return { state: 'failed', text: 'Couldn’t check', info: t.error, act: 'check' };
+  const out = t.newest ? `${t.newest} is out. ` : '';
+  if (t.how === 'surfers') return { state: 'surfers', text: 'Updates with Surfers', info: `${out}Surfers comes with the ${toolName(id)} version it was tried with, and a newer one arrives with a Surfers update.`, act: 'check' };
+  if (t.available) return { state: 'available', text: `${t.latest} available`, info: t.canUpdate ? t.notes : t.command ? `You installed this one yourself. Update it in Terminal with: ${t.command}` : 'Update it the way you installed it.', act: t.canUpdate ? 'update' : 'check' };
+  const why = t.newest && t.how === 'homebrew' ? `${out}You have the newest version Homebrew offers.` : t.newest && t.how === 'stable' ? `${out}Claude Code is set to its stable releases, which come later.` : undefined;
+  return { state: 'ok', text: 'Up to date', info: why, act: 'check' };
 }
 
 // ---------- what's new, in a line ----------

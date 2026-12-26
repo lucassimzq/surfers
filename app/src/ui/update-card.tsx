@@ -1,13 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AgentId } from '../shared/types';
-import { UPDATE_TOOLS, autoTools, toolName, type UpdateCard as Card, type UpdateItemId } from '../shared/updates';
+import type { UpdateCard as Card, UpdateItemId } from '../shared/updates';
 import type { Ctx } from './App';
 import { AgentMark } from './agents';
 import { api } from './api';
 import { LogoMark } from './avatar';
 import { useEscape } from './escape';
 import { withUndo } from './menu';
-import { SavedSwitch } from './saved-switch';
 import { Icon, NeedMark } from './ui';
 
 /**
@@ -126,42 +125,6 @@ export function UpdateStrip({ ctx, agent }: { ctx: Ctx; agent: AgentId }) {
     <div className="composer-limit" role="status" data-update-strip={agent}>
       <span className="up-t"><NeedMark bare /><span>{c.title}</span></span>
       <button type="button" className="btn small" disabled={!!acts.busy} onClick={() => void acts.go('install')}>Update</button>
-    </div>
-  );
-}
-
-/** Settings, About: update the AI tools by themselves or not, and each one's version. */
-export function ToolUpdates({ ctx }: { ctx: Ctx }) {
-  useEffect(() => {
-    // Settings is open: look again.
-    void api('POST', '/api/updates/check').catch(() => undefined);
-  }, []);
-  const u = ctx.snap.updates;
-  const tools = UPDATE_TOOLS.filter((id) => u?.tools[id]);
-  if (!tools.length) return null;
-  const at = u?.run?.ids[u.run.at];
-  return (
-    <div>
-      <div className="gcap"><span>AI tools</span></div>
-      <div className="group" data-tool-updates>
-        <label className="grow" style={{ cursor: 'pointer' }}>
-          <span className="frow-name" style={{ whiteSpace: 'normal' }}>
-            <b>Update them by themselves</b>
-            <span>When nothing is running on them, at most once a day. You see one line about what changed.</span>
-          </span>
-          <SavedSwitch on={autoTools(ctx.snap.settings)} label="Update AI tools by themselves" onSet={(v) => ctx.run(() => api('PATCH', '/api/settings', { toolUpdates: v }))} />
-        </label>
-        {tools.map((id) => {
-          const t = u!.tools[id]!;
-          const line = at === id ? (u!.run!.waiting ? 'Waiting for running turns to finish' : `Updating${t.latest ? ' to ' + t.latest : ''}…`) : t.available ? `${t.latest} is out.${t.canUpdate ? (t.notes ? ' ' + t.notes : '') : ' Update it the way you installed it.'}` : t.error || 'You have the latest version.';
-          return (
-            <div className="grow" key={id} data-tool={id}>
-              <span className="frow-name" style={{ whiteSpace: 'normal' }}><b>{toolName(id)} {t.current}</b><span>{line}</span></span>
-              {t.available && t.canUpdate && <button type="button" className="btn small" disabled={!!u?.run} onClick={() => void ctx.run(() => api('POST', '/api/updates/install', { id }))}>Update</button>}
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }

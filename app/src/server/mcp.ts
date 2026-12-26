@@ -290,7 +290,7 @@ export class McpLibrary {
     }
     const url = site?.url || c.url;
     if (c.auth === 'later') throw new HttpError(400, `${c.name} doesn't let apps like this one connect yet`);
-    if (c.auth === 'google' && !this.googleBroker() && !(await this.googleClient())) throw new HttpError(400, 'Sign in to Surfers in Settings › Accounts first');
+    if (c.auth === 'google' && !this.googleBroker() && !(await this.googleClient())) throw new HttpError(400, 'Sign in to Surfers in Settings, Account first');
     if (c.auth === 'github' && !(await this.githubToken().catch(() => undefined))) throw new HttpError(400, 'Sign in to GitHub under Accounts first');
     let s = this.servers.find((x) => x.catalogId === c.id);
     if (!s) {
@@ -381,7 +381,7 @@ export class McpLibrary {
       // The broker comes along either way, to renew servers you signed in to before saving your own client.
       const broker = this.googleBroker();
       if (client) return { id: s.id, url: s.url!, scopes: c.scopes, client, google: true, broker };
-      if (!broker) throw new NeedsSignIn('Sign in to Surfers in Settings › Accounts first');
+      if (!broker) throw new NeedsSignIn('Sign in to Surfers in Settings, Account first');
       return { id: s.id, url: s.url!, scopes: c.scopes, google: true, broker };
     });
   }

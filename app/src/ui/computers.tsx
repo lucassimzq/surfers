@@ -11,6 +11,7 @@ import { usingComputer } from '../shared/groups';
 import type { Ctx } from './App';
 import { api, getActiveRemote } from './api';
 import { Avatar } from './avatar';
+import { Cap, PickRow, RowName, SwitchRow } from './set-row';
 import { Icon, useOutside } from './ui';
 import { Glide, usePresence } from './motion';
 import { confirmFirst, copyText, onMenu, toast, toastError, copyToast } from './menu';
@@ -298,28 +299,11 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
   const autoStartDocker = ctx.snap.settings?.autoStartDocker !== false;
   return (
     <>
+      {/* My browser drives a browser on this Mac (mac-browser.ts finds none elsewhere). */}
+      {isMac && <MyBrowserSettings ctx={ctx} v={v} />}
       <div data-computers>
-        <p className="set-intro">A sandbox gives crew members a computer with a browser to use sites on. Crew sharing one sandbox share its logins and Downloads.</p>
-        <div className="gcap">
-          <span>On this {MAC}</span>
-          <span>Optional</span>
-        </div>
+        <Cap info="A separate computer with a browser for your crew. Crew sharing one share its sign-ins and Downloads.">Sandboxes</Cap>
         <div className="group">
-          {v.docker.canOpen && (
-            <label className="grow" style={{ cursor: 'pointer' }}>
-              <span className="frow-name">
-                <b>Auto-start {dockerApp(v)} when a crew needs a browser</b>
-                <span>Wakes Docker quietly in the background instead of failing the turn</span>
-              </span>
-              <input
-                type="checkbox"
-                className="cm-switch"
-                aria-label={`Auto-start ${dockerApp(v)} when needed`}
-                checked={autoStartDocker}
-                onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { autoStartDocker: e.target.checked }))}
-              />
-            </label>
-          )}
           {v.local.map((s) => (
             <SandboxRow key={s.id} ctx={ctx} s={s} all={allSandboxes} docker={v.docker.state} onConfigure={() => setConfiguring({ location: 'local', id: s.id })} />
           ))}
@@ -357,11 +341,7 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
           )}
         </div>
 
-        <div className="gcap" style={{ marginTop: 22 }}>
-          <span>Your remote servers (BYO VPS)</span>
-          <span>End-to-end encrypted</span>
-        </div>
-        <div className="group" data-remote-computers>
+        <div className="group sr-more" data-remote-computers>
           {remotes.map((s) => (
             <RemoteSandboxRow key={s.id} ctx={ctx} s={s} all={allSandboxes} onConfigure={() => setConfiguring({ location: 'remote', id: s.id })} />
           ))}
@@ -369,21 +349,17 @@ export function ComputersSettings({ ctx }: { ctx: Ctx }) {
             <PairRemoteCard existingIds={remotes.map((r) => r.id)} onDone={() => setPairing(false)} />
           ) : v.relaySignedIn === false ? (
             <div className="grow">
-              <span className="frow-name">
-                <b>Sign in to pair remote servers</b>
-                <span>Connect your own Linux VPS over the Surfers Relay with no open ports.</span>
-              </span>
+              <RowName title="Connect a server" info="Your own Linux server, end-to-end encrypted and with no open ports. It needs your Surfers account." />
               <button className="btn small quiet" onClick={() => ctx.openSettings('accounts')}>Open Account</button>
             </div>
           ) : (
             <button className="grow cm-add" data-add-remote onClick={() => setPairing(true)}>
               <Icon name="plus" size={16} />
-              <span>Connect a remote server (VPS)</span>
+              <span>Connect a server</span>
             </button>
           )}
+          {v.docker.canOpen && <SwitchRow title={`Start ${dockerApp(v)} when needed`} info="Opens it quietly when a crew member needs its sandbox." on={autoStartDocker} onSet={(on) => ctx.run(() => api('PATCH', '/api/settings', { autoStartDocker: on }))} />}
         </div>
-        {/* My browser drives a browser on this Mac (mac-browser.ts finds none elsewhere). */}
-        {isMac && <MyBrowserSettings ctx={ctx} v={v} />}
       </div>
     </>
   );
@@ -395,7 +371,6 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
   const m = v.mac;
   const using = ctx.snap.projects.filter((p) => p.computer === MY_BROWSER_KEY);
   const allowed = ctx.snap.projects.filter((p) => p.browserSites?.length);
-  const turn = (next: boolean) => void ctx.run(() => api('PATCH', '/api/settings', { myBrowser: next }).then(refreshComputers));
   const act = (p: Promise<unknown>) => void ctx.run(() => p.then(refreshComputers));
   const forget = () =>
     confirmFirst({
@@ -406,46 +381,41 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
     });
   const egoPicked = m?.browserId === EGO_LITE_ID;
   const ego = !!m?.egoTools;
-  const turnEgo = (next: boolean) => void ctx.run(() => api('PATCH', '/api/settings', { myBrowserEgoTools: next }).then(refreshComputers));
   const removeSite = (p: Project, site: string) => void ctx.run(() => api('PATCH', `/api/projects/${p.id}`, { browserSites: (p.browserSites || []).filter((x) => x !== site) }));
   return (
-    <>
-      <div className="gcap" style={{ marginTop: 22 }}>
-        <span>My browser</span>
-        <span>Experimental</span>
-      </div>
+    <div>
+      <Cap info="Experimental.">Browser on this {MAC}</Cap>
       <div className="group" data-my-browser>
-        <label className="grow" style={{ cursor: 'pointer' }}>
-          <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
-            <b>Let crew use a browser on this Mac</b>
-            <span>Chrome, Brave, Ego Lite or another Chromium browser opens with its own Surfers profile, separate from the one you use every day. Sign in there to the sites crew may use. They ask you before each new site.</span>
-          </span>
-          <input type="checkbox" className="cm-switch" aria-label="My browser" checked={on} onChange={(e) => turn(e.target.checked)} />
-        </label>
+        <SwitchRow
+          title="Let crew use a browser"
+          help={egoPicked && ego ? undefined : 'They ask before each new site'}
+          info="It opens with its own Surfers profile, apart from the one you use every day. Sign in there to the sites crew may use."
+          on={on}
+          onSet={(next) => ctx.run(() => api('PATCH', '/api/settings', { myBrowser: next }).then(refreshComputers))}
+        />
         {on && m && (m.browsers?.length || 0) > 0 && (
-          <div className="grow" data-my-browser-pick>
-            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
-              <b>Browser</b>
-              <span>{!m.browsers!.find((b) => b.id === m.browserId)?.tested ? 'Not tried with Surfers yet: it may not open for crew. Each browser keeps its own sign-ins.' : 'Any Chromium browser on this Mac. Each keeps its own sign-ins.'}</span>
-            </span>
-            <span className="selectwrap">
-              <select className="select small" aria-label="Browser for My browser" value={m.browserId || ''} onChange={(e) => void ctx.run(() => api('PATCH', '/api/settings', { myBrowserApp: e.target.value }).then(refreshComputers))}>
-                {m.browsers!.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}{b.tested ? '' : ' (not tested)'}</option>
-                ))}
-              </select>
-              <Icon name="chev" size={12} sw={1.6} />
-            </span>
+          <div data-my-browser-pick>
+            <PickRow
+              title="Browser"
+              help={m.browsers!.find((b) => b.id === m.browserId)?.tested ? undefined : 'Not tried with Surfers yet, so it may not open'}
+              info="Any Chromium browser on this Mac. Each keeps its own sign-ins."
+              value={m.browserId || ''}
+              options={m.browsers!.map((b) => ({ id: b.id, label: b.name + (b.tested ? '' : ' (not tested)') }))}
+              onPick={(id) => void ctx.run(() => api('PATCH', '/api/settings', { myBrowserApp: id }).then(refreshComputers))}
+            />
           </div>
         )}
         {on && m && egoPicked && (
-          <label className="grow" style={{ cursor: 'pointer' }} data-ego-tools>
-            <span className="frow-name set-stack" style={{ whiteSpace: 'normal' }}>
-              <b>Use Ego's own tools</b>
-              <span>Crew drive your everyday Ego Lite with Ego's own tool, using the sign-ins you already have there. Surfers can't ask you before each new site in this mode, and you watch crew in Ego Lite, not in the Computer tab. Crew still ask before anything final, like submitting or paying.</span>
-            </span>
-            <input type="checkbox" className="cm-switch" aria-label="Use Ego's own tools" checked={!!ctx.snap.settings?.myBrowserEgoTools} onChange={(e) => turnEgo(e.target.checked)} />
-          </label>
+          <div data-ego-tools>
+            <SwitchRow
+              title="Use my own Ego Lite"
+              help="Uses your sign-ins, and can't ask before each new site"
+              warn
+              info="Crew drive your everyday Ego Lite with Ego's own tools, and you watch them there instead of in the Computer tab. They still ask before anything final, like submitting or paying."
+              on={!!ctx.snap.settings?.myBrowserEgoTools}
+              onSet={(next) => ctx.run(() => api('PATCH', '/api/settings', { myBrowserEgoTools: next }).then(refreshComputers))}
+            />
+          </div>
         )}
         {on && m && ego && (
           <div className="grow cm-row" data-computer="My browser" data-state={m.state}>
@@ -498,12 +468,12 @@ function MyBrowserSettings({ ctx, v }: { ctx: Ctx; v: ComputersView }) {
           ))}
         {on && m?.signedIn && (
           <div className="grow">
-            <span className="frow-name"><b>Sign-ins</b><span>Saved in My browser's own profile on this Mac</span></span>
+            <RowName title="Saved sign-ins" />
             <button className="btn small quiet danger-text" onClick={forget}>Forget all sign-ins</button>
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -919,7 +889,7 @@ function SandboxRow({ ctx, s, all, docker, onConfigure }: { ctx: Ctx; s: Sandbox
   );
 }
 
-/** Detail sub-page inside Settings → Computers: capabilities, direct Mac connect, and storage maintenance. */
+/** Detail sub-page inside Settings, Computers: capabilities, direct Mac connect, and storage maintenance. */
 function SandboxDetail({ ctx, s, onBack }: { ctx: Ctx; s: SandboxView; onBack: () => void }) {
   const isRemote = s.location === 'remote';
   const base = isRemote ? `/api/computers/remote/${s.id}` : `/api/computers/${s.id}`;
@@ -1630,7 +1600,7 @@ export function SandboxScreen({
             <>
               <p className="muted" data-offline>
                 {s.state === 'waiting'
-                  ? `${s.name} is waiting for your approval in Settings → Computers.`
+                  ? `${s.name} is waiting for your approval in Settings, Computers.`
                   : `${s.name} is offline. Make sure surfers-node is running on that server.`}
               </p>
               <button className="btn quiet" onClick={() => ctx.openSettings('computers')}>Open Settings</button>

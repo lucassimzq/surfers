@@ -895,7 +895,7 @@ export class Orchestrator {
     if (patch.computer !== undefined) {
       const c = String(patch.computer || '');
       if (c && c !== MY_BROWSER_KEY && !/^(local:[\w-]+|remote:[\w-]+|remote:\d+\.\d+\.\d+\.\d+:[\w-]+)$/.test(c)) throw new HttpError(400, 'Unknown computer');
-      if (c === MY_BROWSER_KEY && !this.data.settings?.myBrowser) throw new HttpError(400, 'Turn on My browser in Settings → Advanced first');
+      if (c === MY_BROWSER_KEY && !this.data.settings?.myBrowser) throw new HttpError(400, 'Turn on My browser in Settings, Computers first');
       if (c) p.computer = c;
       else delete p.computer;
     }
@@ -2735,7 +2735,7 @@ export class Orchestrator {
         const folder = p.folders.find((f) => f.name === pr.folderName);
         const api = folder && pr.number ? await this.host(folder) : undefined;
         if (!folder || !api || !pr.number) {
-          out.push(folder?.host === 'github' ? `Can't merge ${pr.url} from the app: it needs the GitHub CLI (gh), signed in under Settings, Accounts. Merge it on GitHub, or with gh.` : `Can't merge ${pr.url} from the app: it isn't signed in to ${folder?.host || 'that host'}. Merge it there.`);
+          out.push(folder?.host === 'github' ? `Can't merge ${pr.url} from the app: it needs the GitHub CLI (gh), signed in under Settings, Git. Merge it on GitHub, or with gh.` : `Can't merge ${pr.url} from the app: it isn't signed in to ${folder?.host || 'that host'}. Merge it there.`);
           continue;
         }
         // Merged or closed already (by the agent with gh, or on the host): say so rather than fail to merge it.
@@ -4448,7 +4448,7 @@ export class Orchestrator {
           errors.push('Pushed ' + w.folderName + ', but the host said: ' + (e as Error).message);
         }
       } else if (folder.host === 'github') {
-        errors.push(`Pushed ${w.folderName}, but the app opens GitHub pull requests through the GitHub CLI (gh), which isn't set up: open it at ${pr.url}, or install gh and sign in under Settings, Accounts (or gh auth login).`);
+        errors.push(`Pushed ${w.folderName}, but the app opens GitHub pull requests through the GitHub CLI (gh), which isn't set up: open it at ${pr.url}, or install gh and sign in under Settings, Git (or gh auth login).`);
       }
       this.data.prs.push(pr);
       made.push(pr);

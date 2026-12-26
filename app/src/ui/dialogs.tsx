@@ -12,7 +12,8 @@ import { elapsed } from './install-bar';
 import { confirmFirst, toast, toastError } from './menu';
 import { Icon } from './ui';
 import { AgentMark, AgentModelFields, modelsOf, useAgents } from './agents';
-import { DevicesSettings, YourAccount } from './devices-settings';
+import { YourAccount } from './devices-settings';
+import { Cap, RowName } from './set-row';
 import { keys, vault, MAC, shortHome, homeExample } from './platform';
 
 const HOST_LABEL: Record<Folder['host'], string> = { github: 'GitHub', bitbucket: 'Bitbucket', other: 'Other host', none: 'Local only' };
@@ -191,7 +192,7 @@ export function RepoAttachPicker({
             <div className="grow"><span className="faint">Loading repos via gh CLI…</span></div>
           ) : !filtered.length ? (
             <div className="grow">
-              <span className="faint">{repos.length ? 'No matching repos.' : 'Sign in to GitHub under Settings › Account (gh CLI), or use Clone URL.'}</span>
+              <span className="faint">{repos.length ? 'No matching repos.' : 'Sign in to GitHub under Settings, Git, or use Clone URL.'}</span>
             </div>
           ) : (
             <div className="gh-repo-list">
@@ -620,19 +621,23 @@ const TOKEN_HELP: Record<AccountKey, { href: string; label: string; placeholder:
 
 /** Account page of Settings: Surfers account, paired devices, and connected Git accounts. */
 export function AccountsSection({ ctx }: { ctx: Ctx }) {
-  const acc = ctx.acc;
   return (
     <>
       <YourAccount ctx={ctx} />
-      <DevicesSettings ctx={ctx} inline />
-      <div>
-        <div className="gcap"><span>Git accounts</span></div>
-        <div className="group">
-          <GitHubRow ctx={ctx} />
-          {acc.bitbucket.set && <Account ctx={ctx} k="bitbucket" name="Bitbucket" state={acc.bitbucket} />}
-        </div>
-      </div>
     </>
+  );
+}
+
+/** Settings, Git: the sign-ins crew push and open pull requests with. */
+export function GitAccounts({ ctx }: { ctx: Ctx }) {
+  return (
+    <div>
+      <Cap>Accounts</Cap>
+      <div className="group">
+        <GitHubRow ctx={ctx} />
+        {ctx.acc.bitbucket.set && <Account ctx={ctx} k="bitbucket" name="Bitbucket" state={ctx.acc.bitbucket} />}
+      </div>
+    </div>
   );
 }
 
@@ -725,7 +730,8 @@ function GitHubRow({ ctx }: { ctx: Ctx }) {
     return (
       <>
         <div className="grow">
-          <span className="frow-name"><b>GitHub</b><span style={{ color: 'var(--ink2)' }}>{gh.login ? 'Signed in as ' + gh.login : 'Signed in'} · shared with the gh CLI</span></span>
+          <RowName title="GitHub" info="Shared with the gh command, so your crew uses the same sign-in. To sign out, run gh auth logout." />
+          <span className="sr-v">{gh.login || 'Signed in'}</span>
         </div>
         <GitHubInstantRow ctx={ctx} />
       </>
@@ -789,24 +795,13 @@ function GitHubInstantRow({ ctx }: { ctx: Ctx }) {
   const installs = st.installations;
   const allRepos = installs.some((i) => i.repos === '*');
   const repoCount = new Set(installs.flatMap((i) => (i.repos === '*' ? [] : i.repos))).size;
-  const activeText = allRepos
-    ? 'On · all repositories'
-    : `On · ${repoCount} ${repoCount === 1 ? 'repository' : 'repositories'}`;
+  const activeText = allRepos ? 'All repositories' : `${repoCount} ${repoCount === 1 ? 'repository' : 'repositories'}`;
+  const off = !st.relaySignedIn ? 'Needs your Surfers account' : !st.configured ? 'Not available yet' : '';
 
   return (
     <div className="grow">
-      <span className="frow-name">
-        <b>Instant PR updates</b>
-        <span style={{ color: 'var(--ink2)' }}>
-          {!st.relaySignedIn
-            ? 'Sign in to Surfers above for instant webhooks · using smart polling'
-            : !st.configured
-              ? 'Not enabled on this relay yet · using smart polling'
-              : installs.length > 0
-                ? activeText + (st.relayConnected ? '' : ' · relay offline')
-                : 'Get instant CI, review and merge updates without polling'}
-        </span>
-      </span>
+      <RowName title="Instant pull request updates" info="Uses the Surfers GitHub app, so checks, reviews and merges show within a second. Without it, Surfers looks every so often." />
+      {(off || installs.length > 0) && <span className="sr-v">{off || activeText + (st.relayConnected ? '' : ' · offline')}</span>}
       {st.relaySignedIn && st.configured && (
         installs.length > 0 ? (
           <div className="row" style={{ gap: 6 }}>
@@ -814,7 +809,7 @@ function GitHubInstantRow({ ctx }: { ctx: Ctx }) {
             <button type="button" className="btn small quiet" disabled={busy} onClick={() => void turnOff(installs.map((i) => i.installationId))}>Turn off</button>
           </div>
         ) : (
-          <button type="button" className="btn small" disabled={busy} onClick={() => void enable()}>{busy ? 'Opening…' : 'Enable'}</button>
+          <button type="button" className="btn small quiet" disabled={busy} onClick={() => void enable()}>{busy ? 'Opening…' : 'Turn on'}</button>
         )
       )}
     </div>

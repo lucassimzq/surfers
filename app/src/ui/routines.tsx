@@ -5,7 +5,8 @@ import { api } from './api';
 import type { Ctx } from './App';
 import { ProjectAvatar } from './avatar';
 import { LoadFailed, useLoaded } from './load-failed';
-import { confirmFirst, toast, copyToast } from './menu';
+import { confirmFirst, copyToast, onMenu, openMenuUnder, toast } from './menu';
+import { RowName, SetRow, SwitchRow } from './set-row';
 import { Icon, when } from './ui';
 import { MAC } from './platform';
 
@@ -581,102 +582,68 @@ export function RoutinesSettings({ ctx }: { ctx: Ctx }) {
   const byProject = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Routine | null>(null);
-  const active = routines.filter((r) => r.enabled);
-  const paused = routines.filter((r) => !r.enabled);
+  const shown = [...routines.filter((r) => r.enabled), ...routines.filter((r) => !r.enabled)];
   const skipAbove90 = !!ctx.snap.routineSettings?.skipAbove90;
-
-  const renderRow = (r: Routine) => {
-    const p = byProject.get(r.projectId);
-    return (
-      <div key={r.id} className={'rt-set-row' + (!r.enabled ? ' paused' : '')}>
-        {p && <ProjectAvatar project={p} size={32} />}
-        <div className="rt-set-info tap" onClick={() => setEditing(r)}>
-          <div className="rt-set-name">
-            <strong>{r.name}</strong>
-            {p && <span className="faint">{p.name}</span>}
-            {!r.enabled && r.pausedReason && <span className="rt-dot needs" title={r.pausedReason} />}
-          </div>
-          <div className="rt-set-sched">
-            {formatTrigger(r)} · {r.enabled ? (r.trigger && r.trigger.kind !== 'schedule' ? 'Listening' : `Next ${formatNextRun(r.nextRunAt)}`) : r.pausedReason || 'Paused'}
-          </div>
-        </div>
-        <div className="rt-set-acts">
-          <button type="button" className="btn quiet small" onClick={() => runNow(ctx, r)}>
-            Run
-          </button>
-          <button type="button" role="switch" aria-checked={r.enabled} aria-label={`Toggle ${r.name}`} className={'rt-switch' + (r.enabled ? ' on' : '')} onClick={() => toggleRoutine(ctx, r)} />
-        </div>
-      </div>
-    );
-  };
+  const menu = (r: Routine) => [
+    { label: 'Run now', run: () => void runNow(ctx, r) },
+    { label: 'Edit…', run: () => setEditing(r) },
+    '-' as const,
+    { label: 'Delete…', danger: true, run: () => void removeRoutine(ctx, r, () => setEditing(null)) },
+  ];
 
   return (
-    <div className="rt-settings">
-      <div className="rt-set-bar">
-        <p className="set-intro">
-          Recurring work across your whole crew. You can also create or change routines by chatting.
-        </p>
-        {!!projects.length && !creating && !editing && (
-          <button type="button" className="btn pri small" onClick={() => setCreating(true)}>
-            + New routine
-          </button>
+    <div className="set-detail">
+      <div className="set-narrow">
+        <div className="set-top">
+          <h2 className="set-h">Routines</h2>
+          {!!projects.length && !creating && !editing && (
+            <button type="button" className="btn small quiet" onClick={() => setCreating(true)}>
+              <Icon name="plus" size={13} />
+              New routine
+            </button>
+          )}
+        </div>
+
+        {creating && projects.length > 0 && (
+          <div className="rt-set-box">
+            <RoutineForm ctx={ctx} initial={draftFrom(projects[0].id)} projects={projects} onDone={() => setCreating(false)} onCancel={() => setCreating(false)} />
+          </div>
         )}
-      </div>
 
-      {creating && projects.length > 0 && (
-        <div className="rt-set-box">
-          <RoutineForm ctx={ctx} initial={draftFrom(projects[0].id)} projects={projects} onDone={() => setCreating(false)} onCancel={() => setCreating(false)} />
-        </div>
-      )}
-
-      {editing && (
-        <div className="rt-set-box">
-          <RoutineForm ctx={ctx} initial={draftFrom(editing.projectId, editing)} editing={editing} onDone={() => setEditing(null)} onCancel={() => setEditing(null)} />
-          <button type="button" className="ps-delete" style={{ marginTop: 8 }} onClick={() => removeRoutine(ctx, editing, () => setEditing(null))}>
-            Delete routine…
-          </button>
-        </div>
-      )}
-
-      {!routines.length && !creating && (
-        <div className="rt-empty">
-          No routines yet. Tell any crew member what to do on a schedule, like “Every weekday at 9am, check for new jobs and add them to my job tracker App.”
-        </div>
-      )}
-
-      {!!active.length && (
-        <div>
-          <div className="gcap">
-            <span>Active · {active.length}</span>
+        {editing && (
+          <div className="rt-set-box">
+            <RoutineForm ctx={ctx} initial={draftFrom(editing.projectId, editing)} editing={editing} onDone={() => setEditing(null)} onCancel={() => setEditing(null)} />
+            <button type="button" className="ps-delete" style={{ marginTop: 8 }} onClick={() => removeRoutine(ctx, editing, () => setEditing(null))}>
+              Delete routine…
+            </button>
           </div>
-          <div className="rt-set-list">{active.map(renderRow)}</div>
-        </div>
-      )}
+        )}
 
-      {!!paused.length && (
-        <div>
-          <div className="gcap">
-            <span>Paused · {paused.length}</span>
-          </div>
-          <div className="rt-set-list">{paused.map(renderRow)}</div>
-        </div>
-      )}
+        {!routines.length && !creating && (
+          <div className="group"><SetRow title="No routines yet" help="Ask a crew member, like “Every weekday at 9, check for new jobs”." /></div>
+        )}
 
-      <div>
-        <div className="gcap">
-          <span>Safeguards</span>
-        </div>
-        <div className="group ps-list">
-          <div className="grow ps-row">
-            <span className="lbl">Skip routines when plan usage is above 90%</span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={skipAbove90}
-              className={'rt-switch' + (skipAbove90 ? ' on' : '')}
-              onClick={() => void ctx.run(() => api('PATCH', '/api/routine-settings', { skipAbove90: !skipAbove90 }))}
-            />
+        {!!shown.length && (
+          <div className="group" data-routines>
+            {shown.map((r) => {
+              const p = byProject.get(r.projectId);
+              const when = r.enabled ? formatTrigger(r) : r.pausedReason || 'Paused';
+              return (
+                <div key={r.id} className="grow" onContextMenu={onMenu(() => menu(r))}>
+                  {p && <ProjectAvatar project={p} size={28} />}
+                  <button type="button" className="rt-open" data-tip={r.enabled && r.nextRunAt ? `Next ${formatNextRun(r.nextRunAt)}` : undefined} onClick={() => setEditing(r)}>
+                    <RowName title={r.name} help={[p?.name, when].filter(Boolean).join(' · ')} warn={!r.enabled && !!r.pausedReason} />
+                  </button>
+                  <button type="button" className="iconbtn" aria-label={`More for ${r.name}`} aria-haspopup="menu" onClick={(e) => openMenuUnder(e.currentTarget, menu(r))}><Icon name="more" size={15} /></button>
+                  <input type="checkbox" className="cm-switch" aria-label={`Toggle ${r.name}`} checked={r.enabled} onChange={() => void toggleRoutine(ctx, r)} />
+                </div>
+              );
+            })}
           </div>
+        )}
+
+        <div className="group">
+          <SwitchRow title="Skip when plan usage is above 90%" on={skipAbove90} onSet={(v) => ctx.run(() => api('PATCH', '/api/routine-settings', { skipAbove90: v }))} />
         </div>
       </div>
     </div>

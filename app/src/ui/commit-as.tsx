@@ -84,7 +84,7 @@ export function CommitAsPage({ ctx, project }: { ctx: Ctx; project: Project }) {
         {choice(
           use === 'github',
           'Your GitHub private address',
-          view.github ? <Who name={view.github.name} email={view.github.email} /> :<span>Sign in to GitHub in Settings, Accounts to use it.</span>,
+          view.github ? <Who name={view.github.name} email={view.github.email} /> :<span>Sign in to GitHub in Settings, Git to use it.</span>,
           () => (setEditing(false), void save({ use: 'github' })),
           !view.github,
         )}

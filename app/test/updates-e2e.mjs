@@ -4,7 +4,7 @@
 //   - an update a job waits on is the only yellow one: the job's chat says so too, and it carries on by itself after;
 //   - with the sidebar closed a small button sits after the sidebar's own, 8px from it and on the top line, and the
 //     header beside it moves over;
-//   - by itself: the card only says so once; Settings, About has the switch and each tool.
+//   - by itself: the card only says so once; Settings, AI has the switch and each tool's version.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -153,11 +153,11 @@ const scenes = [
     await click(page, 'OK');
     await card.waitFor({ state: 'detached' });
     await page.locator('.side-gear').click();
-    await page.getByRole('button', { name: 'General', exact: true }).click();
-    const rows = page.locator('[data-tool-updates]');
-    await rows.scrollIntoViewIfNeeded();
-    assert.match(await rows.innerText(), /Claude Code 2\.1\.354\s+You have the latest version/);
-    assert.equal(await rows.getByRole('checkbox').isChecked(), true, 'on unless you turn it off');
+    await page.getByRole('button', { name: 'AI', exact: true }).click();
+    const ver = page.locator('[data-tool="claude"][data-tool-state="ok"]');
+    await ver.waitFor();
+    assert.match(await ver.innerText(), /2\.1\.354\s+Up to date/);
+    assert.equal(await page.getByRole('checkbox', { name: 'Update automatically' }).isChecked(), true, 'on unless you turn it off');
     await shoot('settings');
   }),
 ];

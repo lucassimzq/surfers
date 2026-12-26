@@ -48,7 +48,7 @@ struct UsageGroupRows: View {
         TimelineView(.periodic(from: .now, by: 30)) { tl in
             VStack(spacing: 0) {
                 ForEach(Array(agents.enumerated()), id: \.element) { i, agent in
-                    if i > 0 { Divider() }
+                    if i > 0 { Divider().padding(.leading, 14) }
                     if let u = store.live.usage[agent] { row(agent, u, tl.date) }
                 }
             }

@@ -2,16 +2,21 @@
  * Looks for newer versions of the AI tools on this computer, updates them, and makes the update card (shared/updates.ts).
  * Surfers' own update stays with app-update.ts; this only shows it on the same card and passes the buttons on.
  *
- * Checks run a little after the start, every 6 hours and after a wake. With automatic updates on (the default), a tool
+ * Checks run a little after the start, every hour and after a wake. One that gets no answer (a Mac that just woke has
+ * no internet yet) is tried again after 1, 5 and 15 minutes. With automatic updates on (the default), a tool
  * that nothing runs on is updated by itself, at most once a day, and the card says so once. A tool whose update takes
  * the old files away (Homebrew, the app's own copies) waits until its turns are over, and new turns wait for it.
  */
-import { QUIET_FOR, UPDATE_TOOLS, autoTools, appOffered, offeredTools, toolName, updateCard, type ToolUpdate, type UpdateToolId, type UpdatesState } from '../shared/updates.js';
+import { QUIET_FOR, UPDATE_TOOLS, autoTools, appOffered, offeredTools, toolName, updateCard, type ToolHow, type ToolUpdate, type UpdateToolId, type UpdatesState } from '../shared/updates.js';
 import type { AppUpdateWatch } from './app-update.js';
 import { isWin } from './platform.js';
 import type { Store } from './store.js';
 
-export const CHECK_EVERY = 6 * 60 * 60 * 1000;
+export const CHECK_EVERY = 60 * 60 * 1000;
+/** After a check that got no answer: how long until the next tries. */
+export const RETRY_AFTER = [60 * 1000, 5 * 60 * 1000, 15 * 60 * 1000];
+/** An automatic update that didn't work is tried again after this long. */
+export const AUTO_AGAIN = 6 * 60 * 60 * 1000;
 /** How often the clock is looked at. A gap much longer than this means the computer was asleep. */
 export const TICK = 60 * 1000;
 const SLEPT = 5 * TICK;
@@ -25,7 +30,7 @@ const DONE_FOR = 5000;
 
 /**
  * Is a check due now? `last` is when the last check ran (0: never), `lastTick` when the clock was last looked at.
- * Due every 6 hours, and after the computer slept (the clock jumped) when the last check is half an hour old.
+ * Due every hour, and after the computer slept (the clock jumped) when the last check is half an hour old.
  */
 export function checkDue(now: number, last: number, lastTick: number): boolean {
   if (!last || now - last >= CHECK_EVERY) return true;
@@ -42,6 +47,9 @@ export interface ToolCheck {
   error?: string;
   /** Updating takes the old version's files away, so running turns have to end first. */
   replaces?: boolean;
+  how?: ToolHow;
+  newest?: string;
+  command?: string;
 }
 
 export interface UpdateTool {
@@ -68,7 +76,11 @@ export interface UpdateDeps {
 export class UpdateCenter {
   private timers: NodeJS.Timeout[] = [];
   private lastTick = 0;
-  private checking: Promise<void> | null = null;
+  private checking = new Map<UpdateToolId, Promise<void>>();
+  /** When a check last ran, whether or not anyone answered, and when to try again if not. */
+  private triedAt: number;
+  private fails = 0;
+  private retryAt = 0;
   private still = new Map<UpdateToolId, number>();
   /** The update taking a tool's files away now: turns on that AI wait for it. */
   private gate = new Map<UpdateToolId, Promise<void>>();
@@ -83,6 +95,7 @@ export class UpdateCenter {
     // Nothing from the last run is still going. An update that finished by itself is still news.
     store.data.updates = { tools: was?.tools || {}, checkedAt: was?.checkedAt, ...(was?.done?.auto ? { done: was.done } : {}) };
     delete (store.data as unknown as Record<string, unknown>).claudeCode;
+    this.triedAt = was?.checkedAt || 0;
     this.refresh();
   }
 
@@ -134,19 +147,38 @@ export class UpdateCenter {
   /** One look at the clock. Public for tests. */
   tick() {
     const now = this.now();
-    const due = checkDue(now, this.state.checkedAt || 0, this.lastTick);
+    const due = checkDue(now, this.triedAt, this.lastTick);
+    const again = !!this.retryAt && now >= this.retryAt;
     this.lastTick = now;
-    if (due) void this.check().then(() => this.auto());
+    if (due || again) void this.check(due ? UPDATE_TOOLS : UPDATE_TOOLS.filter((id) => this.state.tools[id]?.error)).then(() => this.auto());
     else void this.auto();
     this.refresh();
   }
 
-  /** Asks every tool again (one round at a time). A failed check keeps what the last good one said. */
-  check(): Promise<void> {
-    return (this.checking ||= (async () => {
-      await Promise.all(UPDATE_TOOLS.map((id) => this.checkOne(id)));
-      this.set({ checkedAt: this.now() });
-    })().finally(() => (this.checking = null)));
+  /** Asks the makers now, all of them or the ones named; one being asked already isn't asked twice. A failed check keeps what the last good one said. */
+  async check(ids: readonly UpdateToolId[] = UPDATE_TOOLS): Promise<void> {
+    this.triedAt = this.now();
+    await Promise.all(ids.map((id) => this.ask(id)));
+    if (!UPDATE_TOOLS.some((id) => this.state.tools[id]?.error)) this.fails = this.retryAt = 0;
+    else if (!this.checking.size) {
+      const wait = RETRY_AFTER[this.fails++];
+      this.retryAt = wait ? this.now() + wait : 0;
+      // Out of quick tries: the hourly check starts them over.
+      if (!wait) this.fails = 0;
+    }
+  }
+
+  private ask(id: UpdateToolId): Promise<void> {
+    let p = this.checking.get(id);
+    if (!p) {
+      p = this.checkOne(id).finally(() => {
+        this.checking.delete(id);
+        this.set({ checking: this.checking.size ? [...this.checking.keys()] : undefined });
+      });
+      this.checking.set(id, p);
+      this.set({ checking: [...this.checking.keys()] });
+    }
+    return p;
   }
 
   private async checkOne(id: UpdateToolId) {
@@ -156,12 +188,13 @@ export class UpdateCenter {
     if (!got) delete tools[id];
     else {
       const v = got;
-      const kept = v.error && !v.latest && was ? { ...was, current: v.current || was.current, error: v.error } : { ...was, error: undefined, notes: undefined, replaces: undefined, ...v };
+      const kept = v.error && !v.latest && was ? { ...was, current: v.current || was.current, error: v.error } : { ...was, error: undefined, notes: undefined, replaces: undefined, how: undefined, newest: undefined, command: undefined, ...v };
+      if (!v.error) kept.checkedAt = this.now();
       kept.since = kept.available ? was?.since || this.now() : undefined;
       if (!kept.available) kept.needed = undefined;
       tools[id] = kept;
     }
-    this.set({ tools });
+    this.set({ tools, ...(got && !got.error ? { checkedAt: this.now() } : {}) });
     this.d.onChecked?.(id, got?.current);
   }
 
@@ -186,7 +219,7 @@ export class UpdateCenter {
   async needed(agent: string): Promise<boolean> {
     const id = agent as UpdateToolId;
     if (!this.d.tools[id]) return false;
-    if (!this.state.tools[id]?.available) await this.checkOne(id);
+    if (!this.state.tools[id]?.available) await this.ask(id);
     const t = this.state.tools[id];
     if (!t?.available || !t.canUpdate) return false;
     if (!t.needed) this.setTool(id, { needed: true });
@@ -199,6 +232,8 @@ export class UpdateCenter {
   /** The card's main button, or one tool's in Settings. */
   install(id?: UpdateToolId): { ok: boolean; error?: string } {
     if (this.running) return { ok: true };
+    // Only looked up, never installed: Codex, and copies you installed yourself.
+    if (id && !this.state.tools[id]?.canUpdate) return { ok: false };
     const s = this.store.data;
     const failed = this.state.failed?.ids;
     const ids = id ? [id] : failed || offeredTools({ updates: this.state, settings: s.settings, now: this.now() });
@@ -263,7 +298,7 @@ export class UpdateCenter {
       if (t.needed) return true;
       if ((t.quietUntil || 0) > now || this.d.jobs(id)) return false;
       if (now - (this.still.get(id) ?? 0) < STILL) return false;
-      return now - (t.autoAt ?? 0) >= (t.autoFailed ? CHECK_EVERY : DAY);
+      return now - (t.autoAt ?? 0) >= (t.autoFailed ? AUTO_AGAIN : DAY);
     });
     if (ids.length) await this.run(ids, true);
   }

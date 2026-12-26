@@ -322,7 +322,7 @@ function ItemAction({ ctx, item, def, commit, crew, onQr }: { ctx: Ctx; item: Se
   if (item.done) return null;
   if (item.id === 'ai') return <button className="btn small" onClick={() => connectAgent(def)}>Connect</button>;
   if (item.id === 'iphone') return <button className="btn small" onClick={onQr} data-show-qr>QR code</button>;
-  if (item.id === 'github') return <button className="btn small" onClick={() => ctx.openSettings('accounts')}>Sign in</button>;
+  if (item.id === 'github') return <button className="btn small" onClick={() => ctx.openSettings('git')}>Sign in</button>;
   if (item.id === 'commit' && crew && commit?.github)
     return (
       <button className="btn small" onClick={() => void ctx.run(() => api('PUT', `/api/projects/${crew.id}/commit-as`, { use: 'github' }).then(() => toast('Commits use your GitHub private email')))}>

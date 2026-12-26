@@ -90,16 +90,16 @@ try {
   const tab = page.locator('[data-usage-settings]');
   await tab.waitFor();
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
-  assert.deepEqual((await nav.getByRole('button').allInnerTexts()).map((t) => t.trim()), ['General', 'AI', 'Usage', 'Apps', 'Routines', 'Account', 'Advanced']);
+  assert.deepEqual((await nav.getByRole('button').allInnerTexts()).map((t) => t.trim()).filter((t) => t !== 'Developer'), ['General', 'Account', 'AI', 'Usage', 'Git', 'Apps', 'Computers', 'Routines', 'Storage']);
   assert.equal(await nav.getByRole('button', { name: 'Usage' }).getAttribute('aria-current'), 'page');
 
   const card = tab.locator('[data-usage-card="claude"]');
   await page.waitForFunction(() => /34%/.test(document.querySelector('[data-usage-card="claude"]')?.textContent || ''), null, { timeout: 30000 });
   const words = (await card.innerText()).replace(/\s+/g, ' ');
-  assert.match(words, /5-hour session 34%/, words);
-  assert.match(words, /This week · all models 61%/, words);
+  assert.match(words, /5 hours 34%/, words);
+  assert.match(words, /This week 61%/, words);
   assert.match(words, /Resets in 2h 10m/, words);
-  assert.match(words, /Fine/, words);
+  assert.equal(await card.locator('.ut-pill').count(), 0, 'nothing to say while it is fine');
 
   const spend = tab.locator('[data-usage-spend]');
   await spend.locator('.ut-row:not(.ut-hd)').first().waitFor();
@@ -120,10 +120,6 @@ try {
   }
   const head = card.locator('.ut-head');
   near(centre(await head.locator('.ag-mark').boundingBox()).y, centre(await head.boundingBox()).y, 'AI mark in card head');
-  const pill = head.locator('.ut-pill');
-  const [pb, pt] = [await pill.boundingBox(), await textBox(pill)];
-  near(centre(pt).x, centre(pb).x, 'pill word, across');
-  near(centre(pt).y, centre(pb).y, 'pill word, down', 1);
   await shoot('usage-tab', page.locator('.setwin'));
 
   // Close to the limit: a warning on top, the card says Close, its meter turns amber.
@@ -138,7 +134,11 @@ try {
   const alert = page.locator('[data-usage-alerts] .ut-alert').first();
   await alert.waitFor();
   assert.match((await alert.innerText()).replace(/\s+/g, ' '), /Claude · 5-hour session is at 92%\. Resets .+ in 1h 10m/);
-  assert.match(await page.locator('[data-usage-card="claude"] .ut-pill').innerText(), /Close/);
+  const pill = page.locator('[data-usage-card="claude"] .ut-pill');
+  assert.match(await pill.innerText(), /Close/);
+  const [pb, pt] = [await pill.boundingBox(), await textBox(pill)];
+  near(centre(pt).x, centre(pb).x, 'pill word, across');
+  near(centre(pt).y, centre(pb).y, 'pill word, down', 1);
   assert.equal(await page.locator('[data-usage-card="claude"] .ut-bar.close').count(), 1);
   // The warning mark is drawn about its middle, so its painted box centres in the dot.
   const dot = alert.locator('.ut-alert-ico');

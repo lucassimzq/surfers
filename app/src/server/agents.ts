@@ -739,7 +739,7 @@ export class MainAgents {
       return;
     }
     if (a === 'claude' && !o.program && inst?.state('claude')?.state !== 'failed') {
-      if (!this.d.claudeDownload) throw new Error('Install Claude Code from Settings, Accounts.');
+      if (!this.d.claudeDownload) throw new Error('Install Claude Code from Settings, AI.');
       void this.d.claudeDownload();
       return;
     }
@@ -784,7 +784,7 @@ export class MainAgents {
       this.wait(a, 'sign-in', await this.d.terminal([bin, 'login']));
       return;
     }
-    throw new Error(a === 'gemini' ? 'Gemini only works with an API key here. Google doesn’t allow other apps to use a Google sign-in.' : 'Sign in to Claude Code from Settings, Accounts.');
+    throw new Error(a === 'gemini' ? 'Gemini only works with an API key here. Google doesn’t allow other apps to use a Google sign-in.' : 'Sign in to Claude Code from Settings, AI.');
   }
 
   /** Stops waiting on a sign-in (Cancel). False when none was waiting. Never signs you out. */

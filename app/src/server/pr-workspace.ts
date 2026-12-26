@@ -177,7 +177,7 @@ export class PrWorkspace {
     const empty = { prId, checks: [], reviews: [], comments: [], at: Date.now() };
     if (!pr.number) return { ...empty, error: 'Not opened yet, so there is nothing on the host to show.' };
     const { folder, api } = await this.prHost(pr);
-    if (!api?.details) return { ...empty, error: folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in, so checks and reviews can't be read. Sign in under Settings, Accounts." : 'This host has no checks or reviews to show here.' };
+    if (!api?.details) return { ...empty, error: folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in, so checks and reviews can't be read. Sign in under Settings, Git." : 'This host has no checks or reviews to show here.' };
     try {
       const d: PrDetails = { ...(await api.details(folder, pr.number)), prId, at: Date.now() };
       this.prDetailCache.set(prId, d);
@@ -223,7 +223,7 @@ export class PrWorkspace {
     if (pr.draft) throw new HttpError(400, 'This pull request is still a draft. Mark it ready before enabling auto-merge.');
     if (pr.mergeable === 'conflicts') throw new HttpError(400, 'This pull request has conflicts. Resolve them first.');
     const { folder, api } = await this.prHost(pr);
-    if (!api) throw new HttpError(400, folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in. Sign in under Settings, Accounts." : `Not signed in to ${folder.host}.`);
+    if (!api) throw new HttpError(400, folder.host === 'github' ? "The GitHub CLI (gh) isn't signed in. Sign in under Settings, Git." : `Not signed in to ${folder.host}.`);
 
     // Try GitHub's native auto-merge first so it still merges if the Mac goes to sleep.
     if (api.enableAutoMerge) {

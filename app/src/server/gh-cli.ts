@@ -5,7 +5,7 @@ import { findProgramFile, isWin, killTree, spawnProgram } from './platform.js';
 /**
  * The app talks to GitHub only through the GitHub CLI's own sign-in: the same account and access your agents have
  * when they run gh, so there is no second sign-in to keep and no OAuth app for orgs to block. ghFetch turns
- * `gh api --include` into a fetch, so the GitHub class works the same over it. Settings, Accounts signs gh in
+ * `gh api --include` into a fetch, so the GitHub class works the same over it. Settings, Git signs gh in
  * (GhSignIn) when it isn't yet.
  */
 
@@ -18,7 +18,7 @@ const REAL_GH = Symbol('real-gh');
 export const isRealGh = (run: GhRun | undefined): boolean => !!(run && (run as GhRun & { [REAL_GH]?: boolean })[REAL_GH]);
 
 /** Said when gh isn't on this Mac. */
-export const NO_GH = "The GitHub CLI (gh) isn't installed. Install it from cli.github.com, then sign in under Settings, Accounts.";
+export const NO_GH = "The GitHub CLI (gh) isn't installed. Install it from cli.github.com, then sign in under Settings, Git.";
 
 /** Where gh usually is: the Mac app's PATH can leave out Homebrew. */
 export function ghPath(): string | undefined {

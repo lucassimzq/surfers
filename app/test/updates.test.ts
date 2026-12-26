@@ -3,9 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Store } from '../src/server/store';
-import { grokCheck } from '../src/server/update-tools';
-import { CHECK_EVERY, TICK, UpdateCenter, checkDue, type ToolCheck } from '../src/server/updates';
-import { changelogLine, isTooOldError, releaseLine, updateCard } from '../src/shared/updates';
+import { grokCheck, updateCommand, updateTools, type UpdateToolDeps } from '../src/server/update-tools';
+import { AUTO_AGAIN, CHECK_EVERY, TICK, UpdateCenter, checkDue, type ToolCheck } from '../src/server/updates';
+import { changelogLine, isTooOldError, releaseLine, toolLine, updateCard, type UpdateToolId } from '../src/shared/updates';
 import { isSignInError } from '../src/server/sign-in-errors';
 
 const H = 3600_000;
@@ -45,12 +45,12 @@ function center(over: { auto?: boolean; tools?: ('claude' | 'grok')[]; replaces?
 const idle = (u: UpdateCenter) => vi.waitFor(() => expect(u.state.run).toBeUndefined());
 
 describe('when the background check runs', () => {
-  it('checks when it never has, then every 6 hours, and after a wake', () => {
+  it('checks when it never has, then every hour, and after a wake', () => {
     expect(checkDue(T0, 0, T0)).toBe(true);
-    expect(checkDue(T0 + 5 * H, T0, T0 + 5 * H - TICK)).toBe(false);
+    expect(checkDue(T0 + 50 * 60_000, T0, T0 + 50 * 60_000 - TICK)).toBe(false);
     expect(checkDue(T0 + CHECK_EVERY, T0, T0 + CHECK_EVERY - TICK)).toBe(true);
-    // The clock jumped two hours since the last minute tick: the computer slept.
-    expect(checkDue(T0 + 3 * H, T0, T0 + H)).toBe(true);
+    // The clock jumped since the last minute tick: the computer slept.
+    expect(checkDue(T0 + 40 * 60_000, T0, T0 + 60_000)).toBe(true);
     expect(checkDue(T0 + 20 * 60_000, T0, T0 + 60_000)).toBe(false);
   });
 });
@@ -221,7 +221,7 @@ describe('updating by themselves', () => {
     expect(c.card()).toBeUndefined();
     await c.u.auto();
     expect(c.ran).toHaveLength(1);
-    c.advance(CHECK_EVERY);
+    c.advance(AUTO_AGAIN);
     await c.u.auto();
     expect(c.have.claude).toBe('2.1.354');
     c.store.close();
@@ -289,5 +289,118 @@ describe('Grok Build’s own check', () => {
   it('reads its JSON', () => {
     expect(grokCheck('note\n{"currentVersion":"2.0.13","installedVersion":"2.0.13","latestVersion":"2.0.25","updateAvailable":true}\n')).toEqual({ current: '2.0.13', latest: '2.0.25', available: true, canUpdate: true });
     expect(grokCheck('boom')).toMatchObject({ available: false, error: expect.any(String) });
+  });
+});
+
+describe('a check that gets no answer', () => {
+  const flaky = () => {
+    const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-upd-')));
+    store.data.settings = { toolUpdates: false };
+    store.data.updates = { tools: { claude: { current: '1.0.0', latest: '1.0.0', available: false, canUpdate: true } }, checkedAt: T0 - 3 * H };
+    const s = { now: T0 - 3 * H, online: false, asked: 0 };
+    const u = new UpdateCenter(store, {
+      jobs: () => 0,
+      now: () => s.now,
+      tools: { claude: { check: async () => (s.asked++, s.online ? { current: '1.0.0', latest: '1.0.1', available: true, canUpdate: true } : { current: '1.0.0', available: false, canUpdate: true, error: 'offline' }), update: async () => ({}) } },
+    });
+    u.tick();
+    return { store, u, s, settle: () => new Promise((r) => setTimeout(r, 5)) };
+  };
+
+  it('is tried again a minute after a wake, not an hour or six later', async () => {
+    const { store, u, s, settle } = flaky();
+    s.now = T0;
+    u.tick();
+    await settle();
+    expect(s.asked).toBe(1);
+    // Nobody answered, so it doesn't say it was checked now.
+    expect(u.state.checkedAt).toBe(T0 - 3 * H);
+    expect(toolLine('claude', u.state)).toMatchObject({ state: 'failed', text: 'Couldn’t check', info: 'offline' });
+    s.online = true;
+    let min = 0;
+    for (; min < 60 && !u.state.tools.claude?.available; min++) {
+      s.now += TICK;
+      u.tick();
+      await settle();
+    }
+    expect(min).toBe(1);
+    expect(u.state.checkedAt).toBe(s.now);
+    expect(toolLine('claude', u.state)).toMatchObject({ state: 'available', text: '1.0.1 available', act: 'update' });
+    store.close();
+  });
+
+  it('stops hurrying after three tries and goes back to every hour', async () => {
+    const { store, u, s, settle } = flaky();
+    await u.check();
+    for (let i = 0; i < 59; i++) {
+      s.now += TICK;
+      u.tick();
+      await settle();
+    }
+    expect(s.asked).toBe(4);
+    store.close();
+  });
+});
+
+describe('Settings, AI', () => {
+  it('asks again on every press, one tool or all, and says so while it does', async () => {
+    const c = center({ tools: ['claude', 'grok'] });
+    await c.u.check();
+    expect(toolLine('claude', c.u.state)?.text).toBe('2.1.354 available');
+    c.latest.claude = '2.1.355';
+    c.latest.grok = '2.0.26';
+    const p = c.u.check(['claude']);
+    expect(c.u.state.checking).toEqual(['claude']);
+    expect(toolLine('claude', c.u.state)).toEqual({ state: 'checking', text: 'Checking…' });
+    await p;
+    expect(c.u.state.checking).toBeUndefined();
+    expect(c.u.state.tools.claude?.latest).toBe('2.1.355');
+    expect(c.u.state.tools.grok?.latest).toBe('2.0.25');
+    c.store.close();
+  });
+
+  const tools = (over: Partial<UpdateToolDeps>, answers: Record<string, unknown>) =>
+    updateTools({
+      fx: (async (u: string) => {
+        const k = Object.keys(answers).find((x) => String(u).includes(x));
+        return k ? new Response(JSON.stringify(answers[k])) : new Response('', { status: 503 });
+      }) as typeof fetch,
+      installs: { ownGeminiVersion: () => '0.70.0', ownAgyVersion: () => undefined } as never,
+      find: async () => undefined,
+      codex: () => undefined,
+      claudeCheck: async () => ({ channel: 'latest', install: 'unknown', available: false, canUpdate: false }),
+      claudeUpdate: async () => ({}),
+      verify: async () => undefined,
+      changed: () => undefined,
+      ...over,
+    });
+  const line = async (id: UpdateToolId, t: ReturnType<typeof tools>) => {
+    const got = await t[id]!.check();
+    return { got, line: toolLine(id, { tools: got ? { [id]: got } : {} }) };
+  };
+
+  it('says a newer Codex is out, which comes with Surfers and is never offered', async () => {
+    const { got, line: l } = await line('codex', tools({ codex: () => ({ version: '0.170.0' }) }, { '@openai/codex': { version: '0.180.0' } }));
+    expect(got).toMatchObject({ current: '0.170.0', newest: '0.180.0', available: false, canUpdate: false });
+    expect(l).toMatchObject({ state: 'surfers', text: 'Updates with Surfers', info: expect.stringContaining('0.180.0 is out.') });
+  });
+
+  it('shows a Gemini CLI you installed yourself, with how to update it', async () => {
+    const run = async () => ({ code: 0, out: '0.73.0\n' });
+    const { got, line: l } = await line('gemini', tools({ find: async () => '/usr/local/lib/node_modules/@google/gemini-cli/gemini', run }, { 'gemini-cli': { version: '0.74.1' } }));
+    expect(got).toMatchObject({ current: '0.73.0', latest: '0.74.1', available: true, canUpdate: false, how: 'self' });
+    expect(l).toMatchObject({ state: 'available', act: 'check', info: expect.stringContaining('npm install -g @google/gemini-cli@latest') });
+    expect(updateCommand('/opt/homebrew/Cellar/gemini-cli/0.73.0/bin/gemini', '@google/gemini-cli', 'gemini-cli')).toBe('brew upgrade gemini-cli');
+  });
+
+  it('says why Homebrew has nothing newer yet', () => {
+    expect(toolLine('claude', { tools: { claude: { current: '2.1.352', latest: '2.1.352', newest: '2.1.358', how: 'homebrew', available: false, canUpdate: true } } })).toEqual({ state: 'ok', text: 'Up to date', act: 'check', info: '2.1.358 is out. You have the newest version Homebrew offers.' });
+  });
+
+  it('never installs what it only looks up', async () => {
+    const c = center();
+    c.store.data.updates = { tools: { codex: { current: '0.170.0', newest: '0.180.0', available: false, canUpdate: false, how: 'surfers' } } };
+    expect(c.u.install('codex')).toEqual({ ok: false });
+    c.store.close();
   });
 });
