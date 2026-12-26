@@ -144,9 +144,12 @@ describe('old artwork', () => {
     // The AIs' own marks, shown next to their names.
     'ios/Sources/Assets.xcassets/agent-antigravity.imageset/agent-antigravity.svg',
     'ios/Sources/Assets.xcassets/agent-claude.imageset/agent-claude.svg',
+    'ios/Sources/Assets.xcassets/agent-custom.imageset/agent-custom.svg',
     'ios/Sources/Assets.xcassets/agent-gemini.imageset/agent-gemini.pdf',
     'ios/Sources/Assets.xcassets/agent-grok.imageset/agent-grok.svg',
     'ios/Sources/Assets.xcassets/agent-openai.imageset/agent-openai.svg',
+    'ios/Sources/Assets.xcassets/agent-opencode.imageset/agent-opencode.svg',
+    'ios/Sources/Assets.xcassets/agent-openrouter.imageset/agent-openrouter.svg',
     'ios/Sources/Assets.xcassets/google-g.imageset/google-g.svg',
   ];
   const IMAGE = /\.(png|jpe?g|gif|webp|svg|pdf|icns|ico|heic)$/i;
