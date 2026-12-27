@@ -48,9 +48,14 @@ extension Wait {
     /// view it found kept measuring that placeholder after the chat replaced it (its height stayed 1).
     static func chat(in w: UIWindow, tallerThan least: CGFloat = 50, timeout: TimeInterval = 30) async -> UIScrollView? {
         func find(_ v: UIView) -> UIScrollView? { (v as? UIScrollView) ?? v.subviews.lazy.compactMap(find).first }
+        // The whole app has the sidebar's list under the chat: the chat is what is on the stack.
+        func stack(_ vc: UIViewController?) -> UIView? {
+            guard let vc else { return nil }
+            return (vc as? UINavigationController)?.view ?? vc.children.lazy.compactMap(stack).first
+        }
         var found: UIScrollView?
         await until(timeout) {
-            found = find(w).flatMap { $0.contentSize.height > least ? $0 : nil }
+            found = find(stack(w.rootViewController) ?? w).flatMap { $0.contentSize.height > least ? $0 : nil }
             return found != nil
         }
         return found

@@ -10,7 +10,7 @@ import XCTest
 final class ButtonCentreTests: XCTestCase {
     /// A made-up Mac with something on every screen: a dark cat with unread work, a group with a thread, a pull request.
     static func state(now: Double = Date().timeIntervalSince1970 * 1000) -> [String: Any] {
-        var s = SpacesShotsTests.state(now: now)
+        var s = SideShotsTests.state(now: now)
         var projects = s["projects"] as! [[String: Any]]
         projects.append(["id": "p_night", "kind": "bot", "name": "Night Shift", "face": "k", "avatar": "bombay", "avatarAccessory": "none", "leadBusy": false,
                          "lastActivity": now, "lastLine": "Rendered", "seenAt": now, "folders": [["path": "/code/night", "name": "night", "isGit": true]]])
@@ -41,14 +41,16 @@ final class ButtonCentreTests: XCTestCase {
         guard #available(iOS 26, *) else { throw XCTSkip("no glass circles before iOS 26") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let snap = BigChat.snapshot(Self.state())
+        // Nothing waiting anywhere: a mark on the two lines' corner is ink of its own, and not what is centred.
+        let quiet = BigChat.snapshot(Self.state().merging(["tasks": [[String: Any]](), "prs": [[String: Any]]()]) { $1 })
         spoken(true)
         defer { spoken(false) }
         var log: [String] = []
         for style in [UIUserInterfaceStyle.dark, .light] {
-            for (name, view) in try Self.screens(snap) where ["home", "task", "chat", "group", "thread", "pr", "file"].contains(name) {
-                let w = show(view, snap, style, scene)
+            for (name, view) in try Self.screens(snap) where ["home", "side", "task", "chat", "group", "thread", "pr", "file"].contains(name) {
+                let w = show(view, name == "home" ? quiet : snap, style, scene)
                 try await Task.sleep(for: .seconds(1))
-                let label = name == "home" ? "New" : "More"
+                let label = name == "home" ? "Chats" : name == "side" ? "New" : "More"
                 let button = try XCTUnwrap(elements(w).first { $0.accessibilityLabel == label }, "\(name): no \(label) button")
                 let at = CGPoint(x: button.accessibilityFrame.midX, y: button.accessibilityFrame.midY)
                 let circle = try XCTUnwrap(circles(in: w).first { $0.contains(at) }, "\(name): no glass circle around \(label)")
@@ -56,10 +58,12 @@ final class ButtonCentreTests: XCTestCase {
                 log.append("\(name) \(style == .dark ? "dark" : "light"): dx \(o.dx) dy \(o.dy)")
                 XCTAssertLessThanOrEqual(abs(o.dx), 0.5, "\(name) \(label) is \(o.dx) px (3x) off centre across")
                 XCTAssertLessThanOrEqual(abs(o.dy), 0.5, "\(name) \(label) is \(o.dy) px (3x) off centre down")
-                // Home's two circles are as far from their edges, wherever this phone puts them on one line.
-                if name == "home", let you = elements(w).first(where: { ($0.accessibilityLabel ?? "").hasPrefix("You, ") })?.accessibilityFrame, abs(you.midY - at.y) < 1 {
-                    let face = try XCTUnwrap(circles(in: w).first { $0.contains(CGPoint(x: you.midX, y: you.midY)) }, "home: no glass circle around your face")
-                    XCTAssertEqual(face.minX, w.bounds.width - circle.maxX, accuracy: 0.5, "your face and + are as far from their edges")
+                // The sidebar's foot: your face and + on one line, as far from the sidebar's two edges.
+                if name == "side" {
+                    let you = try XCTUnwrap(elements(w).first { ($0.accessibilityLabel ?? "").hasPrefix("You, ") }?.accessibilityFrame, "side: no You")
+                    XCTAssertEqual(you.midY, at.y, accuracy: 0.5, "your face and + are on one line")
+                    let room = w.bounds.inset(by: w.safeAreaInsets)
+                    XCTAssertEqual(you.midX - room.minX, room.minX + SideLook.width(room.width) - at.x, accuracy: 0.5, "your face and + are as far from their edges")
                 }
                 w.isHidden = true
             }
@@ -157,7 +161,8 @@ final class ButtonCentreTests: XCTestCase {
         let pr = try XCTUnwrap(snap.prs.first)
         let report = try JSONDecoder().decode(ReportFile.self, from: Data(#"{"path":"notes/plan.md","size":1200}"#.utf8))
         return [
-            ("home", AnyView(HomeView())),
+            ("home", AnyView(HomeView(side: Side(recent: ["p_night"])))),
+            ("side", AnyView(HomeView(side: Side(recent: ["p_night"], open: true)))),
             ("task", pushed(TaskView(id: "t_render"))),
             ("task-typing", pushed(TaskView(id: "t_render"))),
             ("task-needs", pushed(TaskView(id: "t_search"))),
@@ -176,7 +181,7 @@ final class ButtonCentreTests: XCTestCase {
         ]
     }
 
-    /// SwiftUI only builds what VoiceOver reads once something asks for it (see HomeRowsTests).
+    /// SwiftUI only builds what VoiceOver reads once something asks for it (see SideViewTests).
     private func spoken(_ on: Bool) {
         guard let lib = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW), let sym = dlsym(lib, "_AXSSetAutomationEnabled") else { return }
         typealias Set = @convention(c) (Int32) -> Void

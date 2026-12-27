@@ -125,7 +125,7 @@ struct SettingsSheet: View {
                         .padding(14)
                     }
                     if store.reach == .down {
-                        // The same button as Home's: a spinner while it really checks, then what it found.
+                        // The same button as on the first screen: a spinner while it really checks, then what it found.
                         MacRetry(wide: true)
                     }
 
@@ -197,7 +197,7 @@ struct SettingsSheet: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            // Over the sheet: the one on Home is underneath it.
+            // Over the sheet: the app's own is underneath it.
             .notices()
         }
         .tint(Theme.ink)

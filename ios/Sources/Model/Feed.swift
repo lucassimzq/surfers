@@ -96,18 +96,6 @@ enum OpenMemory {
         return map
     }
 
-    /// When a group or bot was just opened on its own and had a thread or task open: the path with it open again.
-    static func reopen(_ map: [String: Route], old: [Route], new: [Route]) -> [Route]? {
-        guard new.count == old.count + 1, Array(new.dropLast()) == old, let last = new.last else { return nil }
-        switch last {
-        case .group(let id), .project(let id):
-            guard let child = map[id] else { return nil }
-            return new + [child]
-        default:
-            return nil
-        }
-    }
-
     static func load(_ defaults: UserDefaults = .standard) -> [String: Route] {
         let raw = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
         return raw.compactMapValues { v in

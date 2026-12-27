@@ -16,10 +16,9 @@ enum SearchScope: String, CaseIterable, Identifiable {
     }
 }
 
-/// Search, from the pill at the bottom of Home: bots and groups by name, tasks by title, and anything said in a
-/// chat, a group's feed or a thread, the same as ⌘K on the Mac. On iOS 26 it shows right on Home under Apple's own
-/// search field at the bottom; earlier iOS opens it as a sheet (SearchSheet). Picking a message opens it at that
-/// message. With no words, Tasks lists every open task: the way to tasks now that Home has no Tasks tab.
+/// Search, from the sidebar's foot (SearchSheet): bots and groups by name, tasks by title, and anything said in a chat,
+/// a group's feed or a thread, the same as ⌘K on the Mac. Picking a message opens it at that message. With no words,
+/// Tasks lists every open task: the way to every task there is, over all projects.
 @MainActor
 struct SearchResults: View {
     @Environment(AppStore.self) private var store
@@ -290,7 +289,7 @@ struct SearchResults: View {
     }
 }
 
-/// Search as a sheet, before iOS 26 (no search field at the bottom there): the field at its top, results under it.
+/// Search's sheet: the field at its top with the keyboard up, results under it.
 @MainActor
 struct SearchSheet: View {
     @Environment(AppStore.self) private var store

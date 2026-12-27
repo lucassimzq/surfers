@@ -94,8 +94,7 @@ struct TaskView: View {
                 var tap = store.taskTap(task, label, key: TapKey.step(task.id, last: store.lastOfYours(in: "t:" + task.id), label))
                 tap.stale = { [store] in store.staleStep(task.id, label) }
                 store.tap(tap)
-            }),
-            speaker: store.index.project(task.projectId).face
+            })
         )
             // A new list for another task (switched from the title pill), so it opens at its latest message too.
             .id("t:" + id)
@@ -151,6 +150,7 @@ struct TaskView: View {
                         .transition(.opacity)
                         .accessibilityElement(children: .combine)
                     }
+                    AsleepLine()
                     if !keyboard {
                         if running.isEmpty { JobsPill(taskId: task.id) }
                         PrsPill(task: task)
@@ -191,8 +191,6 @@ struct TaskView: View {
                 ToolbarItem(placement: .topBarLeading) { BackToLead(task: task) { dismiss() } }
                 ToolbarItem(placement: .principal) {
                     TaskNamePill(task: task) { switching = true }
-                        .accessibilityLabel("\(task.title), \(Words.status(task.status))")
-                        .accessibilityHint("Shows the crew member's tasks")
                 }
                 .ownBackground()
                 ToolbarItem(placement: .topBarTrailing) { menu(task) }
@@ -577,7 +575,7 @@ struct TaskNamePill: View {
     let action: () -> Void
 
     var body: some View {
-        NamePill(title: task.title, status: task.status, mark: TaskSections.mark(task), crowded: BackToLead.news(store, task).shows, action: action)
+        NamePill(title: task.title, spoken: "\(task.title), \(Words.status(task.status))", hint: "Shows the crew member's tasks", status: task.status, mark: store.index.task(task.id).mark, crowded: BackToLead.news(store, task).shows, action: action)
     }
 }
 
@@ -586,20 +584,23 @@ struct BackToLead: View {
     let task: AgentTask
     let back: () -> Void
 
-    /// What's new in the rest of the project: replies and finished tasks you haven't seen, and whether another task
-    /// needs you. `shows`: the button carries a mark for it, so it is wider.
+    /// What's new in the rest of the project: replies and finished tasks you haven't seen, and whether anything else,
+    /// here or in another chat, needs you. `shows`: the button carries a mark for it, so it is wider.
     @MainActor static func news(_ store: AppStore, _ task: AgentTask) -> (count: Int, needs: Bool, shows: Bool) {
         let slice = store.index.project(task.projectId)
         let others = slice.ownTasks.filter { $0.id != task.id }
         let count = slice.leadUnread + others.reduce(0) { $0 + store.index.task($1.id).new }
-        let needs = others.contains { TaskSections.needsNow($0) }
+        let needs = others.contains { TaskSections.needsNow($0) } || store.newsElsewhere(than: task.projectId).needs
         return (count, needs, count > 0 || needs)
     }
 
     var body: some View {
         let project = store.project(task.projectId)
         let (count, needs, _) = Self.news(store, task)
-        Button(action: back) {
+        // Held, it shows the chats you were in last, as the sidebar's button does.
+        Menu {
+            RecentRows(open: task.projectId)
+        } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left").font(.body.weight(.semibold))
                 // The arrow has air of its own on the right: 4pt less, so the face sits as far from it as from the count.
@@ -611,8 +612,10 @@ struct BackToLead: View {
             .foregroundStyle(Theme.ink)
             .padding(.trailing, count > 0 || needs ? 2 : 0)
             .chromeTextCap()
+        } primaryAction: {
+            back()
         }
-        .accessibilityLabel("Back to \(project?.name ?? "the chat")\(count > 0 ? ", \(count) new" : "")\(needs ? ", another task needs you" : "")")
+        .accessibilityLabel("Back to \(project?.name ?? "the chat")\(count > 0 ? ", \(count) new" : "")\(needs ? ", something else needs you" : "")")
     }
 }
 
@@ -670,7 +673,7 @@ struct JobsPill: View {
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } }
                     }
                 }
-                // Over the sheet: a Stop that failed said so on Home, underneath it.
+                // Over the sheet: a Stop that failed said so underneath it.
                 .notices()
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Theme.bg)

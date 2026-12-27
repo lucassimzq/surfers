@@ -137,7 +137,7 @@ struct SurfWave: Shape {
     }
 }
 
-/// Placeholder rows shaped like Home's (face, name, a line under it) while the list loads.
+/// Placeholder rows (face, name, a line under it) while the first state loads.
 struct FoamRows: View {
     var rows = 4
     @Environment(\.accessibilityReduceMotion) private var still

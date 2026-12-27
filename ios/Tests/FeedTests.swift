@@ -60,15 +60,12 @@ final class FeedTests: XCTestCase {
         // Open group g, then its thread.
         map = OpenMemory.update(map, old: [.group("g")], new: [.group("g"), .thread("t")])
         XCTAssertEqual(map["g"], .thread("t"))
-        // Jump Home (or anywhere else) with it open: kept.
-        map = OpenMemory.update(map, old: [.group("g"), .thread("t")], new: [])
+        // To another chat with it open: kept, for when you come back.
+        map = OpenMemory.update(map, old: [.group("g"), .thread("t")], new: [.project("p")])
         XCTAssertEqual(map["g"], .thread("t"))
-        // Opening g again opens the thread too.
-        XCTAssertEqual(OpenMemory.reopen(map, old: [], new: [.group("g")]), [.group("g"), .thread("t")])
         // Back from the thread to the group closes it.
         map = OpenMemory.update(map, old: [.group("g"), .thread("t")], new: [.group("g")])
         XCTAssertNil(map["g"])
-        XCTAssertNil(OpenMemory.reopen(map, old: [], new: [.group("g")]))
     }
 
     func testOpenTaskPerBotSurvivesARestart() {

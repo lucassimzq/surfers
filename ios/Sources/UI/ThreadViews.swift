@@ -261,18 +261,21 @@ struct ThreadScreen: View, Equatable {
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button { dismiss() } label: {
+                Menu {
+                    RecentRows(open: group.id)
+                } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "chevron.left").font(.body.weight(.semibold))
                         GroupFace(group: group, size: 26)
                     }
                     .foregroundStyle(Theme.ink)
+                } primaryAction: {
+                    dismiss()
                 }
                 .accessibilityLabel("Back to \(group.name)")
             }
             ToolbarItem(placement: .principal) {
-                NamePill(title: th.title, status: status)
-                    .accessibilityLabel("\(th.title), \(Words.status(status))")
+                NamePill(title: th.title, spoken: "\(th.title), \(Words.status(status))", status: status)
             }
             .ownBackground()
             ToolbarItem(placement: .topBarTrailing) {
@@ -298,6 +301,7 @@ struct ThreadScreen: View, Equatable {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                AsleepLine()
                 ThreadPills(
                     thread: th,
                     group: group,

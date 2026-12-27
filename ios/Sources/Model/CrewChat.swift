@@ -1,7 +1,7 @@
 import Foundation
 
 /// A bot's own chat reads like a friend talking to you (owner's pick 2026-12-07, "B + C mix"):
-/// - The bot's reply to you always shows, with its face, and the work it started sits inside that reply as rows that
+/// - The bot's reply to you always shows, and the work it started sits inside that reply as rows that
 ///   change in place (status, live step, question, done). Your bubble carries no thread stubs any more.
 /// - It writes again only when that work is done or waits on you: Message.news, written by the Mac. In a work chat (a
 ///   bot with a repo) the news between two messages of yours folds into one updates card (owner's pick 2026-12-21,
@@ -10,7 +10,8 @@ import Foundation
 /// - Routine runs speak as the bot: a run with news is a message of its own, quiet ones say nothing and fold into one
 ///   digest for as long as nothing else is said in between (days of "nothing new" are one line, 2026-12-21), drawn
 ///   where the last of them is.
-/// Mirrors the Mac's app/src/shared/crew-chat.ts: keep both in step.
+/// Mirrors the Mac's app/src/shared/crew-chat.ts: keep both in step. The Mac also puts the bot's face beside each
+/// burst; here the name at the top has it, and the replies get that room (owner's pick 2026-12-27).
 enum CrewChat {
     struct Layout: Equatable, Sendable {
         /// The bot's reply → the ids of the tasks drawn inside it, oldest first: the work it started from your message.
@@ -34,15 +35,13 @@ enum CrewChat {
         var updates: [String: [UpdateLine]] = [:]
         /// Work chats: news folded into an updates card. Only the card's own message draws, as the card.
         var newsFolded: Set<String> = []
-        /// Rows that carry the bot's face (heads), and "work-<your message id>" for loose work.
-        var heads: Set<String> = []
         /// Where the read of the chat stood just before its last message of yours, so the next change reads on from
         /// there instead of the whole chat (a long chat is 20,000 messages). Not part of what the layout says.
         var scan: Scan?
 
         static func == (a: Layout, b: Layout) -> Bool {
             a.rows == b.rows && a.hosts == b.hosts && a.loose == b.loose && a.digest == b.digest && a.folded == b.folded
-                && a.runCards == b.runCards && a.asking == b.asking && a.latestDone == b.latestDone && a.heads == b.heads
+                && a.runCards == b.runCards && a.asking == b.asking && a.latestDone == b.latestDone
                 && a.updates == b.updates && a.newsFolded == b.newsFolded
         }
     }
@@ -86,18 +85,14 @@ enum CrewChat {
         var news: Set<String> = []
     }
 
-    /// A read stopped just before the chat's last message of yours (`at` in the list, `rowAt` in the drawn rows), with
-    /// what it was read with. Your message starts a fresh burst and a fresh reply, so reading on from it is exact as
-    /// long as nothing before it changed: the same messages up to it, the same tasks, the same work under your messages.
+    /// A read stopped just before the chat's last message of yours (`at` in the list), with what it was read with. Your
+    /// message starts a fresh burst and a fresh reply, so reading on from it is exact as long as nothing before it
+    /// changed: the same messages up to it, the same tasks.
     struct Scan: Sendable {
         var at: Int
         var id: String
         var reading: Reading
         var tasks: [AgentTask]
-        var under: [String: [String]]
-        var rowAt: Int
-        var heads: Set<String>
-        /// The faces before it depend on the chat's shape: news folded into a card says nothing by itself.
         var shape: Shape
     }
 
@@ -206,7 +201,7 @@ enum CrewChat {
                 }
             }
         }
-        if let kept, lastYours >= 0 { out.scan = Scan(at: lastYours, id: msgs[lastYours].id, reading: kept, tasks: tasks, under: under, rowAt: -1, heads: [], shape: shape) }
+        if let kept, lastYours >= 0 { out.scan = Scan(at: lastYours, id: msgs[lastYours].id, reading: kept, tasks: tasks, shape: shape) }
         return out
     }
 
@@ -254,59 +249,12 @@ enum CrewChat {
     /// Text with something in it. Stops at the first character that isn't a space, so a long reply costs nothing.
     static func said(_ text: String) -> Bool { text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) } }
 
-    /// Where the bot's face goes: on the first thing it says after you, or after a time line. What it says: its replies
-    /// and news, routine runs and the day's digest, and work of their own. A run's steps, memory and data lines,
-    /// cards and artifacts neither carry the face nor end the burst. `rows`: the chat as drawn (ChatLook.rows).
-    static func heads(_ rows: [Message], layout: Layout, stamps: Set<String>) -> Set<String> {
-        heads(rows, layout: layout, stamps: stamps, from: 0, heads: [], keepAt: -1).heads
-    }
-
-    /// Faces from row `from` on, on top of `heads` (the faces before it, read when `from` is a message of yours).
-    /// `kept`: the faces before row `keepAt`.
-    static func heads(_ rows: [Message], layout: Layout, stamps: Set<String>, from: Int, heads start: Set<String>, keepAt: Int) -> (heads: Set<String>, kept: Set<String>) {
-        var heads = start
-        var kept = Set<String>()
-        var open = true
-        var i = from
-        while i < rows.count {
-            let m = rows[i]
-            if i == keepAt { kept = heads }
-            i += 1
-            if stamps.contains(m.id) { open = true }
-            if m.role == "user" {
-                open = true
-                if layout.loose[m.id] != nil { heads.insert("work-" + m.id); open = false }
-                continue
-            }
-            // News folded into an updates card says nothing by itself: the card does, where it draws.
-            if layout.newsFolded.contains(m.id), layout.updates[m.id] == nil { continue }
-            let says = (m.role == "assistant" && m.progress != true && said(m.text))
-                || layout.runCards.contains(m.id) || layout.digest[m.id] != nil
-            guard says else { continue }
-            if open { heads.insert(m.id) }
-            open = false
-        }
-        return (heads, kept)
-    }
-
-    /// The layout with its faces, for a chat drawn as `rows` with time lines at `stamps`. `before`: the layout of the
-    /// chat at the last change, and `same`: how many of its messages from the top are still the same. Then only the
-    /// chat from its last message of yours on is read again.
-    static func look(_ raw: [Message], rows: [Message], stamps: Set<String>, tasks: [AgentTask], under: [String: [String]], shape: Shape = .work, before: Layout? = nil, same: Int = 0) -> Layout {
+    /// The layout of a chat that changed. `before`: its layout at the last change, and `same`: how many of its messages
+    /// from the top are still the same. Then only the chat from its last message of yours on is read again.
+    static func look(_ raw: [Message], tasks: [AgentTask], under: [String: [String]], shape: Shape = .work, before: Layout? = nil, same: Int = 0) -> Layout {
         let scan = before?.scan
         let resumes = scan.map { s in s.at < raw.count && s.at <= same && raw[s.at].id == s.id && s.tasks == tasks && s.shape == shape } ?? false
-        var out = layout(raw, tasks: tasks, under: under, shape: shape, resume: resumes ? (scan!.at, scan!.reading) : nil)
-        let lastRow = rows.lastIndex { $0.role == "user" } ?? -1
-        // Faces before your last message only change with the work under your messages.
-        let rowFrom: Int
-        if resumes, let s = scan, s.under == under, s.rowAt >= 0, s.rowAt < rows.count, rows[s.rowAt].id == s.id { rowFrom = s.rowAt } else { rowFrom = 0 }
-        let faces = heads(rows, layout: out, stamps: stamps, from: rowFrom, heads: rowFrom > 0 ? scan!.heads : [], keepAt: lastRow)
-        out.heads = faces.heads
-        if out.scan != nil, lastRow >= 0, rows[lastRow].id == out.scan!.id {
-            out.scan!.rowAt = lastRow
-            out.scan!.heads = faces.kept
-        }
-        return out
+        return layout(raw, tasks: tasks, under: under, shape: shape, resume: resumes ? (scan!.at, scan!.reading) : nil)
     }
 
     /// What a quiet routine digest says on top: "4 routine runs, nothing new." One routine says its own name, as a

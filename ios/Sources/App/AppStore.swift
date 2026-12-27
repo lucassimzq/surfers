@@ -239,7 +239,7 @@ final class AppStore {
         }
     }
 
-    /// Home's avatar menu: talk to this computer from now on. What the last one showed goes; this one's copy kept on
+    /// The sidebar's face menu: talk to this computer from now on. What the last one showed goes; this one's copy kept on
     /// the phone (if any) shows until it answers. Its kept copy stays on disk, keyed by its id (SnapshotCache).
     func use(mac id: String) {
         guard id != relay.mac?.id else { return }
@@ -590,7 +590,7 @@ final class AppStore {
         ThumbCache.shared.removeAll()
         let tmp = FileManager.default.temporaryDirectory
         for sub in ["files", "chat"] { try? FileManager.default.removeItem(at: tmp.appendingPathComponent(sub, isDirectory: true)) }
-        for key in [Self.draftsKey, FormDrafts.key, OpenMemory.key, FoldedBriefs.key, FoldedBriefs.openKey, "signInEmail"] { defaults.removeObject(forKey: key) }
+        for key in [Self.draftsKey, FormDrafts.key, OpenMemory.key, RecentChats.key, FoldedBriefs.key, FoldedBriefs.openKey, "signInEmail"] { defaults.removeObject(forKey: key) }
         openArtifact = nil
         focusMessage = nil
         openTarget = nil
@@ -1472,13 +1472,13 @@ final class AppStore {
         Task { try? await api.send("POST", "/api/tasks/\(task.id)/seen") }
     }
 
-    /// Mark as read on a Home row: the crew member's chat and every task of its with something new.
+    /// Mark as read on a row of the sidebar: the crew member's chat and every task of its with something new.
     func markRead(project: Project) {
         seen(project: project)
         for t in index.project(project.id).ownTasks { seen(task: t) }
     }
 
-    /// Mark as read on a group's Home row: the group and its threads with something new.
+    /// Mark as read on a group's row: the group and its threads with something new.
     func markRead(group: ChatGroup) {
         seen(group: group)
         for t in live.threads where t.groupId == group.id { seen(thread: t) }
@@ -1878,7 +1878,7 @@ final class AppStore {
 
     // MARK: Order
 
-    /// Home's rows: bots and groups in one list, pinned first then latest worked on top (matching Mac's latestFirst).
+    /// The sidebar's rows: bots and groups in one list, pinned first then latest worked on top (matching Mac's latestFirst).
     var sideRows: [SideRow] { SideOrder.latestFirst(projects: live.projects, groups: live.groups) }
 
     /// Bots in display order, for pickers and filters (including hidden bots at the end so pickers stay complete).

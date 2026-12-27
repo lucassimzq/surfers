@@ -14,7 +14,7 @@ final class OpenRouteTests: XCTestCase {
         var body: some View { Color.clear.onAppear { openRoute(.task("t_probe")) } }
     }
 
-    /// The same shape as HomeView: a TabView inside the stack, destinations declared on it, openRoute from Home.
+    /// The same shape as HomeView: a stack with its destinations on the root, openRoute from outside it.
     private struct Host: View {
         let log: Log
         let inside: Bool
@@ -22,9 +22,9 @@ final class OpenRouteTests: XCTestCase {
         var body: some View {
             let open: (Route) -> Void = { log.routes.append($0) }
             let stack = NavigationStack(path: $path) {
-                let tabs = TabView { Text("Chats").tabItem { Text("Chats") } }
+                let root = Text("Chat")
                     .navigationDestination(for: Route.self) { _ in Probe() }
-                if inside { tabs.environment(\.openRoute, open) } else { tabs }
+                if inside { root.environment(\.openRoute, open) } else { root }
             }
             if inside { stack } else { stack.environment(\.openRoute, open) }
         }
@@ -54,6 +54,5 @@ final class SwitchedTaskRouteTests: XCTestCase {
         let new: [Route] = [.project("p1"), .task("t2")]
         let map = OpenMemory.update(["p1": .task("t1")], old: old, new: new)
         XCTAssertEqual(map["p1"], .task("t2"))
-        XCTAssertNil(OpenMemory.reopen(map, old: old, new: new), "a swap isn't opening the bot again")
     }
 }

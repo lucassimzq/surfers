@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Group chats, as on the Mac (app/src/ui/groups.tsx there): a group is a few bots; every message you post starts a
-// thread, and the bots work on it together. It reads like a team chat: Home has one row per group; the group screen
+// thread, and the bots work on it together. It reads like a team chat: the sidebar has one row per group; the group screen
 // is your posts in chat order; a thread (ThreadViews.swift) is everything about one post, the bots' work included.
 // The task each bot runs for a thread stays hidden: you never go to it.
 
@@ -11,12 +11,14 @@ struct GroupFace: View {
     @Environment(AppStore.self) private var store
     let group: ChatGroup
     var size: CGFloat = 36
+    /// Its square, one tone from what it sits on.
+    var ground = Theme.raised
 
     var body: some View {
         let bots = Array(store.members(group).prefix(4))
         let one = ((size - 6) / 2).rounded()
         ZStack {
-            RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous).fill(Theme.raised)
+            RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous).fill(ground)
             if bots.count <= 1 {
                 AvatarView(id: bots.first?.avatarId ?? Avatars.appFace, accessory: bots.first?.avatarAccessoryId, size: size - 6)
             } else {
@@ -49,7 +51,7 @@ struct FaceStack: View {
     }
 }
 
-/// One group on Home, like a bot's row: its faces, name, when, the last line, the yellow dot when a thread needs you,
+/// One group in Search's results, like a bot's row: its faces, name, when, the last line, the yellow dot when a thread needs you,
 /// and how many replies are new.
 @MainActor
 struct GroupRow: View {
@@ -104,7 +106,12 @@ struct GroupRow: View {
 struct GroupView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(Side.self) private var side: Side?
     let id: String
+    /// Made under another screen: a notification opens a thread on top of its group, both in one go.
+    var covered = false
+    /// The chat you are in, with the sidebar's button at its top left (ProjectView.root).
+    var root = false
     @State private var settings = false
     @State private var deleting = false
     @State private var names = Kept<[String]>()
@@ -115,7 +122,7 @@ struct GroupView: View {
         if let group = store.group(id) {
             content(group)
         } else {
-            Gone(what: "This group was removed")
+            Gone(what: "This group was removed").onAppear { if root { side?.gone(id) } }
         }
     }
 
@@ -195,13 +202,13 @@ struct GroupView: View {
         .navigationTitle(group.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if root { ToolbarItem(placement: .topBarLeading) { SideButton(chat: id) } }
             ToolbarItem(placement: .principal) {
-                NamePill(title: group.name) {
+                NamePill(title: group.name, spoken: "\(group.name), group settings", chat: root ? id : nil) {
                     GroupFace(group: group, size: 28)
                 } action: {
                     settings = true
                 }
-                .accessibilityLabel("\(group.name), group settings")
             }
             .ownBackground()
             ToolbarItem(placement: .topBarTrailing) {
@@ -216,6 +223,7 @@ struct GroupView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
+                AsleepLine()
                 // Posting starts a thread and keeps you here, as in a team chat: the post shows at the bottom.
                 Composer(placeholder: ComposerWords.group, draftKey: draftKey, projectId: group.id, mentions: members, mentionModels: Dictionary(uniqueKeysWithValues: members.map { ($0.id, Groups.model(of: $0, tasks: [])) })) { text, files in
                     await store.post(in: group, text, files: files, models: store.tapsToSend(draftKey, text: text, bots: members)) != nil
@@ -233,7 +241,7 @@ struct GroupView: View {
             Text("Its threads are deleted. The crew stays, with the tasks they ran.")
         }
         // Not onAppear: under a thread a notification opened, the group "appears" without being seen (onShowing).
-        .onShowing { on in
+        .onShowing(under: covered) { on in
             if on {
                 store.seen(group: group)
                 store.onScreen = "p:" + id

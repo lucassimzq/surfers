@@ -16,7 +16,7 @@ struct AvatarView: View {
     }
 }
 
-/// A project's or bot's face. `running` (Home rows: AppStore.busy, its lead or any task working) adds a green dot
+/// A project's or bot's face. `running` (AppStore.busy, its lead or any task working) adds a green dot
 /// on the bottom right, as on the Mac sidebar.
 struct ProjectAvatar: View {
     let project: Project
@@ -36,13 +36,15 @@ struct ProjectAvatar: View {
 /// The green running dot, ringed in the page colour so it looks cut out of the face. Green, never yellow (Needs you).
 struct RunningDot: View {
     let size: CGFloat
+    /// The ground it sits on.
+    var ring = Theme.bg
     var body: some View {
         let d = min(14, max(8, size * 0.22))
         Circle()
             .fill(Theme.add)
             .frame(width: d, height: d)
             .padding(max(2, d * 0.18))
-            .background(Circle().fill(Theme.bg))
+            .background(Circle().fill(ring))
             .offset(x: size * 0.02, y: size * 0.02)
             .accessibilityLabel("Running")
     }

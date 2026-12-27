@@ -191,34 +191,7 @@ extension Words {
     }
 }
 
-/// How a question's answers are laid out on Home's compact card.
-enum QuestionLook {
-    struct Compact: Equatable {
-        /// Side by side, as buttons.
-        var row: [Int] = []
-        /// One under the other, as buttons, one line each.
-        var stack: [Int] = []
-        /// Words only, under the buttons.
-        var small: [Int] = []
-        /// Answers left out here: they are on the task.
-        var more = 0
-    }
-
-    /// The most answers stacked on a compact card.
-    static let stackLimit = 3
-
-    /// A permission puts its first and last answers (Allow, Deny) side by side and the ones between ("Always allow…")
-    /// as words under them. One or two short answers sit side by side. Anything else stacks, three at most.
-    static func compact(kind: String, options: [String]) -> Compact {
-        let n = options.count
-        if kind == "permission", n >= 2 { return Compact(row: [0, n - 1], small: Array(1..<(n - 1))) }
-        if n <= 2, !options.contains(where: { $0.count > 14 }) { return Compact(row: Array(0..<n)) }
-        let shown = min(n, stackLimit)
-        return Compact(stack: Array(0..<shown), more: n - shown)
-    }
-}
-
-/// The project's task sheet, opened from a project's counts on Home or the name pill in a task: the open tasks
+/// The project's task sheet, opened from the sidebar, a chat's ⋯ or the name pill in a task: the open tasks
 /// grouped needs you first (what you came for), then working, then ready; Resolved folded into one line.
 enum TaskSheetLook {
     static let open: [StatusKind] = [.needs, .working, .ready]

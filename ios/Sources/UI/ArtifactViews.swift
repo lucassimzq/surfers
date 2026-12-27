@@ -132,7 +132,7 @@ struct ArtifactThumb: View {
                 .foregroundStyle(Theme.ink3)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case nil:
-                // Still loading: the swell, as on Home's rows.
+                // Still loading: the swell, as on the first screen's rows.
                 FoamBlock(paused: !shown)
             }
         }
