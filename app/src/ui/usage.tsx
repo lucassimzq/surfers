@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AGENTS, fullestWindow, leftLabel, livePct, resetLabel, usageState, type AgentId, type PlanUsage, type PlanWindow } from '../shared/types';
 import type { Ctx } from './App';
+import { Num } from './num';
 
 let nowVal = Date.now();
 const nowSubs = new Set<() => void>();
@@ -148,7 +149,7 @@ export function PickerUsageCard({ usage, agent }: { usage: PlanUsage | undefined
             <div className="tm-usage-top">
               <span className="tm-usage-n">{r.name}</span>
               <small>{r.sub}</small>
-              <b className={tone}>{r.pct}%</b>
+              <b className={tone}><Num v={r.pct + '%'} /></b>
             </div>
             <div className={'tm-usage-bar' + tone}>
               <i style={{ width: `${Math.max(0, Math.min(100, r.pct))}%` }} />

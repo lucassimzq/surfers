@@ -3,6 +3,7 @@ import type { Task } from '../shared/types';
 import type { Ctx } from './App';
 import { api } from './api';
 import { confirmFirst, onMenu } from './menu';
+import { Num } from './num';
 import { Badge, Icon, JobMark } from './ui';
 import { deleteTask, taskMenu, useMinute } from './views';
 import { cmd } from './platform';
@@ -134,7 +135,7 @@ export function TaskSections({ ctx, project, tasks, newIn }: { ctx: Ctx; project
           <section key={s} className="ssec" data-section={s}>
             <button type="button" className="srow ssec-h" aria-expanded={!folded} onClick={() => fold(s)}>
               <span>{SECTION_LABEL[s]}</span>
-              <span className="ssec-n">{list.length}</span>
+              <span className="ssec-n"><Num v={list.length} /></span>
               <Icon name={folded ? 'fwd' : 'chev'} size={12} sw={1.8} />
               {waiting > 0 && <span className="ssec-note">{waiting} still waiting</span>}
               {hidden > 0 && <Badge n={hidden} />}

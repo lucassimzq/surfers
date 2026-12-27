@@ -9,6 +9,7 @@ import { chatArtifacts } from '../shared/chat-artifacts';
 import { appLetter, appTint, botApps, groupAppList, isApp } from '../shared/apps';
 import { openArtifact, useOpenArtifactId } from './artifact-window';
 import { Glide, usePresence } from './motion';
+import { Num } from './num';
 import { Icon, Text, when } from './ui';
 
 const KIND_ICON: Record<string, string> = { html: 'page', image: 'image', pdf: 'file-text' };
@@ -264,7 +265,7 @@ export function ArtifactsPill({ msgs, open, onToggle, onClose }: {
     <>
       <button className="pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'artifact' : 'artifacts'}, newest ${latest.m.text}`} data-tip={`${list.length === 1 ? 'Artifact' : list.length + ' artifacts'} · newest: ${latest.m.text}`} onClick={onToggle}>
         <Icon name="file-text" size={14} />
-        <b>{list.length}</b>
+        <b><Num v={list.length} /></b>
         <span className="pill-word">{list.length === 1 ? 'artifact' : 'artifacts'}</span>
       </button>
       {shown && (
@@ -342,7 +343,7 @@ export function GroupAppsPill({ messages, groupId, members, chatOf, open, onTogg
     <>
       <button className="pill app-pill" aria-expanded={open} aria-label={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} data-tip={`${all.length} ${all.length === 1 ? 'App' : 'Apps'}`} onClick={onToggle}>
         <Icon name="layout-grid" size={14} />
-        <b>{all.length}</b>
+        <b><Num v={all.length} /></b>
         <span className="pill-word">{all.length === 1 ? 'App' : 'Apps'}</span>
       </button>
       {shown && (
@@ -373,7 +374,7 @@ export function AppsPill({ messages, projectId, chat, open, onToggle, onClose }:
     <>
       <button className="pill app-pill" aria-expanded={open} aria-label={`${list.length} ${list.length === 1 ? 'App' : 'Apps'}, newest ${list[0].m.text}`} data-tip={`${list.length === 1 ? 'App' : list.length + ' Apps'} · newest: ${list[0].m.text}`} onClick={onToggle}>
         <Icon name="layout-grid" size={14} />
-        <b>{list.length}</b>
+        <b><Num v={list.length} /></b>
         <span className="pill-word">{list.length === 1 ? 'App' : 'Apps'}</span>
       </button>
       {shown && (

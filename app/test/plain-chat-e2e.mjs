@@ -13,7 +13,7 @@ const engine = process.env.BROWSER || 'webkit';
 const APP = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'surfers-plain-'));
 const shots = process.env.SHOTS || path.join(root, 'shots'); fs.mkdirSync(shots, { recursive: true });
-const dir = path.join(root, 'midway-api'); fs.mkdirSync(dir);
+const dir = path.join(root, 'harbour-api'); fs.mkdirSync(dir);
 const g = (...a) => execFileSync('git', a, { cwd: dir });
 g('init','-q','-b','main'); fs.writeFileSync(path.join(dir,'README.md'),'# x\n'); g('add','.'); g('-c','user.name=t','-c','user.email=t@t','commit','-q','-m','init');
 const port = testPort(7300, 300);
@@ -31,7 +31,7 @@ const api = async (method, p, body) => {
 try {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 820 }, colorScheme: 'light' })).newPage();
   const movie = await api('POST', '/api/projects', { name: 'Movie' });
-  const dev = await api('POST', '/api/projects', { name: 'Midway Dev', folders: [dir] });
+  const dev = await api('POST', '/api/projects', { name: 'Harbour Dev', folders: [dir] });
   await page.goto(`http://127.0.0.1:${port}/?t=e2e`);
   const shoot = async (name) => {
     for (const scheme of ['light', 'dark']) {
@@ -106,8 +106,8 @@ try {
 
   // ---- A crew with a repo: a project, with tasks as before. ----
   await rail('projects').click();
-  await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
-  const box2 = page.getByRole('textbox', { name: 'Message Midway Dev' });
+  await page.getByRole('button', { name: /^Harbour Dev\b/ }).first().click();
+  const box2 = page.getByRole('textbox', { name: 'Message Harbour Dev' });
   await box2.waitFor();
   await box2.fill('Fix the deposit rounding');
   await box2.press('Enter');
@@ -156,7 +156,7 @@ try {
   assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 0, 'the project\'s heading lets go while its job is open');
   await shoot('work-task-open');
   // The crew's name in the sidebar goes back to its chat; so do Back and Esc.
-  await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
+  await page.getByRole('button', { name: /^Harbour Dev\b/ }).first().click();
   await taskPane.waitFor({ state: 'detached', timeout: 5000 });
   assert.equal(await page.locator('.main.g-main-away').count(), 0, 'the crew\'s chat is back');
   assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1);
@@ -184,8 +184,8 @@ try {
   await taskPane.waitFor({ state: 'detached', timeout: 5000 });
   await rail('projects').click();
   await taskPane.waitFor({ timeout: 5000 });
-  await page.getByRole('button', { name: /^Midway Dev\b/ }).first().click();
-  await page.getByRole('textbox', { name: 'Message Midway Dev' }).waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: /^Harbour Dev\b/ }).first().click();
+  await page.getByRole('textbox', { name: 'Message Harbour Dev' }).waitFor({ timeout: 5000 });
   assert.equal(await taskPane.count(), 0, 'a crew\'s name opens its chat');
   assert.equal(await page.locator('.side .prow[aria-current="page"]').count(), 1);
   console.log('plain-chat-e2e: ok, shots in ' + shots);
