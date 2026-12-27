@@ -9,6 +9,8 @@
 const DELAY_MS = 350;
 const GAP = 6;
 const PAD = 8;
+/** Extra room for a tip on the left, so it clears the edge of the menu its button is in. */
+const TIP_CLEAR = 10;
 
 /** Elements whose tooltip prefers to open above rather than below (bottom docks, chat feeds, sidebar footer/rows). */
 const PREFER_TOP = '.composer, .chatcol, .srow, .side-gear, .jump-down';
@@ -36,7 +38,7 @@ function visibleAnchor(el: Element): DOMRect | null {
 }
 
 /** Places the bubble above or below `el`, flipping if it would leave the viewport and clamping horizontally.
- * data-tip-pos="right" puts it beside `el` instead (stacked buttons, where a bubble below would cover the next one). */
+ * data-tip-pos="right" or "left" puts it beside `el` instead (stacked buttons, where a bubble below would cover the next one). */
 function place(bubble: HTMLDivElement, el: Element): boolean {
   const r = visibleAnchor(el);
   if (!r) return false;
@@ -47,6 +49,11 @@ function place(bubble: HTMLDivElement, el: Element): boolean {
   if (el.getAttribute('data-tip-pos') === 'right' && r.right + GAP + w <= vw - PAD) {
     const y = Math.max(PAD, Math.min(r.top + r.height / 2 - h / 2, vh - h - PAD));
     bubble.style.transform = `translate3d(${Math.round(r.right + GAP)}px, ${Math.round(y)}px, 0)`;
+    return true;
+  }
+  if (el.getAttribute('data-tip-pos') === 'left' && r.left - GAP - TIP_CLEAR - w >= PAD) {
+    const y = Math.max(PAD, Math.min(r.top + r.height / 2 - h / 2, vh - h - PAD));
+    bubble.style.transform = `translate3d(${Math.round(r.left - GAP - TIP_CLEAR - w)}px, ${Math.round(y)}px, 0)`;
     return true;
   }
   const preferTop = el.getAttribute('data-tip-pos') === 'top' || !!el.closest(PREFER_TOP);

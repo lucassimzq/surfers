@@ -5,7 +5,9 @@
 // - Your own API: a preset fills the form, Test finds the format and models, Add connects it; a URL that can't be
 //   reached says why. The connected row keeps Add endpoint.
 // - OpenCode: Use free models connects it (OpenCode is already there by then).
-// - The model picker: OpenRouter's long list has a search box, prices, stars (a Starred heading) and the credit card;
+// - The model picker: another AI's model in two presses with no step back, looking changes nothing, one size whatever
+//   is in it, logos and usage bars exactly centred, the arrow keys, and a short window;
+// - OpenRouter's long list has a search box, prices, stars (a Starred heading) and the credit card;
 //   Your own API's models sit under the endpoint's name.
 // WebKit by default (what the Mac app runs in), BROWSER=chrome for Chrome. Light and dark screenshots go to $SHOTS.
 // Run: npm run build && node test/third-party-e2e.mjs   (or make third-party-e2e)
@@ -146,8 +148,55 @@ try {
   await composer.locator('[data-composer-model]').click();
   const models = composer.locator('.model-pop');
   await models.waitFor();
-  await models.locator('[data-models-all]').click();
   await models.locator('[data-model-ai="openrouter"]').waitFor();
+  await calm(page);
+  const chipText = () => composer.locator('[data-composer-model]').innerText();
+  const place = async () => JSON.stringify(await models.boundingBox());
+  const [chip0, place0] = [await chipText(), await place()];
+  // Looking at each AI swaps the list in place: same size, same spot, and the model in use stays.
+  const logos = await models.locator('[data-model-ai]').evaluateAll((els) => els.map((x) => x.dataset.modelAi));
+  assert.deepEqual(logos, ['claude', 'opencode', 'openrouter', 'custom'], 'only connected AIs, in the usual order');
+  for (const a of logos) {
+    await models.locator(`[data-model-ai="${a}"]`).click();
+    await models.locator(`[data-model-view="${a}"]`).waitFor();
+    assert.equal(await place(), place0, `the menu stays put on ${a}`);
+  }
+  assert.equal(await chipText(), chip0, 'looking changes nothing');
+  assert.match(await models.locator('[data-model-says]').innerText(), /stays in use until you pick a model/);
+  assert.equal(await models.locator('[data-model-ai="openrouter"] [data-model-usage-bar]').getAttribute('data-pct'), '21');
+  assert.match(await models.locator('[data-model-ai="openrouter"]').getAttribute('aria-label'), /OpenRouter · \$15\.88 left/);
+  // Each logo and bar is exactly in the middle of its circle.
+  const off = await models.locator('.tm-tab').evaluateAll((els) => els.flatMap((t) => {
+    const r = t.getBoundingClientRect();
+    return [...t.querySelectorAll('svg, .tm-mini')].map((x) => {
+      const b = x.getBoundingClientRect();
+      return Math.max(Math.abs(b.x + b.width / 2 - r.x - r.width / 2), x.matches('svg') ? Math.abs(b.y + b.height / 2 - r.y - r.height / 2) : 0);
+    });
+  }));
+  assert.ok(off.every((d) => d < 0.01), 'logos and bars centred: ' + off);
+  // The arrows: from the models to the logos, along them, and back; Escape closes and leaves the model alone.
+  await models.locator('[data-model-ai="claude"]').click();
+  await page.keyboard.press('ArrowDown');
+  await models.locator('[data-model-view="opencode"]').waitFor();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('role')), 'option');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.modelAi), 'opencode');
+  await page.keyboard.press('Escape');
+  await models.waitFor({ state: 'detached' });
+  assert.equal(await chipText(), chip0);
+  // A short window: it still fits, and the logos and models scroll inside it.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: size.width, height: 420 });
+  await composer.locator('[data-composer-model]').click();
+  await models.waitFor();
+  await calm(page);
+  const low = await models.boundingBox();
+  assert.ok(low.y >= 0 && low.y + low.height <= 420, 'fits a short window: ' + JSON.stringify(low));
+  await shoot('third-picker-short');
+  await page.setViewportSize(size);
+  await calm(page);
   assert.equal(await models.locator('[data-model-ai="custom"]').count(), 1);
   await shoot('third-picker-all');
   await models.locator('[data-model-ai="openrouter"]').click();
@@ -168,8 +217,7 @@ try {
   await search.fill('');
   await kimi.click();
   await page.waitForFunction(() => /Kimi K3/.test(document.querySelector('.main .composer [data-composer-model]')?.textContent || ''), null, { timeout: 5000 });
-  // The menu stays open after a pick (effort is set there next): All AIs, then Your own API.
-  await models.locator('[data-models-all]').click();
+  // The menu stays open after a pick (effort is set there next); Your own API is one press away.
   await models.locator('[data-model-ai="custom"]').click();
   await models.locator('.tm-sec', { hasText: 'Moonshot (Kimi)' }).waitFor();
   await shoot('third-picker-custom');
