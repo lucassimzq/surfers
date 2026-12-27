@@ -946,9 +946,26 @@ function MentionList({ list, hi, query, left, onPick, onHover }: { list: Mention
   );
 }
 
+/** Less room than this beside the buttons and the text goes over them, however short it is. */
+const COMFORTABLE = 160;
+
+/** The least room one draft has had beside the buttons, in a box this wide. */
+interface Room { chat: string; row: number; least: number }
+
+/** How wide the buttons beside the text want to be: with the model's whole name, also where it is cut short now. */
+function buttonsWidth(slot: HTMLElement | null): number {
+  if (!slot) return 26;
+  const chip = slot.querySelector<HTMLElement>('.model-chip');
+  const name = chip?.querySelector<HTMLElement>('.model-chip-t');
+  const cut = chip && name ? Math.min(name.scrollWidth - name.clientWidth, (parseFloat(getComputedStyle(chip).maxWidth) || Infinity) - chip.offsetWidth) : 0;
+  return Math.max(26, slot.offsetWidth + Math.max(0, cut));
+}
+
 /**
- * Decides whether the composer should be in its expanded stacked layout (text full-width above + and Send)
- * or compact single-line capsule (text inline between + and the right controls), with hysteresis so auto-collapse never flickers.
+ * Decides whether the text has the whole width with the buttons in a row under it, or sits on one line beside them.
+ * It goes by the room the buttons really leave: too little for comfort, or less than the text needs, and the text goes
+ * over them. That room only shrinks while you write one draft (`room`), and going back takes some to spare, so the box
+ * never flips back and forth as you type, nor moves your words because the agent finished.
  */
 function measureComposerExpand(
   rowEl: HTMLElement | null,
@@ -956,8 +973,14 @@ function measureComposerExpand(
   rightSlotEl: HTMLElement | null,
   hasPlus: boolean,
   text: string,
+  hasFiles: boolean,
   currentlyExpanded: boolean,
+  chat: string,
+  room: Room,
 ): boolean {
+  const rowW = rowEl?.clientWidth || 0;
+  if ((!text && !hasFiles) || room.chat !== chat || room.row !== rowW) Object.assign(room, { chat, row: rowW, least: Infinity });
+  if (rowW > 0) room.least = Math.min(room.least, rowW - (hasPlus ? 34 : 0) - buttonsWidth(rightSlotEl) - 16);
   if (text.includes('\n')) return true;
   const rich = inputSlotEl?.querySelector<HTMLElement>('.rich');
   if (!rowEl || !rich) return !!text && currentlyExpanded;
@@ -970,11 +993,10 @@ function measureComposerExpand(
   for (const br of Array.from(first.querySelectorAll('br'))) {
     if (!br.classList.contains('ProseMirror-trailingBreak')) return true;
   }
-  if (!text) return false;
-  const rowW = rowEl.clientWidth;
+  if (!text && !hasFiles) return false;
   if (rowW <= 0) return currentlyExpanded;
-  const rightW = rightSlotEl ? Math.max(26, rightSlotEl.offsetWidth) : 26;
-  const inlineCap = Math.max(80, rowW - (hasPlus ? 34 : 0) - rightW - 16);
+  if (room.least < COMFORTABLE) return true;
+  if (!text) return false;
   const lineH = parseFloat(getComputedStyle(rich).lineHeight) || 20;
   if (first.getBoundingClientRect().height > lineH * 1.45) return true;
   // Measure actual inline content width (including bold, code, @mentions and model tag buttons).
@@ -983,7 +1005,7 @@ function measureComposerExpand(
   const contentW = range.getBoundingClientRect().width;
   if (contentW <= 0) return currentlyExpanded;
   // Expand right before text would wrap in the inline slot; collapse back once comfortably below it.
-  return currentlyExpanded ? contentW >= inlineCap - 26 : contentW >= inlineCap - 8;
+  return contentW >= room.least - (currentlyExpanded ? 26 : 8);
 }
 
 export interface NextControls {
@@ -1103,7 +1125,8 @@ export function Composer({
   const canAttach = !!projectId && !disabled;
   const menuRef = useRef(false);
   menuRef.current = !!plusAt || modelOpen || !!tagOpen || (!!mq && mlist.length > 0);
-  const isExpanded = () => measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, expanded);
+  const room = useRef<Room>({ chat: '', row: 0, least: Infinity });
+  const isExpanded = () => measureComposerExpand(rowRef.current, inputSlotRef.current, sendSlotRef.current, hasPlus, text, files.length > 0, expanded, draftKey, room.current);
   // After anything that can change the box's size, before the paint: pick the layout, then move to it (box-motion.ts).
   // Another chat's draft, the first draw and Reduce motion are there at once.
   const under = [...hints, ...named.map((b) => b.id + b.model)].join('\n');
@@ -1133,13 +1156,24 @@ export function Composer({
     laidOut.current.expanded = next;
     setExpanded(next);
   };
+  // The buttons changed width by themselves (the agent started or finished, another model): their room is the text's.
+  const rebutton = useRef(() => {});
+  rebutton.current = () => {
+    if (!motion.current?.current()) return reshape.current(false);
+    const next = isExpanded();
+    if (next === expanded) return;
+    laidOut.current.expanded = next;
+    setExpanded(next);
+  };
   useEffect(() => {
     reshape.current(false); // the editor is made after the first draw
     const el = innerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => reshape.current(false));
     ro.observe(el);
-    return () => (ro.disconnect(), motion.current?.stop());
+    const buttons = new ResizeObserver(() => rebutton.current());
+    if (sendSlotRef.current) buttons.observe(sendSlotRef.current);
+    return () => (ro.disconnect(), buttons.disconnect(), motion.current?.stop());
   }, []);
   const attach = (list: File[]) => {
     if (!canAttach || !list.length) return;
